@@ -41,6 +41,12 @@ import {
   formatDesktopUnreachableError,
   providerDisplayLabel,
 } from '@aglit-ai/types';
+import {
+  AppleAuthError,
+  AppleAuthRequestOperation,
+  AppleAuthRequestScope,
+  appleAuth,
+} from '@invertase/react-native-apple-authentication';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Notifications from 'expo-notifications';
@@ -96,8 +102,9 @@ const GOOGLE_IOS_CLIENT_ID =
 const AGLIT_LOGO_URI = process.env.EXPO_PUBLIC_LOGO_URI || 'https://aglit.ai/logo.png';
 const GOOGLE_OAUTH_REDIRECT_URI =
   process.env.EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI || 'https://app.aglit.ai/oauth/callback';
-const DESKTOP_REQUIREMENT_COPY =
-  'Requires the Aglit desktop app to be running with an active OpenAI or Anthropic subscription.';
+const APPLE_OAUTH_REDIRECT_URI =
+  process.env.EXPO_PUBLIC_APPLE_OAUTH_REDIRECT_URI || 'https://app.aglit.ai/auth/apple/callback';
+const DESKTOP_REQUIREMENT_COPY = 'Requires the Aglit desktop app to be running.';
 
 const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
 const USER_EMAIL_STORAGE_KEY = 'aglit_user_email';
@@ -2068,6 +2075,7 @@ true;
           headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
           credentials: 'include',
           body: JSON.stringify({
+            provider: 'google',
             authorizationCode,
             redirectUri: GOOGLE_OAUTH_REDIRECT_URI,
           }),
@@ -2093,6 +2101,55 @@ true;
       setAuthError(null);
       if (__DEV__) {
         console.log('[auth] OAuth exchange succeeded, auth state updated.');
+      }
+    },
+    [applyAuthPayload, scheduleRefresh, buildAuthHeaders, refreshAccessTokenSafely]
+  );
+
+  // Apple Sign In - exchanges identity token for session
+  const finalizeWithAppleAuth = useCallback(
+    async (params: {
+      identityToken: string;
+      authorizationCode?: string;
+      firstName?: string;
+      lastName?: string;
+    }) => {
+      const exchangeResponse = await fetchWithRetry(
+        `${API_BASE_URL}/users/create-with-oauth`,
+        () => ({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
+          credentials: 'include',
+          body: JSON.stringify({
+            provider: 'apple',
+            identityToken: params.identityToken,
+            authorizationCode: params.authorizationCode,
+            redirectUri: APPLE_OAUTH_REDIRECT_URI,
+            firstName: params.firstName,
+            lastName: params.lastName,
+          }),
+        }),
+        {
+          onRetry: async (_, res) => {
+            if (res?.status === 401) {
+              await refreshAccessTokenSafely();
+            }
+          },
+        }
+      );
+
+      if (!exchangeResponse.ok) {
+        const reason = await exchangeResponse.text();
+        console.error('[auth] Apple OAuth exchange failed', exchangeResponse.status, reason);
+        throw new Error(reason || 'Failed to complete Apple Sign In.');
+      }
+
+      const payload: AuthPayload = await exchangeResponse.json();
+      await applyAuthPayload(payload);
+      scheduleRefresh(accessExpiryRef.current);
+      setAuthError(null);
+      if (__DEV__) {
+        console.log('[auth] Apple OAuth exchange succeeded, auth state updated.');
       }
     },
     [applyAuthPayload, scheduleRefresh, buildAuthHeaders, refreshAccessTokenSafely]
@@ -2154,6 +2211,89 @@ true;
       setIsSigningIn(false);
     }
   }, [finalizeWithAuthorizationCode]);
+
+  // Apple Sign In - iOS only (Android uses web fallback or Google)
+  const handleAppleSignIn = useCallback(async () => {
+    // Apple Sign In is only supported on iOS
+    if (Platform.OS !== 'ios') {
+      setAuthError('Apple Sign In is only available on iOS. Please use Google Sign In.');
+      return;
+    }
+
+    // Check if Apple Sign In is supported on this device
+    if (!appleAuth.isSupported) {
+      setAuthError('Apple Sign In is not supported on this device.');
+      return;
+    }
+
+    try {
+      setAuthError(null);
+      setIsSigningIn(true);
+
+      // Perform Apple Sign In request
+      const appleAuthRequestResponse = await appleAuth.performRequest({
+        requestedOperation: AppleAuthRequestOperation.LOGIN,
+        requestedScopes: [AppleAuthRequestScope.EMAIL, AppleAuthRequestScope.FULL_NAME],
+      });
+
+      console.log('[auth] Apple Sign In response', {
+        user: appleAuthRequestResponse.user,
+        email: appleAuthRequestResponse.email,
+        hasIdentityToken: !!appleAuthRequestResponse.identityToken,
+        hasAuthorizationCode: !!appleAuthRequestResponse.authorizationCode,
+      });
+
+      // Get credential state to verify the user is authenticated
+      const credentialState = await appleAuth.getCredentialStateForUser(
+        appleAuthRequestResponse.user
+      );
+
+      if (credentialState !== appleAuth.State.AUTHORIZED) {
+        throw new Error('Apple Sign In was not authorized.');
+      }
+
+      if (!appleAuthRequestResponse.identityToken) {
+        throw new Error('No identity token returned from Apple Sign In.');
+      }
+
+      // Extract user info - Apple only provides this on FIRST sign-in
+      const firstName = appleAuthRequestResponse.fullName?.givenName ?? undefined;
+      const lastName = appleAuthRequestResponse.fullName?.familyName ?? undefined;
+
+      // If we got an email from Apple, store it
+      if (appleAuthRequestResponse.email) {
+        setUserEmail(appleAuthRequestResponse.email);
+      }
+
+      // Exchange with backend
+      await finalizeWithAppleAuth({
+        identityToken: appleAuthRequestResponse.identityToken,
+        authorizationCode: appleAuthRequestResponse.authorizationCode ?? undefined,
+        firstName,
+        lastName,
+      });
+    } catch (error: any) {
+      // Handle Apple-specific error codes
+      if (error?.code === AppleAuthError.CANCELED) {
+        setAuthError('Apple Sign In was cancelled.');
+      } else if (error?.code === AppleAuthError.FAILED) {
+        setAuthError('Apple Sign In failed. Please try again.');
+      } else if (error?.code === AppleAuthError.INVALID_RESPONSE) {
+        setAuthError('Invalid response from Apple. Please try again.');
+      } else if (error?.code === AppleAuthError.NOT_HANDLED) {
+        setAuthError('Apple Sign In request was not handled.');
+      } else if (error?.code === AppleAuthError.UNKNOWN) {
+        setAuthError('An unknown error occurred during Apple Sign In.');
+      } else {
+        console.error('[auth] Apple Sign In failed:', error);
+        setAuthError(
+          error instanceof Error ? error.message : 'Unable to sign in with Apple. Please try again.'
+        );
+      }
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, [finalizeWithAppleAuth]);
 
   const handleSignOut = useCallback(async () => {
     try {
@@ -3936,6 +4076,27 @@ true;
                     </LinearGradient>
                   </TouchableOpacity>
 
+                  {/* Apple Sign In - iOS only */}
+                  {Platform.OS === 'ios' && appleAuth.isSupported ? (
+                    <TouchableOpacity
+                      style={[styles.appleButton, isSigningIn && styles.appleButtonDisabled]}
+                      disabled={isSigningIn}
+                      onPress={handleAppleSignIn}
+                      activeOpacity={0.85}
+                    >
+                      <View style={styles.appleButtonContent}>
+                        {isSigningIn ? (
+                          <ActivityIndicator color="#000000" />
+                        ) : (
+                          <>
+                            <Text style={styles.appleButtonIcon}></Text>
+                            <Text style={styles.appleButtonLabel}>Sign in with Apple</Text>
+                          </>
+                        )}
+                      </View>
+                    </TouchableOpacity>
+                  ) : null}
+
                   <View style={styles.legalRow}>
                     <TouchableOpacity onPress={handleTermsPress}>
                       <Text style={styles.legalLink}>Terms of Service</Text>
@@ -4418,6 +4579,42 @@ const styles = StyleSheet.create({
   primaryButtonLabel: {
     color: '#f8fafc',
     fontWeight: '700',
+    fontSize: 15,
+  },
+  appleButton: {
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+    alignSelf: 'stretch',
+    backgroundColor: '#ffffff',
+    shadowColor: '#000000',
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 4,
+    overflow: 'hidden',
+  },
+  appleButtonDisabled: {
+    opacity: 0.7,
+  },
+  appleButtonContent: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 14,
+    paddingHorizontal: 18,
+  },
+  appleButtonIcon: {
+    fontSize: 18,
+    color: '#000000',
+  },
+  appleButtonLabel: {
+    color: '#000000',
+    fontWeight: '600',
     fontSize: 15,
   },
   authenticatedSection: {

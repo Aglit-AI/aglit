@@ -1,5 +1,6 @@
 // Shared types for tool editing interfaces
-export type CustomToolType = 'bash' | 'node' | 'python' | 'browser' | 'api' | 'code';
+// All custom tools are shell scripts (main.sh)
+export type CustomToolType = 'code';
 
 export interface ToolFormState {
   id: string | null;
@@ -11,13 +12,10 @@ export interface ToolFormState {
   setup: string;
   codeFilePath: string;
   implementationContent: string;
-  browserStartUrl: string;
-  browserWorkflow: string;
   maxTimeout: string;
   inputSchemaText: string;
   outputSchemaText: string;
   testCasesText: string;
-  browserProfileId: string;
   terminalProfileId: string;
 }
 

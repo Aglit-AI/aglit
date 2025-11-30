@@ -1,6 +1,6 @@
 import { memo } from 'react';
 
-import { Camera, Play, Terminal } from 'lucide-react';
+import { Camera, Play } from 'lucide-react';
 
 import { CodePreview } from '../live-stream/CodePreview';
 

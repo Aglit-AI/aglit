@@ -243,8 +243,16 @@ export class PushNotificationService {
     }
 
     try {
+      // Use dedicated push relay URL if set, otherwise fall back to production.
+      // APNs requires HTTP/2 which wrangler dev doesn't support, so we always
+      // use the deployed worker for push notifications.
       const config = getRemoteInfraConfig();
-      const relayUrl = `${config.managementApiUrl}/push/relay`;
+      const pushRelayBaseUrl =
+        process.env.AGLIT_PUSH_RELAY_URL ||
+        (config.managementApiUrl.includes('localhost')
+          ? 'https://app.aglit.ai/api'
+          : config.managementApiUrl);
+      const relayUrl = `${pushRelayBaseUrl}/push/relay`;
 
       console.log(
         `🔔 [PushNotificationService] Sending notification to device ${device.deviceId} via ${relayUrl}`

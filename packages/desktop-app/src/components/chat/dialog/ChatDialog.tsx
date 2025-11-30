@@ -12,7 +12,6 @@ import ReactDOM from 'react-dom';
 
 import type {
   AgentConfig,
-  FileStreamHistoryEntry,
   LiveStream,
   Provider,
   SessionConversation,
@@ -46,14 +45,7 @@ import type { ChatDialogProps } from './types';
 import type { AttachmentPayload } from './useChatDialogController';
 import { useChatDialogController } from './useChatDialogController';
 
-const ENABLE_CHAT_DIALOG_DEBUG_LOGS = false;
 const ENABLE_CHAT_DIALOG_STREAM_DEBUG_LOGS = false;
-
-const chatDialogDebugLog = (...args: unknown[]): void => {
-  if (ENABLE_CHAT_DIALOG_DEBUG_LOGS) {
-    console.log(...args);
-  }
-};
 
 const chatDialogStreamLog = (...args: unknown[]): void => {
   if (ENABLE_CHAT_DIALOG_STREAM_DEBUG_LOGS) {
@@ -146,53 +138,6 @@ const normalizeToolIdentifier = (value: unknown): string => {
   return segments.length > 0 ? segments[segments.length - 1] : trimmed;
 };
 
-const buildFileHistorySignature = (entries?: FileStreamHistoryEntry[] | null): string => {
-  if (!entries || entries.length === 0) {
-    return '';
-  }
-  return entries
-    .map(entry => {
-      const id = typeof entry.id === 'string' ? entry.id : '';
-      const updatedAt = typeof entry.updatedAt === 'number' ? entry.updatedAt : 0;
-      const summary = typeof entry.summary === 'string' ? entry.summary : '';
-      return `${id}:${updatedAt}:${summary}`;
-    })
-    .join('|');
-};
-
-const fileHistoryListsEqual = (
-  a?: FileStreamHistoryEntry[] | null,
-  b?: FileStreamHistoryEntry[] | null
-): boolean => buildFileHistorySignature(a) === buildFileHistorySignature(b);
-
-const normalizeFilePathKey = (value: string | null | undefined): string | null => {
-  if (!value) {
-    return null;
-  }
-  return value.replace(/\\/g, '/');
-};
-
-const mergeFileHistoryEntries = (
-  primary: FileStreamHistoryEntry[] = [],
-  secondary: FileStreamHistoryEntry[] = []
-): FileStreamHistoryEntry[] => {
-  if (secondary.length === 0) {
-    return primary;
-  }
-  const map = new Map<string, FileStreamHistoryEntry>();
-  [...primary, ...secondary].forEach(entry => {
-    if (!entry) {
-      return;
-    }
-    const key =
-      entry.id && entry.id.trim().length > 0 ? entry.id : `${entry.updatedAt}-${entry.summary}`;
-    if (!map.has(key)) {
-      map.set(key, entry);
-    }
-  });
-  return Array.from(map.values());
-};
-
 /**
  * Resolve the recency timestamp for sorting streams in the live stream dock.
  */
@@ -214,246 +159,11 @@ const resolveStreamEntryRecency = (entry: LiveStream): number => {
   return entry.createdAt || entry.timestamp || 0;
 };
 
-const resolveAssetEventFromExecution = (
-  execution: ToolExecutionRecord
-): { assetEvent: Record<string, any>; media: { kind?: string; [key: string]: any } } | null => {
-  if (!execution) {
-    return null;
-  }
-  const tryGet = (source: unknown) => {
-    if (!source || typeof source !== 'object') {
-      return null;
-    }
-    const record = source as Record<string, any>;
-    const event = record.assetEvent;
-    if (event && typeof event === 'object') {
-      const media = (event as Record<string, any>).media;
-      return media && typeof media === 'object'
-        ? ({ assetEvent: event as Record<string, any>, media } as const)
-        : null;
-    }
-    return null;
-  };
-
-  const candidates: Array<Record<string, any> | null | undefined> = [
-    (execution as any)._meta as Record<string, any> | undefined,
-    execution.metadata as Record<string, any> | undefined,
-    ((execution.fullToolData as any)?.response?._meta ?? null) as Record<string, any> | null,
-    ((execution.fullToolData as any)?._meta ?? null) as Record<string, any> | null,
-  ];
-
-  for (const candidate of candidates) {
-    const resolved = tryGet(candidate);
-    if (resolved) {
-      return resolved;
-    }
-  }
-  return null;
-};
-
-const buildFileHistoryFromToolExecutions = (
-  executions?: ToolExecutionRecord[] | null
-): Record<string, FileStreamHistoryEntry[]> => {
-  if (!executions || executions.length === 0) {
-    chatDialogDebugLog('[ChatDialog] buildFileHistoryFromToolExecutions: NO EXECUTIONS');
-    return {};
-  }
-
-  const fileTools = executions.filter(e => e?.toolName?.includes('file'));
-  chatDialogDebugLog('[ChatDialog] buildFileHistoryFromToolExecutions', {
-    executionCount: executions.length,
-    fileToolsCount: fileTools.length,
-    fileToolNames: fileTools.map(e => e.toolName),
-    fileToolsWithFullData: fileTools.filter(e => !!(e as any).fullToolData).length,
-  });
-
-  const map: Record<string, FileStreamHistoryEntry[]> = {};
-
-  const appendEntry = (filePath: string, entry: FileStreamHistoryEntry) => {
-    const key = normalizeFilePathKey(filePath);
-    if (!key) {
-      return;
-    }
-    const current = map[key] ?? [];
-    map[key] = mergeFileHistoryEntries(current, [entry]);
-  };
-
-  executions.forEach(execution => {
-    if (!execution) {
-      return;
-    }
-
-    // Debug logging for file tools before resolution
-    if (execution.toolName?.includes('file')) {
-      const fullToolData = (execution as any).fullToolData;
-      chatDialogDebugLog('[ChatDialog] Processing file tool BEFORE resolution', {
-        toolName: execution.toolName,
-        executionId: execution.id,
-        hasMeta: !!(execution as any)._meta,
-        hasMetadata: !!execution.metadata,
-        hasFullToolData: !!fullToolData,
-        fullToolDataKeys: fullToolData ? Object.keys(fullToolData) : [],
-        hasFullToolDataResponse: !!fullToolData?.response,
-        hasFullToolDataResponseMeta: !!fullToolData?.response?._meta,
-        hasFullToolDataResponseAssetEvent: !!fullToolData?.response?._meta?.assetEvent,
-      });
-    }
-
-    const resolved = resolveAssetEventFromExecution(execution);
-    if (!resolved) {
-      if (execution.toolName?.includes('file')) {
-        chatDialogDebugLog('[ChatDialog] No assetEvent resolved for file tool', {
-          toolName: execution.toolName,
-          hasMeta: !!(execution as any)._meta,
-          hasMetadata: !!execution.metadata,
-          hasFullToolData: !!(execution as any).fullToolData,
-        });
-      }
-      return;
-    }
-    const { assetEvent, media } = resolved;
-    if (!media || media.kind !== 'text') {
-      return;
-    }
-    const metadata = media.metadata as Record<string, unknown> | null | undefined;
-    const filePath =
-      (typeof metadata?.filePath === 'string' && metadata.filePath) ||
-      (typeof assetEvent.title === 'string' ? assetEvent.title : null);
-    if (!filePath) {
-      return;
-    }
-
-    const updatedAt = (() => {
-      const timestamp = execution.timestamp;
-      if (timestamp instanceof Date) {
-        return timestamp.getTime();
-      }
-      if (typeof timestamp === 'number') {
-        return timestamp;
-      }
-      if (typeof timestamp === 'string') {
-        const parsed = Date.parse(timestamp);
-        if (!Number.isNaN(parsed)) {
-          return parsed;
-        }
-      }
-      return Date.now();
-    })();
-
-    const diffTextFromMetadata =
-      typeof metadata?.diffText === 'string' && metadata.diffText.trim().length > 0
-        ? (metadata.diffText as string)
-        : null;
-    const diffTextFromAssetEvent =
-      typeof (assetEvent as { diffText?: string }).diffText === 'string'
-        ? ((assetEvent as { diffText?: string }).diffText as string)
-        : null;
-    const finalDiffText = diffTextFromMetadata || diffTextFromAssetEvent;
-
-    const beforeSnapshotFromMetadata =
-      typeof metadata?.beforeSnapshot === 'string' ? (metadata.beforeSnapshot as string) : null;
-
-    chatDialogDebugLog('[ChatDialog] Creating file history entry', {
-      filePath,
-      toolName: execution.toolName,
-      hasDiffInMetadata: !!diffTextFromMetadata,
-      hasDiffInAssetEvent: !!diffTextFromAssetEvent,
-      finalHasDiff: !!finalDiffText,
-      diffLength: finalDiffText?.length ?? 0,
-      hasBeforeSnapshot: !!beforeSnapshotFromMetadata,
-      beforeSnapshotLength: beforeSnapshotFromMetadata?.length ?? 0,
-      metadataKeys: metadata ? Object.keys(metadata).slice(0, 10) : [],
-    });
-
-    const entry: FileStreamHistoryEntry = {
-      id:
-        (typeof metadata?.eventId === 'string' && metadata.eventId.trim().length > 0
-          ? metadata.eventId.trim()
-          : execution.id || `${filePath}-${updatedAt}`) ?? `${filePath}-${updatedAt}`,
-      summary:
-        typeof assetEvent.message === 'string' && assetEvent.message.trim().length > 0
-          ? assetEvent.message.trim()
-          : (execution.toolName ?? 'File updated'),
-      operation:
-        typeof metadata?.operation === 'string' && metadata.operation.trim().length > 0
-          ? metadata.operation.trim()
-          : null,
-      updatedAt,
-      snapshotText: media.text ?? '',
-      snapshotFormat: media.format ?? null,
-      beforeSnapshot: beforeSnapshotFromMetadata,
-      diffText: finalDiffText,
-      diffFormat:
-        typeof metadata?.diffFormat === 'string' && metadata.diffFormat.trim().length > 0
-          ? (metadata.diffFormat as string)
-          : typeof (assetEvent as { diffFormat?: string }).diffFormat === 'string'
-            ? ((assetEvent as { diffFormat?: string }).diffFormat as string)
-            : null,
-      metadata: metadata ?? null,
-    };
-
-    appendEntry(filePath, entry);
-  });
-
-  return map;
-};
-
 const TRUNCATION_MARKER = '... [Output truncated';
-
-const collectToolExecutionsFromTimeline = (items: ChatTimelineItem[]): ToolExecutionRecord[] => {
-  if (!items || items.length === 0) {
-    return [];
-  }
-  const executions: ToolExecutionRecord[] = [];
-  items.forEach(item => {
-    if (item.type === 'message' && Array.isArray(item.data?.tools)) {
-      item.data.tools.forEach((tool: ToolExecutionRecord | undefined | null) => {
-        if (tool) {
-          executions.push(tool);
-        }
-      });
-    } else if (item.type === 'tool' && item.data) {
-      executions.push(item.data as ToolExecutionRecord);
-    }
-  });
-  return executions;
-};
-
-const buildFileHistoryFromTimeline = (
-  items: ChatTimelineItem[]
-): Record<string, FileStreamHistoryEntry[]> => {
-  const timelineExecutions = collectToolExecutionsFromTimeline(items);
-  return buildFileHistoryFromToolExecutions(timelineExecutions);
-};
 
 type StoredStreamLayoutState = {
   minimized?: string[];
   expanded?: string | null;
-};
-
-const normalizeIdList = (value: unknown): string[] => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  const normalized = value
-    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-    .map(item => item.trim());
-  return Array.from(new Set(normalized));
-};
-
-const sanitizeStoredLayoutState = (
-  raw: StoredStreamLayoutState | null | undefined
-): StoredStreamLayoutState | null => {
-  if (!raw) {
-    return null;
-  }
-  const minimized = normalizeIdList(raw.minimized);
-  const expandedValue =
-    typeof raw.expanded === 'string' && raw.expanded.trim().length > 0 ? raw.expanded.trim() : null;
-  return {
-    minimized: minimized.length > 0 ? minimized : undefined,
-    expanded: expandedValue,
-  };
 };
 
 const stripTruncationNotice = (value: string | null | undefined): string => {
@@ -1243,54 +953,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [exampleCarouselVariant, setExampleCarouselVariant] = useState<'default' | 'compact'>(
     'default'
   );
-  const [isPublicCompactViewport, setIsPublicCompactViewport] = useState(false);
 
   const timelineItems = useMemo(
     () => buildTimelineItems(currentSession, Boolean(props.hideToolEvents)),
     [currentSession, props.hideToolEvents]
   );
-
-  const derivedHistoryFromTools = useMemo(() => {
-    const toolExecutions = currentSession?.toolExecutions ?? [];
-    chatDialogDebugLog('[ChatDialog] derivedHistoryFromTools', {
-      hasCurrentSession: !!currentSession,
-      currentSessionKeys: currentSession ? Object.keys(currentSession) : [],
-      hasToolExecutions: !!currentSession?.toolExecutions,
-      toolExecutionsIsArray: Array.isArray(currentSession?.toolExecutions),
-      toolExecutionsCount: toolExecutions.length,
-      fileToolsCount: toolExecutions.filter(e => e?.toolName?.includes('file')).length,
-    });
-    return buildFileHistoryFromToolExecutions(toolExecutions);
-  }, [currentSession?.toolExecutions]);
-
-  const derivedHistoryFromTimeline = useMemo(
-    () => buildFileHistoryFromTimeline(timelineItems),
-    [timelineItems]
-  );
-
-  const derivedFileHistoryByPath = useMemo(() => {
-    const merged: Record<string, FileStreamHistoryEntry[]> = { ...derivedHistoryFromTimeline };
-    Object.entries(derivedHistoryFromTools).forEach(([path, entries]) => {
-      merged[path] = mergeFileHistoryEntries(merged[path] ?? [], entries);
-    });
-    chatDialogDebugLog('[ChatDialog] derivedFileHistoryByPath', {
-      fromTimeline: Object.keys(derivedHistoryFromTimeline).length,
-      fromTools: Object.keys(derivedHistoryFromTools).length,
-      merged: Object.keys(merged).length,
-      paths: Object.keys(merged),
-      mergedEntries: Object.entries(merged).map(([path, entries]) => ({
-        path,
-        count: entries.length,
-        hasDiffs: entries.filter(e => e.diffText).length,
-        entries: entries.map(e => ({
-          summary: e.summary,
-          hasDiff: !!e.diffText,
-          diffLen: e.diffText?.length ?? 0,
-        })),
-      })),
-    });
-    return merged;
-  }, [derivedHistoryFromTimeline, derivedHistoryFromTools]);
 
   const latestAssistantMessage = useMemo(
     () => getLatestAssistantMessage(timelineItems),
@@ -1317,7 +984,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const lastPersistedLayoutRef = useRef<string>('');
 
   useEffect(() => {
-    let disposed = false;
     setLayoutHydrated(false);
     lastPersistedLayoutRef.current = '';
     if (!sessionId || !layoutAgentId) {
@@ -1330,10 +996,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setMinimizedStreamIds(new Set());
     pendingExpandedStreamRef.current = null;
     setLayoutHydrated(true);
-
-    return () => {
-      disposed = true;
-    };
   }, [sessionId, layoutAgentId]);
   const [isToolDialogOpen, setIsToolDialogOpen] = useState(false);
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1433,14 +1095,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const minViewportHeight = 650;
     const compactByContainer = containerHeight <= minContainerHeight;
     const compactByViewport = viewportHeight <= minViewportHeight;
-    const shouldCompact = false; //compactByContainer || compactByViewport;
+    const shouldCompact = compactByContainer || compactByViewport;
 
     setExampleCarouselVariant(prev => {
       const next = shouldCompact ? 'compact' : 'default';
       return prev === next ? prev : next;
     });
-
-    setIsPublicCompactViewport(layout === 'public' && window.innerWidth <= 1024);
   }, [layout]);
 
   useEffect(() => {
@@ -2116,52 +1776,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [isOpen]);
 
-  const findDerivedHistoryForPath = useCallback(
-    (filePath: string | null | undefined): FileStreamHistoryEntry[] | undefined => {
-      const normalized = normalizeFilePathKey(filePath);
-      if (!normalized) {
-        return undefined;
-      }
-
-      const direct = derivedFileHistoryByPath[normalized];
-      if (direct && direct.length > 0) {
-        return direct;
-      }
-
-      let bestMatch: FileStreamHistoryEntry[] | undefined;
-      let bestScore = 0;
-      const filename = normalized.split('/').pop();
-
-      Object.entries(derivedFileHistoryByPath).forEach(([key, entries]) => {
-        if (!entries || entries.length === 0) {
-          return;
-        }
-        const normalizedKey = normalizeFilePathKey(key);
-        if (!normalizedKey) {
-          return;
-        }
-        if (normalized.endsWith(normalizedKey) || normalizedKey.endsWith(normalized)) {
-          const score = Math.max(normalized.length, normalizedKey.length);
-          if (score > bestScore) {
-            bestScore = score;
-            bestMatch = entries;
-          }
-          return;
-        }
-        if (filename && (normalizedKey.endsWith(`/${filename}`) || normalizedKey === filename)) {
-          const score = filename.length;
-          if (score > bestScore) {
-            bestScore = score;
-            bestMatch = entries;
-          }
-        }
-      });
-
-      return bestMatch;
-    },
-    [derivedFileHistoryByPath]
-  );
-
   // Sort streams by recency (most recent annotation/activity first)
   // Also filter out duplicate/orphan streams (e.g., `:app` when `:desktop:display1` exists)
   const orderedStreams = useMemo(() => {
@@ -2429,27 +2043,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return getStreamFromStore(sessionId, activeStreamId);
   }, [sessionId, activeStreamId, getStreamFromStore]);
 
-  const formatRelativeStreamTime = useCallback((value: number | Date) => {
-    const date = typeof value === 'number' ? new Date(value) : value;
-    if (Number.isNaN(date.getTime())) {
-      return '';
-    }
-    const diffMs = Date.now() - date.getTime();
-    if (diffMs < 45_000) {
-      return 'just now';
-    }
-    if (diffMs < 3_600_000) {
-      const minutes = Math.round(diffMs / 60_000);
-      return `${minutes}m ago`;
-    }
-    if (diffMs < 86_400_000) {
-      const hours = Math.round(diffMs / 3_600_000);
-      return `${hours}h ago`;
-    }
-    const days = Math.round(diffMs / 86_400_000);
-    return `${days}d ago`;
-  }, []);
-
   const onExamplePhraseSelect = useCallback(
     (phrase: string) => {
       handleExamplePhraseClick(phrase);
@@ -2486,9 +2079,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const chromeClasses = useCardChrome
     ? 'border border-slate-700/60 bg-slate-950/90 shadow-[0_35px_120px_rgba(14,84,143,0.45)]'
     : '';
+  const overlayChromeClass = useOverlayChrome ? 'chat-dialog-overlay' : '';
   const mainPanelClasses = [
     'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
     chromeClasses,
+    overlayChromeClass,
     mainPanelMaxHeightClass,
     containerClassName || '',
   ]
@@ -2744,7 +2339,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     };
   }, []);
 
-  const desktopDockTop = Math.max(dockTopOffset, 12);
   const publicDockTop = Math.max(dockTopOffset, 0);
 
   const dialogMaxHeightClass = isPublicLayout ? 'max-h-full' : 'max-h-[calc(100vh-64px)]';

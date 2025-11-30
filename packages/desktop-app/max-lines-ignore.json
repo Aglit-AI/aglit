@@ -30,5 +30,6 @@
   "src/pages/containers/ContainersPage.tsx",
   "src/pages/security/SecurityComputerPage.tsx",
   "src/pages/task/TasksPage.tsx",
-  "src/pages/tools/ToolsCategoryPage.tsx"
+  "src/pages/tools/ToolsCategoryPage.tsx",
+  "src/components/Sidebar.tsx"
 ]

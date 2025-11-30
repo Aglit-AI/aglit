@@ -1,9 +1,4 @@
-import {
-  CallToolResult,
-  CREATE_TOOL_INPUT_SCHEMA,
-  ExtendedJSONSchema,
-  ToolBuilderRequest,
-} from '@aglit-ai/types';
+import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -21,7 +16,6 @@ type WriteToolResult = {
   toolId: string;
   toolPath: string;
   entryPoint: string;
-  type: 'script' | 'actions';
   createdFiles: string[];
   metadata: Record<string, unknown>;
   notes: string[];
@@ -29,8 +23,8 @@ type WriteToolResult = {
 };
 
 /**
- * Tool for creating runnable custom tools under ~/.aglit-ai/tools/<session-id>/<tool-id>/
- * Supports script-based tools (Node.js) and web automation workflows.
+ * Tool for creating custom tools under ~/.aglit-ai/tools/<session-id>/<tool-id>/
+ * All custom tools are main.sh scripts that can invoke other tools via the execute tool API.
  */
 export class CreateToolTool extends BaseAgentBuilderTool {
   get id(): string {
@@ -42,11 +36,11 @@ export class CreateToolTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Create a new tool under ~/.aglit-ai/tools/<session-id>/<tool-id>/. For scripts supply bash code for main.sh; for browser automations provide recorded browser tool actions in main.actions. Include commitId parameter to specify which git commit version to use when executing. Initialize git repo and commit changes to track versions.';
+    return 'Create a new custom tool under ~/.aglit-ai/tools/<session-id>/<tool-id>/. Custom tools are main.sh scripts that can invoke any other tool via the execute tool API. Environment variables AGLIT_AGENT_ID, AGLIT_SESSION_ID, AGLIT_SERVER_PORT, and AGLIT_API_URL are available for making API calls.';
   }
 
   get shortDescription(): string {
-    return 'Create runnable custom tools on disk';
+    return 'Create custom tools';
   }
 
   get categories(): string[] {
@@ -62,7 +56,38 @@ export class CreateToolTool extends BaseAgentBuilderTool {
   }
 
   get inputSchema() {
-    return CREATE_TOOL_INPUT_SCHEMA as unknown as ExtendedJSONSchema;
+    return {
+      type: 'object' as const,
+      additionalProperties: false,
+      properties: {
+        name: {
+          type: 'string',
+          description: 'Display name for the tool.',
+        },
+        description: {
+          type: 'string',
+          description: 'Detailed explanation of tool behaviour.',
+        },
+        categories: {
+          type: 'array',
+          description:
+            'Tool categories. Prefer domain or app names (for example "github.com", "Slack", "finance") and reuse the same label for related tools whenever possible.',
+          items: {
+            type: 'string',
+          },
+          minItems: 1,
+        },
+        inputSchema: {
+          type: 'object',
+          description: 'JSON schema describing the tool inputs.',
+        },
+        outputSchema: {
+          type: 'object',
+          description: 'JSON schema describing the tool outputs.',
+        },
+      },
+      required: ['name', 'description', 'categories', 'inputSchema', 'outputSchema'],
+    } as unknown as ExtendedJSONSchema;
   }
 
   get outputSchema() {
@@ -76,9 +101,8 @@ export class CreateToolTool extends BaseAgentBuilderTool {
         },
         entryPoint: {
           type: 'string',
-          description: 'Primary script that should be executed to run the tool',
+          description: 'Primary script that should be executed to run the tool (main.sh)',
         },
-        type: { type: 'string', enum: ['script', 'actions'], description: 'Created tool type' },
         createdFiles: {
           type: 'array',
           items: { type: 'string' },
@@ -95,7 +119,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
         },
         commitId: { type: 'string', description: 'Git commit ID for this version' },
       },
-      required: ['toolId', 'toolPath', 'entryPoint', 'type'],
+      required: ['toolId', 'toolPath', 'entryPoint'],
     };
   }
 
@@ -104,11 +128,10 @@ export class CreateToolTool extends BaseAgentBuilderTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      const args = rawArgs as ToolBuilderRequest;
-      const { name, description, categories, type, inputSchema, outputSchema } = args;
+      const { name, description, categories, inputSchema, outputSchema } = rawArgs;
 
-      if (!name || !description || !type) {
-        return this.createErrorResult('name, description, and type are required fields.');
+      if (!name || !description) {
+        return this.createErrorResult('name and description are required fields.');
       }
 
       if (
@@ -139,7 +162,6 @@ export class CreateToolTool extends BaseAgentBuilderTool {
         name,
         description,
         categories,
-        type,
         inputSchema,
         outputSchema,
         sessionId: context?.sessionId,
@@ -155,7 +177,6 @@ export class CreateToolTool extends BaseAgentBuilderTool {
               name,
               description,
               categories,
-              type,
               inputSchema,
               outputSchema,
             },
@@ -170,7 +191,6 @@ export class CreateToolTool extends BaseAgentBuilderTool {
       const messageParts = [
         `Tool "${name}" created successfully`,
         `Tool ID: ${creation.toolId}`,
-        `Type: ${creation.type}`,
         `Entry point: ${creation.entryPoint}`,
         `Location: ${creation.toolPath}`,
       ];
@@ -196,7 +216,6 @@ export class CreateToolTool extends BaseAgentBuilderTool {
     name: string;
     description: string;
     categories: string[];
-    type: string;
     inputSchema: Record<string, unknown>;
     outputSchema: Record<string, unknown>;
     sessionId?: string;
@@ -219,65 +238,65 @@ export class CreateToolTool extends BaseAgentBuilderTool {
     const createdFiles: string[] = [];
     const notes: string[] = [];
 
-    let entryPoint = '';
-    let metadata: Record<string, unknown> = {
+    // Create main.sh with template that shows how to invoke other tools
+    const mainShPath = path.join(toolPath, 'main.sh');
+    const defaultContent = `#!/bin/bash
+
+# Custom tool: ${params.name}
+# ${params.description}
+#
+# Environment variables available:
+#   AGLIT_AGENT_ID    - Agent ID for API calls
+#   AGLIT_SESSION_ID  - Session ID for tracking
+#   AGLIT_SERVER_PORT - Server port (default 49152)
+#   AGLIT_API_URL     - Full API URL (http://localhost:\${AGLIT_SERVER_PORT})
+#   AGLIT_TOOL_ID     - This tool's ID
+#   AGLIT_TOOL_DIR    - This tool's directory
+#
+# Example: invoke another tool
+# invoke_tool() {
+#   local tool_name="$1"
+#   local tool_args="$2"
+#   curl -s -X POST "\${AGLIT_API_URL}/agents/\${AGLIT_AGENT_ID}/tools/execute" \\
+#     -H "Content-Type: application/json" \\
+#     -d "{
+#       \\"params\\": {
+#         \\"name\\": \\"\${tool_name}\\",
+#         \\"arguments\\": \${tool_args}
+#       }
+#     }"
+# }
+#
+# Example usage:
+# invoke_tool "p1_browser_navigate" '{"url": "https://example.com"}'
+
+# TODO: implement your tool logic here
+echo "Tool not yet implemented"
+exit 1
+`;
+    fs.writeFileSync(mainShPath, defaultContent, { encoding: 'utf-8', mode: 0o755 });
+    createdFiles.push('main.sh');
+    const entryPoint = 'main.sh';
+
+    const metadata: Record<string, unknown> = {
       name: params.name,
       description: params.description,
       categories: params.categories,
-      type: params.type,
       sessionId,
       storagePath: `${sessionId}/${toolId}`,
       inputSchema: params.inputSchema,
       outputSchema: params.outputSchema,
+      entryPoint,
     };
-
-    if (params.type === 'script') {
-      const mainShPath = path.join(toolPath, 'main.sh');
-      const defaultContent = '#!/bin/bash\n\n# TODO: implement your tool logic here.\n';
-      fs.writeFileSync(mainShPath, defaultContent, { encoding: 'utf-8', mode: 0o755 });
-      createdFiles.push('main.sh');
-      entryPoint = 'main.sh';
-
-      metadata = {
-        ...metadata,
-        entryPoint,
-      };
-
-      notes.push(
-        'Edit main.sh to customize behaviour. It is executable and runs directly from the tool directory.'
-      );
-    } else {
-      const actionsPath = path.join(toolPath, 'main.actions');
-      const actionsPayload = {
-        version: 1,
-        description: params.description,
-        actions: [],
-        notes: [
-          'Each action receives (inputs, history). Reference previous results via history[index].output.*',
-          'Populate the actions array with browser tool invocations and provide required inputs.',
-        ],
-      };
-      fs.writeFileSync(actionsPath, JSON.stringify(actionsPayload, null, 2), 'utf-8');
-      createdFiles.push('main.actions');
-      entryPoint = 'main.actions';
-
-      metadata = {
-        ...metadata,
-        entryPoint,
-      };
-
-      notes.push(
-        'Populate main.actions with browser tool calls. Each action can reference prior outputs via the history object.'
-      );
-    }
 
     const metadataPath = path.join(toolPath, 'metadata.json');
     fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2), 'utf-8');
     createdFiles.push('metadata.json');
 
     notes.push(
-      'Use update_tool to iterate on the entry script or supporting assets within this folder.'
+      'Edit main.sh to implement your tool logic. Use the invoke_tool helper to call other tools.'
     );
+    notes.push('Use update_tool to iterate on the script or add supporting files.');
 
     // Create git commit
     let commitId: string | undefined;
@@ -297,13 +316,13 @@ export class CreateToolTool extends BaseAgentBuilderTool {
       toolId,
       toolPath,
       entryPoint,
-      type: params.type as 'script' | 'actions',
       createdFiles,
       metadata,
       notes,
       commitId,
     };
   }
+
   private generateToolId(
     name: string,
     toolsRoot: string,

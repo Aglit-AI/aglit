@@ -113,11 +113,6 @@ export function buildSessionAssetUrl(candidate: string | null | undefined): stri
   return undefined;
 }
 
-const isSecureBrowserContext =
-  typeof window !== 'undefined' && typeof window.location !== 'undefined'
-    ? window.location.protocol === 'https:'
-    : false;
-
 const isElectronEnvironment = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
 
 const getPortForProtocol = (protocol: string, explicitPort?: string): string => {
@@ -193,7 +188,7 @@ const rewriteForBrowserCsp = (src: string): string => {
     return src;
   }
 
-  const { protocol: pageProtocol, hostname: pageHostname, origin: pageOrigin } = window.location;
+  const { protocol: pageProtocol, hostname: pageHostname, origin: _pageOrigin } = window.location;
 
   try {
     const url = new URL(src);

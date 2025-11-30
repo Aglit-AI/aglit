@@ -9,6 +9,7 @@ import {
   DeleteUserResponse,
   Plan,
   Provider,
+  OAuthProvider,
 } from '@aglit-ai/types';
 import { StorageInterface } from '@aglit-ai/types';
 import { SystemSettingsService } from '../system-settings-service';
@@ -71,6 +72,7 @@ export class UserInformationService {
       }
 
       const now = new Date().toISOString();
+      const provider = this.normalizeOAuthProvider(matchingSession.user.provider);
       const user: User = {
         id: userId,
         email: matchingSession.user.email,
@@ -78,6 +80,7 @@ export class UserInformationService {
         lastName: matchingSession.user.lastName,
         createdAt: now,
         updatedAt: now,
+        provider,
         plan: 'Free',
         isAutomaticRenewalDisabled: false,
       };
@@ -99,7 +102,7 @@ export class UserInformationService {
    * Create a new user
    */
   async createUser(request: CreateUserRequest): Promise<CreateUserResponse> {
-    const { email, firstName, lastName } = request;
+    const { email, firstName, lastName, provider } = request;
 
     // Check if user with email already exists
     const existingUser = await this.getUserByEmail(email);
@@ -115,6 +118,7 @@ export class UserInformationService {
       lastName,
       createdAt: now,
       updatedAt: now,
+      provider: this.normalizeOAuthProvider(provider),
       // Initialize with Pro plan
       plan: 'Pro',
       isAutomaticRenewalDisabled: false,
@@ -275,10 +279,20 @@ export class UserInformationService {
         email,
         firstName: 'Unknown',
         lastName: 'User',
+        provider: 'google',
       });
 
       return response.user;
     }
+  }
+
+  private normalizeOAuthProvider(
+    provider: string | OAuthProvider | undefined | null
+  ): OAuthProvider {
+    if (provider === 'apple') {
+      return 'apple';
+    }
+    return 'google';
   }
 
   /**

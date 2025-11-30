@@ -107,15 +107,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     const context = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder);
     return context.defaultInitialMessage || 'Build an agent for me';
   }, []);
-  const taskBuilderDefaultPhrase = useMemo(() => {
-    const context = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.taskBuilder);
-    return context.defaultInitialMessage || 'Help me build a task';
-  }, []);
-
   const agents = useAgentStore(state => state.agents);
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
   const openSettings = useSettingsStore(state => state.openSettings);
-  const [remoteConfigStatus, setRemoteConfigStatus] = useState<Record<string, boolean>>({});
+  const [_remoteConfigStatus, setRemoteConfigStatus] = useState<Record<string, boolean>>({});
   const fetchPreferredProvider = useCallback(async (): Promise<{
     provider: Provider;
     model: string | null;
@@ -179,27 +174,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     },
     []
   );
-
-  const openBuildTaskDialog = useCallback(async () => {
-    try {
-      const { provider, model } = await fetchPreferredProvider();
-      setSessionProvider(provider);
-      setSessionModel(model);
-      setSessionAgentId(AGLIT_ASSISTANT_ID);
-      applyRootAgentContext(ROOT_AGENT_CONTEXT_IDS.taskBuilder, taskBuilderDefaultPhrase);
-      setSessionInitialMessage('');
-      setSessionInitialSession(null);
-      setSessionAutoLaunch(false);
-      setChatDialogKey(prev => prev + 1);
-      setShowChatDialog(true);
-      console.log('openBuildTaskDialog', { agentId: AGLIT_ASSISTANT_ID });
-    } catch (error) {
-      console.error('❌ [HomePage] Failed to open task builder:', error);
-      setSessionProvider(preferredProviderRef.current);
-      setSessionModel(preferredModelRef.current);
-      applyRootAgentContext(ROOT_AGENT_CONTEXT_IDS.taskBuilder, taskBuilderDefaultPhrase);
-    }
-  }, [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider, taskBuilderDefaultPhrase]);
 
   const openBuildAgentDialog = useCallback(async () => {
     try {

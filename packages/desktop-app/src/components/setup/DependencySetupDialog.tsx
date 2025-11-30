@@ -12,7 +12,7 @@ import {
 } from '@/utils/setupChecks';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
-import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Loader2 } from 'lucide-react';
 
@@ -26,7 +26,6 @@ export function DependencySetupDialog({ isOpen, onClose, onComplete }: Dependenc
   useWhyDidYouUpdate('DependencySetupDialog', { isOpen });
 
   const [status, setStatus] = useState<DependencySetupStatus | null>(null);
-  const [isRefreshing, setIsRefreshing] = useState(false);
   const [isFinishing, setIsFinishing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [terminalKey, setTerminalKey] = useState(0);
@@ -51,12 +50,9 @@ export function DependencySetupDialog({ isOpen, onClose, onComplete }: Dependenc
       return;
     }
 
-    setIsRefreshing(true);
-    refreshDependencyStatus()
-      .catch(() => {
-        /* handled */
-      })
-      .finally(() => setIsRefreshing(false));
+    refreshDependencyStatus().catch(() => {
+      /* handled */
+    });
   }, [isOpen, refreshDependencyStatus]);
 
   const launchDependencyTerminal = useCallback(async () => {

@@ -19,12 +19,9 @@ export interface ToolDirectoryInfo {
   indexEntry: ToolIndexEntry;
 }
 
-export type EntryPointType = 'main-js' | 'main-sh' | 'main-actions' | 'unknown';
-
 export interface EntryPointInfo {
   absolutePath: string;
   relativePath: string;
-  type: EntryPointType;
 }
 
 function normalizeRelativePath(...segments: string[]): string {
@@ -199,54 +196,14 @@ export function resolveToolDirectory(
 }
 
 export function resolveEntryPoint(toolDir: string): EntryPointInfo | null {
-  const metadataPath = path.join(toolDir, 'metadata.json');
-  const candidatePaths: Array<{ relative: string; type: EntryPointType }> = [];
-
-  if (fs.existsSync(metadataPath)) {
-    try {
-      const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
-      if (
-        metadata &&
-        typeof metadata.entryPoint === 'string' &&
-        metadata.entryPoint.trim().length > 0
-      ) {
-        const relative = metadata.entryPoint.trim();
-        const absolute = path.join(toolDir, relative);
-        const type: EntryPointType = relative.endsWith('.sh')
-          ? 'main-sh'
-          : relative.endsWith('.js')
-            ? 'main-js'
-            : relative.endsWith('.actions')
-              ? 'main-actions'
-              : 'unknown';
-        if (fs.existsSync(absolute)) {
-          return {
-            absolutePath: absolute,
-            relativePath: relative,
-            type,
-          };
-        }
-      }
-    } catch (error) {
-      console.warn('⚠️ [tool-filesystem] Failed to read metadata for entry point:', error);
-    }
+  // Custom tools only support main.sh
+  const mainShPath = path.join(toolDir, 'main.sh');
+  if (fs.existsSync(mainShPath)) {
+    return {
+      absolutePath: mainShPath,
+      relativePath: 'main.sh',
+    };
   }
-
-  candidatePaths.push({ relative: 'main.js', type: 'main-js' });
-  candidatePaths.push({ relative: 'main.sh', type: 'main-sh' });
-  candidatePaths.push({ relative: 'main.actions', type: 'main-actions' });
-
-  for (const candidate of candidatePaths) {
-    const absolute = path.join(toolDir, candidate.relative);
-    if (fs.existsSync(absolute)) {
-      return {
-        absolutePath: absolute,
-        relativePath: candidate.relative,
-        type: candidate.type,
-      };
-    }
-  }
-
   return null;
 }
 

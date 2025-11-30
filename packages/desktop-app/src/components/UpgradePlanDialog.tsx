@@ -697,37 +697,3 @@ To manage payment methods or cancel your subscription, please contact support@ag
 }
 
 // Export just the upgrade button without dialog for use in other components
-function UpgradeButton({
-  currentTier,
-  className = '',
-  size = 'md',
-  variant = 'primary',
-  children,
-}: Omit<UpgradePlanDialogProps, 'currentPlan'>) {
-  const [isOpen, setIsOpen] = useState(false);
-
-  return (
-    <>
-      <GradientButton
-        variant={variant}
-        size={size}
-        className={className}
-        onClick={() => setIsOpen(true)}
-      >
-        <Crown className="h-4 w-4" />
-        {children || 'Update Plan'}
-      </GradientButton>
-
-      <Dialog
-        isOpen={isOpen}
-        onClose={() => setIsOpen(false)}
-        title="Upgrade Your Plan"
-        maxWidth="4xl"
-      >
-        <p className="text-center text-blue-100/70">
-          Upgrade dialog content will be implemented here.
-        </p>
-      </Dialog>
-    </>
-  );
-}

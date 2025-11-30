@@ -3,7 +3,6 @@ import { type ReactNode, memo } from 'react';
 import type { LiveStream } from '@aglit-ai/types';
 
 import { LiveStreamDebugButton } from './LiveStreamDebugger';
-import { WindowControlButtons } from './WindowControlButtons';
 import type { LiveStreamInteractionMode, LiveStreamWindowVariant } from './live-stream-props';
 
 // Re-export for backwards compatibility
@@ -133,7 +132,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
 
   return (
     <div className={headerClasses}>
-      <div className="flex min-w-0 flex-1 items-center gap-1.5" style={{ maxWidth: '75%' }}>
+      <div className="flex min-w-0 flex-1 items-center gap-1.5" style={{ maxWidth: '66.67%' }}>
         {/* Traffic light controls temporarily disabled
         {showControls && !isPreview && (
           <WindowControlButtons onClose={onClose} onMinimize={onMinimize} onExpand={onExpand} />

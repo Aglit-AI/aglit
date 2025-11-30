@@ -12,27 +12,7 @@ import { create } from 'zustand';
 import api from '../hooks/api';
 import { ensureAgentName } from '../utils/agentName';
 
-// Default contexts for each tool
-const DEFAULT_TOOL_CONTEXTS: Partial<Record<ToolName, string>> = {
-  // Google Workspace tools
-  google_calendar_list: 'Schedule meetings and manage calendar events',
-  google_drive_list: 'Organize and locate important documents',
-  google_gmail_list: 'Help with professional email management and reading',
-  google_gmail_send: 'Send professional emails and manage communication',
-  google_find_contact: 'Find and manage contacts in Google Workspace',
-};
-
 // Helper function to get tool context with fallback to default
-const getToolContext = (
-  toolName: ToolName,
-  agentContexts?: Partial<Record<ToolName, AgentToolContext>>
-): string => {
-  return (
-    agentContexts?.[toolName]?.customDescription ||
-    DEFAULT_TOOL_CONTEXTS[toolName] ||
-    `Use the ${toolName} tool`
-  );
-};
 
 type AgentScope = 'local' | 'personal' | 'team' | 'organization';
 

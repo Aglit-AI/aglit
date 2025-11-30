@@ -59,7 +59,14 @@ module.exports = [
     },
     rules: {
       // TypeScript specific rules
-      '@typescript-eslint/no-unused-vars': 'off',
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        {
+          argsIgnorePattern: '^_',
+          varsIgnorePattern: '^_',
+          caughtErrorsIgnorePattern: '^_',
+        },
+      ],
       'no-unused-vars': 'off',
       '@typescript-eslint/no-explicit-any': 'warn',
       '@typescript-eslint/explicit-function-return-type': 'off',
@@ -94,18 +101,22 @@ module.exports = [
       'no-restricted-syntax': [
         'error',
         {
-          selector: "BinaryExpression[operator='+'][left.type='CallExpression'][left.callee.object.name='process'][left.callee.property.name='cwd'][right.type='Literal'][right.value*='dist-electron']",
-          message: 'Use PathManager.getMCPStandalonePath() instead of process.cwd() + "dist-electron" for Electron compatibility'
+          selector:
+            "BinaryExpression[operator='+'][left.type='CallExpression'][left.callee.object.name='process'][left.callee.property.name='cwd'][right.type='Literal'][right.value*='dist-electron']",
+          message:
+            'Use PathManager.getMCPStandalonePath() instead of process.cwd() + "dist-electron" for Electron compatibility',
         },
         {
           selector: "Literal[value*='mcp-stdio-server.js']",
-          message: 'Use PathManager.getMCPStandalonePath() instead of hardcoded MCP standalone paths for Electron compatibility'
+          message:
+            'Use PathManager.getMCPStandalonePath() instead of hardcoded MCP standalone paths for Electron compatibility',
         },
         {
           selector: "TemplateLiteral > TemplateElement[value.raw*='dist-electron']",
-          message: 'Use PathManager.getAppInstallationPath() instead of hardcoded dist-electron paths for Electron compatibility'
-        }
-      ]
+          message:
+            'Use PathManager.getAppInstallationPath() instead of hardcoded dist-electron paths for Electron compatibility',
+        },
+      ],
     },
     settings: {
       react: {

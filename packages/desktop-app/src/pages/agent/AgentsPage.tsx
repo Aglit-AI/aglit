@@ -111,13 +111,6 @@ const isEvaluationToolId = (toolId: string): toolId is (typeof EVALUATION_TOOL_I
 const toExamplePhrase = (input?: string | AgentExamplePhrase | null): AgentExamplePhrase | null =>
   normalizeExamplePhrase(input);
 
-const normalizeExamplePhrases = (
-  phrases?: Array<string | AgentExamplePhrase> | AgentExamplePhrase[] | null
-): AgentExamplePhrase[] =>
-  normalizeExamplePhraseList(
-    (phrases as Array<string | AgentExamplePhrase | null | undefined> | null) ?? null
-  );
-
 const sanitizeExamplePhrases = (
   phrases: Array<string | AgentExamplePhrase>
 ): AgentExamplePhrase[] => normalizeExamplePhraseList(phrases);
@@ -464,7 +457,6 @@ export function AgentsPage() {
     agents,
     currentAgentId,
     upsertAgentFromConfig,
-    createAgent,
     renameAgent,
     setCurrentAgent,
     setAgentTools,
@@ -519,7 +511,6 @@ export function AgentsPage() {
   const setAgentExamplePhrases = useAgentStore(state => state.setAgentExamplePhrases);
   const setAgentStartDirectory = useAgentStore(state => state.setAgentStartDirectory);
   const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConfig);
-  const setAgentRemoteAccess = useAgentStore(state => state.setAgentRemoteAccess);
   const setAgentAssets = useAgentStore(state => state.setAgentAssets);
 
   // Count agents by category
@@ -606,30 +597,6 @@ export function AgentsPage() {
   );
 
   // Group agents by category
-  const groupedAgents = useMemo(() => {
-    const groups: Record<string, AgentListItem[]> = {};
-
-    transformedAgents.forEach(agent => {
-      const category = agent.categories?.[0] || 'Uncategorized';
-      if (!groups[category]) {
-        groups[category] = [];
-      }
-      groups[category].push(agent);
-    });
-
-    // Sort categories: prioritize Default first, then alphabetical
-    const categoryOrder = ['Default'];
-    const sortedCategories = Object.keys(groups).sort((a, b) => {
-      const aIndex = categoryOrder.indexOf(a);
-      const bIndex = categoryOrder.indexOf(b);
-      if (aIndex !== -1 && bIndex !== -1) return aIndex - bIndex;
-      if (aIndex !== -1) return -1;
-      if (bIndex !== -1) return 1;
-      return a.localeCompare(b);
-    });
-
-    return { groups, sortedCategories };
-  }, [transformedAgents]);
 
   // Filter agents based on active category and search query
   const filteredAgents = useMemo((): AgentListItem[] => {
@@ -727,7 +694,6 @@ export function AgentsPage() {
   }, [agentsError]);
 
   // All categories are accessible (no permission restrictions for categories)
-  const hasFullTabAccess = true;
 
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [evaluationToolsEnabled, setEvaluationToolsEnabled] = useState<boolean>(false);
@@ -771,8 +737,6 @@ export function AgentsPage() {
   const currentAgentStatus = useAgentStatusStore(state =>
     currentAgentId ? state.getAgentStatus(currentAgentId) : null
   );
-  const remoteAccessEnabled =
-    currentAgentStatus?.remoteMcpEnabled || currentAgentStatus?.remotePublicChatEnabled || false;
   const connectorsOnline = Boolean(
     currentAgentStatus?.remoteMcpEnabled &&
       (currentAgentStatus?.tunnelUrl || currentAgentStatus?.remotePublicChatDomain)
@@ -887,8 +851,8 @@ export function AgentsPage() {
   }, [agentConfig?.securityConfig, securityConfigDraft]);
 
   // Settings modal state
-  const [showSettingsModal, setShowSettingsModal] = useState(false);
-  const [editingName, setEditingName] = useState('');
+  const [_showSettingsModal, _setShowSettingsModal] = useState(false);
+  const [_editingName, _setEditingName] = useState('');
   const [toolTestModalState, setToolTestModalState] = useState<{ isOpen: boolean; tool?: any }>({
     isOpen: false,
   });
@@ -1281,7 +1245,7 @@ export function AgentsPage() {
   const [launchSessionInitialMessage, setLaunchSessionInitialMessage] = useState('');
   const [launchSessionAutoLaunch, setLaunchSessionAutoLaunch] = useState(false);
   const [launchChatDialogKey, setLaunchChatDialogKey] = useState(0);
-  const [launchSessionProviderArgs, setLaunchSessionProviderArgs] = useState<string[]>([]);
+  const [launchSessionProviderArgs, _setLaunchSessionProviderArgs] = useState<string[]>([]);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const [systemDefaultProvider, setSystemDefaultProvider] = useState<Provider>('claude');
@@ -2233,42 +2197,6 @@ export function AgentsPage() {
     [current, setAgentSecurityConfig, setSecurityConfigDraft]
   );
 
-  const handleRenameAgent = async () => {
-    if (!current || !editingName.trim()) return;
-    try {
-      // Update backend first using the unified API call pattern
-      await api.call({
-        method: 'PUT',
-        path: '/agents/:agentId',
-        params: { agentId: current.id },
-        body: { name: editingName.trim() },
-      });
-      // Update local store
-      renameAgent(current.id, editingName.trim());
-      setShowSettingsModal(false);
-    } catch (e) {
-      console.error('Failed to rename agent:', e);
-    }
-  };
-
-  const handleDeleteAgent = async () => {
-    if (!current) return;
-    if (confirm('Are you sure you want to delete this agent? This action cannot be undone.')) {
-      try {
-        await deleteAgentMutation.mutateAsync(current.id);
-        setShowSettingsModal(false);
-
-        // Update the Zustand store to remove the deleted agent
-        useAgentStore.setState(state => ({
-          agents: state.agents.filter(a => a.id !== current.id),
-          currentAgentId: state.currentAgentId === current.id ? null : state.currentAgentId,
-        }));
-      } catch (e) {
-        console.warn('Delete agent failed', e);
-      }
-    }
-  };
-
   const handleLaunchAgent = useCallback(
     async (agentId: string, examplePhrase?: AgentExamplePhrase | string) => {
       const agent = agents.find(a => a.id === agentId);
@@ -2524,8 +2452,6 @@ export function AgentsPage() {
 
     const enhancePhrases =
       builderUpdateExamplePhrases.length > 0 ? builderUpdateExamplePhrases : [];
-
-    const isPublished = currentAgentStatus?.remotePublicChatEnabled;
 
     const baseActions: ActionConfig[] = [
       {

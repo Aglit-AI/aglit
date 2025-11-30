@@ -46,7 +46,6 @@ export function DetailsTab({
   systemProvider,
 }: DetailsTabProps) {
   const isSystemAgent = item?.categories?.includes('System') ?? false;
-  const hasChanges = true; // TODO: Implement change detection
   const [providerMenuOpen, setProviderMenuOpen] = React.useState(false);
   const [examplePhrasesPage, setExamplePhrasesPage] = React.useState(1);
   const EXAMPLE_PHRASES_PER_PAGE = 5;

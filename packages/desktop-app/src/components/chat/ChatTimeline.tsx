@@ -668,17 +668,6 @@ const renderToolContentBlocks = (
 };
 
 // Memoized carousel item to prevent re-renders during scroll
-const ExamplePhraseButton = memo(
-  ({ phrase, onSelect }: { phrase: string; onSelect: (phrase: string) => void }) => (
-    <button
-      type="button"
-      onClick={() => onSelect(phrase)}
-      className="shrink-0 w-[calc(33.333%-0.5rem)] min-w-[120px] snap-start rounded-lg border border-sky-400/40 bg-slate-900/80 px-3 py-2 text-xs sm:text-sm font-medium text-sky-200 hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
-    >
-      "{phrase}"
-    </button>
-  )
-);
 
 const MessageItem = memo(
   ({
@@ -709,11 +698,6 @@ const MessageItem = memo(
     const isUserMessage = message.role === 'user';
     const isAssistantMessage = message.role === 'assistant';
     const isSystemMessage = message.role === 'system';
-    const timestamp =
-      message.timestamp instanceof Date
-        ? message.timestamp.toISOString()
-        : String(message.timestamp);
-    const messageKey = `${timestamp}-${index}`;
     const messageText =
       typeof message.content === 'string'
         ? message.content
@@ -723,7 +707,6 @@ const MessageItem = memo(
               .map((item: any) => item.text)
               .join('\n')
           : '';
-    const messageHasRenderableContent = hasRenderableContent((message as any)?.content);
     const isSyntheticAssistant =
       isAssistantMessage &&
       Boolean((message?.metadata as Record<string, unknown> | undefined)?.synthetic === true);
@@ -1192,27 +1175,6 @@ export const ChatTimeline = memo(function ChatTimeline({
     [onExamplePhraseSelect]
   );
 
-  const scrollCompactCarousel = useCallback((direction: 'prev' | 'next') => {
-    const node = compactCarouselRef.current;
-    if (!node) {
-      return;
-    }
-    const children = node.children;
-    if (children.length === 0) {
-      return;
-    }
-    const maxIndex = children.length - 1;
-    if (direction === 'next') {
-      carouselIndexRef.current = Math.min(carouselIndexRef.current + 1, maxIndex);
-    } else {
-      carouselIndexRef.current = Math.max(carouselIndexRef.current - 1, 0);
-    }
-    const targetChild = children[carouselIndexRef.current] as HTMLElement | null;
-    if (targetChild) {
-      targetChild.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-    }
-  }, []);
-
   const handleExamplePrev = useCallback(() => {
     if (examplePhraseCount <= visibleExampleCount) {
       return;
@@ -1395,8 +1357,6 @@ export const ChatTimeline = memo(function ChatTimeline({
     inDialog: boolean = false
   ): React.JSX.Element | null => {
     const isToolExpanded = forceExpanded || expandedTools.has(Number(toolKey));
-    const isArgsExpanded = forceExpanded || expandedArgs.has(Number(toolKey));
-    const isBrowserExecution = isBrowserToolExecution(execution);
     const rawToolName = execution.toolName || 'Unnamed tool';
     const formattedToolName = formatToolName(rawToolName);
     const displayToolName =
@@ -1423,20 +1383,6 @@ export const ChatTimeline = memo(function ChatTimeline({
     })();
     const flattenedArgsLines = hasDetailedArgs ? flattenStructuredData(rawArgs, 'arguments') : [];
     const fullArgsText = flattenedArgsLines.join('\n');
-    const argsPreview = hasDetailedArgs
-      ? (() => {
-          let previewLines = flattenedArgsLines;
-          if (previewLines.length > 5) {
-            previewLines = [...previewLines.slice(0, 5), '…'];
-          }
-          let preview = previewLines.join('\n');
-          const MAX_PREVIEW_CHARS = 360;
-          if (preview.length > MAX_PREVIEW_CHARS) {
-            preview = `${preview.slice(0, MAX_PREVIEW_CHARS).trimEnd()}…`;
-          }
-          return preview;
-        })()
-      : '';
     const fullToolData = (execution as any).fullToolData;
     const rawResultData =
       (fullToolData && typeof fullToolData === 'object'
@@ -1462,16 +1408,6 @@ export const ChatTimeline = memo(function ChatTimeline({
           })()
         : toolContentItems;
     const resultPreview = previewText;
-    const previewBrowserItems = isToolExpanded
-      ? []
-      : previewContentItems.filter(
-          (contentItem: any) =>
-            contentItem && typeof contentItem === 'object' && contentItem.type !== 'text'
-        );
-    const browserContentBlock =
-      !isToolExpanded && isBrowserExecution && previewBrowserItems.length > 0
-        ? renderToolContentBlocks(previewBrowserItems, null)
-        : null;
     const expandedPlainText = getToolExpandedPlainText(
       toolContentItems,
       resultPreview,
@@ -1516,90 +1452,6 @@ export const ChatTimeline = memo(function ChatTimeline({
         }
       }
       return null;
-    };
-
-    type ScreenshotPreview = {
-      src: string;
-      link?: string;
-    };
-
-    const SCREENSHOT_META_KEYS = [
-      'screenshotPath',
-      'latestScreenshot',
-      'sessionAssetUri',
-      'thumbnailPath',
-      'thumbnail',
-      'capturePath',
-      'sharedPath',
-    ] as const;
-
-    const asRecord = (value: unknown): Record<string, unknown> | null =>
-      value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
-
-    const extractScreenshotCandidatesFromRecord = (
-      record?: Record<string, unknown> | null
-    ): string[] => {
-      if (!record) {
-        return [];
-      }
-      const candidates: string[] = [];
-      SCREENSHOT_META_KEYS.forEach(key => {
-        const value = record[key];
-        if (typeof value === 'string' && value.trim().length > 0) {
-          candidates.push(value.trim());
-        }
-      });
-      const nestedMeta = asRecord((record as Record<string, unknown>)._meta);
-      if (nestedMeta) {
-        candidates.push(...extractScreenshotCandidatesFromRecord(nestedMeta));
-      }
-      return candidates;
-    };
-
-    const collectScreenshotCandidates = (execution: ToolExecutionRecord): string[] => {
-      const potentialRecords = [
-        asRecord(execution.metadata as Record<string, unknown> | null | undefined),
-        asRecord((execution as any)?._meta),
-        asRecord((execution.result as any)?._meta),
-        asRecord((execution.result as any)?.metadata),
-        asRecord((execution as any)?.fullToolData?.response?._meta),
-        asRecord((execution as any)?.fullToolData?.response?.metadata),
-      ];
-
-      const seen = new Set<string>();
-      const candidates: string[] = [];
-      potentialRecords.forEach(record => {
-        extractScreenshotCandidatesFromRecord(record).forEach(value => {
-          if (!seen.has(value)) {
-            seen.add(value);
-            candidates.push(value);
-          }
-        });
-      });
-      return candidates;
-    };
-
-    const resolveScreenshotPreview = (execution: ToolExecutionRecord): ScreenshotPreview | null => {
-      const candidates = collectScreenshotCandidates(execution);
-      if (candidates.length === 0) {
-        return null;
-      }
-      const resolved = resolveSessionAssetSrc(candidates);
-      const preferred = resolved ?? candidates[0];
-      if (!preferred) {
-        return null;
-      }
-      const linkCandidate =
-        resolved ??
-        candidates.find(
-          candidate => candidate.startsWith('http://') || candidate.startsWith('https://')
-        ) ??
-        preferred;
-
-      return {
-        src: preferred,
-        link: linkCandidate,
-      };
     };
 
     const extractReasonFromObject = (
@@ -1775,7 +1627,6 @@ export const ChatTimeline = memo(function ChatTimeline({
       pendingMatches || (execution.requiresApproval && execution.approvalStatus === 'pending')
     );
     const showPendingState = awaitingApproval && !isExecuting;
-    const showApprovalControls = Boolean(awaitingApproval && onApproveTool && onRejectTool);
 
     const resultContainerClass = execution.isError
       ? 'border-red-500/40 bg-red-500/15'
@@ -2342,7 +2193,6 @@ export const ChatTimeline = memo(function ChatTimeline({
     const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
     const toolId = resolveToolId(execution);
     const isOpenTerminalTool = toolId.includes('open') && toolId.includes('terminal');
-    const isTypeTool = toolId.includes('type');
     const hasInteractiveTerminalSession =
       isTerminalTool &&
       typeof executionMetadata?.terminalSessionId === 'string' &&
@@ -2796,30 +2646,6 @@ export const ChatTimeline = memo(function ChatTimeline({
   }, [items, session.id, renderTimelineItem]);
 
   if (items.length === 0) {
-    const trimmedDescription = (() => {
-      if (agentShortDescription && agentShortDescription.trim()) {
-        return agentShortDescription.trim();
-      }
-      const sessionContext = session.sessionContext;
-      if (sessionContext && typeof sessionContext === 'object') {
-        const metaRecord = sessionContext as unknown as Record<string, unknown>;
-        const candidate =
-          (typeof metaRecord['agentShortDescription'] === 'string'
-            ? (metaRecord['agentShortDescription'] as string)
-            : undefined) ??
-          (typeof metaRecord['summary'] === 'string'
-            ? (metaRecord['summary'] as string)
-            : undefined) ??
-          (typeof metaRecord['description'] === 'string'
-            ? (metaRecord['description'] as string)
-            : undefined);
-        if (candidate && candidate.trim()) {
-          return candidate.trim();
-        }
-      }
-      return null;
-    })();
-
     const thinkingBanner = showStreamingBanner ? (
       <div className="mt-6 flex w-full justify-start px-1 sm:px-3">
         <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">

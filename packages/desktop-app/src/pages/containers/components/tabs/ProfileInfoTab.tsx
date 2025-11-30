@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AlertCircle, CheckCircle, Shield } from 'lucide-react';
 
@@ -49,7 +49,7 @@ export function ProfileInfoTab({
   const [profileName, setProfileName] = useState(item.name);
   const [profileDescription, setProfileDescription] = useState(item.description ?? '');
   const [categoriesInput, setCategoriesInput] = useState((item.categories || []).join(', '));
-  const [saving, setSaving] = useState(false);
+  const [_saving, setSaving] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 

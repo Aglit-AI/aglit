@@ -1,14 +1,12 @@
 import { Dialog } from '@/components/Dialog';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
-import appDocs from '@/content/tools/app-tools.md?raw';
-import browserDocs from '@/content/tools/browser-tools.md?raw';
 import mcpDocs from '@/content/tools/mcp-tools.md?raw';
 import shellDocs from '@/content/tools/shell-tools.md?raw';
 import toolDocs from '@/content/tools/tools.md?raw';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-export type ToolDocumentationSection = 'browser-tools' | 'shell-tools' | 'app-tools' | 'mcp-tools';
+export type ToolDocumentationSection = 'shell-tools' | 'mcp-tools';
 
 type DocTabId = 'overview' | 'apis';
 
@@ -19,9 +17,7 @@ const DOC_TABS: Array<{ id: DocTabId; label: string }> = [
 
 const INCLUDE_PATTERN = /<!--\s*include:([\w.-]+)\s*-->/g;
 const includeLookup: Record<string, string> = {
-  'browser-tools.md': browserDocs,
   'shell-tools.md': shellDocs,
-  'app-tools.md': appDocs,
   'mcp-tools.md': mcpDocs,
 };
 
@@ -60,9 +56,7 @@ export function ToolDocumentationDialog({
         'update-tool',
         'invoke-tool',
         'delete-tool',
-        'browser-tools',
         'shell-tools',
-        'app-tools',
         'mcp-tools',
       ];
       if (apiSections.includes(sectionId)) {

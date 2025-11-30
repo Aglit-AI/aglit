@@ -8,9 +8,9 @@ import { RefreshCcw, Sparkles, X } from 'lucide-react';
 import { DelegationRecord } from '../stores/delegationStore';
 import { MCPTool } from '../types/toolTypes';
 import {
-    CustomConversationTag,
-    RecentConversationContext,
-    RecentConversationsPanel,
+  CustomConversationTag,
+  RecentConversationContext,
+  RecentConversationsPanel,
 } from './RecentConversationsPanel';
 
 interface AgentHighlight {
@@ -158,7 +158,7 @@ const toConversationSummary = (id: string, params: SummaryOverrides): Conversati
   };
 };
 
-const LiveTestPanel = memo(function LiveTestPanel({
+export const LiveTestPanel = memo(function LiveTestPanel({
   highlights,
   isLoading,
   onTestTool,

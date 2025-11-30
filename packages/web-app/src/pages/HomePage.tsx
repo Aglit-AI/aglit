@@ -24,6 +24,7 @@ import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
 import {
   consumeOAuthState,
   ensureHostSessionCookies,
+  getAppleOAuthRedirectUri,
   getOAuthRedirectUri,
   useAuth,
 } from '../hooks/useAuth';
@@ -36,7 +37,7 @@ const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
 const ROOT_AGENT_ID = 'root-agent';
 
 function MarketingHomePage() {
-  const { user, isLoading: authLoading, signIn, signOut, checkAuth } = useAuth();
+  const { user, isLoading: authLoading, signIn, signInWithApple, signOut, checkAuth } = useAuth();
   useStartupSplash(!authLoading);
   const navigate = useNavigate();
   const [isMobileApp, setIsMobileApp] = useState(false);
@@ -110,13 +111,122 @@ function MarketingHomePage() {
     }
   }, [authLoading, user]);
 
-  // Handle OAuth callback
+  // Handle OAuth callback (Google and Apple)
   useEffect(() => {
     const handleOAuthCallback = async () => {
       const params = new URLSearchParams(window.location.search);
+
+      // Check for Apple OAuth callback (Apple uses form_post, so tokens come via query params from our server redirect)
+      const appleIdToken = params.get('apple_id_token');
+      const appleCode = params.get('apple_code');
+      const appleFirstName = params.get('apple_first_name');
+      const appleLastName = params.get('apple_last_name');
+      const appleError = params.get('apple_error');
+
+      // Check for Google OAuth callback
       const code = params.get('code');
       const state = params.get('state');
 
+      // Handle Apple error
+      if (appleError) {
+        console.error('Apple Sign In error:', appleError);
+        navigate('/', { replace: true });
+        return;
+      }
+
+      // Handle Apple OAuth callback
+      if (appleIdToken) {
+        try {
+          // Verify state for Apple
+          const appleState = params.get('state');
+          const isNativeFlow = typeof appleState === 'string' && appleState.includes('::native::');
+          const savedState = consumeOAuthState();
+
+          // Apple state is prefixed with 'apple::'
+          if (!isNativeFlow && savedState && savedState !== appleState) {
+            console.error('Invalid Apple OAuth state');
+            navigate('/', { replace: true });
+            return;
+          }
+
+          // Call create-with-oauth with Apple provider
+          const redirectUri = getAppleOAuthRedirectUri();
+          const response = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({
+              provider: 'apple',
+              identityToken: appleIdToken,
+              authorizationCode: appleCode || undefined,
+              redirectUri,
+              firstName: appleFirstName || undefined,
+              lastName: appleLastName || undefined,
+            }),
+          });
+
+          if (response.ok) {
+            const data = await response.json();
+            if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
+              alert(data.seatWarning);
+            }
+
+            if (data.sessionId && typeof window !== 'undefined') {
+              const isAppHost = window.location.hostname === 'app.aglit.ai';
+              try {
+                const syncPayload = {
+                  sessionId: data.sessionId,
+                  csrfToken: data.csrfToken,
+                  accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
+                  refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
+                  accessTokenExpiresAt:
+                    typeof data.accessTokenExpiresAt === 'string'
+                      ? data.accessTokenExpiresAt
+                      : null,
+                };
+
+                if (isAppHost) {
+                  ensureHostSessionCookies({
+                    sessionId: data.sessionId,
+                    csrfToken: data.csrfToken,
+                    accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
+                    refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
+                    accessTokenExpiresAt:
+                      typeof data.accessTokenExpiresAt === 'string'
+                        ? data.accessTokenExpiresAt
+                        : null,
+                  });
+                }
+
+                await fetch(
+                  isAppHost
+                    ? USER_SESSION_SYNC_PATH
+                    : `${APP_CHAT_BASE_URL}${USER_SESSION_SYNC_PATH}`,
+                  {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify(syncPayload),
+                  }
+                );
+              } catch (syncError) {
+                console.warn('Failed to sync session cookie:', syncError);
+              }
+            }
+            navigate('/', { replace: true });
+            await checkAuth();
+          } else {
+            console.error('Apple OAuth failed:', await response.text());
+            navigate('/', { replace: true });
+          }
+        } catch (error) {
+          console.error('Apple OAuth callback error:', error);
+          navigate('/', { replace: true });
+        }
+        return;
+      }
+
+      // Handle Google OAuth callback
       if (code && state) {
         try {
           // Verify state
@@ -127,13 +237,13 @@ function MarketingHomePage() {
             return;
           }
 
-          // Exchange code for tokens
+          // Exchange code for tokens (Google flow)
           const redirectUri = getOAuthRedirectUri();
           const response = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',
-            body: JSON.stringify({ authorizationCode: code, redirectUri }),
+            body: JSON.stringify({ provider: 'google', authorizationCode: code, redirectUri }),
           });
 
           if (response.ok) {
@@ -247,6 +357,11 @@ function MarketingHomePage() {
     signIn();
   }, [setShowCompactMenu, signIn]);
 
+  const startAppleOAuthFlow = useCallback(() => {
+    setShowCompactMenu(false);
+    signInWithApple();
+  }, [setShowCompactMenu, signInWithApple]);
+
   const openBuilderChat = useCallback(
     (contextId: RootAgentContextId) => {
       if (typeof window === 'undefined') {
@@ -347,7 +462,7 @@ function MarketingHomePage() {
                 ) : (
                   <button
                     type="button"
-                    onClick={startOAuthFlow}
+                    onClick={() => setShowCompactMenu(true)}
                     className="flex items-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-300/90 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300"
                   >
                     <LogIn className="h-4 w-4" />
@@ -376,7 +491,7 @@ function MarketingHomePage() {
                 <div className="flex items-center gap-2 sm:gap-3">
                   {!user ? (
                     <button
-                      onClick={startOAuthFlow}
+                      onClick={() => setShowCompactMenu(true)}
                       className="flex items-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-4 py-2 text-xs font-medium text-blue-300/90 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300 sm:text-sm"
                     >
                       <LogIn className="h-4 w-4" />
@@ -572,17 +687,45 @@ function MarketingHomePage() {
                   </>
                 ) : (
                   <>
-                    <button
-                      type="button"
-                      onClick={startOAuthFlow}
-                      className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
-                    >
-                      <span className="flex items-center gap-3">
-                        <LogIn className="h-5 w-5" />
-                        <span>Sign In with Google</span>
-                      </span>
-                      <ArrowRight className="h-4 w-4" />
-                    </button>
+                    <div className="space-y-3">
+                      {/* Google Sign In Button - White background with colored logo */}
+                      <button
+                        type="button"
+                        onClick={startOAuthFlow}
+                        className="flex w-full items-center justify-center gap-3 rounded-xl bg-white px-4 py-3 text-sm font-semibold text-slate-700 shadow-lg transition-all duration-300 hover:bg-slate-100"
+                      >
+                        <svg className="h-5 w-5" viewBox="0 0 24 24">
+                          <path
+                            fill="#4285F4"
+                            d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                          />
+                          <path
+                            fill="#34A853"
+                            d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                          />
+                          <path
+                            fill="#FBBC05"
+                            d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                          />
+                          <path
+                            fill="#EA4335"
+                            d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                          />
+                        </svg>
+                        <span>Sign in with Google</span>
+                      </button>
+                      {/* Apple Sign In Button - Black background with white logo */}
+                      <button
+                        type="button"
+                        onClick={startAppleOAuthFlow}
+                        className="flex w-full items-center justify-center gap-3 rounded-xl bg-black px-4 py-3 text-sm font-semibold text-white shadow-lg transition-all duration-300 hover:bg-slate-900"
+                      >
+                        <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
+                          <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
+                        </svg>
+                        <span>Sign in with Apple</span>
+                      </button>
+                    </div>
                   </>
                 )}
               </div>
@@ -776,7 +919,7 @@ function MarketingHomePage() {
                       >
                         Privacy Policy
                       </a>
-                      . An active OpenAI or Anthropic subscription is required to use Aglit AI.
+                      .
                     </p>
                   </>
                 )}

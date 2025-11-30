@@ -129,8 +129,6 @@ export function InteractiveTerminal({
     }
   }, [onStatusChange, session, terminalState.status]);
 
-  const canRestart = Boolean(session) && !launching && !busy;
-
   const wrapperClasses = useMemo(() => {
     const base =
       'space-y-3 rounded-2xl border border-slate-700/60 bg-slate-950/60 p-4 shadow-inner shadow-slate-900/40';

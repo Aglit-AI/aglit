@@ -40,7 +40,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     refresh,
     save,
   } = useProviderSetup();
-  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [_isRefreshing, setIsRefreshing] = useState(false);
   const { addToast } = useToastStore();
 
   useEffect(() => {

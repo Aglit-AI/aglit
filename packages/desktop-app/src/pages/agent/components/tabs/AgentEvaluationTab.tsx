@@ -2,25 +2,22 @@ import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAge
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import {
-    SessionConversation,
-    Provider as SessionProvider
-} from '@aglit-ai/types';
+import { SessionConversation, Provider as SessionProvider } from '@aglit-ai/types';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import {
-    CartesianGrid,
-    Line,
-    LineChart,
-    ResponsiveContainer,
-    Tooltip,
-    XAxis,
-    YAxis,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
 } from 'recharts';
 
-import { ChatDialog } from '../../../../components/chat/dialog/ChatDialog';
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
 import { GradientButton } from '../../../../components/GradientButton';
+import { ChatDialog } from '../../../../components/chat/dialog/ChatDialog';
 import { FlexibleTabs } from '../../../../components/layouts/FlexibleTabs';
 import api from '../../../../hooks/api';
 import { Agent } from '../../../../stores/agentStore';
@@ -150,8 +147,8 @@ export function AgentEvaluation({
     }
     return resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentEvaluator, serialized);
   }, [agent]);
-  const [promptSets, setPromptSets] = useState<PromptSet[]>([]);
-  const [promptSetsLoading, setPromptSetsLoading] = useState(false);
+  const [_promptSets, setPromptSets] = useState<PromptSet[]>([]);
+  const [_promptSetsLoading, setPromptSetsLoading] = useState(false);
   const [promptSetDialogOpen, setPromptSetDialogOpen] = useState(false);
   const [activePromptSet, setActivePromptSet] = useState<PromptSet | null>(null);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
@@ -622,58 +619,11 @@ export function AgentEvaluation({
     return map;
   }, [evaluationEntries]);
 
-  const handleRunEvaluations = useCallback(() => {
-    if (!agent) {
-      return;
-    }
-
-    const examplePhraseCandidates = Array.isArray(agent.examplePhrases)
-      ? (agent.examplePhrases as Array<{ phrase?: string } | string>)
-      : [];
-    const examplePhrases = examplePhraseCandidates
-      .map(phrase => {
-        if (typeof phrase === 'string') {
-          return phrase.trim();
-        }
-        const text = typeof phrase?.phrase === 'string' ? phrase.phrase : '';
-        return text.trim();
-      })
-      .filter(Boolean);
-
-    const phrasesSection =
-      examplePhrases.length > 0
-        ? examplePhrases.map((phrase, index) => `${index + 1}. ${phrase}`).join('\n')
-        : 'No example phrases were provided. If necessary, identify representative tasks before testing.';
-
-    const promptSegments = [
-      `You are the Agent Evaluator. Run a comprehensive quality evaluation for the agent "${agent.name}" (ID: ${agent.id}).`,
-      'For each example phrase below:\n- Use the `test_agent` tool to execute the agent with that phrase.\n- Wait 45–60 seconds for the run to complete and logs to flush.\n- Inspect the resulting session with `view_session`, capturing tool usage, errors, and responses.',
-      `Example phrases:\n${phrasesSection}`,
-      'While reviewing the runs, note:\n- Tool executions that failed or produced incorrect output.\n- Missing guardrails or risky behavior.\n- Latency, reasoning gaps, or other regressions.\n- Additional edge cases worth testing.',
-      'After completing all runs, submit a consolidated evaluation with `submit_evaluation` that includes:\n- An overall score (0-100) with justification.\n- Specific feedback on failures and opportunities.\n- Recommendations for next steps or follow-up tests.',
-    ];
-
-    const provider = resolveRetryProvider();
-    setRunEvaluationsDialog({
-      isOpen: true,
-      prompt: promptSegments.join('\n\n'),
-      provider,
-      promptSetId: null,
-    });
-  }, [agent, resolveRetryProvider]);
-
   const handleRunEvaluationsForPromptSet = useCallback(
     (promptSet: PromptSet) => {
       if (!agent) {
         return;
       }
-
-      const phrases = promptSet.prompts.map(item => (item?.phrase || '').trim()).filter(Boolean);
-
-      const phrasesSection =
-        phrases.length > 0
-          ? phrases.map((phrase, index) => `${index + 1}. ${phrase}`).join('\n')
-          : 'This prompt set does not have any prompts yet. Add prompts before running evaluations.';
 
       const promptSegments = [
         `You are the Agent Evaluator. Run a targeted evaluation for the agent "${agent.name}" (ID: ${agent.id}) using the prompt set "${promptSet.name}" (ID: ${promptSet.id}).`,
@@ -695,11 +645,6 @@ export function AgentEvaluation({
     [agent, resolveRetryProvider]
   );
 
-  const handleOpenPromptSet = useCallback((promptSet: PromptSet) => {
-    setActivePromptSet(promptSet);
-    setPromptSetDialogOpen(true);
-  }, []);
-
   // Handle viewing session
   const handleViewSession = async (sessionId: string, agentId: string) => {
     const cacheKey = getSessionCacheKey(sessionId, agentId);
@@ -716,35 +661,6 @@ export function AgentEvaluation({
       setSelectedSession(conversation);
       setViewerOpen(true);
     }
-  };
-
-  const handleTryAgain = async (entry: EvaluationEntry) => {
-    if (!entry.agentId) {
-      return;
-    }
-
-    let conversation: SessionConversation | null = null;
-
-    if (entry.sessionId) {
-      const cacheKey = getSessionCacheKey(entry.sessionId, entry.agentId);
-      conversation = sessionCache[cacheKey] || null;
-
-      if (!conversation) {
-        const fetchedConversation = await fetchSessionData(entry.sessionId, entry.agentId);
-        if (fetchedConversation) {
-          conversation = fetchedConversation;
-          setSessionCache(prev => ({ ...prev, [cacheKey]: fetchedConversation }));
-        }
-      }
-    }
-
-    const provider = resolveRetryProvider(conversation);
-
-    setRetryInitialSession(conversation);
-    setRetryAgentId(entry.agentId);
-    setRetryProvider(provider);
-    setRetryDialogKey(prev => prev + 1);
-    setRetryDialogOpen(true);
   };
 
   const handleOpenDetails = (entry: EvaluationEntry) => {
@@ -785,14 +701,6 @@ export function AgentEvaluation({
       });
   };
 
-  const handleCloseDetails = () => {
-    setDetailsOpen(false);
-    setDetailsEntry(null);
-    setDetailsSession(null);
-    setDetailsError(null);
-    setDetailsLoading(false);
-  };
-
   const lastUserRequest = useMemo(() => {
     if (!detailsSession?.messages) {
       return null;
@@ -824,77 +732,6 @@ export function AgentEvaluation({
   }, [scoreTrend, evaluationPage, evaluationPageSize]);
 
   const totalPages = Math.ceil(scoreTrend.length / evaluationPageSize);
-
-  const promptSetToggle = evaluationToggleDisabled ? null : (
-    <div className="flex items-center gap-3">
-      <span className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-        {evaluationToolsEnabled ? 'Enabled' : 'Disabled'}
-      </span>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={evaluationToolsEnabled}
-        aria-label="Toggle Submit Evaluation tools"
-        onClick={() => {
-          onEvaluationToolsToggle(!evaluationToolsEnabled);
-        }}
-        className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
-          evaluationToolsEnabled ? 'bg-emerald-500' : 'bg-neutral-300 dark:bg-neutral-700'
-        } cursor-pointer`}
-      >
-        <span
-          className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-            evaluationToolsEnabled ? 'translate-x-5' : 'translate-x-1'
-          }`}
-        />
-      </button>
-    </div>
-  );
-
-  const promptSetsSection = (
-    <DetailSectionCard
-      title="Prompt Sets"
-      description="Group reusable prompts for structured evaluations."
-      headerRight={promptSetToggle}
-    >
-      {promptSetsLoading ? (
-        <div className="py-8 text-center text-sm text-neutral-500 dark:text-neutral-400">
-          Loading prompt sets…
-        </div>
-      ) : promptSets.length === 0 ? (
-        <div className="py-8 text-center text-sm text-neutral-500 dark:text-neutral-400">
-          No prompt sets found. Create a prompt set to organize evaluation prompts.
-        </div>
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {promptSets.map(set => {
-            const evaluationCount = evaluationsByPromptSet.get(set.id)?.length ?? 0;
-            return (
-              <button
-                key={set.id}
-                onClick={() => handleOpenPromptSet(set)}
-                className="flex flex-col items-start gap-2 rounded-xl border border-neutral-200 bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md dark:border-neutral-700 dark:bg-neutral-900 dark:hover:border-sky-500/60"
-              >
-                <div className="text-sm font-semibold text-neutral-800 dark:text-neutral-100">
-                  {set.name}
-                </div>
-                {set.description ? (
-                  <p className="text-xs text-neutral-500 dark:text-neutral-400 line-clamp-2">
-                    {set.description}
-                  </p>
-                ) : null}
-                <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                  {set.prompts.length} prompt{set.prompts.length === 1 ? '' : 's'} ·{' '}
-                  {evaluationCount} evaluation{evaluationCount === 1 ? '' : 's'}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </DetailSectionCard>
-  );
-
   const activePromptSetEvaluations = useMemo(() => {
     if (!activePromptSet) {
       return [] as EvaluationEntry[];

@@ -42,10 +42,3 @@ export const sessionDebugLog = (...args: unknown[]): void => {
   // eslint-disable-next-line no-console
   console.log(...args);
 };
-
-const sessionDebugWarn = (...args: unknown[]): void => {
-  if (ENABLE_SESSION_DEBUG_LOGS) {
-    // eslint-disable-next-line no-console
-    console.warn(...args);
-  }
-};

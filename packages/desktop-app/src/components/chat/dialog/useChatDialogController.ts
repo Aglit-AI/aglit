@@ -42,7 +42,6 @@ import {
   useLiveStreamStore,
   type SessionStreamMap,
 } from '../../../stores/liveStreamStore';
-import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
@@ -75,97 +74,6 @@ const terminalControllerLog = (...args: unknown[]): void => {
   if (ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS) {
     console.log('[ChatDialogController]', ...args);
   }
-};
-
-const sanitizeTerminalStreamId = (value: string): string => value.replace(/[^a-zA-Z0-9_-]+/g, '_');
-
-const canonicalTerminalId = (value: string | null | undefined): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  // Strip 'terminal-' prefix to avoid double-prefixing (backend generates IDs as 'terminal-UUID')
-  const stripped = trimmed.replace(/^terminal[-_:]?/i, '');
-  const resolved = stripped && stripped.length > 0 ? stripped : trimmed;
-  const sanitized = sanitizeTerminalStreamId(resolved);
-  return sanitized.length > 0 ? sanitized : null;
-};
-
-const VIDEO_PATH_REGEX = /\.(mp4|mov|m4v|webm|mkv|avi)$/i;
-const isVideoAssetPath = (value?: string | null): boolean =>
-  typeof value === 'string' && VIDEO_PATH_REGEX.test(value.trim());
-
-const STREAM_URL_KEYS = [
-  'url',
-  'pageUrl',
-  'currentUrl',
-  'href',
-  'location',
-  'lastUrl',
-  'initialUrl',
-  'canonicalUrl',
-];
-
-const coerceSnapshotUrl = (value: unknown): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  return /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) ? trimmed : null;
-};
-
-const extractUrlFromSnapshotRecord = (record?: Record<string, unknown> | null): string | null => {
-  if (!record) {
-    return null;
-  }
-  for (const key of STREAM_URL_KEYS) {
-    const candidate = coerceSnapshotUrl(record[key]);
-    if (candidate) {
-      return candidate;
-    }
-  }
-
-  const pageOverview =
-    record.pageOverview && typeof record.pageOverview === 'object'
-      ? (record.pageOverview as Record<string, unknown>)
-      : null;
-  if (
-    pageOverview &&
-    pageOverview.page &&
-    typeof pageOverview.page === 'object' &&
-    pageOverview.page !== null
-  ) {
-    const candidate = coerceSnapshotUrl((pageOverview.page as Record<string, unknown>).url);
-    if (candidate) {
-      return candidate;
-    }
-  }
-
-  if (record.page && typeof record.page === 'object' && record.page !== null) {
-    const candidate = coerceSnapshotUrl((record.page as Record<string, unknown>).url);
-    if (candidate) {
-      return candidate;
-    }
-  }
-
-  return null;
-};
-
-const resolveSnapshotUrl = (
-  snapshot: LiveStream,
-  mediaMetadata?: Record<string, unknown> | null
-): string | null => {
-  const snapshotRecord = snapshot as unknown as Record<string, unknown>;
-  return (
-    extractUrlFromSnapshotRecord(snapshotRecord) ??
-    extractUrlFromSnapshotRecord(mediaMetadata ?? null)
-  );
 };
 
 type StreamEvent = {
@@ -217,26 +125,6 @@ const toAgentSummary = (input: Agent | AgentConfig | null | undefined): ChatAgen
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
-
-const collectMetadataRecords = (...values: unknown[]): Record<string, unknown>[] => {
-  const records: Record<string, unknown>[] = [];
-  values.forEach(value => {
-    const record = asRecord(value);
-    if (!record) {
-      return;
-    }
-    records.push(record);
-    const nestedData = asRecord(record.data);
-    if (nestedData) {
-      records.push(nestedData);
-    }
-    const nestedMetadata = asRecord(record.metadata);
-    if (nestedMetadata) {
-      records.push(nestedMetadata);
-    }
-  });
-  return records;
-};
 
 const stripLeadingRoleLabel = (value: string): string => {
   const trimmed = value.trimStart();
@@ -1000,19 +888,6 @@ const extractToolOutputText = (result: unknown): string | null => {
   return null;
 };
 
-const limitTextLength = (value: string, maxLength = 6000) =>
-  value.length <= maxLength ? value : value.slice(value.length - maxLength);
-
-const getMessageSignature = (messages: SessionConversation['messages']): string => {
-  if (!messages || messages.length === 0) {
-    return '0';
-  }
-  const last = messages[messages.length - 1];
-  const lastTimestamp =
-    last?.timestamp instanceof Date ? last.timestamp.getTime() : Number(new Date(last?.timestamp));
-  return `${messages.length}:${messages[0]?.role ?? ''}:${last?.role ?? ''}:${lastTimestamp || 0}`;
-};
-
 type ControllerConfig = Omit<ChatDialogProps, 'messagePlaceholder' | 'allowSessionActions'>;
 
 export type AttachmentPayload = SessionMessageAttachment & {
@@ -1107,7 +982,6 @@ export function useChatDialogController({
   }, [initialSession?.id, sessionId]);
 
   // Track locked streams to prevent status regression
-  const streamStatusLocksRef = useRef<Set<string>>(new Set());
   const liveStreamHydrationStateRef = useRef<
     Record<string, { inflight: boolean; lastHydratedAt: number; hydratedOnce: boolean }>
   >({});
@@ -1202,8 +1076,6 @@ export function useChatDialogController({
   const clearLiveStream = useLiveStreamStore(state => state.clearStream);
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
   const endedSessionsMap = useSessionStreamingStore(state => state.endedSessions);
-  const markActive = useSessionStreamingStore(state => state.markActive);
-  const markComplete = useSessionStreamingStore(state => state.markComplete);
   const markSessionEnded = useSessionStreamingStore(state => state.markSessionEnded);
   // Use same derivation as targetSessionId in SSE subscription to avoid race condition
   // where events are stored under one key but read under another
@@ -1216,8 +1088,6 @@ export function useChatDialogController({
     null;
   const liveStreamMapRaw = useSessionLiveStreams(effectiveSessionId);
   const deferredLiveStreamMap = useDeferredValue(liveStreamMapRaw);
-  const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
-
   const refreshQueuedMessages = useCallback(
     async (targetSessionId?: string) => {
       const activeSessionId =
@@ -1697,36 +1567,6 @@ export function useChatDialogController({
       const normalized = sanitizeConversationUserMessages(
         dedupeSessionToolExecutions(conversation)
       );
-      const toMillis = (value: unknown): number | undefined => {
-        if (!value) return undefined;
-        if (value instanceof Date) return value.getTime();
-        if (typeof value === 'number') return value;
-        if (typeof value === 'string') {
-          const parsed = new Date(value);
-          if (!Number.isNaN(parsed.getTime())) {
-            return parsed.getTime();
-          }
-        }
-        return undefined;
-      };
-      const lastMessage = Array.isArray(normalized.messages)
-        ? normalized.messages[normalized.messages.length - 1]
-        : undefined;
-      const fallbackStart =
-        normalized.startTime instanceof Date
-          ? normalized.startTime.getTime()
-          : toMillis(normalized.startTime);
-      const lastActivityMs =
-        toMillis(normalized.lastActivity) ??
-        toMillis(lastMessage?.timestamp) ??
-        fallbackStart ??
-        Date.now();
-      const contextAgentName =
-        normalized.sessionContext &&
-        typeof (normalized.sessionContext as unknown as Record<string, unknown>).agentName ===
-          'string'
-          ? ((normalized.sessionContext as unknown as Record<string, unknown>).agentName as string)
-          : undefined;
       sessionContextRef.current[normalized.id] = {
         sessionId: normalized.id,
         agentId: normalized.agentId,
@@ -1740,7 +1580,6 @@ export function useChatDialogController({
       sessionEventsRef.current[normalized.id] = conversationToEvents(normalized);
       appendPendingMessages(normalized.id);
       rebuildConversationFromEvents(normalized.id);
-      const existingEvents = sessionEventsManager.getSessionEvents(normalized.id);
       processedEventCountsRef.current[normalized.id] = 0;
       delete liveProcessedEventBufferRef.current[normalized.id];
       applySnapshotsToLiveStreamStore(
@@ -1753,7 +1592,6 @@ export function useChatDialogController({
       );
     },
     [appendPendingMessages, rebuildConversationFromEvents, applySnapshotsToLiveStreamStore]
-    // markActive is a Zustand store method and is stable, no need to include in deps
   );
 
   const resolveInitSessionPath = useCallback(
@@ -1903,9 +1741,6 @@ export function useChatDialogController({
           );
         }
 
-        const storeState = useSessionStreamingStore.getState();
-        const endedSessions = storeState.endedSessions;
-
         let snapshotEntries = snapshotValues
           .map(snapshot => snapshotToLiveStreamEvent(snapshot, targetSessionId, targetAgentId))
           .filter((entry): entry is LiveStream => Boolean(entry));
@@ -2028,8 +1863,6 @@ export function useChatDialogController({
           }
         }
 
-        let appliedSnapshotState = false;
-
         if (snapshotEntries.length > 0) {
           const hasRunningEntry = snapshotEntries.some(
             entry => entry.status !== 'ended' && entry.status !== 'error'
@@ -2054,7 +1887,6 @@ export function useChatDialogController({
           } else {
             markSessionEnded(targetSessionId);
           }
-          appliedSnapshotState = true;
         }
 
         if (events.length > 0) {
@@ -2069,7 +1901,6 @@ export function useChatDialogController({
                 return;
               }
               useLiveStreamStore.getState().ingestEvent(targetSessionId, event, targetAgentId);
-              appliedSnapshotState = true;
             });
         }
       } catch (error) {
@@ -2173,76 +2004,6 @@ export function useChatDialogController({
     [agentId, resolveGetSessionPath, hydrateSessionLiveStreams, initializeSessionFromConversation]
   );
 
-  const prefillForkedLiveStreams = useCallback(
-    (conversation: SessionConversation, sourceSessionId: string) => {
-      if (!conversation || !sourceSessionId) {
-        return;
-      }
-
-      const liveStreamStoreState = useLiveStreamStore.getState();
-      const existingStreams = liveStreamStoreState.streams[sourceSessionId];
-      if (existingStreams && Object.keys(existingStreams).length > 0) {
-        return;
-      }
-
-      const entries: LiveStream[] = [];
-      const coerceTimestamp = (value: Date | string | number | undefined): number => {
-        if (value instanceof Date) {
-          return value.getTime();
-        }
-        if (typeof value === 'number') {
-          return value;
-        }
-        if (typeof value === 'string') {
-          const parsed = new Date(value);
-          if (!Number.isNaN(parsed.getTime())) {
-            return parsed.getTime();
-          }
-        }
-        return Date.now();
-      };
-
-      // Tool executions no longer create live stream entries directly
-      // Backend sends LiveStream with frames[] via SSE
-
-      entries.forEach(entry => {
-        updateLiveStream(sourceSessionId, entry);
-      });
-
-      // If we restored an interactive terminal stream, mark session active and leave running
-      const metadataRecord = asRecord(conversation.metadata);
-      const metadataTerminal = metadataRecord ? asRecord(metadataRecord['terminal']) : null;
-      let terminalSessionId: string | undefined;
-      const metadataTerminalSessionId =
-        metadataTerminal && typeof metadataTerminal['terminalSessionId'] === 'string'
-          ? (metadataTerminal['terminalSessionId'] as string)
-          : null;
-      if (metadataTerminalSessionId && metadataTerminalSessionId.trim().length > 0) {
-        terminalSessionId = metadataTerminalSessionId;
-      }
-      if (!terminalSessionId) {
-        const executionTerminal = conversation.toolExecutions?.find(
-          exec =>
-            exec.metadata?.terminalSessionId && typeof exec.metadata.terminalSessionId === 'string'
-        );
-        if (executionTerminal?.metadata?.terminalSessionId) {
-          terminalSessionId = executionTerminal.metadata.terminalSessionId;
-        }
-      }
-
-      if (terminalSessionId) {
-        const trimmedTerminalId = terminalSessionId.trim();
-        if (!trimmedTerminalId) {
-          return;
-        }
-        const liveStreamStoreState = useLiveStreamStore.getState();
-        const terminalStream = liveStreamStoreState.streams[sourceSessionId]?.[trimmedTerminalId];
-      }
-    },
-    [agentId]
-    // updateLiveStream is a Zustand store method and is stable
-  );
-
   useEffect(() => {
     if (!isOpen || !forkSessionId) {
       return;
@@ -2285,9 +2046,8 @@ export function useChatDialogController({
     if (forkHydratedRef.current) {
       return;
     }
-    prefillForkedLiveStreams(currentSession, forkedFromSessionId);
     forkHydratedRef.current = true;
-  }, [currentSession, forkedFromSessionId, prefillForkedLiveStreams]);
+  }, [currentSession, forkedFromSessionId]);
 
   const resolveApproveToolPath = useCallback(
     (toolExecutionId: string, targetAgentId: string | null | undefined) => {
@@ -2530,15 +2290,6 @@ export function useChatDialogController({
     sessionId,
   ]);
 
-  // Update streaming store title when session is hydrated
-  useEffect(() => {
-    if (!isOpen || !currentSession?.id || !currentSession?.title) {
-      return;
-    }
-    const targetSessionId = currentSession.id;
-    const title = currentSession.title;
-  }, [isOpen, currentSession?.id, currentSession?.title]);
-
   const resetAndClose = useCallback(() => {
     setMessage('');
     setErrorBanner(null);
@@ -2548,7 +2299,6 @@ export function useChatDialogController({
   const handleApproveTool = useCallback(
     async (toolExecutionId: string) => {
       if (!pendingToolApproval) return;
-      const targetSessionId = sessionIdRef.current ?? storeSessionKey ?? null;
       try {
         setApprovingToolId(toolExecutionId);
         setPendingToolApproval(prev => {
@@ -2606,7 +2356,6 @@ export function useChatDialogController({
   const handleRejectTool = useCallback(
     async (toolExecutionId: string) => {
       if (!pendingToolApproval) return;
-      const targetSessionId = sessionIdRef.current ?? storeSessionKey ?? null;
       try {
         setPendingToolApproval(null);
         const path = resolveRejectToolPath(toolExecutionId, agentId);
@@ -3044,7 +2793,7 @@ export function useChatDialogController({
             },
           ]);
         }
-        // Don't call markComplete - keep session active for approval workflow
+        // Keep session active while awaiting approval responses
         return;
       }
 

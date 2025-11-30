@@ -1,9 +1,9 @@
 /**
  * Authorization Service - Session management and authentication
- * Handles Google OAuth verification, session creation, and cookie validation
+ * Handles Google and Apple OAuth verification, session creation, and cookie validation
  */
 
-import { User } from '@aglit-ai/types';
+import type { OAuthProvider, User } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
 
 interface AuthSession {
@@ -36,6 +36,36 @@ interface GoogleOAuthTokenResponse {
   refresh_token?: string;
   expires_in?: number;
   id_token?: string;
+}
+
+// Apple Sign In types
+interface AppleUserInfo {
+  id: string; // Apple's unique user identifier (sub claim)
+  email: string;
+  emailVerified: boolean;
+  firstName?: string;
+  lastName?: string;
+}
+
+interface AppleTokenResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+  refresh_token?: string;
+  id_token: string;
+}
+
+interface AppleJWK {
+  kty: string;
+  kid: string;
+  use: string;
+  alg: string;
+  n: string;
+  e: string;
+}
+
+interface AppleJWKS {
+  keys: AppleJWK[];
 }
 
 export class AuthorizationService {
@@ -562,5 +592,366 @@ export class AuthorizationService {
       console.warn('⚠️ [AuthService] Failed to parse Google ID token payload', error);
       return null;
     }
+  }
+
+  // ==================== Apple Sign In Methods ====================
+
+  /**
+   * Verify Apple identity token and extract user info.
+   * Apple identity tokens are JWTs signed by Apple's keys.
+   */
+  async verifyAppleIdentityToken(
+    identityToken: string,
+    expectedClientId: string
+  ): Promise<AppleUserInfo | null> {
+    try {
+      // Decode header to get key ID
+      const [headerB64] = identityToken.split('.');
+      if (!headerB64) {
+        console.error('❌ [AuthService] Invalid Apple identity token format');
+        return null;
+      }
+
+      const header = JSON.parse(this.base64UrlDecode(headerB64)) as { kid?: string; alg?: string };
+      if (!header.kid || header.alg !== 'RS256') {
+        console.error('❌ [AuthService] Invalid Apple token header', {
+          kid: header.kid,
+          alg: header.alg,
+        });
+        return null;
+      }
+
+      // Fetch Apple's public keys
+      const publicKey = await this.fetchApplePublicKey(header.kid);
+      if (!publicKey) {
+        console.error('❌ [AuthService] Could not fetch Apple public key for kid:', header.kid);
+        return null;
+      }
+
+      // Verify signature and decode payload
+      const isValid = await this.verifyJWTSignature(identityToken, publicKey);
+      if (!isValid) {
+        console.error('❌ [AuthService] Apple identity token signature verification failed');
+        return null;
+      }
+
+      // Decode and validate payload
+      const [, payloadB64] = identityToken.split('.');
+      const payload = JSON.parse(this.base64UrlDecode(payloadB64!)) as {
+        iss?: string;
+        aud?: string;
+        exp?: number;
+        iat?: number;
+        sub?: string;
+        email?: string;
+        email_verified?: boolean | string;
+        is_private_email?: boolean | string;
+        nonce?: string;
+      };
+
+      // Validate issuer
+      if (payload.iss !== 'https://appleid.apple.com') {
+        console.error('❌ [AuthService] Invalid Apple token issuer:', payload.iss);
+        return null;
+      }
+
+      // Validate audience (client ID)
+      if (payload.aud !== expectedClientId) {
+        console.error('❌ [AuthService] Apple token audience mismatch', {
+          expected: expectedClientId,
+          received: payload.aud,
+        });
+        return null;
+      }
+
+      // Validate expiration
+      if (typeof payload.exp === 'number' && Date.now() >= payload.exp * 1000) {
+        console.error('❌ [AuthService] Apple identity token expired');
+        return null;
+      }
+
+      // Validate required fields
+      if (!payload.sub || !payload.email) {
+        console.error('❌ [AuthService] Apple token missing required fields');
+        return null;
+      }
+
+      const emailVerified = payload.email_verified === true || payload.email_verified === 'true';
+
+      console.log('✅ [AuthService] Apple identity token verified', {
+        sub: payload.sub.substring(0, 8) + '...',
+        email: payload.email,
+        emailVerified,
+      });
+
+      return {
+        id: payload.sub,
+        email: payload.email,
+        emailVerified,
+      };
+    } catch (error) {
+      console.error('❌ [AuthService] Error verifying Apple identity token:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Exchange Apple authorization code for tokens (for refresh token support)
+   */
+  async exchangeAppleAuthorizationCode(
+    authorizationCode: string,
+    clientId: string,
+    clientSecret: string,
+    redirectUri: string
+  ): Promise<{
+    accessToken: string;
+    refreshToken?: string;
+    idToken: string;
+    expiresIn: number;
+  } | null> {
+    try {
+      const response = await fetch('https://appleid.apple.com/auth/token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          client_id: clientId,
+          client_secret: clientSecret,
+          code: authorizationCode,
+          grant_type: 'authorization_code',
+          redirect_uri: redirectUri,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error('❌ [AuthService] Apple token exchange failed:', response.status, errorText);
+        return null;
+      }
+
+      const tokenData = (await response.json()) as AppleTokenResponse;
+
+      console.log('✅ [AuthService] Apple authorization code exchanged', {
+        hasAccessToken: !!tokenData.access_token,
+        hasRefreshToken: !!tokenData.refresh_token,
+        hasIdToken: !!tokenData.id_token,
+        expiresIn: tokenData.expires_in,
+      });
+
+      return {
+        accessToken: tokenData.access_token,
+        refreshToken: tokenData.refresh_token,
+        idToken: tokenData.id_token,
+        expiresIn: tokenData.expires_in,
+      };
+    } catch (error) {
+      console.error('❌ [AuthService] Error exchanging Apple authorization code:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Refresh Apple access token using refresh token
+   */
+  async refreshAppleToken(
+    refreshToken: string,
+    clientId: string,
+    clientSecret: string
+  ): Promise<{
+    accessToken: string;
+    expiresIn: number;
+  } | null> {
+    try {
+      const response = await fetch('https://appleid.apple.com/auth/token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          client_id: clientId,
+          client_secret: clientSecret,
+          refresh_token: refreshToken,
+          grant_type: 'refresh_token',
+        }),
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error('❌ [AuthService] Apple token refresh failed:', response.status, errorText);
+        return null;
+      }
+
+      const tokenData = (await response.json()) as AppleTokenResponse;
+
+      console.log('✅ [AuthService] Apple token refreshed', {
+        hasAccessToken: !!tokenData.access_token,
+        expiresIn: tokenData.expires_in,
+      });
+
+      return {
+        accessToken: tokenData.access_token,
+        expiresIn: tokenData.expires_in,
+      };
+    } catch (error) {
+      console.error('❌ [AuthService] Error refreshing Apple token:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Generate Apple client secret JWT.
+   * Apple requires a JWT signed with your private key as the client_secret.
+   */
+  async generateAppleClientSecret(
+    teamId: string,
+    clientId: string,
+    keyId: string,
+    privateKeyPem: string
+  ): Promise<string> {
+    const now = Math.floor(Date.now() / 1000);
+    const expiry = now + 15777000; // ~6 months (maximum allowed)
+
+    const header = {
+      alg: 'ES256',
+      kid: keyId,
+    };
+
+    const payload = {
+      iss: teamId,
+      iat: now,
+      exp: expiry,
+      aud: 'https://appleid.apple.com',
+      sub: clientId,
+    };
+
+    const headerB64 = this.base64UrlEncode(JSON.stringify(header));
+    const payloadB64 = this.base64UrlEncode(JSON.stringify(payload));
+    const signatureInput = `${headerB64}.${payloadB64}`;
+
+    // Import the private key
+    const privateKey = await this.importApplePrivateKey(privateKeyPem);
+
+    // Sign with ECDSA P-256 SHA-256
+    const signature = await crypto.subtle.sign(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      privateKey,
+      new TextEncoder().encode(signatureInput)
+    );
+
+    const signatureB64 = this.base64UrlEncode(new Uint8Array(signature));
+
+    return `${signatureInput}.${signatureB64}`;
+  }
+
+  // ==================== Apple Helper Methods ====================
+
+  private async fetchApplePublicKey(kid: string): Promise<CryptoKey | null> {
+    try {
+      const response = await fetch('https://appleid.apple.com/auth/keys');
+      if (!response.ok) {
+        console.error('❌ [AuthService] Failed to fetch Apple JWKS:', response.status);
+        return null;
+      }
+
+      const jwks = (await response.json()) as AppleJWKS;
+      const jwk = jwks.keys.find(k => k.kid === kid);
+
+      if (!jwk) {
+        console.error('❌ [AuthService] Apple public key not found for kid:', kid);
+        return null;
+      }
+
+      // Import as RSA public key
+      return crypto.subtle.importKey(
+        'jwk',
+        {
+          kty: jwk.kty,
+          n: jwk.n,
+          e: jwk.e,
+          alg: jwk.alg,
+          use: jwk.use,
+        },
+        { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+        false,
+        ['verify']
+      );
+    } catch (error) {
+      console.error('❌ [AuthService] Error fetching Apple public key:', error);
+      return null;
+    }
+  }
+
+  private async verifyJWTSignature(jwt: string, publicKey: CryptoKey): Promise<boolean> {
+    try {
+      const parts = jwt.split('.');
+      if (parts.length !== 3) return false;
+
+      const [headerB64, payloadB64, signatureB64] = parts;
+      const signatureInput = `${headerB64}.${payloadB64}`;
+      const signatureBytes = this.base64UrlDecodeToBytes(signatureB64!);
+
+      return crypto.subtle.verify(
+        { name: 'RSASSA-PKCS1-v1_5' },
+        publicKey,
+        signatureBytes.buffer as ArrayBuffer,
+        new TextEncoder().encode(signatureInput)
+      );
+    } catch (error) {
+      console.error('❌ [AuthService] JWT signature verification error:', error);
+      return false;
+    }
+  }
+
+  private async importApplePrivateKey(pemKey: string): Promise<CryptoKey> {
+    // Remove PEM headers and whitespace
+    const pemContents = pemKey
+      .replace(/REDACTED PRIVATE KEY/, '')
+      .replace(/\s/g, '');
+
+    // Decode base64 to ArrayBuffer
+    const binaryString = atob(pemContents);
+    const bytes = new Uint8Array(binaryString.length);
+    for (let i = 0; i < binaryString.length; i++) {
+      bytes[i] = binaryString.charCodeAt(i);
+    }
+
+    // Import as ECDSA P-256 private key
+    return crypto.subtle.importKey(
+      'pkcs8',
+      bytes.buffer,
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      false,
+      ['sign']
+    );
+  }
+
+  private base64UrlEncode(input: string | Uint8Array): string {
+    let base64: string;
+    if (typeof input === 'string') {
+      base64 = btoa(input);
+    } else {
+      let binary = '';
+      for (let i = 0; i < input.length; i++) {
+        binary += String.fromCharCode(input[i]);
+      }
+      base64 = btoa(binary);
+    }
+    return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+  }
+
+  private base64UrlDecode(input: string): string {
+    const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+    return atob(padded);
+  }
+
+  private base64UrlDecodeToBytes(input: string): Uint8Array {
+    const decoded = this.base64UrlDecode(input);
+    const bytes = new Uint8Array(decoded.length);
+    for (let i = 0; i < decoded.length; i++) {
+      bytes[i] = decoded.charCodeAt(i);
+    }
+    return bytes;
   }
 }

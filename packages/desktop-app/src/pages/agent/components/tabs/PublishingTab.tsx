@@ -1,6 +1,6 @@
 import { ReactNode, useMemo, useState } from 'react';
 
-import { Sparkles, Trash2, Upload } from 'lucide-react';
+import { Sparkles, Upload } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { GradientButton } from '../../../../components/GradientButton';

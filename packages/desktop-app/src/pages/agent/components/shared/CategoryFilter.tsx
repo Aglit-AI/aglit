@@ -1,5 +1,3 @@
-import React from 'react';
-
 interface CategoryBadge {
   id: string;
   name: string;

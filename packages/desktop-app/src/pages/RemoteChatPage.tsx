@@ -68,36 +68,6 @@ const normalizeSnapshotCollection = (
   return [];
 };
 
-const inferImageMimeType = (value: string | null | undefined): string => {
-  if (!value) {
-    return 'image/png';
-  }
-  const lower = value.toLowerCase();
-  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
-    return 'image/jpeg';
-  }
-  if (lower.endsWith('.webp')) {
-    return 'image/webp';
-  }
-  if (lower.endsWith('.gif')) {
-    return 'image/gif';
-  }
-  return 'image/png';
-};
-
-const inferVideoMimeType = (value: string | null | undefined): string => {
-  if (!value) {
-    return 'video/mp4';
-  }
-  const lower = value.toLowerCase();
-  if (lower.endsWith('.webm')) return 'video/webm';
-  if (lower.endsWith('.mov')) return 'video/quicktime';
-  if (lower.endsWith('.m4v')) return 'video/x-m4v';
-  if (lower.endsWith('.avi')) return 'video/x-msvideo';
-  if (lower.endsWith('.mkv')) return 'video/x-matroska';
-  return 'video/mp4';
-};
-
 /**
  * Validate and normalize a LiveStream snapshot.
  * Returns null if the snapshot is invalid.
@@ -413,22 +383,6 @@ export function RemoteChatPage() {
       return;
     }
     window.history.back();
-  }, []);
-
-  const remoteChatBasePath = useMemo(() => {
-    const isPublicChat =
-      typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true;
-    const defaultBase = isPublicChat
-      ? REMOTE_ACCESS_ROUTES.public.apiPrefix.replace(/\/api$/, '')
-      : REMOTE_ACCESS_ROUTES.user.apiPrefix.replace(/\/api$/, '');
-    if (typeof window === 'undefined') {
-      return defaultBase;
-    }
-    const injected = (window as any).__REMOTE_CHAT_BASE_PATH__;
-    if (typeof injected === 'string' && injected.trim().length > 0) {
-      return injected.replace(/\/$/, '');
-    }
-    return defaultBase;
   }, []);
 
   const remoteChatApiBasePath = useMemo(() => {
@@ -806,7 +760,7 @@ export function RemoteChatPage() {
   useActiveSessionsStream(isAuthenticated);
 
   // Track connection state for reconnection indicator
-  const { connectionState, isReconnecting } = useActiveSessionsConnectionState();
+  useActiveSessionsConnectionState();
 
   useEffect(() => {
     sessionIdParamRef.current = sessionIdParam;
@@ -861,23 +815,6 @@ export function RemoteChatPage() {
       console.warn('[RemoteChatPage] Failed to update sessionId in URL', error);
     }
   }, []);
-
-  const hasActiveRemoteSession = useMemo(() => {
-    if (!activeSessions || Object.keys(activeSessions).length === 0) {
-      return false;
-    }
-    const normalizedAgentId =
-      typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
-    return Object.values(activeSessions).some(session => {
-      if (!session || session.status !== 'active') {
-        return false;
-      }
-      if (normalizedAgentId) {
-        return typeof session.agentId === 'string' && session.agentId === normalizedAgentId;
-      }
-      return true;
-    });
-  }, [activeSessions, agentId]);
 
   useEffect(() => {
     if (!persistedSnapshotConfig) {
@@ -1282,7 +1219,7 @@ export function RemoteChatPage() {
   }, [isAuthenticated, agent, hasInjectedAgent]);
 
   // Get live streams for the current session (subscribe directly to the store)
-  const [liveStreamMap, setLiveStreamMap] = useState<Record<string, LiveStream> | null>(() => {
+  const [_liveStreamMap, setLiveStreamMap] = useState<Record<string, LiveStream> | null>(() => {
     if (!sessionIdParam) {
       return null;
     }

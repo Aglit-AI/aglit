@@ -39,7 +39,6 @@ import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
-import { PasswordsTab } from './components/tabs/PasswordsTab';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
@@ -157,9 +156,6 @@ const normalizeProfile = (profile: BrowserProfile): BrowserProfile => {
   };
 };
 
-const primaryCategory = (profile: BrowserProfile): string =>
-  profile.categories?.[0] || 'Uncategorized';
-
 const getPrimaryCategory = (profile: BrowserProfile): string =>
   profile.categories?.[0] || 'Uncategorized';
 
@@ -225,24 +221,6 @@ const SecuritySettingsTabContent = ({
 const SessionHistoryTabContent = ({ item }: { item: BrowserProfile }) => (
   <SessionHistoryTab item={item as any} />
 );
-
-const PasswordsTabContent = ({
-  item,
-  disabled,
-}: {
-  item: BrowserProfile | null;
-  disabled: boolean;
-}) => {
-  if (!item) {
-    return (
-      <div className="px-4 py-8 text-sm text-neutral-500 dark:text-neutral-400">
-        Select a browser profile to manage stored credentials.
-      </div>
-    );
-  }
-
-  return <PasswordsTab profileId={item.id} profileName={item.name} disabled={disabled} />;
-};
 
 export function BrowserPage() {
   const toast = useToast();
@@ -1411,85 +1389,6 @@ export function BrowserPage() {
         },
       ]
     : [];
-
-  // Custom list item renderer matching task card layout (no icons, tags at bottom)
-  const renderListItem = useCallback(
-    (item: BrowserProfile, isSelected: boolean, onClick: () => void) => {
-      const tags = Array.isArray(item.tags)
-        ? item.tags.map((tag, index) =>
-            typeof tag === 'string'
-              ? { id: `${item.id}-tag-${index}`, name: tag }
-              : { id: tag.id ?? `${item.id}-tag-${index}`, name: tag.name, color: tag.color }
-          )
-        : [];
-
-      return (
-        <div
-          onClick={onClick}
-          className={`relative px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
-            isSelected
-              ? 'sidebar-selected text-white shadow-lg'
-              : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
-          }`}
-        >
-          <div className="flex flex-col gap-2 pr-2">
-            <div className="flex items-center gap-2">
-              <span
-                className={`flex h-8 w-8 items-center justify-center rounded-lg ${
-                  isSelected ? 'bg-white/20 text-white' : 'bg-slate-900/40 text-slate-400'
-                }`}
-              >
-                <Globe className="h-4 w-4" />
-              </span>
-              <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
-                {item.name}
-              </div>
-            </div>
-            <div
-              className={`text-xs leading-relaxed line-clamp-2 ${
-                isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
-              }`}
-            >
-              {item.description || 'No description available'}
-            </div>
-            {tags.length > 0 && (
-              <div className="flex items-center gap-1 overflow-hidden flex-nowrap">
-                {tags.slice(0, 2).map(tag => (
-                  <span
-                    key={tag.id}
-                    className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${
-                      isSelected
-                        ? 'bg-white/20 text-white'
-                        : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300'
-                    }`}
-                  >
-                    {tag.name}
-                  </span>
-                ))}
-                {tags.length > 2 && (
-                  <span
-                    className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${
-                      isSelected ? 'bg-white/20 text-white' : 'bg-slate-900/50 text-slate-100'
-                    }`}
-                  >
-                    +{tags.length - 2}
-                  </span>
-                )}
-              </div>
-            )}
-            {(item.settings?.securitySettings?.workingDirectory ||
-              item.settings?.sandbox?.workingDirectory) && (
-              <div className={`text-xs ${isSelected ? 'text-blue-300' : 'text-blue-600'}`}>
-                {item.settings?.securitySettings?.workingDirectory ||
-                  item.settings?.sandbox?.workingDirectory}
-              </div>
-            )}
-          </div>
-        </div>
-      );
-    },
-    []
-  );
 
   return (
     <div className="flex h-full flex-col">

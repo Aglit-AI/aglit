@@ -1,5 +1,3 @@
-import React from 'react';
-
 import type { FooterAction } from './types';
 
 export type { FooterAction } from './types';

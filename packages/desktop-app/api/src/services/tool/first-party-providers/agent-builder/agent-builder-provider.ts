@@ -20,8 +20,6 @@ import { ChatHistoryService } from '../../../chat/chat-history-service';
 import { ClearEvaluationTool } from './tools/clear-evaluation';
 import { CloneAgentTool } from './tools/clone-agent';
 import { CreateAgentTool } from './tools/create-agent';
-import { CreateAppToolTool } from './tools/create-app-tool';
-import { CreateBrowserToolTool } from './tools/create-browser-tool';
 import { CreateShellScriptToolTool } from './tools/create-shell-script-tool';
 import { CreateToolTool } from './tools/create-tool';
 import { ExecuteToolTool } from './tools/execute-tool';
@@ -30,17 +28,12 @@ import { GetEvaluationTool } from './tools/get-evaluation';
 import { GetToolDetailsTool } from './tools/get-tool-details';
 import { IntegrateWithMcpTool } from './tools/integrate-with-mcp';
 import { ListAgentsTool } from './tools/list-agents';
-import { ListAppToolsTool } from './tools/list-app-tools';
-import { ListBrowserToolsTool } from './tools/list-browser-tools';
-import { ListShellScriptToolsTool } from './tools/list-shell-script-tools';
 import { ListToolNamesTool } from './tools/list-tool-names';
 import { SearchMcpServersTool } from './tools/search-mcp-servers';
 import { SubmitEvaluationTool } from './tools/submit-evaluation';
 import { TestAgentTool } from './tools/test-agent';
 import { TestToolTool } from './tools/test-tool';
 import { UpdateAgentTool } from './tools/update-agent';
-import { UpdateAppToolTool } from './tools/update-app-tool';
-import { UpdateBrowserToolTool } from './tools/update-browser-tool';
 import { UpdateShellScriptToolTool } from './tools/update-shell-script-tool';
 import { UpdateToolTool } from './tools/update-tool';
 import { ViewSessionTool } from './tools/view-session';
@@ -106,18 +99,9 @@ export class AgentBuilderProvider {
       SubmitEvaluationTool,
       GetEvaluationTool,
       ClearEvaluationTool,
-      // Shell script specific tools
+      // Custom tool creation (shell script based - can invoke any tool via execute API)
       CreateShellScriptToolTool,
       UpdateShellScriptToolTool,
-      ListShellScriptToolsTool,
-      // Browser automation specific tools
-      CreateBrowserToolTool,
-      UpdateBrowserToolTool,
-      ListBrowserToolsTool,
-      // App automation specific tools
-      CreateAppToolTool,
-      UpdateAppToolTool,
-      ListAppToolsTool,
     ]);
 
     logger.log(`🔧 [AgentBuilderProvider] Initialized with ${this.tools.size} agent builder tools`);

@@ -1,16 +1,7 @@
-import {
-  CallToolResult,
-  ExtendedJSONSchema,
-  ToolBuilderRequest,
-  UPDATE_TOOL_INPUT_SCHEMA,
-} from '@aglit-ai/types';
+import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
-import {
-  resolveEntryPoint,
-  resolveToolDirectory,
-  touchToolIndexEntry,
-} from '../../../shared/tool-filesystem';
+import { resolveToolDirectory, touchToolIndexEntry } from '../../../shared/tool-filesystem';
 import { commitToolVersion } from '../../../shared/tool-git';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
@@ -19,7 +10,7 @@ const DEFAULT_CUSTOM_CATEGORY = 'Desktop';
 
 /**
  * Tool for updating existing custom tools in ~/.aglit-ai/tools/<tool-id>/
- * Supports updating the entry script and additional assets with backup support.
+ * All custom tools are main.sh scripts.
  */
 export class UpdateToolTool extends BaseAgentBuilderTool {
   get id(): string {
@@ -31,7 +22,7 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Update an existing custom tool at ~/.aglit-ai/tools/<tool-id>/. Can update the entry script and supporting files. Include commitId parameter to specify which git commit version to use when executing. Commit changes after updating to create new versions tracked via git.';
+    return 'Update an existing custom tool at ~/.aglit-ai/tools/<tool-id>/. Can update metadata and the main.sh script. Creates a new git commit for version tracking.';
   }
 
   get shortDescription(): string {
@@ -51,7 +42,39 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
   }
 
   get inputSchema() {
-    return UPDATE_TOOL_INPUT_SCHEMA as unknown as ExtendedJSONSchema;
+    return {
+      type: 'object' as const,
+      additionalProperties: false,
+      properties: {
+        toolId: {
+          type: 'string',
+          description: 'Existing tool identifier (required).',
+        },
+        name: {
+          type: 'string',
+          description: 'Display name for the tool.',
+        },
+        description: {
+          type: 'string',
+          description: 'Detailed explanation of tool behaviour.',
+        },
+        categories: {
+          type: 'array',
+          description: 'Tool categories.',
+          items: { type: 'string' },
+          minItems: 1,
+        },
+        inputSchema: {
+          type: 'object',
+          description: 'JSON schema describing the tool inputs.',
+        },
+        outputSchema: {
+          type: 'object',
+          description: 'JSON schema describing the tool outputs.',
+        },
+      },
+      required: ['toolId', 'name', 'description', 'inputSchema', 'outputSchema'],
+    } as unknown as ExtendedJSONSchema;
   }
 
   get outputSchema() {
@@ -65,7 +88,6 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
           items: { type: 'string' },
           description: 'List of updated files',
         },
-        backupPath: { type: 'string', description: 'Backup directory path' },
         commitId: { type: 'string', description: 'Git commit ID for this version' },
       },
       required: ['success', 'toolId', 'updatedFiles'],
@@ -77,8 +99,7 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      const request = args as ToolBuilderRequest;
-      const { toolId, name, description, categories, type, inputSchema, outputSchema } = request;
+      const { toolId, name, description, categories, inputSchema, outputSchema } = args;
 
       if (!toolId) {
         return this.createErrorResult('toolId is required');
@@ -127,36 +148,15 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
         metadataUpdates.outputSchema = outputSchema;
       }
 
-      const ensureFile = (relative: string, content: string, mode?: number) => {
-        const targetPath = path.join(toolPath, relative);
-        if (!fs.existsSync(targetPath)) {
-          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-          fs.writeFileSync(targetPath, content, mode ? { encoding: 'utf-8', mode } : 'utf-8');
-          updatedFiles.push(relative);
-          this.logExecution(`Created ${relative} for ${toolId}`);
-        }
-      };
-
-      if (typeof type !== 'undefined') {
-        if (type !== 'script' && type !== 'actions') {
-          return this.createErrorResult('type must be "script" or "actions" when provided.');
-        }
-        metadataUpdates.type = type;
-
-        if (type === 'script') {
-          ensureFile('main.sh', '#!/bin/bash\n\n# TODO: implement your tool logic here.\n', 0o755);
-          metadataUpdates.entryPoint = 'main.sh';
-          metadataUpdates.language = metadata.language || 'bash';
-        } else {
-          ensureFile('main.actions', JSON.stringify({ version: 1, actions: [] }, null, 2) + '\n');
-          metadataUpdates.entryPoint = 'main.actions';
-        }
-      } else if (!metadata.entryPoint) {
-        const detected = resolveEntryPoint(toolPath);
-        if (detected) {
-          metadataUpdates.entryPoint = detected.relativePath;
-        }
+      // Ensure main.sh exists
+      const mainShPath = path.join(toolPath, 'main.sh');
+      if (!fs.existsSync(mainShPath)) {
+        const defaultContent = '#!/bin/bash\n\n# TODO: implement your tool logic here.\n';
+        fs.writeFileSync(mainShPath, defaultContent, { encoding: 'utf-8', mode: 0o755 });
+        updatedFiles.push('main.sh');
+        this.logExecution(`Created main.sh for ${toolId}`);
       }
+      metadataUpdates.entryPoint = 'main.sh';
 
       metadata = { ...metadata, ...metadataUpdates };
 

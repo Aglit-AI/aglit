@@ -67,7 +67,7 @@ export function AgentToolSelection({
   };
 
   // Get unique categories and generate dynamic badges
-  const { categories, categoryBadges } = useMemo(() => {
+  const { categoryBadges } = useMemo(() => {
     const toolCategories = Array.from(
       new Set(tools.flatMap(t => t.categories || []).filter((cat): cat is string => Boolean(cat)))
     );

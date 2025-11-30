@@ -124,31 +124,6 @@ export function usePerformanceMonitor(componentName: string) {
 }
 
 /**
- * Track state updates for a component
- */
-function useStateUpdateMonitor(componentName: string, stateName: string) {
-  if (!isEnabled) return;
-
-  const key = `${componentName}.${stateName}`;
-  const startTime = useRef(performance.now());
-
-  useEffect(() => {
-    const endTime = performance.now();
-    const updateTime = endTime - startTime.current;
-
-    const count = stateUpdates.get(key) || 0;
-    stateUpdates.set(key, count + 1);
-
-    const times = stateUpdateTimes.get(key) || [];
-    times.push(updateTime);
-    if (times.length > 100) times.shift();
-    stateUpdateTimes.set(key, times);
-
-    startTime.current = performance.now();
-  });
-}
-
-/**
  * Take a memory snapshot (if performance.memory is available)
  */
 function takeMemorySnapshot() {

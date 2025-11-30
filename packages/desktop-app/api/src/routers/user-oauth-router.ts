@@ -1,5 +1,5 @@
 /**
- * User OAuth Router - Google OAuth authentication for user management
+ * User OAuth Router - Google and Apple OAuth authentication for user management
  */
 
 import { SuccessTemplates } from '@aglit-ai/types';
@@ -17,6 +17,10 @@ import { getManagementApiBaseUrl } from '../config/remote-config';
 
 // Get management API base URL lazily to ensure env vars are loaded
 const getManagementApiBase = () => getManagementApiBaseUrl();
+
+// Apple OAuth configuration
+const APPLE_CLIENT_ID = process.env.APPLE_CLIENT_ID || 'ai.aglit.signin'; // Services ID from Apple Developer Portal
+const APPLE_OAUTH_REDIRECT_URI = 'https://app.aglit.ai/auth/apple/callback';
 
 interface OAuthRequestSession {
   state: string;
@@ -490,6 +494,90 @@ export class UserOAuthRouter {
   }
 
   /**
+   * Get Apple OAuth authorization URL
+   * Apple Sign In uses the web flow - user is redirected to Apple, then to our web callback,
+   * which then redirects back to the desktop app via the Cloudflare Worker endpoint.
+   */
+  private async getAppleAuthUrl(req: Request, res: Response) {
+    try {
+      if (!APPLE_CLIENT_ID) {
+        return res.status(501).json({
+          error: 'Apple Sign In not configured',
+          message: 'Apple Client ID (Services ID) is not configured on this server.',
+        });
+      }
+
+      const state = `apple::desktop::${Math.random().toString(36).substring(7)}`;
+      const redirectUrl = req.query.redirect as string;
+
+      console.log('🍎 [OAuth] Generating Apple auth URL with state:', state);
+
+      // Store session for callback validation (shared with Google OAuth sessions)
+      UserOAuthRouter.sessions.set(state, {
+        state,
+        redirectUrl,
+        createdAt: new Date(),
+      });
+
+      // Build Apple OAuth URL
+      // response_mode=form_post is required for web - Apple POSTs the response to the callback
+      // Our Cloudflare Worker at /auth/apple/callback handles the POST and redirects to web app
+      const appleAuthParams = new URLSearchParams({
+        client_id: APPLE_CLIENT_ID,
+        redirect_uri: APPLE_OAUTH_REDIRECT_URI,
+        response_type: 'code id_token',
+        scope: 'name email',
+        state,
+        response_mode: 'form_post',
+      });
+
+      const authUrl = `https://appleid.apple.com/auth/authorize?${appleAuthParams.toString()}`;
+      console.log('🍎 [OAuth] Generated Apple auth URL:', authUrl);
+
+      res.json({ authUrl });
+    } catch (error) {
+      console.error('Failed to generate Apple auth URL:', error);
+      res.status(500).json({ error: 'Failed to generate Apple authorization URL' });
+    }
+  }
+
+  /**
+   * Poll for Apple OAuth completion
+   * The web app will handle the actual token exchange with the Cloudflare Worker.
+   * The desktop app just needs to poll /oauth/user to check if authentication succeeded.
+   * This endpoint is a no-op since the actual work happens in the web app.
+   */
+  private async pollAppleAuth(req: Request, res: Response) {
+    try {
+      const { state } = req.query;
+
+      if (!state || typeof state !== 'string') {
+        return res.status(400).json({ error: 'Missing state parameter' });
+      }
+
+      // Check if we have a session for this state
+      const session = UserOAuthRouter.sessions.get(state);
+      if (!session) {
+        return res.json({
+          status: 'pending',
+          message: 'Waiting for Apple Sign In completion...',
+        });
+      }
+
+      // The actual authentication happens in the web app.
+      // The desktop app should poll /oauth/user to check for the authenticated user.
+      res.json({
+        status: 'waiting',
+        message:
+          'Complete Sign In with Apple in your browser, then the app will update automatically.',
+      });
+    } catch (error) {
+      console.error('Apple OAuth poll error:', error);
+      res.status(500).json({ error: 'Failed to check Apple authentication status' });
+    }
+  }
+
+  /**
    * Get current authenticated user with automatic session refresh
    */
   private async getCurrentUser(req: Request, res: Response) {
@@ -814,6 +902,7 @@ export function createUserOAuthRouter(
   const userOAuthRouter = new UserOAuthRouter(storageManager);
 
   baseRouter.registerRoutes([
+    // Google OAuth routes
     {
       path: '/google/auth-url',
       method: 'GET',
@@ -828,6 +917,22 @@ export function createUserOAuthRouter(
         return userOAuthRouter['handleGoogleCallback'](req, res);
       },
     },
+    // Apple OAuth routes
+    {
+      path: '/apple/auth-url',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getAppleAuthUrl'](req, res);
+      },
+    },
+    {
+      path: '/apple/poll',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['pollAppleAuth'](req, res);
+      },
+    },
+    // Common routes
     {
       path: '/user',
       method: 'GET',

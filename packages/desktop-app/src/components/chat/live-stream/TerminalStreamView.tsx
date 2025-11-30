@@ -57,8 +57,6 @@ const TERMINAL_THEME = {
   brightWhite: '#ffffff',
 } as const;
 
-const CHUNK_SIZE = 4000;
-
 export const TerminalStreamView = memo(function TerminalStreamView({
   content,
   chunk = null,
@@ -429,34 +427,6 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     } else if (processedAny && autoScroll) {
       // Only scroll if we actually processed something and autoScroll is enabled
       terminal.scrollToBottom();
-    }
-  };
-
-  const enqueueWrite = (text: string) => {
-    if (!text || !terminalRef.current) {
-      return;
-    }
-
-    // For small chunks, write directly to avoid queue overhead
-    if (text.length <= CHUNK_SIZE) {
-      terminalRef.current.write(text);
-      if (autoScroll) {
-        terminalRef.current.scrollToBottom();
-      }
-      return;
-    }
-
-    // For larger chunks, use the queue
-    const queue = writeQueueRef.current;
-    for (let index = 0; index < text.length; index += CHUNK_SIZE) {
-      const chunk = text.slice(index, index + CHUNK_SIZE);
-      if (chunk.length > 0) {
-        queue.push(chunk);
-      }
-    }
-
-    if (!rafHandleRef.current) {
-      rafHandleRef.current = window.requestAnimationFrame(flushQueue);
     }
   };
 

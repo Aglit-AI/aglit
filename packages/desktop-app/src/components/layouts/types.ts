@@ -79,6 +79,10 @@ export interface SearchListProps<T extends BaseListItem> {
   loading?: boolean;
   error?: string | null;
 
+  // Page header - displays above search
+  pageTitle?: string;
+  pageDescription?: string;
+
   // Search functionality
   searchQuery: string;
   onSearchChange: (query: string) => void;
@@ -145,15 +149,6 @@ export interface SearchListLayoutProps {
   selectedId?: string | null; // When set, shows detail view instead of list
   onBack?: () => void; // Callback when back button is clicked
   className?: string;
-}
-
-// Default list item renderer props
-interface DefaultListItemProps<T extends BaseListItem> {
-  item: T;
-  isSelected: boolean;
-  onClick: () => void;
-  icon?: React.ReactNode;
-  showTags?: boolean;
 }
 
 // Footer action configuration

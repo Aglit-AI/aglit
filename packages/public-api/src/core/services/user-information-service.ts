@@ -11,6 +11,7 @@ import {
   GetUserResponse,
   DeleteUserResponse,
   Plan,
+  OAuthProvider,
 } from '@aglit-ai/types';
 
 // Import Cloudflare Workers types
@@ -26,7 +27,7 @@ export class UserInformationService {
   /**
    * Generate a unique user ID
    */
-  private generateUserId(provider: 'google', externalId: string): string {
+  private generateUserId(provider: OAuthProvider, externalId: string): string {
     return `${provider}_${externalId}`;
   }
 
@@ -35,7 +36,7 @@ export class UserInformationService {
    */
   async createUser(
     request: CreateUserRequest,
-    provider: 'google',
+    provider: OAuthProvider,
     externalId: string
   ): Promise<CreateUserResponse> {
     const { email, firstName, lastName } = request;
@@ -54,6 +55,7 @@ export class UserInformationService {
       lastName,
       createdAt: now,
       updatedAt: now,
+      provider, // Store the OAuth provider
       // Initialize with Free plan
       plan: 'Free',
       isAutomaticRenewalDisabled: false,
@@ -139,6 +141,7 @@ export class UserInformationService {
       ...(request.enableAnywhereAccess !== undefined && {
         enableAnywhereAccess: request.enableAnywhereAccess,
       }),
+      // Google OAuth tokens
       ...(request.googleRefreshToken !== undefined && {
         googleRefreshToken: request.googleRefreshToken || undefined,
       }),
@@ -147,6 +150,16 @@ export class UserInformationService {
       }),
       ...(request.googleAccessTokenExpiresAt !== undefined && {
         googleAccessTokenExpiresAt: request.googleAccessTokenExpiresAt || undefined,
+      }),
+      // Apple OAuth tokens
+      ...(request.appleRefreshToken !== undefined && {
+        appleRefreshToken: request.appleRefreshToken || undefined,
+      }),
+      ...(request.appleAccessToken !== undefined && {
+        appleAccessToken: request.appleAccessToken || undefined,
+      }),
+      ...(request.appleAccessTokenExpiresAt !== undefined && {
+        appleAccessTokenExpiresAt: request.appleAccessTokenExpiresAt || undefined,
       }),
       updatedAt: new Date().toISOString(),
     };

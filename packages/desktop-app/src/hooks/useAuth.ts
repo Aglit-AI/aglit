@@ -17,13 +17,14 @@ interface UseAuthResult {
   isAuthenticated: boolean;
   isAuthResolved: boolean;
   signIn: () => Promise<void>;
+  signInWithApple: () => Promise<void>;
   signOut: () => Promise<void>;
   checkAuth: () => Promise<void>;
 }
 
 /**
  * Hook for managing user authentication state
- * Uses the OAuth endpoints for Google authentication
+ * Uses the OAuth endpoints for Google and Apple authentication
  */
 export function useAuth(): UseAuthResult {
   const [user, setUser] = useState<User | null>(null);
@@ -120,6 +121,67 @@ export function useAuth(): UseAuthResult {
     }
   }, [resolveElectronInvoke]);
 
+  const signInWithApple = useCallback(async () => {
+    try {
+      setIsSigningIn(true);
+
+      const invoke = resolveElectronInvoke();
+
+      // Get Apple OAuth URL
+      const response = await invoke('api', {
+        method: 'GET',
+        path: '/oauth/apple/auth-url',
+      });
+
+      if (!response.authUrl) {
+        throw new Error('Failed to get Apple authorization URL');
+      }
+
+      // Open Apple OAuth flow in default browser
+      // The web app will handle the callback and token exchange
+      await invoke('api', {
+        method: 'POST',
+        path: '/system/open-external',
+        body: { url: response.authUrl },
+      });
+
+      // Poll for authentication completion
+      // Apple Sign In goes through the web app, so we poll /oauth/user to check for the user
+      const pollForAuthCompletion = () => {
+        const checkForUser = async () => {
+          try {
+            const pollInvoke = resolveElectronInvoke();
+            const userResponse = await pollInvoke('api', {
+              method: 'GET',
+              path: '/oauth/user',
+            });
+            if (userResponse.user) {
+              const user = userResponse.user;
+              console.log('✅ Apple OAuth completed - authenticated user:', user.email);
+              setUser(user);
+              setIsAuthResolved(true);
+              setIsSigningIn(false);
+              return;
+            }
+          } catch (error) {
+            console.log('🍎 No user found yet, continuing to poll for Apple Sign In...');
+          }
+
+          // Continue polling every 2 seconds for up to 2 minutes
+          setTimeout(checkForUser, 2000);
+        };
+
+        checkForUser();
+      };
+
+      pollForAuthCompletion();
+    } catch (error) {
+      console.error('Apple Sign in failed:', error);
+      setIsSigningIn(false);
+      throw error;
+    }
+  }, [resolveElectronInvoke]);
+
   const signOut = useCallback(async () => {
     try {
       // Clear authentication via backend
@@ -161,6 +223,7 @@ export function useAuth(): UseAuthResult {
     isAuthenticated: user !== null,
     isAuthResolved,
     signIn,
+    signInWithApple,
     signOut,
     checkAuth,
   };

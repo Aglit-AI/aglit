@@ -443,64 +443,14 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
   );
 };
 
-interface WorkflowEditorProps {
-  nodes: TaskActionNode[];
-  edges: TaskSequenceEdge[];
-  onChange: (next: WorkflowFormState) => void;
+function normalizeDays(days?: number[]): number[] | undefined {
+  if (!days) return undefined;
+  const unique = Array.from(new Set(days)).filter(day => day >= 0 && day <= 6);
+  return unique.length > 0 ? unique.sort((a, b) => a - b) : undefined;
 }
 
-const DEFAULT_WORKFLOW_CONTEXT_ENV = 'AGLIT_WORKFLOW_CONTEXT';
-
-function generateNodeId(prefix: string): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `${prefix}-${crypto.randomUUID()}`;
-  }
-  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function createDefaultNode(type: TaskActionNode['type']): TaskActionNode {
+function createDefaultNode(type: AskLLMActionNode['type']): AskLLMActionNode {
   switch (type) {
-    case 'call-tool':
-      return {
-        id: generateNodeId('tool'),
-        type: 'call-tool',
-        label: 'Call tool',
-        description: 'Invoke an MCP tool',
-        config: {
-          toolId: '',
-          arguments: {},
-          resultKey: '',
-          injectWorkflowContext: true,
-          contextEnvironmentVariable: DEFAULT_WORKFLOW_CONTEXT_ENV,
-        },
-      };
-    case 'condition':
-      return {
-        id: generateNodeId('condition'),
-        type: 'condition',
-        label: 'Condition',
-        description: 'Evaluate workflow state',
-        config: {
-          script: {
-            language: 'javascript',
-            source: 'return false;',
-            timeoutMs: 2000,
-          },
-          expectedResult: 'boolean',
-        },
-      } as TaskActionNode;
-    case 'map':
-      return {
-        id: generateNodeId('map'),
-        type: 'map',
-        label: 'Map items',
-        description: 'Iterate over an array result',
-        config: {
-          sourceKey: '',
-          sourcePath: '',
-          itemContextKey: '',
-        },
-      };
     case 'ask-llm':
     default:
       return {
@@ -522,150 +472,16 @@ function createDefaultNode(type: TaskActionNode['type']): TaskActionNode {
   }
 }
 
-const WorkflowEditor: React.FC<WorkflowEditorProps> = ({ nodes, edges, onChange }) => {
-  const askNode = useMemo(() => findFirstAskNode({ nodes, edges }), [nodes, edges]);
+function createDefaultWorkflowForm(): WorkflowFormState {
+  const defaultNode = createDefaultNode('ask-llm') as AskLLMActionNode;
+  return {
+    nodes: [defaultNode],
+    edges: [],
+  };
+}
 
-  useEffect(() => {
-    if (!askNode) {
-      const defaultAskNode = createDefaultNode('ask-llm') as AskLLMActionNode;
-      onChange({ nodes: [...nodes, defaultAskNode], edges });
-    }
-  }, [askNode, nodes, edges, onChange]);
-
-  const handleUpdateAskNode = useCallback(
-    (updater: (current: AskLLMActionNode) => AskLLMActionNode) => {
-      if (!askNode) return;
-      const nextNodes = nodes.map(node =>
-        node.id === askNode.id ? updater(node as AskLLMActionNode) : node
-      );
-      onChange({ nodes: nextNodes, edges });
-    },
-    [askNode, nodes, edges, onChange]
-  );
-
-  const handleMetaChange = useCallback(
-    (updates: Partial<Pick<TaskActionNode, 'label' | 'description'>>) => {
-      handleUpdateAskNode(current => ({
-        ...current,
-        ...updates,
-      }));
-    },
-    [handleUpdateAskNode]
-  );
-
-  const handleConfigChange = useCallback(
-    (updates: Partial<AskLLMActionConfig>) => {
-      handleUpdateAskNode(current => ({
-        ...current,
-        config: {
-          ...current.config,
-          ...updates,
-        },
-      }));
-    },
-    [handleUpdateAskNode]
-  );
-
-  const hasHiddenNodes = useMemo(() => nodes.some(node => node.type !== 'ask-llm'), [nodes]);
-
-  if (!askNode) {
-    return (
-      <div className="space-y-6">
-        <div className="rounded-2xl border border-dashed border-neutral-300 bg-neutral-50 p-6 text-sm text-neutral-500 dark:border-neutral-700 dark:bg-neutral-900/40 dark:text-neutral-400">
-          Preparing Ask Agent action editor...
-        </div>
-      </div>
-    );
-  }
-
-  const askConfig = askNode.config as AskLLMActionConfig;
-
-  return (
-    <div className="space-y-6">
-      <div className="rounded-2xl border border-neutral-200 bg-white px-4 py-3 text-xs text-neutral-500 shadow-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-400">
-        We&apos;re starting with a simple Ask Agent action. Advanced workflows will return soon.
-      </div>
-
-      {hasHiddenNodes ? (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-700 dark:border-amber-600/60 dark:bg-amber-950/30 dark:text-amber-300">
-          Existing workflow steps are preserved but hidden while the visual builder is offline.
-        </div>
-      ) : null}
-
-      <div className="rounded-2xl border border-neutral-200 bg-white p-6 dark:border-neutral-700 dark:bg-neutral-950">
-        <div className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Display label
-            </label>
-            <input
-              value={askNode.label ?? ''}
-              onChange={e => handleMetaChange({ label: e.target.value })}
-              placeholder="Ask agent"
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Description
-            </label>
-            <textarea
-              value={askNode.description ?? ''}
-              onChange={e => handleMetaChange({ description: e.target.value })}
-              rows={3}
-              placeholder="Explain what this Ask Agent step accomplishes."
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Agent ID
-            </label>
-            <input
-              value={askConfig.agentId}
-              onChange={e => handleConfigChange({ agentId: e.target.value })}
-              placeholder="sandbox-text-agent"
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Prompt template
-            </label>
-            <textarea
-              value={askConfig.promptTemplate}
-              onChange={e => handleConfigChange({ promptTemplate: e.target.value })}
-              rows={8}
-              placeholder="Provide the drafting guidance the sandbox agent should follow."
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Handoff strategy
-            </label>
-            <select
-              value={askConfig.handoffStrategy ?? 'append-to-chat'}
-              onChange={e =>
-                handleConfigChange({
-                  handoffStrategy: e.target.value as AskLLMActionConfig['handoffStrategy'],
-                })
-              }
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-            >
-              <option value="append-to-chat">Append to existing chat</option>
-              <option value="create-chat">Create new chat</option>
-            </select>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
+const generateNodeId = (prefix: string) =>
+  `${prefix}-${Math.random().toString(36).slice(2, 8)}-${Date.now()}`;
 
 const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
   item: _item,
@@ -931,22 +747,6 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
   );
 };
 
-function normalizeDays(days?: number[]): number[] | undefined {
-  if (!days) return undefined;
-  const unique = Array.from(new Set(days)).filter(day => day >= 0 && day <= 6);
-  return unique.length > 0 ? unique.sort((a, b) => a - b) : undefined;
-}
-
-function createDefaultWorkflowForm(): WorkflowFormState {
-  const defaultNode = createDefaultNode('ask-llm') as AskLLMActionNode;
-  defaultNode.label = 'Draft quick message';
-  defaultNode.description = 'Use the sandbox agent to propose a friendly text.';
-  return {
-    nodes: [defaultNode],
-    edges: [],
-  };
-}
-
 function cloneWorkflowFromTask(task: Task | null): WorkflowFormState {
   if (!task || !task.sequence || !task.sequence.nodes || task.sequence.nodes.length === 0) {
     return createDefaultWorkflowForm();
@@ -1002,7 +802,7 @@ export function TasksPage() {
 
   const [isSavingAll, setIsSavingAll] = useState(false);
   const [isTestDialogOpen, setIsTestDialogOpen] = useState(false);
-  const [isEnhanceDialogOpen, setIsEnhanceDialogOpen] = useState(false);
+  const [_isEnhanceDialogOpen, setIsEnhanceDialogOpen] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [isCloneDialogOpen, setIsCloneDialogOpen] = useState(false);
 

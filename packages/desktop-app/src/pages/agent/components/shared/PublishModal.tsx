@@ -46,7 +46,6 @@ export function PublishModal({
   onUnpublish,
 }: PublishModalProps) {
   const busy = confirming || status === 'running';
-  const shareReady = isPublished && publicChatUrl.trim().length > 0;
   const effectiveStatus = statusMessage && statusMessage.trim().length > 0 ? statusMessage : null;
   const effectiveError = errorMessage && errorMessage.trim().length > 0 ? errorMessage : null;
   const dialogTitle = agentName?.trim().length ? agentName.trim() : 'Publish';

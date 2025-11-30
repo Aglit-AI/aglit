@@ -44,14 +44,6 @@ function parseErrorMessage(data: unknown, fallback: string): string {
   return fallback;
 }
 
-async function readJsonSafe<T = any>(response: Response): Promise<T | null> {
-  try {
-    return (await response.json()) as T;
-  } catch {
-    return null;
-  }
-}
-
 export function useDomainSetup(agentId?: string) {
   const [state, setState] = useState<DomainSetupState>(INITIAL_STATE);
 

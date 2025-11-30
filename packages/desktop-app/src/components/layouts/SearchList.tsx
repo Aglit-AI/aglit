@@ -16,6 +16,8 @@ export function SearchList<T extends BaseListItem>({
   onSelect,
   loading = false,
   error = null,
+  pageTitle,
+  pageDescription,
   searchQuery,
   onSearchChange,
   searchPlaceholder = 'Search...',
@@ -71,20 +73,35 @@ export function SearchList<T extends BaseListItem>({
     <div className="h-full flex flex-col">
       {/* Header */}
       <div className="flex-shrink-0 px-6 md:px-16 lg:px-32 xl:px-48 pt-6 pb-4">
-        {/* Top row: primary button and actions on right */}
-        <div className="flex items-center justify-end mb-4 gap-3">
-          {headerActions}
-          {headerPrimaryActions ? (
-            headerPrimaryActions
-          ) : onCreateAction ? (
-            <button
-              type="button"
-              onClick={onCreateAction}
-              className="inline-flex items-center gap-2 rounded-lg border border-sky-400/30 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 transition hover:border-sky-400/50 hover:bg-sky-500/30 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
-            >
-              <Plus size={16} /> {createButtonText}
-            </button>
-          ) : null}
+        {/* Page title and description with actions on right */}
+        <div className="flex items-start justify-between mb-4 gap-4">
+          {/* Left: Title and description */}
+          {pageTitle ? (
+            <div className="flex-1 min-w-0">
+              <h1 className="text-xl font-semibold text-slate-100">{pageTitle}</h1>
+              {pageDescription && (
+                <p className="text-sm text-slate-400 mt-0.5">{pageDescription}</p>
+              )}
+            </div>
+          ) : (
+            <div className="flex-1" />
+          )}
+
+          {/* Right: Actions */}
+          <div className="flex items-center gap-3">
+            {headerActions}
+            {headerPrimaryActions ? (
+              headerPrimaryActions
+            ) : onCreateAction ? (
+              <button
+                type="button"
+                onClick={onCreateAction}
+                className="inline-flex items-center gap-2 rounded-lg border border-sky-400/30 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 transition hover:border-sky-400/50 hover:bg-sky-500/30 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
+              >
+                <Plus size={16} /> {createButtonText}
+              </button>
+            ) : null}
+          </div>
         </div>
 
         {/* Search box - black with sky blue focus */}
