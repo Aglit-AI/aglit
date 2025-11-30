@@ -33,7 +33,7 @@ const debugWarn = (...args: unknown[]): void => {
 
 /**
  * ActiveSession represents a session managed by the backend.
- * This data comes from the backend SSE stream at /provider-invocations/active/stream
+ * This data comes from the backend SSE stream at /chats/active/stream
  */
 export interface ActiveSession {
   streamId: string;
@@ -267,7 +267,7 @@ class SSESubscriptionManager {
 
     const connectToStream = async () => {
       try {
-        const url = getApiUrl('/provider-invocations/active/stream');
+        const url = getApiUrl('/chats/active/stream');
         const authHeaders = getRemoteUserAuthHeaders();
         const response = await fetch(url, {
           signal: controller.signal,

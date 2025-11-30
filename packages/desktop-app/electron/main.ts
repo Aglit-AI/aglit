@@ -434,14 +434,12 @@ import {
   createGeminiRouter,
   createLiveStreamInteractionRouter,
   createPerformanceMetricsRouter,
-  createProviderInvocationRouter,
+  createChatsRouter,
   createPublicApiRouter,
   createPushNotificationRouter,
   createRemoteAccessManagementRouter,
   createRemoteUserAccessRouter,
   createSessionAssetsRouter,
-  createSessionHistoryRouter,
-  createSessionLayoutRouter,
   createSessionLiveStreamRouter,
   createSetupRouter,
   createSubscriptionRouter,
@@ -2202,21 +2200,8 @@ async function initializeServices() {
       ) as any; // Type as any to access the exposed methods
       console.log('✅ Agent router created');
 
-      console.log('🔧 Creating provider invocation router...');
+      // ChatOrchestratorService needed for later use
       const sessionOrchestratorService = container.resolve(ChatOrchestratorService);
-      const providerInvocationRouter = createProviderInvocationRouter(
-        {
-          agentManagementService,
-          sessionOrchestratorService,
-          storageManager,
-          browserService,
-          terminalService,
-        },
-        {
-          prefix: 'provider-invocations',
-        }
-      );
-      console.log('✅ Provider invocation router created');
 
       console.log('🔧 Creating user router...');
       const userRouter = createUserRouter(
@@ -2343,13 +2328,18 @@ async function initializeServices() {
         storageManager,
       });
 
-      // Create and mount the session history router
-      console.log('🔧 Creating session history router...');
-      const sessionHistoryRouter = createSessionHistoryRouter({
+      // Create and mount the chats router (combines session history + provider invocation functionality)
+      console.log('🔧 Creating chats router...');
+      const chatsRouter = createChatsRouter({
         sessionHistoryService: sessionService,
         conversationSearchService,
+        agentManagementService,
+        sessionOrchestratorService,
+        storageManager,
+        browserService,
+        terminalService,
       });
-      console.log('✅ Session history router created');
+      console.log('✅ Chats router created');
 
       // Trigger background indexing of conversations for search
       conversationSearchService.indexAllConversations().catch(error => {
@@ -2385,17 +2375,6 @@ async function initializeServices() {
         }
       );
       console.log('✅ Session live stream router created');
-
-      console.log('🔧 Creating session layout router...');
-      const sessionLayoutRouter = createSessionLayoutRouter(
-        {
-          liveStreamStateService,
-        },
-        {
-          prefix: 'session-layouts',
-        }
-      );
-      console.log('✅ Session layout router created');
 
       // Create and mount the tasks router
       console.log('🔧 Creating tasks router...');
@@ -2718,11 +2697,6 @@ async function initializeServices() {
       // validateAndMountRouter('/mcp', mcpRouterInstance, 'MCP'); // Direct MCP path for external clients
       validateAndMountRouter('/agents', agentRouter, 'Agents');
       validateAndMountRouter('/api/agents', agentRouter, 'Agents (API compatibility)');
-      validateAndMountRouter(
-        '/provider-invocations',
-        providerInvocationRouter,
-        'Provider Invocation'
-      );
       validateAndMountRouter('/tasks', taskRouter, 'Tasks');
       validateAndMountRouter('/user/settings', userSettingsRouter, 'User Settings');
       validateAndMountRouter('/user', userRouter, 'User');
@@ -2748,7 +2722,8 @@ async function initializeServices() {
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/desktop-sessions', desktopSessionRouter, 'Desktop Session');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
-      validateAndMountRouter('/sessions', sessionHistoryRouter, 'Session History');
+      // Mount unified chats router (session history + provider invocation)
+      validateAndMountRouter('/chats', chatsRouter, 'Chats');
       validateAndMountRouter('/session-assets', sessionAssetsRouter, 'Session Assets');
       validateAndMountRouter(
         '/session-live-streams',
@@ -3188,12 +3163,12 @@ async function initializeServices() {
                 throw new Error('agentId, provider, and query are required');
               }
 
-              const routePath = `/provider-invocations/${agentId}/stream`;
+              const routePath = `/chats/${agentId}/stream`;
               const registry = RouteRegistry.getInstance();
               const routeMatch = registry.getRouteWithParams('POST', routePath);
 
               if (!routeMatch) {
-                throw new Error(`provider invocation route not found for ${routePath}`);
+                throw new Error(`chat stream route not found for ${routePath}`);
               }
 
               const { route } = routeMatch;
@@ -3414,7 +3389,7 @@ async function initializeServices() {
                 throw new Error('streamId is required');
               }
 
-              const routePath = '/provider-invocations/active/stream';
+              const routePath = '/chats/active/stream';
               const registry = RouteRegistry.getInstance();
               const routeMatch = registry.getRouteWithParams('GET', routePath);
 

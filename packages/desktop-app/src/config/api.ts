@@ -309,6 +309,7 @@ const PUBLIC_CHAT_STORAGE_KEY = 'aglit.publicChat.apiKey';
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
 const REMOTE_SESSION_CLIENT_ID_STORAGE_KEY = 'aglit.remoteSession.clientId';
+const REMOTE_USER_EMAIL_STORAGE_KEY = 'aglit.remoteSession.userEmail';
 
 export const setPublicChatApiKey = (apiKey: string | null | undefined): void => {
   if (typeof window === 'undefined') {

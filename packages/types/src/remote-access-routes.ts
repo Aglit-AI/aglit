@@ -14,16 +14,18 @@ export const REMOTE_ACCESS_ROUTES = {
     apiPrefix: REMOTE_ACCESS_PUBLIC_API_PREFIX,
     sessionSync: `${REMOTE_ACCESS_PUBLIC_API_PREFIX}/session/sync`,
     sessionHistory: `${REMOTE_ACCESS_PUBLIC_API_PREFIX}/sessions/:sessionId/history`,
-    sessionSummaries: `${REMOTE_ACCESS_PUBLIC_API_PREFIX}/sessions/summaries`,
-    activeSessionsStream: `${REMOTE_ACCESS_PUBLIC_API_PREFIX}/provider-invocations/active/stream`,
+    chats: `${REMOTE_ACCESS_PUBLIC_API_PREFIX}/chats`,
+    activeChatsStream: `${REMOTE_ACCESS_PUBLIC_API_PREFIX}/chats/active/stream`,
   },
   user: {
     apiPrefix: REMOTE_ACCESS_USER_API_PREFIX,
     sessionSync: `${REMOTE_ACCESS_USER_API_PREFIX}/session/sync`,
     sessionHistory: `${REMOTE_ACCESS_USER_API_PREFIX}/sessions/:sessionId/history`,
-    sessionSummaries: `${REMOTE_ACCESS_USER_API_PREFIX}/sessions/summaries`,
-    sessionQueue: `${REMOTE_ACCESS_USER_API_PREFIX}/provider-invocations/sessions/:sessionId/queue`,
-    activeSessionsStream: `${REMOTE_ACCESS_USER_API_PREFIX}/provider-invocations/active/stream`,
+    agents: `${REMOTE_ACCESS_USER_API_PREFIX}/agents`,
+    chats: `${REMOTE_ACCESS_USER_API_PREFIX}/chats`,
+    chatQueue: `${REMOTE_ACCESS_USER_API_PREFIX}/chats/:sessionId/queue`,
+    activeChatsStream: `${REMOTE_ACCESS_USER_API_PREFIX}/chats/active/stream`,
+    stopChat: `${REMOTE_ACCESS_USER_API_PREFIX}/chats/:sessionId/stop`,
   },
 } as const;
 

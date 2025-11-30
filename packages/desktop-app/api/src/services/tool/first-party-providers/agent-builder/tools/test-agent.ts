@@ -1,7 +1,7 @@
 import { AgentConfig, AgentExamplePhrase, CallToolResult } from '@aglit-ai/types';
 import { randomUUID } from 'crypto';
 import { EventEmitter } from 'events';
-import { createProviderInvocationRouter } from '../../../../../routers/provider-invocation-router';
+import { createChatsRouter } from '../../../../../routers/chats-router';
 import { buildSystemPromptWithAssets } from '../../../../agent/agent-system-prompt-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
@@ -246,11 +246,13 @@ export class TestAgentTool extends BaseAgentBuilderTool {
       return this.cachedExecuteHandler;
     }
 
-    const router = createProviderInvocationRouter(
+    const router = createChatsRouter(
       {
+        sessionHistoryService: null as any, // Not used for stream handler
+        conversationSearchService: null as any, // Not used for stream handler
         agentManagementService: this.agentManagementService,
       },
-      { prefix: 'provider-invocations' }
+      { prefix: 'chats' }
     );
 
     const stack: any[] = (router as any)?.stack || [];
@@ -441,7 +443,7 @@ export class TestAgentTool extends BaseAgentBuilderTool {
         super();
         this.params = { agentId: agent };
         this.body = payload;
-        this.url = `/provider-invocations/${agent}/stream`;
+        this.url = `/chats/${agent}/stream`;
       }
 
       get(name: string) {

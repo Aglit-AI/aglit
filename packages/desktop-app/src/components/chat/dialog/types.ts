@@ -25,7 +25,7 @@ type ChatDialogApiConfig = {
   ) => string | null | undefined;
   /**
    * Build the REST path for fetching an existing session.
-   * Return a truthy string to override the default `/sessions/:sessionId?agentId=...` endpoint.
+   * Return a truthy string to override the default `/chats/:sessionId?agentId=...` endpoint.
    */
   buildGetSessionPath?: (sessionId: string, agentId: string | null) => string | null | undefined;
   /**
@@ -37,13 +37,9 @@ type ChatDialogApiConfig = {
    */
   buildRejectToolPath?: (toolExecutionId: string, agentId: string) => string | null | undefined;
   /**
-   * Build the REST path for cancelling a stream.
+   * Build the REST path for stopping a running chat session.
    */
-  buildCancelStreamPath?: (streamId: string, agentId: string) => string | null | undefined;
-  /**
-   * Build the REST path for cancelling an active session/process.
-   */
-  buildCancelSessionPath?: (sessionId: string, agentId: string) => string | null | undefined;
+  buildStopChatPath?: (sessionId: string, agentId: string) => string | null | undefined;
 };
 
 export type ChatDialogProps = {

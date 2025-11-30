@@ -9,7 +9,7 @@ export { createAgentRouter } from './routers/agent-router';
 export { createBrowserProfileRouter } from './routers/browser-profile-router';
 export { createDesktopSessionRouter } from './routers/desktop-session-router';
 export { createGeminiRouter } from './routers/gemini-router';
-export { createProviderInvocationRouter } from './routers/provider-invocation-router';
+export { createChatsRouter, createSessionHistoryRouter } from './routers/chats-router';
 export { createRemoteAccessMCPHttpRouter as createMCPHttpRouter } from './routers/remote-access-mcp-http-router';
 export { killProviderInvocation } from './services/provider/provider-process-manager-service';
 // MCP SDK OAuth integration completed - files removed
@@ -30,9 +30,7 @@ export { createPushNotificationRouter } from './routers/push-notification-router
 export { createRemoteAccessChatRouter } from './routers/remote-access-chat-router';
 export { createRemoteUserAccessRouter } from './routers/remote-user-access-router';
 export { createSessionAssetsRouter } from './routers/session-assets-router';
-export { createSessionLayoutRouter } from './routers/session-layout-router';
 export { createSessionLiveStreamRouter } from './routers/session-live-stream-router';
-export { createSessionHistoryRouter } from './routers/sessions-router';
 export { createSetupRouter } from './routers/setup-router';
 export { createSubscriptionRouter } from './routers/subscription-router';
 export { createSystemRouter } from './routers/system-router';

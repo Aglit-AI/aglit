@@ -9,12 +9,6 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import type { RemoteAccessService, StreamSnapshotUpdates } from '../remote/remote-access-service';
 import { StreamSnapshotService } from './stream-snapshot-service';
 
-export interface StreamLayoutState {
-  minimized?: string[];
-  expanded?: string | null;
-  updatedAt?: number;
-}
-
 interface FileStreamHistoryEntry {
   id: string;
   summary: string;
@@ -39,53 +33,6 @@ const normalizeTerminalStreamKey = (value: string): string => {
   }
   const sanitized = StreamSnapshotService.sanitizeStreamId(value.trim());
   return sanitized || 'terminal';
-};
-
-const sanitizeLayoutIdList = (value: unknown): string[] => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  const seen = new Set<string>();
-  const results: string[] = [];
-  for (const entry of value) {
-    if (typeof entry !== 'string') {
-      continue;
-    }
-    if (!entry.trim()) {
-      continue;
-    }
-    const trimmed = entry.trim();
-    const normalized = normalizeTerminalStreamKey(trimmed);
-    if (!normalized) {
-      continue;
-    }
-    if (seen.has(normalized)) {
-      continue;
-    }
-    seen.add(normalized);
-    results.push(normalized);
-  }
-  return results;
-};
-
-const sanitizeLayoutStateRecord = (value: unknown): StreamLayoutState | null => {
-  if (!value || typeof value !== 'object') {
-    return null;
-  }
-  const record = value as Record<string, unknown>;
-  const minimized = sanitizeLayoutIdList(record.minimized);
-  const expandedRaw = typeof record.expanded === 'string' ? record.expanded.trim() : '';
-  const expandedNormalized = expandedRaw ? normalizeTerminalStreamKey(expandedRaw) : '';
-  const expanded = expandedNormalized.length > 0 ? expandedNormalized : null;
-  const updatedAt =
-    typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt)
-      ? record.updatedAt
-      : Date.now();
-  return {
-    minimized: minimized.length > 0 ? minimized : undefined,
-    expanded,
-    updatedAt,
-  };
 };
 
 interface PersistFrameResult {
@@ -934,52 +881,6 @@ export class StreamStateRepository {
     }
   }
 
-  loadStreamLayout(agent: string, session: string): StreamLayoutState | null {
-    const { layoutPath } = this.getStatePaths(agent, session);
-    if (!layoutPath || !fs.existsSync(layoutPath)) {
-      return null;
-    }
-    try {
-      const raw = fs.readFileSync(layoutPath, 'utf-8');
-      if (!raw.trim()) {
-        return null;
-      }
-      return sanitizeLayoutStateRecord(JSON.parse(raw));
-    } catch (error) {
-      console.warn(
-        `⚠️ [StreamStateRepository] Failed to load stream layout for ${agent}/${session}:`,
-        error
-      );
-      return null;
-    }
-  }
-
-  persistStreamLayout(agent: string, session: string, layout: StreamLayoutState): void {
-    try {
-      const normalized = sanitizeLayoutStateRecord({
-        minimized: layout.minimized,
-        expanded: layout.expanded ?? null,
-        updatedAt: Date.now(),
-      });
-      const payload: StreamLayoutState = normalized ?? {
-        minimized: undefined,
-        expanded: null,
-        updatedAt: Date.now(),
-      };
-      const { layoutPath, baseDir } = this.getStatePaths(agent, session);
-      if (!layoutPath) {
-        return;
-      }
-      fs.mkdirSync(baseDir, { recursive: true });
-      fs.writeFileSync(layoutPath, JSON.stringify(payload, null, 2), 'utf-8');
-    } catch (error) {
-      console.warn(
-        `⚠️ [StreamStateRepository] Failed to persist stream layout for ${agent}/${session}:`,
-        error
-      );
-    }
-  }
-
   promoteRecordingAsset(
     agent: string,
     session: string,
@@ -1067,8 +968,7 @@ export class StreamStateRepository {
       }
     );
     const statePath = path.join(baseDir, 'state.json');
-    const layoutPath = path.join(baseDir, 'layout.json');
-    return { baseDir, statePath, layoutPath };
+    return { baseDir, statePath };
   }
 
   private tryResolveRemoteAccessService(): RemoteAccessService | null {

@@ -16,8 +16,10 @@ import {
   RemoteAccessRequest,
   userChatSecurity,
 } from '../middleware/remote-api-access-security-middleware.js';
+import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import { ChatHistoryService } from '../services/chat/chat-history-service.js';
 import { ConversationSearchService } from '../services/chat/conversation-search-service.js';
+import { RemoteAccessService } from '../services/remote/remote-access-service.js';
 import { SystemSettingsService } from '../services/system-settings-service.js';
 import {
   REMOTE_SESSION_COOKIE,
@@ -624,50 +626,35 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     }
   });
 
+  // Stop a running chat session
+  const handleStopChat = async (req: RemoteAccessRequest, res: Response) => {
+    const { sessionId } = req.params ?? {};
+    if (!sessionId) {
+      return res.status(400).json({ success: false, error: 'Session ID is required' });
+    }
+
+    console.log(`🛑 [UserChat] Stopping chat session: ${sessionId}`);
+    const { killProcessBySessionId } = await import(
+      '../services/provider/provider-process-manager-service.js'
+    );
+    const killed = killProcessBySessionId(sessionId, 'SIGTERM');
+    res.json({ success: killed });
+  };
+
+  // Stop endpoint
   apiRouter.post(
-    '/provider-invocations/streams/:streamId/cancel',
+    '/chats/:sessionId/stop',
     userChatSecurity,
     requireTwoFactorSession,
-    async (req: RemoteAccessRequest, res: Response) => {
-      const { streamId } = req.params ?? {};
-      if (!streamId) {
-        return res.status(400).json({ success: false, error: 'Stream ID is required' });
-      }
-
-      console.log(`🛑 [UserChat] Cancelling stream: ${streamId}`);
-      const { killProviderInvocation } = await import(
-        '../services/provider/provider-process-manager-service.js'
-      );
-      const killed = killProviderInvocation(streamId, 'SIGTERM');
-      res.json({ success: killed });
-    }
-  );
-
-  apiRouter.post(
-    '/provider-invocations/sessions/:sessionId/cancel',
-    userChatSecurity,
-    requireTwoFactorSession,
-    async (req: RemoteAccessRequest, res: Response) => {
-      const { sessionId } = req.params ?? {};
-      if (!sessionId) {
-        return res.status(400).json({ success: false, error: 'Session ID is required' });
-      }
-
-      console.log(`🛑 [UserChat] Cancelling session: ${sessionId}`);
-      const { killProcessBySessionId } = await import(
-        '../services/provider/provider-process-manager-service.js'
-      );
-      const killed = killProcessBySessionId(sessionId, 'SIGTERM');
-      res.json({ success: killed });
-    }
+    handleStopChat
   );
 
   // Minimal queue endpoint to keep remote chat UI polling stable even if no queued work exists.
   apiRouter.get(
-    '/provider-invocations/sessions/:sessionId/queue',
+    '/chats/:sessionId/queue',
     userChatSecurity,
     requireTwoFactorSession,
-    withMetrics('GET /provider-invocations/sessions/:sessionId/queue', async (req, res) => {
+    withMetrics('GET /chats/:sessionId/queue', async (req, res) => {
       const { sessionId } = req.params ?? {};
       if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
         return res.status(400).json({
@@ -684,87 +671,99 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     })
   );
 
+  // Session events stream proxy - forwards SSE to main server's chats router
   apiRouter.get(
-    '/sessions/summaries',
+    '/chats/:sessionId/events/stream',
     userChatSecurity,
     requireTwoFactorSession,
-    withMetrics('GET /sessions/summaries', async (req: RemoteAccessRequest, res: Response) => {
+    async (req: RemoteAccessRequest, res: Response) => {
+      const { sessionId } = req.params ?? {};
+      if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'sessionId parameter is required',
+        });
+      }
+
+      const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+      const targetUrl = `http://localhost:${mainServerPort}/chats/${encodeURIComponent(sessionId)}/events/stream`;
+
+      console.log(`🔄 [UserChat] Proxying session events stream: ${targetUrl}`);
+
       try {
-        const agentId = req.agentId;
-        if (!agentId) {
-          return res.status(400).json({
+        const response = await fetch(targetUrl, {
+          method: 'GET',
+          headers: {
+            Accept: 'text/event-stream',
+            'Cache-Control': 'no-cache',
+          },
+        });
+
+        console.log(
+          `📡 [UserChat] Session events stream response: ${response.status} ${response.statusText}`
+        );
+
+        if (!response.ok) {
+          const errorText = await response.text().catch(() => 'Unknown error');
+          console.error(
+            `❌ [UserChat] Session events stream upstream error: ${response.status} - ${errorText}`
+          );
+          return res.status(response.status).json({
             success: false,
-            error: 'Agent context is required',
+            error: `Upstream error: ${response.status}`,
           });
         }
 
-        const requestedAgentId =
-          typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
-            ? req.query.agentId.trim()
-            : null;
-        if (requestedAgentId && requestedAgentId !== agentId) {
-          console.warn(
-            `⚠️ [UserChat] Agent ID mismatch on summaries request (requested=${requestedAgentId}, resolved=${agentId})`
-          );
+        // Set SSE headers
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.flushHeaders();
+
+        const reader = response.body?.getReader();
+        if (!reader) {
+          return res.status(502).json({ success: false, error: 'No response body' });
         }
 
-        const parsedLimit =
-          typeof req.query?.limit === 'string' ? parseInt(req.query.limit, 10) : NaN;
-        const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 50;
-
-        const query: SessionHistoryQuery = {
-          agentId,
-          limit,
-          sortBy: 'lastActivity',
-          sortOrder: 'desc',
-          includeMessages: false,
-          includeToolExecutions: false,
+        const decoder = new TextDecoder();
+        const pump = async () => {
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) {
+                res.end();
+                break;
+              }
+              const chunk = decoder.decode(value, { stream: true });
+              res.write(chunk);
+            }
+          } catch (error) {
+            console.warn('⚠️ [UserChat] Session events stream proxy error:', error);
+            if (!res.writableEnded) {
+              res.end();
+            }
+          }
         };
 
-        const sessionHistoryService = container.resolve(ChatHistoryService);
-        const result = await sessionHistoryService.getRecentConversations(query);
-
-        const summaries = result.conversations.map(conv => {
-          const fullConv = conv as any;
-          const hasPendingApproval = Boolean(
-            (fullConv?.metadata && fullConv.metadata.hasPendingApproval) || false
-          );
-          const pausedAction = fullConv?.pausedAction ?? null;
-          const metadata = fullConv?.metadata ?? undefined;
-          const summary = {
-            id: conv.id,
-            agentId: conv.agentId,
-            agentName: conv.agentName,
-            title: conv.title,
-            lastActivity: conv.lastActivity,
-            messageCount: 0,
-            toolExecutionCount: 0,
-            hasErrors: false,
-            hasPendingApproval,
-            pausedAction,
-            preview: undefined,
-          } as ConversationSummary & { metadata?: Record<string, any> };
-
-          if (metadata && typeof metadata === 'object') {
-            summary.metadata = metadata;
-          }
-          return summary;
+        req.on('close', () => {
+          reader.cancel().catch(() => {});
         });
 
-        res.json({
-          success: true,
-          summaries,
-          totalCount: result.totalCount,
-          lastScanTime: result.lastScanTime,
-        });
-      } catch (error: any) {
-        console.error('❌ [UserChat] Failed to get conversation summaries:', error);
-        res.status(500).json({
-          success: false,
-          error: error?.message || 'Failed to load conversation summaries',
-        });
+        await pump();
+      } catch (error) {
+        console.error('❌ [UserChat] Failed to proxy session events stream:', error);
+        console.error('   Target URL was:', targetUrl);
+        console.error('   SERVER_PORT:', process.env.SERVER_PORT, 'PORT:', process.env.PORT);
+        if (!res.headersSent) {
+          res.status(502).json({
+            success: false,
+            error: 'Failed to connect to upstream server',
+            details: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
-    })
+    }
   );
 
   // Search conversations endpoint - full-text search across conversation history
@@ -1023,102 +1022,243 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     })
   );
 
-  apiRouter.get(
-    '/provider-invocations/active/stream',
-    userChatSecurity,
-    requireTwoFactorSession,
-    (req: RemoteAccessRequest, res: Response) => {
-      const filterAgentId =
-        (typeof req.agentId === 'string' && req.agentId.trim().length > 0
-          ? req.agentId.trim()
-          : null) ||
-        (typeof req.headers['x-aglit-agent-id'] === 'string'
-          ? (req.headers['x-aglit-agent-id'] as string).trim()
-          : null);
+  // Active chats/sessions stream handler - shared between legacy and new paths
+  const handleActiveChatsStream = (req: RemoteAccessRequest, res: Response) => {
+    const filterAgentId =
+      (typeof req.agentId === 'string' && req.agentId.trim().length > 0
+        ? req.agentId.trim()
+        : null) ||
+      (typeof req.headers['x-aglit-agent-id'] === 'string'
+        ? (req.headers['x-aglit-agent-id'] as string).trim()
+        : null);
 
-      if (!filterAgentId) {
-        return res.status(400).json({
-          success: false,
-          error: 'Agent context is required for active sessions stream',
-        });
-      }
-
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('Cache-Control', 'no-cache, no-transform');
-      res.setHeader('Connection', 'keep-alive');
-      res.setHeader('X-Accel-Buffering', 'no');
-      if (typeof (res as any).flushHeaders === 'function') {
-        (res as any).flushHeaders();
-      }
-
-      const safeWrite = (data: string): boolean => {
-        if (res.writableEnded) {
-          return false;
-        }
-        try {
-          const ok = res.write(data);
-          if (!ok && req.socket) {
-            req.socket.once('drain', () => {
-              console.log('💧 [UserChat] Backpressure drained for active sessions stream');
-            });
-          }
-          return true;
-        } catch (error) {
-          console.warn('⚠️ [UserChat] Failed to write to active sessions stream:', error);
-          return false;
-        }
-      };
-
-      const formatSessions = (sessions: ActiveSessionSnapshot[]): ActiveSessionSnapshot[] => {
-        if (filterAgentId) {
-          return sessions.filter(session => session.agentId === filterAgentId);
-        }
-        return sessions;
-      };
-
-      safeWrite(
-        `data: ${JSON.stringify({
-          type: 'sessions',
-          sessions: formatSessions(getActiveProviderInvocations()),
-        })}\n\n`
-      );
-
-      const subscriber = (
-        sessions: ActiveSessionSnapshot[],
-        reason: ActiveSessionsChangeReason
-      ) => {
-        if (
-          !safeWrite(
-            `data: ${JSON.stringify({ type: 'sessions', sessions: formatSessions(sessions) })}\n\n`
-          )
-        ) {
-          return;
-        }
-
-        if (reason !== 'session-refresh') {
-          safeWrite(
-            `data: ${JSON.stringify({
-              type: 'history_refresh',
-              reason,
-            })}\n\n`
-          );
-        }
-      };
-
-      activeSessionsStreamSubscribers.add(subscriber);
-
-      const keepAlive = setInterval(() => {
-        if (!safeWrite(': keep-alive\n\n')) {
-          clearInterval(keepAlive);
-          activeSessionsStreamSubscribers.delete(subscriber);
-        }
-      }, 30000);
-
-      req.on('close', () => {
-        clearInterval(keepAlive);
-        activeSessionsStreamSubscribers.delete(subscriber);
+    if (!filterAgentId) {
+      return res.status(400).json({
+        success: false,
+        error: 'Agent context is required for active sessions stream',
       });
     }
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof (res as any).flushHeaders === 'function') {
+      (res as any).flushHeaders();
+    }
+
+    const safeWrite = (data: string): boolean => {
+      if (res.writableEnded) {
+        return false;
+      }
+      try {
+        const ok = res.write(data);
+        if (!ok && req.socket) {
+          req.socket.once('drain', () => {
+            console.log('💧 [UserChat] Backpressure drained for active sessions stream');
+          });
+        }
+        return true;
+      } catch (error) {
+        console.warn('⚠️ [UserChat] Failed to write to active sessions stream:', error);
+        return false;
+      }
+    };
+
+    const formatSessions = (sessions: ActiveSessionSnapshot[]): ActiveSessionSnapshot[] => {
+      if (filterAgentId) {
+        return sessions.filter(session => session.agentId === filterAgentId);
+      }
+      return sessions;
+    };
+
+    safeWrite(
+      `data: ${JSON.stringify({
+        type: 'sessions',
+        sessions: formatSessions(getActiveProviderInvocations()),
+      })}\n\n`
+    );
+
+    const subscriber = (sessions: ActiveSessionSnapshot[], reason: ActiveSessionsChangeReason) => {
+      if (
+        !safeWrite(
+          `data: ${JSON.stringify({ type: 'sessions', sessions: formatSessions(sessions) })}\n\n`
+        )
+      ) {
+        return;
+      }
+
+      if (reason !== 'session-refresh') {
+        safeWrite(
+          `data: ${JSON.stringify({
+            type: 'history_refresh',
+            reason,
+          })}\n\n`
+        );
+      }
+    };
+
+    activeSessionsStreamSubscribers.add(subscriber);
+
+    const keepAlive = setInterval(() => {
+      if (!safeWrite(': keep-alive\n\n')) {
+        clearInterval(keepAlive);
+        activeSessionsStreamSubscribers.delete(subscriber);
+      }
+    }, 30000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      activeSessionsStreamSubscribers.delete(subscriber);
+    });
+  };
+
+  // Active chats stream endpoint
+  apiRouter.get(
+    '/chats/active/stream',
+    userChatSecurity,
+    requireTwoFactorSession,
+    handleActiveChatsStream
+  );
+
+  // List chats/conversations - must be registered AFTER /chats/active/stream and /chats/:sessionId routes
+  apiRouter.get(
+    '/chats',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('GET /chats', async (req: RemoteAccessRequest, res: Response) => {
+      try {
+        const agentId = req.agentId;
+        if (!agentId) {
+          return res.status(400).json({
+            success: false,
+            error: 'Agent context is required',
+          });
+        }
+
+        const requestedAgentId =
+          typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
+            ? req.query.agentId.trim()
+            : null;
+        if (requestedAgentId && requestedAgentId !== agentId) {
+          console.warn(
+            `⚠️ [UserChat] Agent ID mismatch on chats request (requested=${requestedAgentId}, resolved=${agentId})`
+          );
+        }
+
+        const parsedLimit =
+          typeof req.query?.limit === 'string' ? parseInt(req.query.limit, 10) : NaN;
+        const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 50;
+
+        const query: SessionHistoryQuery = {
+          agentId,
+          limit,
+          sortBy: 'lastActivity',
+          sortOrder: 'desc',
+          includeMessages: false,
+          includeToolExecutions: false,
+        };
+
+        const sessionHistoryService = container.resolve(ChatHistoryService);
+        const result = await sessionHistoryService.getRecentConversations(query);
+
+        const summaries = result.conversations.map(conv => {
+          const fullConv = conv as any;
+          const hasPendingApproval = Boolean(
+            (fullConv?.metadata && fullConv.metadata.hasPendingApproval) || false
+          );
+          const pausedAction = fullConv?.pausedAction ?? null;
+          const metadata = fullConv?.metadata ?? undefined;
+          const summary = {
+            id: conv.id,
+            agentId: conv.agentId,
+            agentName: conv.agentName,
+            title: conv.title,
+            lastActivity: conv.lastActivity,
+            messageCount: 0,
+            toolExecutionCount: 0,
+            hasErrors: false,
+            hasPendingApproval,
+            pausedAction,
+            preview: undefined,
+          } as ConversationSummary & { metadata?: Record<string, any> };
+
+          if (metadata && typeof metadata === 'object') {
+            summary.metadata = metadata;
+          }
+          return summary;
+        });
+
+        res.json({
+          success: true,
+          summaries,
+          totalCount: result.totalCount,
+          lastScanTime: result.lastScanTime,
+        });
+      } catch (error: any) {
+        console.error('❌ [UserChat] Failed to get conversation summaries:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to load conversation summaries',
+        });
+      }
+    })
+  );
+
+  // List agents - must be registered AFTER /agents/:agentId routes
+  apiRouter.get(
+    '/agents',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('GET /agents', async (_req: RemoteAccessRequest, res: Response) => {
+      try {
+        const agentManagementSvc =
+          container.resolve<AgentManagementService>('AgentManagementService');
+        let remoteAccessSvc: RemoteAccessService | null = null;
+        try {
+          remoteAccessSvc = container.resolve<RemoteAccessService>('RemoteAccessService');
+        } catch {
+          // RemoteAccessService may not be available in all contexts
+        }
+
+        const agents = await agentManagementSvc.getAllAgents();
+        const agentMapEntries = await Promise.all(
+          agents.map(async agent => {
+            if (!agent?.id) {
+              return null;
+            }
+            const mapping = remoteAccessSvc
+              ? await remoteAccessSvc.getRemoteAccessMapping(agent.id).catch(() => null)
+              : null;
+            const shortDescription =
+              agent.shortDescription?.trim() || agent.description?.split('\n')[0]?.trim() || '';
+
+            return {
+              id: agent.id,
+              name: agent.name || agent.id,
+              shortDescription,
+              description: agent.description || '',
+              picture: agent.picture || null,
+              remoteAccessEnabled: mapping?.enabled ?? false,
+              remotePublicChatEnabled: mapping?.publicChatEnabled ?? false,
+              remotePublicChatUrl: mapping?.publicChatUrl ?? null,
+              remotePublicChatDomain: mapping?.domain ?? null,
+            };
+          })
+        );
+
+        const sanitized = agentMapEntries.filter(
+          (entry): entry is NonNullable<typeof entry> => !!entry
+        );
+        res.json({ success: true, agents: sanitized });
+      } catch (error: any) {
+        console.error('❌ [UserChat] Failed to load user agents:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to load agents',
+        });
+      }
+    })
   );
 
   // NOTE: /agents/:agentId and /agents/:agentId/chat-config routes are registered

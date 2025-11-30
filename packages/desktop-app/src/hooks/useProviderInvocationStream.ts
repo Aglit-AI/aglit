@@ -115,8 +115,8 @@ export async function streamProviderInvocation(
   // In remote chat mode, agent ID is derived from subdomain, so we don't include it in URL
   const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
   const url = isPublicChatMode
-    ? getApiUrl('/provider-invocations/current/stream')
-    : getApiUrl(`/provider-invocations/${agentId}/stream`);
+    ? getApiUrl('/chats/current/stream')
+    : getApiUrl(`/chats/${agentId}/stream`);
   const controller = new AbortController();
 
   const abortHandler = () => controller.abort();

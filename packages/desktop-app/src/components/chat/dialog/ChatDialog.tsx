@@ -1059,8 +1059,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleExamplePhraseClick,
     resetAndClose,
     abortStreaming,
-    isStreamActive,
-    isBackendSessionActive,
+    isChatActive,
     reconnectSession,
     handleQueueMessage,
     queuedMessages,
@@ -1701,7 +1700,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           return api
             .call({
               method: 'POST',
-              path: `/provider-invocations/streams/${encodedStreamId}/cancel${agentQuery}`,
+              path: `/chats/streams/${encodedStreamId}/cancel${agentQuery}`,
             })
             .catch(error => {
               console.warn(`⚠️ Failed to cancel stream ${stream.streamId}:`, error);
@@ -2295,12 +2294,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const dockStreamsAvailable = visibleStreams.length > 0;
   const hasMinimizedStreams = minimizedStreams.length > 0;
 
-  // Use zustand store's isBackendSessionActive as the primary source of truth for stop button.
-  // This aligns with how RecentConversationsPanel determines session state.
-  // The zustand store is updated immediately when session_stop events arrive.
-  // Also include `loading` as a fallback for when the session hasn't been registered in the
-  // zustand store yet (e.g., at the very start of a new session before SSE events arrive).
-  const stopAvailable = isBackendSessionActive || loading;
+  // Stop button is available when the session is active according to the SSE stream.
+  // This is the single source of truth from /active/streams endpoint.
+  const stopAvailable = isChatActive;
 
   // Log sidebar visibility changes
   useEffect(() => {

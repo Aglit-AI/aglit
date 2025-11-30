@@ -329,7 +329,7 @@ export function useTerminalStream({
       void apiClient
         .call({
           method: 'POST',
-          path: '/sessions/:sessionId/user-message',
+          path: '/chats/:sessionId/user-message',
           params: { sessionId },
           body,
         })
