@@ -487,14 +487,6 @@ class UnifiedAPIService {
     });
   }
 
-  async stopStream(chatId?: string): Promise<{ success: boolean }> {
-    return await this.call<{ success: boolean }>({
-      method: 'POST',
-      path: '/chats/stop-stream',
-      body: chatId ? { chatId } : undefined,
-    });
-  }
-
   async executeAgentTool(
     agentId: string,
     payload:

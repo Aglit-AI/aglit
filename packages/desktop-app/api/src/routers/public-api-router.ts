@@ -245,8 +245,13 @@ export function createPublicApiRouter(
       const conversations = result.conversations || [];
       const conversationsWithStatus: ConversationSummary[] = conversations.map(
         (conv: SessionConversation | ConversationSummary) => {
-          const hasPendingApproval =
-            ('hasPendingApproval' in conv && conv.hasPendingApproval) || Boolean(conv.pausedAction);
+          const fullConv = conv as any;
+          // Check multiple sources for pending approval status (matching chats-router logic)
+          const hasPendingApproval = Boolean(
+            fullConv?.sessionContext?.hasPendingApproval ||
+              ('hasPendingApproval' in conv && conv.hasPendingApproval) ||
+              fullConv?.pausedAction
+          );
 
           // Determine status based on active sessions and pending approvals
           let status: 'active' | 'paused' | 'completed' = 'completed';

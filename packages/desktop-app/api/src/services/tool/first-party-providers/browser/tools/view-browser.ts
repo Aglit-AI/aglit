@@ -66,8 +66,12 @@ export class BrowserViewTool extends BaseBrowserTool {
 
       // Resolve local path from session asset URI
       let localPath: string | undefined;
-      if (sessionAssetUri.startsWith('aglit-session://')) {
-        const relativePath = sessionAssetUri.replace('aglit-session://', '');
+      // Handle both new (aglit-ai://session/) and legacy (aglit-session://) schemes
+      const sessionSchemeMatch = sessionAssetUri.match(
+        /^aglit-ai:\/\/session\/|^aglit-session:\/\//
+      );
+      if (sessionSchemeMatch) {
+        const relativePath = sessionAssetUri.replace(sessionSchemeMatch[0], '');
         const segments = relativePath.split('/').map((s: string) => decodeURIComponent(s));
         if (segments.length >= 3) {
           const [agentId, sessionId, ...rest] = segments;

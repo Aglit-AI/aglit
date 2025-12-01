@@ -1257,6 +1257,50 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     }
   }
 
+  /**
+   * Capture an app frame after a tool action (click, type, scroll, etc.)
+   * Consolidates the common pattern of deriving stream ID and calling captureAppFrame.
+   * This is a fire-and-forget operation - errors are logged but don't affect the tool result.
+   */
+  protected async captureAppFrameAfterAction(
+    context: ToolExecutionContext | undefined,
+    params: {
+      bundleId: string;
+      windowId: number;
+      appName?: string;
+      windowName?: string;
+      label?: string;
+    }
+  ): Promise<void> {
+    if (!context?.agentId || !context?.sessionId) {
+      return;
+    }
+
+    const { bundleId, windowId, appName, windowName, label } = params;
+    if (!bundleId || windowId === undefined) {
+      return;
+    }
+
+    try {
+      const streamId = deriveDesktopStreamId(context.sessionId, {
+        bundleId,
+        windowId,
+      });
+      await this.desktopService.captureAppFrame({
+        agentId: context.agentId,
+        sessionId: context.sessionId,
+        streamId,
+        bundleId,
+        windowId,
+        appName,
+        windowName,
+        label,
+      });
+    } catch (error) {
+      console.warn(`⚠️  [${this.constructor.name}] Failed to capture frame:`, error);
+    }
+  }
+
   protected toSessionAssetUri(hostPath: string | null | undefined): string | undefined {
     if (!hostPath || typeof hostPath !== 'string') {
       return undefined;
@@ -1288,7 +1332,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   }
 
   /**
-   * Resolve a session asset URI (aglit-session:// or /session-assets/) to local file path
+   * Resolve a session asset URI (aglit-ai://session/, aglit-session://, or /session-assets/) to local file path
    */
   protected resolveLocalPathFromUri(uri: string | null | undefined): string | undefined {
     if (!uri || typeof uri !== 'string') {
@@ -1297,7 +1341,10 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
 
     let relativePath: string | undefined;
 
-    if (uri.startsWith('aglit-session://')) {
+    // Handle both new (aglit-ai://session/) and legacy (aglit-session://) schemes
+    if (uri.startsWith('aglit-ai://session/')) {
+      relativePath = uri.replace('aglit-ai://session/', '');
+    } else if (uri.startsWith('aglit-session://')) {
       relativePath = uri.replace('aglit-session://', '');
     } else if (uri.startsWith('/session-assets/')) {
       relativePath = uri.replace('/session-assets/', '');

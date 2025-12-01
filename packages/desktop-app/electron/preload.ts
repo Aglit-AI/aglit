@@ -247,6 +247,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // App version
   getAppVersion: () => ipcRenderer.invoke('app:get-version'),
+
+  // OAuth deep link callbacks
+  onOAuthComplete: (callback: (data: { provider: string }) => void): (() => void) => {
+    const listener = (_event: any, data: { provider: string }) => callback(data);
+    ipcRenderer.on('oauth-complete', listener);
+    return () => ipcRenderer.removeListener('oauth-complete', listener);
+  },
+  onOAuthError: (callback: (data: { provider: string; error: string }) => void): (() => void) => {
+    const listener = (_event: any, data: { provider: string; error: string }) => callback(data);
+    ipcRenderer.on('oauth-error', listener);
+    return () => ipcRenderer.removeListener('oauth-error', listener);
+  },
 });
 
 // Also expose as api for backward compatibility

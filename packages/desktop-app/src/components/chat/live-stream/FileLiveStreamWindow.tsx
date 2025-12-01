@@ -5,6 +5,7 @@ import { deriveStreamTitle } from '@aglit-ai/types';
 import { File, FileText, Save } from 'lucide-react';
 
 import api from '../../../hooks/api';
+import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { CodePreview } from './CodePreview';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
@@ -360,6 +361,14 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   const fileFrames = useMemo(() => getFileFrames(frames), [frames]);
   const visualFrames = useMemo(() => getVisualFrames(frames), [frames]);
 
+  // Resolve the latest visual frame's path to a valid URL
+  const latestVisualSrc = useMemo(() => {
+    if (visualFrames.length === 0) return null;
+    const latestPath = visualFrames[visualFrames.length - 1]?.path;
+    if (!latestPath) return null;
+    return resolveSessionAssetSrc([latestPath]) ?? null;
+  }, [visualFrames]);
+
   // Special index: -1 means "Latest" (editable current content)
   // 0+ means viewing historical frames (0 = most recent frame, 1 = second most recent, etc.)
   const [selectedFrameIndex, setSelectedFrameIndex] = useState(-1);
@@ -556,27 +565,23 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         onClick={isPreview ? onExpand : undefined}
       >
         {/* Image files */}
-        {fileCategory === 'image' && visualFrames.length > 0 ? (
+        {fileCategory === 'image' && latestVisualSrc ? (
           <div className="h-full flex items-center justify-center bg-slate-900/50 p-2">
             <img
-              src={visualFrames[visualFrames.length - 1].path}
+              src={latestVisualSrc}
               alt={windowName || 'Image preview'}
               className="max-h-full max-w-full object-contain rounded"
             />
           </div>
-        ) : fileCategory === 'video' && visualFrames.length > 0 ? (
+        ) : fileCategory === 'video' && latestVisualSrc ? (
           /* Video files */
           <div className="h-full flex items-center justify-center bg-slate-900/50 p-2">
-            <video
-              src={visualFrames[visualFrames.length - 1].path}
-              controls
-              className="max-h-full max-w-full rounded"
-            />
+            <video src={latestVisualSrc} controls className="max-h-full max-w-full rounded" />
           </div>
-        ) : fileCategory === 'pdf' && visualFrames.length > 0 ? (
+        ) : fileCategory === 'pdf' && latestVisualSrc ? (
           /* PDF files */
           <iframe
-            src={visualFrames[visualFrames.length - 1].path}
+            src={latestVisualSrc}
             className="h-full w-full border-0"
             title={windowName || 'PDF preview'}
           />
@@ -637,11 +642,11 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
               </div>
             )}
           </>
-        ) : visualFrames.length > 0 ? (
+        ) : latestVisualSrc ? (
           /* Fallback: if we have visual frames but unknown category, show as image */
           <div className="h-full flex items-center justify-center bg-slate-900/50 p-2">
             <img
-              src={visualFrames[visualFrames.length - 1].path}
+              src={latestVisualSrc}
               alt={windowName || 'File preview'}
               className="max-h-full max-w-full object-contain rounded"
             />

@@ -441,7 +441,7 @@ export class DesktopViewTool extends BaseDesktopTool {
           continue;
         }
 
-        // Resolve local path from frame path (aglit-session:// URI)
+        // Resolve local path from frame path (aglit-ai://session/ or legacy aglit-session:// URI)
         const framePath = lastVisualFrame.path as string;
         const localPath = this.resolveLocalPathFromUri(framePath);
         if (!localPath) {

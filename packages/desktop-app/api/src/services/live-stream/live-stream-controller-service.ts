@@ -1369,8 +1369,8 @@ export class LiveStreamControllerService {
         frameTimestamps[String(i)] = timestampInMs;
         frameTimestampsForSnapshot[i] = timestampInMs;
 
-        // Generate aglit-session:// URL
-        const aglitSessionUrl = `aglit-session://agents/${agentId}/sessions/${sessionId}/live-streams/${sanitizedStreamId}/frames/${destFilename}`;
+        // Generate aglit-ai://session/ URL
+        const aglitSessionUrl = `aglit-ai://session/agents/${agentId}/sessions/${sessionId}/live-streams/${sanitizedStreamId}/frames/${destFilename}`;
         framePaths.push(aglitSessionUrl);
         localPaths.push(destFilePath);
       }

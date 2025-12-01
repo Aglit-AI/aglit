@@ -56,6 +56,7 @@ import type { LucideIcon } from 'lucide-react-native';
 import {
   AlertTriangle,
   Bot,
+  CalendarClock,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -247,7 +248,11 @@ function parseDeepLink(url: string): DeepLinkTarget {
 const CHAT_PAGE_SIZE = 10;
 const CHAT_FETCH_LIMIT = 20;
 const CHAT_FETCH_STEP = 20;
-const PRIMARY_BUILD_SHORTCUT_KEYS = DEFAULT_BUILD_SHORTCUT_ORDER.slice(0, 3);
+const PRIMARY_BUILD_SHORTCUT_KEYS: BuilderShortcutKey[] = [
+  'build-agents',
+  'build-tools',
+  'build-tasks',
+];
 const ROOT_AGENT_ID = 'root-agent';
 const ROOT_AGENT_NAME = 'Aglit Assistant';
 const ROOT_AGENT_TAGLINE = 'Access every session and memory across your workspace.';
@@ -2761,6 +2766,21 @@ true;
       return;
     }
 
+    const agentId = activeChat?.agentId?.trim();
+    if (!agentId) {
+      // No agent selected, ensure previous stream is cleaned up and clear stale state
+      if (sseAbortControllerRef.current) {
+        sseAbortControllerRef.current.abort();
+        sseAbortControllerRef.current = null;
+      }
+      if (sseRetryTimerRef.current) {
+        clearTimeout(sseRetryTimerRef.current);
+        sseRetryTimerRef.current = null;
+      }
+      setActiveSessions(new Map());
+      return;
+    }
+
     // Clean up any existing connection
     if (sseAbortControllerRef.current) {
       sseAbortControllerRef.current.abort();
@@ -2774,11 +2794,13 @@ true;
     sseAbortControllerRef.current = controller;
 
     try {
-      const response = await fetch(`${REMOTE_ACCESS_API_URL}/chats/active/stream`, {
+      const query = `agentId=${encodeURIComponent(agentId)}`;
+      const response = await fetch(`${REMOTE_ACCESS_API_URL}/chats/active/stream?${query}`, {
         signal: controller.signal,
         headers: {
           Accept: 'text/event-stream',
           ...buildAuthHeaders(),
+          'x-aglit-agent-id': agentId,
         },
       });
 
@@ -2851,7 +2873,7 @@ true;
         }, 15000);
       }
     }
-  }, [buildAuthHeaders, hasSession]);
+  }, [activeChat?.agentId, buildAuthHeaders, hasSession]);
 
   // Connect to SSE when nav drawer opens, disconnect when it closes
   useEffect(() => {
@@ -3082,20 +3104,22 @@ true;
             createRootAgentChatTarget(ROOT_AGENT_CONTEXT_IDS.agentBuilder, 'Agent Builder')
           ),
       },
-      // Temporarily hidden
-      // {
-      //   key: 'build-tasks',
-      //   title: BUILDER_SHORTCUT_COPY['build-tasks'].title,
-      //   description: BUILDER_SHORTCUT_COPY['build-tasks'].description,
-      //   icon: ListTodo,
-      //   onPress: () => openBuilderChat(TASK_BUILDER_ID, 'Task Builder'),
-      // },
       {
         key: 'build-tools',
         title: BUILDER_SHORTCUT_COPY['build-tools'].title,
         description: BUILDER_SHORTCUT_COPY['build-tools'].description,
         icon: Wrench,
         onPress: openToolBuilderSelector,
+      },
+      {
+        key: 'build-tasks',
+        title: BUILDER_SHORTCUT_COPY['build-tasks'].title,
+        description: BUILDER_SHORTCUT_COPY['build-tasks'].description,
+        icon: CalendarClock,
+        onPress: () =>
+          queueActiveChat(
+            createRootAgentChatTarget(ROOT_AGENT_CONTEXT_IDS.taskBuilder, 'Task Builder')
+          ),
       },
       {
         key: 'build-browsers',

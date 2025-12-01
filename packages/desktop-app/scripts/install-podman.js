@@ -5,8 +5,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const PODMAN_MAC_INSTALLER_URL =
-  'https://github.com/containers/podman-mac-installer/releases/latest/download/podman-installer.pkg';
+// Podman releases architecture-specific installers from the main repo
+const PODMAN_MAC_INSTALLER_URL_ARM64 =
+  'https://github.com/containers/podman/releases/latest/download/podman-installer-macos-arm64.pkg';
+const PODMAN_MAC_INSTALLER_URL_AMD64 =
+  'https://github.com/containers/podman/releases/latest/download/podman-installer-macos-amd64.pkg';
 
 class PodmanInstaller {
   constructor(options = {}) {
@@ -164,11 +167,13 @@ class PodmanInstaller {
 
   async installOnMac() {
     const downloadPath = path.join(os.tmpdir(), `podman-installer-${Date.now()}.pkg`);
+    const installerUrl =
+      this.arch === 'arm64' ? PODMAN_MAC_INSTALLER_URL_ARM64 : PODMAN_MAC_INSTALLER_URL_AMD64;
 
     try {
-      this.log('📥 Downloading Podman installer for macOS...');
+      this.log(`📥 Downloading Podman installer for macOS (${this.arch})...`);
       const downloadResult = await this.runCommand(
-        `curl -L -o "${downloadPath}" "${PODMAN_MAC_INSTALLER_URL}"`,
+        `curl -L -o "${downloadPath}" "${installerUrl}"`,
         {
           allowFail: true,
         }
@@ -179,9 +184,11 @@ class PodmanInstaller {
         return false;
       }
 
-      this.log('📦 Running Podman installer (may prompt for your password)...');
+      this.log('📦 Running Podman installer (will prompt for your password)...');
+      // Use osascript to show native macOS admin dialog instead of sudo TTY prompt
+      // This works properly when running from Electron/GUI context
       const installResult = await this.runCommand(
-        `sudo /usr/sbin/installer -pkg "${downloadPath}" -target /`,
+        `osascript -e 'do shell script "/usr/sbin/installer -pkg \\"${downloadPath}\\" -target /" with administrator privileges'`,
         {
           allowFail: true,
         }

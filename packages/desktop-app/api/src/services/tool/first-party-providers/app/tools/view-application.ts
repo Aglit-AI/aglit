@@ -213,23 +213,14 @@ export class AppViewTool extends BaseDesktopTool {
 
           // Seed live stream frame
           if (Number.isFinite(screenshot.windowId)) {
-            const captureStreamId = deriveDesktopStreamId(context.sessionId, {
+            const streamLabel = formatAppStreamLabel(appName, screenshot.windowTitle, bundleId);
+            void this.captureAppFrameAfterAction(context, {
               bundleId,
               windowId: screenshot.windowId,
-              windowTitle: screenshot.windowTitle,
+              appName: appName || bundleId || 'App',
+              windowName: screenshot.windowTitle,
+              label: streamLabel,
             });
-            const streamLabel = formatAppStreamLabel(appName, screenshot.windowTitle, bundleId);
-            void this.desktopService
-              .captureAppFrame({
-                agentId: context.agentId,
-                sessionId: context.sessionId,
-                streamId: captureStreamId,
-                bundleId,
-                windowId: screenshot.windowId,
-                appName: appName || screenshot.windowTitle || bundleId || 'App',
-                label: streamLabel,
-              })
-              .catch(err => console.warn('⚠️ [AppView] Failed to seed live stream frame:', err));
           }
 
           console.log(

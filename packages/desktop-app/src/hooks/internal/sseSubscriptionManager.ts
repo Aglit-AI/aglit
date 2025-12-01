@@ -84,6 +84,8 @@ class SSESubscriptionManager {
   private recentHistoryRefreshTimer: number | null = null;
   private readonly RECENT_ENDED_TTL_MS = 5 * 60 * 1000;
   private recentlyEndedSessions: Map<string, number> = new Map();
+  // Sessions that user has locally marked as stopped - persists until backend confirms or page refresh
+  private localStoppedSessions: Set<string> = new Set();
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
@@ -95,6 +97,30 @@ class SSESubscriptionManager {
     sessionEventsManager.subscribe((sessionId: string) => {
       this.handleSessionEvent(sessionId);
     });
+  }
+
+  /**
+   * Resolve the agent ID to include in HTTP headers when talking to the remote gateway.
+   * This helps the remote server filter active sessions for the correct agent.
+   */
+  private resolveAgentIdHeader(): string | null {
+    if (typeof window !== 'undefined') {
+      const injected = (window as any).__AGENT_ID__;
+      if (typeof injected === 'string' && injected.trim().length > 0) {
+        return injected.trim();
+      }
+    }
+
+    try {
+      const apiAgentId = chatAPI.instance.getAgentId();
+      if (typeof apiAgentId === 'string' && apiAgentId.trim().length > 0) {
+        return apiAgentId.trim();
+      }
+    } catch {
+      /* ignore */
+    }
+
+    return null;
   }
 
   /**
@@ -201,6 +227,25 @@ class SSESubscriptionManager {
   }
 
   /**
+   * Mark a session as stopped locally (optimistic update).
+   * This creates a persistent override that ignores stale "active" SSE events.
+   * The override clears only when backend confirms stop/end via SSE (or page refresh).
+   */
+  markSessionStoppedLocally(sessionId: string): void {
+    debugLog(`🛑 [SSEManager] Local stop requested for session: ${sessionId}`);
+
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      session.status = 'stopped';
+      session.messageStreamActive = false;
+    }
+
+    this.localStoppedSessions.add(sessionId);
+    this.markSessionEnded(sessionId);
+    this.notifyListeners(true); // immediate update
+  }
+
+  /**
    * Start SSE connection to backend
    */
   private connect(): void {
@@ -235,6 +280,15 @@ class SSESubscriptionManager {
 
     const handleEvent = (event: any) => {
       try {
+        console.log('📨 [SSEManager] Received Electron IPC event:', {
+          type: event?.type,
+          sessionsCount: Array.isArray(event?.sessions) ? event.sessions.length : 'N/A',
+          sessions: event?.sessions?.map((s: any) => ({
+            sessionId: s?.sessionId,
+            status: s?.status,
+            agentName: s?.agentName,
+          })),
+        });
         if (event.type === 'sessions' && Array.isArray(event.sessions)) {
           this.updateSessions(event.sessions);
         } else if (event.type === 'history_refresh') {
@@ -270,18 +324,20 @@ class SSESubscriptionManager {
         // Use ChatAPI for consistent URL generation across all contexts
         const url = chatAPI.getActiveSessionsStreamUrl();
         const authHeaders = getRemoteUserAuthHeaders();
+        const headers: Record<string, string> = {
+          Accept: 'text/event-stream',
+          ...authHeaders,
+        };
+
+        const resolvedAgentId = this.resolveAgentIdHeader();
+        if (resolvedAgentId) {
+          headers['x-aglit-agent-id'] = resolvedAgentId;
+        }
+
         const response = await fetch(url, {
           signal: controller.signal,
           credentials: 'include',
-          headers: {
-            Accept: 'text/event-stream',
-            ...authHeaders,
-            ...(typeof window !== 'undefined' &&
-            (window as any).__CHAT_MODE__ === 'public' &&
-            typeof (window as any).__AGENT_ID__ === 'string'
-              ? { 'x-aglit-agent-id': (window as any).__AGENT_ID__ as string }
-              : {}),
-          },
+          headers,
         });
 
         if (!response.ok || !response.body) {
@@ -351,7 +407,7 @@ class SSESubscriptionManager {
    * This is the ONLY way sessions data is updated.
    */
   private updateSessions(snapshots: ActiveSessionSnapshot[]): void {
-    debugLog(
+    console.log(
       `📊 [SSEManager] Received session snapshot with ${snapshots.length} sessions:`,
       snapshots.map(s => ({ id: s.sessionId, status: s.status, agentId: s.agentId }))
     );
@@ -371,6 +427,22 @@ class SSESubscriptionManager {
       // Cast to string to allow comparison with legacy 'completed' status that might exist in runtime data
       const normalizedStatus =
         (snapshot.status as string) === 'completed' ? 'ended' : snapshot.status;
+
+      // Check for local stop override - ignore stale active snapshots for user-stopped sessions
+      if (this.localStoppedSessions.has(sessionId)) {
+        const isSnapshotActive = !normalizedStatus || normalizedStatus === 'active';
+        if (isSnapshotActive) {
+          debugLog(
+            `👻 [SSEManager] Ignoring active snapshot due to local stop override: ${sessionId}`
+          );
+          continue;
+        }
+        // Backend confirmed stop/end - clear the override
+        if (normalizedStatus === 'stopped' || normalizedStatus === 'ended') {
+          debugLog(`✅ [SSEManager] Backend confirmed stop, clearing local override: ${sessionId}`);
+          this.localStoppedSessions.delete(sessionId);
+        }
+      }
 
       // Fix: Check for stale active snapshots
       // If we already marked this session as stopped/ended locally (e.g. via event),
@@ -460,6 +532,10 @@ class SSESubscriptionManager {
     }
 
     // Notify all subscribers - use immediate notification if any sessions stopped/ended
+    console.log('🔔 [SSEManager] updateSessions complete:', {
+      sessionCount: this.sessions.size,
+      sessions: Array.from(this.sessions.entries()).map(([id, s]) => ({ id, status: s.status })),
+    });
     this.notifyListeners(hasStopOrEndTransition);
   }
 

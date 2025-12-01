@@ -1347,25 +1347,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       await abortStreaming();
 
       const agentIdentifier = currentSession?.agentId ?? agent?.id ?? agentId;
-      const cancelStreamPromises =
-        liveStreams?.map(stream => {
-          if (!stream?.streamId) {
-            return null;
-          }
-          const encodedStreamId = encodeURIComponent(stream.streamId);
-          const agentQuery = agentIdentifier
-            ? `?agentId=${encodeURIComponent(agentIdentifier)}`
-            : '';
-          return api
-            .call({
-              method: 'POST',
-              path: `/chats/streams/${encodedStreamId}/cancel${agentQuery}`,
-            })
-            .catch(error => {
-              console.warn(`⚠️ Failed to cancel stream ${stream.streamId}:`, error);
-            });
-        }) ?? [];
-      await Promise.all(cancelStreamPromises.filter(Boolean));
+      const agentQuery = agentIdentifier ? `?agentId=${encodeURIComponent(agentIdentifier)}` : '';
+      await api
+        .call({
+          method: 'POST',
+          path: `/chats/${encodeURIComponent(targetSessionId)}/stop${agentQuery}`,
+        })
+        .catch(error => {
+          console.warn(`⚠️ Failed to cancel session ${targetSessionId}:`, error);
+        });
 
       // Proactively close browser and terminal resources for this session only
       const closeReason =

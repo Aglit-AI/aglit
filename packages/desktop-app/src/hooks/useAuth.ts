@@ -217,6 +217,39 @@ export function useAuth(): UseAuthResult {
     };
   }, [checkAuth]);
 
+  // Listen for OAuth deep link callbacks (for Apple Sign In)
+  useEffect(() => {
+    const electronAPI = window.electronAPI as
+      | {
+          onOAuthComplete?: (callback: (data: { provider: string }) => void) => () => void;
+          onOAuthError?: (
+            callback: (data: { provider: string; error: string }) => void
+          ) => () => void;
+        }
+      | undefined;
+
+    if (!electronAPI?.onOAuthComplete || !electronAPI?.onOAuthError) {
+      return;
+    }
+
+    const removeCompleteListener = electronAPI.onOAuthComplete(data => {
+      console.log('✅ OAuth complete via deep link:', data.provider);
+      setIsSigningIn(false);
+      checkAuth(); // Refresh user data
+    });
+
+    const removeErrorListener = electronAPI.onOAuthError(data => {
+      console.error('❌ OAuth error via deep link:', data.provider, data.error);
+      setIsSigningIn(false);
+      // Could show a toast/alert here
+    });
+
+    return () => {
+      removeCompleteListener();
+      removeErrorListener();
+    };
+  }, [checkAuth]);
+
   return {
     user,
     isSigningIn,

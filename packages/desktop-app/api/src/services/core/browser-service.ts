@@ -680,8 +680,10 @@ export class BrowserService {
     if (this.screencastSessions.has(sessionId)) {
       return sessionId;
     }
+    // Keys are in format: agentId::sessionId::browserId
+    // Search for keys containing ::sessionId::
     for (const key of this.screencastSessions.keys()) {
-      if (key.endsWith(`::${sessionId}`)) {
+      if (key.includes(`::${sessionId}::`)) {
         return key;
       }
     }
@@ -4945,15 +4947,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
       return false;
     }
 
-    const screencastKey = this.resolveScreencastKey(sessionId, session.agentId);
-    if (!screencastKey) {
-      console.warn(
-        `⚠️ [BrowserService] Cannot update screencast settings for ${sessionId} - screencast key missing`
-      );
-      return false;
-    }
-
-    const entry = this.screencastSessions.get(screencastKey);
+    // Use session.internalSessionId directly - this is the key used when registering the screencast
+    const entry = this.screencastSessions.get(session.internalSessionId);
     if (!entry) {
       console.warn(
         `⚠️ [BrowserService] Cannot update screencast settings for ${sessionId} - screencast entry missing`
@@ -7034,7 +7029,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         : `/session-assets/${encodedAgent}/${encodedSession}`;
     }
 
-    return `aglit-session://${relative}`;
+    return `aglit-ai://session/${relative}`;
   }
 
   private sanitizeHumanReadableContent(value?: string | null): string | undefined {

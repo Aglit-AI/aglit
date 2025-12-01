@@ -18,16 +18,11 @@ export interface SetupRouterConfig {
 // System dependencies management
 function resolveInstallerScript(scriptName: string): string | null {
   const dir = __dirname;
-  const candidates = [
-    // Runtime/dist paths (for built/packaged application)
-    path.resolve(dir, '../../scripts', scriptName),
-    path.resolve(dir, '../../../scripts', scriptName),
-    path.resolve(dir, '../../../../scripts', scriptName),
-    path.resolve(dir, '../scripts', scriptName),
-    // Development paths
-    path.resolve(process.cwd(), 'scripts', scriptName),
-    path.resolve(process.cwd(), '../../../scripts', scriptName),
-  ];
+
+  // IMPORTANT: Build app.asar.unpacked candidates FIRST to ensure we find executable
+  // scripts outside the asar archive. Electron's patched fs.existsSync() can read
+  // inside app.asar, but bash cannot execute scripts from inside an asar archive.
+  const candidates: string[] = [];
 
   const appRootCandidates = new Set<string>();
   try {
@@ -36,18 +31,37 @@ function resolveInstallerScript(scriptName: string): string | null {
       appRootCandidates.add(installPath);
     }
   } catch {
-    // Ignore and fall back to the default candidates above
+    // Ignore and fall back to the default candidates below
   }
   if (process.resourcesPath) {
     appRootCandidates.add(process.resourcesPath);
   }
 
+  // Check app.asar.unpacked paths FIRST (highest priority for packaged apps)
+  for (const root of appRootCandidates) {
+    candidates.push(
+      path.join(root, 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'scripts', scriptName)
+    );
+  }
+
+  // Then check development paths (for local dev environment)
+  candidates.push(
+    path.resolve(process.cwd(), 'dist-electron', 'desktop-app', 'scripts', scriptName),
+    path.resolve(process.cwd(), 'scripts', scriptName),
+    path.resolve(process.cwd(), '../../../scripts', scriptName)
+  );
+
+  // Then check relative paths from __dirname (may resolve to app.asar in production)
+  candidates.push(
+    path.resolve(dir, '../../scripts', scriptName),
+    path.resolve(dir, '../../../scripts', scriptName),
+    path.resolve(dir, '../../../../scripts', scriptName),
+    path.resolve(dir, '../scripts', scriptName)
+  );
+
+  // Finally, add remaining app root candidates as fallbacks
   for (const root of appRootCandidates) {
     [
-      // IMPORTANT: Check app.asar.unpacked FIRST since bash scripts can only execute
-      // files outside of asar archives. Electron's patched fs.existsSync() can read
-      // inside app.asar, but bash cannot execute scripts from there.
-      path.join(root, 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'scripts', scriptName),
       path.join(root, 'dist-electron', 'desktop-app', 'scripts', scriptName),
       path.join(root, 'dist-electron', 'scripts', scriptName),
       path.join(root, 'desktop-app', 'scripts', scriptName),
@@ -60,6 +74,8 @@ function resolveInstallerScript(scriptName: string): string | null {
         'scripts',
         scriptName
       ),
+      // app.asar paths are lowest priority - they can be read by Electron's fs
+      // but cannot be executed by bash
       path.join(root, 'app.asar', 'dist-electron', 'desktop-app', 'scripts', scriptName),
     ].forEach(candidate => candidates.push(candidate));
   }
@@ -78,6 +94,16 @@ function resolveInstallerScript(scriptName: string): string | null {
       }
     }
   }
+
+  // Debug logging when script not found
+  console.warn(
+    `⚠️ [Setup] Could not find installer script: ${scriptName}`,
+    `\n   __dirname: ${dir}`,
+    `\n   process.cwd(): ${process.cwd()}`,
+    `\n   process.execPath: ${process.execPath}`,
+    `\n   appRootCandidates: ${JSON.stringify(Array.from(appRootCandidates))}`,
+    `\n   First 5 candidates checked: ${JSON.stringify(candidates.slice(0, 5))}`
+  );
 
   return null;
 }
@@ -116,6 +142,8 @@ function resolveBundledNodeExecutable(): string | null {
 
 const DEFAULT_BIN_CANDIDATES = [
   '/usr/local/bin',
+  '/opt/podman/bin',
+  '/opt/homebrew/bin',
   path.join(os.homedir(), '.aglit-ai', 'bin'),
   path.join(os.homedir(), '.local', 'bin'),
 ];

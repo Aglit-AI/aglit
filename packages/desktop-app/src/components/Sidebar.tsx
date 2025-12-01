@@ -18,6 +18,7 @@ import {
 } from '@aglit-ai/types';
 import {
   Bot,
+  CalendarClock,
   CheckCircle,
   ChevronDown,
   ChevronLeft,
@@ -740,19 +741,6 @@ export function Sidebar({
               </div>
               {!collapsed && 'Agents'}
             </button>
-            {/* Temporarily hidden - Tasks page
-            <button
-              onClick={() => onNavigate?.('tasks')}
-              className={`${navButtonClass('tasks')} hover:-translate-y-[1px]`}
-              title={collapsed ? 'Tasks' : undefined}
-            >
-              <CalendarClock
-                size={16}
-                className="transition-transform duration-300 group-hover:scale-110"
-              />
-              {!collapsed && 'Tasks'}
-            </button>
-            */}
             <div>
               <button
                 onClick={() => {
@@ -809,6 +797,17 @@ export function Sidebar({
                 </div>
               </div>
             </div>
+            <button
+              onClick={() => onNavigate?.('tasks')}
+              className={`${navButtonClass('tasks')} hover:-translate-y-[1px]`}
+              title={collapsed ? 'Tasks' : undefined}
+            >
+              <CalendarClock
+                size={16}
+                className="transition-transform duration-300 group-hover:scale-110"
+              />
+              {!collapsed && 'Tasks'}
+            </button>
             <div>
               <button
                 onClick={() => {

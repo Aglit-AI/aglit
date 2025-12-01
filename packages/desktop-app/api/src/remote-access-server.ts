@@ -96,7 +96,8 @@ const extractSessionIdFromCandidate = (candidate: unknown): string | null => {
 
   const normalize = (value: string) =>
     value
-      .replace(/^aglit-session:\/\//i, '')
+      .replace(/^aglit-ai:\/\/session\//i, '') // New scheme: aglit-ai://session/...
+      .replace(/^aglit-session:\/\//i, '') // Legacy scheme: aglit-session://...
       .replace(/^session-assets:\/\//i, '')
       .replace(/^https?:\/\/[^/]+/i, '')
       .replace(/^\/?~\/\.aglit-ai\/?/i, '');
