@@ -48,6 +48,8 @@ export * from './message-types';
 
 // Tool execution types from tool-types.ts
 export type {
+  AglitToolRequestMeta,
+  ToolInvocationSource,
   ToolCall,
   BackgroundToolExecution,
   BackgroundToolOutput,

@@ -30,7 +30,6 @@ import { usePageStore } from '../../../stores/pageStore';
 import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { usePerformanceMonitor } from '../../../utils/performanceMonitor';
-import { dedupeToolExecutions } from '../../../utils/toolExecutionUtils';
 import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 import { CopyableCodeSnippet } from '../../CopyableCodeSnippet';
 import { Dialog } from '../../Dialog';
@@ -47,7 +46,7 @@ import {
 } from './ChatSessionSettingsDialog';
 import type { ChatDialogProps } from './types';
 import type { AttachmentPayload } from './useChatDialogController';
-import { useChatDialogController } from './useChatDialogController';
+import { dedupeToolExecutions, useChatDialogController } from './useChatDialogController';
 
 const ENABLE_CHAT_DIALOG_STREAM_DEBUG_LOGS = false;
 
@@ -144,22 +143,25 @@ const normalizeToolIdentifier = (value: unknown): string => {
 
 /**
  * Resolve the recency timestamp for sorting streams in the live stream dock.
+ * Prioritizes annotation timestamps (tool interactions) over frame updates.
  */
 const resolveStreamEntryRecency = (entry: LiveStream): number => {
-  // First, check annotations for the most recent tool interaction
+  let latest = 0;
+
+  // Check annotations for the most recent tool interaction (highest priority)
   if (entry.annotations && entry.annotations.length > 0) {
     const latestAnnotation = entry.annotations[entry.annotations.length - 1];
     if (latestAnnotation && typeof latestAnnotation.timestamp === 'number') {
-      return latestAnnotation.timestamp;
+      latest = latestAnnotation.timestamp;
     }
   }
 
-  // Use updatedAt
-  if (typeof entry.updatedAt === 'number' && entry.updatedAt > 0) {
-    return entry.updatedAt;
+  // If we have an annotation timestamp, use it (tool interactions are more important)
+  if (latest > 0) {
+    return latest;
   }
 
-  // Fall back to creation time
+  // Fall back to creation time (not updatedAt, since frame updates shouldn't affect sort order)
   return entry.createdAt || entry.timestamp || 0;
 };
 
@@ -426,7 +428,7 @@ function buildTimelineItems(
   if (!hideToolEvents && session.toolExecutions) {
     const dedupedExecutions = dedupeToolExecutions(
       session.toolExecutions,
-      session.metadata?.provider
+      session.sessionContext?.provider
     );
     dedupedExecutions.forEach(execution => {
       // Skip user-initiated tools - they're now logged as user messages
@@ -811,7 +813,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   const sessionProfiles = useMemo(() => {
-    const profiles = currentSession?.metadata?.profiles;
+    const profiles = currentSession?.sessionContext?.profiles;
     const browserProfileId =
       profiles?.browserProfileId ??
       (currentSession as any)?.profiles?.browserProfileId ??
@@ -1178,22 +1180,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [currentExamplePhrase, messagePlaceholder]);
 
   const providerLabel = useMemo(() => {
-    const raw = currentSession?.metadata?.provider || provider;
+    const raw = currentSession?.sessionContext?.provider || provider;
     if (!raw) return null;
     const normalized = typeof raw === 'string' ? normalizeProviderInput(raw) : raw;
     return providerDisplayLabel(normalized);
-  }, [currentSession?.metadata?.provider, provider]);
+  }, [currentSession?.sessionContext?.provider, provider]);
 
   const modelLabel = useMemo(() => {
-    const raw = currentSession?.metadata?.model;
+    const raw = currentSession?.sessionContext?.model;
     if (!raw) return null;
     return raw;
-  }, [currentSession?.metadata?.model]);
+  }, [currentSession?.sessionContext?.model]);
 
   const sessionConfigSummary = useMemo(() => {
     const providerValue = providerLabel ?? provider ?? 'unknown';
-    const modelValue = modelLabel ?? currentSession?.metadata?.model ?? 'Not recorded';
-    const rawAgentVersion = currentSession?.metadata?.agentVersion ?? agent?.version ?? null;
+    const modelValue = modelLabel ?? currentSession?.sessionContext?.model ?? 'Not recorded';
+    const rawAgentVersion = currentSession?.sessionContext?.agentVersion ?? agent?.version ?? null;
     const agentVersionValue = rawAgentVersion !== null ? String(rawAgentVersion) : null;
     const agentNameValue = agent?.name ?? currentSession?.agentName ?? agentId;
     return {
@@ -1207,8 +1209,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     agent?.version,
     agentId,
     currentSession?.agentName,
-    currentSession?.metadata?.agentVersion,
-    currentSession?.metadata?.model,
+    currentSession?.sessionContext?.agentVersion,
+    currentSession?.sessionContext?.model,
     modelLabel,
     provider,
     providerLabel,
@@ -1250,11 +1252,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const agentVersion = useMemo(() => {
     if (agent?.version != null) return agent.version;
-    if (typeof currentSession?.metadata?.agentVersion === 'number') {
-      return currentSession.metadata.agentVersion;
+    if (typeof currentSession?.sessionContext?.agentVersion === 'number') {
+      return currentSession.sessionContext.agentVersion;
     }
     return null;
-  }, [agent?.version, currentSession?.metadata?.agentVersion]);
+  }, [agent?.version, currentSession?.sessionContext?.agentVersion]);
 
   const metadataTooltip = useMemo(() => {
     const segments: string[] = [];
@@ -1537,7 +1539,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return {
       exportedAt: new Date().toISOString(),
       provider: providerLabel ?? provider,
-      model: modelLabel ?? currentSession.metadata?.model ?? 'default',
+      model: modelLabel ?? currentSession.sessionContext?.model ?? 'default',
       session: exportSession,
     };
   }, [currentSession, providerLabel, provider, modelLabel]);
@@ -2767,7 +2769,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               onExpand={handleCloseLiveStream}
               browserProfileId={sessionProfiles.browserProfileId}
               hideUserActionsFromAgent={hideUserActionsFromAgent}
-              hideUserActionsFromAgent={hideUserActionsFromAgent}
             />
           </Dialog>
         ) : null}
@@ -2859,6 +2860,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             onMinimize={() => activeStreamId && handleMinimizeStream(activeStreamId)}
             onExpand={handleCloseLiveStream}
             browserProfileId={sessionProfiles.browserProfileId}
+            hideUserActionsFromAgent={hideUserActionsFromAgent}
           />
         </Dialog>
       ) : null}

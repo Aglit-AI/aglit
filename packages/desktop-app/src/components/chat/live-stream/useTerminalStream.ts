@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import api from '../../../hooks/api';
 import { getApiUrl } from '../../../config/api';
+import api from '../../../hooks/api';
 
 /** Internal status for SSE connection state */
 type InternalStreamStatus = 'connecting' | 'live' | 'replay' | 'ended' | 'error';
@@ -325,7 +325,7 @@ export function useTerminalStream({
           terminalSessionId: resolvedTerminalSessionId,
           rawInput,
           truncated,
-          hidden_from_conversation: hideUserActionsFromAgent,
+          hiddenFromConversation: hideUserActionsFromAgent,
         },
       };
 
@@ -421,12 +421,9 @@ export function useTerminalStream({
             },
             _meta: {
               sessionId: conversationSessionId,
-              conversationSessionId,
-              stream: false,
               source: 'user',
-              toolSource: 'user',
               terminalSessionId: resolvedTerminalSessionId,
-              hidden_from_conversation: hideUserActionsFromAgent === true,
+              hiddenFromConversation: hideUserActionsFromAgent === true,
             },
           },
         })

@@ -306,8 +306,8 @@ export class ConversationSearchService {
           const entryMetadata =
             entry.metadata && typeof entry.metadata === 'object' ? entry.metadata : {};
           const hiddenFromConversation =
-            entry.hidden_from_conversation === true ||
-            entryMetadata.hidden_from_conversation === true ||
+            entry.hiddenFromConversation === true ||
+            entryMetadata.hiddenFromConversation === true ||
             entryMetadata.excludeFromLLM === true;
           if (hiddenFromConversation) {
             continue;

@@ -81,7 +81,7 @@ export interface SessionContext {
     browserProfileId?: string;
     terminalProfileId?: string;
   };
-  channel?: 'local' | 'public-chat' | 'remote-mcp' | 'task';
+  channel?: 'local' | 'public-chat' | 'user-chat' | 'remote-mcp' | 'task';
 }
 
 /**
@@ -189,7 +189,7 @@ export interface ConversationSummary {
   preview?: string; // First user message preview
   /** Session status: 'active' (running), 'paused' (awaiting approval), 'completed' (finished) */
   status?: 'active' | 'paused' | 'completed';
-  metadata?: Record<string, any>;
+  sessionContext?: SessionContext;
 }
 
 /**

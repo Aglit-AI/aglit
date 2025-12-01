@@ -645,31 +645,30 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   }, [isInteractive]);
 
   // Update frame rate when mode changes
-  // Interact mode: 2 FPS (500ms interval), Replay mode: 0.5 FPS (2000ms interval)
-  // Only call capture-settings API when stream is actively running
+  // Increase capture frame rate when interact mode is enabled
+  // Interact mode: 2 FPS (500ms interval) for smoother interaction feedback
+  // Only call when interact toggle is ON - no need to reset when turning off
   const isStreamRunning = status === 'running';
 
   useEffect(() => {
-    if (!hasInteractionContext || !sessionId || !windowId || !isStreamRunning) return;
+    // Only call capture-settings when interact mode is enabled
+    if (!isInteractive || !hasInteractionContext || !sessionId || !windowId || !isStreamRunning)
+      return;
 
-    const intervalMs = isInteractive ? 500 : 2000;
     const path =
       streamType === 'browser'
         ? `/chats/${sessionId}/live-streams/browser/capture-settings`
         : `/chats/${sessionId}/live-streams/desktop/capture-settings`;
 
-    const body =
-      streamType === 'browser'
-        ? { everyNthFrame: isInteractive ? 1 : 3 }
-        : { windowId, intervalMs };
+    const body = streamType === 'browser' ? { everyNthFrame: 1 } : { windowId, intervalMs: 500 };
 
-    api.call({ method: 'POST', path, body }).catch(error => {
-      console.warn(`[VisualLiveStreamWindow] Failed to update capture settings:`, error);
+    api.call({ method: 'POST', path, body }).catch(() => {
+      // Silently ignore - capture session may have stopped due to inactivity
     });
 
-    // Cleanup: Reset to default rate when component unmounts or mode changes to replay
+    // Cleanup: Reset to default rate when interact mode is disabled
     return () => {
-      if (isInteractive && isStreamRunning) {
+      if (isStreamRunning) {
         const resetBody =
           streamType === 'browser' ? { everyNthFrame: 3 } : { windowId, intervalMs: 2000 };
 

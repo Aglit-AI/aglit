@@ -1,3 +1,39 @@
+import type { RequestMeta } from '@modelcontextprotocol/sdk/types.js';
+import type { AgentToolContext } from './agent-types';
+
+/**
+ * Source of a tool invocation.
+ * - 'user': Tool was invoked by direct user action (e.g., clicking in live stream)
+ * - 'automation': Tool was invoked by the AI agent
+ */
+export type ToolInvocationSource = 'user' | 'automation';
+
+/**
+ * Extended MCP request metadata with Aglit-specific fields.
+ * This extends the standard MCP `_meta` object with additional
+ * properties used by Aglit's tool execution system.
+ */
+export interface AglitToolRequestMeta extends RequestMeta {
+  /** Session ID for the tool execution context */
+  sessionId?: string;
+  /** Path to the session directory */
+  sessionPath?: string;
+  /** Agent version to use for tool execution */
+  agentVersion?: string | number;
+  /** Whether this tool execution should be hidden from the conversation UI */
+  hiddenFromConversation?: boolean;
+  /** Source of the tool invocation */
+  source?: ToolInvocationSource;
+  /** Tool context containing agent-specific settings */
+  toolContext?: AgentToolContext;
+  /**
+   * Security settings fallback. Only used when toolContext exists but
+   * doesn't have its own securitySettings. Prefer setting securitySettings
+   * within toolContext instead.
+   */
+  securitySettings?: AgentToolContext['securitySettings'];
+}
+
 // Tool-specific types
 export interface ToolCall {
   name: string;

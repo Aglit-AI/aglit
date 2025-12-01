@@ -286,6 +286,7 @@ export function createPublicApiRouter(
             pausedAction: conv.pausedAction,
             preview: 'preview' in conv ? conv.preview : undefined,
             status,
+            sessionContext: fullConv?.sessionContext,
           };
 
           return summary;

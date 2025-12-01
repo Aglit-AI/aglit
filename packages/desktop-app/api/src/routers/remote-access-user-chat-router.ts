@@ -1129,12 +1129,13 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
         const summaries = result.conversations.map(conv => {
           const fullConv = conv as any;
-          const hasPendingApproval = Boolean(
-            (fullConv?.metadata && fullConv.metadata.hasPendingApproval) || false
-          );
+          const sessionContext = fullConv?.sessionContext;
           const pausedAction = fullConv?.pausedAction ?? null;
-          const metadata = fullConv?.metadata ?? undefined;
-          const summary = {
+          const hasPendingApproval = Boolean(
+            sessionContext?.hasPendingApproval ||
+              (pausedAction && pausedAction.status === 'pending')
+          );
+          const summary: ConversationSummary = {
             id: conv.id,
             agentId: conv.agentId,
             agentName: conv.agentName,
@@ -1146,11 +1147,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             hasPendingApproval,
             pausedAction,
             preview: undefined,
-          } as ConversationSummary & { metadata?: Record<string, any> };
-
-          if (metadata && typeof metadata === 'object') {
-            summary.metadata = metadata;
-          }
+            sessionContext,
+          };
           return summary;
         });
 

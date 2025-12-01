@@ -82,6 +82,17 @@ type ExtractedLLMInfo = {
   contextText?: string | null;
 };
 
+const deriveChannelFromContext = (contextText?: string | null): 'task' | undefined => {
+  if (!contextText) {
+    return undefined;
+  }
+  const normalized = contextText.toLowerCase();
+  if (normalized.includes('task_builder')) {
+    return 'task';
+  }
+  return undefined;
+};
+
 /**
  * Service for scanning filesystem session directories and reconstructing
  * conversation history from tool execution logs and conversation.jsonl files.
@@ -343,13 +354,8 @@ export class ChatHistoryService {
       metadata;
 
     // Extract provider/model/agentVersion early so we can use it for external MCP session detection
-    const {
-      provider,
-      model,
-      agentVersion,
-      profiles,
-      title: titleOverride,
-    } = await this.extractLLMInfo(sessionPath);
+    const extractedInfo = await this.extractLLMInfo(sessionPath);
+    const { provider, model, agentVersion, profiles, title: titleOverride } = extractedInfo;
 
     // Always load messages for title generation, even if not requested
     const allMessages = await this.loadConversationMessages(sessionPath, []);
@@ -464,6 +470,8 @@ ${toolsList}
     // Build session context (provider/model/agentVersion already extracted earlier)
     const hasPendingApproval = Boolean(pausedAction);
 
+    const channel =
+      extractedInfo.channel ?? deriveChannelFromContext(extractedInfo.contextText ?? null);
     const sessionContext = {
       totalToolCalls: toolExecutions.length,
       hasError: toolExecutions.some(t => t.isError),
@@ -472,6 +480,7 @@ ${toolsList}
       ...(agentVersion ? { agentVersion } : {}),
       hasPendingApproval,
       ...(profiles ? { profiles } : {}),
+      ...(channel ? { channel } : {}),
     };
 
     const liveStreamSnapshots = this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
@@ -997,6 +1006,10 @@ ${toolsList}
   private async extractLLMInfo(sessionPath: string): Promise<ExtractedLLMInfo> {
     const sessionConfig = readSessionConfig(sessionPath);
     const configProfiles = sessionConfig?.profiles;
+    const contextText =
+      typeof sessionConfig?.context === 'string' && sessionConfig.context.trim().length > 0
+        ? sessionConfig.context.trim()
+        : null;
     const configTitle =
       typeof sessionConfig?.title === 'string' && sessionConfig.title.trim().length > 0
         ? sessionConfig.title.trim()
@@ -1018,6 +1031,8 @@ ${toolsList}
           ...(agentVersion ? { agentVersion } : {}),
           ...(configTitle ? { title: configTitle } : {}),
           ...(configProfiles ? { profiles: configProfiles } : {}),
+          ...(contextText ? { contextText } : {}),
+          ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
         };
       }
     }
@@ -1042,6 +1057,8 @@ ${toolsList}
                 model: entry.metadata.model,
                 ...(configTitle ? { title: configTitle } : {}),
                 ...(configProfiles ? { profiles: configProfiles } : {}),
+                ...(contextText ? { contextText } : {}),
+                ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
               };
             }
           } catch (error) {
