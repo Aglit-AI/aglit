@@ -17,7 +17,6 @@ interface ToolCardProps {
   isMandatory?: boolean; // For system tools that cannot be disabled
   disabled?: boolean; // For default agents that cannot be modified
   requireApproval?: boolean;
-  requireReason?: boolean;
   onViewTool?: (() => void) | undefined;
 }
 
@@ -36,21 +35,13 @@ export function ToolCard({
   isMandatory = false,
   disabled = false,
   requireApproval: _requireApproval = false,
-  requireReason: _requireReason = false,
 }: ToolCardProps) {
   // Approval is required when autoExecute is explicitly false
   const approvalEnabled = toolContext?.autoExecute === false;
   const approvalActive = toolContext?.x_aglit_ai_requires_approval === true;
   const reasonValue = toolContext?.x_aglit_ai_tool_reason;
-  const reasonActive = (() => {
-    if (typeof reasonValue === 'string') {
-      return reasonValue.trim().length > 0;
-    }
-    if (typeof reasonValue === 'boolean') {
-      return reasonValue;
-    }
-    return false;
-  })();
+  const reasonHint =
+    typeof reasonValue === 'string' && reasonValue.trim().length > 0 ? reasonValue.trim() : null;
 
   const handleToggleApproval = () => {
     if (approvalEnabled) {
@@ -85,20 +76,18 @@ export function ToolCard({
     );
   }
 
-  if (reasonActive) {
-    descriptionSections.push(
-      'The model MUST populate `x_aglit_ai_tool_reason` with a clear justification when requesting approval.'
-    );
+  if (reasonHint) {
+    descriptionSections.push(`When requesting approval this tool should explain: "${reasonHint}".`);
   }
 
   return (
     <div
       className={`rounded-lg transition-all duration-200 group border flex flex-col ${
         disabled
-          ? 'bg-neutral-50/50 dark:bg-neutral-800/20 border-neutral-200 dark:border-neutral-700 opacity-60 cursor-not-allowed'
+          ? 'bg-slate-950/50 border-slate-700/70 opacity-60 cursor-not-allowed'
           : isSelected
-            ? 'bg-neutral-100/80 dark:bg-neutral-700/60 border-neutral-300 dark:border-neutral-500 shadow-sm hover:shadow-md ring-1 ring-neutral-300/50 dark:ring-neutral-500/40 cursor-pointer'
-            : 'bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-700 hover:border-neutral-300 dark:hover:border-neutral-600 hover:shadow-md cursor-pointer'
+            ? 'bg-slate-900/60 border-slate-600/70 shadow-sm hover:shadow-md ring-1 ring-neutral-300/50 dark:ring-neutral-500/40 cursor-pointer'
+            : 'bg-slate-950/60 border-slate-700/60 hover:border-neutral-300 dark:hover:border-neutral-600 hover:shadow-md cursor-pointer'
       }`}
     >
       {/* Tool header */}
@@ -110,9 +99,7 @@ export function ToolCard({
           <div className="flex items-center gap-2">
             <h4
               className={`text-sm font-medium ${
-                isSelected || isMandatory
-                  ? 'text-neutral-900 dark:text-neutral-100'
-                  : 'text-neutral-800 dark:text-neutral-100'
+                isSelected || isMandatory ? 'text-slate-100' : 'text-slate-200'
               }`}
             >
               {tool.displayName || tool.name}
@@ -130,8 +117,8 @@ export function ToolCard({
             isSelected || isMandatory
               ? isMandatory
                 ? 'bg-blue-600 text-white border-blue-600 shadow-sm' // Blue for mandatory
-                : 'bg-neutral-700 text-white border-neutral-700 shadow-sm' // Regular selected
-              : 'bg-white dark:bg-neutral-100 text-neutral-400 border-neutral-300 dark:border-neutral-400 group-hover:border-neutral-400 dark:group-hover:border-neutral-500'
+                : 'bg-slate-700 text-white border-slate-600 shadow-sm' // Regular selected
+              : 'bg-slate-950/60 text-slate-500 border-slate-700 group-hover:border-neutral-400 dark:group-hover:border-neutral-500'
           }`}
         >
           {(isSelected || isMandatory) && <Check size={12} />}
@@ -146,7 +133,7 @@ export function ToolCard({
               {descriptionSections.map((section, index) => (
                 <p
                   key={index}
-                  className="text-xs leading-relaxed text-neutral-500 dark:text-neutral-400"
+                  className="text-xs leading-relaxed text-slate-400"
                   title={index === 0 && tool.description ? tool.description : undefined}
                 >
                   {section}
@@ -165,7 +152,7 @@ export function ToolCard({
                   e.stopPropagation();
                   onTestTool();
                 }}
-                className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors bg-neutral-900 dark:bg-neutral-800 text-white hover:bg-neutral-800 dark:hover:bg-neutral-700"
+                className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors bg-slate-900 text-white hover:bg-slate-800"
                 title="Test this tool"
               >
                 <Play className="h-3 w-3" />
@@ -178,7 +165,7 @@ export function ToolCard({
                   e.stopPropagation();
                   onConfigureTool();
                 }}
-                className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-600"
+                className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors bg-slate-900 text-slate-200 hover:bg-slate-800"
                 title="Configure this tool"
               >
                 <Settings className="h-3 w-3" />
@@ -194,7 +181,7 @@ export function ToolCard({
                 className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors ${
                   approvalEnabled
                     ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 hover:bg-amber-200 dark:hover:bg-amber-900/60'
-                    : 'bg-neutral-100 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-600'
+                    : 'bg-slate-900 text-slate-200 hover:bg-slate-800'
                 }`}
                 title={
                   approvalEnabled ? 'Disable approval requirement' : 'Enable approval requirement'

@@ -785,7 +785,7 @@ export function AgentsPage() {
     Partial<Record<string, AgentToolContext>>
   >({});
   const [toolApprovalRequired, setToolApprovalRequired] = useState<boolean>(true);
-  const [toolReasonRequired, setToolReasonRequired] = useState<boolean>(false);
+  const [toolReasonRequired, setToolReasonRequired] = useState<boolean>(true);
   const [toolTimeoutSeconds, setToolTimeoutSeconds] = useState<number | null>(
     DEFAULT_TOOL_TIMEOUT_SECONDS
   );
@@ -1618,7 +1618,7 @@ export function AgentsPage() {
       ? toolIds.every(toolId => contexts[toolId]?.x_aglit_ai_requires_approval !== false)
       : true;
 
-    const reasonPersisted = toolIds.some(toolId => {
+    const toolReasonEnabled = toolIds.some(toolId => {
       const value = contexts[toolId]?.x_aglit_ai_tool_reason;
       if (typeof value === 'string') {
         return value.trim().length > 0;
@@ -1626,9 +1626,34 @@ export function AgentsPage() {
       return value === true;
     });
 
+    const defaultReasonValue = (contexts.__default__ as AgentToolContext | undefined)
+      ?.x_aglit_ai_tool_reason;
+    const defaultReasonState = (() => {
+      if (defaultReasonValue === undefined) {
+        return { required: false, explicit: false };
+      }
+      if (defaultReasonValue === true) {
+        return { required: true, explicit: true };
+      }
+      if (typeof defaultReasonValue === 'string') {
+        const trimmed = defaultReasonValue.trim();
+        return trimmed.length > 0
+          ? { required: true, explicit: true }
+          : { required: false, explicit: true };
+      }
+      if (defaultReasonValue === false || defaultReasonValue === null) {
+        return { required: false, explicit: true };
+      }
+      return { required: false, explicit: true };
+    })();
+
+    const reasonPersisted = toolReasonEnabled || defaultReasonState.required;
+    const shouldDefaultReason =
+      agentConfig.id === ROOT_AGENT_ID && !reasonPersisted && !defaultReasonState.explicit;
+
     if (!hasToolContextChanges) {
       setToolApprovalRequired(approvalPersisted);
-      setToolReasonRequired(approvalPersisted && reasonPersisted);
+      setToolReasonRequired(approvalPersisted && (reasonPersisted || shouldDefaultReason));
     }
     setMemoryEnabled(agentConfig.memoryEnabled !== false);
   }, [agentConfig, hasToolContextChanges]);
@@ -1677,37 +1702,56 @@ export function AgentsPage() {
     (enabled: boolean) => {
       settoolIdToAgentSpecificToolContext(prev => {
         const targetIds = activeToolIds;
-        if (targetIds.length === 0) {
-          return prev;
-        }
-
         let mutated = false;
         const next: Partial<Record<string, AgentToolContext>> = { ...prev };
 
-        targetIds.forEach(toolId => {
-          const existing = next[toolId] || {};
-          if (enabled) {
-            if (
-              existing.x_aglit_ai_tool_reason === undefined ||
-              existing.x_aglit_ai_tool_reason === false ||
-              existing.x_aglit_ai_tool_reason === null
+        if (targetIds.length > 0) {
+          targetIds.forEach(toolId => {
+            const existing = next[toolId] || {};
+            const reasonValue = existing.x_aglit_ai_tool_reason;
+            if (enabled) {
+              if (reasonValue === undefined || reasonValue === false || reasonValue === null) {
+                next[toolId] = {
+                  ...existing,
+                  x_aglit_ai_tool_reason: true,
+                };
+                mutated = true;
+              }
+            } else if (
+              Object.prototype.hasOwnProperty.call(existing, 'x_aglit_ai_tool_reason') &&
+              typeof reasonValue !== 'string'
             ) {
-              next[toolId] = {
-                ...existing,
-                x_aglit_ai_tool_reason: true,
-              };
+              const { x_aglit_ai_tool_reason: _removed, ...rest } = existing;
+              if (Object.keys(rest).length > 0) {
+                next[toolId] = rest as AgentToolContext;
+              } else {
+                delete next[toolId];
+              }
               mutated = true;
             }
-          } else if (Object.prototype.hasOwnProperty.call(existing, 'x_aglit_ai_tool_reason')) {
-            const { x_aglit_ai_tool_reason: _removed, ...rest } = existing;
-            if (Object.keys(rest).length > 0) {
-              next[toolId] = rest as AgentToolContext;
-            } else {
-              delete next[toolId];
-            }
+          });
+        }
+
+        const existingDefault =
+          (next.__default__ as AgentToolContext | undefined) ??
+          (prev.__default__ as AgentToolContext | undefined);
+        if (enabled) {
+          if (existingDefault?.x_aglit_ai_tool_reason !== true) {
+            next.__default__ = {
+              ...(existingDefault || {}),
+              x_aglit_ai_tool_reason: true,
+            };
             mutated = true;
           }
-        });
+        } else {
+          if (existingDefault?.x_aglit_ai_tool_reason !== false || !existingDefault) {
+            next.__default__ = {
+              ...(existingDefault || {}),
+              x_aglit_ai_tool_reason: false,
+            };
+            mutated = true;
+          }
+        }
 
         return mutated ? next : prev;
       });

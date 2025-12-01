@@ -1165,6 +1165,7 @@ export function useChatDialogController({
   // For manual launches, prefill by default
   const [message, setMessage] = useState(() => (autoLaunch ? '' : (initialMessage ?? '')));
   const [loading, setLoading] = useState(false);
+  const [hydrating, setHydrating] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(
     initialSession?.id ?? forkSessionId ?? null
   );
@@ -1429,7 +1430,7 @@ export function useChatDialogController({
     liveStreamsRunning,
   ]);
 
-  const effectiveLoading = loading || isStoreStreaming;
+  const effectiveLoading = loading || isStoreStreaming || hydrating;
 
   const streamPreferences = useMemo<StreamPreferences>(() => {
     const defaults: StreamPreferences = {
@@ -1751,6 +1752,7 @@ export function useChatDialogController({
       });
 
       const remaining: SessionMessage[] = [];
+      const toAppend: SessionEvent[] = [];
       pending.forEach(message => {
         const signature = buildMessageSignature(message);
         const clientId = ensureClientMessageId(message);
@@ -1766,8 +1768,22 @@ export function useChatDialogController({
         if (clientId) {
           existingClientIds.add(clientId);
         }
+        // Add message to events so it appears in the conversation
+        toAppend.push({
+          kind: 'message',
+          timestamp: ensureDate(message.timestamp),
+          message: {
+            ...message,
+            timestamp: ensureDate(message.timestamp),
+          },
+        });
         remaining.push(message);
       });
+
+      // Append pending messages to session events so they appear in the UI
+      if (toAppend.length > 0) {
+        appendSessionEvents(targetSessionId, toAppend);
+      }
 
       if (remaining.length > 0) {
         pendingClientMessagesRef.current[targetSessionId] = remaining;
@@ -2159,14 +2175,15 @@ export function useChatDialogController({
         return;
       }
 
+      // Show loading state immediately before any delays
+      setHydrating(true);
+      hydrationInflightRef.current[targetSessionId] = true;
+
       const attempts = hydrationRetryAttemptsRef.current[targetSessionId] ?? 0;
       const shouldDelay = force || attempts === 0;
       if (shouldDelay) {
         await new Promise(resolve => setTimeout(resolve, force ? 400 : 600));
       }
-
-      // Mark as inflight
-      hydrationInflightRef.current[targetSessionId] = true;
 
       try {
         const result = await api.call<{
@@ -2213,8 +2230,9 @@ export function useChatDialogController({
 
         console.warn('⚠️ Failed to hydrate session history:', error);
       } finally {
-        // Always clear inflight flag when request completes
+        // Always clear inflight flag and hydrating state when request completes
         hydrationInflightRef.current[targetSessionId] = false;
+        setHydrating(false);
       }
     },
     [agentId, resolveGetSessionPath, hydrateSessionLiveStreams, initializeSessionFromConversation]
@@ -3273,6 +3291,9 @@ export function useChatDialogController({
           sessionIdRef.current = resolvedSessionId;
           setSessionId(resolvedSessionId);
           initializeSessionFromConversation(sourceSession);
+          // Mark as hydrated immediately to prevent the useEffect from re-fetching
+          // and potentially overwriting our optimistic user message with empty data
+          hydratedSessionsRef.current.add(resolvedSessionId);
           if (forkedFromSessionId && forkedFromSessionId !== resolvedSessionId) {
             clearLiveStream(forkedFromSessionId);
           }
@@ -3444,9 +3465,9 @@ export function useChatDialogController({
 
       try {
         await invokeProvider();
-        await hydrateSession(resolvedSessionId, { force: true });
-
-        // Backend manages session completion via SSE
+        // SSE events handle all state updates during the stream - no need to re-fetch
+        // the full conversation after streaming completes. The message_added handler
+        // already appends each message to currentSession.
       } catch (error) {
         // Check if this is an abort error - don't retry those
         const domExceptionCtor: typeof DOMException | undefined =
@@ -3472,12 +3493,10 @@ export function useChatDialogController({
 
           try {
             await invokeProvider();
-            await hydrateSession(resolvedSessionId, { force: true });
           } catch (retryError) {
             handleError(retryError);
           }
         }
-        // Backend manages session completion via SSE
       } finally {
         if (activeStreamControllerRef.current === controller) {
           activeStreamControllerRef.current = null;
@@ -3491,8 +3510,6 @@ export function useChatDialogController({
       resolvedAgent?.name,
       agentId,
       currentSession,
-
-      hydrateSession,
       processStreamEvent,
       provider,
       sessionId,
@@ -3518,26 +3535,8 @@ export function useChatDialogController({
 
       const attachments = options?.attachment ? [options.attachment] : undefined;
 
-      // Optimistically show the user's message immediately to avoid transient blank state.
-      setCurrentSession(prev => {
-        if (!prev) return prev;
-        const lastMessage = prev.messages[prev.messages.length - 1];
-        if (lastMessage && lastMessage.role === 'user' && lastMessage.content === trimmed) {
-          return prev;
-        }
-        const optimistic: SessionMessage = {
-          id: `local-${Date.now()}`,
-          role: 'user',
-          content: trimmed,
-          timestamp: new Date(),
-          ...(attachments && attachments.length > 0 ? { attachments } : {}),
-        } as SessionMessage;
-        return {
-          ...prev,
-          messages: [...prev.messages, optimistic],
-        };
-      });
-
+      // Don't add optimistic message here - handleStream calls initializeSessionFromConversation
+      // which already includes the user message. Adding it here causes duplicate flash.
       setMessage('');
       await handleStream({
         message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),

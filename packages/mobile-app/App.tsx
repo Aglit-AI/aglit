@@ -3356,6 +3356,7 @@ true;
           <View style={styles.drawerHeader}>
             <Text style={styles.drawerTitle}>Recent</Text>
             <View style={styles.drawerHeaderActions}>
+              {/* TODO: Stop All and Approval buttons hidden until 2FA signing is implemented for mobile
               <TouchableOpacity
                 onPress={() => setShowStopAllConfirm(true)}
                 disabled={!hasActiveSessions}
@@ -3396,6 +3397,7 @@ true;
                   </View>
                 ) : null}
               </TouchableOpacity>
+              */}
               <TouchableOpacity style={styles.menuCloseButton} onPress={closeNavDrawer}>
                 <X size={22} color="#94a3b8" strokeWidth={2.2} />
               </TouchableOpacity>
@@ -3416,7 +3418,7 @@ true;
                 </View>
               </View>
 
-              {/* Search Bar */}
+              {/* TODO: Search hidden until 2FA signing is implemented for mobile
               <View style={styles.searchContainer}>
                 <View style={styles.searchInputWrapper}>
                   <Search size={16} color="#64748b" style={styles.searchIcon} />
@@ -3440,8 +3442,9 @@ true;
                   ) : null}
                 </View>
               </View>
+              */}
 
-              {/* Search Results */}
+              {/* TODO: Search Results hidden until 2FA signing is implemented for mobile
               {showSearchResults ? (
                 searchResults.length > 0 ? (
                   <View style={styles.menuItems}>
@@ -3492,7 +3495,8 @@ true;
                     <Text style={styles.menuEmptyBody}>No conversations match "{searchQuery}"</Text>
                   </View>
                 ) : null
-              ) : chatsLoading ? (
+              ) : */}
+              {chatsLoading ? (
                 <View style={styles.menuLoader}>
                   <ActivityIndicator size="small" color="#38bdf8" />
                   <Text style={styles.menuLoaderLabel}>Loading chats…</Text>

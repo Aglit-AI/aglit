@@ -1,6 +1,6 @@
 import { ActiveSessionSnapshot } from '@aglit-ai/types';
 
-import { chatAPI, getRemoteUserAuthHeaders } from '../../api/chat-api';
+import { chatAPI } from '../../api/chat-api';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { sessionEventsManager } from './sessionEventsManager';
 
@@ -314,16 +314,16 @@ class SSESubscriptionManager {
       try {
         // Use ChatAPI for consistent URL generation across all contexts
         const url = chatAPI.getActiveSessionsStreamUrl();
-        const authHeaders = getRemoteUserAuthHeaders();
-        const headers: Record<string, string> = {
-          Accept: 'text/event-stream',
-          ...authHeaders,
-        };
-
         const resolvedAgentId = this.resolveAgentIdHeader();
-        if (resolvedAgentId) {
-          headers['x-aglit-agent-id'] = resolvedAgentId;
-        }
+
+        // Use ChatAPI for consistent header construction including:
+        // - OAuth authorization headers
+        // - 2FA session token (X-Aglit-Remote-Session)
+        // - Public chat API key
+        const headers = await chatAPI.getRequestHeaders('GET', undefined, {
+          agentId: resolvedAgentId || undefined,
+        });
+        headers['Accept'] = 'text/event-stream';
 
         const response = await fetch(url, {
           signal: controller.signal,

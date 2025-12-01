@@ -619,6 +619,45 @@ export class ChatAPI {
   }
 
   // ---------------------------------------------------------------------------
+  // Request Headers
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Build request headers for API calls.
+   *
+   * This is the single source of truth for building headers that include:
+   * - OAuth authorization (Authorization, X-Aglit-Authorization)
+   * - 2FA session token (X-Aglit-Remote-Session)
+   * - Public chat API key (x-api-key) for public-remote context
+   * - Request signing for mutations (x-aglit-request-nonce, x-aglit-request-signature)
+   *
+   * Use this instead of manually building headers to ensure consistency.
+   *
+   * @param method - HTTP method (GET, POST, etc.)
+   * @param body - Request body (used for signing mutations)
+   * @param options - Additional options
+   */
+  async getRequestHeaders(
+    method: string,
+    body?: any,
+    options?: { agentId?: string; contentType?: string }
+  ): Promise<Record<string, string>> {
+    const headers = await buildHeaders(this.context, '', method, body);
+
+    // Override Content-Type if specified
+    if (options?.contentType) {
+      headers['Content-Type'] = options.contentType;
+    }
+
+    // Add agent ID header if provided
+    if (options?.agentId) {
+      headers['x-aglit-agent-id'] = options.agentId;
+    }
+
+    return headers;
+  }
+
+  // ---------------------------------------------------------------------------
   // Messaging
   // ---------------------------------------------------------------------------
 
@@ -759,6 +798,14 @@ export const chatAPI = {
 
   getContext(): ChatContext {
     return getChatAPI().getContext();
+  },
+
+  getRequestHeaders(
+    method: string,
+    body?: any,
+    options?: { agentId?: string; contentType?: string }
+  ): Promise<Record<string, string>> {
+    return getChatAPI().getRequestHeaders(method, body, options);
   },
 };
 

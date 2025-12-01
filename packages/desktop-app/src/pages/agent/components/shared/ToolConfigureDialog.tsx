@@ -445,7 +445,7 @@ export function ToolConfigureDialog({
       <section className="space-y-3">
         <div>
           <h3 className="text-sm font-semibold text-sky-700 dark:text-sky-300">Tool Guidance</h3>
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+          <p className="text-xs text-slate-400 dark:text-neutral-400">
             Provide supplemental instructions or categorization to help the model decide when to use
             this tool.
           </p>
@@ -460,13 +460,13 @@ export function ToolConfigureDialog({
             }))
           }
           rows={3}
-          className="w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
+          className="w-full rounded-lg border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-200 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
           placeholder="Describe how the agent should use this tool…"
         />
 
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 dark:text-neutral-400">
               Category
             </label>
             <input
@@ -478,12 +478,12 @@ export function ToolConfigureDialog({
                   category: event.target.value,
                 }))
               }
-              className="mt-1 w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
+              className="mt-1 w-full rounded-lg border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-200 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
               placeholder={tool?.providerId || 'Category…'}
             />
           </div>
           <div>
-            <label className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            <label className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-slate-400 dark:text-neutral-400">
               <Tag size={12} className="text-sky-500" />
               Tags
             </label>
@@ -496,7 +496,7 @@ export function ToolConfigureDialog({
                   event.currentTarget.value = '';
                 }
               }}
-              className="mt-1 w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
+              className="mt-1 w-full rounded-lg border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-200 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
               placeholder="Press Enter to add tag"
             />
             {localToolContext.tags && localToolContext.tags.length > 0 && (
@@ -528,7 +528,7 @@ export function ToolConfigureDialog({
             <h3 className="text-sm font-semibold text-sky-700 dark:text-sky-200">
               Delegate Targets
             </h3>
-            <p className="text-xs text-neutral-600 dark:text-neutral-400">
+            <p className="text-xs text-slate-400 dark:text-neutral-400">
               Choose which agents this tool can delegate work to. The selected order determines the
               attempted sequence.
             </p>
@@ -551,8 +551,8 @@ export function ToolConfigureDialog({
                     key={option.id}
                     className={`flex items-start gap-3 rounded-lg border px-3 py-2 transition-colors ${
                       isSelected
-                        ? 'border-sky-400 bg-white shadow-sm dark:border-sky-600 dark:bg-sky-900/40'
-                        : 'border-sky-200 bg-white/70 hover:border-sky-300 dark:border-sky-700 dark:bg-sky-900/10 dark:hover:border-sky-600'
+                        ? 'border-sky-400 bg-slate-950/60 shadow-sm dark:border-sky-600 dark:bg-sky-900/40'
+                        : 'border-sky-200 bg-slate-950/60/70 hover:border-sky-300 dark:border-sky-700 dark:bg-sky-900/10 dark:hover:border-sky-600'
                     }`}
                   >
                     <input
@@ -562,10 +562,10 @@ export function ToolConfigureDialog({
                       onChange={() => handleDelegateTargetToggle(option)}
                       disabled={!isSelected && isCurrentAgent}
                     />
-                    <div className="text-sm text-neutral-800 dark:text-neutral-100">
+                    <div className="text-sm text-slate-200 dark:text-neutral-100">
                       {option.name}
                       {isCurrentAgent && !isSelected && (
-                        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                        <p className="text-xs text-slate-400 dark:text-neutral-400">
                           The current agent cannot be added as a delegation target.
                         </p>
                       )}
@@ -577,7 +577,7 @@ export function ToolConfigureDialog({
           )}
 
           {localToolContext.delegateTargets && localToolContext.delegateTargets.length > 0 && (
-            <div className="pt-2 text-xs text-neutral-500 dark:text-neutral-400">
+            <div className="pt-2 text-xs text-slate-400 dark:text-neutral-400">
               Execution order:{' '}
               {localToolContext.delegateTargets.map(target => target.name).join(' → ')}
             </div>
@@ -592,7 +592,7 @@ export function ToolConfigureDialog({
             Input Schema Override
           </h3>
         </div>
-        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+        <p className="text-xs text-slate-400 dark:text-neutral-400">
           Provide a JSON schema to refine or replace the default parameters for this tool. Leave
           blank to fall back to the provider's schema.
         </p>
@@ -602,7 +602,7 @@ export function ToolConfigureDialog({
           onBlur={handleSchemaBlur}
           rows={12}
           spellCheck={false}
-          className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-800 shadow-inner focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:focus:ring-neutral-600"
+          className="w-full rounded-lg border border-slate-700/60 bg-slate-950/50 px-3 py-2 font-mono text-xs text-slate-200 shadow-inner focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:focus:ring-neutral-600"
           placeholder={`{
   "type": "object",
   "properties": {
@@ -623,12 +623,12 @@ export function ToolConfigureDialog({
       {inputSchema && inputSchema.properties && Object.keys(inputSchema.properties).length > 0 && (
         <section className="space-y-3">
           <div className="flex items-center gap-2">
-            <Lock size={14} className="text-neutral-500 dark:text-neutral-400" />
-            <h3 className="text-sm font-medium text-neutral-900 dark:text-neutral-50">
+            <Lock size={14} className="text-slate-400 dark:text-neutral-400" />
+            <h3 className="text-sm font-medium text-slate-100 dark:text-neutral-50">
               Fixed Inputs
             </h3>
           </div>
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+          <p className="text-xs text-slate-400 dark:text-neutral-400">
             Pin parameters to specific values when this agent calls the tool.
           </p>
           <div className="space-y-4">
@@ -644,11 +644,11 @@ export function ToolConfigureDialog({
                 return (
                   <div
                     key={paramKey}
-                    className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-700 dark:bg-neutral-900"
+                    className="rounded-lg border border-slate-700/60 bg-slate-950/60 p-4 shadow-sm dark:border-neutral-700 dark:bg-neutral-900"
                   >
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                        <span className="text-sm font-medium text-slate-100 dark:text-neutral-100">
                           {paramKey}
                         </span>
                         {inputSchema.required?.includes(paramKey) && (
@@ -657,7 +657,7 @@ export function ToolConfigureDialog({
                           </span>
                         )}
                         {isFixed && (
-                          <span className="rounded-full border border-neutral-300 bg-neutral-100 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-neutral-600 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                          <span className="rounded-full border border-neutral-300 bg-neutral-100 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-slate-400 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
                             Locked
                           </span>
                         )}
@@ -671,13 +671,13 @@ export function ToolConfigureDialog({
                             handleFixedInputChange(paramKey, '');
                           }
                         }}
-                        className="rounded-full border border-neutral-300 px-3 py-1 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-400 hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-200 dark:hover:border-neutral-500 dark:hover:bg-neutral-800"
+                        className="rounded-full border border-neutral-300 px-3 py-1 text-xs font-medium text-slate-200 transition-colors hover:border-neutral-400 hover:bg-slate-900/40 dark:border-neutral-600 dark:text-neutral-200 dark:hover:border-neutral-500 hover:bg-slate-900/40"
                       >
                         {isFixed ? 'Remove lock' : 'Lock value'}
                       </button>
                     </div>
                     {paramSchema.description && (
-                      <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
+                      <p className="mt-2 text-xs text-slate-400 dark:text-neutral-400">
                         {paramSchema.description}
                       </p>
                     )}
@@ -689,7 +689,7 @@ export function ToolConfigureDialog({
                             onChange={event =>
                               handleFixedInputChange(paramKey, event.target.value === 'true')
                             }
-                            className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
+                            className="w-full rounded-lg border border-neutral-300 bg-slate-950/60 px-3 py-2 text-sm text-slate-200 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
                           >
                             <option value="false">false</option>
                             <option value="true">true</option>
@@ -706,14 +706,14 @@ export function ToolConfigureDialog({
                                   : Number(event.target.value)
                               )
                             }
-                            className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
+                            className="w-full rounded-lg border border-neutral-300 bg-slate-950/60 px-3 py-2 text-sm text-slate-200 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
                             placeholder="Number value…"
                           />
                         ) : paramSchema.enum ? (
                           <select
                             value={currentValue}
                             onChange={event => handleFixedInputChange(paramKey, event.target.value)}
-                            className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
+                            className="w-full rounded-lg border border-neutral-300 bg-slate-950/60 px-3 py-2 text-sm text-slate-200 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
                           >
                             <option value="">Select value…</option>
                             {paramSchema.enum.map((option: any) => (
@@ -727,7 +727,7 @@ export function ToolConfigureDialog({
                             value={currentValue}
                             onChange={event => handleFixedInputChange(paramKey, event.target.value)}
                             rows={3}
-                            className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
+                            className="w-full rounded-lg border border-neutral-300 bg-slate-950/60 px-3 py-2 text-sm text-slate-200 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
                             placeholder="Fixed value…"
                           />
                         )}
@@ -745,50 +745,48 @@ export function ToolConfigureDialog({
 
   const renderApprovalTab = () => (
     <div className="space-y-6">
-      <section className="space-y-3">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-sky-700 dark:text-sky-300">
-              Require manual approval
-            </h3>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              Pause execution and request user approval before this tool runs.
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={approvalRequired}
-            onClick={handleApprovalToggle}
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
-              approvalRequired
-                ? 'bg-sky-600 text-white shadow-sm dark:bg-sky-500'
-                : 'bg-neutral-300 text-neutral-600 dark:bg-neutral-700 dark:text-neutral-300'
-            }`}
-          >
-            <span
-              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-                approvalRequired ? 'translate-x-5' : 'translate-x-1'
+      <section className="space-y-4">
+        <div className="rounded-2xl border border-slate-800/60 bg-slate-950/40 p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-100">Approval for Risky Tools</h3>
+              <p className="text-xs text-slate-400">
+                Pause execution and request a human approval before this tool runs when it could
+                modify files, access production data, or trigger new agents.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={approvalRequired}
+              onClick={handleApprovalToggle}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full border border-transparent transition ${
+                approvalRequired
+                  ? 'bg-emerald-500 text-white shadow-sm'
+                  : 'bg-slate-800/80 text-slate-400'
               }`}
-            />
-          </button>
+            >
+              <span
+                className={`inline-block h-5 w-5 transform rounded-full bg-slate-950/70 shadow transition ${
+                  approvalRequired ? 'translate-x-5' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
         </div>
 
         <div
-          className={`rounded-lg border px-3 py-3 transition ${
+          className={`rounded-2xl border p-4 transition ${
             approvalRequired
-              ? 'border-sky-200 bg-sky-50/80 dark:border-sky-600/60 dark:bg-sky-900/30'
-              : 'border-dashed border-neutral-300 bg-transparent dark:border-neutral-700'
+              ? 'border-slate-700/70 bg-slate-950/40'
+              : 'border-dashed border-slate-800/70 bg-slate-950/20 opacity-80'
           }`}
         >
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-sm font-semibold text-sky-700 dark:text-sky-200">
-                Collect a reason
-              </p>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                Ask the model to justify why the tool is needed. This message is shown in approval
-                dialogs.
+              <p className="text-sm font-semibold text-slate-100">Ask for a reason</p>
+              <p className="text-xs text-slate-400">
+                Collect a short explanation from the model whenever it asks for approval.
               </p>
             </div>
             <button
@@ -797,16 +795,16 @@ export function ToolConfigureDialog({
               aria-checked={reasonRequired}
               aria-disabled={!approvalRequired}
               onClick={handleReasonToggle}
-              className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
+              className={`relative inline-flex h-6 w-11 items-center rounded-full border border-transparent transition ${
                 !approvalRequired
-                  ? 'cursor-not-allowed bg-neutral-200 text-neutral-500 dark:bg-neutral-700 dark:text-neutral-400'
+                  ? 'cursor-not-allowed bg-slate-800/60 text-slate-500'
                   : reasonRequired
-                    ? 'bg-sky-600 text-white shadow-sm dark:bg-sky-500'
-                    : 'bg-neutral-300 text-neutral-600 dark:bg-neutral-700 dark:text-neutral-300'
+                    ? 'bg-emerald-500 text-white shadow-sm'
+                    : 'bg-slate-800/80 text-slate-400'
               }`}
             >
               <span
-                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                className={`inline-block h-5 w-5 transform rounded-full bg-slate-950/70 shadow transition ${
                   reasonRequired ? 'translate-x-5' : 'translate-x-1'
                 }`}
               />
@@ -818,7 +816,7 @@ export function ToolConfigureDialog({
             onChange={event => setReasonText(event.target.value)}
             disabled={!approvalRequired || !reasonRequired}
             rows={4}
-            className="mt-3 w-full rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm text-neutral-800 shadow-sm transition focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-200 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-100 disabled:text-neutral-400 dark:border-sky-600/60 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-sky-500/40 dark:disabled:border-neutral-700 dark:disabled:bg-neutral-800"
+            className="mt-3 w-full rounded-xl border border-slate-800/70 bg-slate-950/70 px-3 py-2 text-sm text-slate-100 shadow-sm transition focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-500/40 disabled:cursor-not-allowed disabled:border-slate-800/60 disabled:bg-slate-900/40 disabled:text-slate-500"
             placeholder="Explain what kind of justification the model should provide…"
           />
         </div>
@@ -904,14 +902,14 @@ export function ToolConfigureDialog({
         <>
           <div className="mb-6 space-y-2">
             {tool.description && (
-              <p className="text-sm text-neutral-600 dark:text-neutral-400">{tool.description}</p>
+              <p className="text-sm text-slate-400 dark:text-neutral-400">{tool.description}</p>
             )}
-            <p className="text-xs text-neutral-400 dark:text-neutral-500">
+            <p className="text-xs text-neutral-400 dark:text-slate-400">
               Provider: {tool.providerId || 'custom'} · ID: {tool.id}
             </p>
           </div>
 
-          <div className="border-b border-neutral-200 dark:border-neutral-700 -mx-6 mb-6">
+          <div className="border-b border-slate-700/60 dark:border-neutral-700 -mx-6 mb-6">
             <nav className="flex space-x-8 px-6">
               {tabs.map(tab => (
                 <button
@@ -920,7 +918,7 @@ export function ToolConfigureDialog({
                   className={`flex items-center gap-2 border-b-2 py-4 text-sm font-medium transition ${
                     activeTab === tab.id
                       ? 'border-sky-500 text-sky-600 dark:border-sky-400 dark:text-sky-200'
-                      : 'border-transparent text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200'
+                      : 'border-transparent text-slate-400 hover:text-slate-200 dark:text-neutral-400 dark:hover:text-neutral-200'
                   }`}
                 >
                   {tab.icon}
@@ -938,7 +936,7 @@ export function ToolConfigureDialog({
             <button
               type="button"
               onClick={handleReset}
-              className="inline-flex items-center justify-center rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-700 transition hover:border-neutral-400 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-200 dark:hover:border-neutral-600 dark:hover:bg-neutral-800"
+              className="inline-flex items-center justify-center rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-neutral-400 hover:bg-slate-900/40 dark:border-neutral-700 dark:text-neutral-200 dark:hover:border-neutral-600 hover:bg-slate-900/40"
             >
               Reset to saved
             </button>
@@ -946,7 +944,7 @@ export function ToolConfigureDialog({
               <button
                 type="button"
                 onClick={onClose}
-                className="inline-flex items-center justify-center rounded-lg border border-transparent px-4 py-2 text-sm font-medium text-neutral-600 transition hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                className="inline-flex items-center justify-center rounded-lg border border-transparent px-4 py-2 text-sm font-medium text-slate-400 transition hover:bg-slate-900/40 dark:text-neutral-300 hover:bg-slate-900/40"
               >
                 Cancel
               </button>
