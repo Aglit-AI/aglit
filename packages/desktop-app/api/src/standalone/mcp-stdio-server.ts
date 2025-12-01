@@ -427,12 +427,14 @@ function setupMCPHandlers(server: Server) {
           typeof rawDefaultReasonMetadata === 'string'
             ? rawDefaultReasonMetadata.trim()
             : undefined;
+        const hasExplicitReasonMetadata =
+          rawReasonMetadata !== undefined || rawDefaultReasonMetadata !== undefined;
         const reasonRequired =
-          agentId === 'root-agent' ||
           rawReasonMetadata === true ||
           (stringReason && stringReason.length > 0) ||
           rawDefaultReasonMetadata === true ||
-          (defaultStringReason && defaultStringReason.length > 0);
+          (defaultStringReason && defaultStringReason.length > 0) ||
+          (!hasExplicitReasonMetadata && agentId === 'root-agent');
         const baseSchema =
           toolMetadata?.inputSchema ||
           ({

@@ -1,9 +1,10 @@
 import type {
   ActiveSessionSnapshot,
-  ConversationSummary,
   RemoteClientSession,
+  RemoteConversationSummary,
   RemoteSessionFailureReason,
   RemoteTwoFactorChallenge,
+  SanitizedSessionContext,
   SessionHistoryQuery,
   SigningKeyAlgorithm,
 } from '@aglit-ai/types';
@@ -1158,7 +1159,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         const sessionHistoryService = container.resolve(ChatHistoryService);
         const result = await sessionHistoryService.getRecentConversations(query);
 
-        const summaries = result.conversations.map(conv => {
+        const summaries: RemoteConversationSummary[] = result.conversations.map(conv => {
           const fullConv = conv as any;
           const sessionContext = fullConv?.sessionContext;
           const pausedAction = fullConv?.pausedAction ?? null;
@@ -1166,21 +1167,34 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             sessionContext?.hasPendingApproval ||
               (pausedAction && pausedAction.status === 'pending')
           );
-          const summary: ConversationSummary = {
+
+          // Strip sensitive data from sessionContext for list view
+          // Only include non-sensitive operational metadata
+          const sanitizedSessionContext: SanitizedSessionContext | undefined = sessionContext
+            ? {
+                provider: sessionContext.provider,
+                model: sessionContext.model,
+                hasPendingApproval: sessionContext.hasPendingApproval,
+                hasError: sessionContext.hasError,
+                channel: sessionContext.channel,
+              }
+            : undefined;
+
+          // messageCount may come from ConversationSummary or be derived from SessionConversation.messages
+          const messageCount =
+            fullConv.messageCount ??
+            (Array.isArray(fullConv.messages) ? fullConv.messages.length : 0);
+
+          return {
             id: conv.id,
             agentId: conv.agentId,
             agentName: conv.agentName,
             title: conv.title,
             lastActivity: conv.lastActivity,
-            messageCount: 0,
-            toolExecutionCount: 0,
-            hasErrors: false,
+            messageCount,
             hasPendingApproval,
-            pausedAction,
-            preview: undefined,
-            sessionContext,
+            sessionContext: sanitizedSessionContext,
           };
-          return summary;
         });
 
         res.json({

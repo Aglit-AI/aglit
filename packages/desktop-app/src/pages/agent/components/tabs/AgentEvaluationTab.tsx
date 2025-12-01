@@ -45,9 +45,6 @@ type EvaluationEntry = {
   subscores?: Record<string, any>;
   sessionId?: string;
   agentId?: string;
-  promptSetId?: string | null;
-  promptId?: string | null;
-  promptText?: string | null;
 };
 
 const TRY_AGAIN_MESSAGE = 'Replay';
@@ -155,27 +152,6 @@ export function AgentEvaluation({
     ],
     []
   );
-
-  const resolveRetryProvider = useCallback(
-    (session?: SessionConversation | null): 'claude' | 'codex' => {
-      const rawProvider =
-        typeof session?.sessionContext?.provider === 'string'
-          ? session.sessionContext.provider.toLowerCase()
-          : '';
-
-      if (rawProvider.includes('claude') || rawProvider.includes('anthropic')) {
-        return 'claude';
-      }
-
-      if (rawProvider.includes('codex') || rawProvider.includes('openai')) {
-        return 'codex';
-      }
-
-      return 'codex';
-    },
-    []
-  );
-
   // Fetch evaluations from API
   useEffect(() => {
     if (!agent?.id) return;
@@ -434,9 +410,6 @@ export function AgentEvaluation({
         subscores: metadata?.subscores,
         sessionId: metadata?.sessionId,
         agentId: metadata?.agentId,
-        promptSetId: metadata?.promptSetId ?? metadata?.prompt_set_id ?? null,
-        promptId: metadata?.promptId ?? metadata?.prompt_id ?? null,
-        promptText: metadata?.prompt ?? metadata?.promptText ?? null,
       });
     });
 
@@ -1197,7 +1170,7 @@ export function AgentEvaluation({
                       <td className="px-4 py-4 align-top text-xs text-slate-400 whitespace-nowrap">
                         {entry.completedAt
                           ? new Date(entry.completedAt).toLocaleString()
-                          : 'Unknown'}
+                          : 'Unknown timestamp'}
                       </td>
                       <td className="px-4 py-4 align-top text-xs text-slate-400 whitespace-nowrap">
                         {entry.agentVersion || versionHistory?.currentVersion || 'v1.0'}

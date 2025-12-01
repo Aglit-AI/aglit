@@ -173,6 +173,32 @@ export interface ToolExecutionRecord {
 }
 
 /**
+ * Sanitized session context for remote list views - strips sensitive paths and profile info
+ */
+export interface SanitizedSessionContext {
+  provider: string;
+  model?: string;
+  hasPendingApproval?: boolean;
+  hasError?: boolean;
+  channel?: 'local' | 'public-chat' | 'user-chat' | 'remote-mcp' | 'task';
+}
+
+/**
+ * Summary for remote conversation list - uses sanitized types to avoid exposing sensitive data
+ */
+export interface RemoteConversationSummary {
+  id: string;
+  agentId: string;
+  agentName: string;
+  title: string;
+  lastActivity: Date;
+  messageCount?: number;
+  hasPendingApproval?: boolean;
+  status?: 'active' | 'paused' | 'completed';
+  sessionContext?: SanitizedSessionContext;
+}
+
+/**
  * Summary information for recent conversations list
  */
 export interface ConversationSummary {

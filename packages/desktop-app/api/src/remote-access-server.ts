@@ -25,7 +25,10 @@ import { container } from 'tsyringe';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
 import { userChatSecurity } from './middleware/remote-api-access-security-middleware.js';
 import { createRemoteAccessPublicChatRouters } from './routers/remote-access-public-chat-router.js';
-import { createRemoteAccessUserChatRouters } from './routers/remote-access-user-chat-router.js';
+import {
+  createRemoteAccessUserChatRouters,
+  requireTwoFactorSession,
+} from './routers/remote-access-user-chat-router.js';
 import { RemoteAccessChatPageService } from './routers/remote-access-chat-page-service.js';
 import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.js';
 import type { ConversationSummary, SessionConversation } from '@aglit-ai/types';
@@ -941,8 +944,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   ) => {
     // Public chat - API key or public access
     app[method](`${REMOTE_ACCESS_ROUTES.public.apiPrefix}${routePath}`, requireApiKey, handler);
-    // User chat - OAuth/remote session validation
-    app[method](`${REMOTE_ACCESS_ROUTES.user.apiPrefix}${routePath}`, userChatSecurity, handler);
+    // User chat - OAuth/remote session validation + 2FA
+    app[method](
+      `${REMOTE_ACCESS_ROUTES.user.apiPrefix}${routePath}`,
+      userChatSecurity,
+      requireTwoFactorSession,
+      handler
+    );
   };
 
   const proxyRequestToMainServer = async (req: any, res: any) => {
@@ -1332,73 +1340,172 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.use(
     `${REMOTE_ACCESS_ROUTES.user.apiPrefix}/session-assets`,
     userChatSecurity,
+    requireTwoFactorSession,
     sessionAssetsHandler
   );
 
   // Proxy session live stream requests to the main server
-  withChatApiPrefixes(prefix =>
-    app.use(`${prefix}/session-live-streams`, async (req: any, res: any) => {
+  // Handler for proxying session-live-streams
+  const sessionLiveStreamsHandler = async (req: any, res: any) => {
+    try {
+      const agentId = req.resolvedAgent?.agentId;
+      if (!agentId) {
+        return res.status(400).json({
+          error: 'Bad Request',
+          message: 'Agent ID could not be determined from subdomain',
+        });
+      }
+
+      const rawPath = req.path || '';
+      const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+      const segments = normalizedPath.split('/').filter(Boolean);
+      if (segments.length === 0 || segments[0] !== agentId) {
+        return res.status(403).json({
+          error: 'Forbidden',
+          message: 'Agent ID mismatch for session live stream request',
+        });
+      }
+
+      const queryParams = new URLSearchParams();
+      Object.entries(req.query || {}).forEach(([key, value]) => {
+        if (Array.isArray(value)) {
+          value.forEach(entry => queryParams.append(key, String(entry)));
+        } else if (value !== undefined && value !== null) {
+          queryParams.append(key, String(value));
+        }
+      });
+
+      const targetPath = `/session-live-streams${normalizedPath}`;
+      const targetUrl = `${MAIN_SERVER_URL}${targetPath}${
+        queryParams.size > 0 ? `?${queryParams.toString()}` : ''
+      }`;
+
+      const headers: Record<string, string> = {};
+      const acceptHeader = req.headers['accept'];
+      if (typeof acceptHeader === 'string') {
+        headers.Accept = acceptHeader;
+      }
+
+      const response = await fetch(targetUrl, {
+        method: req.method,
+        headers,
+      });
+
+      res.status(response.status);
+      response.headers.forEach((value, key) => {
+        res.setHeader(key, value);
+      });
+
+      if (response.status === 204 || req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+
+      if (!response.body) {
+        const buffer = await response.arrayBuffer();
+        res.end(Buffer.from(buffer));
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
       try {
-        const agentId = req.resolvedAgent?.agentId;
-        if (!agentId) {
-          return res.status(400).json({
-            error: 'Bad Request',
-            message: 'Agent ID could not be determined from subdomain',
-          });
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          res.write(decoder.decode(value));
         }
+      } catch (streamError) {
+        console.error('Stream relay error:', streamError);
+      } finally {
+        res.end();
+      }
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to proxy session live stream request:', error);
+      res.status(500).json({
+        error: 'Proxy Error',
+        message:
+          error instanceof Error ? error.message : 'Failed to proxy session live stream request',
+      });
+    }
+  };
+  // Register session-live-streams routes with proper middleware for each scope
+  app.use(
+    `${REMOTE_ACCESS_ROUTES.public.apiPrefix}/session-live-streams`,
+    requireApiKey,
+    sessionLiveStreamsHandler
+  );
+  app.use(
+    `${REMOTE_ACCESS_ROUTES.user.apiPrefix}/session-live-streams`,
+    userChatSecurity,
+    requireTwoFactorSession,
+    sessionLiveStreamsHandler
+  );
 
-        const rawPath = req.path || '';
-        const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
-        const segments = normalizedPath.split('/').filter(Boolean);
-        if (segments.length === 0 || segments[0] !== agentId) {
-          return res.status(403).json({
-            error: 'Forbidden',
-            message: 'Agent ID mismatch for session live stream request',
-          });
+  // session-layout routes removed (no longer exposed)
+  // live-stream-interactions routes now go through /chats/live-streams/* via the main chats proxy
+
+  // Proxy /terminal/* endpoints for terminal SSE streams and interactions
+  const terminalProxyHandler = async (req: any, res: any) => {
+    try {
+      const rawPath = req.path || '';
+      const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+
+      const queryParams = new URLSearchParams();
+      Object.entries(req.query || {}).forEach(([key, value]) => {
+        if (Array.isArray(value)) {
+          value.forEach(entry => queryParams.append(key, String(entry)));
+        } else if (value !== undefined && value !== null) {
+          queryParams.append(key, String(value));
         }
+      });
 
-        const queryParams = new URLSearchParams();
-        Object.entries(req.query || {}).forEach(([key, value]) => {
-          if (Array.isArray(value)) {
-            value.forEach(entry => queryParams.append(key, String(entry)));
-          } else if (value !== undefined && value !== null) {
-            queryParams.append(key, String(value));
-          }
-        });
+      const targetPath = `/terminal${normalizedPath}`;
+      const targetUrl = `${MAIN_SERVER_URL}${targetPath}${
+        queryParams.size > 0 ? `?${queryParams.toString()}` : ''
+      }`;
 
-        const targetPath = `/session-live-streams${normalizedPath}`;
-        const targetUrl = `${MAIN_SERVER_URL}${targetPath}${
-          queryParams.size > 0 ? `?${queryParams.toString()}` : ''
-        }`;
+      console.log(`🔄 [RemoteAccess] Proxying terminal request: ${req.method} ${targetPath}`);
 
-        const headers: Record<string, string> = {};
-        const acceptHeader = req.headers['accept'];
-        if (typeof acceptHeader === 'string') {
-          headers.Accept = acceptHeader;
-        }
+      const headers: Record<string, string> = {};
+      const acceptHeader = req.headers['accept'];
+      if (typeof acceptHeader === 'string') {
+        headers.Accept = acceptHeader;
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        headers['Content-Type'] = 'application/json';
+      }
 
-        const response = await fetch(targetUrl, {
-          method: req.method,
-          headers,
-        });
+      let body: string | undefined;
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        body = JSON.stringify(req.body ?? {});
+      }
 
-        res.status(response.status);
-        response.headers.forEach((value, key) => {
-          res.setHeader(key, value);
-        });
+      const response = await fetch(targetUrl, {
+        method: req.method,
+        headers,
+        body,
+      });
 
-        if (response.status === 204 || req.method === 'HEAD') {
+      const contentType = response.headers.get('content-type');
+      response.headers.forEach((value, key) => {
+        res.setHeader(key, value);
+      });
+
+      res.status(response.status);
+
+      // Handle SSE streams for terminal output
+      if (contentType?.includes('text/event-stream')) {
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+
+        const reader = response.body?.getReader();
+        if (!reader) {
           res.end();
           return;
         }
 
-        if (!response.body) {
-          const buffer = await response.arrayBuffer();
-          res.end(Buffer.from(buffer));
-          return;
-        }
-
-        const reader = response.body.getReader();
         const decoder = new TextDecoder();
         try {
           while (true) {
@@ -1407,121 +1514,40 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
             res.write(decoder.decode(value));
           }
         } catch (streamError) {
-          console.error('Stream relay error:', streamError);
+          console.error('Stream relay error (terminal):', streamError);
         } finally {
           res.end();
         }
-      } catch (error) {
-        console.error('❌ [RemoteAccess] Failed to proxy session live stream request:', error);
-        res.status(500).json({
-          error: 'Proxy Error',
-          message:
-            error instanceof Error ? error.message : 'Failed to proxy session live stream request',
-        });
+        return;
       }
-    })
-  );
 
-  // session-layout routes removed (no longer exposed)
-  // live-stream-interactions routes now go through /chats/live-streams/* via the main chats proxy
-
-  // Proxy /terminal/* endpoints for terminal SSE streams and interactions
-  withChatApiPrefixes(prefix =>
-    app.use(`${prefix}/terminal`, async (req: any, res: any) => {
-      try {
-        const rawPath = req.path || '';
-        const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
-
-        const queryParams = new URLSearchParams();
-        Object.entries(req.query || {}).forEach(([key, value]) => {
-          if (Array.isArray(value)) {
-            value.forEach(entry => queryParams.append(key, String(entry)));
-          } else if (value !== undefined && value !== null) {
-            queryParams.append(key, String(value));
-          }
-        });
-
-        const targetPath = `/terminal${normalizedPath}`;
-        const targetUrl = `${MAIN_SERVER_URL}${targetPath}${
-          queryParams.size > 0 ? `?${queryParams.toString()}` : ''
-        }`;
-
-        console.log(`🔄 [RemoteAccess] Proxying terminal request: ${req.method} ${targetPath}`);
-
-        const headers: Record<string, string> = {};
-        const acceptHeader = req.headers['accept'];
-        if (typeof acceptHeader === 'string') {
-          headers.Accept = acceptHeader;
-        }
-        if (req.method !== 'GET' && req.method !== 'HEAD') {
-          headers['Content-Type'] = 'application/json';
-        }
-
-        let body: string | undefined;
-        if (req.method !== 'GET' && req.method !== 'HEAD') {
-          body = JSON.stringify(req.body ?? {});
-        }
-
-        const response = await fetch(targetUrl, {
-          method: req.method,
-          headers,
-          body,
-        });
-
-        const contentType = response.headers.get('content-type');
-        response.headers.forEach((value, key) => {
-          res.setHeader(key, value);
-        });
-
-        res.status(response.status);
-
-        // Handle SSE streams for terminal output
-        if (contentType?.includes('text/event-stream')) {
-          res.setHeader('Content-Type', 'text/event-stream');
-          res.setHeader('Cache-Control', 'no-cache');
-          res.setHeader('Connection', 'keep-alive');
-
-          const reader = response.body?.getReader();
-          if (!reader) {
-            res.end();
-            return;
-          }
-
-          const decoder = new TextDecoder();
-          try {
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              res.write(decoder.decode(value));
-            }
-          } catch (streamError) {
-            console.error('Stream relay error (terminal):', streamError);
-          } finally {
-            res.end();
-          }
-          return;
-        }
-
-        if (response.status === 204 || req.method === 'HEAD') {
-          res.end();
-          return;
-        }
-
-        if (contentType?.includes('application/json')) {
-          const data = await response.json();
-          res.json(data);
-        } else {
-          const text = await response.text();
-          res.send(text);
-        }
-      } catch (error) {
-        console.error('❌ [RemoteAccess] Failed to proxy terminal request:', error);
-        res.status(500).json({
-          error: 'Proxy Error',
-          message: error instanceof Error ? error.message : 'Failed to proxy terminal request',
-        });
+      if (response.status === 204 || req.method === 'HEAD') {
+        res.end();
+        return;
       }
-    })
+
+      if (contentType?.includes('application/json')) {
+        const data = await response.json();
+        res.json(data);
+      } else {
+        const text = await response.text();
+        res.send(text);
+      }
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to proxy terminal request:', error);
+      res.status(500).json({
+        error: 'Proxy Error',
+        message: error instanceof Error ? error.message : 'Failed to proxy terminal request',
+      });
+    }
+  };
+  // Register terminal routes with proper middleware for each scope
+  app.use(`${REMOTE_ACCESS_ROUTES.public.apiPrefix}/terminal`, requireApiKey, terminalProxyHandler);
+  app.use(
+    `${REMOTE_ACCESS_ROUTES.user.apiPrefix}/terminal`,
+    userChatSecurity,
+    requireTwoFactorSession,
+    terminalProxyHandler
   );
 
   // Proxy /chats/* endpoints (agent ID derived from subdomain)
@@ -1653,11 +1679,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     };
 
     // Register both /chats and /provider-invocations (for backward compatibility)
-    // Public chat uses requireApiKey, user chat uses userChatSecurity
+    // Public chat uses requireApiKey, user chat uses userChatSecurity + 2FA
     const isPublicPrefix = prefix === REMOTE_ACCESS_ROUTES.public.apiPrefix;
-    const middleware = isPublicPrefix ? requireApiKey : userChatSecurity;
-    app.use(`${prefix}/chats`, middleware, handleProviderInvocationProxy);
-    app.use(`${prefix}/provider-invocations`, middleware, handleProviderInvocationProxy);
+    const middlewares: any[] = isPublicPrefix
+      ? [requireApiKey]
+      : [userChatSecurity, requireTwoFactorSession];
+    app.use(`${prefix}/chats`, ...middlewares, handleProviderInvocationProxy);
+    app.use(`${prefix}/provider-invocations`, ...middlewares, handleProviderInvocationProxy);
   });
 
   const shouldBypassSessionProxy = (path: string): boolean =>
@@ -1849,10 +1877,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
 
   // Proxy /chats/* endpoints (agent ID derived from subdomain)
-  // Public chat uses requireApiKey, user chat uses userChatSecurity
+  // Public chat uses requireApiKey, user chat uses userChatSecurity + 2FA
   withChatApiPrefixes(prefix => {
     const isPublicPrefix = prefix === REMOTE_ACCESS_ROUTES.public.apiPrefix;
-    const middleware = isPublicPrefix ? requireApiKey : userChatSecurity;
     app.use(`${prefix}/chats`, (req: any, res: any, next: NextFunction) => {
       const rawPath = req.path || '/';
       const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
@@ -1861,7 +1888,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         return next();
       }
 
-      middleware(req, res, () => {
+      // Apply middleware chain: public uses API key, user uses OAuth + 2FA
+      const runProxy = () => {
         proxySessionRequest(req, res).catch(error => {
           console.error(
             `❌ [RemoteAccess] Proxy error for session request (${req.method} ${req.originalUrl}):`,
@@ -1874,7 +1902,15 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
             });
           }
         });
-      });
+      };
+
+      if (isPublicPrefix) {
+        requireApiKey(req, res, runProxy);
+      } else {
+        userChatSecurity(req, res, () => {
+          requireTwoFactorSession(req, res, runProxy);
+        });
+      }
     });
   });
 
@@ -1945,13 +1981,15 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
-  // Tool approval routes - public chat uses requireApiKey, user chat uses userChatSecurity
+  // Tool approval routes - public chat uses requireApiKey, user chat uses userChatSecurity + 2FA
   withChatApiPrefixes(prefix => {
     const isPublicPrefix = prefix === REMOTE_ACCESS_ROUTES.public.apiPrefix;
-    const middleware = isPublicPrefix ? requireApiKey : userChatSecurity;
+    const middlewares: any[] = isPublicPrefix
+      ? [requireApiKey]
+      : [userChatSecurity, requireTwoFactorSession];
     app.post(
       `${prefix}/tools/approval/:toolExecutionId/approve`,
-      middleware,
+      ...middlewares,
       async (req: any, res: any) => {
         await handleToolApprovalProxy(req, res, 'approve');
       }
@@ -1960,10 +1998,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   withChatApiPrefixes(prefix => {
     const isPublicPrefix = prefix === REMOTE_ACCESS_ROUTES.public.apiPrefix;
-    const middleware = isPublicPrefix ? requireApiKey : userChatSecurity;
+    const middlewares: any[] = isPublicPrefix
+      ? [requireApiKey]
+      : [userChatSecurity, requireTwoFactorSession];
     app.post(
       `${prefix}/tools/approval/:toolExecutionId/reject`,
-      middleware,
+      ...middlewares,
       async (req: any, res: any) => {
         await handleToolApprovalProxy(req, res, 'reject');
       }
@@ -2056,11 +2096,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   });
 
   // Proxy session hydration endpoint with agent context
-  // Public chat uses requireApiKey, user chat uses userChatSecurity
+  // Public chat uses requireApiKey, user chat uses userChatSecurity + 2FA
   withChatApiPrefixes(prefix => {
     const isPublicPrefix = prefix === REMOTE_ACCESS_ROUTES.public.apiPrefix;
-    const middleware = isPublicPrefix ? requireApiKey : userChatSecurity;
-    app.get(`${prefix}/remote-session/:sessionId`, middleware, async (req: any, res: any) => {
+    const middlewares: any[] = isPublicPrefix
+      ? [requireApiKey]
+      : [userChatSecurity, requireTwoFactorSession];
+    app.get(`${prefix}/remote-session/:sessionId`, ...middlewares, async (req: any, res: any) => {
       const agentId = req.resolvedAgent?.agentId;
       const { sessionId } = req.params;
 

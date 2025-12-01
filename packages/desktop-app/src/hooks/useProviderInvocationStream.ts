@@ -1,4 +1,4 @@
-import { chatAPI, getPublicChatApiKey, getRemoteUserAuthHeaders } from '../api/chat-api';
+import { chatAPI } from '../api/chat-api';
 
 interface ProviderInvocationStreamOptions {
   agentId: string;
@@ -129,29 +129,19 @@ export async function streamProviderInvocation(
   notifyStart(streamId);
 
   try {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-    };
-
-    Object.assign(headers, getRemoteUserAuthHeaders());
-
-    if (agentId) {
-      headers['x-aglit-agent-id'] = agentId;
-    }
-
-    // Add API key for public remote chat context
-    if (chatAPI.getContext() === 'public-remote') {
-      const apiKey = getPublicChatApiKey();
-      if (apiKey) {
-        headers['x-api-key'] = apiKey;
-      }
-    }
+    // Use ChatAPI for consistent header construction including:
+    // - OAuth authorization headers
+    // - 2FA session token (X-Aglit-Remote-Session)
+    // - Public chat API key
+    // - Request signing for mutations
+    const requestBody = { ...body, streamId };
+    const headers = await chatAPI.getRequestHeaders('POST', requestBody, { agentId });
+    headers['Accept'] = 'text/event-stream';
 
     const response = await fetch(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ ...body, streamId }),
+      body: JSON.stringify(requestBody),
       signal: controller.signal,
       credentials: typeof window !== 'undefined' ? 'include' : undefined,
     });

@@ -173,31 +173,41 @@ class UnifiedAPIService {
       }
       let body: any;
 
-      if (request.isFormData) {
-        // For FormData, don't set Content-Type (browser will set it with boundary)
-        body = request.body; // FormData object
-      } else if (request.body) {
-        // For JSON, set Content-Type and stringify
-        if (!('Content-Type' in headers) && !('content-type' in headers)) {
-          headers['Content-Type'] = 'application/json';
-        }
-        body = JSON.stringify(request.body);
-      } else {
-        // No body
-        body = undefined;
-      }
-
       // Add request signing headers for mutating requests in remote session mode
       const isMutatingRequest =
         request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'OPTIONS';
       const remoteSessionId = getRemoteSessionId();
 
+      // For mutating requests in remote session mode, we need to ensure body consistency:
+      // - Sign {} for empty bodies
+      // - Send {} as actual body so server receives what was signed
+      // This is critical because Express json() middleware parses {} from the wire,
+      // and the server must verify JSON.stringify(req.body) + nonce matches the signature
+      let bodyToSign: unknown = request.body;
+      if (isMutatingRequest && remoteSessionId && !request.isFormData && !request.body) {
+        // Use {} for empty body to ensure signature matches what server receives
+        bodyToSign = {};
+      }
+
+      if (request.isFormData) {
+        // For FormData, don't set Content-Type (browser will set it with boundary)
+        body = request.body; // FormData object
+      } else if (request.body || (isMutatingRequest && remoteSessionId)) {
+        // For JSON, set Content-Type and stringify
+        // Also send {} for signed requests with no body to match signature
+        if (!('Content-Type' in headers) && !('content-type' in headers)) {
+          headers['Content-Type'] = 'application/json';
+        }
+        body = JSON.stringify(bodyToSign);
+      } else {
+        // No body (non-mutating or non-remote session)
+        body = undefined;
+      }
+
       if (isMutatingRequest && remoteSessionId && !request.isFormData) {
         try {
-          // Sign the original body object (not stringified) - server does the same
-          // Use {} for empty body to match Express's json() middleware behavior
-          // Express sets req.body = {} when no body is provided, so we must sign {}
-          const signingHeaders = await getSigningHeaders(remoteSessionId, request.body ?? {});
+          // Sign the body object (not stringified) - server does the same
+          const signingHeaders = await getSigningHeaders(remoteSessionId, bodyToSign);
           if (signingHeaders) {
             headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
             headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];

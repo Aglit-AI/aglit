@@ -2589,24 +2589,34 @@ export class AgentManagementService {
     const override = contexts[tool.id] || contexts[tool.name || ''] || contexts[requestedToolName];
     const defaultOverride = contexts.__default__;
 
-    const coerce = (value: unknown): { required: boolean; hint?: string } => {
+    const coerce = (value: unknown): { required: boolean; hint?: string; explicit: boolean } => {
+      if (value === undefined) {
+        return { required: false, explicit: false };
+      }
       if (value === true) {
-        return { required: true };
+        return { required: true, explicit: true };
       }
-      if (typeof value === 'string' && value.trim().length > 0) {
-        return { required: true, hint: value.trim() };
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (trimmed.length === 0) {
+          return { required: false, explicit: true };
+        }
+        return { required: true, hint: trimmed, explicit: true };
       }
-      return { required: false };
+      if (value === false || value === null) {
+        return { required: false, explicit: true };
+      }
+      return { required: false, explicit: true };
     };
 
     const overrideResult = coerce((override as any)?.x_aglit_ai_tool_reason);
-    if (overrideResult.required) {
-      return overrideResult;
+    if (overrideResult.explicit) {
+      return { required: overrideResult.required, hint: overrideResult.hint };
     }
 
     const defaultResult = coerce((defaultOverride as any)?.x_aglit_ai_tool_reason);
-    if (defaultResult.required) {
-      return defaultResult;
+    if (defaultResult.explicit) {
+      return { required: defaultResult.required, hint: defaultResult.hint };
     }
 
     if (agentConfig.id === ROOT_AGENT_ID) {

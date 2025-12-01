@@ -1,4 +1,4 @@
-import { chatAPI, getRemoteUserAuthHeaders } from '../../api/chat-api';
+import { chatAPI } from '../../api/chat-api';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 
 const isSessionEventsDebugLoggingEnabled = (() => {
@@ -409,12 +409,6 @@ class SessionEventsManager {
         const url = chatAPI.getSessionEventsStreamUrl(sessionId);
         sessionEventsDebugLog(`🔌 [SessionEventsManager] Connecting to: ${url}`);
 
-        const authHeaders = getRemoteUserAuthHeaders();
-        const headers: Record<string, string> = {
-          Accept: 'text/event-stream',
-          ...authHeaders,
-        };
-
         const resolvedAgentId = (() => {
           const injected =
             typeof window !== 'undefined' && typeof (window as any).__AGENT_ID__ === 'string'
@@ -429,9 +423,14 @@ class SessionEventsManager {
           return null;
         })();
 
-        if (resolvedAgentId) {
-          headers['x-aglit-agent-id'] = resolvedAgentId;
-        }
+        // Use ChatAPI for consistent header construction including:
+        // - OAuth authorization headers
+        // - 2FA session token (X-Aglit-Remote-Session)
+        // - Public chat API key
+        const headers = await chatAPI.getRequestHeaders('GET', undefined, {
+          agentId: resolvedAgentId || undefined,
+        });
+        headers['Accept'] = 'text/event-stream';
 
         const response = await fetch(url, {
           signal: controller.signal,
