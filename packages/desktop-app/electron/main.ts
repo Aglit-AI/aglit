@@ -889,29 +889,6 @@ console.log('🌐 [Env] Remote config loaded:', {
 // Initialize self-automation AFTER env files are loaded so AGLIT_SELF_AUTOMATION is respected
 ensureSelfAutomationDebugging();
 
-async function destroyExistingWindow() {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    try {
-      mainWindow.removeAllListeners();
-      mainWindow.destroy();
-    } catch (error) {
-      console.warn('⚠️ Failed to destroy existing window:', error);
-    }
-  }
-  mainWindow = null;
-}
-
-async function performExecutionSwitch(
-  mode: 'local' | 'remote',
-  _options?: { vmId?: string }
-): Promise<{ success: boolean; mode: 'local' | 'remote'; error?: string }> {
-  // VM execution has been removed - always run locally
-  if (mode === 'remote') {
-    return { success: false, mode: 'local', error: 'VM execution is no longer supported' };
-  }
-  return { success: true, mode: 'local' };
-}
-
 // Enhanced development/production detection
 const isDev = (() => {
   // Check NODE_ENV first
@@ -956,8 +933,6 @@ if (runtimeMode === 'bundled') {
 
 // Global variables
 let mainWindow: any = null;
-const currentExecutionMode: 'local' | 'remote' = 'local';
-const executionSwitchInProgress = false;
 let servicesInitialized = false;
 const browserViews = new Map<string, any>();
 let autoUpdaterService: AutoUpdaterService | null = null;
@@ -3451,13 +3426,6 @@ async function initializeServices() {
             }
           });
 
-          ipcMain.handle('vm-execution:switch', async (_event: any, args: any) => {
-            const requestedMode = args?.mode === 'remote' ? 'remote' : 'local';
-            const vmId = typeof args?.vmId === 'string' ? args.vmId : undefined;
-            return performExecutionSwitch(requestedMode, { vmId });
-          });
-
-          // Add quit handler for VM launch
           ipcMain.handle('app:quit', async () => {
             try {
               console.log('🛑 Main process: Quit requested');
@@ -4032,19 +4000,7 @@ if (isElectronContext) {
 
       // Only create Electron window if not running in MCP-only mode
       if (!isMCPOnly) {
-        const systemSettingsService =
-          container.resolve<SystemSettingsService>(SystemSettingsService);
-        const runInVmSetting =
-          await systemSettingsService.getSetting<boolean>('runInVirtualMachine');
-        const initialMode: 'local' | 'remote' = runInVmSetting ? 'remote' : 'local';
-        const initialSwitch = await performExecutionSwitch(initialMode);
-
-        if (!initialSwitch.success && initialMode === 'remote') {
-          console.warn(
-            '⚠️ Remote execution activation failed during startup, falling back to local mode.'
-          );
-          await performExecutionSwitch('local');
-        }
+        await createWindow({ mode: 'local' });
       } else {
         // In MCP-only mode, just keep the process running for Claude Desktop
         console.log('🔧 Running in MCP-only mode - no Electron window created');
@@ -4088,9 +4044,9 @@ if (isElectronContext) {
   });
 
   app.on('activate', () => {
-    // Only restore window if not in MCP mode, no windows exist, AND no switch is in progress
-    if (!isMCPOnly && BrowserWindow.getAllWindows().length === 0 && !executionSwitchInProgress) {
-      void performExecutionSwitch(currentExecutionMode).catch(error => {
+    // Restore window when app is activated (e.g., clicking dock icon on macOS)
+    if (!isMCPOnly && BrowserWindow.getAllWindows().length === 0) {
+      void createWindow({ mode: 'local' }).catch(error => {
         console.error('❌ Failed to restore window on activate:', error);
       });
     }
