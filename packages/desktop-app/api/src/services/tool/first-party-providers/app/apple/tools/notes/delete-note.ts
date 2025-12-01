@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../../constants';
  */
 export class DeleteNoteTool extends BaseAppleTool {
   get id(): string {
-    return 'p1_apple_delete_note';
+    return 'p1_app_delete_note';
   }
 
   get name(): string {
-    return 'p1_apple_delete_note';
+    return 'p1_app_delete_note';
   }
 
   get description(): string {

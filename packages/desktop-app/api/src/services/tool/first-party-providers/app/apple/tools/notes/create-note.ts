@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../../constants';
  */
 export class CreateNoteTool extends BaseAppleTool {
   get id(): string {
-    return 'p1_apple_create_note';
+    return 'p1_app_create_note';
   }
 
   get name(): string {
-    return 'p1_apple_create_note';
+    return 'p1_app_create_note';
   }
 
   get description(): string {

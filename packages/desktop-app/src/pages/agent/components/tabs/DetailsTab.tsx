@@ -39,10 +39,10 @@ export function DetailsTab({
   item,
   formData,
   onFormChange,
-  onSave,
-  onRevert,
-  saveStatus,
-  onSystemPromptChange,
+  onSave: _onSave,
+  onRevert: _onRevert,
+  saveStatus: _saveStatus,
+  onSystemPromptChange: _onSystemPromptChange,
   systemProvider,
 }: DetailsTabProps) {
   const isSystemAgent = item?.categories?.includes('System') ?? false;

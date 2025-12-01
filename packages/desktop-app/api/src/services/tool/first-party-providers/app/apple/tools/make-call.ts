@@ -8,11 +8,11 @@ import { APPLESCRIPT_TEMPLATES, EXECUTION_TIMEOUTS, ERROR_MESSAGES } from '../co
  */
 export class MakeCallTool extends BaseAppleTool {
   get id(): string {
-    return 'p1_apple_make_call';
+    return 'p1_app_make_call';
   }
 
   get name(): string {
-    return 'p1_apple_make_call';
+    return 'p1_app_make_call';
   }
 
   get description(): string {

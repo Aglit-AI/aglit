@@ -373,6 +373,7 @@ export class UserOAuthRouter {
       );
 
       const requestPayload = {
+        provider: 'google',
         authorizationCode: code as string,
         redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
       };

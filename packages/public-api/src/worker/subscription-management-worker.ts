@@ -6,16 +6,10 @@
  */
 
 import { Hono } from 'hono';
-import { cors } from 'hono/cors';
 import { UserInformationService } from '../core/services/user-information-service';
 import { AuthorizationService } from '../services/authorization-service';
 import { SubscriptionService } from '../core/services/subscription-service';
-import {
-  Plan,
-  CreateSubscriptionRequest,
-  UpgradeSubscriptionRequest,
-  CancelSubscriptionRequest,
-} from '@aglit-ai/types';
+import { Plan, UpgradeSubscriptionRequest, CancelSubscriptionRequest } from '@aglit-ai/types';
 
 // Import Cloudflare Workers types
 import type { KVNamespace } from '@cloudflare/workers-types';

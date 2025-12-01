@@ -1459,6 +1459,3 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
 
   return baseRouter.getRouter();
 }
-
-// Export with old name for backward compatibility during migration
-export { createChatsRouter as createSessionHistoryRouter };

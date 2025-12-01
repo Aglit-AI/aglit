@@ -1,1 +1,1 @@
-export const EVALUATION_TOOL_IDS = ['p1_agent_builder_submit_evaluation'] as const;
+export const EVALUATION_TOOL_IDS = ['p1_system_submit_evaluation'] as const;

@@ -379,7 +379,7 @@ const EvaluationTabContent = ({
 const DEFAULT_TOOL_TIMEOUT_SECONDS: number | null = null;
 const MIN_TOOL_TIMEOUT_SECONDS = 5;
 
-const shouldHideAgent = (agent: Agent | AgentConfig | undefined | null): boolean => {
+const shouldHideAgent = (_agent: Agent | AgentConfig | undefined | null): boolean => {
   // No filtering - show all agents
   return false;
 };
@@ -531,8 +531,8 @@ export function AgentsPage() {
   const categoryFilters: FilterPill[] = useMemo(() => {
     const allCount = filteredBackendAgents.length;
     const categories = Object.keys(categoryCounts).sort((a, b) => {
-      // Sort: Default first, then alphabetical
-      const order = ['Default'];
+      // Sort: System first, then Default, then alphabetical
+      const order = ['System', 'Default'];
       const aIndex = order.indexOf(a);
       const bIndex = order.indexOf(b);
       if (aIndex !== -1 && bIndex !== -1) return aIndex - bIndex;
@@ -652,8 +652,8 @@ export function AgentsPage() {
       groups[category].push(agent);
     });
 
-    // Sort categories: prioritize Default first, then alphabetical
-    const categoryOrder = ['Default'];
+    // Sort categories: prioritize System first, then Default, then alphabetical
+    const categoryOrder = ['System', 'Default'];
     const sortedCategories = Object.keys(groups).sort((a, b) => {
       const aIndex = categoryOrder.indexOf(a);
       const bIndex = categoryOrder.indexOf(b);
@@ -909,7 +909,7 @@ export function AgentsPage() {
         '    "jsonrpc": "2.0",',
         '    "id": "create-agent-cli",',
         '    "params": {',
-        '      "name": "p1_agent_builder_create_agent",',
+        '      "name": "p1_system_create_agent",',
         '      "arguments": {',
         '        "name": "CLI bootstrap agent",',
         '        "description": "CLI-managed helper agent.",',
@@ -941,7 +941,7 @@ export function AgentsPage() {
         '    "jsonrpc": "2.0",',
         '    "id": "update-agent-cli",',
         '    "params": {',
-        '      "name": "p1_agent_builder_update_agent",',
+        '      "name": "p1_system_update_agent",',
         '      "arguments": {',
         '        "agentId": "your-agent-id",',
         '        "updates": {',
@@ -2832,7 +2832,7 @@ export function AgentsPage() {
                         params: { agentId: ROOT_AGENT_ID },
                         body: {
                           params: {
-                            name: 'p1_agent_builder_clone_agent',
+                            name: 'p1_system_clone_agent',
                             arguments: {
                               sourceAgentId: current.id,
                             },
@@ -3029,7 +3029,7 @@ export function AgentsPage() {
                     </code>
                     . Specify the canonical tool ID{' '}
                     <code className="font-mono text-[11px] text-sky-200">
-                      p1_agent_builder_create_agent
+                      p1_system_create_agent
                     </code>{' '}
                     and include every required field (the tool enforces{' '}
                     <code className="font-mono text-[11px] text-sky-200">description</code> and
@@ -3052,7 +3052,7 @@ export function AgentsPage() {
                   <p>
                     Use the same endpoint with{' '}
                     <code className="font-mono text-[11px] text-sky-200">
-                      p1_agent_builder_update_agent
+                      p1_system_update_agent
                     </code>{' '}
                     to patch name, system prompt, tools, or metadata. Provide the target
                     <code className="font-mono text-[11px] text-sky-200">agentId</code> plus a

@@ -49,11 +49,11 @@ const DEFAULT_LIMIT = 10;
 
 export class ListPhoneCallsTool extends BaseAppleTool {
   get id(): string {
-    return 'p1_apple_phone_list_calls';
+    return 'p1_app_phone_list_calls';
   }
 
   get name(): string {
-    return 'p1_apple_phone_list_calls';
+    return 'p1_app_phone_list_calls';
   }
 
   get description(): string {

@@ -281,20 +281,35 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         let hasUserChat = false;
 
         // For user-chat, check the system-level enableAnywhereAccess setting
+        // But allow OAuth-authenticated requests from Cloudflare Worker through
         if (requiredType === 'user-chat') {
           const remoteUserEmail = extractRemoteUserEmail(req);
           if (remoteUserEmail) {
-            try {
-              const systemSettingsService = container.resolve(SystemSettingsService);
-              hasUserChat = await systemSettingsService.isAnywhereAccessEnabled();
+            // Check if this is an OAuth-authenticated request from the Cloudflare Worker
+            const cloudflareEmail =
+              (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
+              (req.headers['cf-access-authenticated-user-email'] as string | undefined);
+            const authMode = req.headers['x-aglit-auth-mode'] as string | undefined;
+
+            if (cloudflareEmail && (authMode === 'oauth' || authMode === 'oauth-token')) {
+              // OAuth-authenticated users are always allowed for user-chat
+              hasUserChat = true;
               console.log(
-                `✅ [RemoteAccessSec] [${requestId}] System-level anywhere access check for ${remoteUserEmail}: ${hasUserChat}`
+                `✅ [RemoteAccessSec] [${requestId}] OAuth-authenticated request from ${cloudflareEmail} - bypassing Anywhere Access check`
               );
-            } catch (lookupError) {
-              console.warn(
-                `⚠️ [RemoteAccessSec] [${requestId}] Failed to check system anywhere access for ${remoteUserEmail}:`,
-                lookupError
-              );
+            } else {
+              try {
+                const systemSettingsService = container.resolve(SystemSettingsService);
+                hasUserChat = await systemSettingsService.isAnywhereAccessEnabled();
+                console.log(
+                  `✅ [RemoteAccessSec] [${requestId}] System-level anywhere access check for ${remoteUserEmail}: ${hasUserChat}`
+                );
+              } catch (lookupError) {
+                console.warn(
+                  `⚠️ [RemoteAccessSec] [${requestId}] Failed to check system anywhere access for ${remoteUserEmail}:`,
+                  lookupError
+                );
+              }
             }
           }
         }

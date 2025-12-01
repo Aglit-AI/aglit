@@ -103,6 +103,13 @@ interface ProviderInvocationRegistryEntry {
 const activeProviderInvocations = new Map<string, ProviderInvocationRegistryEntry>();
 const lastToolEventSignature = new Map<string, string>();
 
+// Track sessions that were cancelled by user action (not natural completion)
+// These should not trigger push notifications
+const userCancelledSessions = new Set<string>();
+
+// Maximum entries to keep in userCancelledSessions to prevent memory leaks
+const MAX_CANCELLED_SESSIONS = 1000;
+
 // Callback for when active sessions change
 export type ActiveSessionsChangeReason = 'session-start' | 'session-end' | 'session-refresh';
 
@@ -862,11 +869,45 @@ export function killProcessBySessionId(
 
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
     if (entry.sessionId === sessionId) {
+      // Track this as a user-cancelled session so we don't send push notifications
+      markSessionAsUserCancelled(sessionId);
       return killProviderInvocation(streamId, signal);
     }
   }
 
   return false;
+}
+
+/**
+ * Mark a session as cancelled by user action.
+ * These sessions should not trigger completion/error push notifications.
+ */
+export function markSessionAsUserCancelled(sessionId: string): void {
+  // Prevent memory leaks by limiting the set size
+  if (userCancelledSessions.size >= MAX_CANCELLED_SESSIONS) {
+    // Remove oldest entries (first added)
+    const iterator = userCancelledSessions.values();
+    for (let i = 0; i < 100; i++) {
+      const next = iterator.next();
+      if (next.done) break;
+      userCancelledSessions.delete(next.value);
+    }
+  }
+  userCancelledSessions.add(sessionId);
+}
+
+/**
+ * Check if a session was cancelled by user action.
+ */
+export function wasSessionUserCancelled(sessionId: string): boolean {
+  return userCancelledSessions.has(sessionId);
+}
+
+/**
+ * Clear the user-cancelled flag for a session (called after notification decision is made).
+ */
+export function clearUserCancelledFlag(sessionId: string): void {
+  userCancelledSessions.delete(sessionId);
 }
 
 export async function waitForSessionCompletion(

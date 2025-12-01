@@ -252,7 +252,7 @@ const SNOOZE_KEY = 'aglit-update-snooze-until';
 
 export const UpdateDialogContainer: React.FC<UpdateDialogContainerProps> = ({
   notifications,
-  onRemoveNotification,
+  onRemoveNotification: _onRemoveNotification,
   onDownload,
   onInstall,
 }) => {

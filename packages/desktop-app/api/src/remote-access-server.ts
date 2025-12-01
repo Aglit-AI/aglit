@@ -253,10 +253,25 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     return modeHeader === 'oauth' || modeHeader === 'oauth-token' || modeHeader === 'session';
   };
 
-  const ensureAnywhereAccessEnabled: RequestHandler = async (_req, res, next) => {
+  const ensureAnywhereAccessEnabled: RequestHandler = async (req, res, next) => {
     try {
       const info = await remoteAccessSvc.getUserRemoteAccessInfo();
       if (!info.enabled) {
+        // If Anywhere Access is disabled but request has OAuth authentication from
+        // Cloudflare Worker, allow it through - the user is authenticated and the
+        // Worker already validated their access rights
+        const cloudflareEmail =
+          (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
+          (req.headers['cf-access-authenticated-user-email'] as string | undefined);
+        const authMode = req.headers['x-aglit-auth-mode'] as string | undefined;
+
+        if (cloudflareEmail && (authMode === 'oauth' || authMode === 'oauth-token')) {
+          console.log(
+            `✅ [RemoteAccess] Allowing OAuth-authenticated request from ${cloudflareEmail} despite Anywhere Access being disabled`
+          );
+          return next();
+        }
+
         return res.status(403).json({
           error: 'anywhere_access_disabled',
           message: 'Anywhere Access must be enabled to use remote user chat endpoints.',
@@ -278,7 +293,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       typeof req.baseUrl === 'string' &&
       req.baseUrl.startsWith('/remote-access/public/api') &&
       typeof req.path === 'string' &&
-      req.path.startsWith('/sessions/auth');
+      req.path.startsWith('/chats/auth');
 
     if (isPublicChatAuthRoute) {
       return next();
@@ -679,8 +694,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   );
 
   // Prefer local router, but never fail hard on history/queue so the remote UI doesn't wipe state
+  // Note: /chats/:sessionId is the new unified endpoint (migrated from /sessions/:sessionId/history)
   app.get(
-    '/remote-access/user/api/sessions/:sessionId/history',
+    '/remote-access/user/api/chats/:sessionId',
     ensureAnywhereAccessEnabled,
     async (req, res) => {
       try {
@@ -716,7 +732,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
       const { sessionId } = req.params;
       const query = new URLSearchParams(req.query as any);
-      const targetUrl = `${MAIN_SERVER_URL}/api/sessions/${encodeURIComponent(sessionId)}?${query.toString()}`;
+      const targetUrl = `${MAIN_SERVER_URL}/api/chats/${encodeURIComponent(sessionId)}?${query.toString()}`;
       try {
         const response = await fetch(targetUrl, {
           method: 'GET',
@@ -728,7 +744,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         res.send(bodyText);
       } catch (error) {
         console.warn(
-          '⚠️ [RemoteAccess] History proxy failed, returning empty conversation:',
+          '⚠️ [RemoteAccess] Chat history proxy failed, returning empty conversation:',
           error
         );
         res.status(200).json({
@@ -748,7 +764,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   );
 
   app.get(
-    '/remote-access/user/api/chats/sessions/:sessionId/queue',
+    '/remote-access/user/api/chats/:sessionId/queue',
     ensureAnywhereAccessEnabled,
     async (req, res) => {
       try {
@@ -1765,13 +1781,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     const rawPath = req.path || '/';
     const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
 
-    // POST /sessions/init is still scoped under the agent router. All other session
-    // endpoints live under the global sessions router and expect an agentId query.
+    // POST /chats/init (or legacy /init) is scoped under the agent router.
+    // All other chat endpoints live under the chats router and expect an agentId query.
     let targetPath: string;
-    if (req.method === 'POST' && normalizedPath === '/init') {
+    if (req.method === 'POST' && (normalizedPath === '/init' || normalizedPath === '/chats/init')) {
       targetPath = `/agents/${agentId}/sessions/init`;
     } else {
-      targetPath = `/sessions${normalizedPath}`;
+      targetPath = `/chats${normalizedPath}`;
     }
 
     const queryParams = new URLSearchParams();
@@ -1783,7 +1799,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
     }
 
-    if (!queryParams.has('agentId') && targetPath.startsWith('/sessions')) {
+    if (!queryParams.has('agentId') && targetPath.startsWith('/chats')) {
       queryParams.append('agentId', agentId);
     }
 
@@ -1932,12 +1948,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     res.end(Buffer.from(buffer));
   };
 
-  // Proxy /sessions/* endpoints (agent ID derived from subdomain)
+  // Proxy /chats/* endpoints (agent ID derived from subdomain)
   // Public chat uses requireApiKey, user chat uses userChatSecurity
   withChatApiPrefixes(prefix => {
     const isPublicPrefix = prefix === REMOTE_ACCESS_ROUTES.public.apiPrefix;
     const middleware = isPublicPrefix ? requireApiKey : userChatSecurity;
-    app.use(`${prefix}/sessions`, (req: any, res: any, next: NextFunction) => {
+    app.use(`${prefix}/chats`, (req: any, res: any, next: NextFunction) => {
       const rawPath = req.path || '/';
       const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
 
@@ -2155,10 +2171,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         });
       }
 
-      const targetPath = `/sessions/${encodeURIComponent(sessionId)}?agentId=${encodeURIComponent(
+      const targetPath = `/chats/${encodeURIComponent(sessionId)}?agentId=${encodeURIComponent(
         agentId
       )}`;
-      console.log(`🔄 [RemoteAccess] Proxying session hydration for ${agentId}: GET ${targetPath}`);
+      console.log(`🔄 [RemoteAccess] Proxying chat hydration for ${agentId}: GET ${targetPath}`);
 
       try {
         const url = `${MAIN_SERVER_URL}${targetPath}`;

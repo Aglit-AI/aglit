@@ -71,7 +71,7 @@ function computeNativeDepsHash() {
       'expo-secure-store',
       'expo-linear-gradient',
       '@react-native-google-signin/google-signin',
-      '@invertase/react-native-apple-authentication',
+      'expo-apple-authentication',
     ];
     for (const dep of nativeDeps) {
       const version = pkg.dependencies?.[dep] || pkg.devDependencies?.[dep];

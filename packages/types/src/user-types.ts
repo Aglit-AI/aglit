@@ -92,17 +92,23 @@ export type DeleteUserResponse = {
 export type CreateUserWithOAuthRequest =
   | {
       provider: 'google';
-      accessToken: string;
+      /** Authorization code from Google OAuth flow (exchanged server-side for tokens) */
+      authorizationCode: string;
+      /** Redirect URI that was used in the OAuth flow */
+      redirectUri: string;
     }
   | {
       provider: 'apple';
+      /** Identity token from Apple Sign In (JWT) */
       identityToken: string;
+      /** Authorization code for exchanging to refresh token (optional) */
       authorizationCode?: string;
-      // Apple only provides name on first sign-in
-      user?: {
-        firstName?: string;
-        lastName?: string;
-      };
+      /** Redirect URI used in the OAuth flow (optional) */
+      redirectUri?: string;
+      /** Apple user name - only provided on first sign-in */
+      firstName?: string;
+      /** Apple user last name - only provided on first sign-in */
+      lastName?: string;
     };
 
 export type CreateUserWithOAuthResponse = {

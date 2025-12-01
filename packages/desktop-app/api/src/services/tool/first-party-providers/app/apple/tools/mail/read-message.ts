@@ -7,11 +7,11 @@ import { BaseMailTool } from './base-mail-tool';
  */
 export class ReadMessageTool extends BaseMailTool {
   get id(): string {
-    return 'p1_apple_read_message';
+    return 'p1_app_read_message';
   }
 
   get name(): string {
-    return 'p1_apple_read_message';
+    return 'p1_app_read_message';
   }
 
   get description(): string {
@@ -55,7 +55,7 @@ export class ReadMessageTool extends BaseMailTool {
       const mailboxInfo = await this.resolveMailbox(mailbox);
       if (!mailboxInfo) {
         return this.formatErrorResult(
-          `Mailbox '${mailbox}' could not be found. Try p1_apple_list_mailboxes to see available options.`
+          `Mailbox '${mailbox}' could not be found. Try p1_app_list_mailboxes to see available options.`
         );
       }
 

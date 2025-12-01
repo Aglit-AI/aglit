@@ -34,7 +34,7 @@ function buildTextReplyWorkflow(timestamp: string): Task {
       description:
         'Use the Apple Messages listing tool to surface SMS/iMessage threads that need a response.',
       config: {
-        toolId: 'p1_apple_list_messages',
+        toolId: 'p1_app_list_messages',
         arguments: {
           limit: 12,
           includeOutgoing: false,
@@ -107,7 +107,7 @@ function buildPhoneCallFollowupWorkflow(timestamp: string): Task {
       label: 'List phone calls',
       description: 'Collect phone calls with their status (missed, answered, outgoing).',
       config: {
-        toolId: 'p1_apple_phone_list_calls',
+        toolId: 'p1_app_phone_list_calls',
         arguments: {
           limit: 20,
           includeAnswered: false,

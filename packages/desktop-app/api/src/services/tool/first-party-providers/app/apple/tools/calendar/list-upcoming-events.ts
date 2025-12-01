@@ -29,11 +29,11 @@ const MAX_NOTES_LENGTH = 400;
 
 export class ListUpcomingEventsTool extends BaseAppleTool {
   get id(): string {
-    return 'p1_apple_list_upcoming_events';
+    return 'p1_app_list_upcoming_events';
   }
 
   get name(): string {
-    return 'p1_apple_list_upcoming_events';
+    return 'p1_app_list_upcoming_events';
   }
 
   get description(): string {

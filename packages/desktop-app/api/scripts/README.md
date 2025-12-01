@@ -22,9 +22,9 @@ Aglit AI tools that require Python dependencies (like Apple Calendar integration
 - `pyobjc-framework-Contacts` - Access to macOS Contacts framework
 
 **Used by:**
-- `p1_apple_list_calendars` - List all calendars
-- `p1_apple_export_calendars` - Export calendars to .ics files
-- `p1_apple_list_upcoming_events` - List upcoming events
+- `p1_app_list_calendars` - List all calendars
+- `p1_app_export_calendars` - Export calendars to .ics files
+- `p1_app_list_upcoming_events` - List upcoming events
 
 **Setup:** Automatically created on first calendar tool use
 

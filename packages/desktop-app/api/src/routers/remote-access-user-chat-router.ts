@@ -32,7 +32,7 @@ import {
 } from '../services/chat/chat-orchestrator-service.js';
 import { RemoteAccessChatPageService } from './remote-access-chat-page-service.js';
 
-const AUTH_ROUTE = '/sessions/auth';
+const AUTH_ROUTE = '/chats/auth';
 const HEADER_REMOTE_SESSION = 'x-aglit-remote-session';
 const HEADER_CLIENT_INSTANCE = 'x-aglit-client-instance';
 const HEADER_DEVICE_LABEL = 'x-aglit-device-label';
@@ -357,7 +357,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   apiRouter.post(
     AUTH_ROUTE,
     userChatSecurity,
-    withMetrics('POST /sessions/auth', async (req, res) => {
+    withMetrics('POST /chats/auth', async (req, res) => {
       const remoteReq = req as RemoteAccessRequest;
       const response = res as Response;
 
@@ -505,7 +505,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   apiRouter.get(
     AUTH_ROUTE,
     userChatSecurity,
-    withMetrics('GET /sessions/auth', async (req, res) => {
+    withMetrics('GET /chats/auth', async (req, res) => {
       const remoteReq = req as RemoteAccessRequest;
       const response = res as Response;
 
@@ -649,6 +649,70 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     handleStopChat
   );
 
+  // Initialize a new chat session - proxies to main server's /agents/:agentId/sessions/init
+  apiRouter.post(
+    '/chats/init',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('POST /chats/init', async (req: RemoteAccessRequest, res: Response) => {
+      try {
+        // Get agent ID from query param or resolved agent context
+        const agentId =
+          (typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
+            ? req.query.agentId.trim()
+            : null) || req.agentId;
+
+        if (!agentId) {
+          return res.status(400).json({
+            success: false,
+            error: 'Agent ID is required for session initialization',
+          });
+        }
+
+        const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+        const targetPath = `/agents/${encodeURIComponent(agentId)}/sessions/init`;
+        const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
+
+        console.log(`🔄 [UserChat] Proxying session init to: ${targetUrl}`);
+
+        const response = await fetch(targetUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(req.body ?? {}),
+        });
+
+        const contentType = response.headers.get('content-type') ?? '';
+        let data: any;
+
+        if (contentType.includes('application/json')) {
+          data = await response.json().catch(() => ({}));
+        } else {
+          const text = await response.text().catch(() => '');
+          data = { error: text || 'Unexpected response format' };
+        }
+
+        if (!response.ok) {
+          console.error(
+            `❌ [UserChat] Session init proxy failed: ${response.status} ${response.statusText}`,
+            data
+          );
+          return res.status(response.status).json(data);
+        }
+
+        console.log(`✅ [UserChat] Session init succeeded: ${data?.sessionId ?? 'unknown'}`);
+        res.json(data);
+      } catch (error: any) {
+        console.error('❌ [UserChat] Failed to proxy session init:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to initialize session',
+        });
+      }
+    })
+  );
+
   // Minimal queue endpoint to keep remote chat UI polling stable even if no queued work exists.
   apiRouter.get(
     '/chats/:sessionId/queue',
@@ -768,10 +832,10 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
   // Search conversations endpoint - full-text search across conversation history
   apiRouter.get(
-    '/sessions/search',
+    '/chats/search',
     userChatSecurity,
     requireTwoFactorSession,
-    withMetrics('GET /sessions/search', async (req: RemoteAccessRequest, res: Response) => {
+    withMetrics('GET /chats/search', async (req: RemoteAccessRequest, res: Response) => {
       try {
         const agentId = req.agentId;
         if (!agentId) {
@@ -826,120 +890,114 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   );
 
   apiRouter.get(
-    '/sessions/:sessionId/history',
+    '/chats/:sessionId',
     userChatSecurity,
     requireTwoFactorSession,
-    withMetrics(
-      'GET /sessions/:sessionId/history',
-      async (req: RemoteAccessRequest, res: Response) => {
-        try {
-          const agentId = req.agentId!;
-          const { sessionId } = req.params ?? {};
-          if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
-            return res.status(400).json({
-              success: false,
-              error: 'sessionId parameter is required',
-            });
-          }
-
-          const trimmedSessionId = sessionId.trim();
-          const sessionsService = container.resolve(ChatHistoryService);
-          let conversation = await sessionsService.getConversationById(trimmedSessionId, agentId);
-
-          if (!conversation) {
-            // Fallback to main server in case local reconstruction fails (e.g., tunnel timing or fs access)
-            try {
-              const mainServerUrl = `http://127.0.0.1:${process.env.SERVER_PORT || process.env.PORT || '49117'}`;
-              const query = new URLSearchParams({
-                agentId,
-                includeMessages: 'true',
-                includeToolExecutions: 'true',
-              });
-              const response = await fetch(
-                `${mainServerUrl}/api/sessions/${encodeURIComponent(trimmedSessionId)}?${query.toString()}`
-              );
-              if (response.ok) {
-                const payload = (await response.json().catch(() => null)) as {
-                  conversation?: any;
-                } | null;
-                if (payload?.conversation) {
-                  conversation = payload.conversation as any;
-                }
-              }
-            } catch (fallbackError) {
-              console.warn(
-                '⚠️ [UserChat] Fallback fetch for session history failed:',
-                fallbackError
-              );
-            }
-          }
-
-          if (!conversation) {
-            // If the session directory exists (or even if it doesn't), return a minimal stub to avoid 404s
-            const sessionPath = path.join(
-              process.env.AGLIT_HOME || path.join(os.homedir(), '.aglit-ai'),
-              'agents',
-              agentId,
-              'sessions',
-              trimmedSessionId
-            );
-
-            const title = (() => {
-              try {
-                const configPath = path.join(sessionPath, 'session-config.json');
-                if (fs.existsSync(configPath)) {
-                  const raw = fs.readFileSync(configPath, 'utf8');
-                  const parsed = JSON.parse(raw);
-                  if (parsed?.title && typeof parsed.title === 'string') {
-                    return parsed.title;
-                  }
-                }
-              } catch {
-                /* ignore title parse */
-              }
-              return `Session ${trimmedSessionId}`;
-            })();
-
-            const now = new Date();
-            conversation = {
-              id: trimmedSessionId,
-              agentId,
-              agentName: agentId,
-              sessionPath: fs.existsSync(sessionPath) ? sessionPath : null,
-              startTime: now,
-              lastActivity: now,
-              messages: [],
-              toolExecutions: [],
-              metadata: {},
-              pausedAction: null,
-              title,
-            } as any;
-          }
-
-          res.json({
-            success: true,
-            conversation,
-          });
-        } catch (error) {
-          console.error('❌ [UserChat] Failed to fetch session history:', error);
-          res.status(500).json({
+    withMetrics('GET /chats/:sessionId', async (req: RemoteAccessRequest, res: Response) => {
+      try {
+        const agentId = req.agentId!;
+        const { sessionId } = req.params ?? {};
+        if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+          return res.status(400).json({
             success: false,
-            error:
-              error instanceof Error && error.message
-                ? error.message
-                : 'Failed to retrieve session history',
+            error: 'sessionId parameter is required',
           });
         }
+
+        const trimmedSessionId = sessionId.trim();
+        const sessionsService = container.resolve(ChatHistoryService);
+        let conversation = await sessionsService.getConversationById(trimmedSessionId, agentId);
+
+        if (!conversation) {
+          // Fallback to main server in case local reconstruction fails (e.g., tunnel timing or fs access)
+          try {
+            const mainServerUrl = `http://127.0.0.1:${process.env.SERVER_PORT || process.env.PORT || '49117'}`;
+            const query = new URLSearchParams({
+              agentId,
+              includeMessages: 'true',
+              includeToolExecutions: 'true',
+            });
+            const response = await fetch(
+              `${mainServerUrl}/api/chats/${encodeURIComponent(trimmedSessionId)}?${query.toString()}`
+            );
+            if (response.ok) {
+              const payload = (await response.json().catch(() => null)) as {
+                conversation?: any;
+              } | null;
+              if (payload?.conversation) {
+                conversation = payload.conversation as any;
+              }
+            }
+          } catch (fallbackError) {
+            console.warn('⚠️ [UserChat] Fallback fetch for session history failed:', fallbackError);
+          }
+        }
+
+        if (!conversation) {
+          // If the session directory exists (or even if it doesn't), return a minimal stub to avoid 404s
+          const sessionPath = path.join(
+            process.env.AGLIT_HOME || path.join(os.homedir(), '.aglit-ai'),
+            'agents',
+            agentId,
+            'sessions',
+            trimmedSessionId
+          );
+
+          const title = (() => {
+            try {
+              const configPath = path.join(sessionPath, 'session-config.json');
+              if (fs.existsSync(configPath)) {
+                const raw = fs.readFileSync(configPath, 'utf8');
+                const parsed = JSON.parse(raw);
+                if (parsed?.title && typeof parsed.title === 'string') {
+                  return parsed.title;
+                }
+              }
+            } catch {
+              /* ignore title parse */
+            }
+            return `Session ${trimmedSessionId}`;
+          })();
+
+          const now = new Date();
+          conversation = {
+            id: trimmedSessionId,
+            agentId,
+            agentName: agentId,
+            sessionPath: fs.existsSync(sessionPath) ? sessionPath : null,
+            startTime: now,
+            lastActivity: now,
+            messages: [],
+            toolExecutions: [],
+            metadata: {},
+            pausedAction: null,
+            title,
+          } as any;
+        }
+
+        res.json({
+          success: true,
+          conversation,
+        });
+      } catch (error) {
+        console.error('❌ [UserChat] Failed to fetch session history:', error);
+        res.status(500).json({
+          success: false,
+          error:
+            error instanceof Error && error.message
+              ? error.message
+              : 'Failed to retrieve session history',
+        });
       }
-    )
+    })
   );
 
   apiRouter.patch(
-    '/sessions/:sessionId/title',
+    '/chats/:sessionId/title',
     userChatSecurity,
     requireTwoFactorSession,
     withMetrics(
-      'PATCH /sessions/:sessionId/title',
+      'PATCH /chats/:sessionId/title',
       async (req: RemoteAccessRequest, res: Response) => {
         try {
           const agentId = req.agentId!;
@@ -984,10 +1042,10 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   );
 
   apiRouter.delete(
-    '/sessions/:sessionId',
+    '/chats/:sessionId',
     userChatSecurity,
     requireTwoFactorSession,
-    withMetrics('DELETE /sessions/:sessionId', async (req: RemoteAccessRequest, res: Response) => {
+    withMetrics('DELETE /chats/:sessionId', async (req: RemoteAccessRequest, res: Response) => {
       try {
         const agentId = req.agentId!;
         const { sessionId } = req.params ?? {};
@@ -1024,6 +1082,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
   // Active chats/sessions stream handler - shared between legacy and new paths
   const handleActiveChatsStream = (req: RemoteAccessRequest, res: Response) => {
+    // Agent filter is optional - if not provided, return all active sessions
+    // This supports the mobile app which shows conversations across all agents
     const filterAgentId =
       (typeof req.agentId === 'string' && req.agentId.trim().length > 0
         ? req.agentId.trim()
@@ -1031,13 +1091,6 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       (typeof req.headers['x-aglit-agent-id'] === 'string'
         ? (req.headers['x-aglit-agent-id'] as string).trim()
         : null);
-
-    if (!filterAgentId) {
-      return res.status(400).json({
-        success: false,
-        error: 'Agent context is required for active sessions stream',
-      });
-    }
 
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');

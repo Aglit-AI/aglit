@@ -46,7 +46,7 @@ export function useAgents() {
     },
     enabled:
       typeof window === 'undefined' ||
-      ((window as any).__PUBLIC_CHAT_MODE__ !== true &&
+      ((window as any).__CHAT_MODE__ !== 'public' &&
         !/public-chats|remote-access\/user\/chat|remote-access\/public/i.test(
           window.location?.pathname ?? ''
         )),
@@ -78,11 +78,20 @@ export function useCreateAgent() {
       });
     },
     onSuccess: data => {
-      // Invalidate the agent list to trigger a refetch
-      queryClient.invalidateQueries({ queryKey: agentKeys.lists() });
+      // Optimistically add the new agent to the list cache immediately
+      // This ensures the UI can select it right away without waiting for refetch
+      queryClient.setQueryData<AgentConfig[]>(agentKeys.lists(), oldData => {
+        if (!oldData) return [data];
+        // Add new agent if not already present
+        if (oldData.some(agent => agent.id === data.id)) return oldData;
+        return [...oldData, data];
+      });
 
-      // Set the new agent in the cache
+      // Set the new agent in the detail cache
       queryClient.setQueryData(agentKeys.detail(data.id), data);
+
+      // Also invalidate to ensure we get any server-side changes
+      queryClient.invalidateQueries({ queryKey: agentKeys.lists() });
     },
   });
 }

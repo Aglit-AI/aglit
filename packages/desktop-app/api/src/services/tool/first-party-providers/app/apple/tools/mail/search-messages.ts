@@ -7,11 +7,11 @@ import { BaseMailTool } from './base-mail-tool';
  */
 export class SearchMessagesTool extends BaseMailTool {
   get id(): string {
-    return 'p1_apple_search_messages';
+    return 'p1_app_search_messages';
   }
 
   get name(): string {
-    return 'p1_apple_search_messages';
+    return 'p1_app_search_messages';
   }
 
   get description(): string {
@@ -77,7 +77,7 @@ export class SearchMessagesTool extends BaseMailTool {
         mailboxInfo = await this.resolveMailbox(mailbox);
         if (!mailboxInfo) {
           return this.formatErrorResult(
-            `Mailbox '${mailbox}' could not be found. Try p1_apple_list_mailboxes for available options.`
+            `Mailbox '${mailbox}' could not be found. Try p1_app_list_mailboxes for available options.`
           );
         }
       }

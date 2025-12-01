@@ -1,4 +1,4 @@
-import { getApiUrl, getRemoteUserAuthHeaders } from '../config/api';
+import { chatAPI, getPublicChatApiKey, getRemoteUserAuthHeaders } from '../api/chat-api';
 
 interface ProviderInvocationStreamOptions {
   agentId: string;
@@ -112,11 +112,8 @@ export async function streamProviderInvocation(
   }
 
   // REST fallback using SSE
-  // In remote chat mode, agent ID is derived from subdomain, so we don't include it in URL
-  const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
-  const url = isPublicChatMode
-    ? getApiUrl('/chats/current/stream')
-    : getApiUrl(`/chats/${agentId}/stream`);
+  // Use ChatAPI for consistent URL generation across all contexts
+  const url = chatAPI.getProviderStreamUrl(agentId);
   const controller = new AbortController();
 
   const abortHandler = () => controller.abort();
@@ -143,20 +140,11 @@ export async function streamProviderInvocation(
       headers['x-aglit-agent-id'] = agentId;
     }
 
-    if (isPublicChatMode) {
-      try {
-        const storedKey =
-          typeof window !== 'undefined'
-            ? window.localStorage?.getItem('aglit.publicChat.apiKey')
-            : null;
-        if (storedKey && storedKey.trim()) {
-          headers['x-api-key'] = storedKey.trim();
-        }
-      } catch (error) {
-        console.warn(
-          '⚠️ [ProviderInvocationStream] Failed to read stored remote chat API key:',
-          error
-        );
+    // Add API key for public remote chat context
+    if (chatAPI.getContext() === 'public-remote') {
+      const apiKey = getPublicChatApiKey();
+      if (apiKey) {
+        headers['x-api-key'] = apiKey;
       }
     }
 

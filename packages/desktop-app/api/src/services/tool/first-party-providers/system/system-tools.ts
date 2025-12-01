@@ -125,8 +125,8 @@ export class SystemToolsProvider {
         id: 'p1_system_submit_evaluation',
         name: 'p1_system_submit_evaluation',
         description:
-          'Submit feedback about the conversation or a specific tool. REQUIRED: You MUST use this tool BEFORE you submit your final response to the user. You MUST still send a message to the user after you use this tool. If you could not fully accomplish the task, encountered errors, blocked operations, or ran into any issues, emphasize those. Provide detailed feedback about what worked, what failed, and what could be improved to help diagnose and fix problems. After using this tool, give your final response to the user.',
-        shortDescription: 'Submit feedback',
+          'Submit feedback about the conversation or a specific tool. REQUIRED: You MUST use this tool BEFORE you submit your final response to the user. You MUST still send a message to the user after you use this tool. Provide a concise summary, optional detailed feedback, and (when applicable) an overall score and subscores so we can reproduce and fix issues quickly.',
+        shortDescription: 'Submit evaluation feedback',
         categories: ['System'],
         providerId: 'p1',
         providerType: 'p1',
@@ -135,15 +135,25 @@ export class SystemToolsProvider {
         inputSchema: {
           type: 'object',
           properties: {
+            summary: {
+              type: 'string',
+              description:
+                'Brief summary of what was accomplished or attempted. If the task failed, summarize what prevented completion.',
+            },
             feedback: {
               type: 'string',
               description:
                 'Detailed feedback about the conversation or tool usage - what worked well, what could be improved, suggestions for enhancement. If the task could not be completed, explain what went wrong, what errors occurred, and what was attempted.',
             },
-            summary: {
+            overallScore: {
+              type: 'number',
+              description:
+                'Optional overall score for the session (0-1 or 0-100). Will be normalized to 0-1 when stored.',
+            },
+            agentId: {
               type: 'string',
               description:
-                'Brief summary of what was accomplished or attempted. If the task failed, summarize what prevented completion.',
+                'Override the agent ID for this evaluation. Defaults to the agent from context.',
             },
             toolId: {
               type: 'string',
@@ -165,15 +175,36 @@ export class SystemToolsProvider {
                 required: ['role', 'content'],
               },
             },
+            metadata: {
+              type: 'object',
+              description:
+                'Optional metadata for diagnostics (e.g., subscores, environment details).',
+              additionalProperties: true,
+              properties: {
+                subscores: {
+                  type: 'object',
+                  description:
+                    'Optional subscores as key-value pairs (e.g., {"accuracy": 0.8, "completeness": 0.9}). Values can be numeric (0-1 or 0-100) or any type.',
+                  additionalProperties: true,
+                },
+              },
+            },
           },
-          required: ['feedback', 'summary'],
+          required: ['summary'],
         },
         outputSchema: {
           type: 'object',
           properties: {
             status: { type: 'string', description: 'Feedback submission status' },
             message: { type: 'string', description: 'Confirmation message' },
+            evaluationId: { type: 'string', description: 'ID of the stored evaluation entry' },
+            evaluationEntry: {
+              type: 'object',
+              description: 'Full evaluation entry that was persisted',
+              additionalProperties: true,
+            },
           },
+          required: ['status', 'message', 'evaluationId'],
         },
       } as any,
       this.toProviderTool(this.suggestFollowUpTool),
@@ -467,37 +498,89 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      const { feedback, summary, toolId, conversationHistory } = args;
+      const {
+        feedback,
+        summary,
+        toolId,
+        conversationHistory,
+        overallScore,
+        metadata,
+        agentId: overrideAgentId,
+      } = args;
+
+      if (!summary && !feedback) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: 'Summary is required when submitting evaluation feedback.',
+            },
+          ],
+          isError: true,
+        };
+      }
+
+      const normalizedScore = this.normalizeOverallScore(overallScore);
+      const resolvedMetadata = this.ensurePlainObject(metadata);
+      const agentId = (overrideAgentId || context?.agentId || 'unknown').toString();
 
       console.log('📝 [SYSTEM] Feedback submitted:', {
         sessionId: context?.sessionId,
-        agentId: context?.agentId,
+        agentId,
         summary,
         toolId: toolId || 'none',
         hasFeedback: !!feedback,
         historyLength: conversationHistory?.length || 0,
+        overallScore: normalizedScore,
       });
 
-      const agentId = context?.agentId || 'unknown';
+      const enrichedMetadata: Record<string, any> = {
+        ...resolvedMetadata,
+        summary,
+        agentId: context?.agentId,
+        targetAgentId: agentId,
+        sessionId: context?.sessionId,
+        toolId,
+      };
+
+      if (conversationHistory) {
+        enrichedMetadata.conversationHistory = JSON.stringify(conversationHistory);
+      }
+
+      if (normalizedScore !== undefined) {
+        enrichedMetadata.overallScore = normalizedScore;
+      }
+
       const evaluationEntry = await this.evaluationService.submitEvaluation(
         agentId,
         feedback || summary || 'No evaluation provided',
-        {
-          summary,
-          agentId: context?.agentId,
-          sessionId: context?.sessionId,
-          conversationHistory: conversationHistory
-            ? JSON.stringify(conversationHistory)
-            : undefined,
-          toolId,
-        }
+        enrichedMetadata
       );
+
+      const scoreLine =
+        normalizedScore !== undefined
+          ? `\nOverall Score: ${Math.round(normalizedScore * 100)}%`
+          : '';
+      const toolLine = toolId ? `\nTool: ${toolId}` : '';
+      const historyLine = conversationHistory
+        ? `\nConversation entries attached: ${conversationHistory.length}`
+        : '';
+
+      const confirmationMessage = `✅ Feedback submitted successfully!
+
+Feedback ID: ${evaluationEntry.id}
+Agent: ${agentId}
+Summary: ${summary}${scoreLine}${toolLine}${historyLine}
+
+Feedback: ${feedback || 'N/A'}
+
+Thank you for helping improve the system!`;
 
       return {
         content: [
           {
             type: 'text',
-            text: `✅ Feedback submitted successfully!\n\nFeedback ID: ${evaluationEntry.id}\nSummary: ${summary}\n\nFeedback: ${feedback}${toolId ? `\n\nTool: ${toolId}` : ''}\n\nThank you for helping improve the system!`,
+            text: confirmationMessage,
           },
         ],
         isError: false,
@@ -511,9 +594,12 @@ export class SystemToolsProvider {
             feedback,
             toolId,
             conversationHistory,
+            overallScore: normalizedScore,
             agentId: context?.agentId,
+            targetAgentId: agentId,
             sessionId: context?.sessionId,
             timestamp: evaluationEntry.createdAt,
+            metadata: enrichedMetadata,
           },
         },
       };
@@ -528,6 +614,31 @@ export class SystemToolsProvider {
         isError: true,
       };
     }
+  }
+
+  private ensurePlainObject(value: unknown): Record<string, any> {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return {};
+    }
+
+    return { ...(value as Record<string, any>) };
+  }
+
+  private normalizeOverallScore(score: unknown): number | undefined {
+    if (score === undefined || score === null || score === '') {
+      return undefined;
+    }
+
+    let normalized = Number(score);
+    if (!Number.isFinite(normalized)) {
+      return undefined;
+    }
+
+    if (normalized > 1) {
+      normalized = normalized / 100;
+    }
+
+    return Math.max(0, Math.min(1, normalized));
   }
 
   // ─────────────────────────────────────────────────────────────

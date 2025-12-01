@@ -148,7 +148,7 @@ const pickPreferredExecution = (
 
 export const dedupeToolExecutions = (
   executions: ToolExecutionRecord[] | undefined,
-  provider?: string
+  _provider?: string
 ): ToolExecutionRecord[] => {
   if (!executions || executions.length === 0) {
     return [];

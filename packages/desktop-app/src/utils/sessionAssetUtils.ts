@@ -7,7 +7,8 @@ const ensureLeadingSlash = (value: string) => (value.startsWith('/') ? value : `
 
 const isRemoteChatMode = (): boolean => {
   if (typeof window === 'undefined') return false;
-  return (window as any).__PUBLIC_CHAT_MODE__ === true;
+  const chatMode = (window as any).__CHAT_MODE__;
+  return chatMode === 'public' || chatMode === 'user';
 };
 
 const buildFromSegments = (segments: string[]): string | undefined => {
@@ -252,7 +253,7 @@ const toAbsolutePath = (path: string): string => {
 
 export const resolveSessionAssetSrc = (
   candidates: Array<string | null | undefined>,
-  options?: { cacheBust?: boolean }
+  _options?: { cacheBust?: boolean }
 ): string | undefined => {
   for (const candidate of candidates) {
     if (!candidate || typeof candidate !== 'string') {

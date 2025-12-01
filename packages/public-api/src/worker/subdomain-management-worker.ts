@@ -125,7 +125,6 @@ app.get('*', async c => {
 
   // Check if subdomain exists and is active
   try {
-    const managementService = c.get('managementService');
     const storage = new CloudflareKVStorage({
       namespace: 'SUBDOMAIN_REGISTRY',
       accountId: c.env.CLOUDFLARE_ACCOUNT_ID,

@@ -7,7 +7,6 @@
 
 import { Hono } from 'hono';
 import type { Context } from 'hono';
-import { cors } from 'hono/cors';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { UserInformationService } from '../core/services/user-information-service';
 import { AuthorizationService } from '../services/authorization-service';
@@ -15,7 +14,6 @@ import {
   CreateUserWithOAuthRequest,
   CreateUserWithOAuthResponse,
   UpdateUserRequest,
-  SuccessTemplates,
   EnterpriseSeatRecord,
 } from '@aglit-ai/types';
 
@@ -58,15 +56,6 @@ interface Env {
 type WorkerContext = Context<{ Bindings: Env; Variables: Variables }>;
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
-
-const resolveCookieConfig = (c: WorkerContext) => {
-  const hostname = new URL(c.req.url).hostname;
-  const isProductionDomain = hostname.endsWith('.aglit.ai');
-  return {
-    domain: isProductionDomain ? '.aglit.ai' : undefined,
-    secure: isProductionDomain,
-  };
-};
 
 const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const SECURITY_HEADERS: Record<string, string> = {
@@ -851,12 +840,14 @@ app.post('/create-with-oauth', async c => {
     }
     // Use SameSite=Lax to allow cookies to be sent on OAuth redirects
     // Strict would block cookies from being sent when redirecting from OAuth providers
+    // Use Secure=false for localhost (HTTP) development
+    const isLocalDev = c.env.ENVIRONMENT === 'development';
     const hostSessionOptions = authService.getSecureCookieOptions({
-      secure: true,
+      secure: !isLocalDev,
       sameSite: 'Lax',
     });
     const hostCsrfOptions = authService.getCsrfCookieOptions({
-      secure: true,
+      secure: !isLocalDev,
       sameSite: 'Lax',
     });
     const sessionCookie = `${authService.getSessionCookieName()}=${session.sessionId}; ${hostSessionOptions}`;
@@ -870,7 +861,7 @@ app.post('/create-with-oauth', async c => {
 
     if (accessToken) {
       const accessTokenOptions = authService.getSecureCookieOptions({
-        secure: true,
+        secure: !isLocalDev,
         sameSite: 'Lax',
         maxAgeSeconds: expiresInSeconds ?? 3600,
       });
@@ -883,7 +874,7 @@ app.post('/create-with-oauth', async c => {
 
     if (refreshToken) {
       const refreshTokenOptions = authService.getSecureCookieOptions({
-        secure: true,
+        secure: !isLocalDev,
         sameSite: 'Lax',
         maxAgeSeconds: 60 * 60 * 24 * 30,
       });
@@ -896,7 +887,7 @@ app.post('/create-with-oauth', async c => {
 
     if (accessTokenExpiresAt) {
       const expiresCookieOptions = authService.getSecureCookieOptions({
-        secure: true,
+        secure: !isLocalDev,
         sameSite: 'Lax',
         maxAgeSeconds: expiresInSeconds ?? 3600,
       });
@@ -1094,9 +1085,11 @@ app.post('/me/logout', requireAuth, async c => {
       await authService.invalidateSession(sessionId);
     }
 
+    // Use Secure=false for localhost (HTTP) development
+    const isLocalDev = c.env.ENVIRONMENT === 'development';
     const cookieName = authService.getSessionCookieName();
     const baseCookieOptions = authService.getSecureCookieOptions({
-      secure: true,
+      secure: !isLocalDev,
       sameSite: 'Strict',
       maxAgeSeconds: 0,
     });
@@ -1104,14 +1097,14 @@ app.post('/me/logout', requireAuth, async c => {
 
     const csrfCookieName = authService.getCsrfCookieName();
     const baseCsrfOptions = authService.getCsrfCookieOptions({
-      secure: true,
+      secure: !isLocalDev,
       sameSite: 'Strict',
       maxAgeSeconds: 0,
     });
     c.header('Set-Cookie', `${csrfCookieName}=; ${baseCsrfOptions}`, { append: true });
 
     const tokenExpireOptions = authService.getSecureCookieOptions({
-      secure: true,
+      secure: !isLocalDev,
       sameSite: 'Strict',
       maxAgeSeconds: 0,
     });

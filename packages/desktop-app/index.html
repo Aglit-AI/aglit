@@ -242,7 +242,8 @@
         var isRemoteChat = window.location.pathname.indexOf('/remote-access') !== -1 ||
           window.location.pathname.indexOf('/public-') !== -1 ||
           window.location.search.indexOf('agentId=') !== -1 ||
-          window.__PUBLIC_CHAT_MODE__ === true;
+          window.__CHAT_MODE__ === 'public' ||
+          window.__CHAT_MODE__ === 'user';
         if (isRemoteChat) {
           document.body.classList.add('remote-chat-mode');
         }

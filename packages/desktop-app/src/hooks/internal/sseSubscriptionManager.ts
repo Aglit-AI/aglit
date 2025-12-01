@@ -1,6 +1,6 @@
 import { ActiveSessionSnapshot } from '@aglit-ai/types';
 
-import { getApiUrl, getRemoteUserAuthHeaders } from '../../config/api';
+import { chatAPI, getRemoteUserAuthHeaders } from '../../api/chat-api';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { sessionEventsManager } from './sessionEventsManager';
 
@@ -267,7 +267,8 @@ class SSESubscriptionManager {
 
     const connectToStream = async () => {
       try {
-        const url = getApiUrl('/chats/active/stream');
+        // Use ChatAPI for consistent URL generation across all contexts
+        const url = chatAPI.getActiveSessionsStreamUrl();
         const authHeaders = getRemoteUserAuthHeaders();
         const response = await fetch(url, {
           signal: controller.signal,
@@ -276,7 +277,7 @@ class SSESubscriptionManager {
             Accept: 'text/event-stream',
             ...authHeaders,
             ...(typeof window !== 'undefined' &&
-            (window as any).__PUBLIC_CHAT_MODE__ &&
+            (window as any).__CHAT_MODE__ === 'public' &&
             typeof (window as any).__AGENT_ID__ === 'string'
               ? { 'x-aglit-agent-id': (window as any).__AGENT_ID__ as string }
               : {}),

@@ -9,8 +9,12 @@ import type { LiveStreamInteractionMode, LiveStreamWindowVariant } from './live-
 export type { LiveStreamWindowVariant };
 
 export interface LiveStreamWindowHeaderProps {
-  /** Display title for the stream */
+  /** Display title for the stream (can be "AppId: WindowTitle" format or just a title) */
   title: string;
+  /** Optional app identifier (e.g., "Terminal", "Browser") - never truncated */
+  appId?: string | null;
+  /** Optional window title (e.g., path or page title) - truncated from left */
+  windowTitle?: string | null;
   /** Optional subtitle (e.g., "Live preview", "Session ended") */
   subtitle?: string | null;
   /** Display variant - 'preview' for dock/compact view, 'full' for expanded window */
@@ -101,13 +105,15 @@ const ModeToggle = memo(function ModeToggle({
  */
 export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   title,
+  appId,
+  windowTitle,
   subtitle,
   variant = 'full',
   status,
-  showControls = true,
-  onClose,
-  onMinimize,
-  onExpand,
+  showControls: _showControls = true,
+  onClose: _onClose,
+  onMinimize: _onMinimize,
+  onExpand: _onExpand,
   rightContent,
   stream,
   mode,
@@ -117,6 +123,12 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   const isPreview = variant === 'preview';
   const isRunning = status === 'running';
   const isError = status === 'error';
+
+  // Parse title into appId and windowTitle if not explicitly provided
+  // Expected format: "AppId: WindowTitle" or just "Title"
+  const parsedAppId = appId ?? (title.includes(': ') ? title.split(': ')[0] : null);
+  const parsedWindowTitle =
+    windowTitle ?? (title.includes(': ') ? title.split(': ').slice(1).join(': ') : title);
 
   // Show mode toggle only in full variant when both mode and onModeChange are provided
   const showModeToggle = !isPreview && mode != null && onModeChange != null;
@@ -139,18 +151,30 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
         )}
         */}
         {isPreview ? (
-          // Preview: single line title (no ml-3 needed since no traffic lights)
-          <span className="truncate-start text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
-            {title}
+          // Preview: single line with non-truncated app ID and left-truncated window title
+          <span className="flex items-center gap-1 min-w-0 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
+            {parsedAppId && (
+              <>
+                <span className="shrink-0">{parsedAppId}</span>
+                <span className="shrink-0 text-slate-400">:</span>
+              </>
+            )}
+            <span className="truncate-start min-w-0">{parsedWindowTitle}</span>
           </span>
         ) : (
           // Full: title + subtitle stacked (ml-3 removed since traffic lights are disabled)
           <div className="min-w-0 flex-1">
             <p
-              className="truncate text-left text-xs font-semibold uppercase tracking-[0.18em] text-slate-200"
+              className="flex items-center gap-1 text-left text-xs font-semibold uppercase tracking-[0.18em] text-slate-200"
               title={title}
             >
-              {title}
+              {parsedAppId && (
+                <>
+                  <span className="shrink-0">{parsedAppId}</span>
+                  <span className="shrink-0 text-slate-400">:</span>
+                </>
+              )}
+              <span className="truncate-start min-w-0">{parsedWindowTitle}</span>
             </p>
             {displaySubtitle && (
               <p className="text-[10px] uppercase tracking-[0.14em] text-slate-400">

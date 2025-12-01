@@ -46,7 +46,7 @@ export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps)
         setValidating(true);
         setError(null);
 
-        const response = await fetch(`${remoteChatApiBasePath}/sessions/auth`, {
+        const response = await fetch(`${remoteChatApiBasePath}/chats/auth`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

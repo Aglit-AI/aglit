@@ -35,11 +35,11 @@ const DEFAULT_LIMIT = 10;
 
 export class ListMessagesTool extends BaseMessageTool {
   get id(): string {
-    return 'p1_apple_list_messages';
+    return 'p1_app_list_messages';
   }
 
   get name(): string {
-    return 'p1_apple_list_messages';
+    return 'p1_app_list_messages';
   }
 
   get description(): string {

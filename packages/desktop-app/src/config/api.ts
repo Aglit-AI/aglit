@@ -57,8 +57,13 @@ const getRemoteChatApiBase = (): RemoteChatApiBase | null => {
     if (typeof basePath === 'string' && basePath.trim().length > 0) {
       return `${basePath.trim().replace(/\/+$/, '')}/api`;
     }
-    if ((window as any).__PUBLIC_CHAT_MODE__ === true) {
+    // Handle both public and user chat modes
+    const chatMode = (window as any).__CHAT_MODE__;
+    if (chatMode === 'public') {
       return REMOTE_ACCESS_ROUTES.public.apiPrefix;
+    }
+    if (chatMode === 'user') {
+      return REMOTE_ACCESS_ROUTES.user.apiPrefix;
     }
     return null;
   };

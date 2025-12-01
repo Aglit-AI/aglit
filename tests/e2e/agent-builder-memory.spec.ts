@@ -80,7 +80,7 @@ test.describe('Shell script tool builder memory', () => {
         baseUrl,
         agentId: BUILDER_AGENT_ID,
         sessionId: firstSessionId,
-        toolName: 'p1_agent_builder_create_shell_script_tool',
+        toolName: 'p1_system_create_shell_script_tool',
         args: {
           name: toolLabel,
           description: toolDescription,
@@ -210,7 +210,7 @@ test.describe('Shell script tool builder memory', () => {
         baseUrl,
         agentId: BUILDER_AGENT_ID,
         sessionId: secondSessionId,
-        toolName: 'p1_agent_builder_list_shell_script_tools',
+        toolName: 'p1_system_list_shell_script_tools',
         args: {},
       });
 

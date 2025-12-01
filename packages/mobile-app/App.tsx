@@ -33,6 +33,7 @@ import { WebView } from 'react-native-webview';
 import {
   BUILDER_SHORTCUT_COPY,
   type BuilderShortcutKey,
+  type CreateUserWithOAuthRequest,
   DEFAULT_BUILD_SHORTCUT_ORDER,
   HOME_PAGE_COPY,
   type Provider,
@@ -41,14 +42,10 @@ import {
   formatDesktopUnreachableError,
   providerDisplayLabel,
 } from '@aglit-ai/types';
-import {
-  AppleAuthError,
-  AppleAuthRequestOperation,
-  AppleAuthRequestScope,
-  appleAuth,
-} from '@invertase/react-native-apple-authentication';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import { LinearGradient } from 'expo-linear-gradient';
+import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
@@ -92,6 +89,8 @@ if (Platform.OS !== 'web') {
 // Set EXPO_PUBLIC_* variables in .env.development or .env.production
 const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL || 'https://app.aglit.ai/api';
 const CHAT_HOST_URL = process.env.EXPO_PUBLIC_CHAT_HOST_URL || 'https://app.aglit.ai';
+// Remote access API uses a different path prefix that routes to the desktop app's API server
+const REMOTE_ACCESS_API_URL = `${CHAT_HOST_URL}/remote-access/user/api`;
 const GOOGLE_WEB_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
@@ -202,6 +201,43 @@ async function registerDeviceWithBackend(
   } catch (error) {
     console.error('[PushNotifications] Failed to register device:', error);
     return false;
+  }
+}
+
+// Parse deep link URL to extract navigation target
+// Format: aglit://session/{agentId}/{sessionId}?approval={toolExecutionId}
+type DeepLinkTarget = {
+  agentId: string;
+  sessionId: string;
+  approvalId?: string;
+} | null;
+
+function parseDeepLink(url: string): DeepLinkTarget {
+  try {
+    // Handle aglit:// scheme
+    if (!url.startsWith('aglit://')) {
+      return null;
+    }
+
+    // Use expo-linking's parse which works across RN environments
+    const parsed = Linking.parse(url);
+    const pathParts = (parsed.path || '').split('/').filter(Boolean);
+
+    // Expected: session/{agentId}/{sessionId}
+    if (pathParts[0] !== 'session' || pathParts.length < 3) {
+      console.log('[DeepLink] Invalid path format:', parsed.path);
+      return null;
+    }
+
+    const agentId = pathParts[1];
+    const sessionId = pathParts[2];
+    const approvalId = (parsed.queryParams?.approval as string) || undefined;
+
+    console.log('[DeepLink] Parsed:', { agentId, sessionId, approvalId });
+    return { agentId, sessionId, approvalId };
+  } catch (error) {
+    console.error('[DeepLink] Failed to parse URL:', error);
+    return null;
   }
 }
 
@@ -680,12 +716,16 @@ export default function App(): JSX.Element {
     typeof InteractionManager.runAfterInteractions
   > | null>(null);
   const pendingChatTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingDeepLinkRef = useRef<DeepLinkTarget>(null);
+  const notificationResponseListenerRef = useRef<Notifications.EventSubscription | null>(null);
+  const linkingListenerRef = useRef<{ remove: () => void } | null>(null);
 
   const [hasSession, setHasSession] = useState(false);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [isAppleAuthAvailable, setIsAppleAuthAvailable] = useState(false);
 
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(false);
@@ -942,6 +982,105 @@ export default function App(): JSX.Element {
 
     void setupPushNotifications();
   }, [hasSession, userEmail]);
+
+  // Handle deep link navigation from push notifications or URL schemes
+  const handleDeepLink = useCallback(
+    (url: string | null) => {
+      if (!url) return;
+
+      const target = parseDeepLink(url);
+      if (!target) {
+        console.log('[DeepLink] Could not parse URL:', url);
+        return;
+      }
+
+      // If we don't have a session yet, store the deep link for later
+      if (!hasSession) {
+        console.log('[DeepLink] Storing pending deep link (no session yet)');
+        pendingDeepLinkRef.current = target;
+        return;
+      }
+
+      // Open the chat with the session
+      console.log('[DeepLink] Opening chat:', target);
+      setActiveChat({
+        agentId: target.agentId,
+        title: 'Session', // Will be updated by WebView
+        sessionId: target.sessionId,
+      });
+    },
+    [hasSession]
+  );
+
+  // Process pending deep link once session is ready
+  useEffect(() => {
+    if (hasSession && pendingDeepLinkRef.current) {
+      const target = pendingDeepLinkRef.current;
+      pendingDeepLinkRef.current = null;
+      console.log('[DeepLink] Processing pending deep link after session ready:', target);
+      setActiveChat({
+        agentId: target.agentId,
+        title: 'Session',
+        sessionId: target.sessionId,
+      });
+    }
+  }, [hasSession]);
+
+  // Set up notification response and deep link listeners
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+
+    // Handle notification tap (when app is in background/killed)
+    notificationResponseListenerRef.current = Notifications.addNotificationResponseReceivedListener(
+      response => {
+        console.log('[Notifications] Response received:', response);
+        const data = response.notification.request.content.data as
+          | { deepLink?: string }
+          | undefined;
+        if (data?.deepLink) {
+          handleDeepLink(data.deepLink);
+        }
+      }
+    );
+
+    // Handle URL deep links (when app is opened via URL scheme)
+    linkingListenerRef.current = Linking.addEventListener('url', event => {
+      console.log('[Linking] URL event:', event.url);
+      handleDeepLink(event.url);
+    });
+
+    // Check for initial URL (app was opened via URL scheme while killed)
+    void Linking.getInitialURL().then(url => {
+      if (url) {
+        console.log('[Linking] Initial URL:', url);
+        handleDeepLink(url);
+      }
+    });
+
+    // Check for notification that opened the app (while killed)
+    void Notifications.getLastNotificationResponseAsync().then(response => {
+      if (response) {
+        console.log('[Notifications] Last response (app was killed):', response);
+        const data = response.notification.request.content.data as
+          | { deepLink?: string }
+          | undefined;
+        if (data?.deepLink) {
+          handleDeepLink(data.deepLink);
+        }
+      }
+    });
+
+    return () => {
+      if (notificationResponseListenerRef.current) {
+        notificationResponseListenerRef.current.remove();
+        notificationResponseListenerRef.current = null;
+      }
+      if (linkingListenerRef.current) {
+        linkingListenerRef.current.remove();
+        linkingListenerRef.current = null;
+      }
+    };
+  }, [handleDeepLink]);
 
   const handleProviderSelect = useCallback(
     async (provider: Provider) => {
@@ -1334,15 +1473,46 @@ export default function App(): JSX.Element {
     return source;
   }, [activeChat, hasSession, chatHtmlContent, buildAuthHeaders, accessTokenVersion]);
 
+  // Get the current access token for cookie injection
+  const currentAccessToken = accessTokenRef.current;
+
   const webViewBridgeScript = useMemo(() => {
-    const authToken = accessTokenRef.current || '';
-    const authHeader = authToken ? `Bearer ${authToken}` : '';
+    // Inject the access token as a cookie so <img> tags can authenticate
+    // The security middleware checks for 'aglit_access_token' cookie
+    const tokenToInject = currentAccessToken || '';
+
+    // Remote access API path prefix - required for proper URL prefixing in WebView
+    // These globals are checked by detectContext() in chat-api.ts and getRemoteChatApiBase() in config/api.ts
+    const remoteApiBasePath = '/remote-access/user/api';
+
     return `
 (function () {
-  // Set auth header for image fetching
-  window.__aglitAuthHeader = '${authHeader.replace(/'/g, "\\'")}';
-
   const apply = () => {
+    // Configure remote access API globals (required for proper URL prefixing)
+    // Without these, the WebView would use unprefixed paths like /chats/... instead of /remote-access/user/api/chats/...
+    try {
+      window.__REMOTE_CHAT_API_BASE_PATH__ = ${JSON.stringify(remoteApiBasePath)};
+      console.log('[aglit-mobile] Set remote access API base path');
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-globals-error', error);
+    }
+
+    // Set access token cookie for image authentication
+    // This allows <img> tags to authenticate without JavaScript headers
+    try {
+      var token = ${JSON.stringify(tokenToInject)};
+      if (token && token.length > 0) {
+        // Remove 'Bearer ' prefix if present - cookie should be raw token
+        var rawToken = token.startsWith('Bearer ') ? token.slice(7) : token;
+        // Set cookie with path=/ so it's sent with all requests
+        // Use SameSite=Lax for security while allowing same-origin requests
+        document.cookie = 'aglit_access_token=' + encodeURIComponent(rawToken) + '; path=/; SameSite=Lax';
+        console.log('[aglit-mobile] Set aglit_access_token cookie for image auth');
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-cookie-error', error);
+    }
+
     try {
       let viewport = document.querySelector('meta[name=\"viewport\"]');
       if (!viewport) {
@@ -1403,75 +1573,6 @@ export default function App(): JSX.Element {
       console.warn('aglit-mobile-bridge-ga-error', error);
     }
 
-    // Fix image auth: fetch with headers and convert to data URL
-    try {
-      if (!window.__aglitImageAuthFix) {
-        window.__aglitImageAuthFix = true;
-
-        const needsAuthFix = (src) => {
-          return src && (src.includes('/session-assets/') || src.includes('/remote-access/'));
-        };
-
-        const fixImageAuth = async (img) => {
-          if (img.dataset.aglitAuthFixed) return;
-          const src = img.src;
-          if (!needsAuthFix(src)) return;
-
-          img.dataset.aglitAuthFixed = '1';
-          console.log('[IMG-AUTH] Fetching with auth:', src.substring(0, 80));
-
-          try {
-            const resp = await fetch(src, {
-              headers: {
-                'Authorization': window.__aglitAuthHeader || '',
-              }
-            });
-
-            if (!resp.ok) {
-              console.error('[IMG-AUTH] Fetch failed:', resp.status, src.substring(0, 80));
-              return;
-            }
-
-            const blob = await resp.blob();
-            const dataUrl = await new Promise((resolve) => {
-              const reader = new FileReader();
-              reader.onloadend = () => resolve(reader.result);
-              reader.readAsDataURL(blob);
-            });
-
-            img.src = dataUrl;
-            console.log('[IMG-AUTH] Converted to data URL:', src.substring(0, 80));
-          } catch (err) {
-            console.error('[IMG-AUTH] Error:', err.message, src.substring(0, 80));
-          }
-        };
-
-        // Process existing images
-        document.querySelectorAll('img').forEach(fixImageAuth);
-
-        // Watch for new images
-        const observer = new MutationObserver((mutations) => {
-          mutations.forEach((mutation) => {
-            mutation.addedNodes.forEach((node) => {
-              if (node.tagName === 'IMG') fixImageAuth(node);
-              if (node.querySelectorAll) {
-                node.querySelectorAll('img').forEach(fixImageAuth);
-              }
-            });
-          });
-        });
-        observer.observe(document.documentElement, { childList: true, subtree: true });
-
-        // Also handle images that fail to load (retry with auth)
-        document.addEventListener('error', (e) => {
-          if (e.target && e.target.tagName === 'IMG' && !e.target.dataset.aglitAuthFixed) {
-            fixImageAuth(e.target);
-          }
-        }, true);
-      }
-    } catch (error) {
-      console.warn('aglit-mobile-bridge-img-auth-error', error);
-    }
   };
 
   // Forward WebView console logs to React Native
@@ -1489,6 +1590,9 @@ export default function App(): JSX.Element {
         const message = args.map(arg => {
           if (arg === null) return 'null';
           if (arg === undefined) return 'undefined';
+          if (arg instanceof Error) {
+            return arg.message || arg.name || 'Error';
+          }
           if (typeof arg === 'object') {
             try { return JSON.stringify(arg); } catch { return String(arg); }
           }
@@ -1534,7 +1638,7 @@ export default function App(): JSX.Element {
 })();
 true;
       `;
-  }, [accessTokenVersion]);
+  }, [currentAccessToken]);
 
   const closeChatModal = useCallback(() => {
     setActiveChat(null);
@@ -2032,6 +2136,14 @@ true;
     } catch (error) {
       console.error('[auth] GoogleSignin configure failed', error);
     }
+
+    // Check Apple Auth availability on iOS
+    if (Platform.OS === 'ios') {
+      AppleAuthentication.isAvailableAsync().then(available => {
+        console.log('[auth] Apple Authentication available:', available);
+        setIsAppleAuthAvailable(available);
+      });
+    }
   }, []);
 
   useEffect(() => {
@@ -2068,17 +2180,18 @@ true;
 
   const finalizeWithAuthorizationCode = useCallback(
     async (authorizationCode: string) => {
+      const oauthRequest: CreateUserWithOAuthRequest = {
+        provider: 'google',
+        authorizationCode,
+        redirectUri: GOOGLE_OAUTH_REDIRECT_URI,
+      };
       const exchangeResponse = await fetchWithRetry(
         `${API_BASE_URL}/users/create-with-oauth`,
         () => ({
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
           credentials: 'include',
-          body: JSON.stringify({
-            provider: 'google',
-            authorizationCode,
-            redirectUri: GOOGLE_OAUTH_REDIRECT_URI,
-          }),
+          body: JSON.stringify(oauthRequest),
         }),
         {
           onRetry: async (_, res) => {
@@ -2114,20 +2227,21 @@ true;
       firstName?: string;
       lastName?: string;
     }) => {
+      const oauthRequest: CreateUserWithOAuthRequest = {
+        provider: 'apple',
+        identityToken: params.identityToken,
+        authorizationCode: params.authorizationCode,
+        redirectUri: APPLE_OAUTH_REDIRECT_URI,
+        firstName: params.firstName,
+        lastName: params.lastName,
+      };
       const exchangeResponse = await fetchWithRetry(
         `${API_BASE_URL}/users/create-with-oauth`,
         () => ({
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
           credentials: 'include',
-          body: JSON.stringify({
-            provider: 'apple',
-            identityToken: params.identityToken,
-            authorizationCode: params.authorizationCode,
-            redirectUri: APPLE_OAUTH_REDIRECT_URI,
-            firstName: params.firstName,
-            lastName: params.lastName,
-          }),
+          body: JSON.stringify(oauthRequest),
         }),
         {
           onRetry: async (_, res) => {
@@ -2216,7 +2330,6 @@ true;
   const handleAppleSignIn = useCallback(async () => {
     console.log('[auth] handleAppleSignIn called');
     console.log('[auth] Platform.OS:', Platform.OS);
-    console.log('[auth] appleAuth.isSupported:', appleAuth.isSupported);
 
     // Apple Sign In is only supported on iOS
     if (Platform.OS !== 'ios') {
@@ -2225,86 +2338,60 @@ true;
       return;
     }
 
-    // Check if Apple Sign In is supported on this device
-    if (!appleAuth.isSupported) {
-      console.log('[auth] Apple Sign In rejected: not supported');
-      setAuthError('Apple Sign In is not supported on this device.');
+    // Check if Apple Sign In is available on this device
+    const isAvailable = await AppleAuthentication.isAvailableAsync();
+    console.log('[auth] AppleAuthentication.isAvailableAsync:', isAvailable);
+
+    if (!isAvailable) {
+      console.log('[auth] Apple Sign In rejected: not available');
+      setAuthError('Apple Sign In is not available on this device.');
       return;
     }
 
     try {
       setAuthError(null);
       setIsSigningIn(true);
-      console.log('[auth] Calling appleAuth.performRequest...');
-      console.log('[auth] appleAuth module:', Object.keys(appleAuth));
+      console.log('[auth] Calling AppleAuthentication.signInAsync...');
 
-      // Perform Apple Sign In request with timeout detection
-      const timeoutId = setTimeout(() => {
-        console.warn('[auth] Apple Sign In request is taking longer than 10 seconds...');
-        console.warn('[auth] This usually means:');
-        console.warn('[auth] 1. Running in Expo Go (need development build)');
-        console.warn('[auth] 2. App needs rebuild after entitlements change (expo run:ios)');
-        console.warn(
-          '[auth] 3. Sign in with Apple not enabled for App ID in Apple Developer Portal'
-        );
-      }, 10000);
-
-      const appleAuthRequestResponse = await appleAuth.performRequest({
-        requestedOperation: AppleAuthRequestOperation.LOGIN,
-        requestedScopes: [AppleAuthRequestScope.EMAIL, AppleAuthRequestScope.FULL_NAME],
+      const credential = await AppleAuthentication.signInAsync({
+        requestedScopes: [
+          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+          AppleAuthentication.AppleAuthenticationScope.EMAIL,
+        ],
       });
 
-      clearTimeout(timeoutId);
-      console.log('[auth] appleAuth.performRequest returned');
-
+      console.log('[auth] AppleAuthentication.signInAsync returned');
       console.log('[auth] Apple Sign In response', {
-        user: appleAuthRequestResponse.user,
-        email: appleAuthRequestResponse.email,
-        hasIdentityToken: !!appleAuthRequestResponse.identityToken,
-        hasAuthorizationCode: !!appleAuthRequestResponse.authorizationCode,
+        user: credential.user,
+        email: credential.email,
+        hasIdentityToken: !!credential.identityToken,
+        hasAuthorizationCode: !!credential.authorizationCode,
       });
 
-      // Get credential state to verify the user is authenticated
-      const credentialState = await appleAuth.getCredentialStateForUser(
-        appleAuthRequestResponse.user
-      );
-
-      if (credentialState !== appleAuth.State.AUTHORIZED) {
-        throw new Error('Apple Sign In was not authorized.');
-      }
-
-      if (!appleAuthRequestResponse.identityToken) {
+      if (!credential.identityToken) {
         throw new Error('No identity token returned from Apple Sign In.');
       }
 
       // Extract user info - Apple only provides this on FIRST sign-in
-      const firstName = appleAuthRequestResponse.fullName?.givenName ?? undefined;
-      const lastName = appleAuthRequestResponse.fullName?.familyName ?? undefined;
+      const firstName = credential.fullName?.givenName ?? undefined;
+      const lastName = credential.fullName?.familyName ?? undefined;
 
       // If we got an email from Apple, store it
-      if (appleAuthRequestResponse.email) {
-        setUserEmail(appleAuthRequestResponse.email);
+      if (credential.email) {
+        setUserEmail(credential.email);
       }
 
       // Exchange with backend
       await finalizeWithAppleAuth({
-        identityToken: appleAuthRequestResponse.identityToken,
-        authorizationCode: appleAuthRequestResponse.authorizationCode ?? undefined,
+        identityToken: credential.identityToken,
+        authorizationCode: credential.authorizationCode ?? undefined,
         firstName,
         lastName,
       });
     } catch (error: any) {
       // Handle Apple-specific error codes
-      if (error?.code === AppleAuthError.CANCELED) {
+      if (error?.code === 'ERR_REQUEST_CANCELED') {
         setAuthError('Apple Sign In was cancelled.');
-      } else if (error?.code === AppleAuthError.FAILED) {
-        setAuthError('Apple Sign In failed. Please try again.');
-      } else if (error?.code === AppleAuthError.INVALID_RESPONSE) {
-        setAuthError('Invalid response from Apple. Please try again.');
-      } else if (error?.code === AppleAuthError.NOT_HANDLED) {
-        setAuthError('Apple Sign In request was not handled.');
-      } else if (error?.code === AppleAuthError.UNKNOWN) {
-        setAuthError('An unknown error occurred during Apple Sign In.');
       } else {
         console.error('[auth] Apple Sign In failed:', error);
         setAuthError(
@@ -2675,32 +2762,13 @@ true;
 
     setIsStoppingAll(true);
     try {
-      const cancelPromises = Array.from(activeSessions.entries()).map(
-        async ([sessionId, session]) => {
-          const cancellations = [];
-          if (session.streamId) {
-            cancellations.push(
-              fetch(
-                `${API_BASE_URL}/provider-invocations/streams/${encodeURIComponent(session.streamId)}/cancel`,
-                {
-                  method: 'POST',
-                  headers: buildAuthHeaders(),
-                }
-              )
-            );
-          }
-          cancellations.push(
-            fetch(
-              `${API_BASE_URL}/provider-invocations/sessions/${encodeURIComponent(sessionId)}/cancel`,
-              {
-                method: 'POST',
-                headers: buildAuthHeaders(),
-              }
-            )
-          );
-          await Promise.allSettled(cancellations);
-        }
-      );
+      const cancelPromises = Array.from(activeSessions.entries()).map(async ([sessionId]) => {
+        // Use the remote-access /chats/:sessionId/stop endpoint to stop the session
+        await fetch(`${REMOTE_ACCESS_API_URL}/chats/${encodeURIComponent(sessionId)}/stop`, {
+          method: 'POST',
+          headers: buildAuthHeaders(),
+        });
+      });
 
       await Promise.allSettled(cancelPromises);
       // Refresh chats after stopping
@@ -2732,7 +2800,7 @@ true;
     sseAbortControllerRef.current = controller;
 
     try {
-      const response = await fetch(`${API_BASE_URL}/provider-invocations/active/stream`, {
+      const response = await fetch(`${REMOTE_ACCESS_API_URL}/chats/active/stream`, {
         signal: controller.signal,
         headers: {
           Accept: 'text/event-stream',
@@ -4111,7 +4179,7 @@ true;
                     </TouchableOpacity>
 
                     {/* Apple Sign In - iOS only - Black background with white Apple logo */}
-                    {Platform.OS === 'ios' && appleAuth.isSupported ? (
+                    {Platform.OS === 'ios' && isAppleAuthAvailable ? (
                       <TouchableOpacity
                         style={[styles.appleButton, isSigningIn && styles.appleButtonDisabled]}
                         disabled={isSigningIn}

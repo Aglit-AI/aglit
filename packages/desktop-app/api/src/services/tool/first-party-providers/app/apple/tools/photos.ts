@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../constants';
  */
 export class PhotosTool extends BaseAppleTool {
   get id(): string {
-    return 'p1_apple_photos';
+    return 'p1_app_photos';
   }
 
   get name(): string {
-    return 'p1_apple_photos';
+    return 'p1_app_photos';
   }
 
   get description(): string {

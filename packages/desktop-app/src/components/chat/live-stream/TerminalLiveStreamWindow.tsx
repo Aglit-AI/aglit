@@ -7,7 +7,7 @@ import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindo
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import { TerminalStreamView } from './TerminalStreamView';
 import type { LiveStreamInteractionMode, TerminalStreamWindowProps } from './live-stream-props';
-import { PREVIEW_HEIGHT, PREVIEW_HEIGHT_SIDE } from './live-stream-props';
+import { PREVIEW_HEADER_HEIGHT, PREVIEW_HEIGHT, PREVIEW_HEIGHT_SIDE } from './live-stream-props';
 import { useTerminalStream } from './useTerminalStream';
 
 /**
@@ -85,9 +85,6 @@ function getFirstLine(text: string): string {
   const lines = text.split('\n').filter(line => line.trim().length > 0);
   return lines[0] ?? '';
 }
-
-// Style constants for preview variant
-const PREVIEW_HEADER_HEIGHT = 40;
 
 /**
  * TerminalLiveStreamWindow - Renders a terminal stream with xterm.js.
@@ -308,7 +305,9 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     <div
       className={`${containerClasses} ${className ?? ''}`}
       style={
-        isPreview ? { height: `${previewHeight}px`, minHeight: `${previewHeight}px` } : undefined
+        isPreview
+          ? { height: `${previewHeight - 10}px`, minHeight: `${previewHeight - 10}px` }
+          : undefined
       }
     >
       {/* Header */}

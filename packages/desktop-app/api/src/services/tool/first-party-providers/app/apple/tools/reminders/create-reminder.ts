@@ -10,11 +10,11 @@ import {
  */
 export class CreateReminderTool extends BaseAppleTool {
   get id(): string {
-    return 'p1_apple_create_reminder';
+    return 'p1_app_create_reminder';
   }
 
   get name(): string {
-    return 'p1_apple_create_reminder';
+    return 'p1_app_create_reminder';
   }
 
   get description(): string {

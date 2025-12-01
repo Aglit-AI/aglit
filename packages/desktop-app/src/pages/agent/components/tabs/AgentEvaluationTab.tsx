@@ -73,9 +73,9 @@ interface PromptSet {
 export function AgentEvaluation({
   agent,
   versionHistory,
-  evaluationToolsEnabled,
-  onEvaluationToolsToggle,
-  evaluationToggleDisabled = false,
+  evaluationToolsEnabled: _evaluationToolsEnabled,
+  onEvaluationToolsToggle: _onEvaluationToolsToggle,
+  evaluationToggleDisabled: _evaluationToggleDisabled = false,
 }: AgentEvaluationProps) {
   // Evaluation pagination state
   const [evaluationPage, setEvaluationPage] = useState(1);
@@ -175,7 +175,7 @@ export function AgentEvaluation({
     try {
       const data = await api.call<{ conversation?: SessionConversation }>({
         method: 'GET',
-        path: `/sessions/${sessionId}?agentId=${agentId}`,
+        path: `/chats/${sessionId}?agentId=${agentId}`,
       });
       return data?.conversation ?? null;
     } catch (error) {
@@ -239,7 +239,7 @@ export function AgentEvaluation({
             try {
               const errorData = await api.call<any>({
                 method: 'GET',
-                path: `/sessions/${evaluation.metadata.sessionId}/errors?agentId=${evaluation.metadata.agentId}`,
+                path: `/chats/${evaluation.metadata.sessionId}/errors?agentId=${evaluation.metadata.agentId}`,
               });
               errorsMap[evaluation.id] = errorData;
             } catch (error) {

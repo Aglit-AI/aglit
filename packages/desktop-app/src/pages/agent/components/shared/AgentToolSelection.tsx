@@ -37,7 +37,7 @@ export function AgentToolSelection({
   onToolContextChange,
   onTestTool,
   showTestButtons = false,
-  onConfigureTool,
+  onConfigureTool: _onConfigureTool,
   disabled = false,
   availableDelegationAgents = [],
   currentAgentId,
