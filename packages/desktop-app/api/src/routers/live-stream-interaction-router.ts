@@ -126,11 +126,11 @@ interface DesktopCaptureSettingsRequest {
 
 export function createLiveStreamInteractionRouter(
   deps: LiveStreamInteractionRouterDependencies,
-  config?: BaseRouterConfig
+  config?: Partial<BaseRouterConfig>
 ) {
   const baseRouter = new BaseRouter({
+    prefix: config?.prefix ?? 'live-stream-interactions',
     ...config,
-    prefix: 'live-stream-interactions',
   });
 
   const storageManager =
@@ -144,6 +144,11 @@ export function createLiveStreamInteractionRouter(
   const desktopTypeTool = new AppTypeTool(desktopService);
   const desktopScrollTool = new AppScrollTool(desktopService);
   const toolsProviderService = deps.toolsProviderService ?? container.resolve(ToolsProviderService);
+
+  // Helper to get sessionId from route params (when mounted as sub-router) or body (standalone)
+  const getSessionId = (req: Request): string | undefined => {
+    return req.params.sessionId || (req.body as { sessionId?: string })?.sessionId;
+  };
 
   type BrowserToolRunStatus = 'success' | 'pending' | 'error';
 
@@ -253,7 +258,8 @@ export function createLiveStreamInteractionRouter(
       path: '/browser/click',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { sessionId, x, y } = req.body as BrowserClickRequest;
+        const sessionId = getSessionId(req);
+        const { x, y } = req.body as BrowserClickRequest;
 
         if (!sessionId || typeof x !== 'number' || typeof y !== 'number') {
           return res.status(400).json({
@@ -284,7 +290,8 @@ export function createLiveStreamInteractionRouter(
       path: '/browser/navigate',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { sessionId, url, timeoutMs } = req.body as BrowserNavigateRequest;
+        const sessionId = getSessionId(req);
+        const { url, timeoutMs } = req.body as BrowserNavigateRequest;
 
         if (!sessionId || typeof url !== 'string' || url.trim().length === 0) {
           return res.status(400).json({
@@ -339,7 +346,8 @@ export function createLiveStreamInteractionRouter(
       path: '/browser/scroll',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { sessionId, deltaX = 0, deltaY = 0 } = req.body as BrowserScrollRequest;
+        const sessionId = getSessionId(req);
+        const { deltaX = 0, deltaY = 0 } = req.body as BrowserScrollRequest;
 
         if (!sessionId) {
           return res.status(400).json({
@@ -365,7 +373,8 @@ export function createLiveStreamInteractionRouter(
       path: '/browser/hover',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { sessionId, x, y } = req.body as BrowserClickRequest;
+        const sessionId = getSessionId(req);
+        const { x, y } = req.body as BrowserClickRequest;
 
         if (!sessionId || typeof x !== 'number' || typeof y !== 'number') {
           return res.status(400).json({
@@ -387,7 +396,8 @@ export function createLiveStreamInteractionRouter(
       path: '/browser/capture-settings',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { sessionId, highFps, everyNthFrame, quality, maxWidth, maxHeight } =
+        const sessionId = getSessionId(req);
+        const { highFps, everyNthFrame, quality, maxWidth, maxHeight } =
           req.body as BrowserCaptureSettingsRequest;
 
         if (!sessionId) {
@@ -444,7 +454,8 @@ export function createLiveStreamInteractionRouter(
       path: '/browser/mouse-down',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { sessionId, x, y, button = 'left' } = req.body;
+        const sessionId = getSessionId(req);
+        const { x, y, button = 'left' } = req.body;
 
         if (!sessionId || typeof x !== 'number' || typeof y !== 'number') {
           return res.status(400).json({
@@ -481,7 +492,8 @@ export function createLiveStreamInteractionRouter(
       path: '/browser/mouse-move',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { sessionId, x, y } = req.body;
+        const sessionId = getSessionId(req);
+        const { x, y } = req.body;
 
         if (!sessionId || typeof x !== 'number' || typeof y !== 'number') {
           return res.status(400).json({
@@ -513,7 +525,8 @@ export function createLiveStreamInteractionRouter(
       path: '/browser/mouse-up',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { sessionId, x, y, button = 'left' } = req.body;
+        const sessionId = getSessionId(req);
+        const { x, y, button = 'left' } = req.body;
 
         if (!sessionId || typeof x !== 'number' || typeof y !== 'number') {
           return res.status(400).json({
@@ -545,7 +558,8 @@ export function createLiveStreamInteractionRouter(
       path: '/browser/mouse-wheel',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { sessionId, deltaX = 0, deltaY = 0 } = req.body;
+        const sessionId = getSessionId(req);
+        const { deltaX = 0, deltaY = 0 } = req.body;
 
         if (!sessionId) {
           return res.status(400).json({

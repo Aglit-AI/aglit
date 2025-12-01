@@ -35,8 +35,9 @@ import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 import { createProviderRequestHandler } from '../services/provider/provider-request-handler';
 import { SystemSettingsService } from '../services/system-settings-service';
-import { isWhisperAvailable, transcribeAudio } from '../services/whisper-bridge';
+import { transcribeAudio } from '../services/whisper-bridge';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { createLiveStreamInteractionRouter } from './live-stream-interaction-router';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -302,79 +303,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
   // ===========================================
 
   /**
-   * GET /chats/recent
-   * Get recent conversations across all agents
-   */
-  const getRecentConversationsHandler = async (req: Request, res: Response) => {
-    try {
-      const query: SessionHistoryQuery = {
-        agentId: req.query.agentId as string | undefined,
-        limit: req.query.limit ? parseInt(req.query.limit as string, 10) : 20,
-        sortBy: (req.query.sortBy as any) || 'lastActivity',
-        sortOrder: (req.query.sortOrder as any) || 'desc',
-        includeMessages: req.query.includeMessages === 'true',
-        // Default to true to ensure tool executions are always loaded
-        includeToolExecutions: req.query.includeToolExecutions !== 'false',
-      };
-
-      console.log('[ChatsRouter] getRecentConversations query:', {
-        includeToolExecutions: query.includeToolExecutions,
-        includeToolExecutionsRaw: req.query.includeToolExecutions,
-        agentId: query.agentId,
-        limit: query.limit,
-      });
-
-      const result = await sessionHistoryService.getRecentConversations(query);
-
-      res.json({
-        success: true,
-        ...result,
-      });
-    } catch (error: any) {
-      console.error('❌ [ChatsRouter] Failed to get recent conversations:', error);
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to get recent conversations',
-      });
-    }
-  };
-
-  /**
-   * GET /chats/agent/:agentId
-   * Get conversations for a specific agent
-   */
-  const getAgentConversationsHandler = async (req: Request, res: Response) => {
-    try {
-      const { agentId } = req.params;
-
-      const query: SessionHistoryQuery = {
-        agentId,
-        limit: req.query.limit ? parseInt(req.query.limit as string, 10) : 20,
-        sortBy: (req.query.sortBy as any) || 'lastActivity',
-        sortOrder: (req.query.sortOrder as any) || 'desc',
-        includeMessages: req.query.includeMessages === 'true',
-        includeToolExecutions: req.query.includeToolExecutions === 'true',
-      };
-
-      const result = await sessionHistoryService.getRecentConversations(query);
-
-      res.json({
-        success: true,
-        ...result,
-      });
-    } catch (error: any) {
-      console.error(
-        `❌ [ChatsRouter] Failed to get conversations for agent ${req.params.agentId}:`,
-        error
-      );
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to get agent conversations',
-      });
-    }
-  };
-
-  /**
    * GET /chats/:sessionId
    * Get full conversation details for a specific session
    */
@@ -611,7 +539,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
   };
 
   /**
-   * GET /chats/summaries
+   * GET /chats
    * Get conversation summaries (lightweight version for sidebar)
    */
   const getConversationSummariesHandler = async (req: Request, res: Response) => {
@@ -627,6 +555,15 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
 
       const result = await sessionHistoryService.getRecentConversations(query);
 
+      // Get active sessions to determine status
+      const activeSessions = getActiveProviderInvocations();
+      const activeSessionMap = new Map<string, 'active' | 'stopped' | 'ended'>();
+      for (const session of activeSessions) {
+        if (session.sessionId) {
+          activeSessionMap.set(session.sessionId, session.status ?? 'active');
+        }
+      }
+
       // Transform to summaries (lighter weight)
       const summaries = result.conversations.map(conv => {
         const fullConv = conv as any;
@@ -635,6 +572,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
         );
         const pausedAction = fullConv?.pausedAction ?? null;
         const sessionContext = fullConv?.sessionContext ?? undefined;
+
+        // Determine status: 'active' if running, 'paused' if pending approval, 'completed' otherwise
+        let status: 'active' | 'paused' | 'completed' = 'completed';
+        const activeStatus = activeSessionMap.get(conv.id);
+        if (activeStatus === 'active') {
+          status = hasPendingApproval ? 'paused' : 'active';
+        } else if (hasPendingApproval) {
+          status = 'paused';
+        }
+
         const summary = {
           id: conv.id,
           agentId: conv.agentId,
@@ -647,6 +594,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
           hasPendingApproval,
           pausedAction,
           preview: undefined, // Not included in summary mode
+          status,
         } as ConversationSummary & { sessionContext?: Record<string, any> };
 
         if (sessionContext && typeof sessionContext === 'object') {
@@ -771,57 +719,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
   };
 
   /**
-   * GET /chats/speech-to-text/status
-   * Check if speech-to-text is available
-   */
-  const speechToTextStatusHandler = async (_req: Request, res: Response) => {
-    try {
-      const available = await isWhisperAvailable();
-      res.json({
-        success: true,
-        available,
-        supportedFormats: ['webm', 'wav', 'mp3'],
-      });
-    } catch (error: any) {
-      console.error('❌ [ChatsRouter] Failed to check speech-to-text status:', error);
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to check speech-to-text status',
-      });
-    }
-  };
-
-  /**
-   * POST /chats/:sessionId/user-action
-   * Log a user interaction (click, type, scroll) to the session timeline
-   */
-  const logUserActionHandler = async (req: Request, res: Response) => {
-    try {
-      const { sessionId, agentId, action, arguments: args, description } = req.body;
-
-      if (!sessionId || !agentId || !action) {
-        res.status(400).json({ error: 'Missing required fields: sessionId, agentId, action' });
-        return;
-      }
-
-      // ✅ Ensure the session folder + conversation.jsonl exist
-      await sessionHistoryService.ensureSessionExists(agentId, sessionId);
-
-      await sessionHistoryService.logUserAction(sessionId, agentId, {
-        action,
-        arguments: args ?? {},
-        description: description ?? null,
-        timestamp: new Date(),
-      });
-
-      res.json({ success: true });
-    } catch (error) {
-      console.error('❌ [ChatsRouter] Failed to log user action:', error);
-      res.status(500).json({ error: 'Failed to log user action' });
-    }
-  };
-
-  /**
    * POST /chats/:sessionId/user-message
    * Log a user interaction as a user message (right-aligned, no LLM response)
    */
@@ -880,49 +777,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       res.status(500).json({
         success: false,
         error: error.message || 'Search failed',
-      });
-    }
-  };
-
-  /**
-   * POST /chats/search/index
-   * Trigger reindexing of all conversations
-   */
-  const reindexConversationsHandler = async (_req: Request, res: Response) => {
-    try {
-      const stats = await conversationSearchService.indexAllConversations();
-
-      res.json({
-        success: true,
-        ...stats,
-        message: `Indexed ${stats.indexed} conversations, skipped ${stats.skipped}, errors ${stats.errors}`,
-      });
-    } catch (error: any) {
-      console.error('❌ [ChatsRouter] Reindex failed:', error);
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Reindex failed',
-      });
-    }
-  };
-
-  /**
-   * GET /chats/search/stats
-   * Get search index statistics
-   */
-  const searchStatsHandler = async (_req: Request, res: Response) => {
-    try {
-      const stats = conversationSearchService.getStats();
-
-      res.json({
-        success: true,
-        ...stats,
-      });
-    } catch (error: any) {
-      console.error('❌ [ChatsRouter] Failed to get search stats:', error);
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to get search stats',
       });
     }
   };
@@ -1317,6 +1171,20 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
     });
   };
 
+  // Mount live-stream interaction routes at /chats/:sessionId/live-streams/*
+  // Use getRawRouter() to avoid adding 404 handler before all routes are registered
+  const liveStreamRouter = createLiveStreamInteractionRouter(
+    {
+      browserService: browserService!,
+      storageManager,
+      desktopCapturerService,
+      desktopService,
+      toolsProviderService,
+    },
+    { prefix: '', mergeParams: true }
+  );
+  baseRouter.getRawRouter().use('/:sessionId/live-streams', liveStreamRouter);
+
   // ===========================================
   // Register all routes
   // ===========================================
@@ -1328,16 +1196,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       path: '/search',
       method: 'GET',
       handler: searchConversationsHandler,
-    },
-    {
-      path: '/search/index',
-      method: 'POST',
-      handler: reindexConversationsHandler,
-    },
-    {
-      path: '/search/stats',
-      method: 'GET',
-      handler: searchStatsHandler,
     },
     // Active sessions stream (must be before /:sessionId)
     {
@@ -1354,21 +1212,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
     },
     // Other specific routes (must be before /:sessionId)
     {
-      path: '/recent',
-      method: 'GET',
-      handler: getRecentConversationsHandler,
-    },
-    {
-      path: '/summaries',
-      method: 'GET',
-      handler: getConversationSummariesHandler,
-    },
-    {
-      path: '/agent/:agentId',
-      method: 'GET',
-      handler: getAgentConversationsHandler,
-    },
-    {
       path: '/refresh',
       method: 'POST',
       handler: refreshSessionHistoryHandler,
@@ -1382,11 +1225,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       path: '/speech-to-text',
       method: 'POST',
       handler: speechToTextHandler,
-    },
-    {
-      path: '/speech-to-text/status',
-      method: 'GET',
-      handler: speechToTextStatusHandler,
     },
     // List chats - root path for chat listing
     {
@@ -1427,11 +1265,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       path: '/:sessionId/errors',
       method: 'GET',
       handler: getSessionErrorsHandler,
-    },
-    {
-      path: '/:sessionId/user-action',
-      method: 'POST',
-      handler: logUserActionHandler,
     },
     {
       path: '/:sessionId/user-message',

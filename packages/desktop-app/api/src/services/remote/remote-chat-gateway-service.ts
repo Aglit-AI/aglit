@@ -1,4 +1,4 @@
-import { ChildProcess, spawn } from 'child_process';
+import { ChildProcess, execSync, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
@@ -7,6 +7,45 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { PathManager } from '../../utils/path-manager';
 
 const DEFAULT_BASE_PORT = 49119;
+
+/**
+ * Find and kill any process using a specific port.
+ * Returns true if a process was killed, false otherwise.
+ */
+function killProcessOnPort(port: number): boolean {
+  try {
+    // Use lsof to find process using the port
+    const output = execSync(`lsof -ti :${port}`, {
+      encoding: 'utf-8',
+      timeout: 5000,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    }).trim();
+
+    if (!output) {
+      return false;
+    }
+
+    // May have multiple PIDs (one per line)
+    const pids = output
+      .split('\n')
+      .map(p => parseInt(p.trim(), 10))
+      .filter(p => !isNaN(p));
+
+    for (const pid of pids) {
+      try {
+        process.kill(pid, 'SIGTERM');
+        console.log(`🔪 [RemoteChatGateway] Killed stale process ${pid} on port ${port}`);
+      } catch {
+        // Process may have already exited
+      }
+    }
+
+    return pids.length > 0;
+  } catch {
+    // lsof returns non-zero if no process found, which is fine
+    return false;
+  }
+}
 const FALLBACK_PORT_OFFSET = 1061; // avoid clashes with REMOTE_ACCESS_* offsets
 
 @singleton()
@@ -201,6 +240,12 @@ export class RemoteChatGatewayService {
   private async spawnProxyProcess(): Promise<void> {
     if (!this.proxyEntryPath) {
       return;
+    }
+
+    // Kill any stale process that might be holding the port from a previous crashed session
+    if (killProcessOnPort(this.publicPort)) {
+      // Give the OS a moment to release the port after killing the process
+      await new Promise(resolve => setTimeout(resolve, 500));
     }
 
     console.log(

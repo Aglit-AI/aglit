@@ -432,7 +432,6 @@ import {
   createBrowserProfileRouter,
   createDesktopSessionRouter,
   createGeminiRouter,
-  createLiveStreamInteractionRouter,
   createPerformanceMetricsRouter,
   createChatsRouter,
   createPublicApiRouter,
@@ -2190,12 +2189,7 @@ async function initializeServices() {
         terminalService,
       });
 
-      const liveStreamInteractionRouter = createLiveStreamInteractionRouter({
-        browserService,
-        desktopService,
-        desktopCapturerService,
-        storageManager,
-      });
+      // Note: live-stream-interaction routes are now mounted inside chats router
 
       // Create and mount the chats router (combines session history + provider invocation functionality)
       console.log('🔧 Creating chats router...');
@@ -2567,11 +2561,7 @@ async function initializeServices() {
       validateAndMountRouter('/setup', setupRouter, 'Setup (Legacy)');
       validateAndMountRouter('/system', systemRouter, 'System');
       validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
-      validateAndMountRouter(
-        '/live-stream-interactions',
-        liveStreamInteractionRouter,
-        'Live Stream Interactions'
-      );
+      // Note: live-stream-interactions is now mounted inside chats router at /chats/live-streams
 
       // Note: /chat route is now handled by the separate Remote Access Server on port 49118
 

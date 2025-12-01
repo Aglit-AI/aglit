@@ -154,7 +154,11 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   }, [streamType, windowId]);
 
   // Check if we have the required context for interactive mode
+  // Only allow interaction if the resource is still alive (status === 'running')
+  // When status is 'ended', the browser/app is closed and cannot accept input
   const hasInteractionContext = useMemo(() => {
+    // Resource must be running to support interaction
+    if (status !== 'running') return false;
     if (!sessionId || !agentId) return false;
     switch (streamType) {
       case 'browser':
@@ -166,7 +170,14 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       default:
         return false;
     }
-  }, [sessionId, agentId, streamType, windowId, appId, windowIdNum]);
+  }, [sessionId, agentId, streamType, windowId, appId, windowIdNum, status]);
+
+  // Reset mode to replay when interaction is no longer supported (e.g., browser/app closed)
+  useEffect(() => {
+    if (!hasInteractionContext && mode === 'interact') {
+      setMode('replay');
+    }
+  }, [hasInteractionContext, mode]);
 
   // Use visual stream interaction hook for click/scroll/type
   // Only enable when we have all required context
@@ -641,12 +652,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     const intervalMs = isInteractive ? 500 : 2000;
     const path =
       streamType === 'browser'
-        ? '/live-stream-interactions/browser/capture-settings'
-        : '/live-stream-interactions/desktop/capture-settings';
+        ? `/chats/${sessionId}/live-streams/browser/capture-settings`
+        : `/chats/${sessionId}/live-streams/desktop/capture-settings`;
 
     const body =
       streamType === 'browser'
-        ? { sessionId, everyNthFrame: isInteractive ? 1 : 3 }
+        ? { everyNthFrame: isInteractive ? 1 : 3 }
         : { windowId, intervalMs };
 
     api.call({ method: 'POST', path, body }).catch(error => {
@@ -657,9 +668,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     return () => {
       if (isInteractive && isStreamRunning) {
         const resetBody =
-          streamType === 'browser'
-            ? { sessionId, everyNthFrame: 3 }
-            : { windowId, intervalMs: 2000 };
+          streamType === 'browser' ? { everyNthFrame: 3 } : { windowId, intervalMs: 2000 };
 
         api.call({ method: 'POST', path, body: resetBody }).catch(() => {
           // Ignore cleanup errors
