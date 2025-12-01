@@ -34,9 +34,9 @@ loadEnvFile();
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
 const APP_JSON_PATH = path.join(__dirname, '..', 'app.json');
 const IOS_PROJECT_PATH = path.join(__dirname, '..', 'ios');
-const INFO_PLIST_PATH = path.join(__dirname, '..', 'ios', 'AglitMobile', 'Info.plist');
-const WORKSPACE = 'AglitMobile.xcworkspace';
-const SCHEME = 'AglitMobile';
+const INFO_PLIST_PATH = path.join(__dirname, '..', 'ios', 'AglitAI', 'Info.plist');
+const WORKSPACE = 'AglitAI.xcworkspace';
+const SCHEME = 'AglitAI';
 
 function log(message) {
   console.log(`📱 [iOS Deploy] ${message}`);
@@ -246,7 +246,7 @@ function commitAndTag(version, build) {
   const packageDir = path.join(__dirname, '..');
 
   // Commit the version bump and build number
-  run(`git add package.json app.json ios/AglitMobile/Info.plist`, { cwd: packageDir });
+  run(`git add package.json app.json ios/AglitAI/Info.plist`, { cwd: packageDir });
   run(`git commit -m "chore(mobile): bump iOS version to ${version} build ${build} [skip ci]"`, {
     cwd: packageDir,
   });
