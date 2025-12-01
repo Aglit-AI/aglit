@@ -1,0 +1,263 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "TaskBuilderRequest",
+  "description": "Canonical schema for creating or updating automation tasks.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "taskId": {
+      "type": "string",
+      "description": "Existing task identifier (required for update operations)."
+    },
+    "name": {
+      "type": "string",
+      "description": "Human-friendly task name."
+    },
+    "description": {
+      "type": "string",
+      "description": "Detailed summary of the automation."
+    },
+    "categories": {
+      "type": "array",
+      "description": "Optional category labels used for filtering in the UI.",
+      "items": { "type": "string" },
+      "minItems": 1
+    },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "active", "paused"],
+      "description": "Lifecycle status of the task."
+    },
+    "trigger": {
+      "$ref": "#/definitions/TimeBasedTrigger"
+    },
+    "sequence": {
+      "$ref": "#/definitions/TaskSequenceGraph"
+    },
+    "nextRunAt": {
+      "type": ["string", "null"],
+      "description": "Override for the next scheduled execution (ISO 8601)."
+    }
+  },
+  "definitions": {
+    "TimeBasedTrigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "time",
+          "description": "Trigger type (currently only 'time' is allowed)."
+        },
+        "frequency": {
+          "type": "string",
+          "enum": ["once", "daily", "weekly", "monthly", "custom"],
+          "description": "Scheduling cadence."
+        },
+        "startDate": {
+          "type": "string",
+          "description": "First run date in YYYY-MM-DD format."
+        },
+        "timeOfDay": {
+          "type": "string",
+          "description": "HH:mm (24-hour) local time for the execution.",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+        },
+        "timezone": {
+          "type": "string",
+          "description": "IANA timezone identifier (e.g. America/Los_Angeles)."
+        },
+        "daysOfWeek": {
+          "type": "array",
+          "description": "Optional days of week (0=Sunday) used for weekly frequency.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 6
+          }
+        },
+        "cronExpression": {
+          "type": "string",
+          "description": "Optional cron expression for the 'custom' frequency."
+        }
+      },
+      "required": ["type", "frequency", "startDate", "timezone"],
+      "allOf": [
+        {
+          "if": {
+            "properties": { "frequency": { "enum": ["once", "daily", "weekly", "monthly"] } }
+          },
+          "then": { "required": ["timeOfDay"] }
+        },
+        {
+          "if": { "properties": { "frequency": { "const": "weekly" } } },
+          "then": { "required": ["daysOfWeek"] }
+        }
+      ]
+    },
+    "TaskSequenceGraph": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/definitions/TaskActionNode" }
+        },
+        "edges": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/TaskSequenceEdge" }
+        }
+      },
+      "required": ["nodes", "edges"]
+    },
+    "TaskSequenceEdge": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "conditionOutcome": {
+          "type": "string",
+          "enum": ["true", "false", "default"],
+          "description": "Optional branch hint for condition nodes."
+        }
+      },
+      "required": ["from", "to"]
+    },
+    "TaskActionNode": {
+      "oneOf": [
+        { "$ref": "#/definitions/AskLLMNode" },
+        { "$ref": "#/definitions/ToolActionNode" },
+        { "$ref": "#/definitions/ConditionActionNode" },
+        { "$ref": "#/definitions/MapActionNode" }
+      ]
+    },
+    "BaseNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "type": "string" },
+        "label": { "type": "string" },
+        "description": { "type": "string" }
+      },
+      "required": ["id", "type"]
+    },
+    "AskLLMNode": {
+      "allOf": [
+        { "$ref": "#/definitions/BaseNode" },
+        {
+          "properties": {
+            "type": { "const": "ask-llm" },
+            "config": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "agentId": { "type": "string" },
+                "promptTemplate": { "type": "string" },
+                "inputVariables": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "handoffStrategy": {
+                  "type": "string",
+                  "enum": ["append-to-chat", "create-chat"]
+                }
+              },
+              "required": ["agentId", "promptTemplate"]
+            }
+          },
+          "required": ["config"]
+        }
+      ]
+    },
+    "ToolActionNode": {
+      "allOf": [
+        { "$ref": "#/definitions/BaseNode" },
+        {
+          "properties": {
+            "type": { "const": "call-tool" },
+            "config": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "toolId": { "type": "string" },
+                "arguments": { "type": "object" },
+                "resultKey": { "type": "string" },
+                "injectWorkflowContext": { "type": "boolean" },
+                "contextEnvironmentVariable": { "type": "string" },
+                "stopOnError": { "type": "boolean" },
+                "timeoutMs": { "type": "number" },
+                "metadata": { "type": "object" }
+              },
+              "required": ["toolId"]
+            }
+          },
+          "required": ["config"]
+        }
+      ]
+    },
+    "ConditionActionNode": {
+      "allOf": [
+        { "$ref": "#/definitions/BaseNode" },
+        {
+          "properties": {
+            "type": { "const": "condition" },
+            "config": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "script": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "language": {
+                      "type": "string",
+                      "enum": ["javascript", "typescript", "python", "bash"]
+                    },
+                    "source": { "type": "string" },
+                    "environmentVariable": { "type": "string" },
+                    "timeoutMs": { "type": "number" }
+                  },
+                  "required": ["language", "source"]
+                },
+                "expectedResult": {
+                  "type": "string",
+                  "enum": ["boolean"],
+                  "description": "Expected return type."
+                },
+                "contextEnvironmentVariable": { "type": "string" },
+                "metadata": { "type": "object" }
+              },
+              "required": ["script"]
+            }
+          },
+          "required": ["config"]
+        }
+      ]
+    },
+    "MapActionNode": {
+      "allOf": [
+        { "$ref": "#/definitions/BaseNode" },
+        {
+          "properties": {
+            "type": { "const": "map" },
+            "config": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "sourceKey": { "type": "string" },
+                "sourcePath": { "type": "string" },
+                "itemContextKey": { "type": "string" },
+                "maxItems": { "type": "number" },
+                "metadata": { "type": "object" }
+              },
+              "required": ["sourceKey"]
+            }
+          },
+          "required": ["config"]
+        }
+      ]
+    }
+  }
+}

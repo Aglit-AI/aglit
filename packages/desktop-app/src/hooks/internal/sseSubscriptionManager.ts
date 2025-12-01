@@ -280,15 +280,6 @@ class SSESubscriptionManager {
 
     const handleEvent = (event: any) => {
       try {
-        console.log('📨 [SSEManager] Received Electron IPC event:', {
-          type: event?.type,
-          sessionsCount: Array.isArray(event?.sessions) ? event.sessions.length : 'N/A',
-          sessions: event?.sessions?.map((s: any) => ({
-            sessionId: s?.sessionId,
-            status: s?.status,
-            agentName: s?.agentName,
-          })),
-        });
         if (event.type === 'sessions' && Array.isArray(event.sessions)) {
           this.updateSessions(event.sessions);
         } else if (event.type === 'history_refresh') {
@@ -407,11 +398,6 @@ class SSESubscriptionManager {
    * This is the ONLY way sessions data is updated.
    */
   private updateSessions(snapshots: ActiveSessionSnapshot[]): void {
-    console.log(
-      `📊 [SSEManager] Received session snapshot with ${snapshots.length} sessions:`,
-      snapshots.map(s => ({ id: s.sessionId, status: s.status, agentId: s.agentId }))
-    );
-
     // Track previous sessions to detect new/removed/changed ones
     const previousSessions = new Map(this.sessions);
     const currentSessionIds = new Set<string>();
@@ -532,10 +518,6 @@ class SSESubscriptionManager {
     }
 
     // Notify all subscribers - use immediate notification if any sessions stopped/ended
-    console.log('🔔 [SSEManager] updateSessions complete:', {
-      sessionCount: this.sessions.size,
-      sessions: Array.from(this.sessions.entries()).map(([id, s]) => ({ id, status: s.status })),
-    });
     this.notifyListeners(hasStopOrEndTransition);
   }
 

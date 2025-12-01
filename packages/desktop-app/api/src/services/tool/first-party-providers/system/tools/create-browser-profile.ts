@@ -1,4 +1,5 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
+import browserProfileSchema from '@aglit-ai/types/schema/browser-profile-config.schema.json';
 import { CreateProfileRequest } from '../../../../profile/browser-profile-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserBuilderTool } from '../base-browser-builder-tool';
@@ -42,36 +43,8 @@ export class CreateBrowserProfileTool extends BaseBrowserBuilderTool {
   }
 
   get inputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        name: {
-          type: 'string',
-          description: 'Display name for the new browser profile',
-        },
-        description: {
-          type: 'string',
-          description: 'Optional description explaining when to use this profile',
-        },
-        securitySettings: {
-          type: 'object',
-          description: 'Security settings restricting allowed origins',
-          properties: {
-            allowedOrigins: {
-              type: 'array',
-              items: { type: 'string' },
-              description: 'List of allowed origins (leave empty for unrestricted access)',
-            },
-          },
-        },
-        settings: {
-          type: 'object',
-          description: 'Additional profile settings to persist (advanced)',
-        },
-      },
-      required: ['name'],
-    };
+    const schema = JSON.parse(JSON.stringify(browserProfileSchema)) as ExtendedJSONSchema;
+    schema.required = ['name'];
     return schema;
   }
 

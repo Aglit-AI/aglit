@@ -892,14 +892,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
 
     // Send initial list of active sessions (filtered by agent if provided)
     let initialSessions = getActiveProviderInvocations();
-    console.log('📤 [ActiveSessionsStream] Sending initial sessions:', {
-      count: initialSessions.length,
-      sessions: initialSessions.map(s => ({
-        sessionId: s.sessionId,
-        status: s.status,
-        agentName: s.agentName,
-      })),
-    });
     if (filterAgentId) {
       initialSessions = initialSessions.filter(s => s.agentId === filterAgentId);
     }
@@ -913,15 +905,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       const filteredSessions = filterAgentId
         ? sessions.filter(s => s.agentId === filterAgentId)
         : sessions;
-      console.log('📤 [ActiveSessionsStream] Pushing session update:', {
-        reason: changeReason,
-        count: filteredSessions.length,
-        sessions: filteredSessions.map(s => ({
-          sessionId: s.sessionId,
-          status: s.status,
-          agentName: s.agentName,
-        })),
-      });
       safeWrite(`data: ${JSON.stringify({ type: 'sessions', sessions: filteredSessions })}\n\n`);
       if (changeReason !== 'session-refresh') {
         safeWrite(

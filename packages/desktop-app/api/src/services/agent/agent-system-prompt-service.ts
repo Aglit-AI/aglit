@@ -1,15 +1,15 @@
-import type { AgentAsset, AgentConfig, AgentMemorySummary, ToolId } from '@aglit-ai/types';
+import type { AgentAsset, AgentConfig, ToolId } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-// Shared evaluation tool description
-const SUBMIT_EVALUATION_TOOL_DESCRIPTION =
-  'Submit evaluation about an agent or tool to help improve it. The evaluation will be stored and can be retrieved later using get_evaluation. Use this when you want to provide suggestions, report issues, or document improvement ideas. Use this especially when you believe a tool is missing, a browser/container sandbox is unsecure or insufficient, when you believe a reusable task can be generated, bugs with the system, etc. Session ID is automatically captured from the MCP context. You MUST use this tool before giving your final response to the user.';
+// Shared finalize tool description
+const FINALIZE_TASK_DESCRIPTION =
+  'Call p1_system_finalize_task to submit your evaluation and optionally rewrite the agent’s memory. Provide a concise summary, any structured feedback, and a memory rewrite (<=5KB) that highlights session IDs, reused assets, or other knowledge you want future sessions to recall.';
 
-// Shared memory tool description
-const UPDATE_MEMORY_TOOL_DESCRIPTION =
-  'Create or update a memory for the current agent. Provide a concise name, the grouping key (e.g., URL, folder, or entity), the type (website, path, entity), and the raw text value to remember. You MUST use this when you discover or need to revise a reusable memory that can help in future situations.';
+// Shared memory guideline description
+const MEMORY_GUIDELINES =
+  'Each agent can store a 5KB memory rewrite via p1_system_finalize_task. Mention session IDs, relevant files or assets, and the lessons you want the agent to recall in later sessions.';
 
 const SUGGEST_FOLLOW_UP_TOOL_DESCRIPTION =
   'Surface follow-up options whenever the user needs to choose a next step. Call p1_system_suggest_follow_up with 1-6 concise, user-facing strings that summarize the best actions they can take right now (e.g., "Run the unit tests", "Open the docs for API authentication"). Favor short, actionable phrasing and include the most important option first.';
@@ -49,49 +49,37 @@ export function formatAgentAssetsForPrompt(assets?: AgentAsset[]): string | null
  * Format agent memories for inclusion in system prompt
  * Limits to first 4K characters with a hint to use tools for more
  */
-function formatMemoriesForSystemPrompt(memories: AgentMemorySummary[]): string | null {
-  if (!memories || memories.length === 0) {
+function formatMemoriesForSystemPrompt(memories?: string | null): string | null {
+  if (!memories || memories.trim().length === 0) {
     return null;
   }
 
-  const memoryLines = memories
-    .map(
-      memory =>
-        `- ${memory.name} (${memory.type}) — grouping: ${memory.grouping}, updated: ${memory.updatedAt}`
-    )
-    .join('\n');
-
-  const MAX_MEMORY_CHARS = 4000;
-  let memoriesSection = `Stored Memories:\n${memoryLines}`;
-
-  if (memoriesSection.length > MAX_MEMORY_CHARS) {
-    const truncated = memoriesSection.slice(0, MAX_MEMORY_CHARS);
-    const lastNewline = truncated.lastIndexOf('\n');
-    memoriesSection = truncated.slice(0, lastNewline > 0 ? lastNewline : MAX_MEMORY_CHARS);
-    memoriesSection += '\n\n(More memories available — use p1_system_list_memories to see all)';
-  } else if (memories.length > 0) {
-    memoriesSection +=
-      '\n\nUse p1_system_view_memory to read a memory and p1_system_update_memory to keep it current.';
+  const trimmed = memories.trim();
+  const maxChars = 4000;
+  if (trimmed.length <= maxChars) {
+    return `Stored Memories:\n${trimmed}`;
   }
 
-  return memoriesSection;
+  const truncated = trimmed.slice(0, maxChars);
+  const lastNewline = truncated.lastIndexOf('\n');
+  const sliced = lastNewline > 0 ? truncated.slice(0, lastNewline) : truncated;
+  return `Stored Memories:\n${sliced}\n\n(More memories available — use p1_system_finalize_task to rewrite or revisit the full memory.)`;
 }
 
 export function buildSystemPromptWithAssets(
   agent: AgentConfig,
-  memories?: AgentMemorySummary[]
+  memories?: string | null
 ): string | undefined {
   const basePrompt = agent.systemPrompt?.trim();
   const assetsSection = formatAgentAssetsForPrompt(agent.assets);
-  const memoriesSection = memories ? formatMemoriesForSystemPrompt(memories) : null;
+  const memoriesSection = formatMemoriesForSystemPrompt(memories);
 
   // Check if evaluation tool is enabled
-  const EVALUATION_TOOL_ID = 'p1_system_submit_evaluation';
+  const EVALUATION_TOOL_ID = 'p1_system_finalize_task';
   const hasEvaluationEnabled = agent.toolIds?.includes(EVALUATION_TOOL_ID) ?? false;
 
   // Check if memory tools are enabled
-  const MEMORY_TOOL_ID = 'p1_system_update_memory';
-  const hasMemoryEnabled = agent.toolIds?.includes(MEMORY_TOOL_ID) ?? false;
+  const memoryEnabled = agent.memoryEnabled !== false;
 
   // Check if follow-up suggestion tool is enabled
   const FOLLOW_UP_TOOL_ID = 'p1_system_suggest_follow_up' as ToolId;
@@ -172,12 +160,12 @@ export function buildSystemPromptWithAssets(
 
   // If evaluation is enabled, add the submit_evaluation tool description to the system prompt
   if (hasEvaluationEnabled) {
-    parts.push(`Evaluation Tool Instructions:\n${SUBMIT_EVALUATION_TOOL_DESCRIPTION}`);
+    parts.push(`Evaluation Tool Instructions:\n${FINALIZE_TASK_DESCRIPTION}`);
   }
 
-  // If memory tools are enabled, add the update_memory tool description to the system prompt
-  if (hasMemoryEnabled) {
-    parts.push(`Memory Tool Instructions:\n${UPDATE_MEMORY_TOOL_DESCRIPTION}`);
+  // Memory guidelines are always included when the agent allows memory rewrites
+  if (memoryEnabled) {
+    parts.push(`Memory Guidelines:\n${MEMORY_GUIDELINES}`);
   }
 
   if (hasFollowUpEnabled) {

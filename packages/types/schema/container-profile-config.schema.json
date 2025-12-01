@@ -1,0 +1,86 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ContainerProfileBuilderRequest",
+  "description": "Schema shared by the container profile create/update tools.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "profileId": {
+      "type": "string",
+      "description": "Existing container profile identifier (required for updates)."
+    },
+    "name": {
+      "type": "string",
+      "description": "Display name shown inside the container picker."
+    },
+    "description": {
+      "type": "string",
+      "description": "Optional explanation describing when the profile should be used."
+    },
+    "securitySettings": {
+      "type": "object",
+      "description": "Sandbox restrictions merged into the terminal profile definition.",
+      "additionalProperties": false,
+      "properties": {
+        "shell": { "type": "string", "description": "Default shell binary inside the container." },
+        "workingDirectory": { "type": "string", "description": "Starting directory for commands." },
+        "allowedCommands": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Whitelisted commands that may run inside the sandbox."
+        },
+        "allowedReadDirectories": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Host directories mounted read-only inside the container."
+        },
+        "allowedWriteDirectories": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Host directories mounted read/write inside the container."
+        },
+        "environmentVariables": {
+          "type": "object",
+          "description": "Environment variables injected into every session.",
+          "additionalProperties": true
+        },
+        "timeoutSeconds": {
+          "type": "number",
+          "description": "Execution timeout applied to container commands."
+        },
+        "maxProcesses": {
+          "type": "number",
+          "description": "Maximum number of concurrent processes allowed inside the sandbox."
+        },
+        "primaryProvider": {
+          "type": "string",
+          "enum": ["claude", "codex", "default"],
+          "description": "Model/provider optimized for this container profile."
+        },
+        "executionMode": {
+          "type": "string",
+          "enum": ["container", "unrestricted"],
+          "description": "Sandbox enforcement strategy."
+        },
+        "portMappings": {
+          "type": "array",
+          "description": "Optional list of forwarded ports exposed on the host.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "hostPort": { "type": "number" },
+              "containerPort": { "type": "number" },
+              "protocol": { "type": "string", "enum": ["tcp", "udp"] }
+            }
+          }
+        }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "description": "Additional profile settings persisted alongside the sandbox config.",
+      "additionalProperties": true
+    }
+  }
+}

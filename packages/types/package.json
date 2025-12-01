@@ -31,7 +31,8 @@
   },
   "files": [
     "dist",
-    "src"
+    "src",
+    "schema"
   ],
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.22.0"

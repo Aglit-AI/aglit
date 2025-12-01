@@ -1,12 +1,9 @@
 import { memo, useCallback, useMemo, useState } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
-import { Bug, Check, ChevronLeft, ChevronRight, Copy, Download } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Copy, Download, MoreHorizontal } from 'lucide-react';
 
 import { Dialog } from '../../Dialog';
-
-// Only show debugger in development mode
-const IS_DEV = process.env.NODE_ENV === 'development';
 
 type DebuggerTab = 'overview' | 'tools' | 'frames';
 
@@ -393,8 +390,7 @@ export const LiveStreamDebugger = memo(function LiveStreamDebugger({
 });
 
 /**
- * Debug button that opens the debugger dialog.
- * Only renders in development mode.
+ * Settings button that opens the debugger dialog for the current stream.
  */
 export const LiveStreamDebugButton = memo(function LiveStreamDebugButton({
   stream,
@@ -403,20 +399,15 @@ export const LiveStreamDebugButton = memo(function LiveStreamDebugButton({
 }) {
   const [isOpen, setIsOpen] = useState(false);
 
-  // Only show in development mode
-  if (!IS_DEV) {
-    return null;
-  }
-
   return (
     <>
       <button
         type="button"
         onClick={() => setIsOpen(true)}
-        className="p-1 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
-        title="Stream Debugger (Dev Only)"
+        className="p-1.5 rounded-md text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
+        title="Stream settings"
       >
-        <Bug className="h-4 w-4" />
+        <MoreHorizontal className="h-4 w-4" />
       </button>
       <LiveStreamDebugger stream={stream} isOpen={isOpen} onClose={() => setIsOpen(false)} />
     </>

@@ -7,11 +7,10 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { AgentMemorySummary, CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
+import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import { PathManager } from '../../../../utils/path-manager';
 import { AgentManagementService } from '../../../agent/agent-management-service';
-import { AgentMemoryService } from '../../../agent/agent-memory-service';
 import { buildSystemPromptWithAssets } from '../../../agent/agent-system-prompt-service';
 import { EvaluationStorageService } from '../../../agent/evaluation-storage-service';
 import {
@@ -25,15 +24,18 @@ import {
   ToolExecutionContext,
   deriveProviderMetadata,
 } from '../../tool-provider-types';
+import { TaskService } from '../../../task/task-service';
 import { BaseTool } from '../base-tool';
 import { CreateChatTool } from './tools/create-chat-tool';
-import { DeleteMemoryTool } from './tools/delete-memory-tool';
-import { ListMemoriesTool } from './tools/list-memories-tool';
+import { CreateTaskTool } from './tools/create-task-tool';
+import { DeleteTaskTool } from './tools/delete-task-tool';
+import { ListTasksTool } from './tools/list-tasks-tool';
 import { SpeakTool } from './tools/speak-tool';
 import { SuggestFollowUpTool } from './tools/suggest-followup-tool';
-import { UpdateMemoryTool } from './tools/update-memory-tool';
-import { ViewMemoryTool } from './tools/view-memory-tool';
+import { UpdateTaskTool } from './tools/update-task-tool';
+import { ViewTaskTool } from './tools/view-task-tool';
 import { WaitTool } from './tools/wait-tool';
+import { readAgentMemories, writeAgentMemories } from '../../../agent/agent-memory-storage';
 
 /**
  * NOTE: The following tool IDs are used by the *remote MCP server only*:
@@ -59,27 +61,24 @@ export class SystemToolsProvider {
   name = 'System';
   requiresAuth = false;
   private speakTool: SpeakTool;
-  private listMemoriesTool: ListMemoriesTool;
-  private viewMemoryTool: ViewMemoryTool;
-  private updateMemoryTool: UpdateMemoryTool;
-  private deleteMemoryTool: DeleteMemoryTool;
   private suggestFollowUpTool: SuggestFollowUpTool;
   private createChatTool: CreateChatTool;
   private waitTool: WaitTool;
+  private listTasksTool: ListTasksTool;
+  private viewTaskTool: ViewTaskTool;
+  private createTaskTool: CreateTaskTool;
+  private updateTaskTool: UpdateTaskTool;
+  private deleteTaskTool: DeleteTaskTool;
 
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
     @inject('EvaluationStorageService') private evaluationService: EvaluationStorageService,
-    @inject('AgentMemoryService') private memoryService: AgentMemoryService,
     @inject('SessionManager') private sessionManager: SessionManager,
     @inject(ChatOrchestratorService) private sessionOrchestrator: ChatOrchestratorService,
-    @inject(RemoteMcpSessionService) private remoteMcpSessionService: RemoteMcpSessionService
+    @inject(RemoteMcpSessionService) private remoteMcpSessionService: RemoteMcpSessionService,
+    @inject(TaskService) private readonly taskService: TaskService
   ) {
     this.speakTool = new SpeakTool();
-    this.listMemoriesTool = new ListMemoriesTool(this.memoryService);
-    this.viewMemoryTool = new ViewMemoryTool(this.memoryService);
-    this.updateMemoryTool = new UpdateMemoryTool(this.memoryService);
-    this.deleteMemoryTool = new DeleteMemoryTool(this.memoryService);
     this.suggestFollowUpTool = new SuggestFollowUpTool();
     this.createChatTool = new CreateChatTool(
       this.agentService,
@@ -87,19 +86,120 @@ export class SystemToolsProvider {
       this.sessionOrchestrator
     );
     this.waitTool = new WaitTool();
+    this.listTasksTool = new ListTasksTool(this.taskService);
+    this.viewTaskTool = new ViewTaskTool(this.taskService);
+    this.createTaskTool = new CreateTaskTool(this.taskService);
+    this.updateTaskTool = new UpdateTaskTool(this.taskService);
+    this.deleteTaskTool = new DeleteTaskTool(this.taskService);
   }
 
   getTools(): ProviderTool[] {
-    const baseToolInstances = [
-      this.listMemoriesTool,
-      this.viewMemoryTool,
-      this.updateMemoryTool,
+    const taskTools = [
+      this.listTasksTool,
+      this.viewTaskTool,
+      this.createTaskTool,
+      this.updateTaskTool,
+      this.deleteTaskTool,
     ].map(tool => this.toProviderTool(tool));
 
-    const memoryTools = [...baseToolInstances];
+    const finalizeTool: ProviderTool = {
+      id: 'p1_system_finalize_task',
+      name: 'p1_system_finalize_task',
+      description:
+        'Wrap up the conversation by submitting evaluation feedback and providing an updated memory summary. Call this after your final user response and include a concise summary, optional feedback, and any memory rewrite (<=5KB) that captures lessons, session IDs, assets, or other releasable context for future sessions.',
+      shortDescription: 'Finalize task with evaluation and memory rewrite',
+      categories: ['System'],
+      providerId: 'p1',
+      providerType: 'p1',
+      providerName: 'system',
+      autoExecute: true,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          summary: {
+            type: 'string',
+            description:
+              'Brief summary of what was accomplished or attempted. If the task failed, summarize the blockers you encountered.',
+          },
+          feedback: {
+            type: 'string',
+            description:
+              'Detailed notes about what worked, what failed, and how the experience could improve.',
+          },
+          overallScore: {
+            type: 'number',
+            description:
+              'Optional overall score (0-1 or 0-100). Will be normalized to 0-1 before storage.',
+          },
+          agentId: {
+            type: 'string',
+            description:
+              'Override the agent ID for this evaluation. Defaults to the agent from context.',
+          },
+          toolId: {
+            type: 'string',
+            description: 'Optional tool ID to tie this evaluation to.',
+          },
+          conversationHistory: {
+            type: 'array',
+            description:
+              'Full history (messages, tool calls, and results) to provide context for reviewers.',
+            items: {
+              type: 'object',
+              properties: {
+                role: { type: 'string', enum: ['user', 'assistant'] },
+                content: { type: 'string' },
+                timestamp: { type: 'string' },
+                toolCalls: { type: 'array', items: { type: 'object' } },
+                toolResults: { type: 'array', items: { type: 'object' } },
+              },
+              required: ['role', 'content'],
+            },
+          },
+          metadata: {
+            type: 'object',
+            description:
+              'Additional metadata for diagnostics (e.g., subscores, environment details).',
+            additionalProperties: true,
+            properties: {
+              subscores: {
+                type: 'object',
+                description:
+                  'Optional subscores (accuracy, completeness, etc.) with values between 0-1 or 0-100.',
+                additionalProperties: true,
+              },
+            },
+          },
+          memories: {
+            type: 'string',
+            description:
+              'Optional rewrite of the agent’s memory (max 5KB). Mention session IDs, reused assets, or lessons so future sessions can refer back to them.',
+          },
+        },
+        required: ['summary'],
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          status: { type: 'string', description: 'Feedback submission status' },
+          message: { type: 'string', description: 'Confirmation message' },
+          evaluationId: { type: 'string', description: 'ID of the stored evaluation entry' },
+          evaluationEntry: {
+            type: 'object',
+            description: 'Full evaluation entry that was persisted',
+            additionalProperties: true,
+          },
+          memoriesStored: {
+            type: 'boolean',
+            description: 'Whether memory content was saved for this agent',
+          },
+        },
+        required: ['status', 'message', 'evaluationId'],
+      },
+    };
 
     const tools: ProviderTool[] = [
-      ...memoryTools,
+      ...taskTools,
       this.toProviderTool(this.createChatTool),
       {
         id: this.speakTool.id,
@@ -121,92 +221,7 @@ export class SystemToolsProvider {
           },
         },
       },
-      {
-        id: 'p1_system_submit_evaluation',
-        name: 'p1_system_submit_evaluation',
-        description:
-          'Submit feedback about the conversation or a specific tool. REQUIRED: You MUST use this tool BEFORE you submit your final response to the user. You MUST still send a message to the user after you use this tool. Provide a concise summary, optional detailed feedback, and (when applicable) an overall score and subscores so we can reproduce and fix issues quickly.',
-        shortDescription: 'Submit evaluation feedback',
-        categories: ['System'],
-        providerId: 'p1',
-        providerType: 'p1',
-        providerName: 'system',
-        autoExecute: true,
-        inputSchema: {
-          type: 'object',
-          properties: {
-            summary: {
-              type: 'string',
-              description:
-                'Brief summary of what was accomplished or attempted. If the task failed, summarize what prevented completion.',
-            },
-            feedback: {
-              type: 'string',
-              description:
-                'Detailed feedback about the conversation or tool usage - what worked well, what could be improved, suggestions for enhancement. If the task could not be completed, explain what went wrong, what errors occurred, and what was attempted.',
-            },
-            overallScore: {
-              type: 'number',
-              description:
-                'Optional overall score for the session (0-1 or 0-100). Will be normalized to 0-1 when stored.',
-            },
-            agentId: {
-              type: 'string',
-              description:
-                'Override the agent ID for this evaluation. Defaults to the agent from context.',
-            },
-            toolId: {
-              type: 'string',
-              description: 'Optional ID of the specific tool to provide feedback about',
-            },
-            conversationHistory: {
-              type: 'array',
-              description:
-                'Complete conversation history including all messages, tool calls, and responses for context',
-              items: {
-                type: 'object',
-                properties: {
-                  role: { type: 'string', enum: ['user', 'assistant'] },
-                  content: { type: 'string' },
-                  timestamp: { type: 'string' },
-                  toolCalls: { type: 'array', items: { type: 'object' } },
-                  toolResults: { type: 'array', items: { type: 'object' } },
-                },
-                required: ['role', 'content'],
-              },
-            },
-            metadata: {
-              type: 'object',
-              description:
-                'Optional metadata for diagnostics (e.g., subscores, environment details).',
-              additionalProperties: true,
-              properties: {
-                subscores: {
-                  type: 'object',
-                  description:
-                    'Optional subscores as key-value pairs (e.g., {"accuracy": 0.8, "completeness": 0.9}). Values can be numeric (0-1 or 0-100) or any type.',
-                  additionalProperties: true,
-                },
-              },
-            },
-          },
-          required: ['summary'],
-        },
-        outputSchema: {
-          type: 'object',
-          properties: {
-            status: { type: 'string', description: 'Feedback submission status' },
-            message: { type: 'string', description: 'Confirmation message' },
-            evaluationId: { type: 'string', description: 'ID of the stored evaluation entry' },
-            evaluationEntry: {
-              type: 'object',
-              description: 'Full evaluation entry that was persisted',
-              additionalProperties: true,
-            },
-          },
-          required: ['status', 'message', 'evaluationId'],
-        },
-      } as any,
+      finalizeTool,
       this.toProviderTool(this.suggestFollowUpTool),
       this.toProviderTool(this.waitTool),
     ];
@@ -231,24 +246,27 @@ export class SystemToolsProvider {
       case 'p1_system_get_system_prompt':
         return this.getSystemPrompt(args, context);
 
-      case 'p1_system_submit_evaluation':
-        return this.submitFeedback(args, context);
+      case 'p1_system_finalize_task':
+        return this.finalizeTask(args, context);
 
       case 'conversation_complete': // Legacy alias
       case 'submit_feedback': // Legacy alias
-        return this.submitFeedback(args, context);
+        return this.finalizeTask(args, context);
 
-      case 'p1_system_list_memories':
-        return this.listMemoriesTool.execute(args, context);
+      case 'p1_system_list_tasks':
+        return this.listTasksTool.execute(args, context);
 
-      case 'p1_system_view_memory':
-        return this.viewMemoryTool.execute(args, context);
+      case 'p1_system_view_task':
+        return this.viewTaskTool.execute(args, context);
 
-      case 'p1_system_update_memory':
-        return this.updateMemoryTool.execute(args, context);
+      case 'p1_system_create_task':
+        return this.createTaskTool.execute(args, context);
 
-      case 'p1_system_delete_memory':
-        return this.deleteMemoryTool.execute(args, context);
+      case 'p1_system_update_task':
+        return this.updateTaskTool.execute(args, context);
+
+      case 'p1_system_delete_task':
+        return this.deleteTaskTool.execute(args, context);
 
       case 'p1_system_speak':
         return this.speakTool.execute(args, context);
@@ -366,12 +384,11 @@ export class SystemToolsProvider {
         };
       }
 
-      const systemPrompt =
-        buildSystemPromptWithAssets(agent) || `You are ${agent.name || context.agentId}`;
-
-      let memories: AgentMemorySummary[] = [];
+      let memoryText: string | null = null;
       try {
-        memories = await this.memoryService.listMemories(context.agentId);
+        if (agent.memoryEnabled !== false) {
+          memoryText = await readAgentMemories(context.agentId);
+        }
       } catch (error) {
         console.warn(
           `⚠️ [SystemToolsProvider] Failed to load memories for agent ${context.agentId}:`,
@@ -379,7 +396,11 @@ export class SystemToolsProvider {
         );
       }
 
-      const memorySection = this.formatMemoriesForPrompt(memories);
+      const systemPrompt =
+        buildSystemPromptWithAssets(agent, memoryText) ||
+        `You are ${agent.name || context.agentId}`;
+
+      const memorySection = this.formatMemoriesForPrompt(memoryText);
 
       const sessionId =
         context?.sessionId || `session_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
@@ -395,9 +416,9 @@ export class SystemToolsProvider {
         '',
         memorySection,
         '',
-        memories.length > 0
-          ? 'Use `p1_system_view_memory` to read a memory and `p1_system_update_memory` to keep it current.'
-          : 'Use `p1_system_update_memory` to add durable context this agent should remember.',
+        memoryText
+          ? 'Use `p1_system_finalize_task` to revise these memories and keep them fresh for future sessions.'
+          : 'Call `p1_system_finalize_task` with a new memory rewrite (<=5KB) so the agent can remember this session.',
         '',
         '**Session Storage:**',
         '',
@@ -458,17 +479,19 @@ export class SystemToolsProvider {
     } as any;
   }
 
-  private formatMemoriesForPrompt(memories: AgentMemorySummary[]): string {
-    if (!memories || memories.length === 0) {
+  private formatMemoriesForPrompt(memories: string | null): string {
+    if (!memories || memories.trim().length === 0) {
       return '- None stored.';
     }
 
-    return memories
-      .map(
-        memory =>
-          `- ${memory.name} (${memory.type}) — grouping: ${memory.grouping}, updated: ${memory.updatedAt}`
-      )
-      .join('');
+    const trimmed = memories.trim();
+    const MAX_SECTION_LENGTH = 4000;
+    if (trimmed.length <= MAX_SECTION_LENGTH) {
+      return trimmed;
+    }
+
+    const truncated = trimmed.slice(0, MAX_SECTION_LENGTH);
+    return `${truncated}\n\n(Truncated — use \`p1_system_finalize_task\` to rewrite or read the full memory.)`;
   }
 
   private ensureObjectSchema(schema?: ExtendedJSONSchema): ExtendedJSONSchema & {
@@ -493,7 +516,7 @@ export class SystemToolsProvider {
     };
   }
 
-  private async submitFeedback(
+  private async finalizeTask(
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
@@ -506,6 +529,7 @@ export class SystemToolsProvider {
         overallScore,
         metadata,
         agentId: overrideAgentId,
+        memories: memoryInput,
       } = args;
 
       if (!summary && !feedback) {
@@ -513,7 +537,7 @@ export class SystemToolsProvider {
           content: [
             {
               type: 'text',
-              text: 'Summary is required when submitting evaluation feedback.',
+              text: 'Summary is required when finalizing the task.',
             },
           ],
           isError: true,
@@ -522,23 +546,27 @@ export class SystemToolsProvider {
 
       const normalizedScore = this.normalizeOverallScore(overallScore);
       const resolvedMetadata = this.ensurePlainObject(metadata);
-      const agentId = (overrideAgentId || context?.agentId || 'unknown').toString();
+      const targetAgentId = (overrideAgentId || context?.agentId || 'unknown').toString();
+      const targetAgent = await this.agentService.getAgent(targetAgentId).catch(() => null);
+      const memorySettingEnabled = targetAgent?.memoryEnabled !== false;
 
-      console.log('📝 [SYSTEM] Feedback submitted:', {
+      console.log('📝 [SYSTEM] Finalize task:', {
         sessionId: context?.sessionId,
-        agentId,
+        agentId: targetAgentId,
         summary,
         toolId: toolId || 'none',
         hasFeedback: !!feedback,
         historyLength: conversationHistory?.length || 0,
         overallScore: normalizedScore,
+        memoryRewrite: Boolean(memoryInput),
+        memoryEnabled: memorySettingEnabled,
       });
 
       const enrichedMetadata: Record<string, any> = {
         ...resolvedMetadata,
         summary,
         agentId: context?.agentId,
-        targetAgentId: agentId,
+        targetAgentId,
         sessionId: context?.sessionId,
         toolId,
       };
@@ -552,10 +580,39 @@ export class SystemToolsProvider {
       }
 
       const evaluationEntry = await this.evaluationService.submitEvaluation(
-        agentId,
+        targetAgentId,
         feedback || summary || 'No evaluation provided',
         enrichedMetadata
       );
+
+      let memoriesStored = false;
+      let memoryNote: string | null = null;
+
+      if (typeof memoryInput === 'string' && memoryInput.trim().length > 0) {
+        const trimmedMemory = memoryInput.trim();
+        if (!memorySettingEnabled) {
+          memoryNote = 'Memory updates are disabled for this agent.';
+        } else if (targetAgentId === 'unknown') {
+          memoryNote = 'Unable to determine agent context to store memories.';
+        } else {
+          try {
+            await writeAgentMemories(targetAgentId, trimmedMemory);
+            memoriesStored = true;
+          } catch (error) {
+            const errorMessage =
+              error instanceof Error ? error.message : String(error ?? 'unknown error');
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: `Failed to store memory: ${errorMessage}`,
+                },
+              ],
+              isError: true,
+            };
+          }
+        }
+      }
 
       const scoreLine =
         normalizedScore !== undefined
@@ -565,12 +622,17 @@ export class SystemToolsProvider {
       const historyLine = conversationHistory
         ? `\nConversation entries attached: ${conversationHistory.length}`
         : '';
+      const memoryLine = memoriesStored
+        ? '\nMemory rewrite stored for future sessions.'
+        : memoryNote
+          ? `\nMemory rewrite skipped: ${memoryNote}`
+          : '';
 
       const confirmationMessage = `✅ Feedback submitted successfully!
 
 Feedback ID: ${evaluationEntry.id}
-Agent: ${agentId}
-Summary: ${summary}${scoreLine}${toolLine}${historyLine}
+Agent: ${targetAgentId}
+Summary: ${summary}${scoreLine}${toolLine}${historyLine}${memoryLine}
 
 Feedback: ${feedback || 'N/A'}
 
@@ -585,7 +647,7 @@ Thank you for helping improve the system!`;
         ],
         isError: false,
         _meta: {
-          toolName: 'submit_feedback',
+          toolName: 'finalize_task',
           feedback: {
             status: 'success',
             type: 'feedback',
@@ -596,11 +658,13 @@ Thank you for helping improve the system!`;
             conversationHistory,
             overallScore: normalizedScore,
             agentId: context?.agentId,
-            targetAgentId: agentId,
+            targetAgentId,
             sessionId: context?.sessionId,
             timestamp: evaluationEntry.createdAt,
             metadata: enrichedMetadata,
           },
+          memoriesStored,
+          memoryNote,
         },
       };
     } catch (error) {
@@ -608,7 +672,7 @@ Thank you for helping improve the system!`;
         content: [
           {
             type: 'text',
-            text: `Failed to submit feedback: ${error}`,
+            text: `Failed to finalize task: ${error}`,
           },
         ],
         isError: true,

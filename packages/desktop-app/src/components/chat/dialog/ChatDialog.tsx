@@ -34,13 +34,17 @@ import { dedupeToolExecutions } from '../../../utils/toolExecutionUtils';
 import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 import { CopyableCodeSnippet } from '../../CopyableCodeSnippet';
 import { Dialog } from '../../Dialog';
-import { ChatExportDialog } from '../ChatExportDialog';
 import { ChatFollowUpPanel } from '../ChatFollowUpPanel';
 import { ChatPublishDialog } from '../ChatPublishDialog';
 import { ChatTimeline, type ChatTimelineItem } from '../ChatTimeline';
 import { LiveStreamDock } from '../live-stream/LiveStreamDock';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { ChatDialogHeader } from './ChatDialogHeader';
+import {
+  type ChatConfigSection,
+  ChatSessionSettingsDialog,
+  type ChatSessionSettingsTab,
+} from './ChatSessionSettingsDialog';
 import type { ChatDialogProps } from './types';
 import type { AttachmentPayload } from './useChatDialogController';
 import { useChatDialogController } from './useChatDialogController';
@@ -783,7 +787,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
   const [publishAgentConfig, setPublishAgentConfig] = useState<AgentConfig | null>(null);
   const [publishLoading, setPublishLoading] = useState(false);
-  const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
+  const [settingsDialogTab, setSettingsDialogTab] = useState<ChatSessionSettingsTab>('settings');
+  const [configSection, setConfigSection] = useState<ChatConfigSection>('session');
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const [docsDialogOpen, setDocsDialogOpen] = useState(false);
   const [docsTab, setDocsTab] = useState<'overview' | 'api'>('overview');
@@ -793,8 +799,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [renameSubmitting, setRenameSubmitting] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
-  const [viewConfigDialogOpen, setViewConfigDialogOpen] = useState(false);
-  const [viewConfigTab, setViewConfigTab] = useState<'session' | 'tools' | 'profiles'>('session');
+  const [autoApproveTools, setAutoApproveTools] = useState(false);
   const [approvalDialogDismissed, setApprovalDialogDismissed] = useState(false);
   const { error: showError } = useToast();
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -835,6 +840,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       setRenameValue(sessionTitle);
     }
   }, [renameDialogOpen, sessionTitle]);
+
+  useEffect(() => {
+    const activeSessionId = currentSession?.id ?? null;
+    const previousSessionId = prevSessionIdRef.current;
+    if (previousSessionId && previousSessionId !== activeSessionId) {
+      setAutoApproveTools(false);
+    }
+    prevSessionIdRef.current = activeSessionId;
+  }, [currentSession?.id]);
   const docsServerPort = useMemo(() => {
     if (typeof window !== 'undefined') {
       const fromWindow = (window as any).AGLIT_SERVER_PORT;
@@ -861,6 +875,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       setApprovalDialogDismissed(false);
     }
   }, [pendingToolApproval?.id]);
+
+  useEffect(() => {
+    if (!autoApproveTools || !pendingToolApproval?.id) {
+      return;
+    }
+    void handleApproveTool(pendingToolApproval.id);
+  }, [autoApproveTools, handleApproveTool, pendingToolApproval?.id]);
 
   const sessionDocsApiBaseUrl = useMemo(
     () => `http://localhost:${docsServerPort}`,
@@ -931,6 +952,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     useAudioRecorder();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const prevSessionIdRef = useRef<string | null>(null);
   const [pendingAttachment, setPendingAttachment] = useState<PendingAttachmentState | null>(null);
   const isPublicLayout = layout === 'public';
   const isRemotePublic =
@@ -1760,8 +1782,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   useEffect(() => {
     if (!isOpen) {
-      setExportDialogOpen(false);
+      setSettingsDialogOpen(false);
       setCopyStatus('idle');
+      setSettingsDialogTab('settings');
+      setConfigSection('session');
     }
   }, [isOpen]);
 
@@ -2082,8 +2106,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     .trim();
   const effectiveSessionId = currentSession?.id ?? sessionId ?? null;
   const canUseSessionActions = Boolean(effectiveSessionId);
-  const disableHeaderActions = closeResourcesLoading || renameSubmitting || deleteSubmitting;
   const showLocalRemoteChatButton = Boolean(import.meta.env.DEV && agentId);
+
+  const handleOpenSettingsDialog = useCallback((targetTab?: ChatSessionSettingsTab) => {
+    setSettingsDialogTab(targetTab ?? 'settings');
+    setSettingsDialogOpen(true);
+  }, []);
 
   const buildLocalRemoteChatUrl = useCallback((): string | null => {
     if (!agentId) {
@@ -2137,32 +2165,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               : undefined
           }
           onAgentClick={allowAgentNavigation ? handleAgentClick : undefined}
-          onDownload={exportJson && !isPublicChatMode ? () => setExportDialogOpen(true) : undefined}
-          canDownload={Boolean(exportJson)}
           metadataTooltip={metadataTooltip}
           variant={headerVariant}
           onBack={isPublicLayout ? (onBack ?? undefined) : undefined}
           onOpenLocalRemoteChat={showLocalRemoteChatButton ? handleOpenLocalRemoteChat : undefined}
-          onCloseResources={
-            canUseSessionActions && !disableHeaderActions ? handleCloseResources : undefined
-          }
-          onRenameChat={
-            canUseSessionActions && !disableHeaderActions
-              ? () => setRenameDialogOpen(true)
-              : undefined
-          }
-          onDeleteChat={
-            canUseSessionActions && !disableHeaderActions
-              ? () => setDeleteDialogOpen(true)
-              : undefined
-          }
-          onViewConfig={
-            canUseSessionActions && !disableHeaderActions && !isRemotePublic
-              ? () => setViewConfigDialogOpen(true)
-              : undefined
-          }
+          onOpenSettings={() => handleOpenSettingsDialog()}
           chatTitle={sessionTitle}
-          isRemotePublic={isRemotePublic}
           showLocalRemoteChatButton={showLocalRemoteChatButton}
         />
       ) : null}
@@ -2468,18 +2476,47 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </Dialog>
   ) : null;
 
-  const exportDialog = (
-    <ChatExportDialog
-      isOpen={exportDialogOpen}
+  const settingsDialog = (
+    <ChatSessionSettingsDialog
+      isOpen={settingsDialogOpen}
       onClose={() => {
-        setExportDialogOpen(false);
+        setSettingsDialogOpen(false);
         setCopyStatus('idle');
       }}
+      activeTab={settingsDialogTab}
+      onTabChange={setSettingsDialogTab}
+      sessionId={sessionId}
       exportJson={exportJson}
       copyStatus={copyStatus}
-      onDownload={handleDownloadExport}
-      onCopy={handleCopyExport}
-      sessionId={sessionId}
+      onDownloadExport={handleDownloadExport}
+      onCopySessionId={handleCopyExport}
+      sessionConfigSummary={sessionConfigSummary}
+      configSection={configSection}
+      onConfigSectionChange={setConfigSection}
+      toolSummary={toolSummary}
+      sessionProfiles={sessionProfiles}
+      autoApproveTools={autoApproveTools}
+      onAutoApproveChange={setAutoApproveTools}
+      onCloseResources={canUseSessionActions ? handleCloseResources : undefined}
+      closeResourcesLoading={closeResourcesLoading}
+      onRenameChat={
+        canUseSessionActions
+          ? () => {
+              setSettingsDialogOpen(false);
+              setRenameDialogOpen(true);
+            }
+          : undefined
+      }
+      renameDisabled={renameSubmitting}
+      onDeleteChat={
+        canUseSessionActions
+          ? () => {
+              setSettingsDialogOpen(false);
+              setDeleteDialogOpen(true);
+            }
+          : undefined
+      }
+      deleteDisabled={deleteSubmitting}
     />
   );
 
@@ -2578,108 +2615,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </Dialog>
   );
 
-  const viewConfigDialog = (
-    <Dialog
-      isOpen={viewConfigDialogOpen}
-      onClose={() => setViewConfigDialogOpen(false)}
-      title="Session Configuration"
-      maxWidth="lg"
-    >
-      <div className="space-y-4">
-        <div className="flex flex-wrap gap-2">
-          {[
-            { id: 'session', label: 'Session' },
-            { id: 'tools', label: 'Tools' },
-            { id: 'profiles', label: 'Profiles' },
-          ].map(tab => {
-            const isActive = viewConfigTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setViewConfigTab(tab.id as 'session' | 'tools' | 'profiles')}
-                className={`rounded-lg border px-3 py-1.5 text-sm font-semibold transition ${
-                  isActive
-                    ? 'border-sky-400 bg-sky-500/10 text-sky-100'
-                    : 'border-slate-700/70 text-slate-200 hover:border-sky-400/50 hover:text-sky-50'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {viewConfigTab === 'session' ? (
-          <div className="space-y-2 text-sm text-slate-200">
-            <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
-              <span className="text-slate-400">Agent</span>
-              <span className="font-semibold text-slate-100">
-                {sessionConfigSummary.agentName ?? 'Agent'}
-              </span>
-            </div>
-            <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
-              <span className="text-slate-400">Provider</span>
-              <span className="font-semibold text-slate-100">
-                {sessionConfigSummary.provider ?? 'Unknown'}
-              </span>
-            </div>
-            <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
-              <span className="text-slate-400">Model</span>
-              <span className="font-semibold text-slate-100">
-                {sessionConfigSummary.model ?? 'Not recorded'}
-              </span>
-            </div>
-            <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
-              <span className="text-slate-400">Agent Version</span>
-              <span className="font-semibold text-slate-100">
-                {sessionConfigSummary.agentVersion ?? 'Not recorded'}
-              </span>
-            </div>
-          </div>
-        ) : null}
-
-        {viewConfigTab === 'tools' ? (
-          <div className="space-y-2 text-sm text-slate-200">
-            {toolSummary.length === 0 ? (
-              <p className="text-slate-400">No tools have run in this session yet.</p>
-            ) : (
-              <div className="rounded-lg border border-slate-800/70 bg-slate-900/70">
-                <ul className="divide-y divide-slate-800/70">
-                  {toolSummary.map(item => (
-                    <li key={item.name} className="flex items-center justify-between px-3 py-2">
-                      <span className="font-semibold text-slate-100">{item.name}</span>
-                      <span className="text-xs text-slate-400">
-                        {item.count} run{item.count === 1 ? '' : 's'}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-        ) : null}
-
-        {viewConfigTab === 'profiles' ? (
-          <div className="space-y-2 text-sm text-slate-200">
-            <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
-              <span className="text-slate-400">Browser Profile</span>
-              <span className="font-semibold text-slate-100">
-                {sessionProfiles.browserProfileId ?? 'Not captured'}
-              </span>
-            </div>
-            <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
-              <span className="text-slate-400">Terminal Profile</span>
-              <span className="font-semibold text-slate-100">
-                {sessionProfiles.terminalProfileId ?? 'Not captured'}
-              </span>
-            </div>
-          </div>
-        ) : null}
-      </div>
-    </Dialog>
-  );
-
   const formatToolName = (toolName: string): string => {
     // Parse tool names like "first-party_terminal_type" or "p1_browser_click"
     // Format as "Provider: Tool name" (e.g., "Terminal: Type", "Browser: Click")
@@ -2706,7 +2641,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return `${formattedProvider}: ${formattedTool}`;
   };
 
-  const shouldShowApprovalDialog = Boolean(pendingToolApproval && !approvalDialogDismissed);
+  const shouldShowApprovalDialog = Boolean(
+    pendingToolApproval && !approvalDialogDismissed && !autoApproveTools
+  );
 
   const approvalDialog =
     pendingToolApproval && shouldShowApprovalDialog ? (
@@ -2803,8 +2740,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ) : null}
         {publishDialog}
         {docsDialog}
-        {exportDialog}
-        {viewConfigDialog}
+        {settingsDialog}
         {renameDialog}
         {deleteDialog}
         {approvalDialog}
@@ -2892,8 +2828,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       {publishDialog}
       {docsDialog}
-      {exportDialog}
-      {viewConfigDialog}
+      {settingsDialog}
       {renameDialog}
       {deleteDialog}
       {approvalDialog}

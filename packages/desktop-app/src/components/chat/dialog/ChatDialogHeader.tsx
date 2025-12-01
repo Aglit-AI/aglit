@@ -1,6 +1,6 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo } from 'react';
 
-import { BookOpen, Bot, Download, MoreVertical, Pencil, Trash2, XCircle } from 'lucide-react';
+import { BookOpen, Bot, Settings2 } from 'lucide-react';
 
 import { GradientButton } from '../../GradientButton';
 import type { ChatAgentSummary } from './types';
@@ -13,18 +13,12 @@ type ChatDialogHeaderProps = {
   onPublish: () => void;
   onDocsClick?: () => void;
   onAgentClick?: () => void;
-  onDownload?: () => void;
-  canDownload?: boolean;
   metadataTooltip?: string | null;
   variant?: 'default' | 'publicChat';
   onBack?: (() => void) | null;
   onOpenLocalRemoteChat?: () => void;
-  onCloseResources?: () => void;
-  onRenameChat?: () => void;
-  onDeleteChat?: () => void;
   chatTitle?: string;
-  onViewConfig?: () => void;
-  isRemotePublic?: boolean;
+  onOpenSettings?: () => void;
   showLocalRemoteChatButton?: boolean;
 };
 
@@ -36,73 +30,19 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
   onPublish,
   onDocsClick,
   onAgentClick,
-  onDownload,
-  canDownload = true,
   metadataTooltip = null,
   variant = 'default',
   onBack,
   onOpenLocalRemoteChat,
-  onCloseResources,
-  onRenameChat,
-  onDeleteChat,
   chatTitle,
-  onViewConfig,
-  isRemotePublic = false,
+  onOpenSettings,
   showLocalRemoteChatButton = false,
 }: ChatDialogHeaderProps) {
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  const toggleMenu = useCallback(() => {
-    setIsMenuOpen(prev => !prev);
-  }, []);
-
-  const closeMenu = useCallback(() => {
-    setIsMenuOpen(false);
-  }, []);
-
-  // Close menu when clicking outside
-  useEffect(() => {
-    if (!isMenuOpen) return;
-
-    const handleClickOutside = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        closeMenu();
-      }
-    };
-
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [isMenuOpen, closeMenu]);
-
-  const handleCloseResources = useCallback(() => {
-    closeMenu();
-    onCloseResources?.();
-  }, [closeMenu, onCloseResources]);
-
-  const handleRenameChat = useCallback(() => {
-    closeMenu();
-    onRenameChat?.();
-  }, [closeMenu, onRenameChat]);
-
-  const handleDeleteChat = useCallback(() => {
-    closeMenu();
-    onDeleteChat?.();
-  }, [closeMenu, onDeleteChat]);
-  const handleDownload = useCallback(() => {
-    closeMenu();
-    if (canDownload) {
-      onDownload?.();
-    }
-  }, [canDownload, closeMenu, onDownload]);
-
   const avatarSrc = agent?.picture || null;
   const agentDisplayName = agent?.name ?? agentId;
   const subtitleText = agent?.shortDescription || agent?.description || 'Interactive session';
-  const hasMenuActions =
-    !isRemotePublic &&
-    (onCloseResources || onRenameChat || onDeleteChat || onDownload || onViewConfig);
-  const menuLabel = chatTitle ? `Chat options for ${chatTitle}` : 'Chat options';
+  const showSettingsButton = typeof onOpenSettings === 'function';
+  const settingsLabel = chatTitle ? `Chat settings for ${chatTitle}` : 'Chat settings';
 
   const isPublicChat = variant === 'publicChat';
   const showDocsButton = !isPublicChat && typeof onDocsClick === 'function';
@@ -169,82 +109,16 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
                     {agentDisplayName}
                   </span>
                 )}
-                {hasMenuActions && !isPublicChat ? (
-                  <div className="relative" ref={menuRef}>
-                    <button
-                      type="button"
-                      onClick={toggleMenu}
-                      className="inline-flex items-center justify-center self-center text-slate-300 transition hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400/60 rounded p-1 flex-shrink-0 cursor-pointer"
-                      title={menuLabel}
-                      aria-label={menuLabel}
-                      aria-expanded={isMenuOpen}
-                      aria-haspopup="true"
-                    >
-                      <MoreVertical className="h-4 w-4" />
-                    </button>
-                    {isMenuOpen ? (
-                      <div className="absolute right-0 top-full mt-1 z-50 min-w-[220px] rounded-lg border border-slate-700/60 bg-slate-900/95 backdrop-blur-sm shadow-xl py-1">
-                        {onViewConfig ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              closeMenu();
-                              onViewConfig();
-                            }}
-                            className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800/80 hover:text-white transition-colors text-left"
-                          >
-                            <BookOpen className="h-4 w-4 text-slate-400" />
-                            View Config
-                          </button>
-                        ) : null}
-                        {onDownload ? (
-                          <button
-                            type="button"
-                            onClick={handleDownload}
-                            disabled={!canDownload}
-                            className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800/80 hover:text-white transition-colors text-left disabled:cursor-not-allowed disabled:opacity-50"
-                            title={metadataTooltip ?? 'Download session transcript'}
-                          >
-                            <Download className="h-4 w-4 text-slate-400" />
-                            Download Transcript
-                          </button>
-                        ) : null}
-                        {onCloseResources ? (
-                          <button
-                            type="button"
-                            onClick={handleCloseResources}
-                            className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800/80 hover:text-white transition-colors text-left"
-                          >
-                            <XCircle className="h-4 w-4 text-slate-400" />
-                            Close Resources
-                          </button>
-                        ) : null}
-                        {onRenameChat ? (
-                          <button
-                            type="button"
-                            onClick={handleRenameChat}
-                            className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800/80 hover:text-white transition-colors text-left"
-                          >
-                            <Pencil className="h-4 w-4 text-slate-400" />
-                            Rename Chat
-                          </button>
-                        ) : null}
-                        {onDeleteChat ? (
-                          <>
-                            <div className="my-1 border-t border-slate-700/60" />
-                            <button
-                              type="button"
-                              onClick={handleDeleteChat}
-                              className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 transition-colors text-left"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                              Delete Chat
-                            </button>
-                          </>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
+                {showSettingsButton ? (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-2 text-slate-300 transition hover:border-sky-400/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+                    title={settingsLabel}
+                    aria-label={settingsLabel}
+                  >
+                    <Settings2 className="h-4 w-4" />
+                  </button>
                 ) : null}
               </div>
               <p className="text-xs text-slate-400 leading-tight whitespace-normal break-words">

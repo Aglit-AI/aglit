@@ -228,19 +228,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     [activeSessionsMap]
   );
 
-  // Debug: Log active sessions to understand why active indicator might not be showing
-  React.useEffect(() => {
-    if (streamingSessionEntries.length > 0) {
-      console.log('🔍 [RecentConversationsPanel] Active sessions:', {
-        count: streamingSessionEntries.length,
-        sessions: streamingSessionEntries.map(([id, session]) => ({
-          id,
-          status: session.status,
-          agentName: session.agentName,
-        })),
-      });
-    }
-  }, [streamingSessionEntries]);
   const runningSessionEntries = React.useMemo(
     () => streamingSessionEntries.filter(([, session]) => isSessionEntryActive(session)),
     [streamingSessionEntries]
@@ -368,9 +355,17 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         summary && typeof summary === 'object'
           ? ((summary as any).metadata as Record<string, any> | undefined)
           : undefined;
+      // Backend now provides status in conversation summaries - use it as a fallback
+      // when SSE stream hasn't delivered the session yet (timing issue)
+      const summaryStatus = (summary as any).status as
+        | 'active'
+        | 'paused'
+        | 'completed'
+        | undefined;
+      const isActiveFromSummary = summaryStatus === 'active' || summaryStatus === 'paused';
       entries.set(summary.id, {
         summary: normalizedSummary,
-        isActive: false,
+        isActive: isActiveFromSummary,
         isSynthetic: false,
         source: 'history',
         metadata: historyMetadata,
