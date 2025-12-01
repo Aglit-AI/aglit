@@ -228,13 +228,11 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
 
   return (
     <div className="space-y-6 py-8">
-      <section className="rounded-2xl bg-slate-950/70 p-6 shadow-[0_20px_60px_rgba(8,47,73,0.35)] ring-1 ring-slate-800/60">
-        <h3 className="text-sm font-semibold text-slate-100">When should this task run?</h3>
-        <p className="mt-1 text-sm text-slate-400">
-          Configure a recurring schedule. Time-based triggers will automatically wake this task up.
-        </p>
-
-        <div className="mt-6 grid gap-4 sm:grid-cols-2">
+      <DetailSectionCard
+        title="Schedule"
+        description="Configure a recurring cadence. Time-based triggers will automatically wake this task up."
+      >
+        <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
               Frequency
@@ -299,7 +297,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
         </div>
 
         {showWeeklyControls && (
-          <div className="mt-6">
+          <div className="pt-2">
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
               Days of week
             </label>
@@ -326,7 +324,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
         )}
 
         {showCronField && (
-          <div className="mt-6">
+          <div className="pt-2">
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
               Cron Expression
             </label>
@@ -341,7 +339,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
             </p>
           </div>
         )}
-      </section>
+      </DetailSectionCard>
     </div>
   );
 };
@@ -548,30 +546,28 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
 
   return (
     <div className="space-y-6 py-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="text-sm font-semibold text-slate-100">Run history</h3>
-          <p className="text-sm text-slate-400">Monitor when this task executed and the outcome.</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={onRefresh}
-            className="inline-flex items-center gap-1 rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80"
-          >
-            <RefreshCcw size={14} />
-            Refresh
-          </button>
-          <button
-            onClick={onRequestRun}
-            className="inline-flex items-center gap-1 rounded-xl bg-sky-500 px-3 py-2 text-xs font-medium text-white hover:bg-sky-600"
-          >
-            <PlayCircle size={14} />
-            Record test run
-          </button>
-        </div>
-      </div>
-
-      <section className="rounded-2xl bg-slate-950/70 p-6 shadow-[0_20px_60px_rgba(8,47,73,0.35)] ring-1 ring-slate-800/60">
+      <DetailSectionCard
+        title="Run history"
+        description="Monitor when this task executed and the outcome."
+        headerRight={
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onRefresh}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80"
+            >
+              <RefreshCcw size={14} />
+              Refresh
+            </button>
+            <button
+              onClick={onRequestRun}
+              className="inline-flex items-center gap-1 rounded-xl bg-sky-500 px-3 py-2 text-xs font-medium text-white hover:bg-sky-600"
+            >
+              <PlayCircle size={14} />
+              Record test run
+            </button>
+          </div>
+        }
+      >
         {isLoading ? (
           <div className="flex items-center gap-3 text-sm text-slate-400">
             <div className="h-4 w-4 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
@@ -632,14 +628,16 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
             ))}
           </div>
         )}
-      </section>
+      </DetailSectionCard>
 
-      <section className="rounded-2xl bg-slate-950/70 p-6 shadow-[0_20px_60px_rgba(8,47,73,0.35)] ring-1 ring-slate-800/60">
+      <DetailSectionCard
+        title="Run details"
+        description="Inspect status, snapshots, and logs for the selected execution."
+      >
         {selectedRun ? (
           <div className="space-y-6">
             <div>
-              <h3 className="text-sm font-semibold text-slate-100">Run details</h3>
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="text-xs text-slate-400">
                 {selectedRun.summary || 'No summary provided.'}
               </p>
               <div className="mt-4 grid gap-4 text-xs text-slate-400 sm:grid-cols-2">
@@ -719,7 +717,7 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
         ) : (
           <div className="text-sm text-slate-400">Select a run from the list to view details.</div>
         )}
-      </section>
+      </DetailSectionCard>
     </div>
   );
 };

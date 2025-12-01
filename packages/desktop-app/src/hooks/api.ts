@@ -195,7 +195,9 @@ class UnifiedAPIService {
       if (isMutatingRequest && remoteSessionId && !request.isFormData) {
         try {
           // Sign the original body object (not stringified) - server does the same
-          const signingHeaders = await getSigningHeaders(remoteSessionId, request.body ?? null);
+          // Use {} for empty body to match Express's json() middleware behavior
+          // Express sets req.body = {} when no body is provided, so we must sign {}
+          const signingHeaders = await getSigningHeaders(remoteSessionId, request.body ?? {});
           if (signingHeaders) {
             headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
             headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];

@@ -1029,7 +1029,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
                   className={`flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
                     activeProvider === provider
                       ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
-                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-600'
+                      : 'border border-slate-800/60 bg-slate-950/40 text-slate-300 hover:border-slate-600/80 hover:bg-slate-900/70'
                   }`}
                 >
                   {getProviderIcon(provider)}
