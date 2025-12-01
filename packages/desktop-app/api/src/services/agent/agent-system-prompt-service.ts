@@ -136,6 +136,8 @@ export function buildSystemPromptWithAssets(
     '- Annotation streams capture highlighted evidence; reference them when summarizing findings or citing assets.',
     '- You should populate x_aglit_ai_tool_reason for each tool call to help populate the footer.',
     '- Browser sessions run on forked profiles. If a persistent login is required, remind the user to click the live stream settings button and press "Configure credentials" to open the shared profile, sign in there, and reuse cookies in future runs.',
+    '- Users can toggle "Let agent see your actions" in the live stream settings. If they disable it before typing secrets, your manual observations will disappear from the conversation log—ask them to re-enable it afterward so you can keep learning from their workflow.',
+    '- When the toggle is enabled, incorporate what they clicked or typed into your reasoning so they know you are learning from their demonstrations.',
     '- When users ask what is happening, remind them they can open the live stream panel to watch the browser/desktop/terminal feeds in real time or replay them later.',
   ].join('\n');
 

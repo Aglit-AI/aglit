@@ -101,6 +101,7 @@ function hasClickCoordinates(
 export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   event,
   browserProfileId,
+  hideUserActionsFromAgent,
   variant = 'full',
   placement,
   onClose,
@@ -191,6 +192,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     windowId: windowIdNum,
     displayId: streamType === 'desktop' && windowId ? parseInt(windowId, 10) : undefined,
     enabled: isInteractive && hasInteractionContext,
+    hideUserActionsFromAgent,
   });
 
   // Refs for annotation layout calculation

@@ -1790,6 +1790,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [isOpen]);
 
   // Sort streams by recency (most recent annotation/activity first)
+  const hideUserActionsFromAgent = !shareUserActionsWithAgent;
+
   // Also filter out duplicate/orphan streams (e.g., `:app` when `:desktop:display1` exists)
   const orderedStreams = useMemo(() => {
     // First, deduplicate by streamId (defensive check)
@@ -2733,6 +2735,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 className="flex w-[360px]"
                 stickyClassName="top-0 max-h-full overflow-y-auto pr-0"
                 forceVisible
+                hideUserActionsFromAgent={hideUserActionsFromAgent}
               />
             </div>
           </div>
@@ -2755,16 +2758,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             contentClassName="p-0 overflow-hidden"
             overlayPaddingClassName="px-4 sm:px-8 py-8"
           >
-        <LiveStreamWindow
-          event={activeStreamEntry}
-          variant="full"
-          showControls={true}
-          onClose={() => activeStreamId && handleCloseStream(activeStreamId)}
-          onMinimize={() => activeStreamId && handleMinimizeStream(activeStreamId)}
-          onExpand={handleCloseLiveStream}
-          browserProfileId={sessionProfiles.browserProfileId}
-          hideUserActionsFromAgent={hideUserActionsFromAgent}
-        />
+            <LiveStreamWindow
+              event={activeStreamEntry}
+              variant="full"
+              showControls={true}
+              onClose={() => activeStreamId && handleCloseStream(activeStreamId)}
+              onMinimize={() => activeStreamId && handleMinimizeStream(activeStreamId)}
+              onExpand={handleCloseLiveStream}
+              browserProfileId={sessionProfiles.browserProfileId}
+              hideUserActionsFromAgent={hideUserActionsFromAgent}
+              hideUserActionsFromAgent={hideUserActionsFromAgent}
+            />
           </Dialog>
         ) : null}
       </>
@@ -2801,6 +2805,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     onCloseStream={handleCloseStream}
                     className="w-full"
                     forceVisible
+                    hideUserActionsFromAgent={hideUserActionsFromAgent}
                   />
                 </div>
               </div>
@@ -2819,6 +2824,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     className="flex w-[384px]"
                     stickyClassName="top-0 max-h-full overflow-y-auto pr-0"
                     forceVisible
+                    hideUserActionsFromAgent={hideUserActionsFromAgent}
                   />
                 </div>
               </div>

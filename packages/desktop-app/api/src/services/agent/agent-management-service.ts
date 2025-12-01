@@ -2456,6 +2456,8 @@ export class AgentManagementService {
           callId: toolExecutionId,
           toolExecutionId,
           isExecuting: true,
+          hiddenFromConversation: hideToolExecutionFromConversation,
+          hidden_from_conversation: hideToolExecutionFromConversation,
         };
         baseMetadataForNonStreaming = baseMetadata;
 
@@ -2607,6 +2609,7 @@ export class AgentManagementService {
         if (sessionPath) {
           await this.logToolExecution(agentId, toolName, args, mcpResult, sessionPath, {
             toolExecutionId,
+            hiddenFromConversation: hideToolExecutionFromConversation,
           });
         } else {
           console.warn(
@@ -2709,6 +2712,7 @@ export class AgentManagementService {
         await this.logToolExecution(agentId, toolName, args, errorResult, sessionPath, {
           toolExecutionId: toolExecutionIdForNonStreaming,
           message: errorMessage,
+          hiddenFromConversation: hideToolExecutionFromConversation,
         }).catch(logError => {
           console.warn(
             '⚠️ [AgentManagementService] Failed to log errored tool execution:',
@@ -3191,6 +3195,7 @@ export class AgentManagementService {
       toolExecutionId?: string;
       approvalStatus?: 'approved' | 'rejected';
       message?: string;
+      hiddenFromConversation?: boolean;
     }
   ): Promise<void> {
     try {
@@ -3234,6 +3239,7 @@ export class AgentManagementService {
       let toolFilePath = '';
       let toolFileName = '';
       let existingStartData: any | null = null;
+      const hiddenFromConversation = options?.hiddenFromConversation === true;
 
       if (options?.toolExecutionId) {
         const existingPath = this.toolExecutionFileMap.get(options.toolExecutionId);
@@ -3269,6 +3275,7 @@ export class AgentManagementService {
         ...(options?.message ? { message: options.message } : {}),
         toolUseFileName: toolFileName,
         toolUseFilePath: toolFilePath,
+        ...(hiddenFromConversation ? { hidden_from_conversation: true } : {}),
       };
 
       const toolLogEntry = {
@@ -3280,6 +3287,7 @@ export class AgentManagementService {
         is_error: result?.isError || false,
         timestamp: timestampIso,
         metadata,
+        hidden_from_conversation: hiddenFromConversation ? true : undefined,
       };
 
       // Append to conversation.jsonl
@@ -3291,6 +3299,7 @@ export class AgentManagementService {
         ...toolLogEntry.metadata,
         isExecuting: false,
         completedAt: timestampIso,
+        ...(hiddenFromConversation ? { hidden_from_conversation: true } : {}),
       };
 
       const toolFileData = {

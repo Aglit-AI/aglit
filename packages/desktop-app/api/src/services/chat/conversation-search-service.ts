@@ -303,6 +303,15 @@ export class ConversationSearchService {
       for (const line of lines) {
         try {
           const entry = JSON.parse(line);
+          const entryMetadata =
+            entry.metadata && typeof entry.metadata === 'object' ? entry.metadata : {};
+          const hiddenFromConversation =
+            entry.hidden_from_conversation === true ||
+            entryMetadata.hidden_from_conversation === true ||
+            entryMetadata.excludeFromLLM === true;
+          if (hiddenFromConversation) {
+            continue;
+          }
 
           // Extract content from messages
           if (entry.content) {

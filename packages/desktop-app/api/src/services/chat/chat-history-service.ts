@@ -78,6 +78,8 @@ type ExtractedLLMInfo = {
     browserProfileId?: string;
     terminalProfileId?: string;
   };
+  channel?: 'task';
+  contextText?: string | null;
 };
 
 /**
@@ -587,6 +589,17 @@ ${toolsList}
               approvalStatus:
                 approvalStatus || (entry.content === 'PENDING_APPROVAL' ? 'pending' : undefined),
             };
+            const hiddenFromConversation =
+              entry.hidden_from_conversation === true ||
+              entryMetadata?.hidden_from_conversation === true ||
+              entryMetadata?.excludeFromLLM === true;
+            if (hiddenFromConversation) {
+              toolRecord.hiddenFromConversation = true;
+              toolRecord.metadata = mergeMetadata(
+                toolRecord.metadata as Record<string, any> | undefined,
+                { hidden_from_conversation: true }
+              );
+            }
 
             const structuredContent =
               entry.content && typeof entry.content === 'object' && !Array.isArray(entry.content)
@@ -1346,6 +1359,10 @@ ${toolsList}
     ]);
 
     // Create a user message for the interaction
+    const hiddenFromConversation =
+      message.metadata?.hidden_from_conversation === true ||
+      (message.metadata as any)?.hiddenFromConversation === true;
+
     const userMessage = {
       role: 'user',
       content: message.content,
@@ -1354,7 +1371,9 @@ ${toolsList}
         ...message.metadata,
         source: 'user_interaction',
         excludeFromLLM: true, // Flag to prevent LLM from seeing this in context
+        ...(hiddenFromConversation ? { hidden_from_conversation: true } : {}),
       },
+      hidden_from_conversation: hiddenFromConversation ? true : undefined,
     };
 
     // Append to conversation log

@@ -327,6 +327,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   onExpand,
   showControls = true,
   className,
+  hideUserActionsFromAgent,
 }: FileLiveStreamWindowProps) {
   const { sessionId, agentId, appName, windowId, windowName, frames, annotations, status } = event;
 
@@ -467,6 +468,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
             stream: false,
             source: 'user',
             toolSource: 'user',
+            hidden_from_conversation: hideUserActionsFromAgent === true,
           },
         },
       });
@@ -477,7 +479,14 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     } finally {
       setIsSaving(false);
     }
-  }, [hasInteractionContext, filePath, editedContent, agentId, sessionId]);
+  }, [
+    hasInteractionContext,
+    filePath,
+    editedContent,
+    agentId,
+    sessionId,
+    hideUserActionsFromAgent,
+  ]);
 
   // Check if content has been modified
   const hasUnsavedChanges = editedContent !== null && editedContent !== latestContent;
