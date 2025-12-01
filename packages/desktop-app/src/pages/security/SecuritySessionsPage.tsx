@@ -62,10 +62,8 @@ const formatDateTime = (value: string | null): string => {
 
 const InfoRow = ({ label, value }: { label: string; value: React.ReactNode }) => (
   <div>
-    <p className="text-[11px] uppercase tracking-[0.3em] text-neutral-500 dark:text-neutral-400">
-      {label}
-    </p>
-    <p className="mt-1 text-sm font-medium text-neutral-800 dark:text-neutral-100">{value}</p>
+    <p className="text-[11px] uppercase tracking-[0.3em] text-slate-500">{label}</p>
+    <p className="mt-1 text-sm font-medium text-slate-100">{value}</p>
   </div>
 );
 
@@ -163,7 +161,7 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
             <MapPin className="h-5 w-5 text-blue-300" />
             <span>{locationLabel}</span>
           </div>
-          <div className="rounded-2xl border border-neutral-200/60 bg-white/70 p-4 text-sm text-neutral-600 dark:border-neutral-700/60 dark:bg-neutral-900/40 dark:text-neutral-300">
+          <div className="rounded-2xl border border-slate-800/60 bg-slate-950/60 p-4 text-sm text-slate-300">
             <p>
               {session.ipAddress ? `Last IP ${session.ipAddress}` : 'IP address unavailable yet.'}
               {session.lastAccessedAt || session.createdAt ? (
@@ -178,7 +176,7 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
               </div>
             ) : null}
           </div>
-          <p className="text-[11px] text-neutral-500">
+          <p className="text-[11px] text-slate-500">
             {session.location?.resolvedAt
               ? `Location updated ${formatDateTime(session.location.resolvedAt)}`
               : 'Location updates after the device reconnects from a public network.'}
@@ -235,7 +233,7 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
                 <ShieldCheck className="h-4 w-4" />
                 <span>Request signing enabled</span>
               </div>
-              <div className="rounded-xl border border-neutral-200/60 bg-white/70 p-3 dark:border-neutral-700/60 dark:bg-neutral-900/40">
+              <div className="rounded-xl border border-slate-800/60 bg-slate-950/60 p-3">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <InfoRow label="Algorithm" value={session.signingKeyAlgorithm ?? 'Ed25519'} />
                   <InfoRow
@@ -249,7 +247,7 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
                   />
                 </div>
               </div>
-              <p className="text-[11px] text-neutral-500">
+              <p className="text-[11px] text-slate-500">
                 All mutating requests from this device are cryptographically signed. Invalid
                 signatures are automatically rejected.
               </p>
@@ -260,7 +258,7 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
                 <Key className="h-4 w-4" />
                 <span>Request signing not configured</span>
               </div>
-              <p className="text-xs text-neutral-500">
+              <p className="text-xs text-slate-500">
                 This session was created before request signing was enabled, or the client browser
                 does not support Ed25519. Requests are authenticated by session token only.
               </p>
@@ -271,7 +269,7 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
 
       {!twoFactorRequired ? (
         <DetailSectionCard title="Two-factor status">
-          <p className="text-xs text-neutral-500">
+          <p className="text-xs text-slate-500">
             Two-factor verification is disabled. Remote devices connect without prompting for a
             code.
           </p>
