@@ -137,7 +137,7 @@ class AnalyticsService {
     }
   }
 
-  private sendToCloudflare(event: AnalyticsEvent, additionalData?: Record<string, any>) {
+  private sendToCloudflare(event: AnalyticsEvent, _additionalData?: Record<string, any>) {
     try {
       document.title = event.title || `Aglit AI - ${this.getPageTitle(event.page)}`;
 
@@ -205,7 +205,6 @@ class AnalyticsService {
       '/tools': 'Tools',
       '/browser': 'Browser',
       '/terminal': 'Terminal',
-      '/virtual-machine': 'Virtual Machine',
       '/settings': 'Settings',
     };
 

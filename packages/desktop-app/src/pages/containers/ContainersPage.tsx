@@ -42,7 +42,6 @@ import {
 } from '../../components/layouts';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
-import { useVmExecutionTarget } from '../../hooks/useVmExecutionTarget';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { fetchProviderSettings } from '../../utils/providerSettings';
@@ -309,7 +308,6 @@ export function ContainersPage() {
   const pendingProfileNavigation = useProfileNavigationStore(state => state.pendingRequest);
   const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
   const toast = useToast();
-  const { runInVm, activeVm } = useVmExecutionTarget();
   const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
@@ -362,7 +360,7 @@ export function ContainersPage() {
         '    "jsonrpc": "2.0",',
         '    "id": "create-container-profile",',
         '    "params": {',
-        '      "name": "p1_container_builder_create_container_profile",',
+        '      "name": "p1_system_create_container_profile",',
         '      "arguments": {',
         '        "name": "Docs demo container",',
         '        "description": "Locked-down terminal for documentation workflows.",',
@@ -394,7 +392,7 @@ export function ContainersPage() {
         '    "jsonrpc": "2.0",',
         '    "id": "update-container-profile",',
         '    "params": {',
-        '      "name": "p1_container_builder_update_container_profile",',
+        '      "name": "p1_system_update_container_profile",',
         '      "arguments": {',
         '        "profileId": "container-profile-id",',
         '        "description": "Allow package upgrades during build.",',
@@ -424,7 +422,7 @@ export function ContainersPage() {
         '    "jsonrpc": "2.0",',
         '    "id": "inspect-container-profile",',
         '    "params": {',
-        '      "name": "p1_container_builder_get_container_profile",',
+        '      "name": "p1_system_get_container_profile",',
         '      "arguments": {',
         '        "profileId": "container-profile-id",',
         '        "x_aglit_ai_tool_reason": "Docs demo: inspect container profile"',
@@ -1727,31 +1725,6 @@ export function ContainersPage() {
       ]
     : [];
 
-  const vmExecutionHint = runInVm ? (
-    <div className="px-8 pb-6">
-      <div className="flex gap-3 rounded-2xl border border-emerald-400/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100">
-        <Info className="mt-0.5 h-4 w-4 flex-none" />
-        <div className="space-y-1">
-          <p className="font-medium text-emerald-100">
-            Containers launch inside{' '}
-            {activeVm?.name ? (
-              <span className="underline decoration-dotted">{activeVm.name}</span>
-            ) : (
-              'the selected VM'
-            )}
-            .
-          </p>
-          <p className="text-emerald-100/80">
-            Open the VM to inspect terminal sessions. Aglit proxies container execution through that
-            machine and automatically mounts the shared{' '}
-            <code className="rounded bg-emerald-500/20 px-1.5">~/.aglit-ai</code> directory so files
-            stay synchronized.
-          </p>
-        </div>
-      </div>
-    </div>
-  ) : null;
-
   return (
     <>
       <div className="flex h-full flex-col gap-4">
@@ -1823,7 +1796,7 @@ export function ContainersPage() {
             emptyStateDescription="Create a new profile or choose one from the list"
             footerLeftActions={leftFooterActions}
             footerRightActions={rightFooterActions}
-            afterPanel={vmExecutionHint}
+            afterPanel={null}
             onBack={() => setSelectedProfileId(null)}
           />
         </SearchListLayout>
@@ -1906,7 +1879,7 @@ export function ContainersPage() {
                     <p>
                       Call{' '}
                       <code className="font-mono text-[11px] text-sky-200">
-                        p1_container_builder_create_container_profile
+                        p1_system_create_container_profile
                       </code>{' '}
                       through the Tools API to bootstrap a sandbox with an allow-list of commands
                       and directories. The builder automatically persists the record in the same
@@ -1923,7 +1896,7 @@ export function ContainersPage() {
                     <p>
                       When policies evolve, call{' '}
                       <code className="font-mono text-[11px] text-sky-200">
-                        p1_container_builder_update_container_profile
+                        p1_system_update_container_profile
                       </code>{' '}
                       with the <code className="font-mono text-[11px] text-sky-200">profileId</code>{' '}
                       and the fields to merge. Only the provided properties change.
@@ -1938,7 +1911,7 @@ export function ContainersPage() {
                     <p>
                       Use{' '}
                       <code className="font-mono text-[11px] text-sky-200">
-                        p1_container_builder_get_container_profile
+                        p1_system_get_container_profile
                       </code>{' '}
                       to fetch the latest JSON for diffing or exporting to another tenant. Pair this
                       with{' '}

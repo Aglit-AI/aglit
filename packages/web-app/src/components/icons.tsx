@@ -43,6 +43,14 @@ export const AlertCircle = forwardRef<SVGSVGElement, IconProps>(({ className, ..
 ));
 AlertCircle.displayName = 'AlertCircle';
 
+export const ArrowLeft = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
+  <svg ref={ref} {...svgProps} className={cn('lucide lucide-arrow-left', className)} {...props}>
+    <path d="M19 12H5" />
+    <path d="m12 19-7-7 7-7" />
+  </svg>
+));
+ArrowLeft.displayName = 'ArrowLeft';
+
 export const ArrowRight = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-arrow-right', className)} {...props}>
     <path d="M5 12h14" />
