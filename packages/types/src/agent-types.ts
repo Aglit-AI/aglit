@@ -5,7 +5,31 @@ import type {
   AgentExamplePhrase,
   AgentToolSettings,
 } from './generated/agent-interface';
-import type { AgentSecurityConfig } from './vm-types';
+
+/**
+ * Security configuration for agent execution environments.
+ * Controls browser and terminal sandbox settings.
+ */
+export interface AgentSecurityConfig {
+  /** Execution mode - always 'real-machine' now that VMs are removed */
+  mode?: 'real-machine';
+  /** Reference to browser profile for sandboxed browsing */
+  browserProfileId?: string;
+  /** Reference to terminal/container profile for sandboxed shell execution */
+  terminalProfileId?: string;
+
+  browserPreferences?: {
+    userAgent?: string;
+    viewport: { width: number; height: number };
+    extensions?: string[];
+  };
+
+  terminalPreferences?: {
+    shell: '/bin/bash' | '/bin/zsh' | '/bin/sh';
+    workingDirectory: string;
+    environmentVariables: Record<string, string>;
+  };
+}
 
 // Strongly typed tool names shared across clients
 export type ToolName =

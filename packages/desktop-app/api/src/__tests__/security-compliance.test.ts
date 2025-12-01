@@ -15,7 +15,6 @@ const SECURITY_REQUIREMENTS = {
   'system-router.ts': ['csrf'], // Has CSRF middleware applied
   'terminal-profile-router.ts': ['manual'],
   'user-router.ts': ['manual'],
-  'vm-router.ts': ['manual'],
   'mcp-http-router.ts': ['oauth'], // Uses OAuth instead of CSRF
   // Legacy routers
 } as const;
@@ -41,27 +40,35 @@ describe('Security Compliance Tests', () => {
         const hasRequiredSecurity = requiredSecurity.some(security => {
           switch (security) {
             case 'csrf':
-              return content.includes('csrfMiddleware') ||
-                     content.includes('csrf') ||
-                     content.includes('requireCSRF');
+              return (
+                content.includes('csrfMiddleware') ||
+                content.includes('csrf') ||
+                content.includes('requireCSRF')
+              );
             case 'oauth':
-              return content.includes('oauth') ||
-                     content.includes('validateMCPToken') ||
-                     content.includes('Authorization') ||
-                     content.includes('Bearer');
+              return (
+                content.includes('oauth') ||
+                content.includes('validateMCPToken') ||
+                content.includes('Authorization') ||
+                content.includes('Bearer')
+              );
             case 'manual':
               // Manual router with Express - should have some route definitions
-              return content.includes('router.post(') ||
-                     content.includes('router.put(') ||
-                     content.includes('router.delete(') ||
-                     content.includes('Router()');
+              return (
+                content.includes('router.post(') ||
+                content.includes('router.put(') ||
+                content.includes('router.delete(') ||
+                content.includes('Router()')
+              );
             default:
               return false;
           }
         });
 
-        expect(hasRequiredSecurity).toBe(true,
-          `${routerFile} should implement ${requiredSecurity.join(' or ')} protection`);
+        expect(hasRequiredSecurity).toBe(
+          true,
+          `${routerFile} should implement ${requiredSecurity.join(' or ')} protection`
+        );
       });
     });
   });
@@ -116,11 +123,12 @@ describe('Security Compliance Tests', () => {
       const content = await fs.readFile(mcpRouterPath, 'utf-8');
 
       // Should have OAuth patterns
-      const hasOAuth = content.includes('oauth') ||
-                       content.includes('validateMCPToken') ||
-                       content.includes('Authorization') ||
-                       content.includes('Bearer') ||
-                       content.includes('token');
+      const hasOAuth =
+        content.includes('oauth') ||
+        content.includes('validateMCPToken') ||
+        content.includes('Authorization') ||
+        content.includes('Bearer') ||
+        content.includes('token');
 
       expect(hasOAuth).toBe(true);
 
@@ -140,8 +148,9 @@ describe('Security Compliance Tests', () => {
       expect(content).toContain('./middleware/csrf-middleware');
 
       // Should apply CSRF to state-changing routes
-      const hasCSRFProtectedRoutes = content.includes('csrfMiddleware, async') ||
-                                     content.includes('router.post(') && content.includes('csrfMiddleware');
+      const hasCSRFProtectedRoutes =
+        content.includes('csrfMiddleware, async') ||
+        (content.includes('router.post(') && content.includes('csrfMiddleware'));
 
       expect(hasCSRFProtectedRoutes).toBe(true);
     });

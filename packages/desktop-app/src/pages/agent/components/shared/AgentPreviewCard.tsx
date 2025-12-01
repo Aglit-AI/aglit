@@ -9,7 +9,6 @@ import {
   MonitorPlay,
   Shield,
   ShieldAlert,
-  ShieldCheck,
   Terminal,
   Wrench,
 } from 'lucide-react';
@@ -24,7 +23,7 @@ interface AgentPreviewCardProps {
 }
 
 interface SecuritySummary {
-  mode: 'real-machine' | 'virtual-machine' | 'unknown';
+  mode: 'real-machine' | 'unknown';
   hasBrowserProfile: boolean;
   hasTerminalProfile: boolean;
   hasRemoteAccess: boolean;
@@ -58,8 +57,6 @@ function getSecuritySummary(agent: AgentConfig): SecuritySummary {
 
 function SecurityModeIcon({ mode }: { mode: SecuritySummary['mode'] }) {
   switch (mode) {
-    case 'virtual-machine':
-      return <ShieldCheck className="h-4 w-4 text-emerald-500" />;
     case 'real-machine':
       return <ShieldAlert className="h-4 w-4 text-amber-500" />;
     default:
@@ -69,8 +66,6 @@ function SecurityModeIcon({ mode }: { mode: SecuritySummary['mode'] }) {
 
 function SecurityModeLabel({ mode }: { mode: SecuritySummary['mode'] }) {
   switch (mode) {
-    case 'virtual-machine':
-      return <span className="text-emerald-600 dark:text-emerald-400">Virtual Machine</span>;
     case 'real-machine':
       return <span className="text-amber-600 dark:text-amber-400">Real Machine</span>;
     default:

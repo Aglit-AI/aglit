@@ -34,7 +34,6 @@ import {
 } from '../../components/layouts';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
-import { useVmExecutionTarget } from '../../hooks/useVmExecutionTarget';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { fetchProviderSettings } from '../../utils/providerSettings';
@@ -265,7 +264,6 @@ export function BrowserPage() {
   );
   const preferredProviderRef = useRef<Provider>('claude');
   const preferredModelRef = useRef<string | null>(null);
-  const { runInVm, activeVm } = useVmExecutionTarget();
   const [showBrowserDocs, setShowBrowserDocs] = useState(false);
   const [browserDocsTab, setBrowserDocsTab] = useState<'overview' | 'apis'>('overview');
   const serverPortHint = useMemo(() => {
@@ -305,7 +303,7 @@ export function BrowserPage() {
         '    "jsonrpc": "2.0",',
         '    "id": "create-browser-profile",',
         '    "params": {',
-        '      "name": "p1_browser_builder_create_browser_profile",',
+        '      "name": "p1_system_create_browser_profile",',
         '      "arguments": {',
         '        "name": "Docs demo browser",',
         '        "description": "Profile for vendor portals with strict origin limits.",',
@@ -336,7 +334,7 @@ export function BrowserPage() {
         '    "jsonrpc": "2.0",',
         '    "id": "update-browser-profile",',
         '    "params": {',
-        '      "name": "p1_browser_builder_update_browser_profile",',
+        '      "name": "p1_system_update_browser_profile",',
         '      "arguments": {',
         '        "profileId": "browser-profile-id",',
         '        "description": "Allow shared credentials for onboarding sprint.",',
@@ -371,7 +369,7 @@ export function BrowserPage() {
         '    "jsonrpc": "2.0",',
         '    "id": "inspect-browser-profile",',
         '    "params": {',
-        '      "name": "p1_browser_builder_get_browser_profile",',
+        '      "name": "p1_system_get_browser_profile",',
         '      "arguments": {',
         '        "profileId": "browser-profile-id",',
         '        "x_aglit_ai_tool_reason": "Docs demo: inspect browser profile"',
@@ -1047,13 +1045,6 @@ export function BrowserPage() {
     try {
       console.log('Launching browser profile:', profileId);
 
-      if (runInVm) {
-        const vmLabel = activeVm?.name ? activeVm.name : 'the selected VM';
-        toast.info(
-          `Browser sessions launch inside ${vmLabel}. Open the VM to validate interactions.`
-        );
-      }
-
       // Use the new dedicated browser profile launch API
       const response = await api.call({
         method: 'POST',
@@ -1538,7 +1529,7 @@ export function BrowserPage() {
                   <p>
                     Invoke{' '}
                     <code className="font-mono text-[11px] text-sky-200">
-                      p1_browser_builder_create_browser_profile
+                      p1_system_create_browser_profile
                     </code>{' '}
                     via the Tools API to seed a sandboxed profile with allowed origins and session
                     sharing preferences. The builder mirrors the UI&rsquo;s validation.
@@ -1557,7 +1548,7 @@ export function BrowserPage() {
                   <p>
                     Call{' '}
                     <code className="font-mono text-[11px] text-sky-200">
-                      p1_browser_builder_update_browser_profile
+                      p1_system_update_browser_profile
                     </code>{' '}
                     with the fields you want to adjust. Anything omitted remains untouched so you
                     can script incremental policy changes.
@@ -1578,7 +1569,7 @@ export function BrowserPage() {
                   <p>
                     Use{' '}
                     <code className="font-mono text-[11px] text-sky-200">
-                      p1_browser_builder_get_browser_profile
+                      p1_system_get_browser_profile
                     </code>{' '}
                     to pull the serialized JSON for a given profile. It includes session options,
                     secrets metadata, and allowed origins so you can diff against IaC manifests.

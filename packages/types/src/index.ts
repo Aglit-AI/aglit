@@ -64,9 +64,6 @@ export * from './tools/auth';
 export * from './tools/setup';
 export * from './tools/tools';
 
-// VM types
-export * from './vm-types';
-
 // User types
 export * from './user-types';
 

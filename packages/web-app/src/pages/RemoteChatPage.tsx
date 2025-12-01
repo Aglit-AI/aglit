@@ -1,10 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 
-import { AlertCircle, Loader2, LogOut, Menu, X } from '../components/icons';
+import { AlertCircle, ArrowLeft, Loader2, LogOut, Menu, X } from '../components/icons';
 import { APP_CHAT_BASE_URL } from '../config';
 import { redirectToLogin, useAuth } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
+
+/**
+ * Detect if we're running inside a React Native WebView.
+ */
+const detectMobileEmbed = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const bridge = (window as any).ReactNativeWebView;
+  return typeof bridge?.postMessage === 'function';
+};
 
 const BUILDER_AGENT_NAMES: Record<string, string> = {
   'agent-builder': 'Agent Builder',
@@ -26,6 +37,23 @@ const RemoteChatPage = () => {
   const location = useLocation();
   const params = useParams<{ agentId?: string; sessionId?: string }>();
   const searchParams = useMemo(() => new URLSearchParams(location.search), [location.search]);
+  const [isMobileEmbed] = useState(detectMobileEmbed);
+
+  const handleMobileBack = useCallback(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const bridge = (window as any).ReactNativeWebView;
+    if (bridge && typeof bridge.postMessage === 'function') {
+      console.log('[RemoteChatPage] Posting mobileBackTapped to React Native WebView');
+      bridge.postMessage(JSON.stringify({ type: 'mobileBackTapped' }));
+      return;
+    }
+    console.log(
+      '[RemoteChatPage] ReactNativeWebView bridge not found, falling back to history.back()'
+    );
+    window.history.back();
+  }, []);
 
   const agentIdFromPath = params.agentId ? params.agentId.trim() : '';
   const agentIdFromQuery = searchParams.get('agentId')?.trim() ?? '';
@@ -127,7 +155,7 @@ const RemoteChatPage = () => {
   }, [chatReady]);
 
   useEffect(() => {
-  if (!agentId) {
+    if (!agentId) {
       setError({ type: 'generic', message: 'Agent ID is required to load the chat interface.' });
       setLoading(false);
       setChatReady(true);
@@ -354,12 +382,23 @@ const RemoteChatPage = () => {
                   desktop app and try again.
                 </p>
               </div>
-              <button
-                onClick={() => window.location.reload()}
-                className="rounded-md border border-blue-500/40 px-4 py-1.5 text-xs font-medium text-blue-200/80 transition hover:bg-blue-500/10"
-              >
-                Refresh
-              </button>
+              <div className="flex items-center gap-3">
+                {isMobileEmbed && (
+                  <button
+                    onClick={handleMobileBack}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-500/40 px-4 py-1.5 text-xs font-medium text-slate-200/80 transition hover:bg-slate-500/10"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Back
+                  </button>
+                )}
+                <button
+                  onClick={() => window.location.reload()}
+                  className="rounded-md border border-blue-500/40 px-4 py-1.5 text-xs font-medium text-blue-200/80 transition hover:bg-blue-500/10"
+                >
+                  Refresh
+                </button>
+              </div>
             </div>
           ) : error.type === 'tunnel_unreachable' ? (
             <div className="flex w-full flex-col items-center justify-center gap-4 px-6 text-center">
@@ -369,16 +408,27 @@ const RemoteChatPage = () => {
                   Connecting to desktop agent…
                 </p>
                 <p className="text-xs text-blue-200/70">
-                  We couldn’t reach the agent’s remote tunnel. Make sure the Aglit desktop app is
+                  We couldn't reach the agent's remote tunnel. Make sure the Aglit desktop app is
                   running on your Mac and wait a minute for the tunnel to reconnect.
                 </p>
               </div>
-              <button
-                onClick={() => window.location.reload()}
-                className="rounded-md border border-blue-500/40 px-4 py-1.5 text-xs font-medium text-blue-200/80 transition hover:bg-blue-500/10"
-              >
-                Try again
-              </button>
+              <div className="flex items-center gap-3">
+                {isMobileEmbed && (
+                  <button
+                    onClick={handleMobileBack}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-500/40 px-4 py-1.5 text-xs font-medium text-slate-200/80 transition hover:bg-slate-500/10"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Back
+                  </button>
+                )}
+                <button
+                  onClick={() => window.location.reload()}
+                  className="rounded-md border border-blue-500/40 px-4 py-1.5 text-xs font-medium text-blue-200/80 transition hover:bg-blue-500/10"
+                >
+                  Try again
+                </button>
+              </div>
             </div>
           ) : (
             <div className="flex w-full flex-col items-center justify-center gap-4 px-6 text-center">
@@ -389,12 +439,23 @@ const RemoteChatPage = () => {
                 </p>
                 <p className="text-xs text-blue-200/70">{error.message}</p>
               </div>
-              <button
-                onClick={() => window.location.reload()}
-                className="rounded-md border border-blue-500/40 px-4 py-1.5 text-xs font-medium text-blue-200/80 transition hover:bg-blue-500/10"
-              >
-                Retry
-              </button>
+              <div className="flex items-center gap-3">
+                {isMobileEmbed && (
+                  <button
+                    onClick={handleMobileBack}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-500/40 px-4 py-1.5 text-xs font-medium text-slate-200/80 transition hover:bg-slate-500/10"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Back
+                  </button>
+                )}
+                <button
+                  onClick={() => window.location.reload()}
+                  className="rounded-md border border-blue-500/40 px-4 py-1.5 text-xs font-medium text-blue-200/80 transition hover:bg-blue-500/10"
+                >
+                  Retry
+                </button>
+              </div>
             </div>
           )
         ) : htmlContent ? (

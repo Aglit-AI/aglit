@@ -451,9 +451,6 @@ import {
   createUserOAuthRouter,
   createUserRouter,
   createUserSettingsRouter,
-  createVMInstallationRouter,
-  createVMProfileRouter,
-  createVMRouter,
   DesktopCapturerService,
   DesktopService,
   DynamicClientRegistry,
@@ -480,10 +477,6 @@ import {
   TerminalService,
   ToolsProviderService,
   UserInformationService,
-  VMProfileService,
-  VmRemoteExecutionService,
-  VMService,
-  VmTunnelManager,
   WarmSessionManager,
 } from '../api/src';
 
@@ -910,95 +903,13 @@ async function destroyExistingWindow() {
 
 async function performExecutionSwitch(
   mode: 'local' | 'remote',
-  options?: { vmId?: string }
+  _options?: { vmId?: string }
 ): Promise<{ success: boolean; mode: 'local' | 'remote'; error?: string }> {
-  if (!servicesInitialized) {
-    console.warn('⚠️ Services not yet initialized, cannot switch execution mode');
-    return { success: false, mode: currentExecutionMode, error: 'Services not initialized' };
+  // VM execution has been removed - always run locally
+  if (mode === 'remote') {
+    return { success: false, mode: 'local', error: 'VM execution is no longer supported' };
   }
-
-  if (executionSwitchInProgress) {
-    console.warn('⚠️ Execution mode switch already in progress');
-    return { success: false, mode: currentExecutionMode, error: 'Switch in progress' };
-  }
-
-  executionSwitchInProgress = true;
-
-  try {
-    const remoteExecutionService = container.resolve<VmRemoteExecutionService>(
-      'VmRemoteExecutionService'
-    );
-
-    if (mode === 'remote') {
-      console.log('🔁 Switching execution mode to remote VM...');
-      const activation = await remoteExecutionService.activate(options?.vmId);
-      if (!activation.tunnel) {
-        throw new Error('VM activation did not return an active tunnel');
-      }
-      const { localPort } = activation.tunnel;
-      const remoteUrl = `http://127.0.0.1:${localPort}`;
-
-      await waitForRemoteHealth(localPort).catch(error => {
-        throw new Error(
-          `Remote VM agent did not respond on forwarded port ${localPort}: ${error instanceof Error ? error.message : String(error)}`
-        );
-      });
-
-      await destroyExistingWindow();
-      await createWindow({ mode: 'remote', remoteUrl });
-      currentExecutionMode = 'remote';
-      await updateRunInVmSetting(true);
-      broadcastExecutionModeChange('remote');
-      return { success: true, mode: 'remote' };
-    }
-
-    console.log('🔁 Switching execution mode to local environment...');
-    await remoteExecutionService.deactivate().catch(error => {
-      console.warn('⚠️ Failed to deactivate remote execution during local switch:', error);
-    });
-
-    await destroyExistingWindow();
-    await createWindow({ mode: 'local' });
-    currentExecutionMode = 'local';
-    await updateRunInVmSetting(false);
-    broadcastExecutionModeChange('local');
-    return { success: true, mode: 'local' };
-  } catch (error: any) {
-    console.error('❌ Failed to switch execution mode:', error);
-
-    if (mode === 'remote') {
-      try {
-        const remoteExecutionService = container.resolve<VmRemoteExecutionService>(
-          'VmRemoteExecutionService'
-        );
-        await remoteExecutionService.deactivate().catch(() => {
-          /* ignore */
-        });
-        await destroyExistingWindow();
-        await createWindow({ mode: 'local' });
-        currentExecutionMode = 'local';
-        await updateRunInVmSetting(false).catch(() => {
-          /* ignore */
-        });
-        broadcastExecutionModeChange('local', {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      } catch (fallbackError) {
-        console.error(
-          '❌ Failed to fallback to local mode after remote switch error:',
-          fallbackError
-        );
-      }
-    }
-
-    return {
-      success: false,
-      mode: currentExecutionMode,
-      error: error instanceof Error ? error.message : String(error),
-    };
-  } finally {
-    executionSwitchInProgress = false;
-  }
+  return { success: true, mode: 'local' };
 }
 
 // Enhanced development/production detection
@@ -1045,8 +956,8 @@ if (runtimeMode === 'bundled') {
 
 // Global variables
 let mainWindow: any = null;
-let currentExecutionMode: 'local' | 'remote' = 'local';
-let executionSwitchInProgress = false;
+const currentExecutionMode: 'local' | 'remote' = 'local';
+const executionSwitchInProgress = false;
 let servicesInitialized = false;
 const browserViews = new Map<string, any>();
 let autoUpdaterService: AutoUpdaterService | null = null;
@@ -1796,22 +1707,15 @@ async function initializeServices() {
       const oauthManager = container.resolve<OAuthManager>(OAuthManager);
       const terminalProfileService =
         container.resolve<TerminalProfileService>(TerminalProfileService);
-      const vmService = container.resolve<VMService>(VMService);
-      const vmProfileService = container.resolve<VMProfileService>(VMProfileService);
       const terminalService = container.resolve<TerminalService>(TerminalService);
       const systemSettingsService = container.resolve<SystemSettingsService>(SystemSettingsService);
-      const vmTunnelManager = container.resolve<VmTunnelManager>(VmTunnelManager);
 
       // Register core services in container first
       container.registerInstance('OAuthManager', oauthManager);
       container.registerInstance('TerminalProfileService', terminalProfileService);
       container.registerInstance('TerminalService', terminalService);
-      container.registerInstance('VMService', vmService);
-      container.registerInstance('VMProfileService', vmProfileService);
       container.registerInstance('SystemSettingsService', systemSettingsService);
       container.registerInstance(SystemSettingsService, systemSettingsService);
-      container.registerInstance('VmTunnelManager', vmTunnelManager);
-      container.registerInstance(VmTunnelManager, vmTunnelManager);
 
       // Initialize and register BrowserProvider (depends on BrowserService and BrowserProfileService)
       const browserProvider = container.resolve<BrowserProvider>(BrowserProvider);
@@ -1894,16 +1798,6 @@ async function initializeServices() {
       const rsaKeyManager = new RSAKeyManagerService(storageManager as any);
       container.registerInstance('RSAKeyManagerService', rsaKeyManager);
       console.log('✅ RSA key manager service initialized');
-
-      const vmRemoteExecutionService = new VmRemoteExecutionService(
-        systemSettingsService,
-        vmTunnelManager,
-        vmService,
-        remoteAccessService
-      );
-      container.registerInstance('VmRemoteExecutionService', vmRemoteExecutionService);
-      container.registerInstance(VmRemoteExecutionService, vmRemoteExecutionService);
-      console.log('✅ VM remote execution service initialized');
 
       try {
         const settings = await systemSettingsService.getSettings();
@@ -2389,19 +2283,6 @@ async function initializeServices() {
       });
       console.log('✅ Tasks router created');
 
-      // Create and mount the VM routers
-      const vmRouter = createVMRouter({
-        vmService,
-        vmProfileService,
-      });
-
-      const vmProfileRouter = createVMProfileRouter({
-        vmService,
-        vmProfileService,
-      });
-
-      const vmInstallationRouter = createVMInstallationRouter();
-
       // Domain router removed - functionality consolidated into RemoteAccessService
 
       console.log('🔧 Creating Gemini router...');
@@ -2732,9 +2613,7 @@ async function initializeServices() {
       );
       // Session layouts router removed (deprecated)
       validateAndMountRouter('/tool-providers', toolProvidersRouter, 'Tool Providers');
-      validateAndMountRouter('/vms', vmRouter, 'VM');
-      validateAndMountRouter('/vm-profiles', vmProfileRouter, 'VM Profile');
-      validateAndMountRouter('/vm-installation', vmInstallationRouter, 'VM Installation');
+      // VM routers removed - VMs too slow and can't screenshare
       // Domain router removed - functionality consolidated into RemoteAccessService
       validateAndMountRouter('/gemini', geminiRouter, 'Gemini');
       // OAuth Server router removed - OAuth discovery handled by MCP router
@@ -4228,17 +4107,6 @@ if (isElectronContext) {
 
   app.on('before-quit', async () => {
     try {
-      try {
-        const remoteExecutionService = container.resolve<VmRemoteExecutionService>(
-          'VmRemoteExecutionService'
-        );
-        await remoteExecutionService.deactivate().catch(() => {
-          /* ignore */
-        });
-      } catch (error) {
-        console.warn('⚠️ Failed to deactivate remote execution during shutdown:', error);
-      }
-
       if (mcpRouter) {
         // MCP HTTP router doesn't need explicit stopping
         mcpRouter = null;

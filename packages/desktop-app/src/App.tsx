@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { RemoteSessionSummary, RemoteTwoFactorChallenge } from '@aglit-ai/types';
-import { AlertTriangle, Copy } from 'lucide-react';
+import { Copy } from 'lucide-react';
 
 // Load debug tools
 import analyticsService from './analytics';
@@ -20,7 +20,6 @@ import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { useToastStore } from './hooks/useToast';
 import { useSubscriptionSync } from './hooks/useUser';
-import { useVmExecutionTarget } from './hooks/useVmExecutionTarget';
 import { HomePage } from './pages/HomePage';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
@@ -28,7 +27,6 @@ import { ContainersPage } from './pages/containers/ContainersPage';
 import { SecuritySessionsPage } from './pages/security/SecuritySessionsPage';
 import { TasksPage } from './pages/task/TasksPage';
 import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/ToolsCategoryPage';
-import { VMPage } from './pages/vm/VMPage';
 import { View, usePageStore } from './stores/pageStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import './utils/debugHelpers';
@@ -108,8 +106,6 @@ export default function App() {
         return '/browser';
       case 'container':
         return '/containers';
-      case 'virtual-machine':
-        return '/virtual-machine';
       case 'chat':
         return '/chat';
       case 'settings':
@@ -159,9 +155,6 @@ export default function App() {
     installUpdate,
   } = useAutoUpdater();
 
-  const { runInVm } = useVmExecutionTarget();
-  const [vmHealthStatus, setVmHealthStatus] = useState<'idle' | 'healthy' | 'unreachable'>('idle');
-  const [vmHealthMessage, setVmHealthMessage] = useState<string | null>(null);
   const [challengeQueue, setChallengeQueue] = useState<RemoteTwoFactorChallenge[]>([]);
   const [activeChallenge, setActiveChallenge] = useState<RemoteTwoFactorChallenge | null>(null);
   const knownChallengeIdsRef = useRef<Set<string>>(new Set());
@@ -574,10 +567,6 @@ export default function App() {
     handleSidebarClick('agents');
   }, [handleSidebarClick]);
 
-  const handleOpenSecuritySettings = useCallback(() => {
-    handleSidebarClick('security-sessions');
-  }, [handleSidebarClick]);
-
   const handleCancelNavigation = useCallback(() => {
     setPendingNavigationView(null);
   }, []);
@@ -622,93 +611,6 @@ export default function App() {
       }
     };
   }, [setCurrentView, skipSetupFlag]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      setVmHealthStatus('idle');
-      setVmHealthMessage(null);
-      return;
-    }
-
-    if (currentView === 'security-sessions') {
-      setVmHealthStatus('idle');
-      setVmHealthMessage(null);
-      return;
-    }
-
-    let cancelled = false;
-    let timeoutId: number | undefined;
-
-    const pollHealth = async () => {
-      if (cancelled) {
-        return;
-      }
-
-      try {
-        const response = await api.call<{
-          success: boolean;
-          data?: { status?: number; localPort?: number; remotePort?: number };
-          error?: string;
-        }>({
-          method: 'GET',
-          path: '/system/vm-execution/remote-health',
-        });
-
-        if (cancelled) {
-          return;
-        }
-
-        if (response?.success) {
-          setVmHealthStatus('healthy');
-          setVmHealthMessage(null);
-        } else {
-          setVmHealthStatus('unreachable');
-          setVmHealthMessage(
-            response?.error ||
-              'Could not reach the VM desktop app. Verify the VM is running and the tunnel is active.'
-          );
-        }
-      } catch (error: any) {
-        if (cancelled) {
-          return;
-        }
-        setVmHealthStatus('unreachable');
-        setVmHealthMessage(
-          error?.message ||
-            'Could not reach the VM desktop app. Verify the VM is running and the tunnel is active.'
-        );
-      } finally {
-        if (!cancelled && runInVm) {
-          timeoutId = window.setTimeout(pollHealth, 15000);
-        }
-      }
-    };
-
-    if (!runInVm) {
-      setVmHealthStatus('idle');
-      setVmHealthMessage(null);
-      return () => {
-        cancelled = true;
-        if (timeoutId) {
-          window.clearTimeout(timeoutId);
-        }
-      };
-    }
-
-    pollHealth().catch(() => {
-      /* handled in pollHealth */
-    });
-
-    return () => {
-      cancelled = true;
-      if (timeoutId) {
-        window.clearTimeout(timeoutId);
-      }
-    };
-  }, [runInVm, currentView]);
-
-  const showVmAlert =
-    runInVm && vmHealthStatus === 'unreachable' && currentView !== 'security-sessions';
 
   return (
     <>
@@ -763,36 +665,6 @@ export default function App() {
                     className="relative z-10 h-full w-full"
                     style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   >
-                    {showVmAlert && (
-                      <div className="pointer-events-auto absolute left-0 right-0 top-4 z-40 px-6">
-                        <div className="flex flex-col gap-2 rounded-lg border border-red-400/40 bg-red-900/70 px-4 py-3 text-sm text-red-50 shadow-lg backdrop-blur-sm dark:border-red-400/30 dark:bg-red-900/75">
-                          <div className="flex items-start gap-3">
-                            <AlertTriangle className="h-5 w-5 flex-shrink-0" />
-                            <div className="flex-1 space-y-1">
-                              <p className="font-semibold">Could not connect to VM</p>
-                              <p className="leading-relaxed text-red-100/90">
-                                Please ensure your VM is running. Switching back to{' '}
-                                <span className="font-medium">This Computer</span> from Security
-                                settings is temporarily disabled while we stabilize desktop
-                                streaming.
-                              </p>
-                              {vmHealthMessage && (
-                                <p className="text-xs text-red-100/70">{vmHealthMessage}</p>
-                              )}
-                            </div>
-                          </div>
-                          <div>
-                            <button
-                              type="button"
-                              onClick={handleOpenSecuritySettings}
-                              className="inline-flex items-center rounded-md border border-red-300/60 bg-red-800/40 px-3 py-1.5 text-xs font-medium text-red-50 transition-colors hover:bg-red-700/60"
-                            >
-                              Open Security Sessions
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    )}
                     {currentView === 'home' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <HomePage onNavigateToAgents={handleNavigateToAgents} />
@@ -836,11 +708,6 @@ export default function App() {
                     {currentView === 'container' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <ContainersPage />
-                      </div>
-                    )}
-                    {currentView === 'virtual-machine' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <VMPage />
                       </div>
                     )}
                   </div>

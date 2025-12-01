@@ -9,7 +9,7 @@ export { createAgentRouter } from './routers/agent-router';
 export { createBrowserProfileRouter } from './routers/browser-profile-router';
 export { createDesktopSessionRouter } from './routers/desktop-session-router';
 export { createGeminiRouter } from './routers/gemini-router';
-export { createChatsRouter, createSessionHistoryRouter } from './routers/chats-router';
+export { createChatsRouter } from './routers/chats-router';
 export { createRemoteAccessMCPHttpRouter as createMCPHttpRouter } from './routers/remote-access-mcp-http-router';
 export { killProviderInvocation } from './services/provider/provider-process-manager-service';
 // MCP SDK OAuth integration completed - files removed
@@ -41,11 +41,6 @@ export { createToolProvidersRouter } from './routers/tool-providers-router';
 export { createUserOAuthRouter } from './routers/user-oauth-router';
 export { createUserSettingsRouter } from './routers/user-settings-router';
 export { createUserToolsRouter as createUserRouter } from './routers/user-tools-router';
-export {
-  createVMInstallationRouter,
-  createVMProfileRouter,
-  createVMRouter,
-} from './routers/vm-router';
 
 // Export core services
 export { AgentManagementService } from './services/agent/agent-management-service';
@@ -85,10 +80,6 @@ export { LocalToolsProviderService } from './services/tool/local-tools-provider-
 export { ToolsProviderService } from './services/tool/tools-provider-service';
 export { UserInformationService } from './services/user/user-information-service';
 export { AgentSyncService } from './services/default/agent-sync-service';
-export { VMProfileService } from './services/vm-profile-service';
-export { VMService } from './services/vm-service';
-export { VmRemoteExecutionService } from './services/vm/vm-remote-execution-service';
-export { VmTunnelManager } from './services/vm/vm-tunnel-manager';
 // RSA services
 export { DynamicClientRegistry } from './services/remote/dynamic-client-registry';
 export { PushNotificationService } from './services/remote/push-notification-service';

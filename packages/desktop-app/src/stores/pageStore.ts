@@ -10,7 +10,6 @@ export type View =
   | 'security-sessions'
   | 'browser'
   | 'container'
-  | 'virtual-machine'
   | 'chat'
   | 'settings';
 
