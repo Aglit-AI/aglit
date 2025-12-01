@@ -91,7 +91,7 @@ const TerminalPreview = ({ commands, loading, emptyMessage }: TerminalPreviewPro
   );
 };
 
-export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps) {
+export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: ConnectorsTabProps) {
   // Provider state
   const [activeProvider, setActiveProvider] = useState<ConnectorProvider>('mcp');
 

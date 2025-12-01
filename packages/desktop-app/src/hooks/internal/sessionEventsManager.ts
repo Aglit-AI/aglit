@@ -1,4 +1,4 @@
-import { getApiUrl, getRemoteUserAuthHeaders } from '../../config/api';
+import { chatAPI, getRemoteUserAuthHeaders } from '../../api/chat-api';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 
 const isSessionEventsDebugLoggingEnabled = (() => {
@@ -405,7 +405,8 @@ class SessionEventsManager {
       }
 
       try {
-        const url = getApiUrl(`/chats/${encodeURIComponent(sessionId)}/events/stream`);
+        // Use ChatAPI for consistent URL generation across all contexts
+        const url = chatAPI.getSessionEventsStreamUrl(sessionId);
         sessionEventsDebugLog(`🔌 [SessionEventsManager] Connecting to: ${url}`);
 
         const authHeaders = getRemoteUserAuthHeaders();

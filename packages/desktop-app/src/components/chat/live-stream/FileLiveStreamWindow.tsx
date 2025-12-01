@@ -1,20 +1,20 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
 
-import type { FileFrame, LiveStream, ToolAnnotation } from '@aglit-ai/types';
+import type { FileFrame, LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
-import { FileText, Save } from 'lucide-react';
+import { File, FileText, Save } from 'lucide-react';
 
 import api from '../../../hooks/api';
 import { CodePreview } from './CodePreview';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { FileStreamWindowProps, LiveStreamInteractionMode } from './live-stream-props';
-import { PREVIEW_HEIGHT, PREVIEW_HEIGHT_SIDE } from './live-stream-props';
-
-// Style constants for preview variant
-const PREVIEW_HEADER_HEIGHT = 40;
+import { PREVIEW_HEADER_HEIGHT, PREVIEW_HEIGHT, PREVIEW_HEIGHT_SIDE } from './live-stream-props';
 
 type ViewMode = 'code' | 'diff';
+
+/** File type categories for rendering */
+type FileCategory = 'image' | 'video' | 'pdf' | 'code' | 'unknown';
 
 /**
  * Props for FileLiveStreamWindow.
@@ -73,6 +73,51 @@ function inferFormatFromPath(filePath?: string | null): string | null {
 }
 
 /**
+ * Determine the file category for rendering based on file path or window name.
+ */
+function inferFileCategory(filePath?: string | null, windowName?: string | null): FileCategory {
+  const pathToCheck = filePath || windowName || '';
+  const lower = pathToCheck.toLowerCase();
+
+  // Image extensions
+  if (/\.(jpg|jpeg|png|gif|webp|bmp|svg|ico|tiff?)$/i.test(lower)) {
+    return 'image';
+  }
+
+  // Video extensions
+  if (/\.(mp4|webm|mov|avi|mkv|m4v)$/i.test(lower)) {
+    return 'video';
+  }
+
+  // PDF
+  if (lower.endsWith('.pdf')) {
+    return 'pdf';
+  }
+
+  // Code/text files - check if we have a language format
+  if (inferFormatFromPath(pathToCheck)) {
+    return 'code';
+  }
+
+  // Common text file extensions not in inferFormatFromPath
+  if (/\.(txt|log|csv|env|gitignore|dockerignore|editorconfig)$/i.test(lower)) {
+    return 'code';
+  }
+
+  return 'unknown';
+}
+
+/**
+ * Get visual frames from the frames array.
+ */
+function getVisualFrames(frames: LiveStream['frames']): VisualFrame[] {
+  if (!Array.isArray(frames) || frames.length === 0) {
+    return [];
+  }
+  return frames.filter((frame): frame is VisualFrame => frame.type === 'visual');
+}
+
+/**
  * Format an operation type for display.
  */
 function formatOperationLabel(operation: FileFrame['operation']): string {
@@ -106,6 +151,29 @@ function getLatestAnnotation(annotations: ToolAnnotation[] | undefined): ToolAnn
     return null;
   }
   return annotations[annotations.length - 1];
+}
+
+/**
+ * Format footer text from annotation.
+ * Includes tool display name when available: "Tool Name: reason"
+ */
+function formatFooterText(annotation: ToolAnnotation | null): string | null {
+  if (!annotation) {
+    return null;
+  }
+
+  const reason = annotation.toolReason || annotation.action || null;
+  if (!reason) {
+    return null;
+  }
+
+  // Include tool display name as prefix if available
+  const displayName = (annotation as any).toolDisplayName;
+  if (displayName && typeof displayName === 'string' && displayName.trim()) {
+    return `${displayName.trim()}: ${reason}`;
+  }
+
+  return reason;
 }
 
 /**
@@ -234,10 +302,17 @@ function getOperationStyle(operation: FileFrame['operation']): string {
 }
 
 /**
- * FileLiveStreamWindow - Renders a file stream with code preview and history.
+ * FileLiveStreamWindow - Universal file previewer for all file types.
+ *
+ * Supports:
+ * - Images (jpg, png, gif, webp, etc.) - rendered as <img>
+ * - Videos (mp4, webm, mov, etc.) - rendered as <video>
+ * - PDFs - rendered in iframe
+ * - Code/text files - rendered with syntax highlighting
+ * - Other files - shown with file icon and metadata
  *
  * Uses:
- * - event.frames (FileFrame[]) for file content and history
+ * - event.frames (FileFrame[] for code, VisualFrame[] for images/videos)
  * - event.annotations for footer text (tool reasons)
  * - event.windowId for file path
  * - event.windowName for display name
@@ -269,14 +344,21 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   // windowId is typically the file path for file streams
   const filePath = windowId;
 
+  // Determine file category for rendering
+  const fileCategory = useMemo(
+    () => inferFileCategory(filePath, windowName),
+    [filePath, windowName]
+  );
+
   // Derive display title
   const title = useMemo(
     () => deriveStreamTitle(appName, windowName) || shortenFileDisplayPath(filePath),
     [appName, windowName, filePath]
   );
 
-  // Get all file frames for history navigation
+  // Get frames based on file category
   const fileFrames = useMemo(() => getFileFrames(frames), [frames]);
+  const visualFrames = useMemo(() => getVisualFrames(frames), [frames]);
 
   // Special index: -1 means "Latest" (editable current content)
   // 0+ means viewing historical frames (0 = most recent frame, 1 = second most recent, etc.)
@@ -320,7 +402,10 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   const displayContent = selectedFrameIndex < 0 ? latestContent : (currentFrame?.after ?? '');
   const operationLabel = currentFrame ? formatOperationLabel(currentFrame.operation) : null;
   const operationStyle = currentFrame ? getOperationStyle(currentFrame.operation) : null;
-  const footerText = currentFrame?.summary ?? latestAnnotation?.toolReason ?? null;
+  const footerText = useMemo(
+    () => currentFrame?.summary ?? formatFooterText(latestAnnotation),
+    [currentFrame?.summary, latestAnnotation]
+  );
 
   // Compute diff content (use provided diff or generate from before/after)
   const diffContent = useMemo(() => {
@@ -398,7 +483,9 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     <div
       className={containerClasses}
       style={
-        isPreview ? { height: `${previewHeight}px`, minHeight: `${previewHeight}px` } : undefined
+        isPreview
+          ? { height: `${previewHeight - 10}px`, minHeight: `${previewHeight - 10}px` }
+          : undefined
       }
     >
       {/* Header */}
@@ -460,7 +547,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         }
       />
 
-      {/* File content */}
+      {/* File content - renders based on file category */}
       <div
         className={`${isPreview ? 'cursor-pointer' : 'min-h-[200px] flex-1'} overflow-hidden`}
         style={
@@ -468,57 +555,103 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         }
         onClick={isPreview ? onExpand : undefined}
       >
-        {/* Interactive editor mode */}
-        {isInteractive && selectedFrameIndex < 0 && hasInteractionContext && !isPreview ? (
-          <div className="h-full flex flex-col">
-            {/* Save button bar */}
-            <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800/50 bg-slate-900/60">
-              <span className="text-[11px] text-slate-400">
-                {hasUnsavedChanges ? 'Unsaved changes' : 'Editing file'}
-              </span>
-              <button
-                type="button"
-                onClick={handleSaveFile}
-                disabled={isSaving || !hasUnsavedChanges}
-                className="flex items-center gap-1.5 rounded-md bg-sky-600 px-3 py-1 text-[11px] font-medium text-white transition-colors hover:bg-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <Save className="h-3 w-3" />
-                {isSaving ? 'Saving...' : 'Save'}
-              </button>
-            </div>
-            {/* Editable textarea */}
-            <textarea
-              ref={textareaRef}
-              value={currentEditContent}
-              onChange={e => setEditedContent(e.target.value)}
-              className="flex-1 w-full resize-none bg-slate-950 p-4 font-mono text-xs text-slate-200 focus:outline-none scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900"
-              spellCheck={false}
-              style={{ minHeight: '200px' }}
+        {/* Image files */}
+        {fileCategory === 'image' && visualFrames.length > 0 ? (
+          <div className="h-full flex items-center justify-center bg-slate-900/50 p-2">
+            <img
+              src={visualFrames[visualFrames.length - 1].path}
+              alt={windowName || 'Image preview'}
+              className="max-h-full max-w-full object-contain rounded"
             />
           </div>
-        ) : viewMode === 'diff' && diffContent ? (
-          // Diff view
-          <CodePreview
-            value={diffContent}
-            language="diff"
-            className="h-full"
-            scrollable
-            textSize={isPreview ? 'xxs' : 'xs'}
-            showLineNumbers={!isPreview}
+        ) : fileCategory === 'video' && visualFrames.length > 0 ? (
+          /* Video files */
+          <div className="h-full flex items-center justify-center bg-slate-900/50 p-2">
+            <video
+              src={visualFrames[visualFrames.length - 1].path}
+              controls
+              className="max-h-full max-w-full rounded"
+            />
+          </div>
+        ) : fileCategory === 'pdf' && visualFrames.length > 0 ? (
+          /* PDF files */
+          <iframe
+            src={visualFrames[visualFrames.length - 1].path}
+            className="h-full w-full border-0"
+            title={windowName || 'PDF preview'}
           />
-        ) : displayContent ? (
-          // Code view
-          <CodePreview
-            value={displayContent}
-            language={languageFormat ?? undefined}
-            className="h-full"
-            scrollable
-            textSize={isPreview ? 'xxs' : 'xs'}
-            showLineNumbers={!isPreview}
-          />
+        ) : fileCategory === 'code' || fileFrames.length > 0 ? (
+          /* Code/text files */
+          <>
+            {/* Interactive editor mode */}
+            {isInteractive && selectedFrameIndex < 0 && hasInteractionContext && !isPreview ? (
+              <div className="h-full flex flex-col">
+                {/* Save button bar */}
+                <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800/50 bg-slate-900/60">
+                  <span className="text-[11px] text-slate-400">
+                    {hasUnsavedChanges ? 'Unsaved changes' : 'Editing file'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSaveFile}
+                    disabled={isSaving || !hasUnsavedChanges}
+                    className="flex items-center gap-1.5 rounded-md bg-sky-600 px-3 py-1 text-[11px] font-medium text-white transition-colors hover:bg-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Save className="h-3 w-3" />
+                    {isSaving ? 'Saving...' : 'Save'}
+                  </button>
+                </div>
+                {/* Editable textarea */}
+                <textarea
+                  ref={textareaRef}
+                  value={currentEditContent}
+                  onChange={e => setEditedContent(e.target.value)}
+                  className="flex-1 w-full resize-none bg-slate-950 p-4 font-mono text-xs text-slate-200 focus:outline-none scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900"
+                  spellCheck={false}
+                  style={{ minHeight: '200px' }}
+                />
+              </div>
+            ) : viewMode === 'diff' && diffContent ? (
+              // Diff view
+              <CodePreview
+                value={diffContent}
+                language="diff"
+                className="h-full"
+                scrollable
+                textSize={isPreview ? 'xxs' : 'xs'}
+                showLineNumbers={!isPreview}
+              />
+            ) : displayContent ? (
+              // Code view
+              <CodePreview
+                value={displayContent}
+                language={languageFormat ?? undefined}
+                className="h-full"
+                scrollable
+                textSize={isPreview ? 'xxs' : 'xs'}
+                showLineNumbers={!isPreview}
+              />
+            ) : (
+              <div className="flex h-full items-center justify-center text-slate-500 text-sm">
+                No file content available
+              </div>
+            )}
+          </>
+        ) : visualFrames.length > 0 ? (
+          /* Fallback: if we have visual frames but unknown category, show as image */
+          <div className="h-full flex items-center justify-center bg-slate-900/50 p-2">
+            <img
+              src={visualFrames[visualFrames.length - 1].path}
+              alt={windowName || 'File preview'}
+              className="max-h-full max-w-full object-contain rounded"
+            />
+          </div>
         ) : (
-          <div className="flex h-full items-center justify-center text-slate-500 text-sm">
-            No file content available
+          /* Unknown file type with no frames */
+          <div className="h-full flex flex-col items-center justify-center text-slate-400 gap-3 p-4">
+            <File className="h-12 w-12 text-slate-500" />
+            <span className="text-sm">{windowName || 'Unknown file'}</span>
+            <span className="text-xs text-slate-500">Preview not available</span>
           </div>
         )}
       </div>
@@ -658,8 +791,8 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         </div>
       )}
 
-      {/* Footer with summary/annotation */}
-      {footerText && <LiveStreamWindowFooter text={footerText} variant={variant} />}
+      {/* Footer with annotation */}
+      <LiveStreamWindowFooter text={footerText} variant={variant} />
     </div>
   );
 });

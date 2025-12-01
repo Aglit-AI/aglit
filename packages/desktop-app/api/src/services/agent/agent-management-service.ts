@@ -20,8 +20,10 @@ import os from 'os';
 import path from 'path';
 import { updateSessionProfiles } from '../chat/chat-history-service';
 import {
+  clearUserCancelledFlag,
   emitEventToSession,
   getActiveProviderInvocations,
+  wasSessionUserCancelled,
 } from '../chat/chat-orchestrator-service';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -3398,6 +3400,9 @@ export class AgentManagementService {
 
   /**
    * Send a push notification when a session completes
+   *
+   * Does NOT send notifications for:
+   * - User-cancelled sessions (manually stopped by the user)
    */
   public async sendSessionCompletedPushNotification(
     agentId: string,
@@ -3408,6 +3413,15 @@ export class AgentManagementService {
     console.log(
       `🔔 [AgentManagementService] sendSessionCompletedPushNotification called: agent=${agentId}, session=${sessionId}, success=${success}`
     );
+
+    // Check if this was a user-cancelled session - don't send notifications for manual stops
+    if (wasSessionUserCancelled(sessionId)) {
+      console.log(
+        `🔔 [AgentManagementService] Skipping push notification for user-cancelled session: ${sessionId}`
+      );
+      clearUserCancelledFlag(sessionId);
+      return;
+    }
 
     if (!this.pushNotificationService) {
       console.log('🔔 [AgentManagementService] Push notification service not available');
@@ -3422,25 +3436,21 @@ export class AgentManagementService {
     }
 
     try {
-      const results = success
-        ? await this.pushNotificationService.sendSessionCompletedNotification(
-            userEmail,
-            agentId,
-            agentName,
-            sessionId
-          )
-        : await this.pushNotificationService.sendSessionErrorNotification(
-            userEmail,
-            agentId,
-            agentName,
-            sessionId
-          );
+      // Always send "completed" notification - we only reach here for natural completions
+      // (user-cancelled sessions are filtered above)
+      const results = await this.pushNotificationService.sendSessionCompletedNotification(
+        userEmail,
+        agentId,
+        agentName,
+        sessionId,
+        success ? undefined : 'Session ended with errors'
+      );
 
       console.log(`🔔 [AgentManagementService] Push notification results:`, results);
       const successCount = results.filter(r => r.success).length;
       if (successCount > 0) {
         console.log(
-          `🔔 [AgentManagementService] Sent session ${success ? 'completed' : 'error'} push notification to ${successCount} device(s)`
+          `🔔 [AgentManagementService] Sent session completed push notification to ${successCount} device(s)`
         );
       } else if (results.length === 0) {
         console.log('🔔 [AgentManagementService] No devices registered for push notifications');

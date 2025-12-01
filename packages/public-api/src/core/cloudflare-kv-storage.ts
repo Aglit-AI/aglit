@@ -9,14 +9,12 @@ import type { KVNamespace } from '@cloudflare/workers-types';
  */
 export class CloudflareKVStorage implements StorageInterface {
   private kv: KVNamespace;
-  private namespace: string;
 
   constructor(config: CloudflareKVConfig & { kv: KVNamespace }) {
     this.kv = config.kv;
-    this.namespace = config.namespace;
   }
 
-  private makeKey(database: string, key: string): string {
+  private makeKey(_database: string, key: string): string {
     // For Cloudflare KV, we don't need to prefix with database name
     // The database concept is handled by using different KV namespaces
     return key;

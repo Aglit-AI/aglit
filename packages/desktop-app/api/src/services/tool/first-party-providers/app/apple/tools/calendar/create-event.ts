@@ -7,11 +7,11 @@ import { runEventKitCreate } from './eventkit-bridge';
  */
 export class CreateCalendarEventTool extends BaseAppleTool {
   get id(): string {
-    return 'p1_apple_create_calendar_event';
+    return 'p1_app_create_calendar_event';
   }
 
   get name(): string {
-    return 'p1_apple_create_calendar_event';
+    return 'p1_app_create_calendar_event';
   }
 
   get description(): string {

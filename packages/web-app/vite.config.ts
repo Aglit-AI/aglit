@@ -28,26 +28,32 @@ export default defineConfig(({ mode }) => ({
         target: process.env.PUBLIC_API_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
+        // Rewrite cookie domain for session cookies in dev
+        cookieDomainRewrite: { '*': '' },
       },
       '/remote-access/user': {
         target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
+        cookieDomainRewrite: { '*': '' },
       },
       '/remote-access/public': {
         target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
+        cookieDomainRewrite: { '*': '' },
       },
       '/agents': {
         target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
+        cookieDomainRewrite: { '*': '' },
       },
       '/remote-access/user/api/session/sync': {
         target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
+        cookieDomainRewrite: { '*': '' },
       },
     },
   },

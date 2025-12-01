@@ -427,7 +427,7 @@ const buildConversationFromEvents = (
             typeof meta['callId'] === 'string' ? (meta['callId'] as string).trim() : '';
           const callId = metaCallIdRaw.length > 0 ? metaCallIdRaw : null;
           if (callId) {
-            const callMatch = Array.from(toolStarts.entries()).find(([key, payload]) => {
+            const callMatch = Array.from(toolStarts.entries()).find(([_key, payload]) => {
               const payloadMeta =
                 (payload.metadata as Record<string, unknown> | null | undefined) ?? {};
               const payloadCallId =
@@ -985,7 +985,7 @@ export function useChatDialogController({
   const liveStreamHydrationStateRef = useRef<
     Record<string, { inflight: boolean; lastHydratedAt: number; hydratedOnce: boolean }>
   >({});
-  const pruneToolStreams = useCallback((targetSessionId: string) => {
+  const pruneToolStreams = useCallback((_targetSessionId: string) => {
     // No-op: All streams should persist after session ends
   }, []);
 
@@ -2726,6 +2726,52 @@ export function useChatDialogController({
           ]);
         }
         setPendingToolApproval(pausedAction);
+
+        // Show desktop notification for tool approval (Electron or Web)
+        const toolName = pausedAction.tool?.name || 'a tool';
+        const displayAgentName = resolvedAgent?.name || 'Agent';
+        const notificationTitle = 'Tool Approval Required';
+        const notificationBody = `${displayAgentName} needs your approval to use ${toolName}.`;
+
+        if (window.electronAPI?.showNotification) {
+          // Electron desktop app
+          window.electronAPI.showNotification({
+            title: notificationTitle,
+            body: notificationBody,
+            silent: false,
+          });
+        } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          // Web browser with permission granted - create notification with click handler
+          const chatUrl = `${window.location.origin}/chat?agentId=${encodeURIComponent(agentId)}&sessionId=${encodeURIComponent(trackedSessionId)}`;
+          const notification = new Notification(notificationTitle, {
+            body: notificationBody,
+            icon: '/logo.png',
+            tag: `tool-approval-${pausedAction.id}`,
+          });
+          notification.onclick = () => {
+            window.focus();
+            window.location.href = chatUrl;
+            notification.close();
+          };
+        } else if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+          // Web browser - request permission first, then show notification
+          const chatUrl = `${window.location.origin}/chat?agentId=${encodeURIComponent(agentId)}&sessionId=${encodeURIComponent(trackedSessionId)}`;
+          Notification.requestPermission().then(permission => {
+            if (permission === 'granted') {
+              const notification = new Notification(notificationTitle, {
+                body: notificationBody,
+                icon: '/logo.png',
+                tag: `tool-approval-${pausedAction.id}`,
+              });
+              notification.onclick = () => {
+                window.focus();
+                window.location.href = chatUrl;
+                notification.close();
+              };
+            }
+          });
+        }
+
         if (ENABLE_SESSION_DEBUG_LOGS) {
           sessionDebugLog('✅ [ChatDialogController] Set pendingToolApproval state');
         }

@@ -77,7 +77,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       async () =>
         (await import('./first-party-providers/browser/browser-provider')).BrowserProvider,
       async () => (await import('./first-party-providers/google/google-provider')).GoogleProvider,
-      async () => (await import('./first-party-providers/github/github-provider')).GitHubProvider,
+      // GitHub provider disabled - using MCP integrations instead
+      // async () => (await import('./first-party-providers/github/github-provider')).GitHubProvider,
       async () => (await import('./first-party-providers/app/apple/apple-provider')).AppleProvider,
       async () =>
         (await import('./first-party-providers/desktop/desktop-provider')).DesktopProvider,
@@ -89,17 +90,16 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       async () =>
         (await import('./first-party-providers/terminal/terminal-provider')).TerminalProvider,
       async () =>
-        (await import('./first-party-providers/agent-builder/agent-builder-provider'))
+        (await import('./first-party-providers/system/agent-builder-provider'))
           .AgentBuilderProvider,
       async () =>
-        (await import('./first-party-providers/browser-builder/browser-builder-provider'))
+        (await import('./first-party-providers/system/browser-builder-provider'))
           .BrowserBuilderProvider,
       async () =>
-        (await import('./first-party-providers/container-builder/container-builder-provider'))
+        (await import('./first-party-providers/system/container-builder-provider'))
           .ContainerBuilderProvider,
       async () =>
-        (await import('./first-party-providers/chat-builder/chat-builder-provider'))
-          .ChatBuilderProvider,
+        (await import('./first-party-providers/system/chat-builder-provider')).ChatBuilderProvider,
       async () => (await import('./first-party-providers/system/system-tools')).SystemToolsProvider,
       async () => (await import('./first-party-providers/asset/asset-provider')).AssetProvider,
     ];

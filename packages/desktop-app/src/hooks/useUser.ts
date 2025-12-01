@@ -62,7 +62,7 @@ export function useAllTools() {
   }, []);
 
   const getAvailableTools = useCallback(
-    async (userId: string): Promise<{ available: MCPTool[]; unavailable: MCPTool[] }> => {
+    async (_userId: string): Promise<{ available: MCPTool[]; unavailable: MCPTool[] }> => {
       try {
         setError(null);
         const response = await api.call<AvailableToolsResponse>({
@@ -157,7 +157,10 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
   },
   syncSubscriptionStatus: async () => {
     try {
-      if (typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__) {
+      // Skip subscription sync in remote chat modes (both public and user)
+      // The oauth/user endpoint only exists on the desktop app, not in the proxy
+      const chatMode = typeof window !== 'undefined' ? (window as any).__CHAT_MODE__ : null;
+      if (chatMode === 'public' || chatMode === 'user') {
         set({ isLoading: false });
         return;
       }

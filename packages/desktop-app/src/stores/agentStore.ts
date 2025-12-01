@@ -142,7 +142,8 @@ const isRemoteChatEnv = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
-  if ((window as any).__PUBLIC_CHAT_MODE__ === true) {
+  const chatMode = (window as any).__CHAT_MODE__;
+  if (chatMode === 'public' || chatMode === 'user') {
     return true;
   }
   const pathname = window.location?.pathname ?? '';

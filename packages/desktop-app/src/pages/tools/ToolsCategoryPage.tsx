@@ -46,6 +46,7 @@ import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
 import { ToolProvidersModal } from './ToolProvidersModal';
 import { ToolTestModal } from './ToolTestModal';
+import { CustomToolDocumentationDialog } from './components/CustomToolDocumentationDialog';
 import {
   ToolDocumentationDialog,
   ToolDocumentationSection,
@@ -639,7 +640,7 @@ const SecurityTabContent = React.memo(
     selectedTool,
     formState,
     onFormChange,
-    onOpenBrowserProfiles,
+    onOpenBrowserProfiles: _onOpenBrowserProfiles,
     onOpenTerminalProfiles,
   }: SecurityTabContentProps) => {
     const [terminalProfiles, setTerminalProfiles] = useState<ShellProfileSummary[]>([]);
@@ -2800,11 +2801,18 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       {/* Tool Providers Modal */}
       <ToolProvidersModal isOpen={isMcpSettingsOpen} onClose={() => setIsMcpSettingsOpen(false)} />
 
-      <ToolDocumentationDialog
-        isOpen={isDocumentationOpen}
-        onClose={() => setIsDocumentationOpen(false)}
-        sectionId={documentationSection ?? undefined}
-      />
+      {category === 'custom' ? (
+        <CustomToolDocumentationDialog
+          isOpen={isDocumentationOpen}
+          onClose={() => setIsDocumentationOpen(false)}
+        />
+      ) : (
+        <ToolDocumentationDialog
+          isOpen={isDocumentationOpen}
+          onClose={() => setIsDocumentationOpen(false)}
+          sectionId={documentationSection ?? undefined}
+        />
+      )}
 
       {showEnhanceChatDialog && (
         <ChatDialog

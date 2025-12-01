@@ -9,10 +9,10 @@
 /* Begin PBXBuildFile section */
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
 		3E461D99554A48A4959DE609 /* SplashScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = AA286B85B6C04FC6940260E9 /* SplashScreen.storyboard */; };
-		45B3C034BF46A9FE31B39EA0 /* ExpoModulesProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 236CDD24302E0A3A5FA067AE /* ExpoModulesProvider.swift */; };
-		45CCC1760664278E0FD293C9 /* libPods-AglitAI.a in Frameworks */ = {isa = PBXBuildFile; fileRef = F5C93D4136D3A78E256117C7 /* libPods-AglitAI.a */; };
-		7287BF126217A9D51602371E /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = C4EED2B3311A63682F4E0E7C /* PrivacyInfo.xcprivacy */; };
+		6CD5520EB71BF759A1060B25 /* ExpoModulesProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28AFBAAEAAE097457C2032FB /* ExpoModulesProvider.swift */; };
+		9FE9AFC49CC5BA3DA6ABD922 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1FB616719EF595AF6A03A302 /* PrivacyInfo.xcprivacy */; };
 		BB2F792D24A3F905000567C9 /* Expo.plist in Resources */ = {isa = PBXBuildFile; fileRef = BB2F792C24A3F905000567C9 /* Expo.plist */; };
+		C68674A5A3EFB0C3692462B1 /* libPods-AglitAI.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 8465DF555181CA90305F36DF /* libPods-AglitAI.a */; };
 		F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11748412D0307B40044C1D9 /* AppDelegate.swift */; };
 /* End PBXBuildFile section */
 
@@ -20,16 +20,16 @@
 		13B07F961A680F5B00A75B9A /* AglitAI.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AglitAI.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		13B07FB51A68108700A75B9A /* Images.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Images.xcassets; path = AglitAI/Images.xcassets; sourceTree = "<group>"; };
 		13B07FB61A68108700A75B9A /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = AglitAI/Info.plist; sourceTree = "<group>"; };
-		236CDD24302E0A3A5FA067AE /* ExpoModulesProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ExpoModulesProvider.swift; path = "Pods/Target Support Files/Pods-AglitAI/ExpoModulesProvider.swift"; sourceTree = "<group>"; };
+		1FB616719EF595AF6A03A302 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; name = PrivacyInfo.xcprivacy; path = AglitAI/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		28AFBAAEAAE097457C2032FB /* ExpoModulesProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ExpoModulesProvider.swift; path = "Pods/Target Support Files/Pods-AglitAI/ExpoModulesProvider.swift"; sourceTree = "<group>"; };
+		7748E981BB397C0271B59866 /* Pods-AglitAI.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-AglitAI.debug.xcconfig"; path = "Target Support Files/Pods-AglitAI/Pods-AglitAI.debug.xcconfig"; sourceTree = "<group>"; };
+		8465DF555181CA90305F36DF /* libPods-AglitAI.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-AglitAI.a"; sourceTree = BUILT_PRODUCTS_DIR; };
+		A9D25797B73F546271F4412B /* Pods-AglitAI.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-AglitAI.release.xcconfig"; path = "Target Support Files/Pods-AglitAI/Pods-AglitAI.release.xcconfig"; sourceTree = "<group>"; };
 		AA286B85B6C04FC6940260E9 /* SplashScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = SplashScreen.storyboard; path = AglitAI/SplashScreen.storyboard; sourceTree = "<group>"; };
-		B88F1F583712390C27B5780D /* Pods-AglitAI.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-AglitAI.release.xcconfig"; path = "Target Support Files/Pods-AglitAI/Pods-AglitAI.release.xcconfig"; sourceTree = "<group>"; };
 		BB2F792C24A3F905000567C9 /* Expo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; path = Expo.plist; sourceTree = "<group>"; };
-		C4EED2B3311A63682F4E0E7C /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; name = PrivacyInfo.xcprivacy; path = AglitAI/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
-		DE64813B083E1E6D60A91E58 /* Pods-AglitAI.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-AglitAI.debug.xcconfig"; path = "Target Support Files/Pods-AglitAI/Pods-AglitAI.debug.xcconfig"; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 		F11748412D0307B40044C1D9 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = AglitAI/AppDelegate.swift; sourceTree = "<group>"; };
 		F11748442D0722820044C1D9 /* AglitAI-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "AglitAI-Bridging-Header.h"; path = "AglitAI/AglitAI-Bridging-Header.h"; sourceTree = "<group>"; };
-		F5C93D4136D3A78E256117C7 /* libPods-AglitAI.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-AglitAI.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -37,7 +37,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				45CCC1760664278E0FD293C9 /* libPods-AglitAI.a in Frameworks */,
+				C68674A5A3EFB0C3692462B1 /* libPods-AglitAI.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -53,7 +53,7 @@
 				13B07FB51A68108700A75B9A /* Images.xcassets */,
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				AA286B85B6C04FC6940260E9 /* SplashScreen.storyboard */,
-				C4EED2B3311A63682F4E0E7C /* PrivacyInfo.xcprivacy */,
+				1FB616719EF595AF6A03A302 /* PrivacyInfo.xcprivacy */,
 			);
 			name = AglitAI;
 			sourceTree = "<group>";
@@ -62,27 +62,9 @@
 			isa = PBXGroup;
 			children = (
 				ED297162215061F000B7C4FE /* JavaScriptCore.framework */,
-				F5C93D4136D3A78E256117C7 /* libPods-AglitAI.a */,
+				8465DF555181CA90305F36DF /* libPods-AglitAI.a */,
 			);
 			name = Frameworks;
-			sourceTree = "<group>";
-		};
-		3C02C438C7109A9CD070BE1D /* Pods */ = {
-			isa = PBXGroup;
-			children = (
-				DE64813B083E1E6D60A91E58 /* Pods-AglitAI.debug.xcconfig */,
-				B88F1F583712390C27B5780D /* Pods-AglitAI.release.xcconfig */,
-			);
-			name = Pods;
-			path = Pods;
-			sourceTree = "<group>";
-		};
-		4F70555EF88CBBF6467FA1D9 /* ExpoModulesProviders */ = {
-			isa = PBXGroup;
-			children = (
-				E975209E2447ECD55836F0BD /* AglitAI */,
-			);
-			name = ExpoModulesProviders;
 			sourceTree = "<group>";
 		};
 		832341AE1AAA6A7D00B99B32 /* Libraries */ = {
@@ -99,8 +81,8 @@
 				832341AE1AAA6A7D00B99B32 /* Libraries */,
 				83CBBA001A601CBA00E9B192 /* Products */,
 				2D16E6871FA4F8E400B85C8A /* Frameworks */,
-				3C02C438C7109A9CD070BE1D /* Pods */,
-				4F70555EF88CBBF6467FA1D9 /* ExpoModulesProviders */,
+				B66898ED359D7CDA2AE6B0C8 /* Pods */,
+				E1804A15C458FD4040C4EDC5 /* ExpoModulesProviders */,
 			);
 			indentWidth = 2;
 			sourceTree = "<group>";
@@ -115,6 +97,16 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
+		B66898ED359D7CDA2AE6B0C8 /* Pods */ = {
+			isa = PBXGroup;
+			children = (
+				7748E981BB397C0271B59866 /* Pods-AglitAI.debug.xcconfig */,
+				A9D25797B73F546271F4412B /* Pods-AglitAI.release.xcconfig */,
+			);
+			name = Pods;
+			path = Pods;
+			sourceTree = "<group>";
+		};
 		BB2F792B24A3F905000567C9 /* Supporting */ = {
 			isa = PBXGroup;
 			children = (
@@ -124,12 +116,20 @@
 			path = AglitAI/Supporting;
 			sourceTree = "<group>";
 		};
-		E975209E2447ECD55836F0BD /* AglitAI */ = {
+		C42D740533B5071A74D4363A /* AglitAI */ = {
 			isa = PBXGroup;
 			children = (
-				236CDD24302E0A3A5FA067AE /* ExpoModulesProvider.swift */,
+				28AFBAAEAAE097457C2032FB /* ExpoModulesProvider.swift */,
 			);
 			name = AglitAI;
+			sourceTree = "<group>";
+		};
+		E1804A15C458FD4040C4EDC5 /* ExpoModulesProviders */ = {
+			isa = PBXGroup;
+			children = (
+				C42D740533B5071A74D4363A /* AglitAI */,
+			);
+			name = ExpoModulesProviders;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -140,13 +140,13 @@
 			buildConfigurationList = 13B07F931A680F5B00A75B9A /* Build configuration list for PBXNativeTarget "AglitAI" */;
 			buildPhases = (
 				08A4A3CD28434E44B6B9DE2E /* [CP] Check Pods Manifest.lock */,
-				22354CCBA1E08AB77B9D1706 /* [Expo] Configure project */,
+				97FC5CAC38DE0D15B0BD4C79 /* [Expo] Configure project */,
 				13B07F871A680F5B00A75B9A /* Sources */,
 				13B07F8C1A680F5B00A75B9A /* Frameworks */,
 				13B07F8E1A680F5B00A75B9A /* Resources */,
 				00DD1BFF1BD5951E006B06BC /* Bundle React Native code and images */,
 				800E24972A6A228C8D4807E9 /* [CP] Copy Pods Resources */,
-				BD107C1181803C4C95BAA967 /* [CP] Embed Pods Frameworks */,
+				A049B9DDA064D9A210BAAFA1 /* [CP] Embed Pods Frameworks */,
 			);
 			buildRules = (
 			);
@@ -166,8 +166,8 @@
 				LastUpgradeCheck = 1130;
 				TargetAttributes = {
 					13B07F861A680F5B00A75B9A = {
-						DevelopmentTeam = 8DVJD3J343;
 						LastSwiftMigration = 1250;
+						DevelopmentTeam = "8DVJD3J343";
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -198,7 +198,7 @@
 				BB2F792D24A3F905000567C9 /* Expo.plist in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
 				3E461D99554A48A4959DE609 /* SplashScreen.storyboard in Resources */,
-				7287BF126217A9D51602371E /* PrivacyInfo.xcprivacy in Resources */,
+				9FE9AFC49CC5BA3DA6ABD922 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -244,30 +244,6 @@
 			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
 			showEnvVarsInLog = 0;
 		};
-		22354CCBA1E08AB77B9D1706 /* [Expo] Configure project */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-				"$(SRCROOT)/.xcode.env",
-				"$(SRCROOT)/.xcode.env.local",
-				"$(SRCROOT)/AglitAI/AglitAI.entitlements",
-				"$(SRCROOT)/Pods/Target Support Files/Pods-AglitAI/expo-configure-project.sh",
-			);
-			name = "[Expo] Configure project";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-				"$(SRCROOT)/Pods/Target Support Files/Pods-AglitAI/ExpoModulesProvider.swift",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "# This script configures Expo modules and generates the modules provider file.\nbash -l -c \"./Pods/Target\\ Support\\ Files/Pods-AglitAI/expo-configure-project.sh\"\n";
-		};
 		800E24972A6A228C8D4807E9 /* [CP] Copy Pods Resources */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -312,7 +288,31 @@
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-AglitAI/Pods-AglitAI-resources.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
-		BD107C1181803C4C95BAA967 /* [CP] Embed Pods Frameworks */ = {
+		97FC5CAC38DE0D15B0BD4C79 /* [Expo] Configure project */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/.xcode.env",
+				"$(SRCROOT)/.xcode.env.local",
+				"$(SRCROOT)/AglitAI/AglitAI.entitlements",
+				"$(SRCROOT)/Pods/Target Support Files/Pods-AglitAI/expo-configure-project.sh",
+			);
+			name = "[Expo] Configure project";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(SRCROOT)/Pods/Target Support Files/Pods-AglitAI/ExpoModulesProvider.swift",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# This script configures Expo modules and generates the modules provider file.\nbash -l -c \"./Pods/Target\\ Support\\ Files/Pods-AglitAI/expo-configure-project.sh\"\n";
+		};
+		A049B9DDA064D9A210BAAFA1 /* [CP] Embed Pods Frameworks */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -342,7 +342,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */,
-				45B3C034BF46A9FE31B39EA0 /* ExpoModulesProvider.swift in Sources */,
+				6CD5520EB71BF759A1060B25 /* ExpoModulesProvider.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -351,15 +351,12 @@
 /* Begin XCBuildConfiguration section */
 		13B07F941A680F5B00A75B9A /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = DE64813B083E1E6D60A91E58 /* Pods-AglitAI.debug.xcconfig */;
+			baseConfigurationReference = 7748E981BB397C0271B59866 /* Pods-AglitAI.debug.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = AglitAI/AglitAI.entitlements;
-				CODE_SIGN_IDENTITY = "Apple Development";
-				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 8DVJD3J343;
 				ENABLE_BITCODE = NO;
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"$(inherited)",
@@ -385,20 +382,20 @@
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VERSIONING_SYSTEM = "apple-generic";
+				DEVELOPMENT_TEAM = "8DVJD3J343";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
 			};
 			name = Debug;
 		};
 		13B07F951A680F5B00A75B9A /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = B88F1F583712390C27B5780D /* Pods-AglitAI.release.xcconfig */;
+			baseConfigurationReference = A9D25797B73F546271F4412B /* Pods-AglitAI.release.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = AglitAI/AglitAI.entitlements;
-				CODE_SIGN_IDENTITY = "Apple Development";
-				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 8DVJD3J343;
 				INFOPLIST_FILE = AglitAI/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -418,6 +415,9 @@
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VERSIONING_SYSTEM = "apple-generic";
+				DEVELOPMENT_TEAM = "8DVJD3J343";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
 			};
 			name = Release;
 		};

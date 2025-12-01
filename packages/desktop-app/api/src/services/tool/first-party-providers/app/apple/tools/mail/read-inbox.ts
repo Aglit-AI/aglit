@@ -6,11 +6,11 @@ import { BaseMailTool } from './base-mail-tool';
  */
 export class ReadInboxTool extends BaseMailTool {
   get id(): string {
-    return 'p1_apple_read_inbox';
+    return 'p1_app_read_inbox';
   }
 
   get name(): string {
-    return 'p1_apple_read_inbox';
+    return 'p1_app_read_inbox';
   }
 
   get description(): string {
@@ -58,7 +58,7 @@ export class ReadInboxTool extends BaseMailTool {
       const mailboxInfo = await this.resolveMailbox(mailbox);
       if (!mailboxInfo) {
         return this.formatErrorResult(
-          `Mailbox '${mailbox}' could not be found. Try p1_apple_list_mailboxes for available options.`
+          `Mailbox '${mailbox}' could not be found. Try p1_app_list_mailboxes for available options.`
         );
       }
 
@@ -135,7 +135,7 @@ export class ReadInboxTool extends BaseMailTool {
           }
 
           lines.push(
-            `   Full content: use p1_apple_read_message with message_index=${offset + idx + 1}.`
+            `   Full content: use p1_app_read_message with message_index=${offset + idx + 1}.`
           );
           return lines.join('\n');
         })

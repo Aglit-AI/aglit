@@ -359,13 +359,13 @@ export async function renderChatPage({
   const serializedApiBasePath = JSON.stringify(apiBasePath).replace(/</g, '\\u003c');
 
   // Bootstrap script MUST be injected into <head> BEFORE the React bundle loads
-  // to set __PUBLIC_CHAT_MODE__ before agentStore.ts module initialization runs.
+  // to set __CHAT_MODE__ before agentStore.ts module initialization runs.
   // Previously injected at </body> which caused a race condition where the React
   // bundle would load and initialize stores before the flag was set.
   const injectedHeadScript = `
     <link rel="icon" href="/favicon.ico" />
     <script>
-      window.__PUBLIC_CHAT_MODE__ = true;
+      window.__CHAT_MODE__ = ${serializedScope};
       window.__AGENT_ID__ = ${serializedAgentId};
       window.__REMOTE_CHAT_SCOPE__ = ${serializedScope};
       window.__REMOTE_CHAT_BASE_PATH__ = ${serializedBasePath};

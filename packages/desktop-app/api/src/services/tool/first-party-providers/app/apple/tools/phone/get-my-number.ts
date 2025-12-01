@@ -9,11 +9,11 @@ interface PhoneEntry {
 
 export class GetMyNumberTool extends BaseAppleTool {
   get id(): string {
-    return 'p1_apple_get_my_number';
+    return 'p1_app_get_my_number';
   }
 
   get name(): string {
-    return 'p1_apple_get_my_number';
+    return 'p1_app_get_my_number';
   }
 
   get description(): string {

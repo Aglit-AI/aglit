@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   BUILDER_SHORTCUT_COPY,
   type BuilderShortcutKey,
+  type CreateUserWithOAuthRequest,
   DEFAULT_BUILD_SHORTCUT_ORDER,
   HOME_PAGE_COPY,
   type Provider,
@@ -699,9 +700,6 @@ export function AppPortalHomePage() {
             return;
           }
 
-          // Clear URL params immediately to prevent re-processing on navigation
-          window.history.replaceState({}, '', '/');
-
           const response = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -747,6 +745,10 @@ export function AppPortalHomePage() {
             });
           }
 
+          // Clear URL params now that OAuth is complete - this prevents re-processing
+          // IMPORTANT: Must be done AFTER fetch completes, not before, to avoid race condition
+          window.history.replaceState({}, '', '/');
+
           await checkAuth();
           oauthProcessingRef.current = false;
           return;
@@ -777,18 +779,21 @@ export function AppPortalHomePage() {
           return;
         }
 
-        // Clear URL params immediately to prevent re-processing on navigation
-        window.history.replaceState({}, '', '/');
-
         const redirectUri = getOAuthRedirectUri();
         console.log('🔐 [OAuth] Starting token exchange with code:', code.substring(0, 20) + '...');
         console.log('🔐 [OAuth] Redirect URI:', redirectUri);
+
+        const oauthRequest: CreateUserWithOAuthRequest = {
+          provider: 'google',
+          authorizationCode: code,
+          redirectUri,
+        };
 
         const response = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify({ authorizationCode: code, redirectUri }),
+          body: JSON.stringify(oauthRequest),
         });
 
         console.log('🔐 [OAuth] Response status:', response.status);
@@ -850,6 +855,11 @@ export function AppPortalHomePage() {
             console.warn('Failed to sync session cookie:', syncError);
           }
         }
+
+        // Clear URL params now that OAuth is complete - this prevents re-processing
+        // IMPORTANT: Must be done AFTER fetch completes, not before, to avoid race condition
+        // where useAuth's checkAuth() runs and gets 401 before cookies are set
+        window.history.replaceState({}, '', '/');
 
         setAuthError(null);
         await checkAuth();

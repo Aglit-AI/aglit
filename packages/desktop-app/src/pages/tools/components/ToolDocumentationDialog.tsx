@@ -1,23 +1,323 @@
 import { CopyableCodeSnippet } from '@/components/CopyableCodeSnippet';
 import { Dialog } from '@/components/Dialog';
+import api from '@/hooks/api';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronRight, Sparkles } from 'lucide-react';
+
+import { ToolListItem } from '../types';
 
 export type ToolDocumentationSection = 'shell-tools' | 'mcp-tools';
 
-type DocTabId = 'overview' | 'apis';
+type DocTabId =
+  | 'overview'
+  | 'browser'
+  | 'terminal'
+  | 'app'
+  | 'desktop'
+  | 'file'
+  | 'system'
+  | 'other';
 
-const DOC_TABS: Array<{ id: DocTabId; label: string }> = [
+const DOC_TABS: Array<{ id: DocTabId; label: string; devOnly?: boolean }> = [
   { id: 'overview', label: 'Overview' },
-  { id: 'apis', label: 'APIs' },
+  { id: 'browser', label: 'Browser API' },
+  { id: 'terminal', label: 'Terminal API' },
+  { id: 'app', label: 'App API' },
+  { id: 'desktop', label: 'Desktop API' },
+  { id: 'file', label: 'File API' },
+  { id: 'system', label: 'System API' },
+  { id: 'other', label: 'Other', devOnly: true },
 ];
+
+// Provider categories for categorizing tools
+const BROWSER_PROVIDERS = new Set(['browser']);
+const TERMINAL_PROVIDERS = new Set(['terminal', 'shell']);
+const APP_PROVIDERS = new Set(['app', 'apple', 'google']);
+const DESKTOP_PROVIDERS = new Set(['desktop']);
+const FILE_PROVIDERS = new Set(['file']);
+// System providers - all system-level tools (formerly builder tools are now p1_system_*)
+const SYSTEM_PROVIDERS = new Set([
+  'system',
+  'asset',
+  // Legacy provider ID patterns (from providerId field)
+  'chatbuilder',
+  'agentbuilder',
+  'browserbuilder',
+  'containerbuilder',
+  'appbuilder',
+  'agent-builder',
+  'browser-builder',
+  'container-builder',
+  'chat-builder',
+]);
 
 interface ToolDocumentationDialogProps {
   isOpen: boolean;
   onClose: () => void;
   sectionId?: string;
+}
+
+interface ExtendedToolInfo extends ToolListItem {
+  category: 'browser' | 'terminal' | 'app' | 'desktop' | 'file' | 'mcp' | 'system' | 'other';
+}
+
+// Extract first-party provider key from tool ID (e.g., p1_browser_navigate -> browser)
+function getFirstPartyProviderKey(tool: ToolListItem): string | null {
+  // Check metadata first
+  const metadataProvider = (
+    (tool.metadata?.firstPartyProvider ??
+      tool.metadata?.providerKey ??
+      tool.metadata?.originalProvider) as string | undefined
+  )
+    ?.toString()
+    .toLowerCase();
+  if (metadataProvider) {
+    return metadataProvider;
+  }
+
+  // Parse from tool ID: p1_<provider>_<action>
+  // All tools now follow this pattern (e.g., p1_system_list_agents, p1_browser_navigate)
+  const idSegments = (tool.id || '').toLowerCase().split('_');
+  if (idSegments.length >= 3 && idSegments[0] === 'p1') {
+    return idSegments[1];
+  }
+
+  return null;
+}
+
+// Determine tool category from provider info
+function getToolCategory(tool: ToolListItem): ExtendedToolInfo['category'] {
+  const providerName = (tool.providerName ?? '').toLowerCase();
+  const providerId = (tool.providerId ?? '').toLowerCase();
+  const providerType = (tool.providerType ?? '').toLowerCase();
+  const toolId = (tool.id ?? '').toLowerCase();
+  const providerKey = getFirstPartyProviderKey(tool);
+  const categories = new Set(
+    (tool.categories ?? []).map(c => (c ?? '').toLowerCase()).filter(Boolean)
+  );
+
+  // Skip MCP tools (they won't be shown in the docs)
+  if (providerType === 'mcp') {
+    return 'mcp';
+  }
+
+  // Check first-party provider key first (most reliable)
+  if (providerKey) {
+    if (BROWSER_PROVIDERS.has(providerKey)) return 'browser';
+    if (TERMINAL_PROVIDERS.has(providerKey)) return 'terminal';
+    if (DESKTOP_PROVIDERS.has(providerKey)) return 'desktop';
+    if (FILE_PROVIDERS.has(providerKey)) return 'file';
+    if (APP_PROVIDERS.has(providerKey)) return 'app';
+    if (SYSTEM_PROVIDERS.has(providerKey)) return 'system';
+  }
+
+  // Check provider name/id for browser first (most specific)
+  if (BROWSER_PROVIDERS.has(providerName) || providerId.includes('browser')) {
+    // But not browser builder - that's system
+    if (providerId.includes('browserbuilder')) return 'system';
+    return 'browser';
+  }
+
+  // Terminal
+  if (
+    TERMINAL_PROVIDERS.has(providerName) ||
+    providerId.includes('terminal') ||
+    providerId.includes('shell')
+  ) {
+    return 'terminal';
+  }
+
+  // Desktop (check before app since desktop is more specific)
+  if (DESKTOP_PROVIDERS.has(providerName) || providerId.includes('desktop')) {
+    return 'desktop';
+  }
+
+  // App (but not appbuilder - that's system)
+  if (APP_PROVIDERS.has(providerName) || providerId.includes('apple')) {
+    return 'app';
+  }
+  if (providerId.includes('app') && !providerId.includes('appbuilder')) {
+    return 'app';
+  }
+
+  // System providers
+  if (SYSTEM_PROVIDERS.has(providerName)) {
+    return 'system';
+  }
+
+  // Check categories
+  if (categories.has('browser')) return 'browser';
+  if (categories.has('terminal') || categories.has('shell')) return 'terminal';
+  if (categories.has('desktop')) return 'desktop';
+  if (categories.has('app')) return 'app';
+
+  // Check tool ID patterns
+  if (toolId.includes('browser') && !toolId.includes('browserbuilder')) return 'browser';
+  if (toolId.includes('terminal') || toolId.includes('shell')) return 'terminal';
+  if (toolId.includes('desktop')) return 'desktop';
+  if (toolId.includes('app') && !toolId.includes('appbuilder')) return 'app';
+
+  // Default to 'other' for anything that doesn't match - allows dev debugging
+  return 'other';
+}
+
+// Generate example curl for a tool
+function generateToolExample(tool: ToolListItem, baseUrl: string): string {
+  const args: Record<string, any> = {};
+
+  // Generate example arguments from input schema
+  if (tool.inputSchema?.properties) {
+    const props = tool.inputSchema.properties;
+    const required = new Set(tool.inputSchema.required || []);
+
+    for (const [key, schema] of Object.entries(props) as [string, any][]) {
+      // Skip internal/meta fields
+      if (key.startsWith('x_') || key.startsWith('_')) continue;
+
+      // Use example if provided, otherwise generate based on type
+      if (schema.example !== undefined) {
+        args[key] = schema.example;
+      } else if (schema.default !== undefined) {
+        args[key] = schema.default;
+      } else if (required.has(key)) {
+        // Generate placeholder for required fields
+        switch (schema.type) {
+          case 'string':
+            if (key.toLowerCase().includes('url')) {
+              args[key] = 'https://example.com';
+            } else if (key.toLowerCase().includes('path')) {
+              args[key] = '/path/to/file';
+            } else if (key.toLowerCase().includes('selector')) {
+              args[key] = 'button.submit';
+            } else {
+              args[key] = `<${key}>`;
+            }
+            break;
+          case 'number':
+          case 'integer':
+            args[key] = schema.minimum ?? 0;
+            break;
+          case 'boolean':
+            args[key] = false;
+            break;
+          case 'array':
+            args[key] = [];
+            break;
+          case 'object':
+            args[key] = {};
+            break;
+        }
+      }
+    }
+  }
+
+  const payload = {
+    jsonrpc: '2.0',
+    id: 'example',
+    params: {
+      name: tool.id,
+      arguments: args,
+    },
+    context: {
+      sessionId: 'my-session',
+      agentId: 'root-agent',
+    },
+  };
+
+  return [
+    `curl -X POST ${baseUrl}/agents/root-agent/tools/execute \\`,
+    "  -H 'Content-Type: application/json' \\",
+    `  -d '${JSON.stringify(payload, null, 2).replace(/'/g, "'\\''")}'`,
+  ].join('\n');
+}
+
+// Format JSON schema for display
+function formatSchema(schema: any): string {
+  if (!schema) return 'No schema defined';
+  return JSON.stringify(schema, null, 2);
+}
+
+// Tool card component with expandable details
+function ToolCard({ tool, baseUrl }: { tool: ToolListItem; baseUrl: string }) {
+  const [expanded, setExpanded] = useState(false);
+
+  const exampleCurl = useMemo(() => generateToolExample(tool, baseUrl), [tool, baseUrl]);
+  const inputSchemaStr = useMemo(() => formatSchema(tool.inputSchema), [tool.inputSchema]);
+  const outputSchemaStr = useMemo(() => formatSchema(tool.outputSchema), [tool.outputSchema]);
+
+  return (
+    <div className="rounded-xl border border-slate-700/60 bg-slate-900/40 overflow-hidden">
+      <button
+        type="button"
+        onClick={() => setExpanded(!expanded)}
+        className="w-full px-4 py-3 flex items-center gap-3 text-left hover:bg-slate-800/40 transition-colors"
+      >
+        {expanded ? (
+          <ChevronDown size={16} className="text-slate-400 flex-shrink-0" />
+        ) : (
+          <ChevronRight size={16} className="text-slate-400 flex-shrink-0" />
+        )}
+        <div className="flex-1 min-w-0">
+          <div className="font-mono text-sm text-sky-200 truncate">{tool.id}</div>
+          <div className="text-xs text-slate-400 truncate">
+            {tool.description || tool.shortDescription || 'No description'}
+          </div>
+        </div>
+      </button>
+
+      {expanded && (
+        <div className="px-4 pb-4 space-y-4 border-t border-slate-700/40">
+          {/* Description */}
+          {(tool.description || tool.shortDescription) && (
+            <div className="pt-3">
+              <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-1">
+                Description
+              </h4>
+              <p className="text-sm text-slate-400">{tool.description || tool.shortDescription}</p>
+            </div>
+          )}
+
+          {/* Input Schema */}
+          {tool.inputSchema && Object.keys(tool.inputSchema).length > 0 && (
+            <div>
+              <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-2">
+                Input Schema
+              </h4>
+              <div className="rounded-lg bg-slate-950/60 p-3 overflow-x-auto">
+                <pre className="text-xs text-slate-300 font-mono whitespace-pre-wrap">
+                  {inputSchemaStr}
+                </pre>
+              </div>
+            </div>
+          )}
+
+          {/* Output Schema */}
+          {tool.outputSchema && Object.keys(tool.outputSchema).length > 0 && (
+            <div>
+              <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-2">
+                Output Schema
+              </h4>
+              <div className="rounded-lg bg-slate-950/60 p-3 overflow-x-auto">
+                <pre className="text-xs text-slate-300 font-mono whitespace-pre-wrap">
+                  {outputSchemaStr}
+                </pre>
+              </div>
+            </div>
+          )}
+
+          {/* Example */}
+          <div>
+            <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-2">
+              Example
+            </h4>
+            <CopyableCodeSnippet code={exampleCurl} language="bash" />
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function ToolDocumentationDialog({
@@ -26,6 +326,8 @@ export function ToolDocumentationDialog({
   sectionId,
 }: ToolDocumentationDialogProps) {
   const [activeTab, setActiveTab] = useState<DocTabId>('overview');
+  const [tools, setTools] = useState<ToolListItem[]>([]);
+  const [loading, setLoading] = useState(false);
 
   const serverPortHint = useMemo(() => {
     if (typeof window !== 'undefined' && typeof (window as any) === 'object') {
@@ -50,92 +352,82 @@ export function ToolDocumentationDialog({
 
   const toolApiBaseUrl = useMemo(() => `http://localhost:${serverPortHint}`, [serverPortHint]);
 
-  const createToolCurl = useMemo(
-    () =>
-      [
-        `curl -X POST ${toolApiBaseUrl}/user/tools \\`,
-        "  -H 'Content-Type: application/json' \\",
-        "  -d '{",
-        '    "tool": {',
-        '      "name": "Docs Demo Tool",',
-        '      "description": "Echoes the provided text.",',
-        '      "categories": ["Shell"],',
-        '      "type": "script",',
-        '      "providerId": "custom",',
-        '      "body": {',
-        '        "kind": "code",',
-        '        "filePath": "main.sh",',
-        '        "language": "bash",',
-        '        "documentation": "Simple echo script"',
-        '      }',
-        '    },',
-        '    "testCases": []',
-        "  }'",
-      ].join('\n'),
-    [toolApiBaseUrl]
-  );
+  // Fetch tools when dialog opens
+  useEffect(() => {
+    if (!isOpen) return;
 
-  const updateToolCurl = useMemo(
-    () =>
-      [
-        `curl -X PUT ${toolApiBaseUrl}/user/tools/TOOL_ID \\`,
-        "  -H 'Content-Type: application/json' \\",
-        "  -d '{",
-        '    "tool": {',
-        '      "id": "TOOL_ID",',
-        '      "name": "Docs Demo Tool",',
-        '      "description": "Echo and uppercase text.",',
-        '      "categories": ["Shell"],',
-        '      "type": "script",',
-        '      "providerId": "custom",',
-        '      "body": {',
-        '        "kind": "code",',
-        '        "filePath": "main.sh",',
-        '        "language": "bash",',
-        '        "documentation": "Simple echo script"',
-        '      }',
-        '    },',
-        '    "testCases": []',
-        "  }'",
-      ].join('\n'),
-    [toolApiBaseUrl]
-  );
+    const fetchTools = async () => {
+      setLoading(true);
+      try {
+        const data: any = await api.call({ method: 'GET', path: '/user/tools' });
+        const builtinTools: ToolListItem[] = data.tools || [];
+        setTools(builtinTools);
+      } catch (err) {
+        console.error('Failed to fetch tools:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
 
-  const invokeToolCurl = useMemo(
-    () =>
-      [
-        `curl -X POST ${toolApiBaseUrl}/agents/root-agent/tools/execute \\`,
-        "  -H 'Content-Type: application/json' \\",
-        "  -d '{",
-        '    "jsonrpc": "2.0",',
-        '    "id": "docs-demo-run",',
-        '    "params": {',
-        '      "name": "TOOL_ID",',
-        '      "arguments": {',
-        '        "message": "Hello docs!",',
-        '        "x_aglit_ai_tool_reason": "Docs demo invocation"',
-        '      }',
-        '    },',
-        '    "context": {',
-        '      "sessionId": "docs-demo-session",',
-        '      "agentId": "root-agent"',
-        '    },',
-        '    "_meta": {',
-        '      "sessionId": "docs-demo-session",',
-        '      "conversationSessionId": "docs-demo-session",',
-        '      "stream": false',
-        '    }',
-        "  }'",
-      ].join('\n'),
-    [toolApiBaseUrl]
-  );
+    void fetchTools();
+  }, [isOpen]);
 
-  const deleteToolCurl = useMemo(
-    () => `curl -X DELETE ${toolApiBaseUrl}/user/tools/TOOL_ID`,
-    [toolApiBaseUrl]
-  );
+  // Categorize tools
+  const categorizedTools = useMemo(() => {
+    const browser: ToolListItem[] = [];
+    const terminal: ToolListItem[] = [];
+    const app: ToolListItem[] = [];
+    const desktop: ToolListItem[] = [];
+    const file: ToolListItem[] = [];
+    const system: ToolListItem[] = [];
+    const other: ToolListItem[] = [];
 
-  const listToolsCurl = useMemo(() => `curl -X GET ${toolApiBaseUrl}/user/tools`, [toolApiBaseUrl]);
+    for (const tool of tools) {
+      const category = getToolCategory(tool);
+      switch (category) {
+        case 'browser':
+          browser.push(tool);
+          break;
+        case 'terminal':
+          terminal.push(tool);
+          break;
+        case 'app':
+          app.push(tool);
+          break;
+        case 'desktop':
+          desktop.push(tool);
+          break;
+        case 'file':
+          file.push(tool);
+          break;
+        case 'system':
+          system.push(tool);
+          break;
+        case 'other':
+          other.push(tool);
+          break;
+        // Skip MCP tools - they're not shown in docs
+      }
+    }
+
+    return { browser, terminal, app, desktop, file, system, other };
+  }, [tools]);
+
+  // Update tab counts (filter out dev-only tabs in production)
+  const isDevMode = import.meta.env.DEV;
+  const tabsWithCounts = useMemo(() => {
+    return DOC_TABS.filter(tab => !tab.devOnly || isDevMode).map(tab => {
+      let count = 0;
+      if (tab.id === 'browser') count = categorizedTools.browser.length;
+      else if (tab.id === 'terminal') count = categorizedTools.terminal.length;
+      else if (tab.id === 'app') count = categorizedTools.app.length;
+      else if (tab.id === 'desktop') count = categorizedTools.desktop.length;
+      else if (tab.id === 'file') count = categorizedTools.file.length;
+      else if (tab.id === 'system') count = categorizedTools.system.length;
+      else if (tab.id === 'other') count = categorizedTools.other.length;
+      return { ...tab, count };
+    });
+  }, [categorizedTools, isDevMode]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -144,16 +436,18 @@ export function ToolDocumentationDialog({
     }
     // Map legacy sectionIds to appropriate tab
     if (sectionId) {
-      const apiSections = [
-        'create-tool',
-        'update-tool',
-        'invoke-tool',
-        'delete-tool',
-        'shell-tools',
-        'mcp-tools',
-      ];
-      if (apiSections.includes(sectionId)) {
-        setActiveTab('apis');
+      const tabMap: Record<string, DocTabId> = {
+        'shell-tools': 'terminal',
+        browser: 'browser',
+        terminal: 'terminal',
+        app: 'app',
+        desktop: 'desktop',
+        file: 'file',
+        system: 'system',
+        other: 'other',
+      };
+      if (tabMap[sectionId]) {
+        setActiveTab(tabMap[sectionId]);
       } else if (sectionId === 'overview') {
         setActiveTab('overview');
       }
@@ -164,25 +458,80 @@ export function ToolDocumentationDialog({
     setActiveTab(tabId);
   }, []);
 
+  const listToolsCurl = useMemo(() => `curl -X GET ${toolApiBaseUrl}/user/tools`, [toolApiBaseUrl]);
+
+  const invokeToolCurl = useMemo(
+    () =>
+      [
+        `curl -X POST ${toolApiBaseUrl}/agents/root-agent/tools/execute \\`,
+        "  -H 'Content-Type: application/json' \\",
+        "  -d '{",
+        '    "jsonrpc": "2.0",',
+        '    "id": "tool-invocation",',
+        '    "params": {',
+        '      "name": "TOOL_NAME",',
+        '      "arguments": {',
+        '        "x_aglit_ai_tool_reason": "Brief explanation of why this tool is being called",',
+        '        ...other arguments',
+        '      }',
+        '    },',
+        '    "context": {',
+        '      "sessionId": "my-session",',
+        '      "agentId": "root-agent"',
+        '    }',
+        "  }'",
+      ].join('\n'),
+    [toolApiBaseUrl]
+  );
+
+  const renderToolList = (toolList: ToolListItem[], emptyMessage: string) => {
+    if (loading) {
+      return (
+        <div className="flex items-center justify-center py-8">
+          <div className="flex items-center gap-3 text-slate-500">
+            <div className="w-5 h-5 border-2 border-slate-700 border-t-sky-400 rounded-full animate-spin" />
+            <span className="text-sm">Loading tools...</span>
+          </div>
+        </div>
+      );
+    }
+
+    if (toolList.length === 0) {
+      return (
+        <div className="text-center py-8 text-slate-500">
+          <p>{emptyMessage}</p>
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-3">
+        {toolList.map(tool => (
+          <ToolCard key={tool.id} tool={tool} baseUrl={toolApiBaseUrl} />
+        ))}
+      </div>
+    );
+  };
+
   return (
     <Dialog
       isOpen={isOpen}
       onClose={onClose}
-      maxWidth="3xl"
+      maxWidth="4xl"
       headerContent={
         <div className="flex flex-col gap-4 px-4 pt-4 sm:px-6 sm:pt-6">
           <div className="flex items-center gap-3">
             <Sparkles className="h-5 w-5 text-cyan-300" />
             <div>
-              <h2 className="text-xl font-semibold text-white">Tools reference</h2>
+              <h2 className="text-xl font-semibold text-white">Built-In Tools</h2>
               <p className="text-xs text-slate-400">
-                Create, update, and invoke custom tools via the Tools API.
+                Browse built-in tools and learn how to invoke them programmatically.
               </p>
             </div>
           </div>
           <div>
-            <div className="flex flex-nowrap items-center gap-2 overflow-x-auto border-b border-slate-800/60 pb-3 scrollbar-thin scrollbar-thumb-slate-700/70 scrollbar-track-transparent">
-              {DOC_TABS.map(tab => {
+            <div className="flex flex-nowrap items-center gap-1 overflow-x-auto border-b border-slate-800/60 pb-3 scrollbar-thin scrollbar-thumb-slate-700/70 scrollbar-track-transparent">
+              {tabsWithCounts.map(tab => {
                 const isActive = activeTab === tab.id;
                 const tabId = `tool-doc-tab-${tab.id}`;
                 const panelId = `tool-doc-panel-${tab.id}`;
@@ -195,13 +544,22 @@ export function ToolDocumentationDialog({
                     aria-selected={isActive}
                     type="button"
                     onClick={() => handleTabChange(tab.id)}
-                    className={`flex-shrink-0 rounded-t-lg border-b-2 px-4 py-2 text-sm font-semibold transition ${
+                    className={`flex-shrink-0 rounded-t-lg border-b-2 px-3 py-2 text-sm font-semibold transition flex items-center gap-1.5 ${
                       isActive
                         ? 'border-sky-400 text-sky-100'
                         : 'border-transparent text-slate-400 hover:text-slate-200'
                     }`}
                   >
                     {tab.label}
+                    {tab.count > 0 && (
+                      <span
+                        className={`text-xs px-1.5 py-0.5 rounded-full ${
+                          isActive ? 'bg-sky-500/30 text-sky-200' : 'bg-slate-700/50 text-slate-400'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -210,67 +568,35 @@ export function ToolDocumentationDialog({
         </div>
       }
     >
-      <div className="space-y-6 text-sm leading-relaxed text-blue-50/90">
+      <div className="space-y-6 text-sm leading-relaxed text-blue-50/90 max-h-[65vh] overflow-y-auto">
         {activeTab === 'overview' && (
           <>
             <section>
               <h3 className="text-base font-semibold text-sky-200 mb-2">What is a tool?</h3>
               <p>
-                Tools are reusable scripts that agents can invoke to perform tasks. Each tool lives
-                in{' '}
-                <code className="font-mono text-[11px] text-sky-200">
-                  ~/.aglit-ai/tools/&lt;tool-id&gt;/
-                </code>{' '}
-                and contains a <code className="font-mono text-[11px] text-sky-200">main.sh</code>{' '}
-                script that implements the tool logic.
+                Tools are reusable actions that agents can invoke to interact with browsers,
+                terminals, desktop apps, and system services. Built-in tools are first-party
+                capabilities bundled with the desktop app.
               </p>
-            </section>
-            <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Key concepts</h3>
-              <ul className="list-disc space-y-2 pl-5 text-blue-50/80">
-                <li>
-                  <span className="font-semibold text-white">Versioning.</span> The tool directory
-                  is a git repository. Every save in the UI commits a new version so you can inspect
-                  or roll back via the Versions tab.
-                </li>
-                <li>
-                  <span className="font-semibold text-white">Schemas.</span> The Input and Output
-                  tabs capture JSON Schema definitions that drive form rendering and help agents
-                  understand how to call the tool.
-                </li>
-                <li>
-                  <span className="font-semibold text-white">Security profiles.</span> Browser
-                  profiles and container profiles can be attached to tools for sandboxed execution.
-                </li>
-                <li>
-                  <span className="font-semibold text-white">Invoking other tools.</span> Custom
-                  tools can invoke any Built In tool (browser, terminal, desktop app) or MCP tool
-                  via the execute API. This allows you to compose complex workflows—for example, a
-                  script that navigates a browser, captures data, then processes it with a terminal
-                  command. Environment variables like{' '}
-                  <code className="font-mono text-[11px] text-sky-200">AGLIT_API_URL</code> are
-                  automatically available in{' '}
-                  <code className="font-mono text-[11px] text-sky-200">main.sh</code>.
-                </li>
-                <li>
-                  <span className="font-semibold text-white">Live streams.</span> Browser, terminal,
-                  and desktop tools automatically start live streams that appear in the UI.
-                </li>
-              </ul>
             </section>
             <section>
               <h3 className="text-base font-semibold text-sky-200 mb-2">Tool categories</h3>
               <ul className="list-disc space-y-2 pl-5 text-blue-50/80">
                 <li>
-                  <span className="font-semibold text-white">Built In.</span> First-party tools
-                  bundled with the desktop app including browser automation, terminal commands, and
-                  app controls.
+                  <span className="font-semibold text-white">Browser.</span> Automate web browsers
+                  with navigation, clicking, typing, screenshots, and JavaScript execution.
                 </li>
                 <li>
-                  <span className="font-semibold text-white">Custom.</span> Script-based tools you
-                  create. Custom tools can invoke any Built In or MCP tool via the execute API,
-                  enabling powerful compositions like browser automation combined with terminal
-                  commands.
+                  <span className="font-semibold text-white">Terminal.</span> Open terminal
+                  sessions, execute commands, and capture output.
+                </li>
+                <li>
+                  <span className="font-semibold text-white">App.</span> Control macOS applications
+                  via accessibility APIs, menus, and UI automation.
+                </li>
+                <li>
+                  <span className="font-semibold text-white">Desktop.</span> Low-level desktop
+                  control including cursor movement, clicking, and screen recording.
                 </li>
                 <li>
                   <span className="font-semibold text-white">MCP.</span> Tools provided by connected
@@ -279,153 +605,130 @@ export function ToolDocumentationDialog({
               </ul>
             </section>
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Environment variables</h3>
-              <p className="mb-2">
-                These environment variables are automatically available when your tool executes:
+              <h3 className="text-base font-semibold text-sky-200 mb-2">Custom tools</h3>
+              <p>
+                You can create custom script-based tools that compose multiple built-in tools. For
+                example, a custom tool could navigate to a website, extract data, then save it to a
+                file—all by invoking the appropriate built-in tools via the execute API.
               </p>
-              <ul className="list-disc space-y-1 pl-5 text-blue-50/80 text-xs">
-                <li>
-                  <code className="font-mono text-sky-200">AGLIT_AGENT_ID</code> – current agent ID
-                </li>
-                <li>
-                  <code className="font-mono text-sky-200">AGLIT_SESSION_ID</code> – current session
-                  ID for log grouping
-                </li>
-                <li>
-                  <code className="font-mono text-sky-200">AGLIT_SERVER_PORT</code> – Express server
-                  port
-                </li>
-                <li>
-                  <code className="font-mono text-sky-200">AGLIT_API_URL</code> – full API base URL
-                  (e.g., http://127.0.0.1:49117)
-                </li>
-                <li>
-                  <code className="font-mono text-sky-200">AGLIT_TOOL_ID</code> – the current tool's
-                  ID
-                </li>
-                <li>
-                  <code className="font-mono text-sky-200">AGLIT_TOOL_DIR</code> – path to the tool
-                  directory
-                </li>
-              </ul>
+              <p className="mt-2 text-xs text-slate-400">
+                Custom tools live in{' '}
+                <code className="font-mono text-sky-200">~/.aglit-ai/tools/&lt;tool-id&gt;/</code>{' '}
+                and are version-controlled with git.
+              </p>
+            </section>
+            <section>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">List all tools</h3>
+              <p className="mb-2">Fetch all available tools via the REST API:</p>
+              <CopyableCodeSnippet code={listToolsCurl} language="bash" />
+            </section>
+            <section>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">Invoking tools</h3>
+              <p className="mb-2">
+                All tools (built-in, custom, and MCP) are invoked through the same JSON-RPC
+                endpoint:
+              </p>
+              <CopyableCodeSnippet code={invokeToolCurl} language="bash" />
+              <p className="mt-2 text-xs text-slate-400">
+                Replace <code className="text-sky-200">TOOL_NAME</code> with the tool ID and provide
+                the appropriate arguments for that tool.
+              </p>
             </section>
           </>
         )}
-        {activeTab === 'apis' && (
+
+        {activeTab === 'browser' && (
           <>
-            <section className="space-y-2">
-              <h3 className="text-base font-semibold text-sky-200">List all tools</h3>
-              <p>Fetch all available tools including first-party and custom tools.</p>
-              <CopyableCodeSnippet code={listToolsCurl} language="bash" />
-              <p className="text-xs text-slate-400">
-                Returns an array of tool objects with their IDs, names, and configuration.
+            <section>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">Browser APIs</h3>
+              <p className="mb-4 text-slate-400">
+                Automate web browsers with Playwright-powered tools for navigation, interaction, and
+                capture. Click on a tool to see its schema and example.
               </p>
+              {renderToolList(categorizedTools.browser, 'No browser tools available')}
             </section>
-            <section className="space-y-2">
-              <h3 className="text-base font-semibold text-sky-200">Create a tool</h3>
-              <p>
-                Create a new custom tool record. After creating the metadata, use{' '}
-                <code className="font-mono text-[11px] text-sky-200">/system/write-tool-file</code>{' '}
-                to upload <code className="font-mono text-[11px] text-sky-200">main.sh</code> or
-                helper files.
+          </>
+        )}
+
+        {activeTab === 'terminal' && (
+          <>
+            <section>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">Terminal APIs</h3>
+              <p className="mb-4 text-slate-400">
+                Open terminal sessions, execute commands, and capture output with container
+                isolation support. Click on a tool to see its schema and example.
               </p>
-              <CopyableCodeSnippet code={createToolCurl} language="bash" />
-              <p className="text-xs text-slate-400">
-                The response contains the new tool ID that you can use for subsequent operations.
-              </p>
+              {renderToolList(categorizedTools.terminal, 'No terminal tools available')}
             </section>
-            <section className="space-y-2">
-              <h3 className="text-base font-semibold text-sky-200">Update a tool</h3>
-              <p>
-                Update metadata and schemas for an existing tool. Replace{' '}
-                <code className="text-sky-200">TOOL_ID</code> with the target tool.
+          </>
+        )}
+
+        {activeTab === 'app' && (
+          <>
+            <section>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">App APIs</h3>
+              <p className="mb-4 text-slate-400">
+                Control macOS applications via accessibility APIs, menu automation, and UI
+                interaction. Click on a tool to see its schema and example.
               </p>
-              <CopyableCodeSnippet code={updateToolCurl} language="bash" />
-              <p className="text-xs text-slate-400">
-                This PUT call commits a new tool version. Pair it with file updates when the
-                implementation changes.
-              </p>
+              {renderToolList(categorizedTools.app, 'No app tools available')}
             </section>
-            <section className="space-y-2">
-              <h3 className="text-base font-semibold text-sky-200">Invoke a tool</h3>
-              <p>
-                Use the JSON-RPC endpoint that powers the Tool Test modal. The{' '}
-                <code className="font-mono text-[11px] text-sky-200">context</code> object is
-                optional but providing a{' '}
-                <code className="font-mono text-[11px] text-sky-200">sessionId</code> keeps logs
-                grouped.
+          </>
+        )}
+
+        {activeTab === 'desktop' && (
+          <>
+            <section>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">Desktop APIs</h3>
+              <p className="mb-4 text-slate-400">
+                Low-level desktop control including cursor movement, clicking, dragging, and screen
+                recording. Click on a tool to see its schema and example.
               </p>
-              <CopyableCodeSnippet code={invokeToolCurl} language="bash" />
-              <p className="text-xs text-slate-400">
-                Replace <code className="text-sky-200">TOOL_ID</code> with the tool name and adjust
-                the arguments as needed.
-              </p>
+              {renderToolList(categorizedTools.desktop, 'No desktop tools available')}
             </section>
-            <section className="space-y-2">
-              <h3 className="text-base font-semibold text-sky-200">Delete a tool</h3>
-              <p>
-                Delete a tool and its entire directory. Append{' '}
-                <code className="font-mono text-[11px] text-sky-200">?version=&lt;n&gt;</code> to
-                only remove a historical revision.
+          </>
+        )}
+
+        {activeTab === 'file' && (
+          <>
+            <section>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">File APIs</h3>
+              <p className="mb-4 text-slate-400">
+                File operations including reading, writing, updating, and analyzing files. Click on
+                a tool to see its schema and example.
               </p>
-              <CopyableCodeSnippet code={deleteToolCurl} language="bash" />
-              <p className="text-xs text-slate-400">
-                Returns <code className="font-mono text-[11px]">204 No Content</code> on success.
-                Omitting version deletes the entire tool directory and its git history.
-              </p>
+              {renderToolList(categorizedTools.file, 'No file tools available')}
             </section>
-            <section className="space-y-2">
-              <h3 className="text-base font-semibold text-sky-200">Available HTTP APIs</h3>
-              <div className="rounded-xl border border-slate-700/60 bg-slate-900/40 overflow-hidden">
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-700/60 bg-slate-800/40">
-                      <th className="px-3 py-2 text-left font-semibold text-slate-300">
-                        Method & Path
-                      </th>
-                      <th className="px-3 py-2 text-left font-semibold text-slate-300">Purpose</th>
-                    </tr>
-                  </thead>
-                  <tbody className="text-slate-400">
-                    <tr className="border-b border-slate-800/40">
-                      <td className="px-3 py-2 font-mono text-sky-200">GET /user/tools</td>
-                      <td className="px-3 py-2">List first-party and custom tools.</td>
-                    </tr>
-                    <tr className="border-b border-slate-800/40">
-                      <td className="px-3 py-2 font-mono text-sky-200">POST /user/tools</td>
-                      <td className="px-3 py-2">Create a custom tool record.</td>
-                    </tr>
-                    <tr className="border-b border-slate-800/40">
-                      <td className="px-3 py-2 font-mono text-sky-200">PUT /user/tools/:toolId</td>
-                      <td className="px-3 py-2">Update metadata and schemas.</td>
-                    </tr>
-                    <tr className="border-b border-slate-800/40">
-                      <td className="px-3 py-2 font-mono text-sky-200">
-                        DELETE /user/tools/:toolId
-                      </td>
-                      <td className="px-3 py-2">Remove a version or the entire tool.</td>
-                    </tr>
-                    <tr className="border-b border-slate-800/40">
-                      <td className="px-3 py-2 font-mono text-sky-200">
-                        POST /system/write-tool-file
-                      </td>
-                      <td className="px-3 py-2">Write main.sh or helper files.</td>
-                    </tr>
-                    <tr className="border-b border-slate-800/40">
-                      <td className="px-3 py-2 font-mono text-sky-200">
-                        POST /system/read-tool-file
-                      </td>
-                      <td className="px-3 py-2">Fetch existing implementation files.</td>
-                    </tr>
-                    <tr>
-                      <td className="px-3 py-2 font-mono text-sky-200">
-                        POST /agents/:agentId/tools/execute
-                      </td>
-                      <td className="px-3 py-2">Execute any tool via JSON-RPC.</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+          </>
+        )}
+
+        {activeTab === 'system' && (
+          <>
+            <section>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">System APIs</h3>
+              <p className="mb-4 text-slate-400">
+                System-level tools for chat management, memory storage, file operations, agent
+                building, and other internal services. Click on a tool to see its schema and
+                example.
+              </p>
+              {renderToolList(categorizedTools.system, 'No system tools available')}
+            </section>
+          </>
+        )}
+
+        {activeTab === 'other' && isDevMode && (
+          <>
+            <section>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">Other APIs (Dev Only)</h3>
+              <p className="mb-4 text-slate-400">
+                Uncategorized tools that don't fall under any of the standard categories. This tab
+                is only visible in development mode to help identify tools that need proper
+                categorization.
+              </p>
+              {renderToolList(
+                categorizedTools.other,
+                'No uncategorized tools - all tools are properly categorized!'
+              )}
             </section>
           </>
         )}

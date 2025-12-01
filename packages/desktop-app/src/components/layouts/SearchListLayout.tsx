@@ -7,7 +7,7 @@ import { SearchListLayoutProps } from './types';
 export function SearchListLayout({
   children,
   selectedId,
-  onBack,
+  onBack: _onBack,
   className = '',
 }: SearchListLayoutProps) {
   const [listView, detailPanel] = children;

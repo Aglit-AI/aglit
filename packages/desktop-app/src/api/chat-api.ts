@@ -1,0 +1,771 @@
+/**
+ * ChatAPI - Unified API for chat operations across all contexts
+ *
+ * ============================================================================
+ * IMPORTANT: ALL CHAT-RELATED API CALLS MUST GO THROUGH THIS MODULE
+ * ============================================================================
+ *
+ * This module provides the ONLY correct way to generate URLs and make API calls
+ * for chat-related functionality. It automatically handles the complexity of:
+ *
+ * - Different URL structures per context (desktop, user-remote, public-remote)
+ * - Adding the correct `/remote-access/user/api` or `/remote-access/public/api` prefix
+ * - Agent ID resolution (explicit, from subdomain, from query params)
+ * - Session ID management
+ * - Authentication headers (OAuth, API keys, request signing)
+ *
+ * USAGE:
+ * ------
+ * // For URL generation (SSE streams, etc.):
+ * import { chatAPI } from '@/api/chat-api';
+ *
+ * const url = chatAPI.getActiveSessionsStreamUrl();
+ * const url = chatAPI.getSessionEventsStreamUrl(sessionId);
+ * const url = chatAPI.getProviderStreamUrl(agentId);
+ *
+ * // For API calls:
+ * const api = getChatAPI();
+ * await api.initSession({ agentId: 'my-agent' });
+ * await api.getChat(sessionId);
+ *
+ * // For auth headers:
+ * import { getRemoteUserAuthHeaders, getPublicChatApiKey } from '@/api/chat-api';
+ *
+ * DO NOT USE:
+ * -----------
+ * - Direct calls to getApiUrl() with manual path construction
+ * - Direct calls to ensureRemoteAgentContext() in consuming code
+ * - Hardcoded URL paths like '/chats/active/stream'
+ *
+ * These patterns will BREAK in remote contexts where paths need prefixing.
+ *
+ * CONTEXTS:
+ * ---------
+ * - 'desktop': Running in Electron, uses IPC or localhost REST
+ * - 'user-remote': Authenticated user via OAuth, paths prefixed with /remote-access/user/api
+ * - 'public-remote': Public chat via API key, paths prefixed with /remote-access/public/api
+ *
+ * FILES THAT USE THIS API:
+ * ------------------------
+ * - hooks/internal/sseSubscriptionManager.ts - Active sessions SSE stream
+ * - hooks/internal/sessionEventsManager.ts - Session events SSE stream
+ * - hooks/useProviderInvocationStream.ts - Provider invocation streaming
+ * - components/chat/dialog/useChatDialogController.ts - Chat operations
+ *
+ * ============================================================================
+ */
+
+import {
+  Chat,
+  REMOTE_ACCESS_USER_API_PREFIX,
+  REMOTE_ACCESS_PUBLIC_API_PREFIX,
+} from '@aglit-ai/types';
+
+import {
+  getApiBaseUrl,
+  getPublicChatApiKey,
+  getRemoteSessionId,
+  getRemoteSessionToken,
+  getRemoteUserAuthHeaders,
+} from '../config/api';
+import { getSigningHeaders } from '../utils/requestSigning';
+
+// ============================================================================
+// Types
+// ============================================================================
+
+export type ChatContext = 'desktop' | 'user-remote' | 'public-remote';
+
+export interface ChatAPIConfig {
+  /** Explicit agent ID (overrides auto-detection) */
+  agentId?: string | null;
+  /** Explicit session ID */
+  sessionId?: string | null;
+  /** Force a specific context (auto-detected if not provided) */
+  context?: ChatContext;
+}
+
+export interface InitSessionParams {
+  agentId: string;
+  provider?: string;
+  model?: string;
+  forkSessionId?: string;
+  context?: string;
+}
+
+export interface InitSessionResponse {
+  success: boolean;
+  sessionId: string;
+  provider?: string;
+  model?: string;
+  agentVersion?: number;
+  error?: string;
+}
+
+export interface GetChatResponse {
+  chat?: Chat;
+  messages?: any[];
+  sessionId?: string;
+  error?: string;
+}
+
+export interface StopChatResponse {
+  success: boolean;
+  error?: string;
+}
+
+export interface AuthCheckResponse {
+  authenticated: boolean;
+  requiresApiKey?: boolean;
+  error?: string;
+}
+
+export interface ChatSearchParams {
+  query: string;
+  limit?: number;
+  offset?: number;
+}
+
+// ============================================================================
+// Context Detection
+// ============================================================================
+
+const detectContext = (): ChatContext => {
+  if (typeof window === 'undefined') {
+    return 'desktop';
+  }
+
+  // Check for Electron IPC - if present, we're in the desktop app
+  if ((window as any).electronAPI && typeof (window as any).electronAPI === 'object') {
+    return 'desktop';
+  }
+
+  // Check for __CHAT_MODE__ which indicates the remote chat type: 'public' or 'user'
+  const chatMode = (window as any).__CHAT_MODE__;
+  if (chatMode === 'public') {
+    return 'public-remote';
+  }
+  if (chatMode === 'user') {
+    return 'user-remote';
+  }
+
+  // Check for explicit remote chat indicators (set by mobile WebView)
+  const hasRemoteBase =
+    (window as any).__REMOTE_CHAT_API_BASE_PATH__ || (window as any).__REMOTE_CHAT_BASE_PATH__;
+
+  if (hasRemoteBase) {
+    return 'user-remote';
+  }
+
+  // Default to desktop for local development (Vite dev server without Electron)
+  // Remote contexts must explicitly set window globals to enable remote API prefixing
+  return 'desktop';
+};
+
+const getAgentIdFromWindow = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  // Check injected agent ID
+  const injected = (window as any).__AGENT_ID__;
+  if (typeof injected === 'string' && injected.trim()) {
+    return injected.trim();
+  }
+
+  // Check meta tag
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="aglit-remote-agent-id"]');
+  if (meta?.content?.trim()) {
+    return meta.content.trim();
+  }
+
+  return null;
+};
+
+// ============================================================================
+// Request Helpers
+// ============================================================================
+
+/**
+ * Prefix a path with the appropriate remote access API prefix based on context.
+ * This handles URL construction internally without relying on window globals.
+ */
+const prefixPathForContext = (context: ChatContext, path: string): string => {
+  // Desktop context doesn't need prefixing
+  if (context === 'desktop') {
+    return path;
+  }
+
+  // Normalize path to start with /
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+
+  // Don't double-prefix if already prefixed
+  if (normalizedPath.startsWith('/remote-access/')) {
+    return normalizedPath;
+  }
+
+  // Add appropriate prefix based on context
+  const prefix =
+    context === 'public-remote' ? REMOTE_ACCESS_PUBLIC_API_PREFIX : REMOTE_ACCESS_USER_API_PREFIX;
+
+  return `${prefix}${normalizedPath}`;
+};
+
+/**
+ * Build a full URL for an API path based on context.
+ * Uses the context to determine the correct prefix instead of relying on window globals.
+ */
+const buildUrlForContext = (context: ChatContext, path: string): string => {
+  // Get base URL
+  const baseUrl = getApiBaseUrl().replace(/\/$/, '');
+
+  // Check if baseUrl already contains a remote access prefix
+  // This happens when __API_BASE_URL__ is set with the full path (e.g., from proxy worker)
+  const baseUrlHasRemotePrefix =
+    baseUrl.includes('/remote-access/user/api') || baseUrl.includes('/remote-access/public/api');
+
+  // If base URL already has the prefix, don't add it again
+  if (baseUrlHasRemotePrefix) {
+    const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+    return `${baseUrl}${normalizedPath}`;
+  }
+
+  const prefixedPath = prefixPathForContext(context, path);
+  return `${baseUrl}${prefixedPath}`;
+};
+
+const buildHeaders = async (
+  context: ChatContext,
+  _path: string, // Reserved for path-specific header logic
+  method: string,
+  body?: any
+): Promise<Record<string, string>> => {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+
+  // Add remote user auth headers
+  const remoteAuthHeaders = getRemoteUserAuthHeaders();
+  Object.assign(headers, remoteAuthHeaders);
+
+  // Add remote session token
+  const sessionToken = getRemoteSessionToken();
+  if (sessionToken) {
+    headers['X-Aglit-Remote-Session'] = sessionToken;
+  }
+
+  // Add public chat API key
+  if (context === 'public-remote') {
+    const apiKey = getPublicChatApiKey();
+    if (apiKey) {
+      headers['x-api-key'] = apiKey;
+    }
+  }
+
+  // Add request signing for mutating requests
+  const isMutating = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
+  const remoteSessionId = getRemoteSessionId();
+
+  if (isMutating && remoteSessionId) {
+    try {
+      const signingHeaders = await getSigningHeaders(remoteSessionId, body ?? null);
+      if (signingHeaders) {
+        headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+        headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+      }
+    } catch (err) {
+      console.warn('[ChatAPI] Failed to sign request:', err);
+    }
+  }
+
+  return headers;
+};
+
+const makeRequest = async <T>(
+  context: ChatContext,
+  method: string,
+  path: string,
+  body?: any
+): Promise<T> => {
+  // In desktop context, use IPC if available
+  if (context === 'desktop' && typeof window !== 'undefined') {
+    const electronAPI = (window as any).electronAPI;
+    if (electronAPI?.invoke) {
+      try {
+        return await electronAPI.invoke('api', {
+          method,
+          path,
+          body,
+        });
+      } catch (ipcError) {
+        console.error(`[ChatAPI] IPC failed for ${method} ${path}:`, ipcError);
+        throw ipcError;
+      }
+    }
+  }
+
+  // Use REST
+  const headers = await buildHeaders(context, path, method, body);
+  const url = buildUrlForContext(context, path);
+
+  const response = await fetch(url, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+    credentials: 'include',
+  });
+
+  if (!response.ok) {
+    let errorBody: any;
+    try {
+      errorBody = await response.json();
+    } catch {
+      errorBody = await response.text().catch(() => null);
+    }
+
+    const errorMessage =
+      errorBody?.error?.message ||
+      errorBody?.error ||
+      (typeof errorBody === 'string' ? errorBody : null) ||
+      `HTTP ${response.status} ${response.statusText}`;
+
+    const error = new Error(errorMessage);
+    (error as any).status = response.status;
+    (error as any).body = errorBody;
+    throw error;
+  }
+
+  return response.json();
+};
+
+// ============================================================================
+// ChatAPI Class
+// ============================================================================
+
+export class ChatAPI {
+  private context: ChatContext;
+  private agentId: string | null;
+  private sessionId: string | null;
+
+  constructor(config: ChatAPIConfig = {}) {
+    this.context = config.context ?? detectContext();
+    this.agentId = config.agentId ?? getAgentIdFromWindow();
+    this.sessionId = config.sessionId ?? null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Configuration
+  // ---------------------------------------------------------------------------
+
+  /** Get the current context */
+  getContext(): ChatContext {
+    return this.context;
+  }
+
+  /** Get the resolved agent ID */
+  getAgentId(): string | null {
+    return this.agentId;
+  }
+
+  /** Set the agent ID */
+  setAgentId(agentId: string | null): void {
+    this.agentId = agentId;
+  }
+
+  /** Get the current session ID */
+  getSessionId(): string | null {
+    return this.sessionId;
+  }
+
+  /** Set the session ID */
+  setSessionId(sessionId: string | null): void {
+    this.sessionId = sessionId;
+  }
+
+  /** Check if we're in a remote context */
+  isRemote(): boolean {
+    return this.context !== 'desktop';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Session Initialization
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Initialize a new chat session.
+   *
+   * This is the unified entry point for starting a chat. It handles:
+   * - Agent ID validation (prevents system agents like 'root-agent')
+   * - Proper URL construction per context
+   * - Session forking if forkSessionId is provided
+   *
+   * IMPORTANT: In remote contexts (public/user), the endpoint is `/chats/init`
+   * with agentId as a query param. The server transforms this to the internal
+   * `/agents/:agentId/sessions/init` endpoint.
+   *
+   * In desktop context, we call `/agents/:agentId/sessions/init` directly.
+   */
+  async initSession(params: InitSessionParams): Promise<InitSessionResponse> {
+    const { agentId, provider, model, forkSessionId, context } = params;
+
+    // Validate agent ID
+    if (!agentId || agentId.trim().length === 0) {
+      throw new Error('Agent ID is required for session initialization');
+    }
+
+    const normalizedAgentId = agentId.trim();
+
+    // Build the endpoint path based on context
+    // - Desktop: /agents/:agentId/sessions/init (direct call to main server)
+    // - Remote: /chats/init?agentId=... (proxied through remote-access server)
+    let path: string;
+    if (this.context === 'desktop') {
+      path = `/agents/${encodeURIComponent(normalizedAgentId)}/sessions/init`;
+    } else {
+      // Remote contexts use /chats/init - server transforms to /agents/:agentId/sessions/init
+      path = `/chats/init?agentId=${encodeURIComponent(normalizedAgentId)}`;
+    }
+
+    const body: Record<string, any> = {};
+    if (provider) body.provider = provider;
+    if (model) body.model = model;
+    if (forkSessionId) body.forkSessionId = forkSessionId;
+    if (context) body.context = context;
+
+    const response = await makeRequest<InitSessionResponse>(this.context, 'POST', path, body);
+
+    // Store the session ID
+    if (response.success && response.sessionId) {
+      this.sessionId = response.sessionId;
+    }
+
+    return response;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Chat History
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Get chat/session details and history.
+   *
+   * @param sessionId - The session ID to fetch (uses stored sessionId if not provided)
+   * @param agentId - Optional agent ID for query param (uses stored agentId if not provided)
+   */
+  async getChat(sessionId?: string, agentId?: string): Promise<GetChatResponse> {
+    const targetSessionId = sessionId ?? this.sessionId;
+    if (!targetSessionId) {
+      throw new Error('Session ID is required');
+    }
+
+    const targetAgentId = agentId ?? this.agentId;
+
+    // Build path: /chats/:sessionId[?agentId=...]
+    let path = `/chats/${encodeURIComponent(targetSessionId)}`;
+    if (targetAgentId) {
+      path = `${path}?agentId=${encodeURIComponent(targetAgentId)}`;
+    }
+
+    return makeRequest<GetChatResponse>(this.context, 'GET', path);
+  }
+
+  /**
+   * List all chats.
+   */
+  async listChats(): Promise<{ chats: Chat[] }> {
+    const path = this.appendAgentIdParam('/chats');
+    return makeRequest<{ chats: Chat[] }>(this.context, 'GET', path);
+  }
+
+  /**
+   * Search chats.
+   */
+  async searchChats(params: ChatSearchParams): Promise<{ chats: Chat[] }> {
+    const queryParams = new URLSearchParams();
+    queryParams.set('query', params.query);
+    if (params.limit) queryParams.set('limit', params.limit.toString());
+    if (params.offset) queryParams.set('offset', params.offset.toString());
+
+    const path = this.appendAgentIdParam(`/chats/search?${queryParams.toString()}`);
+    return makeRequest<{ chats: Chat[] }>(this.context, 'GET', path);
+  }
+
+  /**
+   * Delete a chat.
+   */
+  async deleteChat(sessionId?: string): Promise<{ success: boolean }> {
+    const targetSessionId = sessionId ?? this.sessionId;
+    if (!targetSessionId) {
+      throw new Error('Session ID is required');
+    }
+
+    const path = `/chats/${encodeURIComponent(targetSessionId)}`;
+    return makeRequest<{ success: boolean }>(this.context, 'DELETE', path);
+  }
+
+  /**
+   * Update chat title.
+   */
+  async updateChatTitle(title: string, sessionId?: string): Promise<{ success: boolean }> {
+    const targetSessionId = sessionId ?? this.sessionId;
+    if (!targetSessionId) {
+      throw new Error('Session ID is required');
+    }
+
+    const path = `/chats/${encodeURIComponent(targetSessionId)}/title`;
+    return makeRequest<{ success: boolean }>(this.context, 'PUT', path, { title });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Session Control
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Stop a running chat session.
+   */
+  async stopChat(sessionId?: string): Promise<StopChatResponse> {
+    const targetSessionId = sessionId ?? this.sessionId;
+    if (!targetSessionId) {
+      throw new Error('Session ID is required');
+    }
+
+    const path = `/chats/${encodeURIComponent(targetSessionId)}/stop`;
+    return makeRequest<StopChatResponse>(this.context, 'POST', path);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Authentication
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Check authentication status.
+   */
+  async checkAuth(): Promise<AuthCheckResponse> {
+    const path = '/chats/auth';
+    try {
+      return await makeRequest<AuthCheckResponse>(this.context, 'GET', path);
+    } catch (err: any) {
+      if (err.status === 401) {
+        return { authenticated: false, requiresApiKey: true };
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Authenticate with API key (public chat only).
+   */
+  async authenticateWithApiKey(apiKey: string): Promise<AuthCheckResponse> {
+    if (this.context !== 'public-remote') {
+      throw new Error('API key authentication is only available in public chat mode');
+    }
+
+    const path = '/chats/auth';
+    return makeRequest<AuthCheckResponse>(this.context, 'POST', path, { apiKey });
+  }
+
+  // ---------------------------------------------------------------------------
+  // SSE Stream URLs
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Append agentId query parameter to path if available.
+   * Used for remote contexts where agentId identifies the target agent.
+   */
+  private appendAgentIdParam(path: string): string {
+    const agentId = this.agentId ?? getAgentIdFromWindow();
+    if (!agentId) {
+      return path;
+    }
+    const separator = path.includes('?') ? '&' : '?';
+    return `${path}${separator}agentId=${encodeURIComponent(agentId)}`;
+  }
+
+  /**
+   * Get the URL for the active sessions SSE stream.
+   * Used by sseSubscriptionManager to subscribe to session updates.
+   */
+  getActiveSessionsStreamUrl(): string {
+    const path = this.appendAgentIdParam('/chats/active/stream');
+    return buildUrlForContext(this.context, path);
+  }
+
+  /**
+   * Get the URL for session events SSE stream.
+   * Used by sessionEventsManager to subscribe to individual session events.
+   */
+  getSessionEventsStreamUrl(sessionId: string): string {
+    const path = this.appendAgentIdParam(`/chats/${encodeURIComponent(sessionId)}/events/stream`);
+    return buildUrlForContext(this.context, path);
+  }
+
+  /**
+   * Get the URL for provider invocation streaming.
+   * Used by useProviderInvocationStream for chat responses.
+   *
+   * @param agentId - The agent ID (used when not in public chat mode)
+   */
+  getProviderStreamUrl(agentId?: string | null): string {
+    // In public chat mode, agent ID is derived from subdomain
+    const basePath =
+      this.context === 'public-remote'
+        ? '/chats/current/stream'
+        : `/chats/${agentId ?? 'default'}/stream`;
+
+    const path = this.appendAgentIdParam(basePath);
+    return buildUrlForContext(this.context, path);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Messaging
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Send a message to the chat.
+   *
+   * Note: This returns a streaming response. For full streaming support,
+   * use the dedicated streaming methods in useChatDialogController.
+   */
+  async sendMessage(
+    message: string,
+    agentId?: string,
+    sessionId?: string
+  ): Promise<{ success: boolean; sessionId?: string }> {
+    const targetAgentId = agentId ?? this.agentId;
+    const targetSessionId = sessionId ?? this.sessionId;
+
+    if (!targetAgentId) {
+      throw new Error('Agent ID is required for sending messages');
+    }
+
+    const path = `/agents/${encodeURIComponent(targetAgentId)}/send`;
+    const body: Record<string, any> = {
+      message,
+    };
+
+    if (targetSessionId) {
+      body.sessionId = targetSessionId;
+    }
+
+    return makeRequest<{ success: boolean; sessionId?: string }>(this.context, 'POST', path, body);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Queue (User Remote Only)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Get queue position for a session (user remote only).
+   */
+  async getQueuePosition(sessionId?: string): Promise<{ position: number; total: number }> {
+    if (this.context !== 'user-remote') {
+      throw new Error('Queue position is only available in user remote mode');
+    }
+
+    const targetSessionId = sessionId ?? this.sessionId;
+    if (!targetSessionId) {
+      throw new Error('Session ID is required');
+    }
+
+    const path = `/chats/${encodeURIComponent(targetSessionId)}/queue`;
+    return makeRequest<{ position: number; total: number }>(this.context, 'GET', path);
+  }
+}
+
+// ============================================================================
+// Factory Functions
+// ============================================================================
+
+/**
+ * Create a ChatAPI instance with automatic context detection.
+ */
+export const createChatAPI = (config: ChatAPIConfig = {}): ChatAPI => {
+  return new ChatAPI(config);
+};
+
+/**
+ * Create a ChatAPI instance for desktop context.
+ */
+export const createDesktopChatAPI = (agentId?: string): ChatAPI => {
+  return new ChatAPI({ context: 'desktop', agentId });
+};
+
+/**
+ * Create a ChatAPI instance for user remote context.
+ */
+export const createUserRemoteChatAPI = (agentId: string): ChatAPI => {
+  return new ChatAPI({ context: 'user-remote', agentId });
+};
+
+/**
+ * Create a ChatAPI instance for public remote context.
+ * Agent ID is typically resolved from subdomain in this context.
+ */
+export const createPublicRemoteChatAPI = (agentId?: string): ChatAPI => {
+  return new ChatAPI({ context: 'public-remote', agentId });
+};
+
+// ============================================================================
+// Singleton Instance
+// ============================================================================
+
+/**
+ * Global ChatAPI instance with automatic context detection.
+ *
+ * IMPORTANT: All chat-related API calls should go through this singleton or
+ * use the factory functions above. This ensures consistent URL generation
+ * across desktop, user-remote, and public-remote contexts.
+ *
+ * Usage:
+ * - For URL generation: chatAPI.getActiveSessionsStreamUrl(), chatAPI.getSessionEventsStreamUrl(sessionId)
+ * - For API calls: chatAPI.initSession(), chatAPI.getChat(), etc.
+ * - For auth headers: getRemoteUserAuthHeaders() (re-exported below)
+ */
+let _chatAPIInstance: ChatAPI | null = null;
+
+export const getChatAPI = (): ChatAPI => {
+  if (!_chatAPIInstance) {
+    _chatAPIInstance = new ChatAPI();
+  }
+  return _chatAPIInstance;
+};
+
+/**
+ * Shorthand for getChatAPI() - use this in most cases.
+ */
+export const chatAPI = {
+  get instance(): ChatAPI {
+    return getChatAPI();
+  },
+
+  // Convenience methods that delegate to the singleton
+  getActiveSessionsStreamUrl(): string {
+    return getChatAPI().getActiveSessionsStreamUrl();
+  },
+
+  getSessionEventsStreamUrl(sessionId: string): string {
+    return getChatAPI().getSessionEventsStreamUrl(sessionId);
+  },
+
+  getProviderStreamUrl(agentId?: string | null): string {
+    return getChatAPI().getProviderStreamUrl(agentId);
+  },
+
+  isRemote(): boolean {
+    return getChatAPI().isRemote();
+  },
+
+  getContext(): ChatContext {
+    return getChatAPI().getContext();
+  },
+};
+
+// ============================================================================
+// Re-exports for Convenience
+// ============================================================================
+
+// Re-export auth helpers so consumers don't need to import from config/api
+export { getRemoteUserAuthHeaders, getPublicChatApiKey } from '../config/api';
+
+// Re-export context detection utilities
+export { detectContext, getAgentIdFromWindow };

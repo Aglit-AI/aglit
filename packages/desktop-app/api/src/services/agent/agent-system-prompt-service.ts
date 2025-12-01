@@ -86,7 +86,7 @@ export function buildSystemPromptWithAssets(
   const memoriesSection = memories ? formatMemoriesForSystemPrompt(memories) : null;
 
   // Check if evaluation tool is enabled
-  const EVALUATION_TOOL_ID = 'p1_agent_builder_submit_evaluation';
+  const EVALUATION_TOOL_ID = 'p1_system_submit_evaluation';
   const hasEvaluationEnabled = agent.toolIds?.includes(EVALUATION_TOOL_ID) ?? false;
 
   // Check if memory tools are enabled

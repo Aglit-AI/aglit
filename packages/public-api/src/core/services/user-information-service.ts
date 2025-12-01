@@ -10,7 +10,6 @@ import {
   UpdateUserResponse,
   GetUserResponse,
   DeleteUserResponse,
-  Plan,
   OAuthProvider,
 } from '@aglit-ai/types';
 

@@ -13,14 +13,14 @@ export const REMOTE_ACCESS_ROUTES = {
   public: {
     apiPrefix: REMOTE_ACCESS_PUBLIC_API_PREFIX,
     sessionSync: `${REMOTE_ACCESS_PUBLIC_API_PREFIX}/session/sync`,
-    sessionHistory: `${REMOTE_ACCESS_PUBLIC_API_PREFIX}/sessions/:sessionId/history`,
+    chatHistory: `${REMOTE_ACCESS_PUBLIC_API_PREFIX}/chats/:sessionId`,
     chats: `${REMOTE_ACCESS_PUBLIC_API_PREFIX}/chats`,
     activeChatsStream: `${REMOTE_ACCESS_PUBLIC_API_PREFIX}/chats/active/stream`,
   },
   user: {
     apiPrefix: REMOTE_ACCESS_USER_API_PREFIX,
     sessionSync: `${REMOTE_ACCESS_USER_API_PREFIX}/session/sync`,
-    sessionHistory: `${REMOTE_ACCESS_USER_API_PREFIX}/sessions/:sessionId/history`,
+    chatHistory: `${REMOTE_ACCESS_USER_API_PREFIX}/chats/:sessionId`,
     agents: `${REMOTE_ACCESS_USER_API_PREFIX}/agents`,
     chats: `${REMOTE_ACCESS_USER_API_PREFIX}/chats`,
     chatQueue: `${REMOTE_ACCESS_USER_API_PREFIX}/chats/:sessionId/queue`,

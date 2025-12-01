@@ -35,8 +35,8 @@ export function ToolCard({
   onToolContextChange,
   isMandatory = false,
   disabled = false,
-  requireApproval = false,
-  requireReason = false,
+  requireApproval: _requireApproval = false,
+  requireReason: _requireReason = false,
 }: ToolCardProps) {
   // Approval is required when autoExecute is explicitly false
   const approvalEnabled = toolContext?.autoExecute === false;

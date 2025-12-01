@@ -243,25 +243,6 @@ const rewriteApiBaseBootstrap = (
   return output;
 };
 
-const addAgentIdParam = (path: string, agentId: string | null): string => {
-  if (!agentId) {
-    return path;
-  }
-  const [withoutFragment, fragment] = path.split('#');
-  const [pathname, queryString] = withoutFragment.split('?');
-  const params = new URLSearchParams(queryString ?? '');
-  params.set('agentId', agentId);
-  const query = params.toString();
-  let rewritten = pathname;
-  if (query) {
-    rewritten += `?${query}`;
-  }
-  if (fragment !== undefined) {
-    rewritten += `#${fragment}`;
-  }
-  return rewritten;
-};
-
 const normalizeScopedPrefix = (value: string): string =>
   value.replace(/\/remote-access\/{2,}/g, '/remote-access/');
 
@@ -286,7 +267,7 @@ const ensureScopePrefixedPath = (rawPath: string, scopePrefix: string): string =
   return `${normalizedScope}${normalized}`;
 };
 
-const rewriteAssetUrls = (html: string, agentId: string | null, scopePrefix: string): string => {
+const rewriteAssetUrls = (html: string, _agentId: string | null, scopePrefix: string): string => {
   const encodePath = (rawPath: string): string => ensureScopePrefixedPath(rawPath, scopePrefix);
 
   const shouldRewritePath = (value: string): boolean => {
@@ -328,9 +309,9 @@ const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]
 
 const rewriteInternalApiUrls = (
   html: string,
-  staticPrefix: string,
+  _staticPrefix: string,
   apiPrefix: string,
-  agentId: string | null
+  _agentId: string | null
 ): string => {
   let output = html;
 
@@ -1023,20 +1004,6 @@ const respondWithError = (c: HonoRequestContext, content: ErrorPageContent, nonc
   const response = c.html(html, status);
   applySecurityHeaders(response.headers, effectiveNonce, allowedOrigins);
   return response;
-};
-
-const isCloudflareTunnelError = (status: number, body: string): boolean => {
-  if (status >= 520 && status <= 530) {
-    return true;
-  }
-  const normalized = body.toLowerCase();
-  return (
-    normalized.includes('cloudflare') &&
-    (normalized.includes('error 1016') ||
-      normalized.includes('unable to resolve') ||
-      normalized.includes('origin') ||
-      normalized.includes('resolving'))
-  );
 };
 
 const createScopedServiceMiddleware = (): MiddlewareHandler => {
@@ -1808,9 +1775,12 @@ const serveStaticChatPage = async (
       }
     </style>`;
 
+  // __CHAT_MODE__ indicates the remote chat context: 'public' or 'user'
+  // - 'public': API key authenticated, uses /remote-access/public/api paths
+  // - 'user': OAuth authenticated, uses /remote-access/user/api paths
   const bootstrapScript = `
     <script nonce="${nonce}">
-      window.__PUBLIC_CHAT_MODE__ = true;
+      window.__CHAT_MODE__ = ${JSON.stringify(scope)};
       window.__REMOTE_CHAT_SCOPE__ = ${JSON.stringify(scope)};
       window.__AGENT_ID__ = ${safeJson(agentId)};
       window.__REMOTE_CHAT_BASE_PATH__ = ${safeJson(basePath)};
@@ -1843,7 +1813,6 @@ const serveStaticChatPage = async (
 };
 
 const handleChatRequest = async (c: HonoRequestContext) => {
-  const start = Date.now();
   const nonce = generateNonce();
   const url = new URL(c.req.url);
   const userChatMatch = url.pathname.match(/^\/agents\/([^/]+)\/chats(?:\/([^/]+))?$/);
@@ -2098,6 +2067,17 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         await response.body?.cancel();
         response = await executeFetch();
       }
+      // Handle 304 Not Modified - pass through directly without body
+      // HTTP 304 responses must not have a body per the spec
+      if (response.status === 304) {
+        const headers = new Headers(response.headers);
+        if (currentAgentBaseUrl) {
+          headers.set('x-aglit-proxied-origin', currentAgentBaseUrl);
+        }
+        setAgentContextCookie(headers, agentId, hasDevOrigins(parseAllowedOrigins(env)));
+        return new Response(null, { status: 304, headers });
+      }
+
       if (!response.ok) {
         const bodyText = await response.text().catch(() => '');
         const normalizedBody = bodyText.toLowerCase();

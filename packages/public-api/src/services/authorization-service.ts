@@ -3,7 +3,7 @@
  * Handles Google and Apple OAuth verification, session creation, and cookie validation
  */
 
-import type { OAuthProvider, User } from '@aglit-ai/types';
+import type { User } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
 
 interface AuthSession {

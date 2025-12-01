@@ -13,11 +13,11 @@ import { BaseAppleTool } from '../../base-apple-tool';
  */
 export class ListCalendarsTool extends BaseAppleTool {
   get id(): string {
-    return 'p1_apple_list_calendars';
+    return 'p1_app_list_calendars';
   }
 
   get name(): string {
-    return 'p1_apple_list_calendars';
+    return 'p1_app_list_calendars';
   }
 
   get description(): string {

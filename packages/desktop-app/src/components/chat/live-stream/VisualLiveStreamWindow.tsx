@@ -20,16 +20,13 @@ import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { LiveStreamInteractionMode, VisualStreamWindowProps } from './live-stream-props';
-import { PREVIEW_HEIGHT, PREVIEW_HEIGHT_SIDE } from './live-stream-props';
+import { PREVIEW_HEADER_HEIGHT, PREVIEW_HEIGHT, PREVIEW_HEIGHT_SIDE } from './live-stream-props';
 import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
 
 /**
  * Props for VisualLiveStreamWindow.
  */
 export type VisualLiveStreamWindowProps = VisualStreamWindowProps;
-
-// Style constants for preview variant
-const PREVIEW_HEADER_HEIGHT = 40;
 
 /**
  * Extract visual frames from the event's frames array.
@@ -635,8 +632,11 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Update frame rate when mode changes
   // Interact mode: 2 FPS (500ms interval), Replay mode: 0.5 FPS (2000ms interval)
+  // Only call capture-settings API when stream is actively running
+  const isStreamRunning = status === 'running';
+
   useEffect(() => {
-    if (!hasInteractionContext || !sessionId || !windowId) return;
+    if (!hasInteractionContext || !sessionId || !windowId || !isStreamRunning) return;
 
     const intervalMs = isInteractive ? 500 : 2000;
     const path =
@@ -655,7 +655,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
     // Cleanup: Reset to default rate when component unmounts or mode changes to replay
     return () => {
-      if (isInteractive) {
+      if (isInteractive && isStreamRunning) {
         const resetBody =
           streamType === 'browser'
             ? { sessionId, everyNthFrame: 3 }
@@ -666,7 +666,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         });
       }
     };
-  }, [isInteractive, hasInteractionContext, sessionId, windowId, streamType]);
+  }, [isInteractive, hasInteractionContext, sessionId, windowId, streamType, isStreamRunning]);
 
   // ============================================================================
   // Zoom and Pan Handlers (for full variant, non-interactive mode)

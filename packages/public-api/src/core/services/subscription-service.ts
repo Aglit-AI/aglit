@@ -180,8 +180,6 @@ export class SubscriptionService implements ISubscriptionService {
     const proPriceId = this.env?.STRIPE_PRO_PRICE_ID;
     const businessPriceId = this.env?.STRIPE_BUSINESS_PRICE_ID;
     const enterprisePriceId = this.env?.STRIPE_ENTERPRISE_PRICE_ID;
-    const domainName = this.env?.DOMAIN_NAME || 'localhost:3000';
-
     // Determine price ID based on plan
     let priceId: string;
     switch (newPlan) {

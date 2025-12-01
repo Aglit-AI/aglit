@@ -10,7 +10,8 @@ import { useThemeStore } from './stores/themeStore';
 
 // Check if we're in remote chat mode early (before splash timing)
 const isRemoteChatMode =
-  (window as any).__PUBLIC_CHAT_MODE__ ||
+  (window as any).__CHAT_MODE__ === 'public' ||
+  (window as any).__CHAT_MODE__ === 'user' ||
   window.location.pathname.startsWith('/public-') ||
   window.location.pathname.includes('/remote-access');
 

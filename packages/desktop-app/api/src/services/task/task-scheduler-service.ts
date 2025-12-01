@@ -835,7 +835,7 @@ export class TaskSchedulerService {
       `Requesting agent ${node.config.agentId} to draft response for node ${node.id}`
     );
 
-    const result = await this.toolsProviderService.executeTool('p1_agent_builder_test_agent', {
+    const result = await this.toolsProviderService.executeTool('p1_system_test_agent', {
       agentId: node.config.agentId,
       prompts: [prompt],
       maxPrompts: 1,

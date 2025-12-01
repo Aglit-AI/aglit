@@ -23,7 +23,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Container as ContainerIcon,
-  Crown,
   Download,
   Earth,
   Home,
@@ -50,7 +49,6 @@ import { Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
 import { ChatDialog } from './chat/dialog/ChatDialog';
-import { SettingsCard, settingsCardButtonClass } from './settings/SettingsCard';
 import { DependencySetupCard, ProviderSetupCard } from './settings/SetupStatusCard';
 
 interface SidebarProps {
@@ -98,6 +96,9 @@ export function Sidebar({
     }
   }, [agentIds]);
   const { isOpen: showUserModal, openSettings, closeSettings } = useSettingsStore();
+  const [settingsTab, setSettingsTab] = React.useState<
+    'anywhere' | 'subscription' | 'provider' | 'dependencies' | 'updates' | 'data'
+  >('anywhere');
   const [_canonicalProvider, setProvider] = React.useState<Provider>('claude');
   const [savedModel, setSavedModel] = React.useState<string | null>(null);
   const [builderAccessEnabled, setBuilderAccessEnabled] = React.useState(false);
@@ -912,7 +913,7 @@ export function Sidebar({
                       conversation: SessionConversation;
                     }>({
                       method: 'GET',
-                      path: `/sessions/${sessionId}?agentId=${agentId}`,
+                      path: `/chats/${sessionId}?agentId=${agentId}`,
                     });
 
                     if (result.success && result.conversation) {
@@ -1004,205 +1005,149 @@ export function Sidebar({
       >
         <div className="max-w-3xl mx-auto">
           {/* User Profile Header */}
-          <div className="flex items-center gap-3 mb-6 pb-6 border-b border-blue-400/20">
-            <div className="w-12 h-12 rounded-full overflow-hidden bg-gradient-to-r from-blue-500 to-cyan-500 flex items-center justify-center text-white font-medium text-lg">
-              {profilePicture ? (
-                <img
-                  src={profilePicture}
-                  alt={
-                    `${user?.firstName ?? ''} ${user?.lastName ?? ''}`.trim() ||
-                    'User profile picture'
-                  }
-                  className="w-full h-full object-cover"
-                />
-              ) : user ? (
-                `${user.firstName?.charAt(0) ?? ''}${user.lastName?.charAt(0) ?? ''}`
-              ) : (
-                'G'
-              )}
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-full overflow-hidden bg-gradient-to-r from-blue-500 to-cyan-500 flex items-center justify-center text-white font-medium text-lg">
+                {profilePicture ? (
+                  <img
+                    src={profilePicture}
+                    alt={
+                      `${user?.firstName ?? ''} ${user?.lastName ?? ''}`.trim() ||
+                      'User profile picture'
+                    }
+                    className="w-full h-full object-cover"
+                  />
+                ) : user ? (
+                  `${user.firstName?.charAt(0) ?? ''}${user.lastName?.charAt(0) ?? ''}`
+                ) : (
+                  'G'
+                )}
+              </div>
+              <div>
+                <h3 className="text-lg font-semibold text-blue-100">
+                  {user ? `${user.firstName} ${user.lastName}` : 'Guest'}
+                </h3>
+                <p className="text-sm text-blue-100/70">
+                  {user
+                    ? `${
+                        subscription.plan === 'Free'
+                          ? 'Free'
+                          : subscription.plan === 'Pro'
+                            ? 'Pro'
+                            : subscription.plan === 'Business'
+                              ? 'Business'
+                              : subscription.plan === 'Enterprise'
+                                ? 'Enterprise'
+                                : 'Free'
+                      } Plan • ${user.email}`
+                    : 'Not signed in'}
+                </p>
+              </div>
             </div>
-            <div>
-              <h3 className="text-lg font-semibold text-blue-100">
-                {user ? `${user.firstName} ${user.lastName}` : 'Guest'}
-              </h3>
-              <p className="text-sm text-blue-100/70">
-                {user
-                  ? `${
-                      subscription.plan === 'Free'
-                        ? 'Free'
-                        : subscription.plan === 'Pro'
-                          ? 'Pro'
-                          : subscription.plan === 'Business'
-                            ? 'Business'
-                            : subscription.plan === 'Enterprise'
-                              ? 'Enterprise'
-                              : 'Free'
-                    } Plan • ${user.email}`
-                  : 'Not signed in'}
-              </p>
-            </div>
+            {/* Sign in buttons - shown when not logged in */}
+            {!user ? (
+              <div className="flex flex-row items-center gap-2">
+                <button
+                  onClick={handleGoogleSignIn}
+                  disabled={isSigningIn}
+                  className="px-3 py-2 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50 rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-sm"
+                  title="Sign in with Google"
+                >
+                  {isSigningIn ? (
+                    <div className="w-4 h-4 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+                  ) : (
+                    <>
+                      <svg className="w-4 h-4" viewBox="0 0 24 24">
+                        <path
+                          fill="#4285F4"
+                          d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                        />
+                        <path
+                          fill="#EA4335"
+                          d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                        />
+                      </svg>
+                      Google
+                    </>
+                  )}
+                </button>
+                <button
+                  onClick={handleAppleSignIn}
+                  disabled={isSigningIn}
+                  className="px-3 py-2 text-xs font-medium text-white bg-black hover:bg-gray-900 disabled:opacity-50 rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-sm"
+                  title="Sign in with Apple"
+                >
+                  {isSigningIn ? (
+                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  ) : (
+                    <>
+                      <svg className="w-4 h-4" viewBox="0 0 24 24">
+                        <path
+                          fill="white"
+                          d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"
+                        />
+                      </svg>
+                      Apple
+                    </>
+                  )}
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={handleSignOut}
+                className="px-3 py-2 text-xs font-medium text-blue-100 bg-slate-800/50 hover:bg-slate-800/70 border border-blue-400/30 rounded-lg transition-colors"
+              >
+                Sign out
+              </button>
+            )}
           </div>
 
-          <div className="max-h-[60vh] overflow-y-auto pr-1 space-y-4">
-            {/* Updates Section - Moved to top */}
-            {isElectron ? (
-              <section className="h-full">
-                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 flex flex-col h-full">
-                  <div className="flex items-center gap-2 mb-2">
-                    <Download size={16} className="text-blue-300" />
-                    <h4 className="text-md font-medium text-blue-100">Updates</h4>
-                  </div>
-                  <div className="flex items-start justify-between gap-3 text-sm text-blue-100">
-                    <div>
-                      <p>Aglit AI v{appVersion || '0.4.0'}</p>
-                      <p className="text-xs text-blue-100/60">
-                        {updateStatus.updateDownloaded
-                          ? 'Update ready to install'
-                          : updateStatus.isDownloading
-                            ? 'Downloading update...'
-                            : updateStatus.isChecking
-                              ? 'Checking for updates...'
-                              : updateStatus.version
-                                ? `Update available: v${updateStatus.version}`
-                                : 'Application is up to date'}
-                      </p>
-                    </div>
-                    {updateStatus.updateDownloaded && (
-                      <CheckCircle size={16} className="text-green-400 flex-shrink-0" />
-                    )}
-                  </div>
-                  <br />
-                  {!updateStatus.updateDownloaded && (
-                    <button
-                      onClick={
-                        updateStatus.version
-                          ? () => {
-                              // Download update if version is available
-                              window.electronAPI?.updater?.downloadUpdate?.();
-                            }
-                          : handleCheckForUpdates
-                      }
-                      disabled={
-                        isCheckingUpdates || updateStatus.isChecking || updateStatus.isDownloading
-                      }
-                      className={`mt-auto pt-3 px-3 py-1.5 text-xs text-white rounded-md transition-all flex items-center gap-1.5 justify-center ${
-                        updateStatus.version
-                          ? 'bg-gradient-to-r from-blue-600 via-purple-600 to-pink-600 hover:from-blue-700 hover:via-purple-700 hover:to-pink-700 shadow-lg'
-                          : 'bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400'
-                      }`}
-                    >
-                      <Download
-                        size={12}
-                        className={
-                          isCheckingUpdates || updateStatus.isChecking || updateStatus.isDownloading
-                            ? 'animate-pulse'
-                            : ''
-                        }
-                      />
-                      {isCheckingUpdates || updateStatus.isChecking
-                        ? 'Checking...'
-                        : updateStatus.isDownloading
-                          ? 'Downloading...'
-                          : updateStatus.version
-                            ? 'Update'
-                            : 'Check for Updates'}
-                    </button>
-                  )}
-                </div>
-              </section>
-            ) : (
-              <section className="h-full">
-                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 flex items-center justify-center text-xs text-blue-100/60 h-full">
-                  Desktop app required to manage updates.
-                </div>
-              </section>
-            )}
-
-            {/* Subscription and Anywhere Access - Same Row */}
-            <div className="grid grid-cols-2 gap-4">
-              <SettingsCard
-                className="h-full"
-                icon={<Crown size={16} className="text-blue-300" />}
-                title="Subscription"
-                bodyClassName="space-y-2"
-                footer={
-                  !user ? (
-                    <p className="text-xs text-slate-400 text-center">Login required</p>
-                  ) : subscription.plan !== 'Enterprise' ? (
-                    <UpgradePlanDialog
-                      currentTier={
-                        subscription.plan === 'Free'
-                          ? 'free'
-                          : subscription.plan === 'Pro'
-                            ? 'pro'
-                            : subscription.plan === 'Business'
-                              ? 'business'
-                              : 'enterprise'
-                      }
-                      currentPlan={subscription.plan}
-                      size="sm"
-                      variant="primary-light"
-                      className={`${settingsCardButtonClass} shine-button`}
-                    >
-                      Upgrade
-                    </UpgradePlanDialog>
-                  ) : undefined
-                }
+          {/* Settings Tabs */}
+          <div className="flex border-b border-blue-400/30 overflow-x-auto">
+            {[
+              { id: 'anywhere' as const, label: 'Anywhere Access' },
+              { id: 'subscription' as const, label: 'Subscription' },
+              { id: 'provider' as const, label: 'AI Provider' },
+              { id: 'dependencies' as const, label: 'Dependencies' },
+              { id: 'updates' as const, label: 'Updates' },
+              { id: 'data' as const, label: 'Data' },
+            ].map(tab => (
+              <button
+                key={tab.id}
+                onClick={() => setSettingsTab(tab.id)}
+                className={`px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap border-b-2 -mb-[1px] ${
+                  settingsTab === tab.id
+                    ? 'text-blue-100 border-blue-400'
+                    : 'text-blue-100/50 border-transparent hover:text-blue-100/80 hover:border-blue-400/30'
+                }`}
               >
-                {user ? (
-                  <>
-                    <p className="text-sm font-medium text-blue-100">
-                      {subscription.plan === 'Free'
-                        ? 'Free Plan'
-                        : subscription.plan === 'Pro'
-                          ? 'Pro Plan'
-                          : subscription.plan === 'Business'
-                            ? 'Business Plan'
-                            : subscription.plan === 'Enterprise'
-                              ? 'Enterprise Plan'
-                              : 'Current Plan'}
-                    </p>
-                    <p className="text-xs text-blue-100/60">
-                      {subscription.plan === 'Free'
-                        ? 'Upgrade to unlock premium features and rights to commercialize.'
-                        : 'Includes MCP publishing, enhanced sharing, and pro support.'}
-                    </p>
-                  </>
-                ) : (
-                  <p className="text-xs text-blue-100/60">
-                    Sign in to manage your subscription and unlock premium features.
-                  </p>
-                )}
-              </SettingsCard>
+                {tab.label}
+              </button>
+            ))}
+          </div>
 
-              <SettingsCard
-                className="h-full"
-                icon={<Earth size={16} className="text-blue-300" />}
-                title="Anywhere Access"
-                bodyClassName="space-y-2 text-xs text-blue-100/70"
-                footer={
-                  user ? (
-                    <button
-                      type="button"
-                      onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
-                      disabled={isSavingBuilderAccess}
-                      className={`${settingsCardButtonClass} border-blue-400/40 bg-blue-500/10 text-blue-100 hover:bg-blue-500/20`}
-                    >
-                      {builderAccessEnabled ? 'Disable Anywhere Access' : 'Enable Anywhere Access'}
-                    </button>
-                  ) : (
-                    <p className="text-xs text-slate-400 text-center">Login required</p>
-                  )
-                }
-              >
-                <p>Allow agents to run from the web and mobile apps using secure remote access.</p>
+          <div className="max-h-[50vh] overflow-y-auto pr-1 pt-4">
+            {/* Anywhere Access Tab */}
+            {settingsTab === 'anywhere' && (
+              <div className="space-y-4">
+                <p className="text-sm text-blue-100/70">
+                  Allow agents to run from the web and mobile apps using secure remote access.
+                </p>
                 <p className="text-sm text-blue-100">
                   Status:{' '}
                   <span className="font-semibold">
                     {builderAccessEnabled ? 'Enabled' : 'Disabled'}
                   </span>
                 </p>
-                {builderAccessEnabled ? (
+                {builderAccessEnabled && (
                   <div className="flex items-center justify-between gap-3 rounded-xl border border-blue-500/30 bg-blue-500/10 px-3 py-3">
                     <div className="space-y-1">
                       <p className="text-xs font-semibold text-blue-100">
@@ -1228,169 +1173,215 @@ export function Sidebar({
                       />
                     </button>
                   </div>
-                ) : (
-                  <p className="text-[11px] text-blue-100/60">
-                    Enable Anywhere Access to configure two-factor verification for remote clients.
-                  </p>
                 )}
-                {!user ? (
-                  <p className="text-xs text-blue-100/60">
+                {user ? (
+                  <button
+                    type="button"
+                    onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
+                    disabled={isSavingBuilderAccess}
+                    className="px-4 py-2 text-xs font-medium text-blue-100 bg-blue-500/20 hover:bg-blue-500/30 border border-blue-400/40 rounded-lg transition-colors"
+                  >
+                    {builderAccessEnabled ? 'Disable Anywhere Access' : 'Enable Anywhere Access'}
+                  </button>
+                ) : (
+                  <p className="text-xs text-slate-400">
                     Sign in to enable Anywhere Access for your agents.
                   </p>
-                ) : null}
-              </SettingsCard>
-            </div>
+                )}
+              </div>
+            )}
 
-            {/* AI Provider and System Dependencies - Same Row */}
-            <div className="grid grid-cols-2 gap-4">
+            {/* Subscription Tab */}
+            {settingsTab === 'subscription' && (
+              <div className="space-y-4">
+                {user ? (
+                  <>
+                    <p className="text-sm font-medium text-blue-100">
+                      {subscription.plan === 'Free'
+                        ? 'Free Plan'
+                        : subscription.plan === 'Pro'
+                          ? 'Pro Plan'
+                          : subscription.plan === 'Business'
+                            ? 'Business Plan'
+                            : subscription.plan === 'Enterprise'
+                              ? 'Enterprise Plan'
+                              : 'Current Plan'}
+                    </p>
+                    <p className="text-sm text-blue-100/70">
+                      {subscription.plan === 'Free'
+                        ? 'Upgrade to unlock premium features and rights to commercialize.'
+                        : 'Includes MCP publishing, enhanced sharing, and pro support.'}
+                    </p>
+                    {subscription.plan !== 'Enterprise' && (
+                      <UpgradePlanDialog
+                        currentTier={
+                          subscription.plan === 'Free'
+                            ? 'free'
+                            : subscription.plan === 'Pro'
+                              ? 'pro'
+                              : subscription.plan === 'Business'
+                                ? 'business'
+                                : 'enterprise'
+                        }
+                        currentPlan={subscription.plan}
+                        size="sm"
+                        variant="primary-light"
+                        className="px-4 py-2 text-xs font-medium text-blue-100 bg-blue-500/20 hover:bg-blue-500/30 border border-blue-400/40 rounded-lg transition-colors shine-button"
+                      >
+                        Upgrade
+                      </UpgradePlanDialog>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-sm text-blue-100/70">
+                    Sign in to manage your subscription and unlock premium features.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* AI Provider Tab */}
+            {settingsTab === 'provider' && (
               <ProviderSetupCard
                 providerStatus={providerSetupStatus}
                 savedModel={savedModel}
                 isLoading={isLoadingSetupStatus}
                 onOpenStep={openSetupStepper}
-                className="h-full"
               />
+            )}
 
+            {/* Dependencies Tab */}
+            {settingsTab === 'dependencies' && (
               <DependencySetupCard
                 dependencyStatus={dependencySetupStatus}
                 isLoading={isLoadingSetupStatus}
                 onOpenStep={openSetupStepper}
-                className="h-full"
               />
-            </div>
+            )}
 
-            <section className="h-full">
-              <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col">
-                <div className="flex items-center gap-2">
-                  <Settings size={16} className="text-blue-300" />
-                  <h4 className="text-md font-medium text-blue-100">Data Management</h4>
-                </div>
-                <div className="mt-2 space-y-3">
-                  <div>
-                    <p className="text-sm font-medium text-blue-100">Session History</p>
-                    <p className="mt-1 text-xs text-blue-100/60">
-                      Delete all agent session data, including conversations, tool executions, and
-                      browser captures.
-                    </p>
-                  </div>
-                  <button
-                    onClick={async () => {
-                      if (
-                        confirm(
-                          'Are you sure you want to delete all agent session data? This action cannot be undone.'
-                        )
-                      ) {
-                        try {
-                          const result = await api.call<{
-                            success: boolean;
-                            deletedCount: number;
-                            message: string;
-                          }>({
-                            method: 'DELETE',
-                            path: '/sessions/all',
-                          });
-
-                          if (result.success) {
-                            try {
-                              localStorage.clear();
-                              sessionStorage.clear();
-                            } catch (storageError) {
-                              console.warn('⚠️ Failed to clear browser storage:', storageError);
-                            }
-
-                            alert(`Successfully deleted ${result.deletedCount} session(s)`);
-                            window.location.reload();
-                          }
-                        } catch (error) {
-                          console.error('Failed to delete sessions:', error);
-                          alert('Failed to delete session data. Please try again.');
+            {/* Updates Tab */}
+            {settingsTab === 'updates' && (
+              <div className="space-y-4">
+                {isElectron ? (
+                  <>
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium text-blue-100">
+                          Aglit AI v{appVersion || '0.4.0'}
+                        </p>
+                        <p className="text-sm text-blue-100/70">
+                          {updateStatus.updateDownloaded
+                            ? 'Update ready to install'
+                            : updateStatus.isDownloading
+                              ? 'Downloading update...'
+                              : updateStatus.isChecking
+                                ? 'Checking for updates...'
+                                : updateStatus.version
+                                  ? `Update available: v${updateStatus.version}`
+                                  : 'Application is up to date'}
+                        </p>
+                      </div>
+                      {updateStatus.updateDownloaded && (
+                        <CheckCircle size={16} className="text-green-400 flex-shrink-0" />
+                      )}
+                    </div>
+                    {!updateStatus.updateDownloaded && (
+                      <button
+                        onClick={
+                          updateStatus.version
+                            ? () => {
+                                window.electronAPI?.updater?.downloadUpdate?.();
+                              }
+                            : handleCheckForUpdates
                         }
-                      }
-                    }}
-                    className="w-full px-3 py-1.5 text-xs text-red-100 bg-red-500/20 hover:bg-red-500/30 border border-red-400/30 rounded-md transition-colors"
-                  >
-                    Delete All
-                  </button>
-                </div>
+                        disabled={
+                          isCheckingUpdates || updateStatus.isChecking || updateStatus.isDownloading
+                        }
+                        className={`px-4 py-2 text-xs font-medium text-white rounded-lg transition-all flex items-center gap-1.5 ${
+                          updateStatus.version
+                            ? 'bg-gradient-to-r from-blue-600 via-purple-600 to-pink-600 hover:from-blue-700 hover:via-purple-700 hover:to-pink-700 shadow-lg'
+                            : 'bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400'
+                        }`}
+                      >
+                        <Download
+                          size={12}
+                          className={
+                            isCheckingUpdates ||
+                            updateStatus.isChecking ||
+                            updateStatus.isDownloading
+                              ? 'animate-pulse'
+                              : ''
+                          }
+                        />
+                        {isCheckingUpdates || updateStatus.isChecking
+                          ? 'Checking...'
+                          : updateStatus.isDownloading
+                            ? 'Downloading...'
+                            : updateStatus.version
+                              ? 'Update'
+                              : 'Check for Updates'}
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-sm text-blue-100/70">
+                    Desktop app required to manage updates.
+                  </p>
+                )}
               </div>
-            </section>
+            )}
+
+            {/* Data Management Tab */}
+            {settingsTab === 'data' && (
+              <div className="space-y-4">
+                <div>
+                  <p className="text-sm font-medium text-blue-100">Session History</p>
+                  <p className="mt-1 text-sm text-blue-100/70">
+                    Delete all agent session data, including conversations, tool executions, and
+                    browser captures.
+                  </p>
+                </div>
+                <button
+                  onClick={async () => {
+                    if (
+                      confirm(
+                        'Are you sure you want to delete all agent session data? This action cannot be undone.'
+                      )
+                    ) {
+                      try {
+                        const result = await api.call<{
+                          success: boolean;
+                          deletedCount: number;
+                          message: string;
+                        }>({
+                          method: 'DELETE',
+                          path: '/chats/all',
+                        });
+
+                        if (result.success) {
+                          try {
+                            localStorage.clear();
+                            sessionStorage.clear();
+                          } catch (storageError) {
+                            console.warn('⚠️ Failed to clear browser storage:', storageError);
+                          }
+
+                          alert(`Successfully deleted ${result.deletedCount} session(s)`);
+                          window.location.reload();
+                        }
+                      } catch (error) {
+                        console.error('Failed to delete sessions:', error);
+                        alert('Failed to delete session data. Please try again.');
+                      }
+                    }
+                  }}
+                  className="px-4 py-2 text-xs font-medium text-red-100 bg-red-500/20 hover:bg-red-500/30 border border-red-400/30 rounded-lg transition-colors"
+                >
+                  Delete All Sessions
+                </button>
+              </div>
+            )}
           </div>
-
-          {/* Footer with Sign out (only when signed in) */}
-          {user && (
-            <div className="mt-6 pt-4 border-t border-blue-400/20 flex justify-center">
-              <button
-                onClick={handleSignOut}
-                className="px-4 py-2 text-sm font-medium text-blue-100 bg-slate-800/50 hover:bg-slate-800/70 border border-blue-400/30 rounded-md transition-colors"
-              >
-                Sign out
-              </button>
-            </div>
-          )}
-
-          {/* Footer with Sign in (only when not signed in) */}
-          {!user && (
-            <div className="mt-6 pt-4 border-t border-blue-400/20 flex flex-col gap-2 px-2">
-              {/* Google Sign In - White background with Google colors */}
-              <button
-                onClick={handleGoogleSignIn}
-                disabled={isSigningIn}
-                className="px-4 py-2.5 text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50 rounded-lg transition-colors flex items-center justify-center gap-2 shadow-sm"
-              >
-                {isSigningIn ? (
-                  <>
-                    <div className="w-4 h-4 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-                    Signing in...
-                  </>
-                ) : (
-                  <>
-                    <svg className="w-5 h-5" viewBox="0 0 24 24">
-                      <path
-                        fill="#4285F4"
-                        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                      />
-                    </svg>
-                    Sign in with Google
-                  </>
-                )}
-              </button>
-              {/* Apple Sign In - Black background with white Apple logo */}
-              <button
-                onClick={handleAppleSignIn}
-                disabled={isSigningIn}
-                className="px-4 py-2.5 text-sm font-medium text-white bg-black hover:bg-gray-900 disabled:opacity-50 rounded-lg transition-colors flex items-center justify-center gap-2 shadow-sm"
-              >
-                {isSigningIn ? (
-                  <>
-                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    Signing in...
-                  </>
-                ) : (
-                  <>
-                    <svg className="w-5 h-5" viewBox="0 0 24 24">
-                      <path
-                        fill="white"
-                        d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"
-                      />
-                    </svg>
-                    Sign in with Apple
-                  </>
-                )}
-              </button>
-            </div>
-          )}
         </div>
       </Dialog>
 

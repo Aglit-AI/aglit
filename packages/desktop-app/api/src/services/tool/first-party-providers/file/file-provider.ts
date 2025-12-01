@@ -1,4 +1,4 @@
-import type { FileFrame, LiveStream, VisualFrame } from '@aglit-ai/types';
+import type { FileFrame, LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
@@ -211,6 +211,19 @@ export class FileProvider implements FirstPartyToolProvider {
             frames = [fileFrame];
           }
 
+          // Build annotation for the file operation
+          const toolReason =
+            statusMessage ||
+            (operation
+              ? `${operation.charAt(0).toUpperCase()}${operation.slice(1).replace(/_/g, ' ')}`
+              : 'File operation');
+          const annotation: ToolAnnotation = {
+            timestamp: now,
+            toolReason,
+            action: operation || 'file',
+            toolId: context.toolId,
+          };
+
           const snapshot: LiveStream = {
             streamId,
             sessionId: context.sessionId,
@@ -220,6 +233,7 @@ export class FileProvider implements FirstPartyToolProvider {
             windowId: meta.filePath,
             windowName: fileName,
             frames,
+            annotations: [annotation],
             timestamp: now,
             updatedAt: now,
             status: meta.assetEvent.status || 'ended',

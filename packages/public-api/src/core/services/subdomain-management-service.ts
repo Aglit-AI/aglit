@@ -11,7 +11,6 @@ import {
   SubdomainRegistrationRequest,
   SubdomainUnregistrationRequest,
   SubdomainStatus,
-  SignatureVerificationRequest,
   SignatureVerificationResponse,
 } from '@aglit-ai/types';
 
@@ -527,7 +526,7 @@ export class SubdomainManagementService {
   /**
    * Create error response
    */
-  private createErrorResponse(error: string, statusCode?: number): APIResponse {
+  private createErrorResponse(error: string, _statusCode?: number): APIResponse {
     return {
       success: false,
       error,

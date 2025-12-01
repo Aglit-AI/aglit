@@ -8,11 +8,11 @@ import { BaseMessageTool } from './base-message-tool';
  */
 export class SendMessageTool extends BaseMessageTool {
   get id(): string {
-    return 'p1_apple_send_message';
+    return 'p1_app_send_message';
   }
 
   get name(): string {
-    return 'p1_apple_send_message';
+    return 'p1_app_send_message';
   }
 
   get description(): string {

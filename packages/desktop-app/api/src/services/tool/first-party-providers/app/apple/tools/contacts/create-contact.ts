@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../../constants';
  */
 export class CreateContactTool extends BaseAppleTool {
   get id(): string {
-    return 'p1_apple_create_contact';
+    return 'p1_app_create_contact';
   }
 
   get name(): string {
-    return 'p1_apple_create_contact';
+    return 'p1_app_create_contact';
   }
 
   get description(): string {

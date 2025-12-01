@@ -29,6 +29,8 @@ export default defineConfig(({ mode }) => ({
         target: process.env.PUBLIC_API_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
+        // Rewrite cookie domain from localhost:8787 to localhost:6173 for session cookies
+        cookieDomainRewrite: { '*': '' },
       },
       // Proxy remote-access routes for Anywhere Access chat
       // Set REMOTE_CHAT_URL env var to override
@@ -36,18 +38,23 @@ export default defineConfig(({ mode }) => ({
         target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
+        cookieDomainRewrite: { '*': '' },
       },
       '/remote-access/public': {
         target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
+        cookieDomainRewrite: { '*': '' },
       },
       // Proxy agent routes
       '/agents': {
         target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
+        cookieDomainRewrite: { '*': '' },
       },
+      // Note: /oauth/callback and /auth/apple/callback are frontend routes handled by React Router
+      // They capture the OAuth code/token, then POST to /api/users/create-with-oauth (which IS proxied)
     },
   },
   resolve: {

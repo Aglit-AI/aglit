@@ -23,7 +23,7 @@ export interface LiveStreamWindowProps extends LiveStreamWindowBaseProps {
  *
  * - terminal → TerminalLiveStreamWindow
  * - browser/desktop/app (bundleId) → VisualLiveStreamWindow
- * - file → FileLiveStreamWindow
+ * - file → FileLiveStreamWindow (handles all file types: code, images, PDFs, etc.)
  */
 export function LiveStreamWindow({
   event,

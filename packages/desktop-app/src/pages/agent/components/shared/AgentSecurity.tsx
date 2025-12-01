@@ -33,9 +33,9 @@ const DEFAULT_BROWSER_PROFILE_ID = 'browser-profile-no-sandbox';
 export function AgentSecurity({
   agent,
   onSecurityConfigChange,
-  onSave,
-  onRevert,
-  saveStatus,
+  onSave: _onSave,
+  onRevert: _onRevert,
+  saveStatus: _saveStatus,
   disabled = false,
   securityConfigOverride,
 }: AgentSecurityProps) {

@@ -934,8 +934,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [pendingAttachment, setPendingAttachment] = useState<PendingAttachmentState | null>(null);
   const isPublicLayout = layout === 'public';
   const isRemotePublic =
-    isPublicLayout ||
-    (typeof window !== 'undefined' && Boolean((window as any).__PUBLIC_CHAT_MODE__ === true));
+    isPublicLayout || (typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public');
   const activeSessionId = sessionId ?? agentId;
   const layoutAgentId = currentSession?.agentId ?? agentId;
 
@@ -1453,7 +1452,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const encodedAgentId = encodeURIComponent(agentId);
       await api.call<{ success: boolean; title?: string }>({
         method: 'PATCH',
-        path: `/sessions/${encodedSessionId}/title?agentId=${encodedAgentId}`,
+        path: `/chats/${encodedSessionId}/title?agentId=${encodedAgentId}`,
         body: { title: trimmedTitle },
       });
       await reconnectSession();
@@ -1489,7 +1488,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const encodedAgentId = encodeURIComponent(agentId);
       await api.call<{ success: boolean }>({
         method: 'DELETE',
-        path: `/sessions/${encodedSessionId}?agentId=${encodedAgentId}`,
+        path: `/chats/${encodedSessionId}?agentId=${encodedAgentId}`,
       });
       await refreshSessionHistory(undefined, agentId).catch(() => {});
       setDeleteDialogOpen(false);
@@ -1747,7 +1746,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           error?: string;
         }>({
           method: 'POST',
-          path: '/sessions/speech-to-text',
+          path: '/chats/speech-to-text',
           body: formData,
           isFormData: true,
         });
@@ -1975,7 +1974,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const sendDisabled = !canSend;
 
-  const handleOpenLiveStream = useCallback((sessionIdArg: string, streamId: string) => {
+  const handleOpenLiveStream = useCallback((_sessionIdArg: string, streamId: string) => {
     setActiveStreamId(streamId);
     setMinimizedStreamIds(prev => {
       if (!prev.has(streamId)) {
@@ -2059,7 +2058,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [agent?.id]); // setCurrentView is stable from Zustand and doesn't need to be in deps
 
-  const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
+  const isPublicChatMode =
+    typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
 
   const topDock = showTopLiveStreamDock ? (
     <div className="px-1 pt-3 sm:px-3 sm:pt-4">

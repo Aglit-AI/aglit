@@ -14,7 +14,7 @@ interface ListCardProps {
  * Black background with sky blue accents
  */
 export function ListCard({
-  id,
+  id: _id,
   title,
   description,
   icon,

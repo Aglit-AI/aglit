@@ -43,9 +43,9 @@ interface PublishingTabProps {
 export function PublishingTab({
   onOpenPublishDialog,
   onPublishLocalAgent,
-  onUnpublishLocalAgent,
+  onUnpublishLocalAgent: _onUnpublishLocalAgent,
   localPublishLoading,
-  localUnpublishLoading,
+  localUnpublishLoading: _localUnpublishLoading,
   canPublishLocal,
   isPublicChatPublished = false,
   publicChatUrl = '',

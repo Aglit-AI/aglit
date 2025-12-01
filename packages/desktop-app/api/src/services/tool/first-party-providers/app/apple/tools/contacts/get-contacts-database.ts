@@ -7,11 +7,11 @@ import { getContactsDatabaseStats } from './contacts-sqlite';
  */
 export class GetContactsDatabaseTool extends BaseAppleTool {
   get id(): string {
-    return 'p1_apple_get_contacts_database';
+    return 'p1_app_get_contacts_database';
   }
 
   get name(): string {
-    return 'p1_apple_get_contacts_database';
+    return 'p1_app_get_contacts_database';
   }
 
   get description(): string {

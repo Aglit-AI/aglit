@@ -1,4 +1,8 @@
 import * as crypto from 'crypto';
+import { execSync } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
 import type {
   DeviceRegistrationRequest,
@@ -11,6 +15,106 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { getRemoteInfraConfig } from '../../config/remote-config';
 
 const STORAGE_NAMESPACE = 'push-devices';
+
+// Bundle ID for the mobile app (must match app.json)
+const MOBILE_BUNDLE_ID = 'ai.aglit.mobile';
+
+/**
+ * Check if we're running in development mode
+ */
+function isDevMode(): boolean {
+  return (
+    process.env.NODE_ENV === 'development' ||
+    process.env.AGLIT_DEV_MODE === '1' ||
+    process.env.AGLIT_USE_SIMCTL_PUSH === '1'
+  );
+}
+
+/**
+ * Get all booted iOS simulator UDIDs
+ */
+function getBootedSimulatorUdids(): string[] {
+  if (os.platform() !== 'darwin') {
+    return [];
+  }
+
+  try {
+    const output = execSync('xcrun simctl list devices booted -j', {
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    const data = JSON.parse(output) as {
+      devices: Record<string, Array<{ udid: string; state: string }>>;
+    };
+    const udids: string[] = [];
+
+    for (const devices of Object.values(data.devices)) {
+      for (const device of devices) {
+        if (device.state === 'Booted') {
+          udids.push(device.udid);
+        }
+      }
+    }
+
+    return udids;
+  } catch (error) {
+    console.warn('🔔 [PushNotificationService] Failed to get booted simulators:', error);
+    return [];
+  }
+}
+
+/**
+ * Send a push notification to a simulator using xcrun simctl push
+ */
+function sendSimulatorPush(
+  simulatorUdid: string,
+  payload: PushNotificationPayload
+): { success: boolean; error?: string } {
+  try {
+    // Create APNs-style payload for simctl
+    const apnsPayload = {
+      aps: {
+        alert: {
+          title: payload.title,
+          body: payload.body,
+        },
+        sound: 'default',
+        'mutable-content': 1,
+      },
+      // Custom data
+      ...payload.data,
+      type: payload.type,
+    };
+
+    // Write payload to temp file (simctl push requires a file)
+    const tempFile = path.join(os.tmpdir(), `aglit-push-${Date.now()}.json`);
+    fs.writeFileSync(tempFile, JSON.stringify(apnsPayload, null, 2));
+
+    try {
+      // Send push notification via simctl
+      execSync(`xcrun simctl push "${simulatorUdid}" "${MOBILE_BUNDLE_ID}" "${tempFile}"`, {
+        encoding: 'utf8',
+        timeout: 10000,
+      });
+
+      console.log(
+        `✅ [PushNotificationService] Sent simulator push to ${simulatorUdid.slice(0, 8)}...`
+      );
+      return { success: true };
+    } finally {
+      // Clean up temp file
+      try {
+        fs.unlinkSync(tempFile);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+    console.error(`❌ [PushNotificationService] Simulator push failed:`, errorMessage);
+    return { success: false, error: errorMessage };
+  }
+}
 
 /**
  * Push Notification Service
@@ -195,13 +299,46 @@ export class PushNotificationService {
 
   /**
    * Send a push notification to all of a user's devices
+   *
+   * In dev mode on macOS, uses xcrun simctl push to send to booted simulators
+   * instead of the APNs relay (which requires real device tokens).
    */
   async sendToUser(
     userEmail: string,
     payload: PushNotificationPayload
   ): Promise<PushNotificationDeliveryResult[]> {
-    const devices = await this.getUserDevices(userEmail);
     const results: PushNotificationDeliveryResult[] = [];
+
+    // In dev mode, send to all booted simulators via simctl instead of APNs
+    if (isDevMode() && os.platform() === 'darwin') {
+      const simulatorUdids = getBootedSimulatorUdids();
+
+      if (simulatorUdids.length === 0) {
+        console.log(
+          `🔔 [PushNotificationService] Dev mode: No booted simulators found for push notifications`
+        );
+        return results;
+      }
+
+      console.log(
+        `🔔 [PushNotificationService] Dev mode: Sending notification to ${simulatorUdids.length} booted simulator(s)`
+      );
+
+      for (const udid of simulatorUdids) {
+        const result = sendSimulatorPush(udid, payload);
+        results.push({
+          deviceId: `simulator_${udid.slice(0, 8)}`,
+          success: result.success,
+          error: result.error,
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      return results;
+    }
+
+    // Production mode: send to registered devices via APNs relay
+    const devices = await this.getUserDevices(userEmail);
 
     if (devices.length === 0) {
       console.log(`🔔 [PushNotificationService] No devices registered for user: ${userEmail}`);
@@ -339,8 +476,8 @@ export class PushNotificationService {
   ): Promise<PushNotificationDeliveryResult[]> {
     const payload: PushNotificationPayload = {
       type: 'tool_approval_required',
-      title: `${agentName} needs approval`,
-      body: `Tool "${toolName}" requires your approval to continue.`,
+      title: 'Tool Approval Required',
+      body: `${agentName} needs your approval to use ${toolName}.`,
       data: {
         agentId,
         agentName,

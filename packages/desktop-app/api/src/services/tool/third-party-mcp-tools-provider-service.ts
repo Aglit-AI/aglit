@@ -260,18 +260,22 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
    * Remove an MCP provider
    */
   async removeProvider(providerId: string): Promise<void> {
-    const provider = this.providers.get(providerId);
+    // Use the same resolution logic as resolveProvider to handle different ID formats
+    const provider = this.resolveProvider(providerId);
     if (!provider) {
       throw new Error(`Provider ${providerId} not found`);
     }
 
+    // Use the actual provider.id for deletion since that's the Map key
+    const actualProviderId = provider.id;
+
     // Disconnect if connected
     if (provider.status === 'connected') {
       try {
-        await this.disconnectProvider(providerId);
+        await this.disconnectProvider(actualProviderId);
       } catch (error) {
         console.warn(
-          `⚠️ [ToolsProviderService] Failed to disconnect provider ${providerId}:`,
+          `⚠️ [ToolsProviderService] Failed to disconnect provider ${actualProviderId}:`,
           error
         );
       }
@@ -279,18 +283,18 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
 
     // Remove OAuth credentials
     try {
-      await this.removeProviderCredentials(providerId);
+      await this.removeProviderCredentials(actualProviderId);
     } catch (error) {
       console.warn(
-        `⚠️ [ToolsProviderService] Failed to remove credentials for ${providerId}:`,
+        `⚠️ [ToolsProviderService] Failed to remove credentials for ${actualProviderId}:`,
         error
       );
     }
 
-    this.providers.delete(providerId);
+    this.providers.delete(actualProviderId);
     await this.saveProviders();
 
-    console.log(`🗑️ [ToolsProviderService] Removed MCP provider: ${providerId}`);
+    console.log(`🗑️ [ToolsProviderService] Removed MCP provider: ${actualProviderId}`);
   }
 
   /**

@@ -113,7 +113,7 @@ export const useApi = () => {
 
   // Agent API methods
   const getAllAgents = useCallback(async () => {
-    if (typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true) {
+    if (typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public') {
       return { agents: [] };
     }
     return api.call<{ agents: any[] }>({

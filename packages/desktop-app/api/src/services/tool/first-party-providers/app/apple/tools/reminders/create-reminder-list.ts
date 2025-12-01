@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../../constants';
  */
 export class CreateReminderListTool extends BaseAppleTool {
   get id(): string {
-    return 'p1_apple_create_reminder_list';
+    return 'p1_app_create_reminder_list';
   }
 
   get name(): string {
-    return 'p1_apple_create_reminder_list';
+    return 'p1_app_create_reminder_list';
   }
 
   get description(): string {

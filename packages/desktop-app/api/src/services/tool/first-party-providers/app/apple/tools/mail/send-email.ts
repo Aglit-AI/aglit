@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../../constants';
  */
 export class SendEmailTool extends BaseMailTool {
   get id(): string {
-    return 'p1_apple_send_email';
+    return 'p1_app_send_email';
   }
 
   get name(): string {
-    return 'p1_apple_send_email';
+    return 'p1_app_send_email';
   }
 
   get description(): string {

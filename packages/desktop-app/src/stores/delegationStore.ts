@@ -39,7 +39,7 @@ interface DelegationState {
 const createRecordId = (parentSessionId: string) =>
   `${parentSessionId}::${Date.now()}::${Math.random().toString(36).slice(2, 8)}`;
 
-export const useDelegationStore = create<DelegationState>((set, get) => ({
+export const useDelegationStore = create<DelegationState>((set, _get) => ({
   records: {},
   linksByParent: {},
   linksByChild: {},

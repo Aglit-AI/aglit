@@ -142,6 +142,30 @@ const buildDefaultDeviceLabel = (): string => {
   return unique.length > 0 ? unique.join(' · ') : 'Remote Device';
 };
 
+/**
+ * Detect if we're running inside a React Native WebView.
+ * This must be computed synchronously to avoid race conditions with error rendering.
+ */
+const detectMobileEmbed = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const bridge = (window as any).ReactNativeWebView;
+  return typeof bridge?.postMessage === 'function';
+};
+
+/**
+ * Detect if we're embedded (mobile or iframe).
+ */
+const detectEmbedded = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const isMobile = detectMobileEmbed();
+  const isInIframe = window.parent && window.parent !== window;
+  return isMobile || isInIframe;
+};
+
 const normalizeExamplePhrases = (input: unknown): AgentConfig['examplePhrases'] => {
   if (!Array.isArray(input)) {
     return [];
@@ -202,8 +226,9 @@ const normalizeAgentForRemoteChat = (agent: AgentConfig | null | undefined): Age
  * This reuses the ChatDialog component but renders it in a standalone page context
  */
 export function RemoteChatPage() {
-  if (typeof window !== 'undefined') {
-    (window as any).__PUBLIC_CHAT_MODE__ = true;
+  // Set chat mode based on the scope from the proxy (falls back to 'public' for local dev)
+  if (typeof window !== 'undefined' && !(window as any).__CHAT_MODE__) {
+    (window as any).__CHAT_MODE__ = 'public';
   }
   const [agent, setAgent] = useState<AgentConfig | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
@@ -224,8 +249,8 @@ export function RemoteChatPage() {
   } | null>(null);
   const [persistedSnapshotConfig, setPersistedSnapshotConfig] =
     useState<RemoteChatConfigPayload | null>(null);
-  const [isMobileEmbed, setIsMobileEmbed] = useState(false);
-  const [isEmbedded, setIsEmbedded] = useState(false);
+  const [isMobileEmbed, setIsMobileEmbed] = useState(detectMobileEmbed);
+  const [isEmbedded, setIsEmbedded] = useState(detectEmbedded);
   const [requiresTwoFactor, setRequiresTwoFactor] = useState(false);
   const [twoFactorChallenge, setTwoFactorChallenge] = useState<TwoFactorChallengePayload | null>(
     null
@@ -306,9 +331,12 @@ export function RemoteChatPage() {
       return;
     }
     // Remote chat should always bypass agent list loading and other desktop-only behaviors
-    (window as any).__PUBLIC_CHAT_MODE__ = true;
+    // Only set if not already set by the proxy (which sets the correct scope)
+    if (!(window as any).__CHAT_MODE__) {
+      (window as any).__CHAT_MODE__ = 'public';
+    }
     return () => {
-      delete (window as any).__PUBLIC_CHAT_MODE__;
+      delete (window as any).__CHAT_MODE__;
     };
   }, []);
 
@@ -329,7 +357,11 @@ export function RemoteChatPage() {
 
   const sessionApiConfig = useMemo(() => {
     return {
-      buildInitSessionPath: () => '/sessions/init',
+      // Remote chat uses /chats/init?agentId=... which the server transforms to
+      // /agents/:agentId/sessions/init. This is required because the remote-access
+      // server only exposes /chats/* endpoints and proxies them to the main server.
+      buildInitSessionPath: (targetAgentId: string | null | undefined, _provider: Provider) =>
+        targetAgentId ? `/chats/init?agentId=${encodeURIComponent(targetAgentId)}` : null,
       buildGetSessionPath: (
         sessionIdParam: string | null | undefined,
         targetAgentId: string | null
@@ -343,11 +375,11 @@ export function RemoteChatPage() {
         }
 
         const publicChatMode =
-          typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true;
+          typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
         const resolvedAgentId = targetAgentId ?? agentId ?? null;
 
         if (publicChatMode) {
-          const basePath = `/sessions/${encodeURIComponent(normalizedSessionId)}/history`;
+          const basePath = `/chats/${encodeURIComponent(normalizedSessionId)}`;
           if (resolvedAgentId) {
             return `${basePath}?agentId=${encodeURIComponent(resolvedAgentId)}`;
           }
@@ -355,7 +387,7 @@ export function RemoteChatPage() {
         }
 
         if (forkSessionId && normalizedSessionId === forkSessionId && resolvedAgentId) {
-          return `/sessions/${encodeURIComponent(
+          return `/chats/${encodeURIComponent(
             normalizedSessionId
           )}?agentId=${encodeURIComponent(resolvedAgentId)}`;
         }
@@ -379,15 +411,19 @@ export function RemoteChatPage() {
     }
     const bridge = (window as any).ReactNativeWebView;
     if (bridge && typeof bridge.postMessage === 'function') {
+      console.log('[RemoteChatPage] Posting mobileBackTapped to React Native WebView');
       bridge.postMessage(JSON.stringify({ type: 'mobileBackTapped' }));
       return;
     }
+    console.log(
+      '[RemoteChatPage] ReactNativeWebView bridge not found, falling back to history.back()'
+    );
     window.history.back();
   }, []);
 
   const remoteChatApiBasePath = useMemo(() => {
     const isPublicChat =
-      typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true;
+      typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
     const defaultApiBase = isPublicChat
       ? REMOTE_ACCESS_ROUTES.public.apiPrefix
       : REMOTE_ACCESS_ROUTES.user.apiPrefix;
@@ -402,7 +438,7 @@ export function RemoteChatPage() {
   }, []);
 
   const remoteChatAuthPath = useMemo(
-    () => `${remoteChatApiBasePath}/sessions/auth`,
+    () => `${remoteChatApiBasePath}/chats/auth`,
     [remoteChatApiBasePath]
   );
 
@@ -1058,7 +1094,7 @@ export function RemoteChatPage() {
       try {
         const encodedSessionId = encodeURIComponent(sessionIdParam);
         const query = agentId ? `?agentId=${encodeURIComponent(agentId)}` : '';
-        const url = `${remoteChatApiBasePath}/sessions/${encodedSessionId}/history${query}`;
+        const url = `${remoteChatApiBasePath}/chats/${encodedSessionId}${query}`;
         const headers: Record<string, string> = {
           Accept: 'application/json',
           'Cache-Control': 'no-cache',
@@ -1366,7 +1402,15 @@ export function RemoteChatPage() {
             <button
               type="button"
               onClick={() => {
-                if (isMobileEmbed) {
+                // Check for mobile embed directly to avoid any state timing issues
+                const isMobile = isMobileEmbed || detectMobileEmbed();
+                console.log('[RemoteChatPage] Error page back button clicked', {
+                  isMobileEmbed,
+                  isMobileDetected: detectMobileEmbed(),
+                  isMobile,
+                  historyLength: window.history.length,
+                });
+                if (isMobile) {
                   handleMobileBack();
                   return;
                 }

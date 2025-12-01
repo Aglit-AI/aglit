@@ -51,6 +51,8 @@ class UnifiedAPIService {
   }
 
   private getApiUrl(path: string): string {
+    // Use the centralized getApiUrl which handles context detection via window globals
+    // This properly handles: desktop (Electron), local dev (Vite), and remote contexts
     return getApiUrl(path);
   }
 
@@ -62,7 +64,7 @@ class UnifiedAPIService {
     // In remote/public chat, suppress agent list fetch spam (simple flag)
     if (
       typeof window !== 'undefined' &&
-      (window as any).__PUBLIC_CHAT_MODE__ === true &&
+      (window as any).__CHAT_MODE__ === 'public' &&
       request.method?.toUpperCase() === 'GET' &&
       request.path?.startsWith('/agents')
     ) {
@@ -159,7 +161,7 @@ class UnifiedAPIService {
       }
 
       const isPublicChatMode =
-        typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true;
+        typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
       const publicChatApiKey = getPublicChatApiKey();
       if (
         isPublicChatMode &&

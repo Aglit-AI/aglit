@@ -700,7 +700,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           results: ConversationSearchResult[];
         }>({
           method: 'GET',
-          path: `/sessions/search?q=${encodeURIComponent(query)}&limit=20`,
+          path: `/chats/search?q=${encodeURIComponent(query)}&limit=20`,
         });
 
         if (result?.success && result.results) {

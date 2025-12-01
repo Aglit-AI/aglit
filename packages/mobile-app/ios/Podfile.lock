@@ -44,6 +44,8 @@ PODS:
     - ExpoModulesCore
     - GoogleSignIn (~> 9.0)
     - React-Core
+  - ExpoAppleAuthentication (8.0.7):
+    - ExpoModulesCore
   - ExpoAsset (12.0.10):
     - ExpoModulesCore
   - ExpoCrypto (15.0.7):
@@ -1759,8 +1761,6 @@ PODS:
     - React-utils (= 0.81.5)
     - ReactNativeDependencies
   - ReactNativeDependencies (0.81.5)
-  - RNAppleAuthentication (2.5.0):
-    - React-Core
   - RNGoogleSignin (16.0.0):
     - GoogleSignIn (~> 9.0)
     - hermes-engine
@@ -1837,6 +1837,7 @@ DEPENDENCIES:
   - "EXNotifications (from `../../../node_modules/.pnpm/expo-notifications@0.32.13_expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+sdk@1._11ef74d570c297087cbf37b1dfdf4469/node_modules/expo-notifications/ios`)"
   - "Expo (from `../../../node_modules/.pnpm/expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+sdk@1.23.0_zod@3.25.76__react-nat_43b24af34e1325d9ffc76bf34e492398/node_modules/expo`)"
   - "ExpoAdapterGoogleSignIn (from `../../../node_modules/.pnpm/@react-native-google-signin+google-signin@16.0.0_expo@54.0.25_@babel+core@7.28.5_@model_5b2cdbb5bce438de9f1ece9e629457ea/node_modules/@react-native-google-signin/google-signin/expo/ios`)"
+  - "ExpoAppleAuthentication (from `../../../node_modules/.pnpm/expo-apple-authentication@8.0.7_expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+s_9dbc15031deeff42a12fd1b581603f51/node_modules/expo-apple-authentication/ios`)"
   - "ExpoAsset (from `../../../node_modules/.pnpm/expo-asset@12.0.10_expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+sdk@1.23.0_zod_588c72ae9bde1bc9005ff714cc090ee8/node_modules/expo-asset/ios`)"
   - "ExpoCrypto (from `../../../node_modules/.pnpm/expo-crypto@15.0.7_expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+sdk@1.23.0_zod_716b06dc125ad4b820541e29ac23b169/node_modules/expo-crypto/ios`)"
   - "ExpoFileSystem (from `../../../node_modules/.pnpm/expo-file-system@19.0.19_expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+sdk@1.23_54677860895d0c9ee370a17604170811/node_modules/expo-file-system/ios`)"
@@ -1915,7 +1916,6 @@ DEPENDENCIES:
   - ReactCodegen (from `build/generated/ios`)
   - "ReactCommon/turbomodule/core (from `../../../node_modules/.pnpm/react-native@0.81.5_@babel+core@7.28.5_@react-native-community+cli@18.0.1_typescript@5._fd0b7ab353cd3e4063be88822e5c2816/node_modules/react-native/ReactCommon`)"
   - "ReactNativeDependencies (from `../../../node_modules/.pnpm/react-native@0.81.5_@babel+core@7.28.5_@react-native-community+cli@18.0.1_typescript@5._fd0b7ab353cd3e4063be88822e5c2816/node_modules/react-native/third-party-podspecs/ReactNativeDependencies.podspec`)"
-  - "RNAppleAuthentication (from `../../../node_modules/.pnpm/@invertase+react-native-apple-authentication@2.5.0/node_modules/@invertase/react-native-apple-authentication`)"
   - "RNGoogleSignin (from `../../../node_modules/.pnpm/@react-native-google-signin+google-signin@16.0.0_expo@54.0.25_@babel+core@7.28.5_@model_5b2cdbb5bce438de9f1ece9e629457ea/node_modules/@react-native-google-signin/google-signin`)"
   - "RNSVG (from `../../../node_modules/.pnpm/react-native-svg@15.12.1_react-native@0.81.5_@babel+core@7.28.5_@react-native-community_7e032d16a8b2d71d3f6b12a136c899f3/node_modules/react-native-svg`)"
   - "Yoga (from `../../../node_modules/.pnpm/react-native@0.81.5_@babel+core@7.28.5_@react-native-community+cli@18.0.1_typescript@5._fd0b7ab353cd3e4063be88822e5c2816/node_modules/react-native/ReactCommon/yoga`)"
@@ -1941,6 +1941,8 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/.pnpm/expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+sdk@1.23.0_zod@3.25.76__react-nat_43b24af34e1325d9ffc76bf34e492398/node_modules/expo"
   ExpoAdapterGoogleSignIn:
     :path: "../../../node_modules/.pnpm/@react-native-google-signin+google-signin@16.0.0_expo@54.0.25_@babel+core@7.28.5_@model_5b2cdbb5bce438de9f1ece9e629457ea/node_modules/@react-native-google-signin/google-signin/expo/ios"
+  ExpoAppleAuthentication:
+    :path: "../../../node_modules/.pnpm/expo-apple-authentication@8.0.7_expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+s_9dbc15031deeff42a12fd1b581603f51/node_modules/expo-apple-authentication/ios"
   ExpoAsset:
     :path: "../../../node_modules/.pnpm/expo-asset@12.0.10_expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+sdk@1.23.0_zod_588c72ae9bde1bc9005ff714cc090ee8/node_modules/expo-asset/ios"
   ExpoCrypto:
@@ -2096,8 +2098,6 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/.pnpm/react-native@0.81.5_@babel+core@7.28.5_@react-native-community+cli@18.0.1_typescript@5._fd0b7ab353cd3e4063be88822e5c2816/node_modules/react-native/ReactCommon"
   ReactNativeDependencies:
     :podspec: "../../../node_modules/.pnpm/react-native@0.81.5_@babel+core@7.28.5_@react-native-community+cli@18.0.1_typescript@5._fd0b7ab353cd3e4063be88822e5c2816/node_modules/react-native/third-party-podspecs/ReactNativeDependencies.podspec"
-  RNAppleAuthentication:
-    :path: "../../../node_modules/.pnpm/@invertase+react-native-apple-authentication@2.5.0/node_modules/@invertase/react-native-apple-authentication"
   RNGoogleSignin:
     :path: "../../../node_modules/.pnpm/@react-native-google-signin+google-signin@16.0.0_expo@54.0.25_@babel+core@7.28.5_@model_5b2cdbb5bce438de9f1ece9e629457ea/node_modules/@react-native-google-signin/google-signin"
   RNSVG:
@@ -2113,6 +2113,7 @@ SPEC CHECKSUMS:
   EXNotifications: 5edf06b6b41a52d8b5b3eccf0e951dc8a880a50b
   Expo: e852e4b236f95ef9fee36ea9ab20bc6f59c76a10
   ExpoAdapterGoogleSignIn: bf36536501f7d1472951f2e227492435c7add98b
+  ExpoAppleAuthentication: 414e4316f8e25a2afbc3943cf725579c910f24b8
   ExpoAsset: ee515c16290e521de1870dcdee66d78173fbc533
   ExpoCrypto: 4c50a152f5939e16a2ca10be77b002a3a391c4d3
   ExpoFileSystem: 73a9f3f2e0affc61eba5b9326153f64870438af1
@@ -2195,7 +2196,6 @@ SPEC CHECKSUMS:
   ReactCodegen: 2cc0fce899902a4fe8861827d149210e07bf0e92
   ReactCommon: e6e232202a447d353e5531f2be82f50f47cbaa9a
   ReactNativeDependencies: 71ce9c28beb282aa720ea7b46980fff9669f428a
-  RNAppleAuthentication: c088adfc7b371d44eb3da20c38d450d5543e5a0a
   RNGoogleSignin: 0e83c6c50a9f7ba976894fb247d1b27a21ad79f6
   RNSVG: 2825ee146e0f6a16221e852299943e4cceef4528
   Yoga: 5934998fbeaef7845dbf698f698518695ab4cd1a

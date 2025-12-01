@@ -59,8 +59,8 @@ const TERMINAL_THEME = {
 
 export const TerminalStreamView = memo(function TerminalStreamView({
   content,
-  chunk = null,
-  chunkRevision = 0,
+  chunk: _chunk = null,
+  chunkRevision: _chunkRevision = 0,
   className,
   autoScroll = true,
   variant = 'full',
