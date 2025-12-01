@@ -10,7 +10,7 @@ import { FileStorageManager } from '../services/core/file-storage-manager';
 import {
   OAuthStorageHelper,
   UnifiedOAuthStorage,
-  UserOAuthSession
+  UserOAuthSession,
 } from '../services/core/oauth-storage-schema';
 
 /**
@@ -58,7 +58,9 @@ export function createOAuthAuthMiddleware(config: OAuthAuthConfig) {
 
       if (cloudflareEmail) {
         // Trust the Cloudflare Worker's authentication
-        console.log(`✅ [OAuthAuth] Request authenticated by Cloudflare Worker for: ${cloudflareEmail}`);
+        console.log(
+          `✅ [OAuthAuth] Request authenticated by Cloudflare Worker for: ${cloudflareEmail}`
+        );
         req.userEmail = cloudflareEmail;
         // Don't set userId - let the handler look it up by email
         return next();
@@ -73,7 +75,7 @@ export function createOAuthAuthMiddleware(config: OAuthAuthConfig) {
         }
         return res.status(401).json({
           error: 'Unauthorized',
-          message: 'Missing Authorization header'
+          message: 'Missing Authorization header',
         });
       }
 
@@ -82,7 +84,7 @@ export function createOAuthAuthMiddleware(config: OAuthAuthConfig) {
       if (parts.length !== 2 || parts[0] !== 'Bearer') {
         return res.status(401).json({
           error: 'Unauthorized',
-          message: 'Invalid Authorization header format. Expected: Bearer <token>'
+          message: 'Invalid Authorization header format. Expected: Bearer <token>',
         });
       }
 
@@ -91,7 +93,7 @@ export function createOAuthAuthMiddleware(config: OAuthAuthConfig) {
       if (!accessToken) {
         return res.status(401).json({
           error: 'Unauthorized',
-          message: 'Missing access token'
+          message: 'Missing access token',
         });
       }
 
@@ -105,7 +107,7 @@ export function createOAuthAuthMiddleware(config: OAuthAuthConfig) {
         console.warn('⚠️ [OAuthAuth] No OAuth storage found');
         return res.status(401).json({
           error: 'Unauthorized',
-          message: 'No active sessions found'
+          message: 'No active sessions found',
         });
       }
 
@@ -122,7 +124,7 @@ export function createOAuthAuthMiddleware(config: OAuthAuthConfig) {
         console.warn('⚠️ [OAuthAuth] Access token not found in any session');
         return res.status(401).json({
           error: 'Unauthorized',
-          message: 'Invalid or expired access token'
+          message: 'Invalid or expired access token',
         });
       }
 
@@ -147,20 +149,20 @@ export function createOAuthAuthMiddleware(config: OAuthAuthConfig) {
             } else {
               return res.status(401).json({
                 error: 'Unauthorized',
-                message: 'Token expired and refresh failed. Please re-authenticate.'
+                message: 'Token expired and refresh failed. Please re-authenticate.',
               });
             }
           } catch (refreshError) {
             console.error('❌ [OAuthAuth] Token refresh error:', refreshError);
             return res.status(401).json({
               error: 'Unauthorized',
-              message: 'Token expired and refresh failed'
+              message: 'Token expired and refresh failed',
             });
           }
         } else {
           return res.status(401).json({
             error: 'Unauthorized',
-            message: 'Access token expired. Please re-authenticate.'
+            message: 'Access token expired. Please re-authenticate.',
           });
         }
       }
@@ -177,7 +179,7 @@ export function createOAuthAuthMiddleware(config: OAuthAuthConfig) {
       console.error('❌ [OAuthAuth] Middleware error:', error);
       res.status(500).json({
         error: 'Internal Server Error',
-        message: 'Authentication failed'
+        message: 'Authentication failed',
       });
     }
   };
@@ -199,7 +201,8 @@ async function refreshTokenViaCloudflare(
       },
       body: JSON.stringify({
         refreshToken: session.tokens.refreshToken,
-        userEmail: session.user.email
+        userEmail: session.user.email,
+        provider: session.user.provider || 'google', // Default to google for backwards compatibility
       }),
     });
 
@@ -232,11 +235,7 @@ async function refreshTokenViaCloudflare(
 
     // Persist updated session
     const updatedStorage = OAuthStorageHelper.addSession(storage, updatedSession);
-    await storageManager.put(
-      OAuthStorageHelper.STORAGE_KEY,
-      'sessions',
-      updatedStorage
-    );
+    await storageManager.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', updatedStorage);
 
     return updatedSession;
   } catch (error) {
@@ -253,6 +252,6 @@ export function oauthAuth(storageManager: FileStorageManager, optional = false) 
   return createOAuthAuthMiddleware({
     storageManager,
     optional,
-    autoRefresh: true
+    autoRefresh: true,
   });
 }

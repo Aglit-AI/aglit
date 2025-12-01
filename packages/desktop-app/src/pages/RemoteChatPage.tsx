@@ -398,10 +398,8 @@ export function RemoteChatPage() {
         `/tools/approval/${encodeURIComponent(toolExecutionId)}/approve`,
       buildRejectToolPath: (toolExecutionId: string) =>
         `/tools/approval/${encodeURIComponent(toolExecutionId)}/reject`,
-      buildCancelStreamPath: (streamId: string) =>
-        `/chats/streams/${encodeURIComponent(streamId)}/cancel`,
       buildCancelSessionPath: (sessionIdParam: string) =>
-        `/chats/${encodeURIComponent(sessionIdParam)}/cancel`,
+        `/chats/${encodeURIComponent(sessionIdParam)}/stop`,
     };
   }, [agentId, forkSessionId]);
 

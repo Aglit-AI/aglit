@@ -928,10 +928,10 @@ app.post('/create-with-oauth', async c => {
   }
 });
 
-// POST /refresh-token - Refresh Google access token using refresh token
+// POST /refresh-token - Refresh access token using refresh token (Google or Apple)
 app.post('/refresh-token', async c => {
   try {
-    const { refreshToken } = await c.req.json();
+    const { refreshToken, provider } = await c.req.json();
 
     if (!refreshToken) {
       return c.json(
@@ -943,16 +943,57 @@ app.post('/refresh-token', async c => {
       );
     }
 
-    console.log('🔄 [Hono] Token refresh request received');
+    // Default to google for backwards compatibility
+    const authProvider = provider || 'google';
+    console.log('🔄 [Hono] Token refresh request received', { provider: authProvider });
 
     const authService = c.get('authService');
 
-    // Use the authorization service to refresh the token
-    const result = await authService.refreshAccessToken(
-      refreshToken,
-      c.env.GOOGLE_CLIENT_ID,
-      c.env.GOOGLE_CLIENT_SECRET
-    );
+    let result: { accessToken: string; refreshToken?: string; expiresIn?: number } | null = null;
+
+    if (authProvider === 'apple') {
+      // Apple token refresh requires client secret JWT
+      if (!c.env.APPLE_PRIVATE_KEY) {
+        console.error('❌ [Hono] Apple private key not configured for token refresh');
+        return c.json(
+          {
+            error: 'Service Unavailable',
+            message: 'Apple Sign In refresh not configured',
+          },
+          503
+        );
+      }
+
+      // Generate Apple client secret
+      const clientSecret = await authService.generateAppleClientSecret(
+        c.env.APPLE_TEAM_ID,
+        c.env.APPLE_CLIENT_ID,
+        c.env.APPLE_KEY_ID,
+        c.env.APPLE_PRIVATE_KEY
+      );
+
+      // Refresh Apple token
+      const appleResult = await authService.refreshAppleToken(
+        refreshToken,
+        c.env.APPLE_CLIENT_ID,
+        clientSecret
+      );
+
+      if (appleResult) {
+        result = {
+          accessToken: appleResult.accessToken,
+          expiresIn: appleResult.expiresIn,
+          // Apple doesn't return a new refresh token on refresh
+        };
+      }
+    } else {
+      // Google token refresh (default)
+      result = await authService.refreshAccessToken(
+        refreshToken,
+        c.env.GOOGLE_CLIENT_ID,
+        c.env.GOOGLE_CLIENT_SECRET
+      );
+    }
 
     if (!result) {
       return c.json(
@@ -964,7 +1005,7 @@ app.post('/refresh-token', async c => {
       );
     }
 
-    console.log('✅ [Hono] Token refresh successful');
+    console.log('✅ [Hono] Token refresh successful', { provider: authProvider });
 
     return c.json({
       accessToken: result.accessToken,

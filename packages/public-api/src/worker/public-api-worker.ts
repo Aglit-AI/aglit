@@ -138,7 +138,7 @@ applyRemoteChatRoutes(app);
 
 // Apple Sign In callback handler
 // Apple uses response_mode=form_post, so this receives a POST with form data
-// We need to redirect the user back to the web app with the tokens
+// We need to redirect the user back to the appropriate client with the tokens
 app.post('/auth/apple/callback', async c => {
   try {
     const formData = await c.req.formData();
@@ -158,11 +158,21 @@ app.post('/auth/apple/callback', async c => {
     if (error) {
       const errorDescription = formData.get('error_description') as string | null;
       console.error('Apple Sign In error:', error, errorDescription);
+
+      // Check if this was a desktop flow
+      if (state && state.includes('::desktop::')) {
+        return c.redirect(
+          `aglit-ai://oauth/apple/callback?apple_error=${encodeURIComponent(error)}`
+        );
+      }
       return c.redirect(`https://app.aglit.ai?apple_error=${encodeURIComponent(error)}`);
     }
 
     if (!idToken) {
       console.error('Apple Sign In callback missing id_token');
+      if (state && state.includes('::desktop::')) {
+        return c.redirect('aglit-ai://oauth/apple/callback?apple_error=missing_token');
+      }
       return c.redirect('https://app.aglit.ai?apple_error=missing_token');
     }
 
@@ -182,10 +192,6 @@ app.post('/auth/apple/callback', async c => {
     }
 
     // Build redirect URL with tokens
-    // The web app will pick these up and complete the OAuth flow
-    // IMPORTANT: Redirect to root path (/), NOT /auth/apple/callback
-    // The /auth/apple/callback route is handled by this Worker (for Apple's POST)
-    // so we need to redirect to a path served by Cloudflare Pages (the SPA)
     const redirectParams = new URLSearchParams({
       apple_id_token: idToken,
       ...(code && { apple_code: code }),
@@ -194,7 +200,17 @@ app.post('/auth/apple/callback', async c => {
       ...(lastName && { apple_last_name: lastName }),
     });
 
-    // Determine redirect base (production vs localhost)
+    // Check if this is a desktop app flow (state contains "desktop" identifier)
+    // Desktop flows redirect to aglit-ai:// deep link scheme
+    if (state && state.includes('::desktop::')) {
+      console.log('🍎 [Apple OAuth] Desktop flow detected, redirecting to aglit-ai:// scheme');
+      return c.redirect(`aglit-ai://oauth/apple/callback?${redirectParams.toString()}`);
+    }
+
+    // Web app flow - redirect to the SPA
+    // IMPORTANT: Redirect to root path (/), NOT /auth/apple/callback
+    // The /auth/apple/callback route is handled by this Worker (for Apple's POST)
+    // so we need to redirect to a path served by Cloudflare Pages (the SPA)
     const origin = c.req.header('Origin') || c.req.header('Referer') || '';
     const isLocalDev = origin.includes('localhost');
     const redirectBase = isLocalDev ? 'http://localhost:6173' : 'https://app.aglit.ai';

@@ -227,41 +227,24 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     () => Object.entries(activeSessionsMap),
     [activeSessionsMap]
   );
+
+  // Debug: Log active sessions to understand why active indicator might not be showing
+  React.useEffect(() => {
+    if (streamingSessionEntries.length > 0) {
+      console.log('🔍 [RecentConversationsPanel] Active sessions:', {
+        count: streamingSessionEntries.length,
+        sessions: streamingSessionEntries.map(([id, session]) => ({
+          id,
+          status: session.status,
+          agentName: session.agentName,
+        })),
+      });
+    }
+  }, [streamingSessionEntries]);
   const runningSessionEntries = React.useMemo(
     () => streamingSessionEntries.filter(([, session]) => isSessionEntryActive(session)),
     [streamingSessionEntries]
   );
-  const cancelProviderStream = React.useCallback(async (streamId: string) => {
-    if (!streamId) {
-      return;
-    }
-
-    try {
-      if (
-        typeof window !== 'undefined' &&
-        (window as any).electronAPI?.agentSessions?.cancelExecuteOneShot
-      ) {
-        (window as any).electronAPI.agentSessions.cancelExecuteOneShot(streamId);
-        return;
-      }
-    } catch (error) {
-      console.warn('⚠️ Failed to cancel provider invocation via electron bridge:', error);
-    }
-
-    try {
-      const result = await api.call<{ success: boolean }>({
-        method: 'POST',
-        path: `/chats/streams/${encodeURIComponent(streamId)}/cancel`,
-      });
-      if (!result?.success) {
-        throw new Error('Stream cancellation reported failure');
-      }
-    } catch (error) {
-      console.warn('⚠️ Failed to cancel provider invocation via API:', error);
-      throw error;
-    }
-  }, []);
-
   const cancelProviderSession = React.useCallback(async (sessionId: string) => {
     if (!sessionId) {
       return;
@@ -269,7 +252,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     try {
       const result = await api.call<{ success: boolean }>({
         method: 'POST',
-        path: `/chats/${encodeURIComponent(sessionId)}/cancel`,
+        path: `/chats/${encodeURIComponent(sessionId)}/stop`,
       });
       if (!result?.success) {
         throw new Error('Session cancellation reported failure');
@@ -628,18 +611,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     setIsStoppingAll(true);
     try {
       const results = await Promise.allSettled(
-        entries.map(async ([sessionId, session]) => {
-          const cancellationActions = [];
-
-          if (session.streamId) {
-            cancellationActions.push(cancelProviderStream(session.streamId));
-          }
-
-          cancellationActions.push(cancelProviderSession(sessionId));
-
-          const streamResults = await Promise.allSettled(cancellationActions);
+        entries.map(async ([sessionId, _session]) => {
+          const streamResults = await Promise.allSettled([cancelProviderSession(sessionId)]);
           if (streamResults.some(result => result.status === 'rejected')) {
-            throw new Error('Failed to cancel one or more streams');
+            throw new Error('Failed to cancel one or more sessions');
           }
         })
       );
@@ -664,7 +639,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     }
   }, [
     cancelProviderSession,
-    cancelProviderStream,
     fetchSummaries,
     includeRecentHistory,
     requestedLimit,

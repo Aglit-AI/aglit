@@ -16,7 +16,6 @@ import {
   emitEventToSession,
   getActiveProviderInvocations,
   killProcessBySessionId,
-  killProviderInvocation,
   removePersistedInvocationsForSession,
   removeSubscriber,
   setActiveSessionsChangeCallback,
@@ -893,6 +892,14 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
 
     // Send initial list of active sessions (filtered by agent if provided)
     let initialSessions = getActiveProviderInvocations();
+    console.log('📤 [ActiveSessionsStream] Sending initial sessions:', {
+      count: initialSessions.length,
+      sessions: initialSessions.map(s => ({
+        sessionId: s.sessionId,
+        status: s.status,
+        agentName: s.agentName,
+      })),
+    });
     if (filterAgentId) {
       initialSessions = initialSessions.filter(s => s.agentId === filterAgentId);
     }
@@ -906,6 +913,15 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       const filteredSessions = filterAgentId
         ? sessions.filter(s => s.agentId === filterAgentId)
         : sessions;
+      console.log('📤 [ActiveSessionsStream] Pushing session update:', {
+        reason: changeReason,
+        count: filteredSessions.length,
+        sessions: filteredSessions.map(s => ({
+          sessionId: s.sessionId,
+          status: s.status,
+          agentName: s.agentName,
+        })),
+      });
       safeWrite(`data: ${JSON.stringify({ type: 'sessions', sessions: filteredSessions })}\n\n`);
       if (changeReason !== 'session-refresh') {
         safeWrite(
@@ -1066,25 +1082,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
   };
 
   /**
-   * POST /chats/streams/:streamId/cancel
-   * Cancel a specific stream by ID
+   * POST /chats/:sessionId/stop
+   * Stop a session
    */
-  const cancelStreamHandler = async (req: Request, res: Response) => {
-    const { streamId } = req.params ?? {};
-    if (!streamId) {
-      res.status(400).json({ success: false, error: 'Stream ID is required' });
-      return;
-    }
-
-    const killed = killProviderInvocation(streamId, 'SIGTERM');
-    res.json({ success: killed });
-  };
-
-  /**
-   * POST /chats/:sessionId/cancel
-   * Cancel a session
-   */
-  const cancelSessionHandler = async (req: Request, res: Response) => {
+  const stopSessionHandler = async (req: Request, res: Response) => {
     const { sessionId } = req.params ?? {};
     if (!sessionId) {
       res.status(400).json({ success: false, error: 'Session ID is required' });
@@ -1173,6 +1174,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
 
   // Mount live-stream interaction routes at /chats/:sessionId/live-streams/*
   // Use getRawRouter() to avoid adding 404 handler before all routes are registered
+  // IMPORTANT: The prefix here must match the full IPC path for routes to be found in RouteRegistry
   const liveStreamRouter = createLiveStreamInteractionRouter(
     {
       browserService: browserService!,
@@ -1181,7 +1183,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       desktopService,
       toolsProviderService,
     },
-    { prefix: '', mergeParams: true }
+    { prefix: 'chats/:sessionId/live-streams', mergeParams: true }
   );
   baseRouter.getRawRouter().use('/:sessionId/live-streams', liveStreamRouter);
 
@@ -1203,12 +1205,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       method: 'GET',
       handler: activeSessionsStreamHandler,
       streaming: true,
-    },
-    // Stream cancellation (must be before /:sessionId)
-    {
-      path: '/streams/:streamId/cancel',
-      method: 'POST',
-      handler: cancelStreamHandler,
     },
     // Other specific routes (must be before /:sessionId)
     {
@@ -1257,9 +1253,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       streaming: true,
     },
     {
-      path: '/:sessionId/cancel',
+      path: '/:sessionId/stop',
       method: 'POST',
-      handler: cancelSessionHandler,
+      handler: stopSessionHandler,
     },
     {
       path: '/:sessionId/errors',

@@ -10,9 +10,9 @@ import { ToolBuilderModal, type ToolBuilderType } from '../components/ToolBuilde
 import {
   ArrowRight,
   Bot,
+  CalendarClock,
   Container,
   Globe,
-  ListTodo,
   LogIn,
   LogOut,
   MessageSquare,
@@ -617,23 +617,23 @@ function MarketingHomePage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => openBuilderChat(builderContextIds.tasks)}
-                          className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
-                        >
-                          <span className="flex items-center gap-3">
-                            <ListTodo className="h-5 w-5" />
-                            <span>Tasks</span>
-                          </span>
-                          <ArrowRight className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
                           onClick={handleOpenToolBuilder}
                           className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
                         >
                           <span className="flex items-center gap-3">
                             <Wrench className="h-5 w-5" />
                             <span>Tools</span>
+                          </span>
+                          <ArrowRight className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openBuilderChat(builderContextIds.tasks)}
+                          className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
+                        >
+                          <span className="flex items-center gap-3">
+                            <CalendarClock className="h-5 w-5" />
+                            <span>Tasks</span>
                           </span>
                           <ArrowRight className="h-4 w-4" />
                         </button>

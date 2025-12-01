@@ -143,6 +143,7 @@ export class UserOAuthRouter {
           Math.floor((tokenExpiry.getTime() - now.getTime()) / 1000 / 60) + ' minutes',
         hasRefreshToken: !!session.tokens.refreshToken,
         userEmail: session.user.email,
+        provider: session.user.provider,
       });
 
       try {
@@ -155,6 +156,7 @@ export class UserOAuthRouter {
           body: JSON.stringify({
             refreshToken: session.tokens.refreshToken,
             userEmail: session.user.email,
+            provider: session.user.provider || 'google', // Default to google for backwards compatibility
           }),
         });
 
@@ -579,6 +581,112 @@ export class UserOAuthRouter {
   }
 
   /**
+   * Handle Apple OAuth callback from desktop deep link (aglit-ai://oauth/apple/callback)
+   * This receives the id_token and creates a user session directly in the desktop app.
+   */
+  private async handleAppleCallback(req: Request, res: Response) {
+    try {
+      const { idToken, authorizationCode, state, firstName, lastName } = req.body;
+
+      if (!idToken) {
+        return res.status(400).json({ error: 'Missing id_token' });
+      }
+
+      console.log('🍎 [OAuth] Processing Apple callback from deep link');
+
+      // Verify the state matches our stored session (if provided)
+      if (state) {
+        const session = UserOAuthRouter.sessions.get(state);
+        if (!session) {
+          console.warn(
+            '🍎 [OAuth] State not found in sessions, but continuing with token validation'
+          );
+        } else {
+          // Clean up the session
+          UserOAuthRouter.sessions.delete(state);
+        }
+      }
+
+      // Call the Cloudflare Worker API to validate the token and get/create the user
+      const managementApiBase = getManagementApiBase();
+      const response = await fetch(`${managementApiBase}/users/create-with-oauth`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'apple',
+          identityToken: idToken,
+          authorizationCode: authorizationCode || undefined,
+          redirectUri: APPLE_OAUTH_REDIRECT_URI,
+          firstName: firstName || undefined,
+          lastName: lastName || undefined,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error('🍎 [OAuth] Cloudflare API error:', response.status, errorText);
+        return res.status(response.status).json({ error: errorText || 'Apple Sign In failed' });
+      }
+
+      const data = await response.json();
+      console.log('🍎 [OAuth] Received user data from Cloudflare:', {
+        hasUser: !!data.user,
+        hasSessionId: !!data.sessionId,
+      });
+
+      if (!data.user || !data.sessionId) {
+        return res.status(500).json({ error: 'Invalid response from authentication server' });
+      }
+
+      // Store the user session locally
+      if (!this.unifiedStorage) {
+        await this.loadUnifiedStorage();
+      }
+
+      const userSession: UserOAuthSession = {
+        sessionId: data.sessionId,
+        user: {
+          ...data.user,
+          provider: 'apple',
+          providerId: data.user.id,
+        },
+        session: {
+          isActive: true,
+          createdAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(), // 30 days
+          lastActivity: new Date().toISOString(),
+        },
+        tokens: {
+          accessToken: data.accessToken || 'apple-oauth-token',
+          refreshToken: data.refreshToken,
+          tokenType: 'Bearer',
+          expiresAt: data.accessTokenExpiresAt || new Date(Date.now() + 3600 * 1000).toISOString(),
+          scopes: ['email', 'name'],
+        },
+      };
+
+      if (this.unifiedStorage) {
+        this.unifiedStorage.userSessions[data.sessionId] = userSession;
+        await this.persistUnifiedStorage();
+      }
+
+      // Set session cookie
+      res.cookie('session_id', data.sessionId, {
+        httpOnly: true,
+        secure: false, // localhost is not HTTPS
+        sameSite: 'lax',
+        maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
+      });
+
+      console.log('✅ [OAuth] Apple Sign In complete for user:', data.user.email);
+      res.json({ success: true, user: data.user });
+    } catch (error) {
+      console.error('Apple OAuth callback error:', error);
+      res.status(500).json({ error: 'Failed to process Apple Sign In callback' });
+    }
+  }
+
+  /**
    * Get current authenticated user with automatic session refresh
    */
   private async getCurrentUser(req: Request, res: Response) {
@@ -822,6 +930,7 @@ export class UserOAuthRouter {
           body: JSON.stringify({
             refreshToken: sessionToRefresh.tokens.refreshToken,
             userEmail: sessionToRefresh.user.email,
+            provider: sessionToRefresh.user.provider || 'google', // Default to google for backwards compatibility
           }),
           signal: AbortSignal.timeout(10000), // 10 second timeout
         });
@@ -934,6 +1043,13 @@ export function createUserOAuthRouter(
       method: 'GET',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['pollAppleAuth'](req, res);
+      },
+    },
+    {
+      path: '/apple/callback',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['handleAppleCallback'](req, res);
       },
     },
     // Common routes

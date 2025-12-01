@@ -142,19 +142,19 @@ const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onCh
         description="Provide a descriptive name, categories, and summary so people understand what this task automates."
       >
         <div>
-          <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+          <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
             Name
           </label>
           <input
             value={form.name}
             onChange={e => onChange({ name: e.target.value })}
             placeholder="Weekly status digest"
-            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+            className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
           />
         </div>
 
         <div>
-          <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+          <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
             Description
           </label>
           <textarea
@@ -162,12 +162,12 @@ const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onCh
             onChange={e => onChange({ description: e.target.value })}
             placeholder="Summarize the latest engineering updates and share them with the leadership team."
             rows={4}
-            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+            className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
           />
         </div>
 
         <div>
-          <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+          <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
             Categories
           </label>
           <input
@@ -185,18 +185,18 @@ const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onCh
               })
             }
             placeholder="Automation, Reporting"
-            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+            className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
           />
         </div>
 
         <div>
-          <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+          <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
             Status
           </label>
           <select
             value={form.status}
             onChange={e => onChange({ status: e.target.value as TaskStatus })}
-            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+            className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
           >
             <option value="draft">Draft</option>
             <option value="active">Active</option>
@@ -228,23 +228,21 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
 
   return (
     <div className="space-y-6 py-8">
-      <section className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-900/5 dark:bg-neutral-900 dark:ring-neutral-700">
-        <h3 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">
-          When should this task run?
-        </h3>
-        <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+      <section className="rounded-2xl bg-slate-950/70 p-6 shadow-[0_20px_60px_rgba(8,47,73,0.35)] ring-1 ring-slate-800/60">
+        <h3 className="text-sm font-semibold text-slate-100">When should this task run?</h3>
+        <p className="mt-1 text-sm text-slate-400">
           Configure a recurring schedule. Time-based triggers will automatically wake this task up.
         </p>
 
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
           <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
               Frequency
             </label>
             <select
               value={form.frequency}
               onChange={e => onChange({ frequency: e.target.value as TimeBasedTaskFrequency })}
-              className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+              className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
             >
               <option value="once">One time</option>
               <option value="daily">Every day</option>
@@ -255,39 +253,39 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
               Start Date
             </label>
             <input
               type="date"
               value={form.startDate}
               onChange={e => onChange({ startDate: e.target.value })}
-              className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+              className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
             />
           </div>
 
           {form.frequency !== 'custom' && (
             <>
               <div>
-                <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
                   Time (24 hour)
                 </label>
                 <input
                   type="time"
                   value={form.timeOfDay}
                   onChange={e => onChange({ timeOfDay: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+                  className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
                   Timezone
                 </label>
                 <select
                   value={form.timezone}
                   onChange={e => onChange({ timezone: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+                  className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
                 >
                   {timezoneOptions.map((tz: string) => (
                     <option key={tz} value={tz}>
@@ -302,7 +300,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
 
         {showWeeklyControls && (
           <div className="mt-6">
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
               Days of week
             </label>
             <div className="mt-2 flex flex-wrap gap-2">
@@ -316,7 +314,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
                     className={`rounded-xl px-3 py-1 text-xs font-medium transition-colors ${
                       isSelected
                         ? 'bg-sky-500 text-white shadow-sm'
-                        : 'bg-neutral-200 text-neutral-600 hover:bg-neutral-300 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700'
+                        : 'bg-slate-900/60 text-slate-300 hover:bg-slate-800/80'
                     }`}
                   >
                     {day.label}
@@ -329,16 +327,16 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
 
         {showCronField && (
           <div className="mt-6">
-            <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
               Cron Expression
             </label>
             <input
               value={form.cronExpression || ''}
               onChange={e => onChange({ cronExpression: e.target.value })}
               placeholder="0 9 * * 1-5"
-              className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+              className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
             />
-            <p className="mt-2 text-xs text-neutral-400 dark:text-neutral-500">
+            <p className="mt-2 text-xs text-slate-500">
               Provide a standard cron expression in UTC.
             </p>
           </div>
@@ -389,35 +387,35 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
         {askNode && askConfig ? (
           <div className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-400">
                 Agent ID
               </label>
               <input
                 value={String(askConfig.agentId ?? '')}
                 onChange={event => handleAgentIdChange(event.target.value)}
                 placeholder="agent-id or slug"
-                className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+                className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-400">
                 Prompt template
               </label>
               <textarea
                 value={askConfig.promptTemplate ?? ''}
                 onChange={event => handlePromptChange(event.target.value)}
                 rows={6}
-                className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+                className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
                 placeholder="Summarise the latest context and draft a concise update for the team..."
               />
-              <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
+              <p className="mt-2 text-xs text-slate-500">
                 Use handlebars-style variables such as {'{{last_run_summary}}'} to reference data
                 from previous steps.
               </p>
             </div>
           </div>
         ) : (
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">
+          <p className="text-sm text-slate-400">
             The workflow builder is temporarily offline. Existing steps are preserved, but only the
             ask-agent prompt can be edited right now.
           </p>
@@ -501,11 +499,7 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
 
   const renderActionSnapshot = (run: TaskRun | null) => {
     if (!run?.actionSnapshot) {
-      return (
-        <p className="text-sm text-neutral-500 dark:text-neutral-400">
-          No action details captured.
-        </p>
-      );
+      return <p className="text-sm text-slate-400">No action details captured.</p>;
     }
 
     const snapshot = run.actionSnapshot as Record<string, unknown>;
@@ -514,11 +508,9 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
       <dl className="space-y-3 text-sm">
         {Object.entries(snapshot).map(([key, value]) => (
           <div key={key}>
-            <dt className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              {key}
-            </dt>
-            <dd className="mt-1 rounded-lg bg-neutral-100 px-3 py-2 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-100">
-              <pre className="whitespace-pre-wrap break-all text-[13px] leading-snug">
+            <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">{key}</dt>
+            <dd className="mt-1 rounded-lg bg-slate-950/60 px-3 py-2 text-slate-200">
+              <pre className="whitespace-pre-wrap break-all text-[13px] leading-snug text-slate-300">
                 {typeof value === 'string' ? value : JSON.stringify(value, null, 2)}
               </pre>
             </dd>
@@ -537,14 +529,14 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
 
     return (
       <div className="mt-4">
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
           Trigger context
         </h4>
-        <dl className="mt-2 space-y-1 text-xs text-neutral-500 dark:text-neutral-400">
+        <dl className="mt-2 space-y-1 text-xs text-slate-400">
           {Object.entries(snapshot).map(([key, value]) => (
             <div key={key} className="flex justify-between gap-4">
-              <dt className="font-medium text-neutral-600 dark:text-neutral-300">{key}</dt>
-              <dd className="text-neutral-700 dark:text-neutral-200">
+              <dt className="font-medium text-slate-300">{key}</dt>
+              <dd className="text-slate-200">
                 {typeof value === 'string' ? value : JSON.stringify(value)}
               </dd>
             </div>
@@ -558,17 +550,13 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
     <div className="space-y-6 py-8">
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">
-            Run history
-          </h3>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">
-            Monitor when this task executed and the outcome.
-          </p>
+          <h3 className="text-sm font-semibold text-slate-100">Run history</h3>
+          <p className="text-sm text-slate-400">Monitor when this task executed and the outcome.</p>
         </div>
         <div className="flex items-center gap-2">
           <button
             onClick={onRefresh}
-            className="inline-flex items-center gap-1 rounded-xl border border-neutral-200 bg-white px-3 py-2 text-xs font-medium text-neutral-600 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80"
           >
             <RefreshCcw size={14} />
             Refresh
@@ -583,14 +571,14 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
         </div>
       </div>
 
-      <section className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-900/5 dark:bg-neutral-900 dark:ring-neutral-700">
+      <section className="rounded-2xl bg-slate-950/70 p-6 shadow-[0_20px_60px_rgba(8,47,73,0.35)] ring-1 ring-slate-800/60">
         {isLoading ? (
-          <div className="flex items-center gap-3 text-sm text-neutral-500 dark:text-neutral-400">
+          <div className="flex items-center gap-3 text-sm text-slate-400">
             <div className="h-4 w-4 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
             Loading runs…
           </div>
         ) : runs.length === 0 ? (
-          <div className="flex items-center gap-3 text-sm text-neutral-500 dark:text-neutral-400">
+          <div className="flex items-center gap-3 text-sm text-slate-400">
             <AlertCircle size={16} />
             This task has not run yet.
           </div>
@@ -608,17 +596,17 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
                     onSelectRun(run.id);
                   }
                 }}
-                className={`flex items-start justify-between rounded-xl border p-4 text-sm transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400 focus:ring-offset-2 focus:ring-offset-white dark:focus:ring-offset-neutral-900 ${
+                className={`flex items-start justify-between rounded-xl border p-4 text-sm transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400 focus:ring-offset-2 focus:ring-offset-slate-900 ${
                   selectedRunId === run.id
-                    ? 'border-sky-400 bg-sky-50/80 dark:border-sky-500 dark:bg-sky-900/20'
-                    : 'border-neutral-200/70 bg-neutral-50 hover:border-sky-300 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:hover:border-sky-500/60'
+                    ? 'border-sky-400/70 bg-sky-900/30'
+                    : 'border-slate-700/60 bg-slate-950/60 hover:border-sky-300/70 hover:bg-slate-900/60'
                 }`}
               >
                 <div>
-                  <div className="font-medium text-neutral-800 dark:text-neutral-100">
+                  <div className="font-medium text-slate-100">
                     {new Date(run.startedAt).toLocaleString()}
                   </div>
-                  <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                  <div className="mt-1 text-xs text-slate-400">
                     {run.summary || 'No summary provided'}
                   </div>
                 </div>
@@ -626,16 +614,16 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
                   <span
                     className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${
                       run.status === 'succeeded'
-                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                        ? 'bg-emerald-900/30 text-emerald-200'
                         : run.status === 'failed'
-                          ? 'bg-rose-100 text-rose-600 dark:bg-rose-900/40 dark:text-rose-300'
-                          : 'bg-neutral-200 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'
+                          ? 'bg-rose-900/30 text-rose-200'
+                          : 'bg-slate-900/60 text-slate-300'
                     }`}
                   >
                     {run.status.charAt(0).toUpperCase() + run.status.slice(1)}
                   </span>
                   {run.finishedAt && (
-                    <span className="text-xs text-neutral-400 dark:text-neutral-500">
+                    <span className="text-xs text-slate-400">
                       Completed {new Date(run.finishedAt).toLocaleTimeString()}
                     </span>
                   )}
@@ -646,49 +634,39 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
         )}
       </section>
 
-      <section className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-900/5 dark:bg-neutral-900 dark:ring-neutral-700">
+      <section className="rounded-2xl bg-slate-950/70 p-6 shadow-[0_20px_60px_rgba(8,47,73,0.35)] ring-1 ring-slate-800/60">
         {selectedRun ? (
           <div className="space-y-6">
             <div>
-              <h3 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">
-                Run details
-              </h3>
-              <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+              <h3 className="text-sm font-semibold text-slate-100">Run details</h3>
+              <p className="mt-1 text-xs text-slate-400">
                 {selectedRun.summary || 'No summary provided.'}
               </p>
-              <div className="mt-4 grid gap-4 text-xs text-neutral-500 dark:text-neutral-400 sm:grid-cols-2">
+              <div className="mt-4 grid gap-4 text-xs text-slate-400 sm:grid-cols-2">
                 <div>
-                  <span className="block font-semibold text-neutral-600 dark:text-neutral-300">
-                    Status
-                  </span>
-                  <span className="mt-1 inline-flex items-center rounded-full bg-neutral-200 px-2 py-1 text-[11px] font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
+                  <span className="block font-semibold text-slate-300">Status</span>
+                  <span className="mt-1 inline-flex items-center rounded-full bg-slate-900/60 px-2 py-1 text-[11px] font-medium text-slate-200">
                     {selectedRun.status.charAt(0).toUpperCase() + selectedRun.status.slice(1)}
                   </span>
                 </div>
                 <div>
-                  <span className="block font-semibold text-neutral-600 dark:text-neutral-300">
-                    Duration
-                  </span>
-                  <span className="mt-1 block text-neutral-700 dark:text-neutral-200">
+                  <span className="block font-semibold text-slate-300">Duration</span>
+                  <span className="mt-1 block text-slate-200">
                     {selectedRun.finishedAt
                       ? `${Math.max(0, (new Date(selectedRun.finishedAt).getTime() - new Date(selectedRun.startedAt).getTime()) / 1000).toFixed(1)}s`
                       : 'In progress'}
                   </span>
                 </div>
                 <div>
-                  <span className="block font-semibold text-neutral-600 dark:text-neutral-300">
-                    Started
-                  </span>
-                  <span className="mt-1 block text-neutral-700 dark:text-neutral-200">
+                  <span className="block font-semibold text-slate-300">Started</span>
+                  <span className="mt-1 block text-slate-200">
                     {new Date(selectedRun.startedAt).toLocaleString()}
                   </span>
                 </div>
                 {selectedRun.finishedAt && (
                   <div>
-                    <span className="block font-semibold text-neutral-600 dark:text-neutral-300">
-                      Finished
-                    </span>
-                    <span className="mt-1 block text-neutral-700 dark:text-neutral-200">
+                    <span className="block font-semibold text-slate-300">Finished</span>
+                    <span className="mt-1 block text-slate-200">
                       {new Date(selectedRun.finishedAt).toLocaleString()}
                     </span>
                   </div>
@@ -697,10 +675,10 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
             </div>
 
             <div>
-              <h4 className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
                 Action snapshot
               </h4>
-              <div className="mt-2 rounded-xl border border-neutral-200/60 bg-neutral-50 p-4 dark:border-neutral-700/60 dark:bg-neutral-950">
+              <div className="mt-2 rounded-xl border border-slate-800/60 bg-slate-950/50 p-4">
                 {renderActionSnapshot(selectedRun)}
               </div>
             </div>
@@ -709,26 +687,26 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
 
             {selectedRunDetail?.logs && selectedRunDetail.logs.length > 0 && (
               <div>
-                <h4 className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
                   Logs
                 </h4>
                 <div className="mt-2 space-y-2">
                   {selectedRunDetail.logs.map((log, index) => (
                     <div
                       key={`${log.timestamp}-${index}`}
-                      className="rounded-lg border border-neutral-200/60 bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:border-neutral-700/60 dark:bg-neutral-950 dark:text-neutral-300"
+                      className="rounded-lg border border-slate-800/60 bg-slate-950/50 px-3 py-2 text-xs text-slate-300"
                     >
                       <div className="flex items-center justify-between gap-3">
-                        <span className="font-medium uppercase tracking-wide text-[10px] text-neutral-500 dark:text-neutral-400">
+                        <span className="font-medium uppercase tracking-wide text-[10px] text-slate-400">
                           {log.level}
                         </span>
-                        <span className="text-[10px] text-neutral-400 dark:text-neutral-500">
+                        <span className="text-[10px] text-slate-500">
                           {log.timestamp ? new Date(log.timestamp).toLocaleTimeString() : ''}
                         </span>
                       </div>
-                      <p className="mt-1 text-neutral-700 dark:text-neutral-200">{log.message}</p>
+                      <p className="mt-1 text-slate-200">{log.message}</p>
                       {log.metadata && (
-                        <pre className="mt-2 whitespace-pre-wrap break-all text-[11px] leading-snug text-neutral-500 dark:text-neutral-400">
+                        <pre className="mt-2 whitespace-pre-wrap break-all text-[11px] leading-snug text-slate-400">
                           {JSON.stringify(log.metadata, null, 2)}
                         </pre>
                       )}
@@ -739,9 +717,7 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
             )}
           </div>
         ) : (
-          <div className="text-sm text-neutral-500 dark:text-neutral-400">
-            Select a run from the list to view details.
-          </div>
+          <div className="text-sm text-slate-400">Select a run from the list to view details.</div>
         )}
       </section>
     </div>
@@ -753,9 +729,13 @@ function cloneWorkflowFromTask(task: Task | null): WorkflowFormState {
     return createDefaultWorkflowForm();
   }
 
-  const nodes = task.sequence.nodes.map(node => JSON.parse(JSON.stringify(node)) as TaskActionNode);
-  const edges = (task.sequence.edges ?? []).map(edge => ({ ...edge }));
-  return { nodes, edges };
+  const firstAskNode = task.sequence.nodes.find(node => node.type === 'ask-llm');
+  if (!firstAskNode) {
+    return createDefaultWorkflowForm();
+  }
+
+  const askClone = JSON.parse(JSON.stringify(firstAskNode)) as TaskActionNode;
+  return { nodes: [askClone], edges: [] };
 }
 
 function serializeWorkflow(form: WorkflowFormState): string {
@@ -1315,6 +1295,14 @@ export function TasksPage() {
     return !!(askNode && askNode.config.agentId && askNode.config.promptTemplate.trim());
   }, [workflowForm]);
 
+  const currentTaskDescription = currentTask?.description?.trim();
+  const detailSubtitle = currentTask
+    ? currentTaskDescription || formatStatus(currentTask.status)
+    : 'Choose a task from the list';
+  const detailSubtitleClassName = currentTaskDescription
+    ? 'text-slate-400 line-clamp-2'
+    : 'text-slate-400';
+
   const detailActions: ActionConfig[] = currentTask
     ? [
         {
@@ -1395,7 +1383,8 @@ export function TasksPage() {
           tabs={tabs}
           actions={detailActions}
           title={currentTask?.name || 'Select a task'}
-          subtitle={currentTask ? formatStatus(currentTask.status) : 'Choose a task from the list'}
+          subtitle={detailSubtitle}
+          subtitleClassName={detailSubtitleClassName}
           quickActions={
             currentTask
               ? [

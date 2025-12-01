@@ -68,6 +68,7 @@ interface SessionStreamingState {
 
   // Session lifecycle
   markSessionEnded: (sessionId: string) => void;
+  markSessionStoppedLocally: (sessionId: string) => void;
 
   // Utility methods
   clearAll: () => void;
@@ -148,6 +149,14 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       set({ endedSessions: { ...current, [sessionId]: true } });
     },
 
+    markSessionStoppedLocally: (sessionId: string) => {
+      if (!sessionId) {
+        return;
+      }
+      // Delegate to SSE manager for persistent local override
+      sseSubscriptionManager.markSessionStoppedLocally(sessionId);
+    },
+
     clearAll: () => {
       set({ endedSessions: {} });
     },
@@ -170,6 +179,19 @@ const ZUSTAND_UPDATE_DEBOUNCE_MS = 100;
 // Helper to perform the actual state update
 const performStateUpdate = () => {
   const sessionsMap = sseSubscriptionManager.getSessionsMap();
+
+  // Debug: Log when sessions are updated
+  const sessionCount = Object.keys(sessionsMap).length;
+  if (sessionCount > 0) {
+    console.log('📊 [SessionStreamingStore] Updating state with sessions:', {
+      count: sessionCount,
+      sessions: Object.entries(sessionsMap).map(([id, s]) => ({
+        id,
+        status: s.status,
+        agentName: s.agentName,
+      })),
+    });
+  }
 
   // Convert SSE manager sessions to ActiveSessionEntry format
   const activeSessions: Record<string, ActiveSessionEntry> = {};

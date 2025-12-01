@@ -1077,6 +1077,9 @@ export function useChatDialogController({
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
   const endedSessionsMap = useSessionStreamingStore(state => state.endedSessions);
   const markSessionEnded = useSessionStreamingStore(state => state.markSessionEnded);
+  const storeMarkSessionStoppedLocally = useSessionStreamingStore(
+    state => state.markSessionStoppedLocally
+  );
   // Use same derivation as targetSessionId in SSE subscription to avoid race condition
   // where events are stored under one key but read under another
   const effectiveSessionId =
@@ -2114,9 +2117,9 @@ export function useChatDialogController({
       // Default to internal desktop API path
       const encodedSessionId = encodeURIComponent(targetSessionId);
       if (targetAgentId) {
-        return `/chats/${encodedSessionId}/cancel?agentId=${encodeURIComponent(targetAgentId)}`;
+        return `/chats/${encodedSessionId}/stop?agentId=${encodeURIComponent(targetAgentId)}`;
       }
-      return `/chats/${encodedSessionId}/cancel`;
+      return `/chats/${encodedSessionId}/stop`;
     },
     [sessionApiConfig]
   );
@@ -3609,6 +3612,10 @@ export function useChatDialogController({
         return;
       }
 
+      // CRITICAL: Call store's markSessionStoppedLocally FIRST for persistent SSE override
+      // This prevents stale "active" SSE events from reviving the session
+      storeMarkSessionStoppedLocally(targetSessionId);
+
       const liveStreamStoreState = useLiveStreamStore.getState();
       const existingStreams = liveStreamStoreState.streams[targetSessionId];
       if (existingStreams) {
@@ -3637,7 +3644,7 @@ export function useChatDialogController({
           : prevState
       );
     },
-    [markSessionEnded, setCurrentSession]
+    [markSessionEnded, setCurrentSession, storeMarkSessionStoppedLocally]
   );
 
   const abortStreaming = useCallback(async () => {
@@ -3646,6 +3653,10 @@ export function useChatDialogController({
       console.warn('⚠️ [abortStreaming] No session ID to stop');
       return;
     }
+
+    // OPTIMISTIC UPDATE FIRST - mark stopped locally before backend call
+    // This ensures UI shows stopped state immediately, ignoring any stale SSE events
+    markSessionStoppedLocally(targetSessionId);
 
     const controller = activeStreamControllerRef.current;
     if (controller) {
@@ -3657,7 +3668,7 @@ export function useChatDialogController({
       activeStreamControllerRef.current = null;
     }
 
-    // Just call backend API - backend will broadcast stop event via SSE
+    // Then notify backend (UI already updated)
     try {
       if (ENABLE_SESSION_DEBUG_LOGS) {
         sessionDebugLog(`🛑 [abortStreaming] Stopping session: ${targetSessionId}`);
@@ -3677,8 +3688,6 @@ export function useChatDialogController({
     } catch (error) {
       console.error('❌ [abortStreaming] Failed to stop session:', error);
     }
-
-    markSessionStoppedLocally(targetSessionId);
 
     // Reset local UI state only - session active state comes from SSE stream
     setLoading(false);

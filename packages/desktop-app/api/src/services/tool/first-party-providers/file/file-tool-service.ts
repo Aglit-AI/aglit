@@ -92,7 +92,8 @@ export function normalizeInputPath(filePath: string): string {
     return '';
   }
 
-  if (candidate.startsWith('aglit-session://')) {
+  // Handle both new (aglit-ai://session/) and legacy (aglit-session://) schemes
+  if (candidate.startsWith('aglit-ai://session/') || candidate.startsWith('aglit-session://')) {
     return resolveSessionUri(candidate);
   }
 
@@ -133,14 +134,15 @@ export function normalizeInputPath(filePath: string): string {
 }
 
 function resolveSessionUri(uri: string): string {
-  const uriWithoutScheme = uri.replace('aglit-session://', '');
+  // Handle both new (aglit-ai://session/) and legacy (aglit-session://) schemes
+  const uriWithoutScheme = uri.replace('aglit-ai://session/', '').replace('aglit-session://', '');
   const segments = uriWithoutScheme
     .split('/')
     .filter(Boolean)
     .map(segment => decodeURIComponent(segment));
 
   if (segments.length < 4) {
-    throw new Error(`Invalid aglit-session URI: ${uri}`);
+    throw new Error(`Invalid session URI: ${uri}`);
   }
 
   const basePath = PathManager.getUserDataPath();

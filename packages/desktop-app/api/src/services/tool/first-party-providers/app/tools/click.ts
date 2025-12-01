@@ -351,27 +351,13 @@ export class AppClickTool extends BaseDesktopTool {
         console.log(`✅ [AppClick] Click performed using ${method}`);
       }
 
-      // Capture app frame after click if we have context
-      if (context?.agentId && context?.sessionId && bundleId && windowId !== undefined) {
-        try {
-          const { deriveDesktopStreamId } = await import(
-            '../../../../provider/support/tool-event-service'
-          );
-          const streamId = deriveDesktopStreamId(context.sessionId, {
-            bundleId,
-            windowId,
-          });
-          await this.desktopService.captureAppFrame({
-            agentId: context.agentId,
-            sessionId: context.sessionId,
-            streamId,
-            bundleId,
-            windowId,
-          });
-        } catch (error) {
-          console.warn('⚠️  [AppClick] Failed to capture frame:', error);
-        }
-      }
+      // Capture app frame after click
+      await this.captureAppFrameAfterAction(context, {
+        bundleId,
+        windowId,
+        appName,
+        windowName: targetWindow?.title,
+      });
 
       windowBounds = targetWindow?.bounds ?? windowBounds;
       if (windowBounds && coordinateSystem === 'screen' && !windowCoordinates) {

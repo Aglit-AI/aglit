@@ -392,6 +392,8 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
                 streamId,
                 bundleId: resolvedBundleId,
                 windowId: window.id,
+                appName: resolvedAppName || undefined,
+                windowName: window.title,
               })
               .catch(captureError => {
                 console.warn(

@@ -41,7 +41,7 @@ type DesktopStreamCaptureTarget =
       bundleId: string;
       windowId: number | string;
       appName?: string;
-      windowTitle?: string;
+      windowName?: string;
     };
 
 /**
@@ -70,7 +70,8 @@ const deriveStreamIdentity = (
     return {
       appId: 'desktop',
       appName: 'Desktop',
-      windowId: String(target.displayId),
+      // Use display:{id} format to match DesktopCapturerService session keys
+      windowId: `display:${target.displayId}`,
       windowName: `#${displayNum || 1}`,
     };
   }
@@ -80,7 +81,7 @@ const deriveStreamIdentity = (
     appId: target.bundleId,
     appName: target.appName || target.bundleId.split('.').pop() || 'App',
     windowId: String(target.windowId),
-    windowName: target.windowTitle || target.appName || label || 'Window',
+    windowName: target.windowName || target.appName || label || 'Window',
   };
 };
 
@@ -104,6 +105,8 @@ export class DesktopService {
   private readonly desktopStreamLabels = new Map<string, string>();
   private readonly desktopStreamCaptureLoopHandles = new Map<string, NodeJS.Timeout | null>();
   private readonly streamLastActivity = new Map<string, number>();
+  // Per-stream capture interval override (key: streamKey, value: intervalMs)
+  private readonly streamCaptureIntervals = new Map<string, number>();
   private automation: IDesktopAutomation;
   private sessionHistory: Map<string, Map<string, DesktopSessionRecord>> = new Map(); // agentId -> Map<sessionId, record>
   private storageManager: FileStorageManager;
@@ -332,7 +335,8 @@ export class DesktopService {
             bundleId,
             windowId: (metadata?.windowId as string | number) || 'unknown',
             appName: (metadata?.appName as string) || undefined,
-            windowTitle: (metadata?.windowTitle as string) || undefined,
+            windowName:
+              (metadata?.windowName as string) || (metadata?.windowTitle as string) || undefined,
           }
         : displayId
           ? { type: 'display', displayId }
@@ -358,7 +362,10 @@ export class DesktopService {
 
     // Update windowName from metadata if we have more specific info
     const windowName =
-      (metadata?.windowTitle as string) || (metadata?.appName as string) || identity.windowName;
+      (metadata?.windowName as string) ||
+      (metadata?.windowTitle as string) ||
+      (metadata?.appName as string) ||
+      identity.windowName;
 
     // Build frame entry for the live stream window's frame list (VisualFrame type)
     const frameEntry: VisualFrame = { type: 'visual', path: framePath, timestamp };
@@ -605,6 +612,7 @@ export class DesktopService {
     windowId: number;
     label?: string;
     appName?: string;
+    windowName?: string;
   }): Promise<{ hostPath: string; timestamp: number } | null> {
     if (!this.desktopCapturerService) {
       console.warn('⚠️  [DesktopService] DesktopCapturerService not available');
@@ -630,7 +638,13 @@ export class DesktopService {
         streamId,
         label: streamLabel,
         streamType: 'app',
-        captureTarget: { type: 'app', bundleId, windowId, appName: params.appName },
+        captureTarget: {
+          type: 'app',
+          bundleId,
+          windowId,
+          appName: params.appName,
+          windowName: params.windowName,
+        },
       });
       this.streamLastActivity.set(key, Date.now());
 
@@ -640,7 +654,13 @@ export class DesktopService {
         streamId,
         streamType: 'app',
         label: streamLabel,
-        captureTarget: { type: 'app', bundleId, windowId, appName: params.appName },
+        captureTarget: {
+          type: 'app',
+          bundleId,
+          windowId,
+          appName: params.appName,
+          windowName: params.windowName,
+        },
         metadata: {
           bundleId,
           windowId,
@@ -791,9 +811,12 @@ export class DesktopService {
     }
 
     const scheduleNextRun = () => {
+      // Use per-stream interval if set, otherwise use default
+      const intervalMs =
+        this.streamCaptureIntervals.get(key) ?? DesktopService.STREAM_CAPTURE_INTERVAL_MS;
       const timeout = setTimeout(() => {
         void this.runDesktopStreamCaptureLoop(params);
-      }, DesktopService.STREAM_CAPTURE_INTERVAL_MS);
+      }, intervalMs);
       timeout.unref?.();
       this.desktopStreamCaptureLoopHandles.set(key, timeout);
     };
@@ -1060,6 +1083,15 @@ export class DesktopService {
 
   private startAutomationPrewarm(): void {
     if (typeof this.automation.prewarm === 'function') {
+      // Fire-and-forget so we don't block startup; this triggers macOS permission dialogs
+      void this.automation
+        .prewarm()
+        .then(() => {
+          verboseLog('✅ [DesktopService] Automation prewarm complete');
+        })
+        .catch(error => {
+          console.warn('⚠️  [DesktopService] Automation prewarm failed:', error);
+        });
     }
   }
 
@@ -2209,5 +2241,61 @@ export class DesktopService {
   private async cleanupFrameDirectory(_framesDir: string, _frameFiles: string[]): Promise<void> {
     // Preserve frame files so we can re-synthesize longer recordings or debug frame deltas later.
     return;
+  }
+
+  /**
+   * Update capture settings for a live desktop/app stream.
+   * This controls the interval at which the DesktopService capture loop runs.
+   *
+   * @param windowId - The windowId identifying the stream (e.g., "display:1" for desktop, "window:123" for apps)
+   * @param options - Settings to update (intervalMs for capture frequency)
+   * @returns true if a matching stream was found and updated, false otherwise
+   */
+  updateStreamCaptureSettings(windowId: string, options: { intervalMs?: number }): boolean {
+    // Find streams matching this windowId
+    // Stream keys are in format: agentId:sessionId:streamId
+    // We need to find keys where the streamId contains the windowId
+    let foundMatch = false;
+
+    for (const key of this.activeDesktopStreams) {
+      // The streamId (third part of the key) typically contains the windowId
+      // e.g., key = "agent-123:session-456:desktop:display1" or similar
+      const parts = key.split(':');
+      if (parts.length < 3) continue;
+
+      // Check if this stream matches the windowId
+      // windowId could be "display:1", and streamId might be "desktop:display1"
+      const streamId = parts.slice(2).join(':');
+
+      // Match various formats:
+      // - windowId="display:1" matches streamId containing "display1" or "display:1"
+      // - windowId="window:123" matches streamId containing "window123" or "window:123"
+      const normalizedWindowId = windowId.replace(/[:\s]/g, '');
+      const normalizedStreamId = streamId.replace(/[:\s]/g, '');
+
+      if (
+        normalizedStreamId.includes(normalizedWindowId) ||
+        streamId.includes(windowId) ||
+        key.includes(windowId)
+      ) {
+        foundMatch = true;
+
+        if (options.intervalMs !== undefined && Number.isFinite(options.intervalMs)) {
+          const clampedInterval = Math.max(100, Math.min(options.intervalMs, 10000));
+          this.streamCaptureIntervals.set(key, clampedInterval);
+          console.log(
+            `📸 [DesktopService] Updated capture interval for ${key} to ${clampedInterval}ms`
+          );
+        }
+      }
+    }
+
+    if (!foundMatch) {
+      console.log(
+        `⚠️ [DesktopService] No active stream found matching windowId="${windowId}". Active streams: ${Array.from(this.activeDesktopStreams).join(', ') || '(none)'}`
+      );
+    }
+
+    return foundMatch;
   }
 }

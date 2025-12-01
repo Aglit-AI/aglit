@@ -1,6 +1,6 @@
 import { API_CONFIG, ensureRemoteAgentContext, getApiUrl } from '../config/api';
 
-const SESSION_ASSET_SCHEME = 'aglit-session://';
+const SESSION_ASSET_SCHEME = 'aglit-ai://session/';
 const SHARED_ASSET_PREFIX = '~/.aglit-ai/';
 
 const ensureLeadingSlash = (value: string) => (value.startsWith('/') ? value : `/${value}`);
@@ -60,6 +60,14 @@ const normalizeCandidate = (candidate: string): string => {
     return built ?? candidate;
   }
 
+  // Legacy scheme support (aglit-session://)
+  if (candidate.startsWith('aglit-session://')) {
+    const relative = candidate.replace('aglit-session://', '');
+    const segments = relative.split('/').filter(Boolean);
+    const built = buildFromSegments(segments);
+    return built ?? candidate;
+  }
+
   if (candidate.startsWith('session-assets://')) {
     // Legacy scheme support
     const relative = candidate.replace('session-assets://', '');
@@ -95,6 +103,14 @@ export function buildSessionAssetUrl(candidate: string | null | undefined): stri
 
   if (normalized.startsWith(SESSION_ASSET_SCHEME)) {
     const relative = normalized.slice(SESSION_ASSET_SCHEME.length);
+    const segments = relative.split('/').filter(Boolean);
+    const built = buildFromSegments(segments);
+    return built;
+  }
+
+  // Legacy scheme support (aglit-session://)
+  if (normalized.startsWith('aglit-session://')) {
+    const relative = normalized.replace('aglit-session://', '');
     const segments = relative.split('/').filter(Boolean);
     const built = buildFromSegments(segments);
     return built;

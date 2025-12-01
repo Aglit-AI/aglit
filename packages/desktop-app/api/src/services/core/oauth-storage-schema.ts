@@ -40,7 +40,7 @@ export interface UserOAuthSession {
     email: string;
     firstName: string;
     lastName: string;
-    provider: 'google' | 'microsoft' | 'github'; // Future extensibility
+    provider: 'google' | 'apple' | 'microsoft' | 'github'; // Future extensibility
     providerId: string;
   };
   tokens: {
@@ -57,7 +57,6 @@ export interface UserOAuthSession {
     isActive: boolean;
   };
 }
-
 
 /**
  * Helper functions for OAuth storage operations
@@ -146,7 +145,10 @@ export class OAuthStorageHelper {
   /**
    * Get active session for a user
    */
-  static getActiveSession(storage: UnifiedOAuthStorage, userEmail: string): UserOAuthSession | null {
+  static getActiveSession(
+    storage: UnifiedOAuthStorage,
+    userEmail: string
+  ): UserOAuthSession | null {
     const sessionId = storage.activeSessionIndex[userEmail];
     if (!sessionId) return null;
 
@@ -162,7 +164,10 @@ export class OAuthStorageHelper {
   static getMostRecentSession(storage: UnifiedOAuthStorage): UserOAuthSession | null {
     const sessions = Object.values(storage.userSessions)
       .filter(s => s.session.isActive)
-      .sort((a, b) => new Date(b.session.lastActivity).getTime() - new Date(a.session.lastActivity).getTime());
+      .sort(
+        (a, b) =>
+          new Date(b.session.lastActivity).getTime() - new Date(a.session.lastActivity).getTime()
+      );
 
     return sessions[0] || null;
   }
@@ -190,5 +195,4 @@ export class OAuthStorageHelper {
       activeSessionIndex: updatedIndex,
     });
   }
-
 }

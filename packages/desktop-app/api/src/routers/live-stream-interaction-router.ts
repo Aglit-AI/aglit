@@ -843,17 +843,21 @@ export function createLiveStreamInteractionRouter(
           });
         }
 
-        if (!desktopCapturerService) {
-          return res.status(501).json({
-            success: false,
-            error: 'Desktop capture service not available',
-          });
-        }
-
         try {
-          const updated = desktopCapturerService.updateCaptureSettings(windowId, {
+          // Try DesktopService first (manages live stream capture loops)
+          const desktopServiceUpdated = desktopService.updateStreamCaptureSettings(windowId, {
             intervalMs,
           });
+
+          // Also try DesktopCapturerService (manages tool-based captures)
+          let capturerServiceUpdated = false;
+          if (desktopCapturerService) {
+            capturerServiceUpdated = desktopCapturerService.updateCaptureSettings(windowId, {
+              intervalMs,
+            });
+          }
+
+          const updated = desktopServiceUpdated || capturerServiceUpdated;
 
           if (!updated) {
             return res.status(404).json({
@@ -867,6 +871,10 @@ export function createLiveStreamInteractionRouter(
             windowId,
             quality,
             intervalMs,
+            updatedSources: {
+              desktopService: desktopServiceUpdated,
+              capturerService: capturerServiceUpdated,
+            },
           });
         } catch (error) {
           console.error('❌ [LiveStreamInteraction] Failed to update capture settings:', error);

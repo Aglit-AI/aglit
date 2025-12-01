@@ -250,7 +250,7 @@ const formatAttachmentUrl = (
       : undefined;
   const sessionScopedUri =
     relative && relative.length > 0
-      ? `aglit-session://agents/${session.agentId}/sessions/${session.id}/${relative}`
+      ? `aglit-ai://session/agents/${session.agentId}/sessions/${session.id}/${relative}`
       : undefined;
   const candidates = [
     attachment.sessionAssetUri,

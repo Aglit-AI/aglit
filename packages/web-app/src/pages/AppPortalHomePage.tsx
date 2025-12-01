@@ -19,6 +19,7 @@ import { ToolBuilderModal, type ToolBuilderType } from '../components/ToolBuilde
 import {
   ArrowRight,
   Bot,
+  CalendarClock,
   Check,
   ChevronDown,
   Container,
@@ -73,7 +74,11 @@ const builderAgentIds = new Set(BUILDER_AGENT_IDS);
 const CHAT_FETCH_LIMIT = 20;
 const CHAT_FETCH_STEP = 20;
 const CHAT_PAGE_SIZE = 10;
-const PRIMARY_BUILD_SHORTCUT_KEYS = DEFAULT_BUILD_SHORTCUT_ORDER.slice(0, 3);
+const PRIMARY_BUILD_SHORTCUT_KEYS: BuilderShortcutKey[] = [
+  'build-agents',
+  'build-tools',
+  'build-tasks',
+];
 
 const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
 
@@ -252,20 +257,19 @@ export function AppPortalHomePage() {
         icon: Bot,
         onPress: () => openBuilderChat(builderContextIds.agents),
       },
-      // Temporarily hidden
-      // {
-      //   key: 'build-tasks',
-      //   title: BUILDER_SHORTCUT_COPY['build-tasks'].title,
-      //   description: BUILDER_SHORTCUT_COPY['build-tasks'].description,
-      //   icon: ListTodo,
-      //   onPress: () => openBuilderChat(TASK_BUILDER_ID),
-      // },
       {
         key: 'build-tools',
         title: BUILDER_SHORTCUT_COPY['build-tools'].title,
         description: BUILDER_SHORTCUT_COPY['build-tools'].description,
         icon: Wrench,
         onPress: handleOpenToolBuilder,
+      },
+      {
+        key: 'build-tasks',
+        title: BUILDER_SHORTCUT_COPY['build-tasks'].title,
+        description: BUILDER_SHORTCUT_COPY['build-tasks'].description,
+        icon: CalendarClock,
+        onPress: () => openBuilderChat(builderContextIds.tasks),
       },
       {
         key: 'build-browsers',

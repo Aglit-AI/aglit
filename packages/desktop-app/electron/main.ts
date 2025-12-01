@@ -191,7 +191,7 @@ try {
     try {
       protocol.registerSchemesAsPrivileged([
         {
-          scheme: 'aglit-session',
+          scheme: 'aglit-ai',
           privileges: {
             secure: true,
             standard: true,
@@ -201,10 +201,7 @@ try {
         },
       ]);
     } catch (schemeError) {
-      console.warn(
-        '⚠️ [Protocol] Failed to register aglit-session as privileged scheme:',
-        schemeError
-      );
+      console.warn('⚠️ [Protocol] Failed to register aglit-ai as privileged scheme:', schemeError);
     }
   }
   systemPreferences = electron.systemPreferences;
@@ -1134,168 +1131,8 @@ global.createBrowserViewFromTool = async function(url: string, userProfilePath?:
 // When Claude Desktop runs this, it expects stdio MCP only, no Express server
 const isElectronContext = !!app; // Electron app object is available
 
-let pythonEnsurePromise: Promise<boolean> | null = null;
-let podmanEnsurePromise: Promise<boolean> | null = null;
-let cloudflaredEnsurePromise: Promise<boolean> | null = null;
-const nodeRuntimeEnsurePromise: Promise<boolean> | null = null;
-
-async function ensurePythonDependency(stage: 'electron' | 'node') {
-  if (pythonEnsurePromise) {
-    try {
-      await pythonEnsurePromise;
-    } catch {
-      // Parent call already logged the failure
-    }
-    return;
-  }
-
-  try {
-    const { ensurePython } = require('../scripts/install-python.js') as {
-      ensurePython?: (options?: Record<string, unknown>) => Promise<boolean>;
-    };
-
-    if (typeof ensurePython !== 'function') {
-      console.warn(`⚠️  Python installer export missing during ${stage} startup`);
-      return;
-    }
-
-    pythonEnsurePromise = ensurePython({
-      logPrefix: `[PythonInstaller:${stage}]`,
-    });
-
-    const success = await pythonEnsurePromise;
-
-    if (success) {
-      console.log(`✅ Python runtime ensured during ${stage} startup`);
-    } else {
-      console.warn(
-        `⚠️  Python is unavailable after ${stage} setup; speech-to-text features may not work.`
-      );
-    }
-  } catch (error) {
-    console.warn(
-      `⚠️  Skipping Python setup during ${stage} startup:`,
-      error instanceof Error ? error.message : error
-    );
-  } finally {
-    pythonEnsurePromise = null;
-  }
-}
-
-async function ensurePodmanDependency(stage: 'electron' | 'node') {
-  if (podmanEnsurePromise) {
-    try {
-      await podmanEnsurePromise;
-    } catch {
-      // Parent call already logged the failure
-    }
-    return;
-  }
-
-  try {
-    const { ensurePodman } = require('../scripts/install-podman.js') as {
-      ensurePodman?: (options?: Record<string, unknown>) => Promise<boolean>;
-    };
-
-    if (typeof ensurePodman !== 'function') {
-      console.warn(`⚠️  Podman installer export missing during ${stage} startup`);
-      return;
-    }
-
-    podmanEnsurePromise = ensurePodman({
-      stage,
-      logPrefix: `[PodmanInstaller:${stage}]`,
-    });
-
-    const success = await podmanEnsurePromise;
-
-    if (success) {
-      console.log(`✅ Podman dependency ensured during ${stage} startup`);
-    } else {
-      console.warn(
-        `⚠️  Podman is unavailable after ${stage} setup; container-backed terminals may not launch.`
-      );
-    }
-  } catch (error) {
-    console.warn(
-      `⚠️  Skipping Podman setup during ${stage} startup:`,
-      error instanceof Error ? error.message : error
-    );
-  } finally {
-    podmanEnsurePromise = null;
-  }
-}
-
-async function ensureCloudflaredDependency(stage: 'electron' | 'node') {
-  if (cloudflaredEnsurePromise) {
-    try {
-      await cloudflaredEnsurePromise;
-    } catch {
-      // Parent call already logged the failure
-    }
-    return;
-  }
-
-  const ensureBinary = async (): Promise<boolean> => {
-    try {
-      const { DEFAULT_CLOUDFLARED_BIN } = require('cloudflared/lib/constants.js') as {
-        DEFAULT_CLOUDFLARED_BIN?: string;
-      };
-      const { install } = require('cloudflared/lib/install.js') as {
-        install?: (to: string, version?: string) => Promise<string>;
-      };
-
-      if (!DEFAULT_CLOUDFLARED_BIN || typeof install !== 'function') {
-        console.warn(`⚠️  Cloudflared npm installer unavailable during ${stage} startup`);
-        return false;
-      }
-
-      const binaryPath = DEFAULT_CLOUDFLARED_BIN;
-      const binaryExists = await fs.promises
-        .access(binaryPath, fs.constants.X_OK)
-        .then(() => true)
-        .catch(() => false);
-
-      if (binaryExists) {
-        console.log(`[TryCloudflare:${stage}] Cloudflared binary already at ${binaryPath}`);
-        return true;
-      }
-
-      console.log(`[TryCloudflare:${stage}] Installing cloudflared to ${binaryPath}...`);
-      await install(binaryPath);
-      await fs.promises.access(binaryPath, fs.constants.X_OK);
-      console.log(`[TryCloudflare:${stage}] Installed cloudflared binary to ${binaryPath}`);
-      return true;
-    } catch (installerError) {
-      console.warn(
-        `⚠️  Failed to ensure cloudflared during ${stage} startup: ${
-          installerError instanceof Error ? installerError.message : installerError
-        }`
-      );
-      return false;
-    }
-  };
-
-  try {
-    cloudflaredEnsurePromise = ensureBinary();
-    const success = await cloudflaredEnsurePromise;
-
-    if (success) {
-      console.log(`✅ Cloudflared dependency ensured during ${stage} startup`);
-    } else {
-      console.warn(
-        `⚠️  Cloudflared is unavailable after ${stage} setup; tunnel features may not work.`
-      );
-    }
-  } catch (error) {
-    console.warn(
-      `⚠️  Skipping Cloudflared setup during ${stage} startup:`,
-      error instanceof Error ? error.message : error
-    );
-  } finally {
-    cloudflaredEnsurePromise = null;
-  }
-}
+// Dependencies (podman, python, cloudflared, ffmpeg, whisper, piper, etc.) are now
+// managed through Settings → Dependencies dialog instead of auto-installing at startup
 
 let runtimeEnsurePromise: Promise<boolean> | null = null;
 let providerModuleEnsurePromise: Promise<void> | null = null;
@@ -1525,33 +1362,43 @@ function registerSessionAssetProtocol(storageManager: StorageManager): void {
   const userDataRoot = path.resolve(storageManager.userDataPath);
 
   try {
-    protocol.registerFileProtocol('aglit-session', (request: any, callback: any) => {
+    protocol.registerFileProtocol('aglit-ai', (request: any, callback: any) => {
       try {
-        const prefix = 'aglit-session://';
+        const prefix = 'aglit-ai://';
         const raw = request.url.startsWith(prefix) ? request.url.slice(prefix.length) : request.url;
-        const decoded = decodeURIComponent(raw).replace(/^\/+/g, '');
-        const candidatePath = path.resolve(userDataRoot, decoded);
 
-        if (!candidatePath.startsWith(userDataRoot)) {
-          console.warn(
-            '⚠️ [Protocol] Denied aglit-session request for path outside userData root:',
-            candidatePath
-          );
-          callback({ error: -10 });
+        // Handle session asset requests (aglit-ai://session/...)
+        if (raw.startsWith('session/')) {
+          const relativePath = raw.slice('session/'.length);
+          const decoded = decodeURIComponent(relativePath).replace(/^\/+/g, '');
+          const candidatePath = path.resolve(userDataRoot, decoded);
+
+          if (!candidatePath.startsWith(userDataRoot)) {
+            console.warn(
+              '⚠️ [Protocol] Denied aglit-ai session request for path outside userData root:',
+              candidatePath
+            );
+            callback({ error: -10 });
+            return;
+          }
+
+          callback({ path: candidatePath });
           return;
         }
 
-        callback({ path: candidatePath });
+        // For other paths (like oauth callbacks), return error - they should be handled elsewhere
+        console.warn('⚠️ [Protocol] Unhandled aglit-ai:// path:', raw);
+        callback({ error: -6 });
       } catch (error) {
-        console.warn('⚠️ [Protocol] Failed to resolve aglit-session request:', error);
+        console.warn('⚠️ [Protocol] Failed to resolve aglit-ai request:', error);
         callback({ error: -6 });
       }
     });
 
     sessionAssetProtocolRegistered = true;
-    console.log('✅ [Protocol] aglit-session file protocol registered');
+    console.log('✅ [Protocol] aglit-ai file protocol registered');
   } catch (error) {
-    console.warn('⚠️ [Protocol] Failed to register aglit-session protocol:', error);
+    console.warn('⚠️ [Protocol] Failed to register aglit-ai protocol:', error);
   }
 }
 
@@ -1999,7 +1846,7 @@ async function initializeServices() {
       // CSP middleware with wildcard for *.aglit.ai domains
       expressApp.use((req: any, res: any, next: any) => {
         const csp =
-          "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https: file: http://localhost:* aglit-session:; media-src 'self' data: blob: http://localhost:* https: file: aglit-session:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
+          "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https: file: http://localhost:* aglit-ai:; media-src 'self' data: blob: http://localhost:* https: file: aglit-ai:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
         res.setHeader('Content-Security-Policy', csp);
         if (DEBUG_LOGS) {
           console.log('✅ [CSP] Applied CSP with *.aglit.ai wildcard for form-action');
@@ -3774,9 +3621,8 @@ if (isElectronContext) {
   // Electron application startup
   app.whenReady().then(async () => {
     try {
-      await ensurePythonDependency('electron');
-      await ensurePodmanDependency('electron');
-      // await ensureCloudflaredDependency('electron');
+      // Dependencies (podman, ffmpeg, whisper, piper, etc.) are now managed through
+      // Settings → Dependencies dialog instead of auto-installing at startup
       await ensureRuntime('electron');
       await ensureProviderModules('electron');
       if (process.platform === 'darwin' && systemPreferences) {
@@ -4009,9 +3855,8 @@ if (isElectronContext) {
   // Pure Node.js startup for Claude Desktop
   console.log('🚀 Starting MCP Server in Node.js mode...');
   (async () => {
-    await ensurePythonDependency('node');
-    await ensurePodmanDependency('node');
-    await ensureCloudflaredDependency('node');
+    // Dependencies (podman, ffmpeg, whisper, piper, etc.) are now managed through
+    // Settings → Dependencies dialog instead of auto-installing at startup
     await ensureRuntime('node');
     await ensureProviderModules('node');
 
@@ -4027,8 +3872,100 @@ if (isElectronContext) {
   })();
 }
 
+/**
+ * Handle deep links (aglit-ai:// URLs)
+ * Used for OAuth callbacks from Apple Sign In
+ */
+async function handleDeepLink(url: string): Promise<void> {
+  console.log('🔗 [DeepLink] Processing URL:', url);
+
+  try {
+    const parsed = new URL(url);
+
+    // Handle OAuth callback: aglit-ai://oauth/apple/callback?apple_id_token=...
+    if (
+      parsed.host === 'oauth' ||
+      parsed.pathname.startsWith('/oauth/') ||
+      parsed.pathname.startsWith('oauth/')
+    ) {
+      const params = parsed.searchParams;
+      const appleIdToken = params.get('apple_id_token');
+      const appleCode = params.get('apple_code');
+      const state = params.get('state');
+      const appleFirstName = params.get('apple_first_name');
+      const appleLastName = params.get('apple_last_name');
+      const appleError = params.get('apple_error');
+
+      if (appleError) {
+        console.error('🍎 [DeepLink] Apple Sign In error:', appleError);
+        // Show error in main window
+        if (mainWindow) {
+          mainWindow.webContents.send('oauth-error', { provider: 'apple', error: appleError });
+        }
+        return;
+      }
+
+      if (appleIdToken) {
+        console.log('🍎 [DeepLink] Processing Apple OAuth callback...');
+
+        // Call the local OAuth endpoint to complete the sign-in
+        const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+        const response = await fetch(`http://localhost:${serverPort}/oauth/apple/callback`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            idToken: appleIdToken,
+            authorizationCode: appleCode || undefined,
+            state: state || undefined,
+            firstName: appleFirstName || undefined,
+            lastName: appleLastName || undefined,
+          }),
+        });
+
+        if (response.ok) {
+          console.log('✅ [DeepLink] Apple OAuth completed successfully');
+          // Notify the renderer that OAuth is complete
+          if (mainWindow) {
+            mainWindow.webContents.send('oauth-complete', { provider: 'apple' });
+            mainWindow.focus();
+          }
+        } else {
+          const errorText = await response.text();
+          console.error('❌ [DeepLink] Apple OAuth failed:', errorText);
+          if (mainWindow) {
+            mainWindow.webContents.send('oauth-error', { provider: 'apple', error: errorText });
+          }
+        }
+        return;
+      }
+    }
+
+    console.log('⚠️ [DeepLink] Unhandled deep link:', url);
+  } catch (error) {
+    console.error('❌ [DeepLink] Failed to process URL:', error);
+  }
+}
+
 // Electron-specific event handlers (only when running in Electron context)
 if (isElectronContext) {
+  // Register as default protocol handler for aglit-ai:// URLs
+  if (process.defaultApp) {
+    // During development, register with the path to Electron
+    if (process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient('aglit-ai', process.execPath, [path.resolve(process.argv[1])]);
+    }
+  } else {
+    // In production, register normally
+    app.setAsDefaultProtocolClient('aglit-ai');
+  }
+
+  // Handle aglit-ai:// URL opens (macOS)
+  app.on('open-url', (event: Electron.Event, url: string) => {
+    event.preventDefault();
+    console.log('🔗 [DeepLink] Received URL:', url);
+    handleDeepLink(url);
+  });
+
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
   });

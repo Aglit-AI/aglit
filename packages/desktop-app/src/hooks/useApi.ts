@@ -79,38 +79,6 @@ export const useApi = () => {
     []
   );
 
-  const importChat = useCallback(
-    async (importData: {
-      chatHistory: Array<{ role: 'user' | 'assistant'; content: string; timestamp?: string }>;
-      title?: string;
-      summary?: string;
-      reason?: string;
-      metadata?: Record<string, any>;
-    }) => {
-      return api.call<{
-        success: boolean;
-        importedChatId?: string;
-        importedChatTitle?: string;
-        importedMessageCount?: number;
-        message?: string;
-        error?: string;
-      }>({
-        method: 'POST',
-        path: '/chats/import',
-        body: importData,
-      });
-    },
-    []
-  );
-
-  const stopStream = useCallback(async (chatId: string) => {
-    return api.call<{ success: boolean }>({
-      method: 'POST',
-      path: '/chats/:chatId/stop',
-      params: { chatId },
-    });
-  }, []);
-
   // Agent API methods
   const getAllAgents = useCallback(async () => {
     if (typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public') {
@@ -361,9 +329,6 @@ export const useApi = () => {
     deleteChat,
     addMessage,
     updateMessage,
-    importChat,
-    stopStream,
-
     // Agent API
     getAllAgents,
     getAgent,

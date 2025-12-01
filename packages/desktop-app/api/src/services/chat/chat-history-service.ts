@@ -366,10 +366,12 @@ export class ChatHistoryService {
 
     const toolExecutions = options.includeToolExecutions ? allToolExecutions : [];
 
+    // Always check allToolExecutions for paused action, even when not including full tool data
+    // This ensures status is accurate for summary views that don't need full tool execution details
     let pausedAction: SessionPausedAction | null = null;
-    if (toolExecutions.length > 0) {
-      for (let index = toolExecutions.length - 1; index >= 0; index -= 1) {
-        const execution = toolExecutions[index];
+    if (allToolExecutions.length > 0) {
+      for (let index = allToolExecutions.length - 1; index >= 0; index -= 1) {
+        const execution = allToolExecutions[index];
         if (execution.approvalStatus === 'pending') {
           const executionResult = typeof execution.result === 'string' ? execution.result : '';
           if (executionResult === 'PENDING_APPROVAL' || executionResult === '') {

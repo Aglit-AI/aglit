@@ -164,27 +164,14 @@ export class AppScrollTool extends BaseDesktopTool {
       const method = this.desktopService.getAutomationMethod();
       console.log(`✅ [AppScroll] Scroll performed using ${method}`);
 
-      // Capture app frame after scroll if we have context and bundleId
-      if (context?.agentId && context?.sessionId && bundleId) {
-        try {
-          const { deriveDesktopStreamId } = await import(
-            '../../../../provider/support/tool-event-service'
-          );
-          const streamId = deriveDesktopStreamId(context.sessionId, {
-            bundleId,
-            windowId,
-          });
-          await this.desktopService.captureAppFrame({
-            agentId: context.agentId,
-            sessionId: context.sessionId,
-            streamId,
-            bundleId,
-            windowId,
-          });
-        } catch (error) {
-          console.warn('⚠️  [AppScroll] Failed to capture frame:', error);
-        }
-      }
+      // Capture app frame after scroll
+      const appName = await this.getAppNameFromBundleId(bundleId);
+      await this.captureAppFrameAfterAction(context, {
+        bundleId,
+        windowId,
+        appName,
+        windowName: targetWindow?.title,
+      });
 
       const source = args?.initiatedBy === 'user' ? 'user' : 'automation';
 

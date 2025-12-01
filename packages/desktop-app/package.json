@@ -255,6 +255,14 @@
     "beforePack": "./scripts/before-pack.js",
     "afterPack": "./scripts/after-pack.js",
     "afterSign": "./scripts/notarize.js",
+    "protocols": [
+      {
+        "name": "Aglit AI",
+        "schemes": [
+          "aglit-ai"
+        ]
+      }
+    ],
     "mac": {
       "icon": "../../assets/icons/icon.icns",
       "target": [

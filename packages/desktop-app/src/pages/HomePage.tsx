@@ -22,7 +22,15 @@ import type {
   SessionConversation,
 } from '@aglit-ai/types';
 import { BUILDER_SHORTCUT_COPY, HOME_PAGE_COPY } from '@aglit-ai/types';
-import { Bot, ChevronRight, Globe, Smartphone, Sparkles, Wrench } from 'lucide-react';
+import {
+  Bot,
+  CalendarClock,
+  ChevronRight,
+  Globe,
+  Smartphone,
+  Sparkles,
+  Wrench,
+} from 'lucide-react';
 
 const AGLIT_ASSISTANT_ID = ROOT_AGENT_ID;
 
@@ -106,6 +114,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const agentBuilderDefaultPhrase = useMemo(() => {
     const context = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder);
     return context.defaultInitialMessage || 'Build an agent for me';
+  }, []);
+  const taskBuilderDefaultPhrase = useMemo(() => {
+    const context = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.taskBuilder);
+    return context.defaultInitialMessage || 'Create an automated task for me';
   }, []);
   const agents = useAgentStore(state => state.agents);
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
@@ -200,6 +212,27 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     applyRootAgentContext,
     fetchPreferredProvider,
   ]);
+
+  const openBuildTaskDialog = useCallback(async () => {
+    try {
+      const { provider, model } = await fetchPreferredProvider();
+      setSessionProvider(provider);
+      setSessionModel(model);
+      setSessionAgentId(AGLIT_ASSISTANT_ID);
+      applyRootAgentContext(ROOT_AGENT_CONTEXT_IDS.taskBuilder, taskBuilderDefaultPhrase);
+      setSessionInitialMessage('');
+      setSessionInitialSession(null);
+      setSessionAutoLaunch(false);
+      setChatDialogKey(prev => prev + 1);
+      setShowChatDialog(true);
+      console.log('openBuildTaskDialog', { agentId: AGLIT_ASSISTANT_ID, sessionContext });
+    } catch (error) {
+      console.error('❌ [HomePage] Failed to open task builder:', error);
+      setSessionProvider(preferredProviderRef.current);
+      setSessionModel(preferredModelRef.current);
+      applyRootAgentContext(ROOT_AGENT_CONTEXT_IDS.taskBuilder, taskBuilderDefaultPhrase);
+    }
+  }, [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider, taskBuilderDefaultPhrase]);
 
   const handleToolBuilderSelection = useCallback(
     async (type: ToolBuilderType) => {
@@ -463,7 +496,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               <p className="text-xs text-slate-400">{HOME_PAGE_COPY.buildSection.subtitle}</p>
             </div>
           </div>
-          <div className="flex gap-3 max-w-md md:max-w-lg lg:max-w-xl">
+          <div className="grid gap-3 max-w-2xl sm:grid-cols-2 lg:grid-cols-3">
             {/* Build Agents Card */}
             <button
               type="button"
@@ -499,6 +532,27 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               </div>
               <p className="text-[11px] text-slate-400 mb-2 line-clamp-2">
                 {BUILDER_SHORTCUT_COPY['build-tools'].description}
+              </p>
+              <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100">
+                <span>Build</span>
+                <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
+              </div>
+            </button>
+
+            {/* Build Tasks Card */}
+            <button
+              type="button"
+              onClick={openBuildTaskDialog}
+              className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-3 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+            >
+              <div className="flex items-center gap-2 mb-1.5">
+                <CalendarClock className="h-3.5 w-3.5 text-slate-50" />
+                <span className="text-xs font-semibold text-slate-50">
+                  {BUILDER_SHORTCUT_COPY['build-tasks'].title}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400 mb-2 line-clamp-2">
+                {BUILDER_SHORTCUT_COPY['build-tasks'].description}
               </p>
               <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100">
                 <span>Build</span>
