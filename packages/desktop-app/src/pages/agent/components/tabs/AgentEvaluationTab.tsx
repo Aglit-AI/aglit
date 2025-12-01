@@ -1,5 +1,3 @@
-import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
-
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { SessionConversation, Provider as SessionProvider } from '@aglit-ai/types';
@@ -16,7 +14,6 @@ import {
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
-import { GradientButton } from '../../../../components/GradientButton';
 import { ChatDialog } from '../../../../components/chat/dialog/ChatDialog';
 import { FlexibleTabs } from '../../../../components/layouts/FlexibleTabs';
 import api from '../../../../hooks/api';
@@ -54,21 +51,6 @@ type EvaluationEntry = {
 };
 
 const TRY_AGAIN_MESSAGE = 'Replay';
-
-interface PromptSetPrompt {
-  id: string;
-  phrase: string;
-  description?: string | null;
-}
-
-interface PromptSet {
-  id: string;
-  name: string;
-  description?: string | null;
-  prompts: PromptSetPrompt[];
-  metadata?: Record<string, any>;
-  updatedAt?: string | null;
-}
 
 export function AgentEvaluation({
   agent,
@@ -132,25 +114,6 @@ export function AgentEvaluation({
   const [retryProvider, setRetryProvider] = useState<SessionProvider>('codex');
   const [retryInitialSession, setRetryInitialSession] = useState<SessionConversation | null>(null);
   const [retryDialogKey, setRetryDialogKey] = useState(0);
-  const [runEvaluationsDialog, setRunEvaluationsDialog] = useState<{
-    isOpen: boolean;
-    prompt: string;
-    provider: 'claude' | 'codex' | 'gemini' | 'qwen';
-    promptSetId?: string | null;
-  } | null>(null);
-  const evaluationSession = useMemo(() => {
-    let serialized: string | null = null;
-    try {
-      serialized = `Agent under test:\n${JSON.stringify(agent, null, 2)}`;
-    } catch (error) {
-      console.warn('[AgentEvaluation] Failed to serialize agent context:', error);
-    }
-    return resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentEvaluator, serialized);
-  }, [agent]);
-  const [_promptSets, setPromptSets] = useState<PromptSet[]>([]);
-  const [_promptSetsLoading, setPromptSetsLoading] = useState(false);
-  const [promptSetDialogOpen, setPromptSetDialogOpen] = useState(false);
-  const [activePromptSet, setActivePromptSet] = useState<PromptSet | null>(null);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
 
@@ -257,45 +220,6 @@ export function AgentEvaluation({
     };
 
     void fetchEvaluations();
-  }, [agent?.id]);
-
-  useEffect(() => {
-    if (!agent?.id) {
-      setPromptSets([]);
-      return;
-    }
-
-    const fetchPromptSets = async () => {
-      setPromptSetsLoading(true);
-      try {
-        const data = await api.call<{ promptSets?: PromptSet[] }>({
-          method: 'GET',
-          path: `/agents/${agent.id}/prompt-sets`,
-        });
-        const normalized = Array.isArray(data.promptSets)
-          ? data.promptSets.map(set => ({
-              ...set,
-              prompts: Array.isArray(set.prompts) ? set.prompts : [],
-            }))
-          : [];
-        setPromptSets(normalized);
-      } catch (error: any) {
-        const message = typeof error?.message === 'string' ? error.message : '';
-        if (message.includes('No route found')) {
-          console.info(
-            '[AgentEvaluation] Prompt sets API unavailable; defaulting to empty prompt sets'
-          );
-          setPromptSets([]);
-        } else {
-          console.warn('[AgentEvaluation] Failed to load prompt sets:', error);
-          setPromptSets([]);
-        }
-      } finally {
-        setPromptSetsLoading(false);
-      }
-    };
-
-    void fetchPromptSets();
   }, [agent?.id]);
 
   const evaluationEntries = useMemo(() => {
@@ -592,59 +516,6 @@ export function AgentEvaluation({
 
   const hasEvaluationEntries = evaluationEntries.length > 0;
 
-  const evaluationsByPromptSet = useMemo(() => {
-    const map = new Map<string, EvaluationEntry[]>();
-    evaluationEntries.forEach(entry => {
-      if (!entry.promptSetId) {
-        return;
-      }
-      const collection = map.get(entry.promptSetId) ?? [];
-      collection.push(entry);
-      map.set(entry.promptSetId, collection);
-    });
-    return map;
-  }, [evaluationEntries]);
-
-  const evaluationsByPromptId = useMemo(() => {
-    const map = new Map<string, EvaluationEntry[]>();
-    evaluationEntries.forEach(entry => {
-      const promptKey = entry.promptId || entry.promptText;
-      if (!promptKey) {
-        return;
-      }
-      const collection = map.get(promptKey) ?? [];
-      collection.push(entry);
-      map.set(promptKey, collection);
-    });
-    return map;
-  }, [evaluationEntries]);
-
-  const handleRunEvaluationsForPromptSet = useCallback(
-    (promptSet: PromptSet) => {
-      if (!agent) {
-        return;
-      }
-
-      const promptSegments = [
-        `You are the Agent Evaluator. Run a targeted evaluation for the agent "${agent.name}" (ID: ${agent.id}) using the prompt set "${promptSet.name}" (ID: ${promptSet.id}).`,
-        'For each prompt in the set:\n- Execute `test_agent` with the prompt.\n- Allow at least 45–60 seconds for logs to flush.\n- Inspect the resulting session via `view_session` and note failures, regressions, or guardrail gaps.',
-        'When you call finalize_task, include promptSetId: "' +
-          promptSet.id +
-          '" in the metadata so feedback is associated with this set.',
-        'Provide concise findings about success/failure per prompt and recommend follow-up actions.',
-      ];
-
-      const provider = resolveRetryProvider();
-      setRunEvaluationsDialog({
-        isOpen: true,
-        prompt: promptSegments.join('\n\n'),
-        provider,
-        promptSetId: promptSet.id,
-      });
-    },
-    [agent, resolveRetryProvider]
-  );
-
   // Handle viewing session
   const handleViewSession = async (sessionId: string, agentId: string) => {
     const cacheKey = getSessionCacheKey(sessionId, agentId);
@@ -732,47 +603,6 @@ export function AgentEvaluation({
   }, [scoreTrend, evaluationPage, evaluationPageSize]);
 
   const totalPages = Math.ceil(scoreTrend.length / evaluationPageSize);
-  const activePromptSetEvaluations = useMemo(() => {
-    if (!activePromptSet) {
-      return [] as EvaluationEntry[];
-    }
-    const entries = evaluationsByPromptSet.get(activePromptSet.id) ?? [];
-    return [...entries].sort((a, b) => {
-      const dateA = a.completedAt ? new Date(a.completedAt).getTime() : 0;
-      const dateB = b.completedAt ? new Date(b.completedAt).getTime() : 0;
-      return dateB - dateA;
-    });
-  }, [activePromptSet, evaluationsByPromptSet]);
-
-  const getLatestEvaluationForPrompt = useCallback(
-    (prompt: PromptSetPrompt): EvaluationEntry | null => {
-      const keys: string[] = [];
-      if (prompt.id) {
-        keys.push(prompt.id);
-      }
-      if (prompt.phrase) {
-        keys.push(prompt.phrase);
-      }
-      for (const key of keys) {
-        const entries = evaluationsByPromptId.get(key);
-        if (entries && entries.length > 0) {
-          return [...entries].sort((a, b) => {
-            const dateA = a.completedAt ? new Date(a.completedAt).getTime() : 0;
-            const dateB = b.completedAt ? new Date(b.completedAt).getTime() : 0;
-            return dateB - dateA;
-          })[0];
-        }
-      }
-      return null;
-    },
-    [evaluationsByPromptId]
-  );
-
-  const handleClosePromptSetDialog = useCallback(() => {
-    setPromptSetDialogOpen(false);
-    setActivePromptSet(null);
-  }, []);
-
   // Calculate weighted average trend data for line chart (aggregated by day)
   const trendData = useMemo(() => {
     const scoredEntries = scoreTrend.filter(
@@ -1189,213 +1019,17 @@ export function AgentEvaluation({
           initialSession={retryInitialSession}
         />
       )}
-      {runEvaluationsDialog?.isOpen ? (
-        <ChatDialog
-          key="run-evaluations-dialog"
-          isOpen={runEvaluationsDialog.isOpen}
-          onClose={() => setRunEvaluationsDialog(null)}
-          agentId={ROOT_AGENT_ID}
-          provider={runEvaluationsDialog.provider}
-          initialMessage={runEvaluationsDialog.prompt}
-          autoLaunch
-          sessionContext={evaluationSession.sessionContext}
-          examplePhraseTagFilter={evaluationSession.examplePhraseTagFilter || undefined}
-          messagePlaceholder="Running automated evaluations for this agent."
-        />
-      ) : null}
-      {promptSetDialogOpen && activePromptSet ? (
-        <Dialog
-          isOpen={promptSetDialogOpen}
-          onClose={handleClosePromptSetDialog}
-          title={`${activePromptSet.name} Prompt Set`}
-          maxWidth="5xl"
-        >
-          <div className="space-y-6">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-sm text-neutral-500 dark:text-neutral-300">
-                Review prompts in this set, inspect recent evaluations, or run them all again with
-                the Agent Evaluator.
-              </p>
-              <GradientButton
-                onClick={() => handleRunEvaluationsForPromptSet(activePromptSet)}
-                variant="primary"
-                size="sm"
-                disabled={
-                  Boolean(runEvaluationsDialog?.isOpen) || activePromptSet.prompts.length === 0
-                }
-              >
-                Run Evaluations
-              </GradientButton>
-            </div>
-
-            <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-white dark:border-neutral-700 dark:bg-neutral-900">
-              <table className="min-w-full text-sm">
-                <thead className="bg-neutral-50 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 text-xs uppercase">
-                  <tr>
-                    <th className="px-4 py-3 text-left font-semibold">Prompt</th>
-                    <th className="px-4 py-3 text-left font-semibold">Last Evaluated</th>
-                    <th className="px-4 py-3 text-left font-semibold">Score</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                  {activePromptSet.prompts.map(prompt => {
-                    const latest = getLatestEvaluationForPrompt(prompt);
-                    return (
-                      <tr
-                        key={prompt.id || prompt.phrase}
-                        className="bg-white dark:bg-neutral-900/30"
-                      >
-                        <td className="px-4 py-3 text-sm text-neutral-700 dark:text-neutral-200">
-                          <div className="font-medium text-neutral-800 dark:text-neutral-100">
-                            {prompt.phrase}
-                          </div>
-                          {prompt.description ? (
-                            <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                              {prompt.description}
-                            </div>
-                          ) : null}
-                        </td>
-                        <td className="px-4 py-3 text-xs text-neutral-600 dark:text-neutral-400 whitespace-nowrap">
-                          {latest?.completedAt
-                            ? new Date(latest.completedAt).toLocaleString()
-                            : 'Not run yet'}
-                        </td>
-                        <td className="px-4 py-3 text-xs text-neutral-600 dark:text-neutral-400 whitespace-nowrap">
-                          {typeof latest?.score === 'number'
-                            ? `${Math.round(latest.score * 100)}%`
-                            : '—'}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {activePromptSet.prompts.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={3}
-                        className="px-4 py-6 text-center text-sm text-neutral-500 dark:text-neutral-400"
-                      >
-                        This prompt set does not have any prompts yet.
-                      </td>
-                    </tr>
-                  ) : null}
-                </tbody>
-              </table>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between gap-3">
-                <h4 className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">
-                  Evaluation History
-                </h4>
-                <span className="text-xs text-neutral-500 dark:text-neutral-400">
-                  {activePromptSetEvaluations.length} evaluation
-                  {activePromptSetEvaluations.length === 1 ? '' : 's'}
-                </span>
-              </div>
-              {activePromptSetEvaluations.length > 0 ? (
-                <div className="mt-3 space-y-3">
-                  {activePromptSetEvaluations.map(entry => {
-                    const canOpenSession = Boolean(entry.sessionId && entry.agentId);
-                    return (
-                      <div
-                        key={entry.id}
-                        className="rounded-xl border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-700 dark:bg-neutral-900"
-                      >
-                        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                          <div>
-                            <div className="text-sm font-semibold text-neutral-800 dark:text-neutral-100">
-                              {entry.summary}
-                            </div>
-                            <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                              {entry.completedAt
-                                ? new Date(entry.completedAt).toLocaleString()
-                                : 'Unknown timestamp'}
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-600 dark:text-emerald-300">
-                              Score:{' '}
-                              {typeof entry.score === 'number'
-                                ? `${Math.round(entry.score * 100)}%`
-                                : 'Pending'}
-                            </span>
-                          </div>
-                        </div>
-                        <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-300 line-clamp-3 whitespace-pre-wrap">
-                          {entry.feedback || 'No feedback provided.'}
-                        </p>
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          <button
-                            onClick={() => handleOpenDetails(entry)}
-                            className="px-3 py-1.5 text-xs font-medium rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors"
-                          >
-                            Details
-                          </button>
-                          <button
-                            onClick={() =>
-                              entry.sessionId &&
-                              entry.agentId &&
-                              handleViewSession(entry.sessionId, entry.agentId)
-                            }
-                            disabled={!canOpenSession}
-                            className="px-3 py-1.5 text-xs font-medium rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                          >
-                            View
-                          </button>
-                          {/* <button
-                            onClick={() => handleTryAgain(entry)}
-                            disabled={!canOpenSession}
-                            className="px-3 py-1.5 text-xs font-medium rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                          >
-                            Replay
-                          </button> */}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <p className="mt-3 text-sm text-neutral-500 dark:text-neutral-400">
-                  No evaluations have been recorded for this prompt set yet.
-                </p>
-              )}
-            </div>
-          </div>
-        </Dialog>
-      ) : null}
     </>
   );
 
   if (!hasEvaluationEntries) {
-    return (
-      <>
-        {dialogs}
-        {/* <div className="space-y-6 py-8 h-full overflow-y-auto">
-          {promptSetsSection}
-          <DetailSectionCard
-            title="Evaluation History"
-            description="Once this agent runs evaluations, scores and feedback will appear here."
-          >
-            <div className="py-12 text-center">
-              <BarChart3 className="mx-auto mb-4 h-16 w-16 text-neutral-400 dark:text-neutral-500" />
-              <h3 className="mb-2 text-lg font-medium text-neutral-900 dark:text-neutral-100">
-                No Evaluations Yet
-              </h3>
-              <p className="mx-auto max-w-md text-sm text-neutral-600 dark:text-neutral-400">
-                Run an evaluation to gather initial feedback for this agent.
-              </p>
-            </div>
-          </DetailSectionCard>
-        </div> */}
-      </>
-    );
+    return <>{dialogs}</>;
   }
 
   return (
     <>
       {dialogs}
       <div className="space-y-6 py-8 h-full overflow-y-auto">
-        {/* {promptSetsSection} */}
         <DetailSectionCard
           title="Weighted Average Score"
           description={`A weighted score between 1-100 for ${agent.name} based on recent evaluations.`}
@@ -1533,9 +1167,9 @@ export function AgentEvaluation({
           title="Evaluation Feedback"
           description="Review feedback quickly and open detailed evaluation context."
         >
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <thead className="bg-neutral-50 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 text-xs uppercase">
+          <div className="overflow-x-auto rounded-2xl border border-slate-800/60 bg-slate-950/40">
+            <table className="min-w-full text-sm text-slate-200">
+              <thead className="bg-slate-900/60 text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">
                 <tr>
                   <th className="px-4 py-3 text-left font-semibold">Feedback</th>
                   <th className="px-4 py-3 text-left font-semibold">Timestamp</th>
@@ -1543,33 +1177,36 @@ export function AgentEvaluation({
                   <th className="px-4 py-3 text-left font-semibold">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
+              <tbody className="divide-y divide-slate-800/70">
                 {paginatedEvaluations.map(entry => {
                   const canOpenSession = Boolean(entry.sessionId && entry.agentId);
                   return (
-                    <tr key={entry.id} className="bg-white dark:bg-neutral-900/30">
-                      <td className="px-4 py-3 align-top text-neutral-700 dark:text-neutral-200 text-xs min-w-[280px] max-w-[520px]">
+                    <tr
+                      key={entry.id}
+                      className="bg-transparent transition-colors hover:bg-slate-900/50"
+                    >
+                      <td className="px-4 py-4 align-top text-xs text-slate-100 min-w-[280px] max-w-[520px]">
                         {entry.feedback ? (
-                          <div className="line-clamp-3 leading-relaxed whitespace-pre-wrap">
+                          <div className="line-clamp-3 leading-relaxed whitespace-pre-wrap text-slate-200">
                             {entry.feedback}
                           </div>
                         ) : (
-                          <span className="text-neutral-500">No feedback provided</span>
+                          <span className="text-slate-500">No feedback provided</span>
                         )}
                       </td>
-                      <td className="px-4 py-3 align-top text-neutral-600 dark:text-neutral-400 text-xs whitespace-nowrap">
+                      <td className="px-4 py-4 align-top text-xs text-slate-400 whitespace-nowrap">
                         {entry.completedAt
                           ? new Date(entry.completedAt).toLocaleString()
                           : 'Unknown'}
                       </td>
-                      <td className="px-4 py-3 align-top text-neutral-600 dark:text-neutral-400 text-xs whitespace-nowrap">
+                      <td className="px-4 py-4 align-top text-xs text-slate-400 whitespace-nowrap">
                         {entry.agentVersion || versionHistory?.currentVersion || 'v1.0'}
                       </td>
-                      <td className="px-4 py-3 align-top">
+                      <td className="px-4 py-4 align-top">
                         <div className="flex flex-wrap gap-2">
                           <button
                             onClick={() => handleOpenDetails(entry)}
-                            className="px-3 py-1.5 text-xs font-medium rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors"
+                            className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-1.5 text-xs font-medium text-slate-100 transition hover:border-sky-400/60 hover:text-white"
                           >
                             Details
                           </button>
@@ -1580,17 +1217,10 @@ export function AgentEvaluation({
                               handleViewSession(entry.sessionId, entry.agentId)
                             }
                             disabled={!canOpenSession}
-                            className="px-3 py-1.5 text-xs font-medium rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-1.5 text-xs font-medium text-slate-100 transition hover:border-sky-400/60 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             View
                           </button>
-                          {/* <button
-                            onClick={() => handleTryAgain(entry)}
-                            disabled={!canOpenSession}
-                            className="px-3 py-1.5 text-xs font-medium rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                          >
-                            Replay
-                          </button> */}
                         </div>
                       </td>
                     </tr>
@@ -1601,29 +1231,31 @@ export function AgentEvaluation({
           </div>
 
           {totalPages > 1 && (
-            <div className="mt-4 flex items-center justify-between rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-3 text-xs text-neutral-600 dark:border-neutral-700 dark:bg-neutral-900/20 dark:text-neutral-400">
-              <div className="text-xs text-neutral-600 dark:text-neutral-400">
-                Showing {(evaluationPage - 1) * evaluationPageSize + 1} to{' '}
+            <div className="mt-4 flex items-center justify-between rounded-xl border border-slate-800/60 bg-slate-950/50 px-4 py-3 text-xs text-slate-400">
+              <div>
+                Showing {(evaluationPage - 1) * evaluationPageSize + 1}–
                 {Math.min(evaluationPage * evaluationPageSize, scoreTrend.length)} of{' '}
                 {scoreTrend.length} evaluations
               </div>
-              <div className="flex items-center space-x-2">
+              <div className="flex items-center gap-2">
                 <button
                   onClick={() => setEvaluationPage(prev => Math.max(1, prev - 1))}
                   disabled={evaluationPage === 1}
-                  className="p-1 rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-1 rounded-full border border-slate-700/60 px-3 py-1 text-xs font-medium text-slate-200 transition hover:border-sky-400/60 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <ChevronLeft size={14} />
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  Previous
                 </button>
-                <span className="text-xs text-neutral-600 dark:text-neutral-400">
+                <span className="text-xs text-slate-400">
                   {evaluationPage} of {totalPages}
                 </span>
                 <button
                   onClick={() => setEvaluationPage(prev => Math.min(totalPages, prev + 1))}
                   disabled={evaluationPage === totalPages}
-                  className="p-1 rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-1 rounded-full border border-slate-700/60 px-3 py-1 text-xs font-medium text-slate-200 transition hover:border-sky-400/60 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <ChevronRight size={14} />
+                  Next
+                  <ChevronRight className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
@@ -1633,4 +1265,3 @@ export function AgentEvaluation({
     </>
   );
 }
-const ROOT_AGENT_ID = 'root-agent';

@@ -48,7 +48,7 @@ export function AgentSecurity({
     return (
       <div className="flex-1 min-h-0 flex flex-col">
         <div className="flex items-center justify-center py-16">
-          <div className="text-sm text-neutral-600 dark:text-neutral-400">No agent selected</div>
+          <div className="text-sm text-slate-400">No agent selected</div>
         </div>
       </div>
     );
@@ -122,9 +122,7 @@ export function AgentSecurity({
     return (
       <div className="flex-1 min-h-0 flex flex-col">
         <div className="flex items-center justify-center py-16">
-          <div className="text-sm text-neutral-600 dark:text-neutral-400">
-            Loading security profiles...
-          </div>
+          <div className="text-sm text-slate-400">Loading security profiles...</div>
         </div>
       </div>
     );
@@ -135,8 +133,8 @@ export function AgentSecurity({
       <div className="flex-1 min-h-0 flex flex-col">
         <div className="flex items-center justify-center py-16">
           <div className="text-center max-w-md">
-            <div className="text-sm text-red-600 font-medium mb-2">Error loading profiles</div>
-            <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-4">{error}</div>
+            <div className="text-sm font-medium text-red-400 mb-2">Error loading profiles</div>
+            <div className="text-xs text-slate-400 mb-4">{error}</div>
             <GradientButton onClick={loadProfiles} variant="primary-light" size="sm">
               Retry
             </GradientButton>
@@ -152,11 +150,9 @@ export function AgentSecurity({
       <div>
         <div className="flex items-center gap-2 mb-3">
           <Globe className="w-4 h-4 text-blue-500" />
-          <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-            Browser Profile
-          </h3>
+          <h3 className="text-sm font-semibold text-slate-100">Browser Profile</h3>
         </div>
-        <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
+        <p className="text-xs text-slate-400 mb-3">
           Select which browser profile to use for web automation tasks
         </p>
         <select
@@ -167,7 +163,7 @@ export function AgentSecurity({
             ''
           }
           onChange={e => handleBrowserProfileChange(e.target.value)}
-          className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+          className="w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none disabled:opacity-60"
           disabled={disabled || browserProfiles.length === 0}
         >
           {browserProfiles.map(profile => (
@@ -178,7 +174,7 @@ export function AgentSecurity({
           ))}
         </select>
         {browserProfiles.length === 0 && (
-          <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
+          <p className="text-xs text-slate-500 mt-2">
             No browser profiles available. Create one in the Browser page.
           </p>
         )}
@@ -188,11 +184,9 @@ export function AgentSecurity({
       <div>
         <div className="flex items-center gap-2 mb-3">
           <Terminal className="w-4 h-4 text-green-500" />
-          <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-            Container Profile
-          </h3>
+          <h3 className="text-sm font-semibold text-slate-100">Container Profile</h3>
         </div>
-        <p className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
+        <p className="text-xs text-slate-400 mb-3">
           Select which containerized profile to use for command execution
         </p>
         <select
@@ -203,7 +197,7 @@ export function AgentSecurity({
             ''
           }
           onChange={e => handleContainerProfileChange(e.target.value)}
-          className="w-full px-3 py-2 border border-neutral-300 dark:border-neutral-600 rounded-lg bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+          className="w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none disabled:opacity-60"
           disabled={disabled || containerProfiles.length === 0}
         >
           {containerProfiles.map(profile => (
@@ -214,7 +208,7 @@ export function AgentSecurity({
           ))}
         </select>
         {containerProfiles.length === 0 && (
-          <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
+          <p className="text-xs text-slate-500 mt-2">
             No container profiles available. Create one in the Container page.
           </p>
         )}

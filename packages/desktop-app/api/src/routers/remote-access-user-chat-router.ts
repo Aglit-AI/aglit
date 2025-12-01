@@ -626,6 +626,37 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     }
   });
 
+  // Standalone 2FA page - can be used by web browsers and mobile WebViews
+  // Note: This route does NOT require userChatSecurity because users need to access
+  // it before they've completed 2FA. The 2FA auth endpoint handles its own security.
+  staticRouter.get('/two-factor', async (req: Request, res: Response) => {
+    const host = req.get('Host');
+    console.log(`🔐 [UserChat] 2FA page request from: ${host}`);
+
+    try {
+      // Optional external public key passed from mobile app
+      const externalPublicKey =
+        typeof req.query.publicKey === 'string' && req.query.publicKey.trim().length > 0
+          ? req.query.publicKey.trim()
+          : undefined;
+
+      await RemoteAccessChatPageService.render2FAPage({
+        res,
+        externalPublicKey,
+      });
+    } catch (error) {
+      console.error('❌ [UserChat] Error serving 2FA page:', error);
+      if (error instanceof Error && error.message === 'Failed to load 2FA interface') {
+        res.status(500).send('Failed to load 2FA interface');
+      } else {
+        res.status(500).json({
+          error: '2fa_render_failed',
+          message: 'Failed to render 2FA page',
+        });
+      }
+    }
+  });
+
   // Stop a running chat session
   const handleStopChat = async (req: RemoteAccessRequest, res: Response) => {
     const { sessionId } = req.params ?? {};

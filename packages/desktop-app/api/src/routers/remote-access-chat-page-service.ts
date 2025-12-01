@@ -521,10 +521,136 @@ export function clearRemoteSessionCookie(res: Response, host?: string): void {
   res.clearCookie(REMOTE_SESSION_COOKIE, cookieOptions);
 }
 
+export interface Render2FAPageOptions {
+  res: Response;
+  /** Optional external public key passed from mobile app */
+  externalPublicKey?: string;
+}
+
+/**
+ * Render the standalone 2FA verification page.
+ * This page can be used by web browsers and mobile WebViews to complete 2FA.
+ */
+export async function render2FAPage({
+  res,
+  externalPublicKey,
+}: Render2FAPageOptions): Promise<void> {
+  const fs = await import('fs');
+  const distIndexPath = resolveDesktopIndexHtmlPath();
+
+  let html: string;
+  try {
+    html = fs.readFileSync(distIndexPath, 'utf-8');
+  } catch (error) {
+    console.error('❌ [2FAPage] Failed to read dist/index.html:', error);
+    console.error('❌ [2FAPage] Attempted path:', distIndexPath);
+    throw new Error('Failed to load 2FA interface');
+  }
+
+  // Strip Cloudflare RUM beacon in dev/local to avoid CORS noise
+  html = html.replace(
+    /<script[^>]+src=['"]https:\/\/static\.cloudflareinsights\.com\/beacon\.min\.js['"][^>]*><\/script>/gi,
+    ''
+  );
+
+  const basePath = '/remote-access/user';
+  const apiBasePath = `${basePath}/api`;
+
+  const bootstrapStyle = `
+    <style id="remote-2fa-bootstrap-style">
+      html, body {
+        background-color: #020617;
+        color: #e2e8f0;
+        color-scheme: dark;
+      }
+    </style>`;
+
+  if (html.includes('</head>')) {
+    html = html.replace('</head>', `${bootstrapStyle}\n  </head>`);
+  } else {
+    html = `${bootstrapStyle}\n${html}`;
+  }
+
+  const serializedBasePath = JSON.stringify(basePath).replace(/</g, '\\u003c');
+  const serializedApiBasePath = JSON.stringify(apiBasePath).replace(/</g, '\\u003c');
+  const serializedExternalPublicKey = externalPublicKey
+    ? JSON.stringify(externalPublicKey).replace(/</g, '\\u003c')
+    : 'null';
+
+  // Bootstrap script for 2FA page - sets mode to 'two-factor' so main.tsx can route appropriately
+  const injectedHeadScript = `
+    <link rel="icon" href="/favicon.ico" />
+    <script>
+      window.__CHAT_MODE__ = 'two-factor';
+      window.__REMOTE_CHAT_SCOPE__ = 'user';
+      window.__REMOTE_CHAT_BASE_PATH__ = ${serializedBasePath};
+      window.__REMOTE_CHAT_API_BASE_PATH__ = ${serializedApiBasePath};
+      window.__2FA_EXTERNAL_PUBLIC_KEY__ = ${serializedExternalPublicKey};
+      (function() {
+        try {
+          const origin =
+            typeof window !== 'undefined' &&
+            window.location &&
+            typeof window.location.origin === 'string'
+              ? window.location.origin
+              : '';
+          if (origin && !origin.startsWith('file://')) {
+            window.__API_BASE_URL__ = origin.replace(/\\/$/, '') + ${serializedApiBasePath};
+          } else {
+            window.__API_BASE_URL__ = ${serializedApiBasePath};
+          }
+        } catch {
+          window.__API_BASE_URL__ = ${serializedApiBasePath};
+        }
+      })();
+    </script>
+  </head>`;
+
+  const rewriteAssetPaths = (markup: string): string => {
+    const absoluteAssets = '/assets';
+    let output = markup.replace(
+      /((?:src|href)=["'])(?:\.\/|\/)?assets\/([^"'<>]*)/gi,
+      (_match, prefix: string, rest: string) => `${prefix}${absoluteAssets}/${rest}`
+    );
+
+    const urlAssetPattern = /url\((['"]?)(?:\.\/|\/)?assets\/([^)'"]+)(['"]?)\)/gi;
+    output = output.replace(
+      urlAssetPattern,
+      (_match, quote: string = '', rest: string, closing: string = '') =>
+        `url(${quote}${absoluteAssets}/${rest}${closing})`
+    );
+
+    return output;
+  };
+
+  html = rewriteAssetPaths(html).replace('</head>', injectedHeadScript);
+  html = html.replace(/<title>.*?<\/title>/, '<title>Verify Device - Aglit AI</title>');
+
+  if (html.includes('<meta name="description"')) {
+    html = html.replace(
+      /<meta name="description" content=".*?"/,
+      '<meta name="description" content="Verify your device for Anywhere Access"'
+    );
+  } else {
+    html = html.replace(
+      '</head>',
+      '    <meta name="description" content="Verify your device for Anywhere Access" />\n  </head>'
+    );
+  }
+
+  res.setHeader('Content-Type', 'text/html');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('Surrogate-Control', 'no-store');
+  res.send(html);
+}
+
 export const RemoteAccessChatPageService = {
   sanitizeChatConfigForClient,
   loadChatResources,
   renderChatPage,
+  render2FAPage,
   buildPublicChatCookieOptions,
   setPublicChatSessionCookie,
   clearPublicChatSessionCookie,
