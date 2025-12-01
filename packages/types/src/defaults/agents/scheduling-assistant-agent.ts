@@ -72,12 +72,6 @@ export const SCHEDULING_ASSISTANT_AGENT: AgentConfig = {
     terminalProfileId: SCHEDULING_ASSISTANT_TERMINAL_PROFILE_ID,
   },
   toolIds: [
-    // Memory tools
-    'p1_system_list_memories',
-    'p1_system_view_memory',
-    'p1_system_update_memory',
-    'p1_system_delete_memory',
-
     // Browser tools for Google services
     'p1_browser_navigate',
     'p1_browser_click',

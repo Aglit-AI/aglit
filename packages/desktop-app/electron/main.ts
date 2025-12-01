@@ -413,7 +413,6 @@ import {
   ApiKeyService,
   AutoUpdaterService,
   BaseRouter,
-  BrowserCredentialService,
   BrowserProfileService,
   BrowserProvider,
   BrowserService,
@@ -779,6 +778,9 @@ import { RSAKeyManagerService } from '../api/src';
 
 // Tool approval service
 import { ToolApprovalService } from '../api/src/services/agent/tool-approval-service';
+
+// Agent management service
+import { AgentManagementService } from '../api/src/services/agent/agent-management-service';
 
 // Live stream orchestration
 import type { LiveStream } from '@aglit-ai/types';
@@ -1458,11 +1460,6 @@ async function initializeServices() {
       container.registerInstance('BrowserProfileService', browserProfileService);
       console.log('✅ BrowserProfileService initialized and registered');
 
-      const browserCredentialService =
-        container.resolve<BrowserCredentialService>(BrowserCredentialService);
-      container.registerInstance('BrowserCredentialService', browserCredentialService);
-      console.log('✅ BrowserCredentialService initialized and registered');
-
       // Register LiveStreamEventStore and StreamStateRepository BEFORE LiveStreamControllerService
       // (LiveStreamControllerService depends on these services)
       const liveStreamEventStore = container.resolve(LiveStreamEventStore);
@@ -2009,7 +2006,6 @@ async function initializeServices() {
       const browserProfileRouter = createBrowserProfileRouter({
         browserProfileService,
         browserService,
-        browserCredentialService,
       });
 
       // Create and mount the desktop session router

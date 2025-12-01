@@ -1005,16 +1005,6 @@ export function BrowserPage() {
           disabled: isSelectedProfileDefault,
         },
       },
-      // Temporarily hidden - Passwords tab
-      // {
-      //   id: 'passwords',
-      //   label: 'Passwords',
-      //   icon: <Key size={16} />,
-      //   component: PasswordsTabContent,
-      //   additionalProps: {
-      //     disabled: isSelectedProfileDefault,
-      //   },
-      // },
       {
         id: 'history',
         label: 'Sessions',

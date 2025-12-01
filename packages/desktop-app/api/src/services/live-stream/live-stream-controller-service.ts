@@ -371,28 +371,12 @@ export class LiveStreamControllerService {
     // Persist stream content immediately (with throttling to prevent excessive writes)
     if (event.streamId) {
       // Determine stream type; prefer appId (canonical), fall back to type for legacy callers
-      const visualStreamTypes: ManagedStreamType[] = ['browser', 'desktop', 'app'];
       const streamType: ManagedStreamType | null =
         normalizeManagedStreamType(event.appId ? getStreamTypeFromAppId(event.appId) : null) ??
         (event.type === 'live_stream_action' ? this.inferStreamType(event.streamId) : null) ??
         normalizeManagedStreamType(event.type as LiveStreamType | string | undefined);
 
-      if (streamType === 'browser' || streamType === 'desktop' || streamType === 'app') {
-        // Visual streams persist frames continuously
-        const hasVisualFrames =
-          Array.isArray(event.frames) &&
-          event.frames.length > 0 &&
-          event.frames[0]?.type === 'visual';
-
-        if (hasVisualFrames) {
-          await this.persistVisualStreamFrameContinuously(
-            agentId,
-            sessionId,
-            event.streamId,
-            streamType
-          );
-        }
-      } else if (streamType === 'terminal') {
+      if (streamType === 'terminal') {
         await this.persistTerminalBacklogContinuously(agentId, sessionId, event.streamId);
       }
     }
@@ -602,28 +586,6 @@ export class LiveStreamControllerService {
       ],
       { ensureDirectory: false }
     );
-  }
-
-  /**
-   * Persist visual stream frames (browser/desktop/app) immediately with throttling.
-   *
-   * NOTE: This method is now a no-op. Frames are sent directly from the source services
-   * (BrowserService, DesktopService) via the `frames` array in each SSE event.
-   * The frontend merges frames incrementally, so no copying/persistence is needed here.
-   *
-   * @deprecated No longer needed - frames are sent directly from source services
-   */
-  private async persistVisualStreamFrameContinuously(
-    _agentId: string,
-    _sessionId: string,
-    _streamId: string,
-    _streamType: 'browser' | 'desktop' | 'app'
-  ): Promise<void> {
-    // No-op: Frames are now sent directly from BrowserService/DesktopService
-    // via the `frames` array in each live stream event. The frontend merges
-    // these incrementally, eliminating the need to copy frames to a separate
-    // numbered directory.
-    return;
   }
 
   /**

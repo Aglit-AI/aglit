@@ -1671,87 +1671,6 @@ export class TerminalService {
   }
 
   /**
-   * Test if a folder path is safe and accessible
-   */
-  async validateFolderPath(folderPath: string): Promise<{ valid: boolean; reason?: string }> {
-    try {
-      const expandedPath = folderPath.startsWith('~')
-        ? folderPath.replace('~', os.homedir())
-        : folderPath;
-
-      // Check if path exists
-      await fs.access(expandedPath);
-
-      // Check if it's a directory
-      const stats = await fs.stat(expandedPath);
-      if (!stats.isDirectory()) {
-        return { valid: false, reason: 'Path is not a directory' };
-      }
-
-      // Basic security checks - prevent access to sensitive system directories
-      const normalizedPath = path.normalize(expandedPath);
-      const sensitiveDirectories = [
-        '/etc',
-        '/usr/bin',
-        '/usr/sbin',
-        '/sbin',
-        '/bin',
-        '/sys',
-        '/proc',
-        '/dev',
-        '/root',
-        '/boot',
-      ];
-
-      for (const sensitive of sensitiveDirectories) {
-        if (normalizedPath.startsWith(sensitive)) {
-          return { valid: false, reason: `Access to ${sensitive} is restricted` };
-        }
-      }
-
-      return { valid: true };
-    } catch (error) {
-      return { valid: false, reason: `Path does not exist or is not accessible: ${error}` };
-    }
-  }
-
-  /**
-   * Change working directory for session
-   */
-  async changeDirectory(terminalId: string, directory: string): Promise<void> {
-    const session = this.sessions.get(terminalId);
-    if (!session) {
-      throw new Error(`Session not found: ${terminalId}`);
-    }
-
-    // Resolve the path
-    const newPath = directory.startsWith('/')
-      ? this.normalizePath(directory)
-      : path.resolve(session.workingDirectory, directory);
-
-    // Check if directory exists
-    try {
-      const stats = await fs.stat(newPath);
-      if (!stats.isDirectory()) {
-        throw new Error(`Not a directory: ${newPath}`);
-      }
-    } catch (error) {
-      throw new Error(`Directory not found: ${newPath}`);
-    }
-
-    const allowedDirectories = this.getCombinedDirectories(session);
-    if (!this.isPathWithinAllowed(newPath, allowedDirectories)) {
-      throw new Error(`Directory change denied: ${newPath} is outside the allowed directories.`);
-    }
-
-    // Update session
-    session.workingDirectory = newPath;
-    session.lastActivity = new Date();
-
-    console.log(`📁 [TerminalService] Changed working directory to: ${newPath}`);
-  }
-
-  /**
    * Get session command history
    */
   getSessionHistory(terminalId: string): CommandHistoryEntry[] {
@@ -2211,15 +2130,6 @@ This README is generated once per session and provides guidance for analyzing te
       return;
     }
     await Promise.all(terminals.map(id => this.closeTerminal(id)));
-  }
-
-  appendVirtualTerminalChunk(terminalId: string, chunk: string): void {
-    const session = this.sessions.get(terminalId);
-    if (!session) {
-      console.warn(`⚠️ [TerminalService] Cannot append to unknown session: ${terminalId}`);
-      return;
-    }
-    this.emitVirtualTerminalChunk(session, chunk);
   }
 
   /**
@@ -4129,28 +4039,6 @@ This README is generated once per session and provides guidance for analyzing te
     }
   }
 
-  resizeTerminal(terminalId: string, cols: number, rows: number): void {
-    const { session, terminalId: resolvedId } = this.resolveActiveTerminalSession(terminalId);
-    if (!session) {
-      throw new Error(`Session ${terminalId} not found`);
-    }
-    const pty = session.pty;
-    if (!pty) {
-      return;
-    }
-    try {
-      pty.resize(cols, rows);
-    } catch (error) {
-      console.warn(
-        `⚠️ [TerminalService] Failed to resize PTY for ${resolvedId} to ${cols}x${rows}:`,
-        error
-      );
-    }
-    if (resolvedId !== terminalId) {
-      this.sessionIdByTerminal.set(terminalId, session.sessionId);
-    }
-  }
-
   async saveTerminalSnapshot(
     session: TerminalSession,
     snapshotId: string,
@@ -4289,10 +4177,6 @@ This README is generated once per session and provides guidance for analyzing te
       );
       return [];
     }
-  }
-
-  getRegisteredSessionIdForTerminal(terminalId: string): string | undefined {
-    return this.sessionIdByTerminal.get(terminalId);
   }
 
   private stripExitMarkers(content: string): string {

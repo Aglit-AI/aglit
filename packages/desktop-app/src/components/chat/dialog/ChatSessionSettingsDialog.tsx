@@ -40,6 +40,8 @@ interface ChatSessionSettingsDialogProps {
   sessionProfiles: SessionProfilesSummary;
   autoApproveTools: boolean;
   onAutoApproveChange: (value: boolean) => void;
+  allowAgentViewUserActions: boolean;
+  onAgentViewUserActionsChange: (value: boolean) => void;
   onCloseResources?: () => void;
   closeResourcesLoading?: boolean;
   onRenameChat?: () => void;
@@ -65,6 +67,8 @@ export function ChatSessionSettingsDialog({
   sessionProfiles,
   autoApproveTools,
   onAutoApproveChange,
+  allowAgentViewUserActions,
+  onAgentViewUserActionsChange,
   onCloseResources,
   closeResourcesLoading = false,
   onRenameChat,
@@ -91,6 +95,10 @@ export function ChatSessionSettingsDialog({
     onAutoApproveChange(nextValue);
   };
 
+  const handleAgentViewActionsChange = (nextValue: boolean) => {
+    onAgentViewUserActionsChange(nextValue);
+  };
+
   const renderSettingsTab = () => (
     <div className="space-y-6">
       <div className="rounded-xl border border-slate-800/70 bg-slate-900/70 p-4">
@@ -114,6 +122,37 @@ export function ChatSessionSettingsDialog({
             <span
               className={`inline-block h-6 w-6 transform rounded-full bg-white shadow transition ${
                 autoApproveTools ? 'translate-x-7' : 'translate-x-1'
+              }`}
+            />
+          </Switch>
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-slate-800/70 bg-slate-900/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-base font-semibold text-slate-100">Let agent see your actions</p>
+            <p className="text-sm text-slate-400">
+              Share manual clicks, typing, and terminal actions with the agent so it can learn from
+              your intervention. Disable this before entering passwords or other secrets—the agent
+              and conversation export will exclude those interactions when off.
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              Tip: keep this enabled during normal work so the agent can observe your workflows, but
+              toggle it off temporarily whenever you need to enter credentials.
+            </p>
+          </div>
+          <Switch
+            checked={allowAgentViewUserActions}
+            onChange={handleAgentViewActionsChange}
+            className={`relative inline-flex h-7 w-14 items-center rounded-full transition ${
+              allowAgentViewUserActions ? 'bg-emerald-500/80' : 'bg-slate-600/80'
+            }`}
+          >
+            <span className="sr-only">Let agent see your actions</span>
+            <span
+              className={`inline-block h-6 w-6 transform rounded-full bg-white shadow transition ${
+                allowAgentViewUserActions ? 'translate-x-7' : 'translate-x-1'
               }`}
             />
           </Switch>

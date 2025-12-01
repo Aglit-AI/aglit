@@ -800,6 +800,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
   const [autoApproveTools, setAutoApproveTools] = useState(false);
+  const [shareUserActionsWithAgent, setShareUserActionsWithAgent] = useState(true);
   const [approvalDialogDismissed, setApprovalDialogDismissed] = useState(false);
   const { error: showError } = useToast();
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -846,6 +847,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const previousSessionId = prevSessionIdRef.current;
     if (previousSessionId && previousSessionId !== activeSessionId) {
       setAutoApproveTools(false);
+      setShareUserActionsWithAgent(true);
     }
     prevSessionIdRef.current = activeSessionId;
   }, [currentSession?.id]);
@@ -955,8 +957,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const prevSessionIdRef = useRef<string | null>(null);
   const [pendingAttachment, setPendingAttachment] = useState<PendingAttachmentState | null>(null);
   const isPublicLayout = layout === 'public';
-  const isRemotePublic =
-    isPublicLayout || (typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public');
   const activeSessionId = sessionId ?? agentId;
   const layoutAgentId = currentSession?.agentId ?? agentId;
 
@@ -1193,8 +1193,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const sessionConfigSummary = useMemo(() => {
     const providerValue = providerLabel ?? provider ?? 'unknown';
     const modelValue = modelLabel ?? currentSession?.metadata?.model ?? 'Not recorded';
-    const agentVersionValue =
-      currentSession?.metadata?.agentVersion ?? agent?.version ?? 'Not recorded';
+    const rawAgentVersion = currentSession?.metadata?.agentVersion ?? agent?.version ?? null;
+    const agentVersionValue = rawAgentVersion !== null ? String(rawAgentVersion) : null;
     const agentNameValue = agent?.name ?? currentSession?.agentName ?? agentId;
     return {
       provider: providerValue,
@@ -2072,9 +2072,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [agent?.id]); // setCurrentView is stable from Zustand and doesn't need to be in deps
 
-  const isPublicChatMode =
-    typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
-
   const topDock = showTopLiveStreamDock ? (
     <div className="px-1 pt-3 sm:px-3 sm:pt-4">
       <LiveStreamDock
@@ -2497,6 +2494,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       sessionProfiles={sessionProfiles}
       autoApproveTools={autoApproveTools}
       onAutoApproveChange={setAutoApproveTools}
+      allowAgentViewUserActions={shareUserActionsWithAgent}
+      onAgentViewUserActionsChange={setShareUserActionsWithAgent}
       onCloseResources={canUseSessionActions ? handleCloseResources : undefined}
       closeResourcesLoading={closeResourcesLoading}
       onRenameChat={
@@ -2756,14 +2755,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             contentClassName="p-0 overflow-hidden"
             overlayPaddingClassName="px-4 sm:px-8 py-8"
           >
-            <LiveStreamWindow
-              event={activeStreamEntry}
-              variant="full"
-              showControls={true}
-              onClose={() => activeStreamId && handleCloseStream(activeStreamId)}
-              onMinimize={() => activeStreamId && handleMinimizeStream(activeStreamId)}
-              onExpand={handleCloseLiveStream}
-            />
+        <LiveStreamWindow
+          event={activeStreamEntry}
+          variant="full"
+          showControls={true}
+          onClose={() => activeStreamId && handleCloseStream(activeStreamId)}
+          onMinimize={() => activeStreamId && handleMinimizeStream(activeStreamId)}
+          onExpand={handleCloseLiveStream}
+          browserProfileId={sessionProfiles.browserProfileId}
+          hideUserActionsFromAgent={hideUserActionsFromAgent}
+        />
           </Dialog>
         ) : null}
       </>
@@ -2851,6 +2852,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             onClose={() => activeStreamId && handleCloseStream(activeStreamId)}
             onMinimize={() => activeStreamId && handleMinimizeStream(activeStreamId)}
             onExpand={handleCloseLiveStream}
+            browserProfileId={sessionProfiles.browserProfileId}
           />
         </Dialog>
       ) : null}

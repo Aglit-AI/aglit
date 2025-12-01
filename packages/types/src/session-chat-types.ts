@@ -168,6 +168,7 @@ export interface ToolExecutionRecord {
   requiresApproval?: boolean; // Whether this tool requires user approval before execution
   approvalStatus?: 'pending' | 'approved' | 'rejected'; // Approval state
   provider?: string; // Provider that emitted this tool execution (claude, mcp, etc.)
+  hiddenFromConversation?: boolean; // Whether this execution should be hidden from conversation prefills
 }
 
 /**
@@ -211,6 +212,7 @@ export interface ConversationLogEntry {
   role: 'user' | 'assistant' | 'system' | 'tool';
   content: string;
   timestamp: string; // ISO 8601 timestamp
+  hidden_from_conversation?: boolean;
   // Tool-specific fields (when role === 'tool')
   tool_name?: string; // Name of the tool executed
   tool_use_id?: string; // Unique ID for this tool execution

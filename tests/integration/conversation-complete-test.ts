@@ -1,7 +1,7 @@
 import fetch from 'node-fetch';
 
 /**
- * Simple API test to check if conversation ends with conversation_complete tool
+ * Simple API test to check if conversation ends with p1_system_finalize_task tool
  */
 
 const BASE_URL = 'http://localhost:8081';
@@ -101,25 +101,25 @@ class ConversationCompleteTest {
     for (const message of chat.messages) {
       if (message.toolExecutions) {
         const hasConversationComplete = message.toolExecutions.some(
-          te => te.toolName === 'conversation_complete'
+        te => te.toolName === 'p1_system_finalize_task'
         );
         if (hasConversationComplete) {
-          console.log('✅ Found conversation_complete tool');
+          console.log('✅ Found p1_system_finalize_task tool');
           return true;
         }
       }
     }
-    console.log('❌ No conversation_complete tool found');
+      console.log('❌ No p1_system_finalize_task tool found');
     return false;
   }
 
   async run(): Promise<boolean> {
-    console.log('🚀 Testing conversation_complete');
+    console.log('🚀 Testing p1_system_finalize_task');
     
     try {
       // Create chat and send message
       await this.createChat();
-      await this.sendMessage('Please complete this conversation using conversation_complete tool');
+      await this.sendMessage('Please complete this conversation using p1_system_finalize_task tool');
       
       // Wait and monitor for tools
       for (let i = 0; i < 10; i++) {

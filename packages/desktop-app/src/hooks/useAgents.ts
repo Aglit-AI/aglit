@@ -171,7 +171,7 @@ export function useUpdateAgentTools() {
       agentId: string,
       toolIds: string[],
       toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>> = {},
-      options?: { toolTimeoutSeconds?: number | null }
+      options?: { toolTimeoutSeconds?: number | null; memoryEnabled?: boolean }
     ): Promise<AgentConfig> => {
       try {
         setLoading(true);
@@ -182,6 +182,11 @@ export function useUpdateAgentTools() {
           ...(options && options.toolTimeoutSeconds !== undefined
             ? {
                 toolTimeoutSeconds: options.toolTimeoutSeconds as AgentConfig['toolTimeoutSeconds'],
+              }
+            : {}),
+          ...(options && options.memoryEnabled !== undefined
+            ? {
+                memoryEnabled: options.memoryEnabled,
               }
             : {}),
         };

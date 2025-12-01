@@ -44,7 +44,7 @@ export type ToolName =
   | 'google_find_contact'
   | 'get_system_prompt'
   | 'conversation_complete'
-  | 'submit_evaluation'
+  | 'finalize_task'
   | 'cite_document'
   | 'list_tool_names'
   | 'get_tool_details'
@@ -206,22 +206,6 @@ export interface ApiKey {
   lastUsed?: string;
 }
 
-export type AgentMemoryType = 'website' | 'path' | 'entity';
-
-export interface AgentMemorySummary {
-  name: string;
-  grouping: string;
-  type: AgentMemoryType;
-  createdAt: string;
-  updatedAt: string;
-  /** Optional short preview of the memory contents (never the full value). */
-  valuePreview?: string;
-}
-
-export interface AgentMemoryRecord extends AgentMemorySummary {
-  value: string;
-}
-
 /**
  * Persisted configuration for an agent, including metadata, tools, and security posture.
  */
@@ -248,6 +232,12 @@ export interface AgentConfig
    * Use null for no limit, or omit to inherit the global default.
    */
   toolTimeoutSeconds?: number | null;
+
+  /**
+   * Allows this agent to store up to 5KB of cross-session memory via p1_system_finalize_task.
+   * Set to false to disable memory rewrites for this agent.
+   */
+  memoryEnabled?: boolean;
 
   /** Security policy controlling what the agent is permitted to do. */
   securityConfig?: AgentSecurityConfig;

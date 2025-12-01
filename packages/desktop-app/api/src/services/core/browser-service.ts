@@ -130,7 +130,6 @@ export interface BrowserSession {
   userActions: UserActionEntry[];
   agentId: string;
   createdAt: Date;
-  traceDumpInterval?: NodeJS.Timeout; // Periodic trace dump timer
   runtime: BrowserRuntime;
   electronApp?: ElectronApplication;
   browserPid?: number; // PID of the browser process for liveness checking
@@ -246,17 +245,6 @@ export interface ConsoleLogEntry {
   text: string;
   location?: string;
   args: string[];
-}
-
-export interface BrowserConsoleStreamFrame {
-  sequence: number;
-  entry: ConsoleLogEntry;
-  isReplay?: boolean;
-}
-
-export interface BrowserConsoleStreamOptions {
-  includeHistory?: boolean;
-  historyLimit?: number;
 }
 
 export interface UserActionEntry {
@@ -426,9 +414,6 @@ export class BrowserService {
       maxHeight?: number;
     }
   > = new Map();
-  private consoleStreamSubscribers: Map<string, Set<(frame: BrowserConsoleStreamFrame) => void>> =
-    new Map();
-  private consoleStreamSequences: Map<string, number> = new Map();
   private chromeExecutablePath: string | null = null;
 
   constructor(
@@ -592,8 +577,6 @@ export class BrowserService {
       }
     }
     this.sessions.delete(session.internalSessionId);
-    this.consoleStreamSubscribers.delete(aliasKey);
-    this.consoleStreamSequences.delete(aliasKey);
   }
 
   private resolveInternalSessionId(
@@ -2912,35 +2895,6 @@ app.on('window-all-closed', () => {
   }
 
   /**
-   * Trigger an on-demand trace dump for analysis (called by browser_analyze tool)
-   */
-  async triggerAnalysisTraceDump(sessionId: string): Promise<string | null> {
-    const session = this.findSession(sessionId);
-    if (!session) {
-      console.warn(`⚠️ [BrowserService] Session not found for analysis trace dump: ${sessionId}`);
-      return null;
-    }
-
-    try {
-      console.log(`🔍 [BrowserService] Triggering analysis trace dump for session: ${sessionId}`);
-
-      // Take trace dump (creates trace files)
-      await this.takePeriodicTraceDump(sessionId);
-
-      // Extract network data directly to session root for analysis
-      console.log(`📋 [BrowserService] Extracting network request files for analysis...`);
-      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
-      await this.saveNetworkRequests(session, sessionPath);
-
-      // Return the session path which contains network-requests folder
-      return sessionPath;
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Analysis trace dump failed for ${sessionId}:`, error);
-      return null;
-    }
-  }
-
-  /**
    * Take a trace snapshot without stopping tracing (for intermediate saves)
    */
   async takeTraceSnapshot(sessionId: string): Promise<string | null> {
@@ -3445,32 +3399,6 @@ app.on('window-all-closed', () => {
 
     const lastNumber = parseInt(captures[captures.length - 1].substring(0, 3));
     return String(lastNumber + 1).padStart(3, '0');
-  }
-
-  /**
-   * Get folder structure description for browser captures analysis
-   * Returns a mapping of folder/file paths to their descriptions
-   */
-  getCapturesFolderStructureDescription(): Record<string, string> {
-    return {
-      'history/': 'Root history directory containing all page visit captures',
-      'history/{number}-{timestamp}-{domain}/':
-        'Individual page capture folder with sequential number, timestamp, and domain',
-      'history/{capture}/network-requests/':
-        'Directory containing individual HTTP request/response files',
-      'history/{capture}/network-requests/{number}-{method}-{url}.txt':
-        'Individual network request file with complete REQUEST and RESPONSE sections plus metadata',
-      'history/{capture}/index.html': 'Complete HTML content of the captured page',
-      'history/{capture}/page-metadata.json':
-        'Page metadata including title, URL, timestamp, and viewport info',
-      'history/{capture}/console-logs.json': 'JavaScript console logs and errors from the page',
-      'history/{capture}/external-asset-references.json':
-        'References to external assets and resources',
-      'history/{capture}/styles/': 'CSS files and stylesheets extracted from the page',
-      'history/{capture}/scripts/': 'JavaScript files extracted from the page',
-      'history/{capture}/images/': 'Image files referenced or embedded in the page',
-      'history/{capture}/resources/': 'Other resources like fonts, manifests, etc.',
-    };
   }
 
   /**
@@ -4058,8 +3986,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
       if (session.consoleLogs.length > BrowserService.MAX_CONSOLE_LOGS) {
         session.consoleLogs.shift();
       }
-
-      this.emitConsoleStream(session, logEntry);
     });
   }
 
@@ -4273,84 +4199,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
     return [...filtered];
   }
 
-  private getNextConsoleSequence(sessionId: string): number {
-    const next = (this.consoleStreamSequences.get(sessionId) ?? 0) + 1;
-    this.consoleStreamSequences.set(sessionId, next);
-    return next;
-  }
-
-  private emitConsoleStream(session: BrowserSession, entry: ConsoleLogEntry): void {
-    const sequence = this.getNextConsoleSequence(session.sessionId);
-    const subscribers = this.consoleStreamSubscribers.get(session.sessionId);
-    if (!subscribers || subscribers.size === 0) {
-      return;
-    }
-
-    for (const handler of subscribers) {
-      try {
-        handler({ sequence, entry });
-      } catch (error) {
-        console.warn(
-          `⚠️ [BrowserService] Console stream handler failed for ${session.sessionId}:`,
-          error
-        );
-      }
-    }
-  }
-
-  async startConsoleStream(
-    sessionId: string,
-    handler: (frame: BrowserConsoleStreamFrame) => void,
-    options?: BrowserConsoleStreamOptions
-  ): Promise<() => void> {
-    const session = this.requireSession(sessionId);
-    const includeHistory = options?.includeHistory !== false;
-    const historyLimit = options?.historyLimit ?? 200;
-    const sessionKey = session.sessionId;
-
-    let subscribers = this.consoleStreamSubscribers.get(sessionKey);
-    if (!subscribers) {
-      subscribers = new Set();
-      this.consoleStreamSubscribers.set(sessionKey, subscribers);
-    }
-    subscribers.add(handler);
-
-    if (includeHistory && session.consoleLogs.length > 0) {
-      const startIndex = Math.max(0, session.consoleLogs.length - historyLimit);
-      let sequence = this.consoleStreamSequences.get(sessionKey) ?? 0;
-      for (let index = startIndex; index < session.consoleLogs.length; index++) {
-        const entry = session.consoleLogs[index];
-        sequence += 1;
-        try {
-          handler({ sequence, entry, isReplay: true });
-        } catch (error) {
-          console.warn(
-            `⚠️ [BrowserService] Console stream handler failed while replaying history for ${sessionId}:`,
-            error
-          );
-        }
-      }
-      this.consoleStreamSequences.set(sessionKey, sequence);
-    }
-
-    let active = true;
-    return () => {
-      if (!active) {
-        return;
-      }
-      active = false;
-
-      const registered = this.consoleStreamSubscribers.get(sessionKey);
-      if (!registered) {
-        return;
-      }
-      registered.delete(handler);
-      if (registered.size === 0) {
-        this.consoleStreamSubscribers.delete(sessionKey);
-      }
-    };
-  }
-
   /**
    * Set up native Playwright tracing for comprehensive interaction capture
    */
@@ -4382,181 +4230,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
       console.warn(`⚠️ [BrowserService] Failed to start native tracing:`, error);
       session.tracingSupported = false;
       session.tracingActive = false;
-    }
-  }
-
-  /**
-   * Take a periodic trace dump (similar to snapshot but optimized for real-time use)
-   */
-  private async takePeriodicTraceDump(sessionId: string): Promise<void> {
-    const session = this.findSession(sessionId);
-    if (!session) {
-      return; // Session might have been closed
-    }
-
-    if (this.isContextClosed(session)) {
-      session.tracingActive = false;
-      session.tracingSupported = false;
-      console.log(
-        `ℹ️ [BrowserService] Browser context already closed for session ${sessionId}; skipping periodic trace dump.`
-      );
-      return;
-    }
-
-    try {
-      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
-      const traceDataPath = path.join(sessionPath, 'trace-data');
-
-      // Ensure trace-data directory exists
-      await fs.promises.mkdir(traceDataPath, { recursive: true });
-
-      // Take a snapshot without stopping tracing
-      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').split('.')[0];
-      const dumpPath = path.join(traceDataPath, `periodic-${timestamp}.zip`);
-
-      const tracingReady = session.tracingSupported && session.tracingActive;
-
-      if (tracingReady) {
-        // For on-demand analysis dumps, create a lightweight trace without extraction
-        // This speeds up the process significantly since we don't need the full trace data
-        try {
-          if (typeof session.context.tracing.stopChunk === 'function') {
-            await session.context.tracing.stopChunk({ path: dumpPath });
-            const stats = await fs.promises.stat(dumpPath).catch(() => null);
-            if (stats) {
-              console.log(
-                `📝 [BrowserService] Trace chunk saved to: ${dumpPath} (${stats.size} bytes)`
-              );
-            }
-
-            if (typeof session.context.tracing.startChunk === 'function') {
-              await session.context.tracing.startChunk({
-                title: `Session-${session.sessionId}-Agent-${session.agentId}-Analysis-${timestamp}`,
-              });
-            }
-          } else {
-            throw new Error('Tracing chunk API not available');
-          }
-        } catch (chunkError) {
-          // Fallback to stop/start if chunk method fails
-          console.log(
-            `📝 [BrowserService] Chunk method failed, using fallback stop/start:`,
-            chunkError
-          );
-
-          try {
-            await session.context.tracing.stop({ path: dumpPath });
-          } catch (stopError) {
-            if (
-              stopError instanceof Error &&
-              /Must start tracing before stopping/i.test(stopError.message)
-            ) {
-              console.log(
-                `ℹ️ [BrowserService] Periodic trace dump skipped; tracing never started for session ${session.sessionId}.`
-              );
-              session.tracingActive = false;
-              session.tracingSupported = false;
-              return;
-            }
-            throw stopError;
-          }
-          session.tracingActive = false;
-
-          // Skip extraction here too for speed
-          await session.context.tracing.start({
-            screenshots: true,
-            snapshots: true,
-            sources: true,
-            title: `Session-${session.sessionId}-Agent-${session.agentId}-Analysis-${timestamp}`,
-          });
-          session.tracingActive = true;
-          session.tracingSupported = true;
-        }
-      } else {
-        console.log(
-          `ℹ️ [BrowserService] Skipping periodic trace dump for session ${sessionId} because tracing is ${session.tracingSupported ? 'inactive' : 'unsupported'}.`
-        );
-      }
-
-      // Save current network and console logs for immediate analysis (screenshots available via stream frames)
-      await this.saveCurrentSessionLogs(session);
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Periodic trace dump failed for ${sessionId}:`, error);
-    }
-  }
-
-  /**
-   * Save current session logs immediately (for periodic dumps)
-   */
-  private async saveCurrentSessionLogs(
-    session: BrowserSession,
-    latestScreenshotPath?: string | null
-  ): Promise<void> {
-    try {
-      if (typeof session.page.isClosed === 'function' && session.page.isClosed()) {
-        console.log(
-          `ℹ️ [BrowserService] Page already closed for session ${session.sessionId}; skipping current session log save.`
-        );
-        return;
-      }
-
-      const sessionPath = this.getSessionFolderPath(
-        session.sessionId,
-        session.agentId,
-        session.browserId
-      );
-
-      const networkRequestsPath = path.join(sessionPath, 'network-requests');
-      await this.prepareCleanDirectory(networkRequestsPath);
-      const currentSummary = await this.writeNetworkRequestsFromSessionLogs(
-        session.networkLogs,
-        networkRequestsPath
-      );
-      await this.writeNetworkSummaryFile(networkRequestsPath, currentSummary);
-
-      // Prepare file paths
-      const networkLogsPath = path.join(sessionPath, 'network-logs.json');
-      const consoleLogsPath = path.join(sessionPath, 'console-logs.json');
-      const metadataPath = path.join(sessionPath, 'page-metadata.json');
-
-      // Get current page metadata
-      const title = await session.page.title();
-      const currentUrl = session.page.url();
-      const metadata = {
-        sessionId: session.sessionId,
-        agentId: session.agentId,
-        title,
-        url: currentUrl,
-        timestamp: new Date().toISOString(),
-        networkRequestsCount: 'captured_via_tracing',
-        consoleLogsCount: session.consoleLogs.length,
-        // Add screenshot hints for LLM
-        latestScreenshot: latestScreenshotPath ? path.basename(latestScreenshotPath) : null,
-        screenshotHint: latestScreenshotPath
-          ? `The most recent screenshot is '${path.basename(latestScreenshotPath)}' in the trace-data/screenshots/ folder. This shows the current state of the page as of ${new Date().toISOString()}.`
-          : null,
-      };
-
-      // Write all files in parallel
-      await Promise.all([
-        fs.promises.writeFile(
-          networkLogsPath,
-          JSON.stringify(session.networkLogs, null, 2),
-          'utf-8'
-        ),
-        fs.promises.writeFile(
-          consoleLogsPath,
-          JSON.stringify(session.consoleLogs, null, 2),
-          'utf-8'
-        ),
-        fs.promises.writeFile(metadataPath, JSON.stringify(metadata, null, 2), 'utf-8'),
-      ]);
-
-      console.log(
-        `📝 [BrowserService] Current session logs refreshed: network logs=${session.networkLogs.length}, network artifacts=${currentSummary.length}, console logs=${session.consoleLogs.length}`
-      );
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Failed to save current session logs:`, error);
     }
   }
 
@@ -5330,12 +5003,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
       await this.finalizeProfileSession(session, recordingPath, thumbnailPath);
 
-      // Clear periodic trace dump timer
-      if (session.traceDumpInterval) {
-        clearInterval(session.traceDumpInterval);
-        session.traceDumpInterval = undefined;
-      }
-
       // Save final trace data before closing context
       await this.saveTraceData(sessionId);
 
@@ -5756,63 +5423,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
   }
 
   /**
-   * Get clickable elements on the page
-   */
-  async getClickableElements(sessionId: string): Promise<any[]> {
-    const session = this.requireSession(sessionId);
-
-    try {
-      const clickableElements = await session.page.evaluate(() => {
-        const selectors = [
-          'button',
-          'a[href]',
-          'input[type="button"]',
-          'input[type="submit"]',
-          '[onclick]',
-          '[role="button"]',
-          '.btn, .button',
-          'select',
-        ];
-
-        const elements: any[] = [];
-
-        selectors.forEach(selector => {
-          document.querySelectorAll(selector).forEach((el, index) => {
-            const rect = el.getBoundingClientRect();
-            const isVisible = !!(rect.width && rect.height && (el as HTMLElement).offsetParent);
-
-            if (isVisible && elements.length < 20) {
-              elements.push({
-                selector: selector,
-                index,
-                tagName: el.tagName.toLowerCase(),
-                text: el.textContent?.trim().substring(0, 50) || '',
-                id: el.id || undefined,
-                className: el.className || undefined,
-                href: (el as HTMLAnchorElement).href || undefined,
-                type: (el as HTMLInputElement).type || undefined,
-                position: {
-                  x: Math.round(rect.x),
-                  y: Math.round(rect.y),
-                  width: Math.round(rect.width),
-                  height: Math.round(rect.height),
-                },
-              });
-            }
-          });
-        });
-
-        return elements.slice(0, 20); // Limit to 20 most relevant elements
-      });
-
-      return clickableElements;
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Failed to get clickable elements: ${error}`);
-      return [];
-    }
-  }
-
-  /**
    * Save basic page metadata including screenshot
    */
   private async saveBasicPageMetadata(
@@ -6108,21 +5718,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
         error
       );
       throw error;
-    }
-  }
-
-  /**
-   * Get current page screenshot as base64
-   */
-  async getPageScreenshot(sessionId: string): Promise<string | null> {
-    const session = this.requireSession(sessionId);
-
-    try {
-      const buffer = await this.captureScreenshotBuffer(session, { fullPage: true });
-      return buffer ? buffer.toString('base64') : null;
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Failed to get screenshot: ${error}`);
-      return null;
     }
   }
 
@@ -6443,14 +6038,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
       consoleLogs: session.consoleLogs.length,
       currentUrl: preferredUrl ?? session.page.url(),
     };
-  }
-
-  getDisplayUrlForSession(sessionId: string): string | undefined {
-    const session = this.findSession(sessionId);
-    if (!session) {
-      return undefined;
-    }
-    return this.resolveDisplayUrl(session);
   }
 
   private resolveDisplayUrl(session: BrowserSession): string | undefined {
@@ -6779,99 +6366,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
     };
   }
 
-  /**
-   * Generate standardized metadata for browser tool responses
-   */
-  async generateToolMetadata(
-    sessionId: string,
-    capturePath?: string
-  ): Promise<BrowserToolMetadata> {
-    const session = this.requireSession(sessionId);
-
-    const timestamp = new Date().toISOString();
-    const title = await session.page.title();
-    const currentUrl = session.page.url();
-    const sessionStats = this.getSessionStats(sessionId);
-
-    let pageOverview: any = null;
-    try {
-      pageOverview = await this.extractPageOverview(sessionId);
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Failed to generate page overview for metadata: ${error}`);
-    }
-
-    let humanReadableContent: string | undefined;
-    try {
-      humanReadableContent = await this.getAccessibilityPreview(session.page);
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Accessibility snapshot failed: ${error}`);
-    }
-
-    if (!humanReadableContent) {
-      try {
-        const fallbackText = await session.page
-          .locator('body')
-          .innerText()
-          .catch(() => '');
-        humanReadableContent = this.sanitizeHumanReadableContent(fallbackText);
-      } catch (error) {
-        console.warn(`⚠️ [BrowserService] Failed to capture human readable content: ${error}`);
-        humanReadableContent = undefined;
-      }
-    }
-
-    const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
-    const sessionPaths = this.buildSessionPathDetails(sessionPath, session.latestScreenshotPath);
-    const sanitizedSessionPaths = this.sanitizePathDetails(sessionPaths)!;
-
-    const capturePaths = this.buildCapturePathDetails(capturePath);
-    const sanitizedCapturePaths = this.sanitizePathDetails(capturePaths);
-    if (capturePaths) {
-      await this.ensureCaptureArtifacts(session, capturePaths, {
-        title,
-        url: currentUrl,
-        timestamp,
-        sessionId,
-        agentId: session.agentId,
-        sessionStats,
-      });
-    }
-
-    const pageMetadata = {
-      title,
-      url: currentUrl,
-      timestamp,
-      viewport: session.page.viewportSize(),
-      sessionId,
-      agentId: session.agentId,
-    };
-
-    const metadata: BrowserToolMetadata = {
-      sessionId,
-      agentId: session.agentId,
-      url: currentUrl,
-      title,
-      timestamp,
-      pageOverview,
-      humanReadableContent,
-      sessionStats,
-      pageMetadata,
-      paths: {
-        session: sanitizedSessionPaths,
-        capture: sanitizedCapturePaths,
-      },
-      capturePath: sanitizedCapturePaths?.capturePath,
-      screenshotPath: sanitizedCapturePaths?.screenshotPath ?? sanitizedSessionPaths.screenshotPath,
-      indexHtmlPath: sanitizedCapturePaths?.indexHtmlPath,
-      networkRequestsPath:
-        sanitizedCapturePaths?.networkRequestsPath ?? sanitizedSessionPaths.networkRequestsPath,
-      consoleLogsPath:
-        sanitizedCapturePaths?.consoleLogsPath ?? sanitizedSessionPaths.consoleLogsPath,
-    };
-
-    return metadata;
-  }
-
   async buildQuickToolMetadata(
     sessionId: string,
     options?: { url?: string; title?: string; capturePath?: string; traceZipPath?: string }
@@ -7032,39 +6526,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
     return `aglit-ai://session/${relative}`;
   }
 
-  private sanitizeHumanReadableContent(value?: string | null): string | undefined {
-    if (!value) {
-      return undefined;
-    }
-
-    let text = value
-      .replace(/\r\n?/g, '\n')
-      .replace(/<\/(p|div|li|br|tr|table|h[1-6])>/gi, '\n')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\u00a0/g, ' ');
-
-    text = text
-      .split('\n')
-      .map(line => line.trim())
-      .filter(line => line.length > 0)
-      .join('\n');
-
-    text = text.replace(/[ \t]{2,}/g, ' ');
-
-    if (!text) {
-      return undefined;
-    }
-
-    if (text.length > 800) {
-      text = text.slice(0, 800).trim();
-      if (!/[.!?…]$/.test(text)) {
-        text += '…';
-      }
-    }
-
-    return text;
-  }
-
   private formatConsolePreview(entry: ConsoleLogEntry, formattedArgs: string[]): string {
     const level = (entry.type || 'log').toUpperCase();
     const timestamp = entry.timestamp ? new Date(entry.timestamp).toISOString() : undefined;
@@ -7133,136 +6594,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
     return `${truncated}…`;
   }
 
-  private async getAccessibilityPreview(page: Page): Promise<string | undefined> {
-    try {
-      const snapshot = await page.accessibility.snapshot({ interestingOnly: true });
-      if (!snapshot) {
-        return undefined;
-      }
-
-      const collectText = (node: any, results: string[]): void => {
-        if (!node) {
-          return;
-        }
-
-        const parts: string[] = [];
-        if (typeof node.name === 'string') {
-          parts.push(node.name.trim());
-        }
-        if (typeof node.value === 'string') {
-          parts.push(node.value.trim());
-        }
-        if (typeof node.description === 'string') {
-          parts.push(node.description.trim());
-        }
-
-        const text = parts.filter(Boolean).join(' ').trim();
-        if (text) {
-          results.push(text);
-        }
-
-        if (Array.isArray(node.children)) {
-          for (const child of node.children) {
-            collectText(child, results);
-          }
-        }
-      };
-
-      const results: string[] = [];
-      collectText(snapshot, results);
-
-      const combined = results
-        .map(segment => segment.replace(/[\s\u00a0]+/g, ' ').trim())
-        .filter(Boolean)
-        .join('\n');
-
-      return this.sanitizeHumanReadableContent(combined);
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Accessibility snapshot processing failed: ${error}`);
-      throw error;
-    }
-  }
-
-  private async buildFallbackMetadata(session: BrowserSession): Promise<BrowserToolMetadata> {
-    const timestamp = new Date().toISOString();
-
-    let title = '';
-    try {
-      title = await session.page.title();
-    } catch {
-      title = '';
-    }
-
-    let currentUrl = '';
-    try {
-      currentUrl = session.page.url();
-    } catch {
-      currentUrl = '';
-    }
-
-    let viewport: ReturnType<Page['viewportSize']>;
-    try {
-      viewport = session.page.viewportSize();
-    } catch {
-      viewport = null;
-    }
-
-    const sessionStats = this.getSessionStats(session.sessionId);
-    const sessionPath = this.getSessionFolderPath(
-      session.sessionId,
-      session.agentId,
-      session.browserId
-    );
-    const sessionPaths = this.buildSessionPathDetails(sessionPath, session.latestScreenshotPath);
-    const sanitizedSessionPaths = this.sanitizePathDetails(sessionPaths)!;
-
-    return {
-      sessionId: session.sessionId,
-      agentId: session.agentId,
-      url: currentUrl,
-      title,
-      timestamp,
-      pageOverview: null,
-      humanReadableContent: undefined,
-      sessionStats,
-      pageMetadata: {
-        title,
-        url: currentUrl,
-        timestamp,
-        viewport,
-        sessionId: session.sessionId,
-        agentId: session.agentId,
-      },
-      paths: {
-        session: sanitizedSessionPaths,
-        capture: undefined,
-      },
-      capturePath: undefined,
-      screenshotPath: sanitizedSessionPaths.screenshotPath,
-      indexHtmlPath: undefined,
-      networkRequestsPath: sanitizedSessionPaths.networkRequestsPath,
-      consoleLogsPath: sanitizedSessionPaths.consoleLogsPath,
-    };
-  }
-
-  async getMetadataWithPreview(
-    sessionId: string,
-    capturePath?: string
-  ): Promise<{ metadata: BrowserToolMetadata; preview: string }> {
-    const session = this.requireSession(sessionId);
-
-    let metadata: BrowserToolMetadata;
-    try {
-      metadata = await this.generateToolMetadata(sessionId, capturePath);
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Falling back to minimal metadata for ${sessionId}:`, error);
-      metadata = await this.buildFallbackMetadata(session);
-    }
-
-    const preview = this.formatMetadataPreview(metadata);
-    return { metadata, preview };
-  }
-
   /**
    * Produce a human-friendly preview string for tool responses.
    */
@@ -7312,60 +6643,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     return lines.join('\n');
-  }
-
-  private async ensureCaptureArtifacts(
-    session: BrowserSession,
-    capturePaths: BrowserCapturePathDetails,
-    context: {
-      title: string;
-      url: string;
-      timestamp: string;
-      sessionId: string;
-      agentId: string;
-      sessionStats: any;
-    }
-  ): Promise<void> {
-    try {
-      const targetCapturePath = capturePaths.hostPaths?.capturePath ?? capturePaths.capturePath;
-      const targetHtmlPath = capturePaths.hostPaths?.indexHtmlPath ?? capturePaths.indexHtmlPath;
-      const targetMetadataPath = targetCapturePath
-        ? path.join(targetCapturePath, 'page-metadata.json')
-        : undefined;
-
-      await fs.promises.mkdir(targetCapturePath, { recursive: true });
-
-      try {
-        const htmlContent = await session.page.content();
-        await fs.promises.writeFile(targetHtmlPath, htmlContent, 'utf-8');
-      } catch (error) {
-        console.warn(`⚠️ [BrowserService] Failed to write capture HTML: ${error}`);
-      }
-
-      const metadataPayload = {
-        title: context.title,
-        url: context.url,
-        timestamp: context.timestamp,
-        sessionId: context.sessionId,
-        agentId: context.agentId,
-        sessionStats: context.sessionStats,
-        viewport: session.page.viewportSize(),
-      };
-
-      if (targetMetadataPath) {
-        try {
-          await fs.promises.writeFile(
-            targetMetadataPath,
-            JSON.stringify(metadataPayload, null, 2),
-            'utf-8'
-          );
-        } catch (error) {
-          console.warn(`⚠️ [BrowserService] Failed to write capture metadata: ${error}`);
-        }
-      }
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Failed to ensure capture artifacts: ${error}`);
-    }
   }
 
   /**
@@ -7627,8 +6904,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
       if (session.consoleLogs.length > BrowserService.MAX_CONSOLE_LOGS) {
         session.consoleLogs.shift();
       }
-
-      this.emitConsoleStream(session, logEntry);
     });
   }
 

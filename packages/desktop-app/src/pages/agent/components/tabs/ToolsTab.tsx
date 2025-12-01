@@ -29,6 +29,8 @@ interface ToolsTabProps {
   onRequireReasonChange: (value: boolean) => void;
   toolTimeoutSeconds: number | null;
   onToolTimeoutChange: (value: number | null) => void;
+  memoryEnabled: boolean;
+  onMemoryEnabledChange: (value: boolean) => void;
 }
 
 const MIN_TOOL_TIMEOUT_SECONDS = 5;
@@ -54,6 +56,8 @@ export function ToolsTab({
   onRequireReasonChange,
   toolTimeoutSeconds,
   onToolTimeoutChange,
+  memoryEnabled,
+  onMemoryEnabledChange,
 }: ToolsTabProps) {
   const isSystemAgent = item?.categories?.includes('System') ?? false;
 
@@ -108,7 +112,8 @@ export function ToolsTab({
                         Require approval
                       </p>
                       <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                        Prompt users to approve potentially dangerous tool calls.
+                        Pause execution and ask the user before the agent runs tools that could be
+                        destructive, identify sensitive files, or write data.
                       </p>
                     </div>
                     <button
@@ -170,6 +175,33 @@ export function ToolsTab({
                     </button>
                   </div>
 
+                  <div className="flex items-start justify-between gap-3 rounded-lg border px-3 py-2 border-dashed border-neutral-200 bg-transparent dark:border-neutral-700/80">
+                    <div className="flex-1">
+                      <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                        Enable memory
+                      </p>
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                        Each session can save or reuse up to 5KB of learnings (session IDs, asset
+                        references, or lessons) so future runs can reference what happened.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={memoryEnabled}
+                      onClick={() => onMemoryEnabledChange(!memoryEnabled)}
+                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
+                        memoryEnabled ? 'bg-emerald-500' : 'bg-neutral-300 dark:bg-neutral-700'
+                      } cursor-pointer`}
+                    >
+                      <span
+                        className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                          memoryEnabled ? 'translate-x-5' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
                   <div className="space-y-2 rounded-lg border border-neutral-200 px-3 py-2 dark:border-neutral-700/80 dark:bg-neutral-800/60">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex-1">
@@ -220,7 +252,7 @@ export function ToolsTab({
       <DetailSectionCard
         title="Tool Access"
         description="Select the capabilities this agent can call and configure any required context."
-        headerRight={isSystemAgent ? null : settingsMenu}
+        headerRight={settingsMenu}
       >
         {toolsLoading ? (
           <div className="text-sm text-neutral-500 dark:text-neutral-400">

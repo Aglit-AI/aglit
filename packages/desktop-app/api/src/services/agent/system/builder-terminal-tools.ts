@@ -17,13 +17,6 @@ export const BUILDER_FILE_TOOL_IDS: ToolId[] = [
   'p1_file_delete',
 ];
 
-export const BUILDER_MEMORY_TOOL_IDS: ToolId[] = [
-  'p1_system_list_memories',
-  'p1_system_view_memory',
-  'p1_system_update_memory',
-  'p1_system_delete_memory',
-];
-
 export const BUILDER_BROWSER_TOOL_IDS: ToolId[] = [
   'p1_browser_open_electron',
   'p1_browser_navigate',
@@ -62,6 +55,6 @@ export const BUILDER_DESKTOP_TOOL_IDS = [
 
 // Shared system tools surfaced across all builders and orchestrator agents.
 export const BUILDER_EVALUATION_TOOL_IDS = [
-  'p1_system_submit_evaluation',
+  'p1_system_finalize_task',
   SUGGEST_FOLLOW_UP_TOOL_ID,
 ] as ToolId[];

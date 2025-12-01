@@ -11,6 +11,8 @@ export type { LiveStreamWindowVariant };
 export interface LiveStreamWindowHeaderProps {
   /** Display title for the stream (can be "AppId: WindowTitle" format or just a title) */
   title: string;
+  /** Browser profile ID associated with the stream (if applicable) */
+  browserProfileId?: string;
   /** Optional app identifier (e.g., "Terminal", "Browser") - never truncated */
   appId?: string | null;
   /** Optional window title (e.g., path or page title) - truncated from left */
@@ -116,6 +118,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   onExpand: _onExpand,
   rightContent,
   stream,
+  browserProfileId,
   mode,
   onModeChange,
   supportsInteract = true,
@@ -177,7 +180,9 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
                 )}
                 <span className="truncate-start min-w-0">{parsedWindowTitle}</span>
               </p>
-              {!isPreview && stream && <LiveStreamDebugButton stream={stream} />}
+              {!isPreview && stream && (
+                <LiveStreamDebugButton stream={stream} browserProfileId={browserProfileId} />
+              )}
             </div>
             {displaySubtitle && (
               <p className="text-[10px] uppercase tracking-[0.14em] text-slate-400">

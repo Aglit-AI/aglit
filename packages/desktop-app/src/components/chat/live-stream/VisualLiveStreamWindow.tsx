@@ -100,6 +100,7 @@ function hasClickCoordinates(
  */
 export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   event,
+  browserProfileId,
   variant = 'full',
   placement,
   onClose,
@@ -797,6 +798,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       {/* Header */}
       <LiveStreamWindowHeader
         title={title}
+        browserProfileId={browserProfileId}
         variant={variant}
         status={status}
         showControls={showControls}

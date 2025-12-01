@@ -116,7 +116,7 @@ export interface ToolExecutionOptions {
 }
 
 // System tools that represent completion/final actions (should not auto-continue)
-export const SYSTEM_TOOLS = ['conversation_complete'] as const;
+export const SYSTEM_TOOLS = ['p1_system_get_system_prompt', 'p1_system_finalize_task'] as const;
 
 export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 
