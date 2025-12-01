@@ -68,6 +68,8 @@ export interface LiveStreamWindowBaseProps {
   event: LiveStream;
   /** Browser profile ID associated with this stream (if available) */
   browserProfileId?: string;
+  /** Whether manual interactions should be hidden from the agent conversation */
+  hideUserActionsFromAgent?: boolean;
   /** Display variant - 'preview' for dock/compact view, 'full' for expanded window */
   variant?: LiveStreamWindowVariant;
   /** Placement when in preview variant - affects sizing */

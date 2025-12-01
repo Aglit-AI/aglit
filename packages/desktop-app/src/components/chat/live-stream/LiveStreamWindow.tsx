@@ -28,6 +28,7 @@ export interface LiveStreamWindowProps extends LiveStreamWindowBaseProps {
 export function LiveStreamWindow({
   event,
   browserProfileId,
+  hideUserActionsFromAgent,
   variant = 'full',
   placement,
   onClose,
@@ -54,6 +55,7 @@ export function LiveStreamWindow({
           showControls={showControls}
           onInput={onTerminalInput}
           className={className}
+          hideUserActionsFromAgent={hideUserActionsFromAgent}
         />
       );
 
@@ -69,6 +71,7 @@ export function LiveStreamWindow({
           onExpand={onExpand}
           showControls={showControls}
           className={className}
+          hideUserActionsFromAgent={hideUserActionsFromAgent}
         />
       );
 
@@ -79,6 +82,8 @@ export function LiveStreamWindow({
       return (
         <VisualLiveStreamWindow
           event={event}
+          browserProfileId={browserProfileId}
+          hideUserActionsFromAgent={hideUserActionsFromAgent}
           variant={variant}
           placement={placement}
           onClose={onClose}

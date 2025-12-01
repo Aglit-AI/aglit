@@ -112,6 +112,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   showControls = true,
   onInput,
   className,
+  hideUserActionsFromAgent,
 }: TerminalLiveStreamWindowProps) {
   const {
     streamId,
@@ -162,6 +163,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     terminalSessionId: windowId,
     agentId: agentId ?? '', // hasInteractionContext ensures this is valid when enabled
     enabled: isInteractive && hasInteractionContext,
+    hideUserActionsFromAgent,
   });
 
   // Derive display title

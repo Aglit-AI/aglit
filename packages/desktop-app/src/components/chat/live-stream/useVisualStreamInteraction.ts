@@ -35,6 +35,8 @@ export interface UseVisualStreamInteractionParams {
   displayId?: number;
   /** Whether interactions are enabled */
   enabled?: boolean;
+  /** Whether user-initiated actions should be hidden from conversation logs */
+  hideUserActionsFromAgent?: boolean;
 }
 
 /** Click event parameters */
@@ -142,6 +144,7 @@ export function useVisualStreamInteraction({
   windowId,
   displayId,
   enabled = true,
+  hideUserActionsFromAgent = false,
 }: UseVisualStreamInteractionParams): UseVisualStreamInteractionResult {
   const apiClient = api;
 
@@ -191,6 +194,7 @@ export function useVisualStreamInteraction({
               stream: false,
               source: 'user',
               toolSource: 'user',
+              hidden_from_conversation: hideUserActionsFromAgent === true,
             },
           },
         });
@@ -199,7 +203,7 @@ export function useVisualStreamInteraction({
         throw error;
       }
     },
-    [apiClient, agentId, sessionId, isReady]
+    [apiClient, agentId, sessionId, isReady, hideUserActionsFromAgent]
   );
 
   // Click handler

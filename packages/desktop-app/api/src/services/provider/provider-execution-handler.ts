@@ -513,6 +513,15 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
               const role = typeof entry.role === 'string' ? entry.role.toLowerCase() : '';
               const isToolEntry = role === 'tool';
+              const entryMetadata =
+                entry.metadata && typeof entry.metadata === 'object' ? entry.metadata : {};
+              const hiddenFromConversation =
+                entry.hidden_from_conversation === true ||
+                entryMetadata.hidden_from_conversation === true ||
+                entryMetadata.excludeFromLLM === true;
+              if (hiddenFromConversation) {
+                continue;
+              }
               const roleLabel =
                 role === 'assistant'
                   ? 'Assistant'

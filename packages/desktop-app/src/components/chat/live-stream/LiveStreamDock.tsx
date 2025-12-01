@@ -19,6 +19,7 @@ interface LiveStreamDockProps {
   className?: string;
   stickyClassName?: string;
   forceVisible?: boolean;
+  hideUserActionsFromAgent?: boolean;
 }
 
 const mergeClasses = (...classes: (string | undefined)[]) => classes.filter(Boolean).join(' ');
@@ -33,6 +34,7 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
   onOpen,
   onMinimize,
   onClose,
+  hideUserActionsFromAgent,
 }: {
   sessionId: string;
   streamId: string;
@@ -40,6 +42,7 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
   onOpen: () => void;
   onMinimize?: () => void;
   onClose?: () => void;
+  hideUserActionsFromAgent?: boolean;
 }) {
   const liveEntry = useLiveStreamStore(
     useCallback(state => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
@@ -66,6 +69,7 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
         onClose={onClose}
         onMinimize={onMinimize}
         onExpand={onOpen}
+        hideUserActionsFromAgent={hideUserActionsFromAgent}
       />
     </div>
   );
@@ -80,6 +84,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
   className,
   stickyClassName,
   forceVisible = false,
+  hideUserActionsFromAgent = false,
 }: LiveStreamDockProps) {
   const deferredStreams = useDeferredValue(streams);
   const validStreams = deferredStreams.filter(s => Boolean(s?.sessionId) && Boolean(s?.streamId));
@@ -136,6 +141,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
       onOpen={() => onOpenStream(s.sessionId, s.streamId)}
       onMinimize={onMinimizeStream ? () => onMinimizeStream(s.streamId) : undefined}
       onClose={onCloseStream ? () => onCloseStream(s.streamId) : undefined}
+      hideUserActionsFromAgent={hideUserActionsFromAgent}
     />
   ));
 

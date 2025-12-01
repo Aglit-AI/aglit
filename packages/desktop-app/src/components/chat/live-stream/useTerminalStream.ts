@@ -16,6 +16,7 @@ interface UseTerminalStreamParams {
   metadata?: Record<string, unknown> | null;
   enabled?: boolean;
   agentId: string;
+  hideUserActionsFromAgent?: boolean;
 }
 
 interface UseTerminalStreamResult {
@@ -160,6 +161,7 @@ export function useTerminalStream({
   metadata,
   enabled = true,
   agentId,
+  hideUserActionsFromAgent = false,
 }: UseTerminalStreamParams): UseTerminalStreamResult {
   const apiClient = api;
 
@@ -323,6 +325,7 @@ export function useTerminalStream({
           terminalSessionId: resolvedTerminalSessionId,
           rawInput,
           truncated,
+          hidden_from_conversation: hideUserActionsFromAgent,
         },
       };
 
@@ -337,7 +340,14 @@ export function useTerminalStream({
           console.warn('[TerminalStream] Failed to log terminal user message:', error);
         });
     },
-    [apiClient, sessionId, streamId, resolvedTerminalSessionId, resolvedAgentId]
+    [
+      apiClient,
+      sessionId,
+      streamId,
+      resolvedTerminalSessionId,
+      resolvedAgentId,
+      hideUserActionsFromAgent,
+    ]
   );
 
   const queueUserInputMessage = useCallback(
@@ -416,6 +426,7 @@ export function useTerminalStream({
               source: 'user',
               toolSource: 'user',
               terminalSessionId: resolvedTerminalSessionId,
+              hidden_from_conversation: hideUserActionsFromAgent === true,
             },
           },
         })
@@ -430,6 +441,7 @@ export function useTerminalStream({
       sessionId,
       queueUserInputMessage,
       privacyMode,
+      hideUserActionsFromAgent,
     ]
   );
 
