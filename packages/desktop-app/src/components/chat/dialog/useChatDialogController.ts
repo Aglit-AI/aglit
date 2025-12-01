@@ -1165,7 +1165,6 @@ export function useChatDialogController({
   // For manual launches, prefill by default
   const [message, setMessage] = useState(() => (autoLaunch ? '' : (initialMessage ?? '')));
   const [loading, setLoading] = useState(false);
-  const [hydrating, setHydrating] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(
     initialSession?.id ?? forkSessionId ?? null
   );
@@ -1430,7 +1429,7 @@ export function useChatDialogController({
     liveStreamsRunning,
   ]);
 
-  const effectiveLoading = loading || isStoreStreaming || hydrating;
+  const effectiveLoading = loading || isStoreStreaming;
 
   const streamPreferences = useMemo<StreamPreferences>(() => {
     const defaults: StreamPreferences = {
@@ -2175,15 +2174,14 @@ export function useChatDialogController({
         return;
       }
 
-      // Show loading state immediately before any delays
-      setHydrating(true);
-      hydrationInflightRef.current[targetSessionId] = true;
-
       const attempts = hydrationRetryAttemptsRef.current[targetSessionId] ?? 0;
       const shouldDelay = force || attempts === 0;
       if (shouldDelay) {
         await new Promise(resolve => setTimeout(resolve, force ? 400 : 600));
       }
+
+      // Mark as inflight
+      hydrationInflightRef.current[targetSessionId] = true;
 
       try {
         const result = await api.call<{
@@ -2230,9 +2228,8 @@ export function useChatDialogController({
 
         console.warn('⚠️ Failed to hydrate session history:', error);
       } finally {
-        // Always clear inflight flag and hydrating state when request completes
+        // Always clear inflight flag when request completes
         hydrationInflightRef.current[targetSessionId] = false;
-        setHydrating(false);
       }
     },
     [agentId, resolveGetSessionPath, hydrateSessionLiveStreams, initializeSessionFromConversation]
@@ -3535,8 +3532,6 @@ export function useChatDialogController({
 
       const attachments = options?.attachment ? [options.attachment] : undefined;
 
-      // Don't add optimistic message here - handleStream calls initializeSessionFromConversation
-      // which already includes the user message. Adding it here causes duplicate flash.
       setMessage('');
       await handleStream({
         message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
