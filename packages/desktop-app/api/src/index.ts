@@ -27,7 +27,6 @@ export { createLiveStreamInteractionRouter } from './routers/live-stream-interac
 export { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
 export { createPublicApiRouter } from './routers/public-api-router';
 export { createPushNotificationRouter } from './routers/push-notification-router';
-export { createRemoteAccessChatRouter } from './routers/remote-access-chat-router';
 export { createRemoteUserAccessRouter } from './routers/remote-user-access-router';
 export { createSessionAssetsRouter } from './routers/session-assets-router';
 export { createSessionLiveStreamRouter } from './routers/session-live-stream-router';

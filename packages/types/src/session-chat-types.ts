@@ -185,6 +185,8 @@ export interface ConversationSummary {
   hasPendingApproval?: boolean;
   pausedAction?: SessionPausedAction | null;
   preview?: string; // First user message preview
+  /** Session status: 'active' (running), 'paused' (awaiting approval), 'completed' (finished) */
+  status?: 'active' | 'paused' | 'completed';
 }
 
 /**

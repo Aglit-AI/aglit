@@ -441,7 +441,12 @@ app.post('/create-with-oauth', async c => {
       provider = 'apple';
       console.log('🍎 [Hono] Processing Apple Sign In request');
 
-      const { identityToken, authorizationCode, user: appleUserData } = requestBody;
+      const {
+        identityToken,
+        authorizationCode,
+        firstName: appleFirstName,
+        lastName: appleLastName,
+      } = requestBody;
 
       if (!identityToken) {
         return c.json(
@@ -472,8 +477,8 @@ app.post('/create-with-oauth', async c => {
       userEmail = appleUserInfo.email;
       userId = appleUserInfo.id;
       // Apple only provides name on first sign-in
-      firstName = appleUserData?.firstName ?? appleUserInfo.firstName;
-      lastName = appleUserData?.lastName ?? appleUserInfo.lastName;
+      firstName = appleFirstName ?? appleUserInfo.firstName;
+      lastName = appleLastName ?? appleUserInfo.lastName;
 
       // If authorization code provided, exchange for refresh token
       if (authorizationCode && c.env.APPLE_PRIVATE_KEY) {

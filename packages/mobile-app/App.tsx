@@ -31,8 +31,11 @@ import type { WebViewMessageEvent } from 'react-native-webview';
 import { WebView } from 'react-native-webview';
 
 import {
+  ActiveSessionSnapshot,
   BUILDER_SHORTCUT_COPY,
   type BuilderShortcutKey,
+  ConversationSearchResult,
+  ConversationSummary,
   type CreateUserWithOAuthRequest,
   DEFAULT_BUILD_SHORTCUT_ORDER,
   HOME_PAGE_COPY,
@@ -263,39 +266,6 @@ type AgentSummary = {
   shortDescription?: string;
   description?: string;
   picture?: string;
-};
-
-type ConversationSummary = {
-  id: string;
-  agentId: string;
-  agentName: string;
-  title: string;
-  preview?: string;
-  lastActivity: string;
-  messageCount: number;
-  hasErrors?: boolean;
-  hasPendingApproval?: boolean;
-};
-
-type SearchResult = {
-  sessionId: string;
-  agentId: string;
-  title: string;
-  snippet: string;
-  lastActivity: string;
-  score: number;
-};
-
-type ActiveSession = {
-  streamId: string;
-  agentId: string;
-  sessionId?: string;
-  startTime: number;
-  status?: 'active' | 'stopped' | 'ended';
-  lastActivity: number;
-  agentName?: string;
-  title?: string;
-  provider?: string;
 };
 
 type BuildShortcut = {
@@ -742,13 +712,15 @@ export default function App(): JSX.Element {
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [searchResults, setSearchResults] = useState<ConversationSearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [showSearchResults, setShowSearchResults] = useState(false);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Active sessions state for real-time status indicators
-  const [activeSessions, setActiveSessions] = useState<Map<string, ActiveSession>>(new Map());
+  const [activeSessions, setActiveSessions] = useState<Map<string, ActiveSessionSnapshot>>(
+    new Map()
+  );
   const sseAbortControllerRef = useRef<AbortController | null>(null);
   const sseRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -2669,7 +2641,9 @@ true;
         }
 
         const data = await response.json();
-        const results = Array.isArray(data?.results) ? (data.results as SearchResult[]) : [];
+        const results = Array.isArray(data?.results)
+          ? (data.results as ConversationSearchResult[])
+          : [];
         setSearchResults(results);
         setShowSearchResults(true);
       } catch (error) {
@@ -2839,7 +2813,7 @@ true;
           try {
             const event = JSON.parse(trimmed.slice(6));
             if (event.type === 'sessions' && Array.isArray(event.sessions)) {
-              const newSessions = new Map<string, ActiveSession>();
+              const newSessions = new Map<string, ActiveSessionSnapshot>();
               for (const snapshot of event.sessions) {
                 const sessionId = snapshot.sessionId ?? snapshot.streamId;
                 const normalizedStatus =
@@ -3514,8 +3488,12 @@ true;
                 <>
                   <View style={styles.menuItems}>
                     {paginatedChats.map(conversation => {
-                      const activeSession = activeSessions.get(conversation.id);
-                      const isActive = activeSession?.status === 'active';
+                      // Use status from API, with SSE as a real-time fallback
+                      const sseSession = activeSessions.get(conversation.id);
+                      const isPaused =
+                        conversation.status === 'paused' || conversation.hasPendingApproval;
+                      const isActive =
+                        conversation.status === 'active' || sseSession?.status === 'active';
                       return (
                         <TouchableOpacity
                           key={`${conversation.agentId}:${conversation.id}`}
@@ -3523,7 +3501,7 @@ true;
                           onPress={() => openConversationChat(conversation)}
                         >
                           <View style={styles.menuItemIcon}>
-                            {conversation.hasPendingApproval ? (
+                            {isPaused ? (
                               <AlertTriangle size={18} color="#fbbf24" strokeWidth={2.2} />
                             ) : isActive ? (
                               <View style={styles.activeIndicator}>
@@ -3547,10 +3525,8 @@ true;
                                 {conversation.agentName} •{' '}
                                 {formatRelativeTime(conversation.lastActivity)}
                               </Text>
-                              {conversation.hasPendingApproval && (
-                                <Text style={styles.pendingLabel}>Pending</Text>
-                              )}
-                              {isActive && !conversation.hasPendingApproval && (
+                              {isPaused && <Text style={styles.pendingLabel}>Pending</Text>}
+                              {isActive && !isPaused && (
                                 <Text style={styles.runningLabel}>Running</Text>
                               )}
                               {conversation.hasErrors && (

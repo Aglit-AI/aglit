@@ -7,7 +7,6 @@ import * as path from 'path';
  */
 const SECURITY_REQUIREMENTS = {
   'agent-router.ts': ['manual'], // Direct Express router with manual security
-  'browser-router.ts': ['manual'],
   'browser-profile-router.ts': ['manual'],
   'gemini-router.ts': ['manual'],
   'proxy-router.ts': ['manual'],

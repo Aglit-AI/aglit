@@ -1,10 +1,49 @@
-import { ChildProcess, spawn } from 'child_process';
+import { ChildProcess, execSync, spawn } from 'child_process';
 import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PathManager } from '../../utils/path-manager';
+
+/**
+ * Find and kill any process using a specific port.
+ * Returns true if a process was killed, false otherwise.
+ */
+function killProcessOnPort(port: number): boolean {
+  try {
+    // Use lsof to find process using the port
+    const output = execSync(`lsof -ti :${port}`, {
+      encoding: 'utf-8',
+      timeout: 5000,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    }).trim();
+
+    if (!output) {
+      return false;
+    }
+
+    // May have multiple PIDs (one per line)
+    const pids = output
+      .split('\n')
+      .map(p => parseInt(p.trim(), 10))
+      .filter(p => !isNaN(p));
+
+    for (const pid of pids) {
+      try {
+        process.kill(pid, 'SIGTERM');
+        console.log(`🔪 [RemoteTunnelService] Killed stale process ${pid} on port ${port}`);
+      } catch {
+        // Process may have already exited
+      }
+    }
+
+    return pids.length > 0;
+  } catch {
+    // lsof returns non-zero if no process found, which is fine
+    return false;
+  }
+}
 
 @singleton()
 export class RemoteTunnelService {
@@ -152,6 +191,12 @@ export class RemoteTunnelService {
         '⚠️ [RemoteTunnelService] Proxy entry script not found. Persistent gateway proxy is disabled.'
       );
       return;
+    }
+
+    // Kill any stale process that might be holding the port from a previous crashed session
+    if (killProcessOnPort(this.publicPort)) {
+      // Give the OS a moment to release the port after killing the process
+      await new Promise(resolve => setTimeout(resolve, 500));
     }
 
     console.log(

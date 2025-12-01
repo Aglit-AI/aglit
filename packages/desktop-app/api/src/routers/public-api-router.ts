@@ -12,8 +12,9 @@
  */
 
 import { Request, Response } from 'express';
-import { SessionHistoryQuery } from '@aglit-ai/types';
+import { SessionHistoryQuery, ConversationSummary, SessionConversation } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
+import { getActiveProviderInvocations } from '../services/chat/chat-orchestrator-service';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
 import { ConversationSearchService } from '../services/chat/conversation-search-service';
 import { UserInformationService } from '../services/user/user-information-service';
@@ -231,13 +232,64 @@ export function createPublicApiRouter(
 
       const result = await sessionsService.getRecentConversations(query);
 
-      // When user has anywhere access enabled, return ALL conversations (not filtered by remotePublicChatEnabled)
-      // remotePublicChatEnabled is only for publicly shareable chat URLs (different feature)
-      const filteredConversations = result.conversations || [];
+      // Get active sessions to determine status
+      const activeSessions = getActiveProviderInvocations();
+      const activeSessionMap = new Map<string, 'active' | 'stopped' | 'ended'>();
+      for (const session of activeSessions) {
+        if (session.sessionId) {
+          activeSessionMap.set(session.sessionId, session.status ?? 'active');
+        }
+      }
+
+      // Transform conversations to include status field
+      const conversations = result.conversations || [];
+      const conversationsWithStatus: ConversationSummary[] = conversations.map(
+        (conv: SessionConversation | ConversationSummary) => {
+          const hasPendingApproval =
+            ('hasPendingApproval' in conv && conv.hasPendingApproval) || Boolean(conv.pausedAction);
+
+          // Determine status based on active sessions and pending approvals
+          let status: 'active' | 'paused' | 'completed' = 'completed';
+          const activeStatus = activeSessionMap.get(conv.id);
+          if (activeStatus === 'active') {
+            status = hasPendingApproval ? 'paused' : 'active';
+          } else if (hasPendingApproval) {
+            status = 'paused';
+          }
+
+          // Build summary with status
+          const summary: ConversationSummary = {
+            id: conv.id,
+            agentId: conv.agentId,
+            agentName: conv.agentName,
+            title: conv.title,
+            lastActivity: conv.lastActivity,
+            messageCount:
+              'messageCount' in conv
+                ? conv.messageCount
+                : 'messages' in conv
+                  ? (conv as SessionConversation).messages?.length || 0
+                  : 0,
+            toolExecutionCount:
+              'toolExecutionCount' in conv
+                ? conv.toolExecutionCount
+                : 'toolExecutions' in conv
+                  ? (conv as SessionConversation).toolExecutions?.length || 0
+                  : 0,
+            hasErrors: 'hasErrors' in conv ? conv.hasErrors : false,
+            hasPendingApproval,
+            pausedAction: conv.pausedAction,
+            preview: 'preview' in conv ? conv.preview : undefined,
+            status,
+          };
+
+          return summary;
+        }
+      );
 
       res.json({
         success: true,
-        conversations: filteredConversations,
+        conversations: conversationsWithStatus,
         totalCount: result.totalCount,
         lastScanTime: result.lastScanTime,
         userEmail: req.userEmail,

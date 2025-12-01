@@ -1584,11 +1584,16 @@ const resolveAgentBaseUrl = async (
   return tunnelOrigin;
 };
 
+/**
+ * Create a proxied request. For GET/HEAD requests, pass null for bodyBuffer.
+ * For requests with a body, pre-buffer it to allow retries (ReadableStream can only be consumed once).
+ */
 const createProxiedRequest = (
   original: Request,
   targetUrl: string,
   user: AuthenticatedUser,
-  agentId: string
+  agentId: string,
+  bodyBuffer: ArrayBuffer | null = null
 ): Request => {
   const headers = new Headers(original.headers);
   const originalCookieHeader = headers.get('cookie') ?? headers.get('Cookie');
@@ -1654,8 +1659,9 @@ const createProxiedRequest = (
     redirect: 'manual',
   };
 
-  if (!SAFE_HTTP_METHODS.has(original.method.toUpperCase())) {
-    init.body = original.body;
+  // Use pre-buffered body for retry support
+  if (bodyBuffer !== null) {
+    init.body = bodyBuffer;
   }
 
   return new Request(targetUrl, init);
@@ -2035,33 +2041,36 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     });
 
     try {
+      // Buffer body for retry support - ReadableStream can only be consumed once
+      const method = c.req.raw.method.toUpperCase();
+      const hasBody = !SAFE_HTTP_METHODS.has(method);
+      const bodyBuffer = hasBody ? await c.req.raw.arrayBuffer() : null;
+
       const buildRequest = () =>
-        createProxiedRequest(c.req.raw, targetUrl, authenticatedUser, agentId);
+        createProxiedRequest(c.req.raw, targetUrl, authenticatedUser, agentId, bodyBuffer);
 
       const executeFetch = async (): Promise<Response> => {
-        const performFetch = async () => {
-          const request = buildRequest();
-          const acceptHeader = request.headers.get('accept') ?? '';
-          const isEventStream = acceptHeader.toLowerCase().includes('text/event-stream');
-          const fetchOptions = isEventStream
-            ? {
-                cf: {
-                  cacheEverything: false,
-                },
-              }
-            : undefined;
-          return fetchOptions ? await fetch(request, fetchOptions) : await fetch(request);
-        };
-
-        try {
-          return await performFetch();
-        } catch (error) {
-          console.warn('[RemoteChatProxy] Upstream fetch failed, retrying once...', error);
-          return await performFetch();
-        }
+        const request = buildRequest();
+        const acceptHeader = request.headers.get('accept') ?? '';
+        const isEventStream = acceptHeader.toLowerCase().includes('text/event-stream');
+        const fetchOptions = isEventStream
+          ? {
+              cf: {
+                cacheEverything: false,
+              },
+            }
+          : undefined;
+        return fetchOptions ? await fetch(request, fetchOptions) : await fetch(request);
       };
 
-      let response = await executeFetch();
+      let response: Response;
+      try {
+        response = await executeFetch();
+      } catch (error) {
+        console.warn('[RemoteChatProxy] Upstream fetch failed, retrying once...', error);
+        response = await executeFetch();
+      }
+
       if (response.status === 502 || response.status === 503 || response.status === 504) {
         console.warn('[RemoteChatProxy] Upstream returned', response.status, 'retrying once');
         await response.body?.cancel();

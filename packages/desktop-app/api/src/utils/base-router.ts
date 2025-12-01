@@ -16,6 +16,7 @@ export interface BaseRouterConfig {
   baseURL?: string;
   enableCSRF?: boolean; // Enable CSRF for REST endpoints (default: true for REST mode)
   vmProxyDefault?: boolean; // Default VM proxy behavior
+  mergeParams?: boolean; // Merge params from parent router (for sub-routers)
 }
 
 export class BaseRouter {
@@ -25,11 +26,12 @@ export class BaseRouter {
   private baseURL: string;
   private enableCSRF: boolean;
   private vmProxyDefault: boolean;
+  private has404Handler: boolean = false;
   private static readonly VM_PROXY_HEADER = 'x-aglit-vm-proxy';
   // Use global route registry instead of instance-specific one
 
   constructor(config: BaseRouterConfig) {
-    this.router = Router();
+    this.router = Router({ mergeParams: config.mergeParams ?? false });
     // Default to both IPC and REST mode for debugging
     this.mode = config.mode || 'both';
     this.prefix = config.prefix;
@@ -175,18 +177,20 @@ export class BaseRouter {
   }
 
   /**
-   * Get the raw Express router instance without 404 handler
-   * Use this when you need to add routes manually and will call add404Handler() later
+   * Get the raw Express router instance without adding 404 handler.
+   * Use this when you need to mount sub-routers or add middleware before finalizing routes.
    */
   getRawRouter(): Router {
     return this.router;
   }
 
   /**
-   * Add 404 handler to the router
-   * Call this after all routes are registered
+   * Add 404 handler to the router.
+   * Only adds once - safe to call multiple times.
    */
   add404Handler(): void {
+    if (this.has404Handler) return; // Prevent adding multiple 404 handlers
+    this.has404Handler = true;
     this.router.use((req: Request, res: Response) => {
       console.log(`❌ [404] ${req.method} ${req.path}`);
 
@@ -199,7 +203,8 @@ export class BaseRouter {
   }
 
   /**
-   * Get the Express router instance with 404 handler added
+   * Get the Express router instance with 404 handler added.
+   * Call this only when you're done adding all routes and sub-routers.
    */
   getRouter(): Router {
     this.add404Handler();
