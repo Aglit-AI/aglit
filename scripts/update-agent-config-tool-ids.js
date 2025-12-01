@@ -9,10 +9,10 @@ const agentManagementPath = path.join(__dirname, '../packages/desktop-app/api/sr
 const toolIdMapping = {
   // System tools
   'get_system_prompt': 'p1_system_get_system_prompt',
-  'conversation_complete': 'p1_system_submit_evaluation',
+  'conversation_complete': 'p1_system_finalize_task',
   'delegate': 'p1_system_create_chat',
   'create_chat': 'p1_system_create_chat',
-  'submit_evaluation': 'p1_system_submit_evaluation',
+  'submit_evaluation': 'p1_system_finalize_task',
 
   // Browser tools
   'type': 'p1_browser_browser_type',

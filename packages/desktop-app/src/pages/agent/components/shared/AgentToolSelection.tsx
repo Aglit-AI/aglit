@@ -10,7 +10,11 @@ import { ToolConfigureDialog } from './ToolConfigureDialog';
 import { ToolsPagination } from './ToolsPagination';
 
 // System tools that are mandatory and cannot be disabled
-const SYSTEM_TOOLS = ['get_system_prompt', 'conversation_complete'];
+const SYSTEM_TOOLS = [
+  'get_system_prompt',
+  'p1_system_get_system_prompt',
+  'p1_system_finalize_task',
+];
 
 interface AgentToolSelectionProps {
   tools: MCPTool[];

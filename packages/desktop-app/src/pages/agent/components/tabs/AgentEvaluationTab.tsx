@@ -531,7 +531,7 @@ export function AgentEvaluation({
 
     //       try {
     //         const parsed = JSON.parse(message.content);
-    //         if (parsed?.toolName !== 'conversation_complete') return;
+    //         if (parsed?.toolName !== 'p1_system_finalize_task') return;
 
     //         const structured = parsed?.result?.structuredContent;
     //         if (!structured || typeof structured !== 'object') return;
@@ -628,7 +628,7 @@ export function AgentEvaluation({
       const promptSegments = [
         `You are the Agent Evaluator. Run a targeted evaluation for the agent "${agent.name}" (ID: ${agent.id}) using the prompt set "${promptSet.name}" (ID: ${promptSet.id}).`,
         'For each prompt in the set:\n- Execute `test_agent` with the prompt.\n- Allow at least 45–60 seconds for logs to flush.\n- Inspect the resulting session via `view_session` and note failures, regressions, or guardrail gaps.',
-        'When you call submit_evaluation, include promptSetId: "' +
+        'When you call finalize_task, include promptSetId: "' +
           promptSet.id +
           '" in the metadata so feedback is associated with this set.',
         'Provide concise findings about success/failure per prompt and recommend follow-up actions.',

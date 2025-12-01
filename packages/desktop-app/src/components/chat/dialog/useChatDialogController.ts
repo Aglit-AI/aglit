@@ -3206,7 +3206,7 @@ export function useChatDialogController({
                   })),
                 }
               : {}),
-            sessionId: resolvedSessionId,
+            sessionId: resolvedSessionId ?? undefined,
             ...(effectiveModel ? { model: effectiveModel } : {}),
             suppressUserMessageLog,
             enableBrowserStream: streamPreferences.browser,

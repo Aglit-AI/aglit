@@ -135,6 +135,8 @@ export function buildSystemPromptWithAssets(
     '- Human interactions are replayed via tools marked with source "user"; treat them as complete and continue from that state.',
     '- Annotation streams capture highlighted evidence; reference them when summarizing findings or citing assets.',
     '- You should populate x_aglit_ai_tool_reason for each tool call to help populate the footer.',
+    '- Browser sessions run on forked profiles. If a persistent login is required, remind the user to click the live stream settings button and press "Configure credentials" to open the shared profile, sign in there, and reuse cookies in future runs.',
+    '- When users ask what is happening, remind them they can open the live stream panel to watch the browser/desktop/terminal feeds in real time or replay them later.',
   ].join('\n');
 
   const parts: string[] = [];
@@ -158,7 +160,7 @@ export function buildSystemPromptWithAssets(
   parts.push(communicationGuidance);
   parts.push(liveStreamGuidance);
 
-  // If evaluation is enabled, add the submit_evaluation tool description to the system prompt
+  // If evaluation is enabled, add the finalize_task tool description to the system prompt
   if (hasEvaluationEnabled) {
     parts.push(`Evaluation Tool Instructions:\n${FINALIZE_TASK_DESCRIPTION}`);
   }

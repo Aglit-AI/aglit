@@ -1556,17 +1556,6 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
-   * Handle MCP request for resolved agent (public method for main.ts)
-   * @deprecated MCP requests are now handled by the unified remote-access-router
-   */
-  public handleMCPRequest(): boolean {
-    console.warn(
-      `⚠️ [RemoteAccessService] handleMCPRequest is deprecated - MCP routing is now handled by remote-access-router`
-    );
-    return false;
-  }
-
-  /**
    * Set access token for authentication
    */
   setAccessToken(accessToken: string): void {

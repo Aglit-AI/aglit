@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { EventEmitter } from 'events';
 import { createChatsRouter } from '../../../../../routers/chats-router';
 import { buildSystemPromptWithAssets } from '../../../../agent/agent-system-prompt-service';
+import { readAgentMemories } from '../../../../agent/agent-memory-storage';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
@@ -348,12 +349,13 @@ export class TestAgentTool extends BaseAgentBuilderTool {
     };
   }
 
-  private normalizeAgentConfig(agentConfig: AgentConfig): AgentConfig {
+  private normalizeAgentConfig(agentConfig: AgentConfig, memories?: string | null): AgentConfig {
     const cloned: AgentConfig = {
       ...agentConfig,
       id: agentConfig.id,
       name: agentConfig.name || agentConfig.id || `agent-${randomUUID()}`,
-      systemPrompt: buildSystemPromptWithAssets(agentConfig) || agentConfig.description || '',
+      systemPrompt:
+        buildSystemPromptWithAssets(agentConfig, memories) || agentConfig.description || '',
       toolIds: Array.isArray(agentConfig.toolIds) ? agentConfig.toolIds.slice() : [],
       toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext || {},
       examplePhrases: agentConfig.examplePhrases || [],

@@ -93,12 +93,6 @@ export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
     terminalProfileId: CRYPTO_ACCOUNTANT_TERMINAL_PROFILE_ID,
   },
   toolIds: [
-    // Memory tools
-    'p1_system_list_memories',
-    'p1_system_view_memory',
-    'p1_system_update_memory',
-    'p1_system_delete_memory',
-
     // Asset annotation for proof
     'p1_asset_annotate_asset',
 

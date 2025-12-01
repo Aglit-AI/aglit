@@ -1495,15 +1495,6 @@ export class DesktopCapturerService {
   }
 
   /**
-   * Get window by app name (returns the first matching window)
-   * @deprecated Use getWindowByBundleId instead for more reliable matching
-   */
-  async getWindowByAppName(appName: string): Promise<WindowInfo | null> {
-    const windows = await this.listWindows(undefined, appName);
-    return windows.length > 0 ? windows[0] : null;
-  }
-
-  /**
    * Update capture settings for an active session.
    * Returns true if settings were updated, false if no matching session found.
    */

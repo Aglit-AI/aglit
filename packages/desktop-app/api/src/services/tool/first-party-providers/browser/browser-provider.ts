@@ -23,7 +23,6 @@ import { CloseBrowserTool } from './tools/close-browser';
 import { ElectronLogsTool } from './tools/electron-logs';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript';
 import { FocusBrowserTool } from './tools/focus-browser';
-import { InputLoginTool } from './tools/input-login';
 import { ListTabsTool } from './tools/list-tabs';
 
 import { BrowserDownloadTool } from './tools/browser-download-tool';
@@ -116,7 +115,6 @@ export class BrowserProvider {
       // View tool for screenshots (without LLM analysis, faster)
       BrowserViewTool,
       ElectronLogsTool,
-      InputLoginTool,
       BrowserDownloadTool,
       BrowserCheckDownloadProgressTool,
     ]);

@@ -7,11 +7,6 @@ export const SUGGEST_FOLLOW_UP_TOOL_ID = 'p1_system_suggest_follow_up' as ToolId
  * Mirrors the Software Engineer agent and is shared with other desktop-first personas.
  */
 export const SOFTWARE_ENGINEERING_TOOL_IDS: ToolId[] = [
-  // Memory tools
-  'p1_system_list_memories',
-  'p1_system_view_memory',
-  'p1_system_update_memory',
-  'p1_system_delete_memory',
   // Browser tools
   'p1_browser_open_electron',
   'p1_browser_navigate',

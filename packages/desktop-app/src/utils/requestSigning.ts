@@ -68,13 +68,13 @@ export async function generateKeyPair(): Promise<{
   publicKeyBase64: string;
 }> {
   // Generate Ed25519 keypair using Web Crypto API
-  const keyPair = await crypto.subtle.generateKey(
+  const keyPair = (await crypto.subtle.generateKey(
     {
       name: 'Ed25519',
     },
     false, // Private key is NOT extractable (security feature)
     ['sign', 'verify']
-  );
+  )) as CryptoKeyPair;
 
   // Export public key to SPKI format for server storage
   const publicKeyBuffer = await crypto.subtle.exportKey('spki', keyPair.publicKey);

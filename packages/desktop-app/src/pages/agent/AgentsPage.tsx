@@ -280,6 +280,8 @@ interface ToolsTabContentProps {
   onRequireReasonChange: (value: boolean) => void;
   toolTimeoutSeconds: number | null;
   onToolTimeoutChange: (value: number | null) => void;
+  memoryEnabled: boolean;
+  onMemoryEnabledChange: (value: boolean) => void;
 }
 
 const ToolsTabContent = ({
@@ -302,6 +304,8 @@ const ToolsTabContent = ({
   onRequireReasonChange,
   toolTimeoutSeconds,
   onToolTimeoutChange,
+  memoryEnabled,
+  onMemoryEnabledChange,
 }: ToolsTabContentProps) => (
   <ToolsTab
     item={item}
@@ -323,6 +327,8 @@ const ToolsTabContent = ({
     onRequireReasonChange={onRequireReasonChange}
     toolTimeoutSeconds={toolTimeoutSeconds}
     onToolTimeoutChange={onToolTimeoutChange}
+    memoryEnabled={memoryEnabled}
+    onMemoryEnabledChange={onMemoryEnabledChange}
   />
 );
 
@@ -783,6 +789,7 @@ export function AgentsPage() {
   const [toolTimeoutSeconds, setToolTimeoutSeconds] = useState<number | null>(
     DEFAULT_TOOL_TIMEOUT_SECONDS
   );
+  const [memoryEnabled, setMemoryEnabled] = useState<boolean>(true);
   const prevApprovalStateRef = useRef<boolean | null>(null);
   const prevReasonStateRef = useRef<boolean | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -828,9 +835,11 @@ export function AgentsPage() {
         ? DEFAULT_TOOL_TIMEOUT_SECONDS
         : (agentConfig.toolTimeoutSeconds ?? null);
     const timeoutChanged = toolTimeoutSeconds !== savedTimeoutSeconds;
+    const savedMemoryEnabled = agentConfig.memoryEnabled !== false;
+    const memoryChanged = memoryEnabled !== savedMemoryEnabled;
 
-    return toolsChanged || evaluationToggleChanged || timeoutChanged;
-  }, [selected, agentConfig, evaluationToolsEnabled, toolTimeoutSeconds]);
+    return toolsChanged || evaluationToggleChanged || timeoutChanged || memoryChanged;
+  }, [selected, agentConfig, evaluationToolsEnabled, toolTimeoutSeconds, memoryEnabled]);
 
   // Check if tool contexts have changed
   const hasToolContextChanges = useMemo(() => {
@@ -1621,6 +1630,7 @@ export function AgentsPage() {
       setToolApprovalRequired(approvalPersisted);
       setToolReasonRequired(approvalPersisted && reasonPersisted);
     }
+    setMemoryEnabled(agentConfig.memoryEnabled !== false);
   }, [agentConfig, hasToolContextChanges]);
 
   const syncApprovalFlag = useCallback(
@@ -1904,6 +1914,7 @@ export function AgentsPage() {
 
       const updatedAgent = await updateAgentTools(current.id, names, contextToPersist, {
         toolTimeoutSeconds,
+        memoryEnabled,
       });
       settoolIdToAgentSpecificToolContext(updatedAgent.toolIdToAgentSpecificToolContext || {});
       const updatedEvaluationEnabled = EVALUATION_TOOL_IDS.every(toolId =>
@@ -1916,6 +1927,7 @@ export function AgentsPage() {
           : updatedAgent.toolTimeoutSeconds === null
             ? null
             : DEFAULT_TOOL_TIMEOUT_SECONDS;
+      setMemoryEnabled(updatedAgent.memoryEnabled !== false);
       setToolTimeoutSeconds(refreshedTimeout);
       upsertAgentFromConfig(updatedAgent);
       await refetchAgentConfig();
@@ -1938,6 +1950,7 @@ export function AgentsPage() {
     refetchAgentConfig,
     evaluationToolsEnabled,
     setEvaluationToolsEnabled,
+    memoryEnabled,
   ]);
 
   const handleRevert = useCallback(async () => {
@@ -1957,6 +1970,7 @@ export function AgentsPage() {
         ? DEFAULT_TOOL_TIMEOUT_SECONDS
         : (agentConfig.toolTimeoutSeconds ?? null);
     setToolTimeoutSeconds(timeoutFromConfig);
+    setMemoryEnabled(agentConfig.memoryEnabled !== false);
     setSaveStatus('idle');
   }, [
     agentConfig,
@@ -2612,6 +2626,8 @@ export function AgentsPage() {
           onRequireReasonChange: handleRequireReasonSettingChange,
           toolTimeoutSeconds,
           onToolTimeoutChange: handleToolTimeoutChange,
+          memoryEnabled,
+          onMemoryEnabledChange: setMemoryEnabled,
         },
       },
       {

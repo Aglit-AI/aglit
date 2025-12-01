@@ -1,14 +1,17 @@
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
 import { Check, ChevronLeft, ChevronRight, Copy, Download, MoreHorizontal } from 'lucide-react';
 
+import api from '../../../hooks/api';
+import { useToast } from '../../../hooks/useToast';
 import { Dialog } from '../../Dialog';
 
-type DebuggerTab = 'overview' | 'tools' | 'frames';
+type DebuggerTab = 'overview' | 'tools' | 'frames' | 'settings';
 
 interface LiveStreamDebuggerProps {
   stream: LiveStream;
+  browserProfileId?: string;
   isOpen: boolean;
   onClose: () => void;
 }
@@ -297,11 +300,109 @@ const FramesTab = memo(function FramesTab({ stream }: { stream: LiveStream }) {
 });
 
 /**
+ * Settings tab content for browser streams.
+ */
+const SettingsTab = memo(function SettingsTab({
+  stream,
+  browserProfileId,
+}: {
+  stream: LiveStream;
+  browserProfileId?: string;
+}) {
+  const toast = useToast();
+  const [launching, setLaunching] = useState(false);
+
+  const handleLaunchProfile = useCallback(async () => {
+    if (!browserProfileId) {
+      return;
+    }
+    setLaunching(true);
+    try {
+      const response = await api.call({
+        method: 'POST',
+        path: '/browser-profiles/:profileId/launch',
+        params: { profileId: browserProfileId },
+        body: {
+          headless: false,
+          forkProfile: false,
+        },
+      });
+
+      if (response.success) {
+        toast.success('Opening browser profile. Complete the login in the new window.');
+      } else {
+        toast.error(response.error || 'Failed to open browser profile.');
+      }
+    } catch (error) {
+      console.error('Failed to open browser profile:', error);
+      toast.error('Failed to open browser profile. Ensure the browser agent is reachable.');
+    } finally {
+      setLaunching(false);
+    }
+  }, [browserProfileId, toast]);
+
+  if (stream.appId !== 'browser') {
+    return (
+      <div className="rounded-xl border border-slate-800/70 bg-slate-900/70 p-4 text-sm text-slate-300">
+        No stream-specific settings are available for this resource yet.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-2xl border border-slate-800/70 bg-slate-900/60 p-4">
+        <div className="space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-200">
+              Manage credentials
+            </h3>
+            <p className="mt-1 text-sm text-slate-300">
+              Open the shared browser profile used for this session to sign in directly. This uses
+              the same profile instance shown on the Browser page (no forking), so any saved cookies
+              or logins persist.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={handleLaunchProfile}
+              disabled={!browserProfileId || launching}
+              className="inline-flex items-center justify-center rounded-lg border border-sky-500/60 bg-sky-500/10 px-4 py-2 text-sm font-semibold text-sky-100 transition-colors hover:border-sky-400 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {launching ? 'Opening…' : 'Open browser'}
+            </button>
+            {browserProfileId ? (
+              <span className="text-xs text-slate-400">
+                Profile ID:{' '}
+                <code className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-200">
+                  {browserProfileId}
+                </code>
+              </span>
+            ) : (
+              <span className="text-xs text-amber-300">
+                This session did not capture a browser profile ID.
+              </span>
+            )}
+          </div>
+
+          <p className="text-xs text-slate-400">
+            When you log in here, authorization cookies will be re-used in subsequent sessions.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+});
+
+/**
  * LiveStreamDebugger - Dialog to inspect stream details, tools, and frames.
  * Only available in development mode.
  */
 export const LiveStreamDebugger = memo(function LiveStreamDebugger({
   stream,
+  browserProfileId,
   isOpen,
   onClose,
 }: LiveStreamDebuggerProps) {
@@ -323,6 +424,13 @@ export const LiveStreamDebugger = memo(function LiveStreamDebugger({
 
   const framesCount = stream.frames?.length ?? 0;
   const annotationsCount = stream.annotations?.length ?? 0;
+  const isBrowserStream = stream.appId === 'browser';
+
+  useEffect(() => {
+    if (!isBrowserStream && activeTab === 'settings') {
+      setActiveTab('overview');
+    }
+  }, [activeTab, isBrowserStream]);
 
   return (
     <Dialog
@@ -353,6 +461,13 @@ export const LiveStreamDebugger = memo(function LiveStreamDebugger({
               onClick={() => setActiveTab('frames')}
               count={framesCount}
             />
+            {isBrowserStream && (
+              <TabButton
+                label="Settings"
+                isActive={activeTab === 'settings'}
+                onClick={() => setActiveTab('settings')}
+              />
+            )}
           </div>
           <div className="flex items-center gap-2 pb-2">
             <button
@@ -384,6 +499,9 @@ export const LiveStreamDebugger = memo(function LiveStreamDebugger({
         {activeTab === 'overview' && <OverviewTab stream={stream} />}
         {activeTab === 'tools' && <ToolsTab stream={stream} />}
         {activeTab === 'frames' && <FramesTab stream={stream} />}
+        {activeTab === 'settings' && isBrowserStream && (
+          <SettingsTab stream={stream} browserProfileId={browserProfileId} />
+        )}
       </div>
     </Dialog>
   );
@@ -394,8 +512,10 @@ export const LiveStreamDebugger = memo(function LiveStreamDebugger({
  */
 export const LiveStreamDebugButton = memo(function LiveStreamDebugButton({
   stream,
+  browserProfileId,
 }: {
   stream: LiveStream;
+  browserProfileId?: string;
 }) {
   const [isOpen, setIsOpen] = useState(false);
 
@@ -409,7 +529,12 @@ export const LiveStreamDebugButton = memo(function LiveStreamDebugButton({
       >
         <MoreHorizontal className="h-4 w-4" />
       </button>
-      <LiveStreamDebugger stream={stream} isOpen={isOpen} onClose={() => setIsOpen(false)} />
+      <LiveStreamDebugger
+        stream={stream}
+        browserProfileId={browserProfileId}
+        isOpen={isOpen}
+        onClose={() => setIsOpen(false)}
+      />
     </>
   );
 });

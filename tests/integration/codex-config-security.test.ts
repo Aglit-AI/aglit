@@ -2,7 +2,6 @@ import { describe, it, expect, afterEach, jest } from '@jest/globals';
 import type { AgentConfig } from '@aglit-ai/types';
 import { PathManager } from '../../packages/desktop-app/api/src/utils/path-manager';
 import type { AgentManagementService } from '../../packages/desktop-app/api/src/services/agent/agent-management-service';
-import type { AgentMemoryService } from '../../packages/desktop-app/api/src/services/agent/agent-memory-service';
 import type { TerminalProfileService } from '../../packages/desktop-app/api/src/services/profile/terminal-profile-service';
 import { ProviderProcessManagerService } from '../../packages/desktop-app/api/src/services/provider/provider-process-manager-service';
 import { ChatOrchestratorService } from '../../packages/desktop-app/api/src/services/chat/chat-orchestrator-service';
@@ -52,15 +51,11 @@ describe('Codex provider security configuration', () => {
       getProfile: jest.fn(async () => null),
     } as unknown as TerminalProfileService;
 
-    const agentMemoryServiceStub = {
-      recordInvocation: jest.fn(),
-    } as unknown as AgentMemoryService;
 
     const providerRunner = new ProviderProcessManagerService();
     const providerService = new ChatOrchestratorService(
       agentManagementServiceStub,
       terminalProfileServiceStub,
-      agentMemoryServiceStub,
       providerRunner
     );
 

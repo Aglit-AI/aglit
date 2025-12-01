@@ -1,17 +1,11 @@
 import { Request, Response } from 'express';
 import { BrowserService } from '../services/core/browser-service';
-import {
-  BrowserCredentialService,
-  CreateBrowserCredentialRequest,
-  UpdateBrowserCredentialRequest,
-} from '../services/profile/browser-credential-service';
 import { BrowserProfileService } from '../services/profile/browser-profile-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface BrowserProfileRouterDependencies {
   browserProfileService: BrowserProfileService;
   browserService: BrowserService;
-  browserCredentialService: BrowserCredentialService;
 }
 
 export function createBrowserProfileRouter(
@@ -212,116 +206,6 @@ export function createBrowserProfileRouter(
     }
   };
 
-  const listCredentialsHandler = async (req: Request, res: Response) => {
-    try {
-      const { profileId } = req.params;
-      const profile = await deps.browserProfileService.getProfile(profileId);
-      if (!profile) {
-        return res.status(404).json({ error: 'Profile not found' });
-      }
-
-      const credentials = await deps.browserCredentialService.listCredentials(profileId);
-      res.json({ credentials });
-    } catch (error) {
-      console.error('List browser credentials error:', error);
-      res.status(500).json({ error: 'Failed to list credentials for browser profile' });
-    }
-  };
-
-  const createCredentialHandler = async (req: Request, res: Response) => {
-    try {
-      const { profileId } = req.params;
-      const profile = await deps.browserProfileService.getProfile(profileId);
-      if (!profile) {
-        return res.status(404).json({ error: 'Profile not found' });
-      }
-
-      const payload = req.body as CreateBrowserCredentialRequest;
-      if (!payload || typeof payload !== 'object') {
-        return res.status(400).json({ error: 'Invalid credential payload' });
-      }
-
-      const credential = await deps.browserCredentialService.createCredential(profileId, payload);
-      res.status(201).json({ credential });
-    } catch (error) {
-      console.error('Create browser credential error:', error);
-      const message = error instanceof Error ? error.message : 'Failed to create credential';
-      const lower = message.toLowerCase();
-      const status =
-        lower.includes('required') ||
-        lower.includes('empty') ||
-        lower.includes('website') ||
-        lower.includes('username') ||
-        lower.includes('password') ||
-        lower.includes('duplicate') ||
-        lower.includes('invalid')
-          ? 400
-          : 500;
-      res.status(status).json({ error: message });
-    }
-  };
-
-  const updateCredentialHandler = async (req: Request, res: Response) => {
-    try {
-      const { profileId, credentialId } = req.params;
-      const profile = await deps.browserProfileService.getProfile(profileId);
-      if (!profile) {
-        return res.status(404).json({ error: 'Profile not found' });
-      }
-
-      const payload = req.body as UpdateBrowserCredentialRequest;
-      if (!payload || typeof payload !== 'object') {
-        return res.status(400).json({ error: 'Invalid credential payload' });
-      }
-
-      const credential = await deps.browserCredentialService.updateCredential(
-        profileId,
-        credentialId,
-        payload
-      );
-      res.json({ credential });
-    } catch (error) {
-      console.error('Update browser credential error:', error);
-      const message = error instanceof Error ? error.message : 'Failed to update credential';
-      let status = 500;
-      if (message.includes('Credential not found')) {
-        status = 404;
-      } else {
-        const lower = message.toLowerCase();
-        if (
-          lower.includes('required') ||
-          lower.includes('empty') ||
-          lower.includes('website') ||
-          lower.includes('username') ||
-          lower.includes('password') ||
-          lower.includes('duplicate') ||
-          lower.includes('invalid')
-        ) {
-          status = 400;
-        }
-      }
-      res.status(status).json({ error: message });
-    }
-  };
-
-  const deleteCredentialHandler = async (req: Request, res: Response) => {
-    try {
-      const { profileId, credentialId } = req.params;
-      const profile = await deps.browserProfileService.getProfile(profileId);
-      if (!profile) {
-        return res.status(404).json({ error: 'Profile not found' });
-      }
-
-      await deps.browserCredentialService.deleteCredential(profileId, credentialId);
-      res.json({ success: true });
-    } catch (error) {
-      console.error('Delete browser credential error:', error);
-      const message = error instanceof Error ? error.message : 'Failed to delete credential';
-      const status = message.includes('Credential not found') ? 404 : 500;
-      res.status(status).json({ error: message });
-    }
-  };
-
   // Get browser sessions for a specific profile
   const getProfileSessionsHandler = async (req: Request, res: Response) => {
     try {
@@ -413,26 +297,6 @@ export function createBrowserProfileRouter(
       path: '/:profileId/launch',
       method: 'POST',
       handler: launchProfileHandler,
-    },
-    {
-      path: '/:profileId/credentials',
-      method: 'GET',
-      handler: listCredentialsHandler,
-    },
-    {
-      path: '/:profileId/credentials',
-      method: 'POST',
-      handler: createCredentialHandler,
-    },
-    {
-      path: '/:profileId/credentials/:credentialId',
-      method: 'PUT',
-      handler: updateCredentialHandler,
-    },
-    {
-      path: '/:profileId/credentials/:credentialId',
-      method: 'DELETE',
-      handler: deleteCredentialHandler,
     },
     {
       path: '/:profileId/sessions',

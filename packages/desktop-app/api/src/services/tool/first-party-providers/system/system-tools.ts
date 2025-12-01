@@ -112,7 +112,6 @@ export class SystemToolsProvider {
       providerId: 'p1',
       providerType: 'p1',
       providerName: 'system',
-      autoExecute: true,
       inputSchema: {
         type: 'object',
         properties: {
@@ -440,7 +439,7 @@ export class SystemToolsProvider {
         _meta: {
           systemPrompt,
           sessionId,
-          memories,
+          memories: memoryText,
         },
       };
     } catch (error) {

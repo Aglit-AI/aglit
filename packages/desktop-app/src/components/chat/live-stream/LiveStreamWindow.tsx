@@ -27,6 +27,7 @@ export interface LiveStreamWindowProps extends LiveStreamWindowBaseProps {
  */
 export function LiveStreamWindow({
   event,
+  browserProfileId,
   variant = 'full',
   placement,
   onClose,
@@ -44,6 +45,7 @@ export function LiveStreamWindow({
       return (
         <TerminalLiveStreamWindow
           event={event}
+          browserProfileId={browserProfileId}
           variant={variant}
           placement={placement}
           onClose={onClose}
@@ -59,6 +61,7 @@ export function LiveStreamWindow({
       return (
         <FileLiveStreamWindow
           event={event}
+          browserProfileId={browserProfileId}
           variant={variant}
           placement={placement}
           onClose={onClose}

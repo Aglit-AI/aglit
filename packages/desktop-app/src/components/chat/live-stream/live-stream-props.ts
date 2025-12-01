@@ -66,6 +66,8 @@ export type LiveStreamDockPlacement = 'top' | 'side' | 'bottom';
 export interface LiveStreamWindowBaseProps {
   /** The live stream event containing frames, annotations, and metadata */
   event: LiveStream;
+  /** Browser profile ID associated with this stream (if available) */
+  browserProfileId?: string;
   /** Display variant - 'preview' for dock/compact view, 'full' for expanded window */
   variant?: LiveStreamWindowVariant;
   /** Placement when in preview variant - affects sizing */
