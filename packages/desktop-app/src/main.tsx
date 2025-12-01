@@ -6,12 +6,16 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import './index.css';
 import { RemoteChatPage } from './pages/RemoteChatPage';
+import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
 import { useThemeStore } from './stores/themeStore';
 
 // Check if we're in remote chat mode early (before splash timing)
+const chatMode = (window as any).__CHAT_MODE__;
+const isTwoFactorMode = chatMode === 'two-factor';
 const isRemoteChatMode =
-  (window as any).__CHAT_MODE__ === 'public' ||
-  (window as any).__CHAT_MODE__ === 'user' ||
+  chatMode === 'public' ||
+  chatMode === 'user' ||
+  isTwoFactorMode ||
   window.location.pathname.startsWith('/public-') ||
   window.location.pathname.includes('/remote-access');
 
@@ -59,9 +63,21 @@ useThemeStore.getState();
 
 const root = ReactDOM.createRoot(document.getElementById('root')!);
 
+// Get external public key for 2FA mode (passed from mobile app)
+const externalPublicKey =
+  isTwoFactorMode && typeof (window as any).__2FA_EXTERNAL_PUBLIC_KEY__ === 'string'
+    ? (window as any).__2FA_EXTERNAL_PUBLIC_KEY__
+    : undefined;
+
 root.render(
   <QueryClientProvider client={queryClient}>
-    {isRemoteChatMode ? (
+    {isTwoFactorMode ? (
+      <BrowserRouter>
+        <Routes>
+          <Route path="*" element={<RemoteTwoFactorPage externalPublicKey={externalPublicKey} />} />
+        </Routes>
+      </BrowserRouter>
+    ) : isRemoteChatMode ? (
       <BrowserRouter>
         <Routes>
           <Route path="*" element={<RemoteChatPage />} />
