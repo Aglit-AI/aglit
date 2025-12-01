@@ -190,11 +190,8 @@ export function useVisualStreamInteraction({
             },
             _meta: {
               sessionId,
-              conversationSessionId: sessionId,
-              stream: false,
               source: 'user',
-              toolSource: 'user',
-              hidden_from_conversation: hideUserActionsFromAgent === true,
+              hiddenFromConversation: hideUserActionsFromAgent === true,
             },
           },
         });

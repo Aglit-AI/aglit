@@ -27,6 +27,7 @@ import {
 import { TaskService } from '../../../task/task-service';
 import { BaseTool } from '../base-tool';
 import { CreateChatTool } from './tools/create-chat-tool';
+import { CreateChatsTool } from './tools/create-chats-tool';
 import { CreateTaskTool } from './tools/create-task-tool';
 import { DeleteTaskTool } from './tools/delete-task-tool';
 import { ListTasksTool } from './tools/list-tasks-tool';
@@ -63,6 +64,7 @@ export class SystemToolsProvider {
   private speakTool: SpeakTool;
   private suggestFollowUpTool: SuggestFollowUpTool;
   private createChatTool: CreateChatTool;
+  private createChatsTool: CreateChatsTool;
   private waitTool: WaitTool;
   private listTasksTool: ListTasksTool;
   private viewTaskTool: ViewTaskTool;
@@ -81,6 +83,11 @@ export class SystemToolsProvider {
     this.speakTool = new SpeakTool();
     this.suggestFollowUpTool = new SuggestFollowUpTool();
     this.createChatTool = new CreateChatTool(
+      this.agentService,
+      this.sessionManager,
+      this.sessionOrchestrator
+    );
+    this.createChatsTool = new CreateChatsTool(
       this.agentService,
       this.sessionManager,
       this.sessionOrchestrator
@@ -200,6 +207,7 @@ export class SystemToolsProvider {
     const tools: ProviderTool[] = [
       ...taskTools,
       this.toProviderTool(this.createChatTool),
+      this.toProviderTool(this.createChatsTool),
       {
         id: this.speakTool.id,
         name: this.speakTool.name,
@@ -275,6 +283,8 @@ export class SystemToolsProvider {
 
       case 'p1_system_create_chat':
         return this.createChatTool.execute(args, context);
+      case 'p1_system_create_chats':
+        return this.createChatsTool.execute(args, context);
 
       case 'p1_system_wait':
         return this.waitTool.execute(args, context);

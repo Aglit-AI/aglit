@@ -196,8 +196,8 @@ export function AgentEvaluation({
   const resolveRetryProvider = useCallback(
     (session?: SessionConversation | null): 'claude' | 'codex' => {
       const rawProvider =
-        typeof session?.metadata?.provider === 'string'
-          ? session.metadata.provider.toLowerCase()
+        typeof session?.sessionContext?.provider === 'string'
+          ? session.sessionContext.provider.toLowerCase()
           : '';
 
       if (rawProvider.includes('claude') || rawProvider.includes('anthropic')) {
@@ -1157,11 +1157,11 @@ export function AgentEvaluation({
           }}
           agentId={selectedSession.agentId}
           provider={
-            (selectedSession.metadata?.provider as 'claude' | 'codex' | undefined) ?? 'claude'
+            (selectedSession.sessionContext?.provider as 'claude' | 'codex' | undefined) ?? 'claude'
           }
           defaultModel={
-            typeof selectedSession.metadata?.model === 'string'
-              ? selectedSession.metadata.model
+            typeof selectedSession.sessionContext?.model === 'string'
+              ? selectedSession.sessionContext.model
               : null
           }
           initialSession={selectedSession}
@@ -1180,8 +1180,8 @@ export function AgentEvaluation({
           agentId={retryAgentId}
           provider={retryProvider}
           defaultModel={
-            typeof retryInitialSession?.metadata?.model === 'string'
-              ? retryInitialSession.metadata.model
+            typeof retryInitialSession?.sessionContext?.model === 'string'
+              ? retryInitialSession.sessionContext.model
               : null
           }
           initialMessage={TRY_AGAIN_MESSAGE}

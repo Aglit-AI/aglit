@@ -3,7 +3,7 @@ import { Request, Response } from 'express';
 import * as fs from 'fs';
 import { delay, inject, singleton } from 'tsyringe';
 
-import type { ToolId } from '@aglit-ai/types';
+import type { AglitToolRequestMeta, ToolId } from '@aglit-ai/types';
 import {
   AgentAsset,
   AgentConfig,
@@ -1719,6 +1719,9 @@ export class AgentManagementService {
     let sessionPath: string | undefined;
     let normalizedToolReason: string | null = null;
 
+    // Extract _meta at function scope so it's accessible in catch block
+    const _meta: AglitToolRequestMeta = (req.body as any)?._meta ?? {};
+
     try {
       // Parse MCP-compliant request body
       const { params } = req.body as any; // CallToolRequest has params structure
@@ -1735,8 +1738,7 @@ export class AgentManagementService {
       if (!params.arguments || typeof params.arguments !== 'object') {
         params.arguments = args;
       }
-      const { _meta = {}, profiles } = req.body as any;
-      const stream = _meta.stream === true;
+      const { profiles } = req.body as any;
 
       // Extract browser and terminal profile IDs from request body
       // These are sent when testing tools via the UI to override agent defaults
@@ -1750,8 +1752,6 @@ export class AgentManagementService {
       }
       const progressToken = _meta.progressToken; // MCP progress token for notifications
       const requestToolContext = this.extractToolContext(_meta) || {};
-      const sessionIdFromConversationMeta =
-        typeof _meta.conversationSessionId === 'string' ? _meta.conversationSessionId : undefined;
       const sessionIdFromMeta = typeof _meta.sessionId === 'string' ? _meta.sessionId : undefined;
       const sessionIdFromParamsContext =
         typeof params?.context?.sessionId === 'string' ? params.context.sessionId : undefined;
@@ -1759,10 +1759,9 @@ export class AgentManagementService {
         typeof (req.body as any)?.context?.sessionId === 'string'
           ? (req.body as any).context.sessionId
           : undefined;
-      const conversationSessionId = sessionIdFromConversationMeta || sessionIdFromMeta;
 
       requestSessionId =
-        conversationSessionId || sessionIdFromParamsContext || sessionIdFromBodyContext;
+        sessionIdFromMeta || sessionIdFromParamsContext || sessionIdFromBodyContext;
 
       if (!requestSessionId) {
         const sessionPathHint =
@@ -1899,10 +1898,7 @@ export class AgentManagementService {
       const dynamicRequiresApproval = args.x_aglit_ai_requires_approval === true;
       const requiresApproval = staticRequiresApproval || dynamicRequiresApproval;
 
-      const effectiveSessionId = requestSessionId || conversationSessionId;
-      requestSessionId = effectiveSessionId;
-
-      if (effectiveSessionId) {
+      if (requestSessionId) {
         const agentSessionsPath = path.join(
           os.homedir(),
           '.aglit-ai',
@@ -1910,18 +1906,12 @@ export class AgentManagementService {
           agentId,
           'sessions'
         );
-        sessionPath = path.join(agentSessionsPath, effectiveSessionId);
+        sessionPath = path.join(agentSessionsPath, requestSessionId);
       } else {
-        const conversationSessionPathHint =
-          typeof _meta?.conversationSessionPath === 'string'
-            ? _meta.conversationSessionPath.trim()
-            : '';
         const sessionPathFromMeta =
           typeof _meta?.sessionPath === 'string' ? _meta.sessionPath.trim() : '';
 
-        if (conversationSessionPathHint) {
-          sessionPath = conversationSessionPathHint;
-        } else if (sessionPathFromMeta) {
+        if (sessionPathFromMeta) {
           sessionPath = sessionPathFromMeta;
         }
       }
@@ -1931,12 +1921,12 @@ export class AgentManagementService {
           ? (params.context as Record<string, any>)
           : {};
       effectiveContext.agentId = agentId;
-      if (effectiveSessionId) {
-        effectiveContext.sessionId = effectiveSessionId;
+      if (requestSessionId) {
+        effectiveContext.sessionId = requestSessionId;
       }
       (params as any).context = effectiveContext;
-      if (effectiveSessionId) {
-        (requestToolContext as any).sessionId = effectiveSessionId;
+      if (requestSessionId) {
+        (requestToolContext as any).sessionId = requestSessionId;
       }
       (requestToolContext as any).agentId = agentId;
 
@@ -1953,690 +1943,354 @@ export class AgentManagementService {
         });
       }
 
-      if (stream) {
-        // Set up Server-Sent Events streaming response
-        res.writeHead(200, {
-          'Content-Type': 'text/event-stream',
-          'Cache-Control': 'no-cache',
-          Connection: 'keep-alive',
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Headers': 'Cache-Control',
+      if (requiresApproval && !approvalBypassed) {
+        const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
+        const pendingEntry: PendingApprovalEntry = {
+          toolExecutionId: crypto.randomUUID(),
+          agentId,
+          toolName,
+          resolvedToolId,
+          arguments: args,
+          sessionId: requestSessionId,
+          sessionPath,
+          requestedAt: new Date().toISOString(),
+          status: 'pending',
+          message: normalizedToolReason ?? undefined,
+        };
+
+        if (sessionPath) {
+          await this.logPendingApproval(agentId, toolName, args, pendingEntry, sessionPath);
+        }
+
+        this.toolApprovalService.registerPendingApproval(pendingEntry);
+        const pausedAction = toSessionPausedAction(pendingEntry);
+
+        if (requestSessionId) {
+          const emitted = emitEventToSession(requestSessionId, {
+            type: 'paused_action_created',
+            data: pausedAction,
+          });
+          if (!emitted) {
+            console.warn(
+              '⚠️ [AgentManagementService] Failed to emit paused action event to session:',
+              requestSessionId
+            );
+          }
+
+          // NOTE: We no longer kill the provider process here.
+          // Instead, we poll for approval and return the result directly.
+        }
+
+        verboseLog('⏸️ [AgentManagementService] Tool execution paused pending approval:', {
+          toolName,
+          agentId,
+          sessionId: requestSessionId,
+          toolExecutionId: pendingEntry.toolExecutionId,
         });
 
-        if (requiresApproval && !approvalBypassed) {
-          const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
-          const pendingEntry: PendingApprovalEntry = {
-            toolExecutionId: crypto.randomUUID(),
-            agentId,
-            toolName,
-            resolvedToolId,
-            arguments: args,
-            sessionId: requestSessionId,
-            sessionPath,
-            requestedAt: new Date().toISOString(),
-            status: 'pending',
-            message: normalizedToolReason ?? undefined,
-          };
+        // Poll for approval resolution instead of returning 202 immediately
+        verboseLog('⏳ [AgentManagementService] Polling for approval resolution (non-stream):', {
+          toolExecutionId: pendingEntry.toolExecutionId,
+          toolName,
+        });
 
-          if (sessionPath) {
-            await this.logPendingApproval(agentId, toolName, args, pendingEntry, sessionPath);
+        const approvalResult = await this.toolApprovalService.waitForApprovalResolution(
+          pendingEntry.toolExecutionId,
+          {
+            pollIntervalMs: 500,
+            timeoutMs: 300000, // 5 minutes
           }
+        );
 
-          this.toolApprovalService.registerPendingApproval(pendingEntry);
-          const pausedAction = toSessionPausedAction(pendingEntry);
-
-          // Send push notification for tool approval
-          this.sendToolApprovalPushNotification(
-            agentId,
-            agentConfig.name || agentId,
-            requestSessionId || pendingEntry.toolExecutionId,
-            pendingEntry.toolExecutionId,
-            toolName
-          ).catch(err =>
-            console.warn('⚠️ [AgentManagementService] Failed to send push notification:', err)
-          );
-
-          // Store SSE response for later use when approval is resolved (for desktop UI updates)
-          this.sseResponseRegistry.set(pendingEntry.toolExecutionId, res);
-          verboseLog(
-            `🔗 [AgentManagementService] Stored SSE response for toolExecutionId: ${pendingEntry.toolExecutionId}, registry size: ${this.sseResponseRegistry.size}`
-          );
-
-          if (requestSessionId) {
-            const emitted = emitEventToSession(requestSessionId, {
-              type: 'paused_action_created',
-              data: pausedAction,
-            });
-            if (!emitted) {
-              console.warn(
-                '⚠️ [AgentManagementService] Failed to emit paused action event to session:',
-                requestSessionId
-              );
-            }
-
-            // NOTE: We no longer kill the provider process here.
-            // Instead, we poll for approval and return the result directly.
-          }
-
-          verboseLog(
-            '⏸️ [AgentManagementService] Tool execution paused pending approval (stream):',
-            {
-              toolName,
-              agentId,
-              sessionId: requestSessionId,
-              toolExecutionId: pendingEntry.toolExecutionId,
-            }
-          );
-
-          // Send tool_start event first so the frontend creates a tool execution entry
-          res.write(
-            `data: ${JSON.stringify({
-              type: 'tool_start',
-              data: {
-                id: pendingEntry.toolExecutionId,
-                toolName,
-                arguments: args,
-                timestamp: new Date(pendingEntry.requestedAt),
-                metadata: {
-                  requiresApproval: true,
-                  approvalStatus: 'pending',
-                },
-              },
-            })}\n\n`
-          );
-
-          // Then notify SSE client that execution is paused awaiting approval
-          const pausedActionEvent = { type: 'paused_action_created', data: pausedAction };
-          verboseLog('📤 [AgentManagementService] Sending paused_action_created SSE event:', {
+        if (approvalResult.status === 'timeout') {
+          verboseLog('⏱️ [AgentManagementService] Approval timed out (non-stream):', {
             toolExecutionId: pendingEntry.toolExecutionId,
-            toolName,
-            sessionId: requestSessionId,
-            eventData: pausedActionEvent,
           });
-          res.write(`data: ${JSON.stringify(pausedActionEvent)}\n\n`);
-
-          // Poll for approval resolution instead of returning early
-          verboseLog('⏳ [AgentManagementService] Polling for approval resolution (stream):', {
-            toolExecutionId: pendingEntry.toolExecutionId,
-            toolName,
+          // Clean up the pending approval
+          this.toolApprovalService.consumePendingApproval(pendingEntry.toolExecutionId, {
+            status: 'rejected',
+            resolvedAt: new Date().toISOString(),
+            message: 'Approval timed out',
           });
-
-          const approvalResult = await this.toolApprovalService.waitForApprovalResolution(
-            pendingEntry.toolExecutionId,
-            {
-              pollIntervalMs: 500,
-              timeoutMs: 300000, // 5 minutes
-            }
-          );
-
-          if (approvalResult.status === 'timeout') {
-            verboseLog('⏱️ [AgentManagementService] Approval timed out (stream):', {
-              toolExecutionId: pendingEntry.toolExecutionId,
-            });
-            // Clean up the pending approval
-            this.toolApprovalService.consumePendingApproval(pendingEntry.toolExecutionId, {
-              status: 'rejected',
-              resolvedAt: new Date().toISOString(),
-              message: 'Approval timed out',
-            });
-            const timeoutResult = {
-              content: [{ type: 'text' as const, text: 'Tool approval timed out after 5 minutes' }],
+          const timeoutResponse: JSONRPCResponse = {
+            jsonrpc: '2.0',
+            id: req.body.id || null,
+            result: {
+              content: [{ type: 'text', text: 'Tool approval timed out after 5 minutes' }],
               isError: true,
-            };
-            res.write(
-              `data: ${JSON.stringify({ type: 'tool_complete', data: { result: timeoutResult } })}\n\n`
-            );
-            res.end();
-            this.sseResponseRegistry.delete(pendingEntry.toolExecutionId);
-            return;
-          }
+            },
+          };
+          res.status(408).json(timeoutResponse);
+          return;
+        }
 
-          if (approvalResult.status === 'rejected') {
-            verboseLog('❌ [AgentManagementService] Approval rejected (stream):', {
-              toolExecutionId: pendingEntry.toolExecutionId,
+        if (approvalResult.status === 'rejected') {
+          verboseLog('❌ [AgentManagementService] Approval rejected (non-stream):', {
+            toolExecutionId: pendingEntry.toolExecutionId,
+          });
+          // Emit resolved event for UI
+          if (requestSessionId) {
+            const resolvedAction = {
+              ...pausedAction,
+              status: 'rejected' as const,
+            };
+            emitEventToSession(requestSessionId, {
+              type: 'paused_action_resolved',
+              data: resolvedAction,
             });
-            const rejectionResult = {
+          }
+          const rejectionResponse: JSONRPCResponse = {
+            jsonrpc: '2.0',
+            id: req.body.id || null,
+            result: {
               content: [
                 {
-                  type: 'text' as const,
+                  type: 'text',
                   text: approvalResult.entry?.message || 'Tool execution was rejected by user',
                 },
               ],
               isError: true,
-            };
-            // Send paused_action_resolved for UI update
-            const resolvedAction = {
-              ...pausedAction,
-              status: 'rejected' as const,
-              result: rejectionResult,
-            };
-            res.write(
-              `data: ${JSON.stringify({ type: 'paused_action_resolved', data: resolvedAction })}\n\n`
-            );
-            res.write(
-              `data: ${JSON.stringify({ type: 'tool_complete', data: { result: rejectionResult } })}\n\n`
-            );
-            res.end();
-            this.sseResponseRegistry.delete(pendingEntry.toolExecutionId);
-            return;
-          }
+            },
+          };
+          res.status(403).json(rejectionResponse);
+          return;
+        }
 
-          if (approvalResult.status === 'aborted') {
-            verboseLog('🛑 [AgentManagementService] Approval polling aborted (stream):', {
-              toolExecutionId: pendingEntry.toolExecutionId,
-            });
-            const abortedResult = {
-              content: [{ type: 'text' as const, text: 'Tool approval was aborted' }],
-              isError: true,
-            };
-            res.write(
-              `data: ${JSON.stringify({ type: 'tool_complete', data: { result: abortedResult } })}\n\n`
-            );
-            res.end();
-            this.sseResponseRegistry.delete(pendingEntry.toolExecutionId);
-            return;
-          }
-
-          // Approved! Now execute the tool
-          verboseLog('✅ [AgentManagementService] Approval granted, executing tool (stream):', {
+        if (approvalResult.status === 'aborted') {
+          verboseLog('🛑 [AgentManagementService] Approval polling aborted (non-stream):', {
             toolExecutionId: pendingEntry.toolExecutionId,
-            toolName,
           });
+          const abortedResponse: JSONRPCResponse = {
+            jsonrpc: '2.0',
+            id: req.body.id || null,
+            result: {
+              content: [{ type: 'text', text: 'Tool approval was aborted' }],
+              isError: true,
+            },
+          };
+          res.status(499).json(abortedResponse);
+          return;
+        }
 
-          // Send approval status update
+        // Approved! Emit resolved event and fall through to execute the tool
+        verboseLog('✅ [AgentManagementService] Approval granted, executing tool (non-stream):', {
+          toolExecutionId: pendingEntry.toolExecutionId,
+          toolName,
+        });
+
+        if (requestSessionId) {
           const approvedAction = {
             ...pausedAction,
             status: 'approved' as const,
           };
-          res.write(
-            `data: ${JSON.stringify({ type: 'paused_action_resolved', data: approvedAction })}\n\n`
-          );
-
-          // Clean up SSE registry since we're handling the response here
-          this.sseResponseRegistry.delete(pendingEntry.toolExecutionId);
-
-          // Fall through to execute the tool below (don't return)
-        }
-
-        const toolTimeoutMs = this.resolveToolTimeoutMillis(agentConfig, toolName);
-        const toolTimeoutSeconds =
-          toolTimeoutMs === null ? null : Math.max(1, Math.round(toolTimeoutMs / 1000));
-        const timeoutLabel = toolTimeoutSeconds === null ? '∞' : `${toolTimeoutSeconds}s`;
-        let timeoutHandle: NodeJS.Timeout | null = null;
-        let timeoutPromise: Promise<CallToolResult> | null = null;
-        if (toolTimeoutMs !== null) {
-          timeoutPromise = new Promise<CallToolResult>((_, reject) => {
-            timeoutHandle = setTimeout(() => {
-              reject(new Error(`Tool execution timed out after ${timeoutLabel}`));
-            }, toolTimeoutMs);
+          emitEventToSession(requestSessionId, {
+            type: 'paused_action_resolved',
+            data: approvedAction,
           });
         }
 
-        verboseLog(
-          `🔧 [AgentManagementService] Starting streaming tool execution: ${toolName} (timeout: ${timeoutLabel})`
-        );
-
-        const streamingToolExecutionId = crypto.randomUUID();
-        const cancellationController = this.registerActiveToolExecution(
-          requestSessionId,
-          streamingToolExecutionId
-        );
-        const abortSignal = cancellationController?.signal;
-        let abortListener: (() => void) | null = null;
-        const cancellationPromise =
-          abortSignal !== undefined
-            ? new Promise<CallToolResult>((_, reject) => {
-                abortListener = () => {
-                  abortSignal.removeEventListener('abort', abortListener!);
-                  const abortReason =
-                    abortSignal.reason instanceof Error
-                      ? abortSignal.reason
-                      : new ToolExecutionCancelledError('Tool execution cancelled');
-                  reject(abortReason);
-                };
-                abortSignal.addEventListener('abort', abortListener);
-              })
-            : null;
-
-        try {
-          const executionContext = {
-            agentId,
-            toolContext: requestToolContext,
-            sessionId: requestSessionId,
-            timeoutMs: toolTimeoutMs ?? undefined,
-            abortSignal,
-            toolDisplayName: tool.displayName,
-            toolId: tool.id,
-            streamUpdate: (type: string, data: any) => {
-              const payload = { type, data };
-              res.write(`data: ${JSON.stringify(payload)}\n\n`);
-
-              if (progressToken) {
-                const progressNotification = {
-                  jsonrpc: '2.0',
-                  method: 'notifications/progress',
-                  params: {
-                    progressToken,
-                    progress:
-                      data?.progress ??
-                      ((data?.completedFiles || 0) / (data?.totalFiles || 1)) * 100,
-                    total: data?.totalFiles || 100,
-                    message: data?.status || data?.message || `${type}: Processing...`,
-                  },
-                };
-                res.write(`data: ${JSON.stringify(progressNotification)}\n\n`);
-              }
-            },
-          };
-
-          // Execute tool with streaming callback using typed method
-          const executePromise = toolsProviderService.executeTool(
-            toolName, // Use toolName which is the full tool ID
-            args,
-            executionContext
-          );
-
-          const racePromises: Array<Promise<CallToolResult>> = [executePromise];
-          if (timeoutPromise) {
-            racePromises.push(timeoutPromise);
-          }
-          if (cancellationPromise) {
-            racePromises.push(cancellationPromise);
-          }
-
-          const result =
-            racePromises.length > 1 ? await Promise.race(racePromises) : await executePromise;
-
-          // Result should already be in MCP format
-          const mcpResult: CallToolResult = result;
-          const sanitizedResult = this.sanitizeToolResultForAgent(mcpResult);
-          const resultWithReason = this.ensureToolReasonInResult(
-            sanitizedResult,
-            normalizedToolReason
-          );
-
-          const finalResponse: JSONRPCResponse = {
-            jsonrpc: '2.0',
-            id: req.body.id || null,
-            result: resultWithReason,
-          };
-
-          // Send final JSON-RPC response in SSE format
-          res.write(`data: ${JSON.stringify(finalResponse)}\n\n`);
-          res.end();
-        } catch (error: any) {
-          const errorResponse = {
-            jsonrpc: '2.0',
-            id: req.body.id || null,
-            error: {
-              code: -32000,
-              message: error.message || 'Tool execution failed',
-            },
-          };
-          // Send final JSON-RPC error response in SSE format
-          res.write(`data: ${JSON.stringify(errorResponse)}\n\n`);
-          res.end();
-        } finally {
-          if (timeoutHandle) {
-            clearTimeout(timeoutHandle);
-            timeoutHandle = null;
-          }
-          if (abortListener && abortSignal) {
-            abortSignal.removeEventListener('abort', abortListener);
-          }
-          this.unregisterActiveToolExecution(requestSessionId, streamingToolExecutionId);
-        }
-      } else {
-        if (requiresApproval && !approvalBypassed) {
-          const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
-          const pendingEntry: PendingApprovalEntry = {
-            toolExecutionId: crypto.randomUUID(),
-            agentId,
-            toolName,
-            resolvedToolId,
-            arguments: args,
-            sessionId: requestSessionId,
-            sessionPath,
-            requestedAt: new Date().toISOString(),
-            status: 'pending',
-            message: normalizedToolReason ?? undefined,
-          };
-
-          if (sessionPath) {
-            await this.logPendingApproval(agentId, toolName, args, pendingEntry, sessionPath);
-          }
-
-          this.toolApprovalService.registerPendingApproval(pendingEntry);
-          const pausedAction = toSessionPausedAction(pendingEntry);
-
-          if (requestSessionId) {
-            const emitted = emitEventToSession(requestSessionId, {
-              type: 'paused_action_created',
-              data: pausedAction,
-            });
-            if (!emitted) {
-              console.warn(
-                '⚠️ [AgentManagementService] Failed to emit paused action event to session:',
-                requestSessionId
-              );
-            }
-
-            // NOTE: We no longer kill the provider process here.
-            // Instead, we poll for approval and return the result directly.
-          }
-
-          verboseLog('⏸️ [AgentManagementService] Tool execution paused pending approval:', {
-            toolName,
-            agentId,
-            sessionId: requestSessionId,
-            toolExecutionId: pendingEntry.toolExecutionId,
-          });
-
-          // Poll for approval resolution instead of returning 202 immediately
-          verboseLog('⏳ [AgentManagementService] Polling for approval resolution (non-stream):', {
-            toolExecutionId: pendingEntry.toolExecutionId,
-            toolName,
-          });
-
-          const approvalResult = await this.toolApprovalService.waitForApprovalResolution(
-            pendingEntry.toolExecutionId,
-            {
-              pollIntervalMs: 500,
-              timeoutMs: 300000, // 5 minutes
-            }
-          );
-
-          if (approvalResult.status === 'timeout') {
-            verboseLog('⏱️ [AgentManagementService] Approval timed out (non-stream):', {
-              toolExecutionId: pendingEntry.toolExecutionId,
-            });
-            // Clean up the pending approval
-            this.toolApprovalService.consumePendingApproval(pendingEntry.toolExecutionId, {
-              status: 'rejected',
-              resolvedAt: new Date().toISOString(),
-              message: 'Approval timed out',
-            });
-            const timeoutResponse: JSONRPCResponse = {
-              jsonrpc: '2.0',
-              id: req.body.id || null,
-              result: {
-                content: [{ type: 'text', text: 'Tool approval timed out after 5 minutes' }],
-                isError: true,
-              },
-            };
-            res.status(408).json(timeoutResponse);
-            return;
-          }
-
-          if (approvalResult.status === 'rejected') {
-            verboseLog('❌ [AgentManagementService] Approval rejected (non-stream):', {
-              toolExecutionId: pendingEntry.toolExecutionId,
-            });
-            // Emit resolved event for UI
-            if (requestSessionId) {
-              const resolvedAction = {
-                ...pausedAction,
-                status: 'rejected' as const,
-              };
-              emitEventToSession(requestSessionId, {
-                type: 'paused_action_resolved',
-                data: resolvedAction,
-              });
-            }
-            const rejectionResponse: JSONRPCResponse = {
-              jsonrpc: '2.0',
-              id: req.body.id || null,
-              result: {
-                content: [
-                  {
-                    type: 'text',
-                    text: approvalResult.entry?.message || 'Tool execution was rejected by user',
-                  },
-                ],
-                isError: true,
-              },
-            };
-            res.status(403).json(rejectionResponse);
-            return;
-          }
-
-          if (approvalResult.status === 'aborted') {
-            verboseLog('🛑 [AgentManagementService] Approval polling aborted (non-stream):', {
-              toolExecutionId: pendingEntry.toolExecutionId,
-            });
-            const abortedResponse: JSONRPCResponse = {
-              jsonrpc: '2.0',
-              id: req.body.id || null,
-              result: {
-                content: [{ type: 'text', text: 'Tool approval was aborted' }],
-                isError: true,
-              },
-            };
-            res.status(499).json(abortedResponse);
-            return;
-          }
-
-          // Approved! Emit resolved event and fall through to execute the tool
-          verboseLog('✅ [AgentManagementService] Approval granted, executing tool (non-stream):', {
-            toolExecutionId: pendingEntry.toolExecutionId,
-            toolName,
-          });
-
-          if (requestSessionId) {
-            const approvedAction = {
-              ...pausedAction,
-              status: 'approved' as const,
-            };
-            emitEventToSession(requestSessionId, {
-              type: 'paused_action_resolved',
-              data: approvedAction,
-            });
-          }
-
-          // Fall through to execute the tool below (don't return)
-        }
-
-        // Non-streaming execution using typed method with agent-configured timeout
-        const toolTimeoutMs = this.resolveToolTimeoutMillis(agentConfig, toolName);
-        const toolTimeoutSeconds =
-          toolTimeoutMs === null ? null : Math.max(1, Math.round(toolTimeoutMs / 1000));
-        const timeoutLabel = toolTimeoutSeconds === null ? '∞' : `${toolTimeoutSeconds}s`;
-        verboseLog(
-          `🔧 [AgentManagementService] Starting tool execution: ${toolName} (timeout: ${timeoutLabel})`
-        );
-
-        toolExecutionIdForNonStreaming = crypto.randomUUID();
-        toolStartTimeMs = Date.now();
-        const toolExecutionId = toolExecutionIdForNonStreaming;
-        const toolStartIso = new Date(toolStartTimeMs).toISOString();
-        const baseMetadata: Record<string, unknown> = {
-          provider: 'mcp',
-          agentId,
-          sessionId: requestSessionId ?? null,
-          callId: toolExecutionId,
-          toolExecutionId,
-          isExecuting: true,
-          hiddenFromConversation: hideToolExecutionFromConversation,
-          hidden_from_conversation: hideToolExecutionFromConversation,
-        };
-        baseMetadataForNonStreaming = baseMetadata;
-
-        if (requestToolContext && typeof requestToolContext === 'object') {
-          (requestToolContext as any).toolExecutionId = toolExecutionId;
-        }
-
-        const emitToolEvent = (
-          eventType: 'tool_start' | 'tool_complete' | 'tool_error',
-          data: Record<string, unknown>
-        ) => {
-          if (!requestSessionId) {
-            return;
-          }
-          const emitted = emitEventToSession(requestSessionId, {
-            type: eventType,
-            data,
-          });
-          if (!emitted) {
-            console.warn(
-              `⚠️ [AgentManagementService] Failed to emit ${eventType} event to session:`,
-              requestSessionId
-            );
-          }
-        };
-        emitToolEventFn = emitToolEvent;
-
-        emitToolEvent('tool_start', {
-          id: toolExecutionId,
-          toolName,
-          arguments: args,
-          timestamp: toolStartIso,
-          metadata: { ...baseMetadata },
-        });
-
-        // Write initial tool-use file with isExecuting: true
-        if (sessionPath) {
-          await this.logToolExecutionStart(agentId, toolName, args, sessionPath, {
-            toolExecutionId,
-            timestamp: toolStartIso,
-          });
-        }
-
-        let timeoutHandle: NodeJS.Timeout | null = null;
-        let timeoutPromise: Promise<CallToolResult> | null = null;
-        if (toolTimeoutMs !== null) {
-          timeoutPromise = new Promise<CallToolResult>((_, reject) => {
-            timeoutHandle = setTimeout(() => {
-              const errorMessage = `Tool execution timed out after ${timeoutLabel}`;
-              console.error(
-                `⏱️  [AgentManagementService] Tool timeout: ${toolName} (${timeoutLabel})`
-              );
-              reject(new Error(errorMessage));
-            }, toolTimeoutMs);
-          });
-        }
-
-        const cancellationController = this.registerActiveToolExecution(
-          requestSessionId,
-          toolExecutionId
-        );
-        const abortSignal = cancellationController?.signal;
-        let abortListener: (() => void) | null = null;
-        const cancellationPromise =
-          abortSignal !== undefined
-            ? new Promise<CallToolResult>((_, reject) => {
-                abortListener = () => {
-                  abortSignal.removeEventListener('abort', abortListener!);
-                  const abortReason =
-                    abortSignal.reason instanceof Error
-                      ? abortSignal.reason
-                      : new ToolExecutionCancelledError('Tool execution cancelled');
-                  reject(abortReason);
-                };
-                abortSignal.addEventListener('abort', abortListener);
-              })
-            : null;
-
-        let result: CallToolResult;
-        try {
-          const executionContext = {
-            agentId,
-            toolContext: requestToolContext,
-            sessionId: requestSessionId,
-            timeoutMs: toolTimeoutMs ?? undefined,
-            abortSignal,
-            toolDisplayName: tool.displayName,
-            toolId: tool.id,
-          };
-          // console.log(`🛠️  [AgentManagementService] Executing tool with context:`, {
-          //   toolName,
-          //   contextAgentId: executionContext.agentId,
-          //   contextSessionId: executionContext.sessionId,
-          // });
-          const executionPromise = toolsProviderService.executeTool(
-            toolName, // Use toolName which is the full tool ID
-            args,
-            executionContext
-          );
-          const racePromises: Array<Promise<CallToolResult>> = [executionPromise];
-          if (timeoutPromise) {
-            racePromises.push(timeoutPromise);
-          }
-          if (cancellationPromise) {
-            racePromises.push(cancellationPromise);
-          }
-          result =
-            racePromises.length > 1 ? await Promise.race(racePromises) : await executionPromise;
-        } finally {
-          if (timeoutHandle) {
-            clearTimeout(timeoutHandle);
-            timeoutHandle = null;
-          }
-          if (abortListener && abortSignal) {
-            abortSignal.removeEventListener('abort', abortListener);
-          }
-          this.unregisterActiveToolExecution(requestSessionId, toolExecutionId);
-        }
-        verboseLog(`✅ [AgentManagementService] Tool execution completed: ${toolName}`);
-
-        emitToolEvent('tool_complete', {
-          id: toolExecutionId,
-          toolName,
-          arguments: args,
-          result,
-          isError: false,
-          timestamp: new Date().toISOString(),
-          metadata: {
-            ...baseMetadata,
-            isExecuting: false,
-            durationMs: Date.now() - toolStartTimeMs,
-          },
-        });
-
-        verboseLog(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
-        await this.syncRemoteSnapshotsAfterTool(agentId, requestSessionId, toolName, result);
-        verboseLog(`✅ [AgentManagementService] Remote snapshots synced for: ${toolName}`);
-
-        // Result should already be in MCP format
-        const mcpResult: CallToolResult = result;
-
-        verboseLog(`🔍 [AgentManagementService] Tool execution logging:`, {
-          toolName,
-          hasMeta: !!_meta,
-          requestSessionId,
-          sessionPath,
-          willLog: !!sessionPath,
-        });
-        if (sessionPath) {
-          await this.logToolExecution(agentId, toolName, args, mcpResult, sessionPath, {
-            toolExecutionId,
-            hiddenFromConversation: hideToolExecutionFromConversation,
-          });
-        } else {
-          console.warn(
-            '⚠️ [AgentManagementService] Missing session path for tool logging (non-streaming).',
-            {
-              agentId,
-              toolName,
-              sessionId: requestSessionId,
-            }
-          );
-        }
-
-        // updatedContext handling removed - no longer needed in _meta response
-
-        const sanitizedResult = this.sanitizeToolResultForAgent(mcpResult);
-        const resultWithReason = this.ensureToolReasonInResult(
-          sanitizedResult,
-          normalizedToolReason
-        );
-        const response: JSONRPCResponse = {
-          jsonrpc: '2.0',
-          id: req.body.id || null,
-          result: resultWithReason,
-        };
-
-        res.json(response);
+        // Fall through to execute the tool below (don't return)
       }
+
+      // Non-streaming execution using typed method with agent-configured timeout
+      const toolTimeoutMs = this.resolveToolTimeoutMillis(agentConfig, toolName);
+      const toolTimeoutSeconds =
+        toolTimeoutMs === null ? null : Math.max(1, Math.round(toolTimeoutMs / 1000));
+      const timeoutLabel = toolTimeoutSeconds === null ? '∞' : `${toolTimeoutSeconds}s`;
+      verboseLog(
+        `🔧 [AgentManagementService] Starting tool execution: ${toolName} (timeout: ${timeoutLabel})`
+      );
+
+      toolExecutionIdForNonStreaming = crypto.randomUUID();
+      toolStartTimeMs = Date.now();
+      const toolExecutionId = toolExecutionIdForNonStreaming;
+      const toolStartIso = new Date(toolStartTimeMs).toISOString();
+      const hideToolExecutionFromConversation = this.shouldHideToolExecutionFromConversation(_meta);
+
+      const baseMetadata: Record<string, unknown> = {
+        provider: 'mcp',
+        agentId,
+        sessionId: requestSessionId ?? null,
+        callId: toolExecutionId,
+        toolExecutionId,
+        isExecuting: true,
+        hiddenFromConversation: hideToolExecutionFromConversation,
+        hidden_from_conversation: hideToolExecutionFromConversation,
+      };
+      baseMetadataForNonStreaming = baseMetadata;
+
+      if (requestToolContext && typeof requestToolContext === 'object') {
+        (requestToolContext as any).toolExecutionId = toolExecutionId;
+      }
+
+      const emitToolEvent = (
+        eventType: 'tool_start' | 'tool_complete' | 'tool_error',
+        data: Record<string, unknown>
+      ) => {
+        if (!requestSessionId) {
+          return;
+        }
+        const emitted = emitEventToSession(requestSessionId, {
+          type: eventType,
+          data,
+        });
+        if (!emitted) {
+          console.warn(
+            `⚠️ [AgentManagementService] Failed to emit ${eventType} event to session:`,
+            requestSessionId
+          );
+        }
+      };
+      emitToolEventFn = emitToolEvent;
+
+      emitToolEvent('tool_start', {
+        id: toolExecutionId,
+        toolName,
+        arguments: args,
+        timestamp: toolStartIso,
+        metadata: { ...baseMetadata },
+      });
+
+      // Write initial tool-use file with isExecuting: true
+      if (sessionPath) {
+        await this.logToolExecutionStart(agentId, toolName, args, sessionPath, {
+          toolExecutionId,
+          timestamp: toolStartIso,
+        });
+      }
+
+      let timeoutHandle: NodeJS.Timeout | null = null;
+      let timeoutPromise: Promise<CallToolResult> | null = null;
+      if (toolTimeoutMs !== null) {
+        timeoutPromise = new Promise<CallToolResult>((_, reject) => {
+          timeoutHandle = setTimeout(() => {
+            const errorMessage = `Tool execution timed out after ${timeoutLabel}`;
+            console.error(
+              `⏱️  [AgentManagementService] Tool timeout: ${toolName} (${timeoutLabel})`
+            );
+            reject(new Error(errorMessage));
+          }, toolTimeoutMs);
+        });
+      }
+
+      const cancellationController = this.registerActiveToolExecution(
+        requestSessionId,
+        toolExecutionId
+      );
+      const abortSignal = cancellationController?.signal;
+      let abortListener: (() => void) | null = null;
+      const cancellationPromise =
+        abortSignal !== undefined
+          ? new Promise<CallToolResult>((_, reject) => {
+              abortListener = () => {
+                abortSignal.removeEventListener('abort', abortListener!);
+                const abortReason =
+                  abortSignal.reason instanceof Error
+                    ? abortSignal.reason
+                    : new ToolExecutionCancelledError('Tool execution cancelled');
+                reject(abortReason);
+              };
+              abortSignal.addEventListener('abort', abortListener);
+            })
+          : null;
+
+      let result: CallToolResult;
+      try {
+        const executionContext = {
+          agentId,
+          toolContext: requestToolContext,
+          sessionId: requestSessionId,
+          timeoutMs: toolTimeoutMs ?? undefined,
+          abortSignal,
+          toolDisplayName: tool.displayName,
+          toolId: tool.id,
+        };
+        // console.log(`🛠️  [AgentManagementService] Executing tool with context:`, {
+        //   toolName,
+        //   contextAgentId: executionContext.agentId,
+        //   contextSessionId: executionContext.sessionId,
+        // });
+        const executionPromise = toolsProviderService.executeTool(
+          toolName, // Use toolName which is the full tool ID
+          args,
+          executionContext
+        );
+        const racePromises: Array<Promise<CallToolResult>> = [executionPromise];
+        if (timeoutPromise) {
+          racePromises.push(timeoutPromise);
+        }
+        if (cancellationPromise) {
+          racePromises.push(cancellationPromise);
+        }
+        result =
+          racePromises.length > 1 ? await Promise.race(racePromises) : await executionPromise;
+      } finally {
+        if (timeoutHandle) {
+          clearTimeout(timeoutHandle);
+          timeoutHandle = null;
+        }
+        if (abortListener && abortSignal) {
+          abortSignal.removeEventListener('abort', abortListener);
+        }
+        this.unregisterActiveToolExecution(requestSessionId, toolExecutionId);
+      }
+      verboseLog(`✅ [AgentManagementService] Tool execution completed: ${toolName}`);
+
+      emitToolEvent('tool_complete', {
+        id: toolExecutionId,
+        toolName,
+        arguments: args,
+        result,
+        isError: false,
+        timestamp: new Date().toISOString(),
+        metadata: {
+          ...baseMetadata,
+          isExecuting: false,
+          durationMs: Date.now() - toolStartTimeMs,
+        },
+      });
+
+      verboseLog(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
+      await this.syncRemoteSnapshotsAfterTool(agentId, requestSessionId, toolName, result);
+      verboseLog(`✅ [AgentManagementService] Remote snapshots synced for: ${toolName}`);
+
+      // Result should already be in MCP format
+      const mcpResult: CallToolResult = result;
+
+      verboseLog(`🔍 [AgentManagementService] Tool execution logging:`, {
+        toolName,
+        hasMeta: !!_meta,
+        requestSessionId,
+        sessionPath,
+        willLog: !!sessionPath,
+      });
+      if (sessionPath) {
+        await this.logToolExecution(agentId, toolName, args, mcpResult, sessionPath, {
+          toolExecutionId,
+          hiddenFromConversation: hideToolExecutionFromConversation,
+        });
+      } else {
+        console.warn(
+          '⚠️ [AgentManagementService] Missing session path for tool logging (non-streaming).',
+          {
+            agentId,
+            toolName,
+            sessionId: requestSessionId,
+          }
+        );
+      }
+
+      // updatedContext handling removed - no longer needed in _meta response
+
+      const sanitizedResult = this.sanitizeToolResultForAgent(mcpResult);
+      const resultWithReason = this.ensureToolReasonInResult(sanitizedResult, normalizedToolReason);
+      const response: JSONRPCResponse = {
+        jsonrpc: '2.0',
+        id: req.body.id || null,
+        result: resultWithReason,
+      };
+
+      res.json(response);
     } catch (error: any) {
       console.error('Execute tool error:', error);
 
@@ -2712,7 +2366,7 @@ export class AgentManagementService {
         await this.logToolExecution(agentId, toolName, args, errorResult, sessionPath, {
           toolExecutionId: toolExecutionIdForNonStreaming,
           message: errorMessage,
-          hiddenFromConversation: hideToolExecutionFromConversation,
+          hiddenFromConversation: this.shouldHideToolExecutionFromConversation(_meta),
         }).catch(logError => {
           console.warn(
             '⚠️ [AgentManagementService] Failed to log errored tool execution:',
@@ -4158,5 +3812,9 @@ export class AgentManagementService {
       }
     }
     return null;
+  }
+
+  private shouldHideToolExecutionFromConversation(meta: AglitToolRequestMeta): boolean {
+    return meta?.hiddenFromConversation === true && meta?.source === 'user';
   }
 }

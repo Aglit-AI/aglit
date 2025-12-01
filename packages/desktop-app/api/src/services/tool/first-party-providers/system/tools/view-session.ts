@@ -100,7 +100,7 @@ export class ViewSessionTool extends BaseAgentBuilderTool {
         `Last activity: ${conversation.lastActivity.toISOString()}`,
       ];
 
-      if (conversation.metadata?.hasError) {
+      if (conversation.sessionContext?.hasError) {
         summaryParts.push('⚠️ Tool errors were detected during this run.');
       }
 

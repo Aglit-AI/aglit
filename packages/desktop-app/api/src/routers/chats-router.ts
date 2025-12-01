@@ -581,7 +581,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
           status = 'paused';
         }
 
-        const summary = {
+        const summary: ConversationSummary = {
           id: conv.id,
           agentId: conv.agentId,
           agentName: conv.agentName,
@@ -594,11 +594,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
           pausedAction,
           preview: undefined, // Not included in summary mode
           status,
-        } as ConversationSummary & { sessionContext?: Record<string, any> };
-
-        if (sessionContext && typeof sessionContext === 'object') {
-          (summary as any).sessionContext = sessionContext;
-        }
+          sessionContext,
+        };
         return summary;
       });
 

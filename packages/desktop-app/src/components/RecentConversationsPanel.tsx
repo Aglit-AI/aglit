@@ -3,6 +3,7 @@ import React, { memo } from 'react';
 import {
   ConversationSearchResult,
   ConversationSummary,
+  SessionContext,
   SessionPausedAction,
 } from '@aglit-ai/types';
 import {
@@ -95,26 +96,30 @@ const isPublicChannelValue = (value?: string | null): boolean => {
 };
 
 const resolveConversationChannel = (
-  metadata?: Record<string, any>,
+  sessionContext?: SessionContext,
   activeEntry?: ActiveSessionEntry
 ): ConversationChannel => {
+  const contextRecord = sessionContext as Record<string, any> | undefined;
   const provider =
-    normalizeMetadataValue(metadata?.provider) ?? normalizeMetadataValue(activeEntry?.provider);
-  const mode = normalizeMetadataValue(metadata?.mode);
-  const sourceValue = normalizeMetadataValue(metadata?.source);
+    normalizeMetadataValue(sessionContext?.provider) ??
+    normalizeMetadataValue(activeEntry?.provider);
+  const mode = normalizeMetadataValue(contextRecord?.mode);
+  const sourceValue = normalizeMetadataValue(contextRecord?.source);
 
   if (provider === 'remote-mcp' || mode === 'remote-mcp') {
     return 'remote-mcp';
   }
 
-  const visibility = normalizeMetadataValue(metadata?.visibility);
-  const audience = normalizeMetadataValue(metadata?.audience);
-  const channelLabel = normalizeMetadataValue(metadata?.channel);
+  const visibility = normalizeMetadataValue(contextRecord?.visibility);
+  const audience = normalizeMetadataValue(contextRecord?.audience);
+  const channelLabel = normalizeMetadataValue(
+    sessionContext?.channel ?? (contextRecord?.channel as string | undefined)
+  );
   const explicitPublicFlag =
-    metadata?.public === true ||
-    metadata?.publicChat === true ||
-    metadata?.isPublic === true ||
-    metadata?.public_chat === true;
+    contextRecord?.public === true ||
+    contextRecord?.publicChat === true ||
+    contextRecord?.isPublic === true ||
+    contextRecord?.public_chat === true;
   const matchesPublic =
     isPublicChannelValue(provider) ||
     isPublicChannelValue(mode) ||
@@ -351,10 +356,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             ? summary.lastActivity
             : new Date(summary.lastActivity),
       };
-      const historyMetadata =
-        summary && typeof summary === 'object'
-          ? ((summary as any).metadata as Record<string, any> | undefined)
-          : undefined;
       // Backend now provides status in conversation summaries - use it as a fallback
       // when SSE stream hasn't delivered the session yet (timing issue)
       const summaryStatus = (summary as any).status as
@@ -368,7 +369,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         isActive: isActiveFromSummary,
         isSynthetic: false,
         source: 'history',
-        metadata: historyMetadata,
       });
     }
 
@@ -908,7 +908,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   metadata,
                   disabled,
                 };
-                const channelType = resolveConversationChannel(metadata, activeEntry);
+                const channelType = resolveConversationChannel(summary.sessionContext, activeEntry);
                 const defaultIcon = renderChannelIcon(
                   channelType,
                   'mt-0.5 flex-shrink-0 text-slate-400'

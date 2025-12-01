@@ -14,8 +14,8 @@ import { stripAnsi } from './support/ansi-service';
 
 import { PathManager } from '../../utils/path-manager';
 import type { AgentManagementService } from '../agent/agent-management-service';
-import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
+import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-service';
 import type { ToolApprovalService } from '../agent/tool-approval-service';
 import type { ApiKeyService } from '../auth/api-key-service';
 import { appendSessionContext, readSessionConfig } from '../chat/chat-history-service';
@@ -517,8 +517,8 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               const entryMetadata =
                 entry.metadata && typeof entry.metadata === 'object' ? entry.metadata : {};
               const hiddenFromConversation =
-                entry.hidden_from_conversation === true ||
-                entryMetadata.hidden_from_conversation === true ||
+                entry.hiddenFromConversation === true ||
+                entryMetadata.hiddenFromConversation === true ||
                 entryMetadata.excludeFromLLM === true;
               if (hiddenFromConversation) {
                 continue;

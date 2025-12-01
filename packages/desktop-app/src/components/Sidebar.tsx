@@ -917,7 +917,7 @@ export function Sidebar({
 
                     if (result.success && result.conversation) {
                       const normalizedProvider = normalizeSessionProvider(
-                        result.conversation.metadata?.provider
+                        result.conversation.sessionContext?.provider
                       );
                       openChatDialog(
                         result.conversation,
