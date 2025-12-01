@@ -219,8 +219,19 @@ export class FileStorageManager implements StorageInterface {
       // Delete the key
       delete dbContent[key];
 
-      // Write back to file
-      await fsPromises.writeFile(dbPath, JSON.stringify(dbContent, null, 2), 'utf8');
+      // Write to a temporary file first to avoid readers seeing partial content (atomic write)
+      const tempPath = `${dbPath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
+      const serialized = JSON.stringify(dbContent, null, 2);
+
+      try {
+        await fsPromises.writeFile(tempPath, serialized, 'utf8');
+        await fsPromises.rename(tempPath, dbPath);
+      } catch (writeError) {
+        await fsPromises.rm(tempPath, { force: true }).catch(() => {
+          // Ignore cleanup errors
+        });
+        throw writeError;
+      }
 
       if (!this.suppressLogs) {
         console.log(`🗄️ [FileStorageManager] Deleted ${database}.${key}`);
