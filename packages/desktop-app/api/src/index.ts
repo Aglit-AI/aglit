@@ -43,7 +43,6 @@ export { createUserToolsRouter as createUserRouter } from './routers/user-tools-
 
 // Export core services
 export { AgentManagementService } from './services/agent/agent-management-service';
-export { AgentMemoryService } from './services/agent/agent-memory-service';
 export { ChatGPTDesktopAgentManager as ChatGPTDesktopManager } from './services/agent/chatgpt-desktop-agent-manager';
 export { ClaudeDesktopAgentManager as ClaudeDesktopManager } from './services/agent/claude-desktop-agent-manager';
 export { EvaluationStorageService } from './services/agent/evaluation-storage-service';

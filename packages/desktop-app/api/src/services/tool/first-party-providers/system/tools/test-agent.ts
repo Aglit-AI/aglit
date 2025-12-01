@@ -291,7 +291,7 @@ export class TestAgentTool extends BaseAgentBuilderTool {
     let resolvedConfig: AgentConfig | null = null;
 
     if (agentConfig) {
-      resolvedConfig = this.normalizeAgentConfig(agentConfig);
+      resolvedConfig = { ...agentConfig };
       if (!resolvedConfig.id) {
         resolvedConfig.id = `test-${randomUUID()}`;
       }
@@ -318,6 +318,17 @@ export class TestAgentTool extends BaseAgentBuilderTool {
         error: 'Unable to resolve agent configuration for testing.',
       };
     }
+
+    let memoryText: string | null = null;
+    if (resolvedConfig.memoryEnabled !== false) {
+      try {
+        memoryText = await readAgentMemories(resolvedConfig.id);
+      } catch (error) {
+        console.warn(`⚠️ [TestAgentTool] Failed to load memories for ${resolvedConfig.id}:`, error);
+      }
+    }
+
+    resolvedConfig = this.normalizeAgentConfig(resolvedConfig, memoryText);
 
     const collectedPrompts = this.collectPrompts(prompts, resolvedConfig);
     if (collectedPrompts.length === 0) {

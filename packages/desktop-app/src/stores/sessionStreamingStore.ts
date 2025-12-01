@@ -180,19 +180,6 @@ const ZUSTAND_UPDATE_DEBOUNCE_MS = 100;
 const performStateUpdate = () => {
   const sessionsMap = sseSubscriptionManager.getSessionsMap();
 
-  // Debug: Log when sessions are updated
-  const sessionCount = Object.keys(sessionsMap).length;
-  if (sessionCount > 0) {
-    console.log('📊 [SessionStreamingStore] Updating state with sessions:', {
-      count: sessionCount,
-      sessions: Object.entries(sessionsMap).map(([id, s]) => ({
-        id,
-        status: s.status,
-        agentName: s.agentName,
-      })),
-    });
-  }
-
   // Convert SSE manager sessions to ActiveSessionEntry format
   const activeSessions: Record<string, ActiveSessionEntry> = {};
   for (const [sessionId, session] of Object.entries(sessionsMap)) {

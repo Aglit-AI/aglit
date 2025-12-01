@@ -1,4 +1,5 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
+import containerProfileSchema from '@aglit-ai/types/schema/container-profile-config.schema.json';
 import {
   TerminalSecuritySettings as ContainerSecuritySettings,
   UpdateTerminalProfileRequest as UpdateContainerProfileRequest,
@@ -44,57 +45,8 @@ export class UpdateContainerProfileTool extends BaseContainerBuilderTool {
   }
 
   get inputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        profileId: {
-          type: 'string',
-          description: 'ID of the container profile to update',
-        },
-        name: {
-          type: 'string',
-          description: 'New display name for the profile',
-        },
-        description: {
-          type: 'string',
-          description: 'New description that explains when to use this profile',
-        },
-        securitySettings: {
-          type: 'object',
-          description: 'Container sandbox configuration to merge into the existing profile',
-          properties: {
-            shell: { type: 'string' },
-            workingDirectory: { type: 'string' },
-            allowedCommands: {
-              type: 'array',
-              items: { type: 'string' },
-            },
-            allowedReadDirectories: {
-              type: 'array',
-              items: { type: 'string' },
-            },
-            allowedWriteDirectories: {
-              type: 'array',
-              items: { type: 'string' },
-            },
-            environmentVariables: {
-              type: 'object',
-              // Codex CLI expects additionalProperties to be boolean; allow any keys here.
-              additionalProperties: true,
-            },
-            timeoutSeconds: { type: 'number' },
-            maxProcesses: { type: 'number' },
-            primaryProvider: { type: 'string', enum: ['claude', 'codex', 'default'] },
-          },
-        },
-        settings: {
-          type: 'object',
-          description: 'Additional settings object merged into the profile settings (advanced)',
-        },
-      },
-      required: ['profileId'],
-    };
+    const schema = JSON.parse(JSON.stringify(containerProfileSchema)) as ExtendedJSONSchema;
+    schema.required = ['profileId'];
     return schema;
   }
 

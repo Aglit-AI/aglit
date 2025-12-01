@@ -1,4 +1,5 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
+import browserProfileSchema from '@aglit-ai/types/schema/browser-profile-config.schema.json';
 import { UpdateProfileRequest } from '../../../../profile/browser-profile-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserBuilderTool } from '../base-browser-builder-tool';
@@ -43,40 +44,8 @@ export class UpdateBrowserProfileTool extends BaseBrowserBuilderTool {
   }
 
   get inputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        profileId: {
-          type: 'string',
-          description: 'ID of the browser profile to update',
-        },
-        name: {
-          type: 'string',
-          description: 'New display name for the profile',
-        },
-        description: {
-          type: 'string',
-          description: 'New description explaining the profile usage',
-        },
-        securitySettings: {
-          type: 'object',
-          description: 'Security settings such as allowedOrigins constraints',
-          properties: {
-            allowedOrigins: {
-              type: 'array',
-              items: { type: 'string' },
-              description: 'List of allowed origins (empty allows all)',
-            },
-          },
-        },
-        settings: {
-          type: 'object',
-          description: 'Additional settings object merged into the existing profile settings',
-        },
-      },
-      required: ['profileId'],
-    };
+    const schema = JSON.parse(JSON.stringify(browserProfileSchema)) as ExtendedJSONSchema;
+    schema.required = ['profileId'];
     return schema;
   }
 

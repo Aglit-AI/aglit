@@ -164,18 +164,21 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
         ) : (
           // Full: title + subtitle stacked (ml-3 removed since traffic lights are disabled)
           <div className="min-w-0 flex-1">
-            <p
-              className="flex items-center gap-1 text-left text-xs font-semibold uppercase tracking-[0.18em] text-slate-200"
-              title={title}
-            >
-              {parsedAppId && (
-                <>
-                  <span className="shrink-0">{parsedAppId}</span>
-                  <span className="shrink-0 text-slate-400">:</span>
-                </>
-              )}
-              <span className="truncate-start min-w-0">{parsedWindowTitle}</span>
-            </p>
+            <div className="flex items-center gap-2">
+              <p
+                className="flex flex-1 items-center gap-1 text-left text-xs font-semibold uppercase tracking-[0.18em] text-slate-200"
+                title={title}
+              >
+                {parsedAppId && (
+                  <>
+                    <span className="shrink-0">{parsedAppId}</span>
+                    <span className="shrink-0 text-slate-400">:</span>
+                  </>
+                )}
+                <span className="truncate-start min-w-0">{parsedWindowTitle}</span>
+              </p>
+              {!isPreview && stream && <LiveStreamDebugButton stream={stream} />}
+            </div>
             {displaySubtitle && (
               <p className="text-[10px] uppercase tracking-[0.14em] text-slate-400">
                 {displaySubtitle}
@@ -202,8 +205,6 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
           <span className={`${isPreview ? 'h-1.5 w-1.5' : 'h-2 w-2'} rounded-full bg-red-500`} />
         )}
         {rightContent}
-        {/* Debug button (dev only, full variant only) */}
-        {!isPreview && stream && <LiveStreamDebugButton stream={stream} />}
         {/* X close button removed - dialog handles close now */}
       </div>
     </div>

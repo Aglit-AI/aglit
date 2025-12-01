@@ -32,7 +32,7 @@ import { TerminalService } from '../core/terminal-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
-import type { AgentMemoryService } from '../agent/agent-memory-service';
+import { readAgentMemories } from '../agent/agent-memory-storage';
 import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-service';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import type {
@@ -998,8 +998,6 @@ export class ChatOrchestratorService {
     private readonly agentManagementService: AgentManagementService,
     @inject('TerminalProfileService')
     private readonly terminalProfileService: TerminalProfileService,
-    @inject('AgentMemoryService')
-    private readonly memoryService: AgentMemoryService,
     @inject(ProviderProcessManagerService)
     private readonly providerProcessManager: ProviderProcessManagerService
   ) {
@@ -1143,18 +1141,19 @@ export class ChatOrchestratorService {
     let rawSystemPrompt: string | undefined;
 
     if (!prompt && agentConfig) {
-      // Load memories for the agent when building the interactive system message
-      let memories: any[] = [];
-      try {
-        memories = await this.memoryService.listMemories(agentConfig.id);
-      } catch (error) {
-        console.warn(
-          `⚠️ [ChatOrchestratorService] Failed to load memories for agent ${agentConfig.id}:`,
-          error
-        );
+      let memoryText: string | null = null;
+      if (agentConfig.memoryEnabled !== false) {
+        try {
+          memoryText = await readAgentMemories(agentConfig.id);
+        } catch (error) {
+          console.warn(
+            `⚠️ [ChatOrchestratorService] Failed to load memories for agent ${agentConfig.id}:`,
+            error
+          );
+        }
       }
 
-      rawSystemPrompt = buildSystemPromptWithAssets(agentConfig, memories);
+      rawSystemPrompt = buildSystemPromptWithAssets(agentConfig, memoryText);
       rawSystemPrompt = appendToolCatalog(rawSystemPrompt, request.toolCatalogSection ?? null);
 
       const containsSelfAutomation = rawSystemPrompt?.includes('aglit-self') ?? false;

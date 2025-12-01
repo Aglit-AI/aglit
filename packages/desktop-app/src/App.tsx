@@ -163,7 +163,10 @@ export default function App() {
   const challengeStreamRef = useRef<EventSource | null>(null);
 
   // Stream active sessions from backend
-  useActiveSessionsStream(isAuthenticated && isAuthResolved);
+  // Desktop: enable once auth resolves (login not required for local use)
+  // Remote: require authentication
+  const isDesktop = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+  useActiveSessionsStream(isDesktop ? isAuthResolved : isAuthenticated && isAuthResolved);
 
   // Subscription sync
   const { syncNow } = useSubscriptionSync();

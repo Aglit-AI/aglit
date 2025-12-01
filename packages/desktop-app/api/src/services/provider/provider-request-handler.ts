@@ -14,6 +14,7 @@ import { stripAnsi } from './support/ansi-service';
 import { PathManager } from '../../utils/path-manager';
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-service';
+import { readAgentMemories } from '../agent/agent-memory-storage';
 import type { ToolApprovalService } from '../agent/tool-approval-service';
 import type { ApiKeyService } from '../auth/api-key-service';
 import { appendSessionContext, readSessionConfig } from '../chat/chat-history-service';
@@ -399,8 +400,20 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       // const toolCatalogSection = await chatContextBuilder.buildToolCatalogSection(agentConfig);
 
+      let memoryText: string | null = null;
+      if (agentConfig?.memoryEnabled !== false) {
+        try {
+          memoryText = await readAgentMemories(agentId);
+        } catch (error) {
+          console.warn(
+            `⚠️ [ProviderRequestHandler] Failed to load memories for ${agentId}:`,
+            error
+          );
+        }
+      }
+
       let systemPromptForSession = agentConfig
-        ? buildSystemPromptWithAssets(agentConfig)
+        ? buildSystemPromptWithAssets(agentConfig, memoryText)
         : undefined;
       // systemPromptForSession = chatContextBuilder.appendToolCatalog(
       //   systemPromptForSession,
