@@ -3,7 +3,7 @@
     "name": "Aglit AI",
     "slug": "aglit-mobile-app",
     "owner": "aglit-ai",
-    "version": "0.1.35",
+    "version": "0.1.36",
     "orientation": "default",
     "scheme": "aglit",
     "userInterfaceStyle": "automatic",
