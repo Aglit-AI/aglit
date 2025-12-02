@@ -247,7 +247,10 @@ export class LiveStreamControllerService {
 
   // Throttle outgoing visual frame broadcasts to prevent flooding frontend
   private readonly lastFrameBroadcastTime = new Map<string, number>();
-  private static readonly FRAME_BROADCAST_MIN_MS = 1800; // Broadcast visual frames at most every 1.8s
+  private static readonly FRAME_BROADCAST_MIN_MS = 1800; // Default: Broadcast visual frames at most every 1.8s
+  private static readonly FRAME_BROADCAST_MIN_MS_INTERACTIVE = 300; // Interactive mode: 300ms for faster feedback
+  // Per-stream override for throttle interval (key: agentId/sessionId/streamId, value: intervalMs)
+  private readonly frameBroadcastIntervalOverride = new Map<string, number>();
 
   // Session-level locks to prevent race conditions on state.json writes
   private readonly persistLocks = new Map<string, Promise<void>>();
@@ -268,6 +271,51 @@ export class LiveStreamControllerService {
 
   registerController(controller: StreamController): void {
     this.controllers.set(controller.type, controller);
+  }
+
+  /**
+   * Set the frame broadcast interval for a specific stream.
+   * Use shorter intervals for interactive mode to get faster visual feedback.
+   * @param agentId - Agent ID
+   * @param sessionId - Session ID
+   * @param streamId - Stream ID
+   * @param intervalMs - Interval in milliseconds (use null to reset to default)
+   */
+  setFrameBroadcastInterval(
+    agentId: string,
+    sessionId: string,
+    streamId: string,
+    intervalMs: number | null
+  ): void {
+    const key = `${agentId}/${sessionId}/${streamId}`;
+    if (intervalMs === null) {
+      this.frameBroadcastIntervalOverride.delete(key);
+      console.log(
+        `🔄 [LiveStreamControllerService] Reset frame broadcast interval to default for ${key}`
+      );
+    } else {
+      const clampedInterval = Math.max(
+        100,
+        Math.min(intervalMs, LiveStreamControllerService.FRAME_BROADCAST_MIN_MS)
+      );
+      this.frameBroadcastIntervalOverride.set(key, clampedInterval);
+      console.log(
+        `🔄 [LiveStreamControllerService] Set frame broadcast interval to ${clampedInterval}ms for ${key}`
+      );
+    }
+  }
+
+  /**
+   * Enable or disable interactive mode for a stream.
+   * Interactive mode uses faster frame broadcasts (300ms vs 1800ms default).
+   */
+  setInteractiveMode(agentId: string, sessionId: string, streamId: string, enabled: boolean): void {
+    this.setFrameBroadcastInterval(
+      agentId,
+      sessionId,
+      streamId,
+      enabled ? LiveStreamControllerService.FRAME_BROADCAST_MIN_MS_INTERACTIVE : null
+    );
   }
 
   async publishEvent(
@@ -311,13 +359,17 @@ export class LiveStreamControllerService {
     event.createdAt = createdAt;
     event.updatedAt = timestamp;
 
-    // For visual frame events, enforce a minimum broadcast interval (2s) to avoid flooding
+    // For visual frame events, enforce a minimum broadcast interval to avoid flooding
+    // Use per-stream override if available (e.g., interactive mode uses shorter interval)
     const isVisualFrameEvent =
       Array.isArray(event.frames) && event.frames.length > 0 && event.frames[0]?.type === 'visual';
+    const streamKey = `${agentId}/${sessionId}/${event.streamId}`;
+    const broadcastIntervalMs =
+      this.frameBroadcastIntervalOverride.get(streamKey) ??
+      LiveStreamControllerService.FRAME_BROADCAST_MIN_MS;
     const canBroadcastFrame =
       !isVisualFrameEvent ||
-      timestamp - (this.lastFrameBroadcastTime.get(key) ?? 0) >=
-        LiveStreamControllerService.FRAME_BROADCAST_MIN_MS;
+      timestamp - (this.lastFrameBroadcastTime.get(key) ?? 0) >= broadcastIntervalMs;
 
     // Normalize the deprecated type field so downstream persistence can infer the stream type
     // when callers forget to set event.type explicitly. The canonical source of truth is appId.
