@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.367",
+  "version": "0.4.368",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -79,10 +79,10 @@
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",
     "@aglit-ai/types": "workspace:*",
-    "@anthropic-ai/claude-code": "^2.0.55",
+    "@anthropic-ai/claude-code": "^2.0.56",
     "@google/gemini-cli": "^0.18.4",
     "@openai/codex": "^0.63.0",
-    "@qwen-code/qwen-code": "^0.2.3",
+    "@qwen-code/qwen-code": "^0.3.0",
     "@google/gemini-cli-core": "^0.18.4",
     "@headlessui/react": "^2.2.9",
     "@img/colour": "^1.0.0",

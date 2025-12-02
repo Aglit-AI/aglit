@@ -112,8 +112,8 @@ importers:
         specifier: workspace:*
         version: link:../types
       '@anthropic-ai/claude-code':
-        specifier: ^2.0.55
-        version: 2.0.55
+        specifier: ^2.0.56
+        version: 2.0.56
       '@google/gemini-cli':
         specifier: ^0.18.4
         version: 0.18.4(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(@types/react@19.2.6)(encoding@0.1.13)(react-devtools-core@6.1.5)
@@ -139,8 +139,8 @@ importers:
         specifier: ^0.63.0
         version: 0.63.0
       '@qwen-code/qwen-code':
-        specifier: ^0.2.3
-        version: 0.2.3
+        specifier: ^0.3.0
+        version: 0.3.0
       '@tanstack/react-query':
         specifier: ^5.85.6
         version: 5.90.10(react@19.2.0)
@@ -653,6 +653,11 @@ packages:
 
   '@anthropic-ai/claude-code@2.0.55':
     resolution: {integrity: sha512-IVY6J2KgTP5BiCbLmuP3kAl8jbXfd6yGoXtvc0L0eiZwxJUMa+cubUU0U8qHRnVkNmDAis+O4P00KmeuGzSLWg==}
+    engines: {node: '>=18.0.0'}
+    hasBin: true
+
+  '@anthropic-ai/claude-code@2.0.56':
+    resolution: {integrity: sha512-MD97AVZ86D6NJnUY9KpXmGw/DK6wausYR8ITZkaLsz33Trrw48ug1pQze2vRAOTvhcne58y2jQfRLQzDVFkFYw==}
     engines: {node: '>=18.0.0'}
     hasBin: true
 
@@ -3115,6 +3120,11 @@ packages:
 
   '@qwen-code/qwen-code@0.2.3':
     resolution: {integrity: sha512-/QmpYCwpzR33ys5aREY9LrzJ5PeS5/VumuU4GLdvGB43PtIkZ7MRSN1wWM8Olq66SXfMnw3uowoEAAqUpxgyhw==}
+    engines: {node: '>=20.0.0'}
+    hasBin: true
+
+  '@qwen-code/qwen-code@0.3.0':
+    resolution: {integrity: sha512-BGaNoa6hu6e4Z+H9MkpinTI1Twc5WJj/nAk55d+8OBGxmr95s4Q87rxyE1qYrjjXgZxYMVCo8b+W2Hb5+ZcmdA==}
     engines: {node: '>=20.0.0'}
     hasBin: true
 
@@ -10670,6 +10680,17 @@ snapshots:
       '@img/sharp-linuxmusl-x64': 0.33.5
       '@img/sharp-win32-x64': 0.33.5
 
+  '@anthropic-ai/claude-code@2.0.56':
+    optionalDependencies:
+      '@img/sharp-darwin-arm64': 0.33.5
+      '@img/sharp-darwin-x64': 0.33.5
+      '@img/sharp-linux-arm': 0.33.5
+      '@img/sharp-linux-arm64': 0.33.5
+      '@img/sharp-linux-x64': 0.33.5
+      '@img/sharp-linuxmusl-arm64': 0.33.5
+      '@img/sharp-linuxmusl-x64': 0.33.5
+      '@img/sharp-win32-x64': 0.33.5
+
   '@babel/code-frame@7.10.4':
     dependencies:
       '@babel/highlight': 7.25.9
@@ -13517,6 +13538,18 @@ snapshots:
   '@protobufjs/utf8@1.1.0': {}
 
   '@qwen-code/qwen-code@0.2.3':
+    dependencies:
+      tiktoken: 1.0.22
+    optionalDependencies:
+      '@lydell/node-pty': 1.1.0
+      '@lydell/node-pty-darwin-arm64': 1.1.0
+      '@lydell/node-pty-darwin-x64': 1.1.0
+      '@lydell/node-pty-linux-x64': 1.1.0
+      '@lydell/node-pty-win32-arm64': 1.1.0
+      '@lydell/node-pty-win32-x64': 1.1.0
+      node-pty: 1.0.0
+
+  '@qwen-code/qwen-code@0.3.0':
     dependencies:
       tiktoken: 1.0.22
     optionalDependencies:
