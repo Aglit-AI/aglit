@@ -9025,6 +9025,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         displayNumber: options.displayNumber,
         timeoutMs: options.timeoutMs,
         browserType: 'chrome', // Default to Chrome
+        agentId, // Pass agentId for live streaming
       });
 
       if (result.success) {

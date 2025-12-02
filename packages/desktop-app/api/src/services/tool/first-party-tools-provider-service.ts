@@ -85,6 +85,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       async () =>
         (await import('./first-party-providers/terminal/terminal-provider')).TerminalProvider,
       async () =>
+        (await import('./first-party-providers/js-debug/js-debug-provider')).JsDebugProvider,
+      async () =>
         (await import('./first-party-providers/system/agent-builder-provider'))
           .AgentBuilderProvider,
       async () =>

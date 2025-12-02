@@ -4,6 +4,7 @@ import { inject, singleton } from 'tsyringe';
 
 import { SessionManager } from '../core/session-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { JsDebugService } from '../core/js-debug-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import {
   getProviderInvocationEntry,
@@ -30,7 +31,8 @@ export class RemoteMcpSessionService {
     @inject('StorageManager') private readonly storageManager: FileStorageManager,
     @inject(ChatHistoryService) private readonly sessionsService: ChatHistoryService,
     @inject(LiveStreamControllerService)
-    private readonly liveStreamController: LiveStreamControllerService
+    private readonly liveStreamController: LiveStreamControllerService,
+    @inject(JsDebugService) private readonly jsDebugService: JsDebugService
   ) {}
 
   private async ensureConversationLog(sessionPath: string): Promise<void> {
@@ -210,6 +212,7 @@ export class RemoteMcpSessionService {
         sessionId,
         agentId,
         storageManager: this.storageManager,
+        jsDebugService: this.jsDebugService,
       });
     } catch (error) {
       console.warn(
