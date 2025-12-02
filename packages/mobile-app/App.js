@@ -33,6 +33,7 @@ import { StatusBar } from 'expo-status-bar';
 import {
   AlertTriangle,
   Bot,
+  CalendarClock,
   ChevronLeft,
   ChevronRight,
   Container,

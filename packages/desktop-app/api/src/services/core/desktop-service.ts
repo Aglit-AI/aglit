@@ -70,8 +70,8 @@ const deriveStreamIdentity = (
     return {
       appId: 'desktop',
       appName: 'Desktop',
-      // Use display:{id} format to match DesktopCapturerService session keys
-      windowId: `display:${target.displayId}`,
+      // windowId should be just the display ID as string for frontend parsing
+      windowId: String(displayNum || 1),
       windowName: `#${displayNum || 1}`,
     };
   }
@@ -2264,12 +2264,12 @@ export class DesktopService {
       if (parts.length < 3) continue;
 
       // Check if this stream matches the windowId
-      // windowId could be "display:1", and streamId might be "desktop:display1"
+      // windowId is now just the display number (e.g., "1"), streamId might be "desktop:display1"
       const streamId = parts.slice(2).join(':');
 
       // Match various formats:
-      // - windowId="display:1" matches streamId containing "display1" or "display:1"
-      // - windowId="window:123" matches streamId containing "window123" or "window:123"
+      // - windowId="1" matches streamId containing "display1"
+      // - windowId="123" for apps matches streamId containing "window123"
       const normalizedWindowId = windowId.replace(/[:\s]/g, '');
       const normalizedStreamId = streamId.replace(/[:\s]/g, '');
 

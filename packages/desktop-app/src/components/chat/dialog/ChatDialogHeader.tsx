@@ -1,6 +1,6 @@
 import { memo } from 'react';
 
-import { BookOpen, Bot, Settings2 } from 'lucide-react';
+import { BookOpen, Bot, MoreVertical } from 'lucide-react';
 
 import { GradientButton } from '../../GradientButton';
 import type { ChatAgentSummary } from './types';
@@ -117,7 +117,7 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
                     title={settingsLabel}
                     aria-label={settingsLabel}
                   >
-                    <Settings2 className="h-4 w-4" />
+                    <MoreVertical className="h-4 w-4" />
                   </button>
                 ) : null}
               </div>

@@ -1269,7 +1269,6 @@ export function useChatDialogController({
   const sessionEventsRef = useRef<Record<string, SessionEvent[]>>({});
   const processedEventCountsRef = useRef<Record<string, number>>({});
   const liveProcessedEventBufferRef = useRef<Record<string, Set<string>>>({});
-  const pendingRebuildSessionsRef = useRef<Set<string>>(new Set());
   const sessionLatencyStatsRef = useRef<
     Record<
       string,
@@ -1609,71 +1608,6 @@ export function useChatDialogController({
     [setCurrentSession]
   );
 
-  const scheduleConversationRebuild = useCallback(
-    (targetSessionId: string) => {
-      if (!targetSessionId) {
-        return;
-      }
-      if (pendingRebuildSessionsRef.current.has(targetSessionId)) {
-        return;
-      }
-      pendingRebuildSessionsRef.current.add(targetSessionId);
-      const flush = () => {
-        pendingRebuildSessionsRef.current.delete(targetSessionId);
-        rebuildConversationFromEvents(targetSessionId);
-      };
-      if (typeof queueMicrotask === 'function') {
-        queueMicrotask(flush);
-      } else {
-        Promise.resolve()
-          .then(flush)
-          .catch(error => {
-            pendingRebuildSessionsRef.current.delete(targetSessionId);
-            console.warn('⚠️ [ChatDialog] Failed to queue conversation rebuild', error);
-          });
-      }
-    },
-    [rebuildConversationFromEvents]
-  );
-
-  const appendSessionEvents = useCallback(
-    (targetSessionId: string, events: SessionEvent | SessionEvent[]) => {
-      if (!targetSessionId) {
-        return;
-      }
-      const incoming = Array.isArray(events) ? events : [events];
-      if (incoming.length === 0) {
-        return;
-      }
-      const existing = sessionEventsRef.current[targetSessionId] ?? [];
-      const nextEvents = existing.length > 0 ? [...existing] : [];
-
-      let lastTimestamp =
-        existing.length > 0
-          ? (existing[existing.length - 1]?.timestamp.getTime() ?? -Infinity)
-          : -Infinity;
-      let needsSort = false;
-
-      for (let index = 0; index < incoming.length; index += 1) {
-        const candidate = incoming[index];
-        const candidateTs = candidate.timestamp.getTime();
-        if (candidateTs < lastTimestamp) {
-          needsSort = true;
-        }
-        nextEvents.push(candidate);
-        lastTimestamp = candidateTs;
-      }
-
-      if (needsSort) {
-        nextEvents.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
-      }
-
-      sessionEventsRef.current[targetSessionId] = nextEvents;
-      scheduleConversationRebuild(targetSessionId);
-    },
-    [scheduleConversationRebuild]
-  );
-
   const recordServerTiming = useCallback((event: StreamEvent, sessionId: string) => {
     if (!sessionId || !event || typeof event !== 'object') {
       return;
@@ -1727,71 +1661,74 @@ export function useChatDialogController({
     sessionLatencyStatsRef.current[sessionId] = stats;
   }, []);
 
-  const appendPendingMessages = useCallback(
-    (targetSessionId: string) => {
-      if (!targetSessionId) {
-        return;
-      }
-      const pending = pendingClientMessagesRef.current[targetSessionId];
-      if (!pending || pending.length === 0) {
-        return;
-      }
+  const appendPendingMessages = useCallback((targetSessionId: string) => {
+    if (!targetSessionId) {
+      return;
+    }
+    const pending = pendingClientMessagesRef.current[targetSessionId];
+    if (!pending || pending.length === 0) {
+      return;
+    }
 
-      const existingEvents = sessionEventsRef.current[targetSessionId] ?? [];
-      const existingSignatures = new Set<string>();
-      const existingClientIds = new Set<string>();
-      existingEvents.forEach(event => {
-        if (event.kind === 'message') {
-          existingSignatures.add(buildMessageSignature(event.message));
-          const clientId = (event.message as any)[CLIENT_MESSAGE_ID_KEY];
-          if (typeof clientId === 'string' && clientId) {
-            existingClientIds.add(clientId);
-          }
-        }
-      });
-
-      const remaining: SessionMessage[] = [];
-      const toAppend: SessionEvent[] = [];
-      pending.forEach(message => {
-        const signature = buildMessageSignature(message);
-        const clientId = ensureClientMessageId(message);
-        if (clientId && existingClientIds.has(clientId)) {
-          // Message already exists in events, don't keep in pending
-          return;
-        }
-        if (existingSignatures.has(signature)) {
-          // Server conversation already includes an equivalent message
-          return;
-        }
-        existingSignatures.add(signature);
-        if (clientId) {
+    const existingEvents = sessionEventsRef.current[targetSessionId] ?? [];
+    const existingSignatures = new Set<string>();
+    const existingClientIds = new Set<string>();
+    existingEvents.forEach(event => {
+      if (event.kind === 'message') {
+        existingSignatures.add(buildMessageSignature(event.message));
+        const clientId = (event.message as any)[CLIENT_MESSAGE_ID_KEY];
+        if (typeof clientId === 'string' && clientId) {
           existingClientIds.add(clientId);
         }
-        // Add message to events so it appears in the conversation
-        toAppend.push({
-          kind: 'message',
+      }
+    });
+
+    // Find messages not yet in events and append them
+    const toAppend: SessionEvent[] = [];
+    const remaining: SessionMessage[] = [];
+
+    pending.forEach(message => {
+      const signature = buildMessageSignature(message);
+      const clientId = ensureClientMessageId(message);
+
+      // Skip if already in events
+      if (clientId && existingClientIds.has(clientId)) {
+        return;
+      }
+      if (existingSignatures.has(signature)) {
+        return;
+      }
+
+      // Track to avoid duplicates within this batch
+      existingSignatures.add(signature);
+      if (clientId) {
+        existingClientIds.add(clientId);
+      }
+
+      // Append to events
+      toAppend.push({
+        kind: 'message',
+        timestamp: ensureDate(message.timestamp),
+        message: {
+          ...message,
           timestamp: ensureDate(message.timestamp),
-          message: {
-            ...message,
-            timestamp: ensureDate(message.timestamp),
-          },
-        });
-        remaining.push(message);
+        },
       });
+      remaining.push(message);
+    });
 
-      // Append pending messages to session events so they appear in the UI
-      if (toAppend.length > 0) {
-        appendSessionEvents(targetSessionId, toAppend);
-      }
+    // Add pending messages to session events
+    if (toAppend.length > 0) {
+      const currentEvents = sessionEventsRef.current[targetSessionId] ?? [];
+      sessionEventsRef.current[targetSessionId] = [...currentEvents, ...toAppend];
+    }
 
-      if (remaining.length > 0) {
-        pendingClientMessagesRef.current[targetSessionId] = remaining;
-      } else {
-        delete pendingClientMessagesRef.current[targetSessionId];
-      }
-    },
-    [appendSessionEvents]
-  );
+    if (remaining.length > 0) {
+      pendingClientMessagesRef.current[targetSessionId] = remaining;
+    } else {
+      delete pendingClientMessagesRef.current[targetSessionId];
+    }
+  }, []);
 
   const initializeSessionFromConversation = useCallback(
     (conversation: SessionConversation) => {
@@ -3170,21 +3107,33 @@ export function useChatDialogController({
           updateStreamingOutput(() => '');
         }
 
-        // Add message to current conversation
+        // Add message to current conversation via sessionEventsRef to avoid duplicates.
+        // Using the ref as source of truth prevents race conditions with React state batching.
         const newMessage: SessionMessage = {
           role: normalizedRole,
           content: normalizedContent,
           timestamp: message.timestamp ? new Date(message.timestamp) : new Date(),
         };
 
-        setCurrentSession(prev => {
-          if (!prev) return prev;
-          return {
-            ...prev,
-            messages: [...prev.messages, newMessage],
-            lastActivity: newMessage.timestamp,
-          };
-        });
+        // Check sessionEventsRef for duplicates (more reliable than React state)
+        const existingEvents = sessionEventsRef.current[trackedSessionId] ?? [];
+        const newSignature = buildMessageSignature(newMessage);
+        const alreadyInEvents = existingEvents.some(
+          event => event.kind === 'message' && buildMessageSignature(event.message) === newSignature
+        );
+
+        if (!alreadyInEvents) {
+          // Add to events ref and rebuild
+          sessionEventsRef.current[trackedSessionId] = [
+            ...existingEvents,
+            {
+              kind: 'message' as const,
+              timestamp: newMessage.timestamp,
+              message: newMessage,
+            },
+          ];
+          rebuildConversationFromEvents(trackedSessionId);
+        }
       }
     },
     [
@@ -3199,6 +3148,7 @@ export function useChatDialogController({
       hydrateSession,
       resolvedAgent?.id,
       markSessionEnded,
+      rebuildConversationFromEvents,
     ]
   );
 
@@ -3462,9 +3412,9 @@ export function useChatDialogController({
 
       try {
         await invokeProvider();
-        // SSE events handle all state updates during the stream - no need to re-fetch
-        // the full conversation after streaming completes. The message_added handler
-        // already appends each message to currentSession.
+        await hydrateSession(resolvedSessionId, { force: true });
+
+        // Backend manages session completion via SSE
       } catch (error) {
         // Check if this is an abort error - don't retry those
         const domExceptionCtor: typeof DOMException | undefined =
@@ -3490,10 +3440,12 @@ export function useChatDialogController({
 
           try {
             await invokeProvider();
+            await hydrateSession(resolvedSessionId, { force: true });
           } catch (retryError) {
             handleError(retryError);
           }
         }
+        // Backend manages session completion via SSE
       } finally {
         if (activeStreamControllerRef.current === controller) {
           activeStreamControllerRef.current = null;
@@ -3507,6 +3459,7 @@ export function useChatDialogController({
       resolvedAgent?.name,
       agentId,
       currentSession,
+      hydrateSession,
       processStreamEvent,
       provider,
       sessionId,

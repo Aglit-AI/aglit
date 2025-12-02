@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
-import { Check, ChevronLeft, ChevronRight, Copy, Download, MoreHorizontal } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Copy, Download, MoreVertical } from 'lucide-react';
 
 import api from '../../../hooks/api';
 import { useToast } from '../../../hooks/useToast';
@@ -527,7 +527,7 @@ export const LiveStreamDebugButton = memo(function LiveStreamDebugButton({
         className="p-1.5 rounded-md text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
         title="Stream settings"
       >
-        <MoreHorizontal className="h-4 w-4" />
+        <MoreVertical className="h-4 w-4" />
       </button>
       <LiveStreamDebugger
         stream={stream}
