@@ -6,7 +6,6 @@ import {
   BUILDER_SHORTCUT_COPY,
   type BuilderShortcutKey,
   type CreateUserWithOAuthRequest,
-  DEFAULT_BUILD_SHORTCUT_ORDER,
   HOME_PAGE_COPY,
   type Provider,
   type RootAgentContextId,

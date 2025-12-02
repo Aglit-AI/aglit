@@ -87,6 +87,7 @@ interface BrowserCaptureSettingsRequest {
   quality?: number;
   maxWidth?: number;
   maxHeight?: number;
+  interactiveMode?: boolean; // Enable faster frame broadcasts for interactive mode
 }
 
 interface DesktopInteractionContext {
@@ -122,6 +123,8 @@ interface DesktopCaptureSettingsRequest {
   windowId: string;
   quality?: number;
   intervalMs?: number; // Capture interval in ms (default 2000 = 0.5 FPS, use 500 for 2 FPS)
+  interactiveMode?: boolean; // Enable faster frame broadcasts for interactive mode
+  agentId?: string; // Required for interactive mode
 }
 
 export function createLiveStreamInteractionRouter(
@@ -397,7 +400,7 @@ export function createLiveStreamInteractionRouter(
       method: 'POST',
       handler: async (req: Request, res: Response) => {
         const sessionId = getSessionId(req);
-        const { highFps, everyNthFrame, quality, maxWidth, maxHeight } =
+        const { highFps, everyNthFrame, quality, maxWidth, maxHeight, interactiveMode } =
           req.body as BrowserCaptureSettingsRequest;
 
         if (!sessionId) {
@@ -439,6 +442,20 @@ export function createLiveStreamInteractionRouter(
           });
         }
 
+        // Enable/disable faster frame broadcasts for interactive mode
+        if (typeof interactiveMode === 'boolean') {
+          const sessionInfo = deps.browserService.getSessionInfo(sessionId);
+          if (sessionInfo?.agentId && sessionInfo?.browserId) {
+            const streamId = `browser-${sessionInfo.browserId}`;
+            liveStreamControllerService.setInteractiveMode(
+              sessionInfo.agentId,
+              sessionId,
+              streamId,
+              interactiveMode
+            );
+          }
+        }
+
         return res.json({
           success: true,
           sessionId,
@@ -447,6 +464,7 @@ export function createLiveStreamInteractionRouter(
           quality: targetQuality,
           maxWidth,
           maxHeight,
+          interactiveMode,
         });
       },
     },
@@ -834,7 +852,9 @@ export function createLiveStreamInteractionRouter(
       path: '/desktop/capture-settings',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { windowId, quality, intervalMs } = req.body as DesktopCaptureSettingsRequest;
+        const sessionId = getSessionId(req);
+        const { windowId, quality, intervalMs, interactiveMode } =
+          req.body as DesktopCaptureSettingsRequest;
 
         if (!windowId || typeof windowId !== 'string') {
           return res.status(400).json({
@@ -866,11 +886,26 @@ export function createLiveStreamInteractionRouter(
             });
           }
 
+          // Enable/disable faster frame broadcasts for interactive mode
+          if (typeof interactiveMode === 'boolean' && sessionId) {
+            const { agentId } = req.body as DesktopCaptureSettingsRequest;
+            if (agentId) {
+              const streamId = `desktop-${windowId}`;
+              liveStreamControllerService.setInteractiveMode(
+                agentId,
+                sessionId,
+                streamId,
+                interactiveMode
+              );
+            }
+          }
+
           return res.json({
             success: true,
             windowId,
             quality,
             intervalMs,
+            interactiveMode,
             updatedSources: {
               desktopService: desktopServiceUpdated,
               capturerService: capturerServiceUpdated,

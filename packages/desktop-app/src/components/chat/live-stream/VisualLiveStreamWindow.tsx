@@ -218,6 +218,21 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // State for natural image dimensions
   const [frameImageNaturalSize, setFrameImageNaturalSize] = useState({ width: 0, height: 0 });
 
+  // Extract viewport bounds from latest annotation for browser streams
+  // This is needed because screencast images may be scaled down from the actual viewport
+  const viewportBounds = useMemo(() => {
+    if (streamType !== 'browser' || !annotations?.length) return null;
+    // Find the most recent annotation with windowBounds
+    for (let i = annotations.length - 1; i >= 0; i--) {
+      const ann = annotations[i] as any;
+      const bounds = ann?.coordinates?.windowBounds;
+      if (bounds && typeof bounds.width === 'number' && typeof bounds.height === 'number') {
+        return bounds;
+      }
+    }
+    return null;
+  }, [streamType, annotations]);
+
   // State for frame playback
   const [showAllFrames, setShowAllFrames] = useState(false);
   const [autoScrollFrames, setAutoScrollFrames] = useState(true);
@@ -439,8 +454,13 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // ============================================================================
 
   /**
-   * Convert click coordinates from the displayed image to the original image coordinates.
-   * The displayed image may be scaled to fit the container while maintaining aspect ratio.
+   * Convert click coordinates from the displayed image to the target coordinate space.
+   *
+   * For browser streams: Convert to viewport coordinates (the browser click tool expects viewport coords)
+   * For desktop/app streams: Convert to image/screen coordinates
+   *
+   * The displayed image may be scaled down from the original resolution (e.g., browser screencast
+   * at 1280x720 while viewport is 1920x1080), so we need to scale appropriately.
    */
   const convertToImageCoordinates = useCallback(
     (clientX: number, clientY: number): { x: number; y: number } | null => {
@@ -458,16 +478,33 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         return null;
       }
 
-      // Scale to original image coordinates
-      const scaleX = frameImageNaturalSize.width / rect.width;
-      const scaleY = frameImageNaturalSize.height / rect.height;
+      // For browser streams, use viewport bounds if available (from annotation windowBounds)
+      // This handles the case where screencast is scaled down from actual viewport
+      // For other streams, use the natural image size
+      const targetWidth =
+        streamType === 'browser' && viewportBounds?.width
+          ? viewportBounds.width
+          : frameImageNaturalSize.width;
+      const targetHeight =
+        streamType === 'browser' && viewportBounds?.height
+          ? viewportBounds.height
+          : frameImageNaturalSize.height;
+
+      if (!targetWidth || !targetHeight) {
+        // Fallback to natural size if no dimensions available
+        return null;
+      }
+
+      // Scale from displayed size to target coordinate space
+      const scaleX = targetWidth / rect.width;
+      const scaleY = targetHeight / rect.height;
 
       return {
         x: Math.round(relX * scaleX),
         y: Math.round(relY * scaleY),
       };
     },
-    [frameImageNaturalSize]
+    [frameImageNaturalSize, streamType, viewportBounds]
   );
 
   // Handle click on the visual stream
@@ -712,7 +749,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         ? `/chats/${sessionId}/live-streams/browser/capture-settings`
         : `/chats/${sessionId}/live-streams/desktop/capture-settings`;
 
-    const body = streamType === 'browser' ? { everyNthFrame: 1 } : { windowId, intervalMs: 500 };
+    // For browser: increase capture rate AND enable faster frame broadcasts
+    // For desktop: increase capture interval and enable faster frame broadcasts
+    const body =
+      streamType === 'browser'
+        ? { everyNthFrame: 1, interactiveMode: true }
+        : { windowId, intervalMs: 500, interactiveMode: true, agentId };
 
     api.call({ method: 'POST', path, body }).catch(() => {
       // Silently ignore - capture session may have stopped due to inactivity
@@ -722,7 +764,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     return () => {
       if (isStreamRunning) {
         const resetBody =
-          streamType === 'browser' ? { everyNthFrame: 3 } : { windowId, intervalMs: 2000 };
+          streamType === 'browser'
+            ? { everyNthFrame: 3, interactiveMode: false }
+            : { windowId, intervalMs: 2000, interactiveMode: false, agentId };
 
         api.call({ method: 'POST', path, body: resetBody }).catch(() => {
           // Ignore cleanup errors
