@@ -23,8 +23,10 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { promisify } from 'util';
-import { singleton } from 'tsyringe';
+import { container, singleton } from 'tsyringe';
 import { PathManager } from '../../utils/path-manager';
+import type { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
+import type { StreamStateRepository } from '../live-stream/stream-state-repository';
 import {
   IBrowserProvider,
   BrowserProviderCapabilities,
@@ -64,6 +66,17 @@ interface OSASession {
   consoleLogs: BrowserProviderConsoleLogEntry[];
   userActions: Array<{ timestamp: number; action: string; value?: string; url?: string }>;
   networkLogs: BrowserProviderNetworkLogEntry[]; // Parsed network logs from Chrome net-log
+  // Live stream state
+  liveStream?: {
+    streamId: string;
+    intervalId: NodeJS.Timeout;
+  };
+}
+
+interface VisualFrame {
+  type: 'visual';
+  path: string;
+  timestamp: number;
 }
 
 /**
@@ -286,7 +299,7 @@ export class OSABrowserProvider implements IBrowserProvider {
       networkLogging: true, // Available via Chrome --log-net-log flag
       consoleLogging: true, // Via injected script
       tracing: false,
-      liveStreaming: false, // Could be added via screencast
+      liveStreaming: true, // Enabled via periodic screenshot capture
       multipleTabs: true,
       cookiesManagement: false, // Not easily available
       headless: false,
@@ -455,6 +468,11 @@ export class OSABrowserProvider implements IBrowserProvider {
         const result = await this.createSessionWithWindow(sessionId, url, browserType);
         session = result.session;
         windowId = result.windowId;
+
+        // Set agentId from options if provided
+        if (options?.agentId) {
+          session.agentId = options.agentId;
+        }
       }
 
       // Wait for page to load
@@ -474,6 +492,13 @@ export class OSABrowserProvider implements IBrowserProvider {
         value: url,
         url: currentUrl,
       });
+
+      // Start live stream if not already running and agentId is available
+      if (!session.liveStream && session.agentId && session.agentId !== 'unknown') {
+        void this.startLiveStream(session).catch(error => {
+          console.warn('⚠️ [OSABrowserProvider] Failed to start live stream:', error);
+        });
+      }
 
       return {
         success: true,
@@ -1171,6 +1196,11 @@ for _ in 1...${clickCount} {
       return;
     }
 
+    // Stop live stream if active
+    if (session.liveStream) {
+      await this.stopLiveStream(session);
+    }
+
     // If we have net-log enabled, we need to gracefully quit Chrome to flush the log
     // But only if this is the only session using net-log
     const hasNetLog = session.netLogPath && session.browserType === 'chrome';
@@ -1225,6 +1255,265 @@ for _ in 1...${clickCount} {
     const sessionIds = Array.from(this.sessions.keys());
     for (const sessionId of sessionIds) {
       await this.closeSession(sessionId);
+    }
+  }
+
+  // ==========================================================================
+  // Live Streaming Support
+  // ==========================================================================
+
+  /**
+   * Derive a browser stream ID from session info
+   */
+  private deriveBrowserStreamId(sessionId: string, browserId: string): string {
+    return `${sessionId}:browser:${browserId}`;
+  }
+
+  /**
+   * Get the LiveStreamControllerService lazily to avoid circular dependencies
+   */
+  private getLiveStreamControllerService(): LiveStreamControllerService | null {
+    try {
+      if (container.isRegistered('LiveStreamControllerService')) {
+        return container.resolve<LiveStreamControllerService>('LiveStreamControllerService');
+      }
+    } catch (error) {
+      console.warn('⚠️ [OSABrowserProvider] Failed to resolve LiveStreamControllerService:', error);
+    }
+    return null;
+  }
+
+  /**
+   * Get the StreamStateRepository lazily
+   */
+  private getStreamStateRepository(): StreamStateRepository | null {
+    try {
+      if (container.isRegistered('StreamStateRepository')) {
+        return container.resolve<StreamStateRepository>('StreamStateRepository');
+      }
+    } catch (error) {
+      console.warn('⚠️ [OSABrowserProvider] Failed to resolve StreamStateRepository:', error);
+    }
+    return null;
+  }
+
+  /**
+   * Start live streaming for a session
+   * Uses periodic screenshot capture to simulate screencast
+   */
+  async startLiveStream(session: OSASession): Promise<void> {
+    if (session.liveStream) {
+      return; // Already streaming
+    }
+
+    const liveStreamController = this.getLiveStreamControllerService();
+    if (!liveStreamController) {
+      console.warn(
+        '⚠️ [OSABrowserProvider] Cannot start live stream - LiveStreamControllerService not available'
+      );
+      return;
+    }
+
+    const streamId = this.deriveBrowserStreamId(session.sessionId, session.browserId);
+    const windowName = session.currentTitle || session.currentUrl || 'Browser';
+
+    try {
+      // Publish initial stream event
+      await liveStreamController.publishEvent(session.agentId, session.sessionId, {
+        streamId,
+        sessionId: session.sessionId,
+        agentId: session.agentId,
+        appId: 'browser',
+        appName: 'Browser',
+        windowId: session.browserId,
+        windowName,
+        timestamp: Date.now(),
+        status: 'running',
+      });
+
+      // Persist initial stream snapshot
+      const now = Date.now();
+      await liveStreamController.persistStreamSnapshot({
+        agentId: session.agentId,
+        sessionId: session.sessionId,
+        streamId,
+        streamType: 'browser',
+        snapshot: {
+          streamId,
+          sessionId: session.sessionId,
+          agentId: session.agentId,
+          appId: 'browser',
+          appName: 'Browser',
+          windowId: session.browserId,
+          windowName,
+          timestamp: now,
+          updatedAt: now,
+          status: 'running',
+          frames: [],
+        },
+      });
+
+      // Start periodic screenshot capture (every 2 seconds)
+      const intervalId = setInterval(() => {
+        void this.captureAndPublishFrame(session, streamId).catch(error => {
+          console.warn('⚠️ [OSABrowserProvider] Failed to capture live stream frame:', error);
+        });
+      }, 2000);
+
+      session.liveStream = {
+        streamId,
+        intervalId,
+      };
+
+      // Capture first frame immediately
+      void this.captureAndPublishFrame(session, streamId).catch(error => {
+        console.warn('⚠️ [OSABrowserProvider] Failed to capture initial frame:', error);
+      });
+
+      console.log(`🎥 [OSABrowserProvider] Live stream started for session ${session.sessionId}`);
+    } catch (error) {
+      console.warn(
+        `⚠️ [OSABrowserProvider] Failed to start live stream for ${session.sessionId}:`,
+        error
+      );
+    }
+  }
+
+  /**
+   * Stop live streaming for a session
+   */
+  private async stopLiveStream(session: OSASession): Promise<void> {
+    if (!session.liveStream) {
+      return;
+    }
+
+    const { streamId, intervalId } = session.liveStream;
+    session.liveStream = undefined;
+
+    // Stop the interval
+    clearInterval(intervalId);
+
+    const liveStreamController = this.getLiveStreamControllerService();
+    if (!liveStreamController) {
+      return;
+    }
+
+    const timestamp = Date.now();
+    const windowName = session.currentTitle || session.currentUrl || 'Browser';
+
+    // Publish stream ended event
+    await liveStreamController.publishEvent(session.agentId, session.sessionId, {
+      streamId,
+      sessionId: session.sessionId,
+      agentId: session.agentId,
+      appId: 'browser',
+      appName: 'Browser',
+      windowId: session.browserId,
+      windowName,
+      timestamp,
+      status: 'ended',
+    });
+
+    console.log(`🎥 [OSABrowserProvider] Live stream stopped for session ${session.sessionId}`);
+  }
+
+  /**
+   * Capture a screenshot and publish it as a live stream frame
+   */
+  private async captureAndPublishFrame(session: OSASession, streamId: string): Promise<void> {
+    if (!session.windowId) {
+      return;
+    }
+
+    const liveStreamController = this.getLiveStreamControllerService();
+    const streamStateRepository = this.getStreamStateRepository();
+    if (!liveStreamController || !streamStateRepository) {
+      return;
+    }
+
+    try {
+      const timestamp = Date.now();
+      const userDataPath = PathManager.getUserDataPath();
+      const framesDir = path.join(
+        userDataPath,
+        'agents',
+        session.agentId,
+        'sessions',
+        session.sessionId,
+        'browsers',
+        `browser-${session.browserId}`,
+        'live-stream',
+        'browser',
+        streamId
+      );
+
+      // Ensure directory exists
+      fs.mkdirSync(framesDir, { recursive: true });
+
+      const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+      const framePath = path.join(framesDir, filename);
+
+      // Capture screenshot using screencapture
+      await execAsync(`screencapture -l ${session.windowId} -o -x -t jpg "${framePath}"`);
+
+      // Check if file was created and has content
+      if (!fs.existsSync(framePath)) {
+        return;
+      }
+      const stats = fs.statSync(framePath);
+      if (stats.size === 0) {
+        fs.unlinkSync(framePath);
+        return;
+      }
+
+      // Build asset URI
+      const assetPath = `aglit-ai://session/agents/${session.agentId}/sessions/${session.sessionId}/browsers/browser-${session.browserId}/live-stream/browser/${encodeURIComponent(streamId)}/${filename}`;
+
+      // Update page info
+      try {
+        const commands = BROWSER_COMMANDS[session.browserType];
+        session.currentUrl = await this.runAppleScript(commands.getUrl(session.windowId));
+        session.currentTitle = await this.runAppleScript(commands.getTitle(session.windowId));
+      } catch {
+        // Ignore errors getting page info
+      }
+
+      const windowName = session.currentTitle || session.currentUrl || 'Browser';
+
+      // Build frame entry
+      const frameEntry: VisualFrame = {
+        type: 'visual',
+        path: assetPath,
+        timestamp,
+      };
+
+      // Update stream state with the frame
+      streamStateRepository.updateStream(session.agentId, session.sessionId, streamId, {
+        updatedAt: timestamp,
+        url: session.currentUrl,
+        windowName,
+        frames: [frameEntry],
+      });
+
+      // Publish live event with frame
+      await liveStreamController.publishEvent(session.agentId, session.sessionId, {
+        streamId,
+        sessionId: session.sessionId,
+        agentId: session.agentId,
+        appId: 'browser',
+        appName: 'Browser',
+        windowId: session.browserId,
+        windowName,
+        timestamp,
+        status: 'running',
+        frames: [frameEntry],
+      });
+    } catch (error) {
+      // Silently ignore frame capture errors (window may be minimized, etc.)
+      // Only log if verbose logging is enabled
+      if (process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true') {
+        console.warn(`⚠️ [OSABrowserProvider] Frame capture failed:`, error);
+      }
     }
   }
 

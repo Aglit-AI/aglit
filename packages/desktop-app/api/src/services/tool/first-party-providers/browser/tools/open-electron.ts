@@ -129,12 +129,12 @@ export class OpenElectronTool extends BaseBrowserTool {
       if (internalSessionId) {
         try {
           const streamId = enableStream ? `${sessionId}:electron` : undefined;
-          await this.browserService.getDebuggerSession(
-            internalSessionId,
+          await this.browserService.getDebuggerSession(internalSessionId, {
             agentId,
             sessionId,
-            streamId
-          );
+            browserId,
+            streamId,
+          });
           console.log(
             `🐛 [OpenElectron] CDP debugger session enabled for ${sessionId} (agent: ${agentId})`
           );
