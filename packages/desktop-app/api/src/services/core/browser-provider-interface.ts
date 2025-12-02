@@ -126,6 +126,7 @@ export interface BrowserProviderNavigateOptions {
   timeoutMs?: number;
   waitUntil?: 'load' | 'domcontentloaded' | 'networkidle';
   browserType?: string; // For OSA: 'chrome' | 'safari' | 'firefox' | 'edge'
+  agentId?: string; // Agent ID for live streaming
 }
 
 /**
