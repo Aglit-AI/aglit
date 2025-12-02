@@ -109,6 +109,13 @@ export class ClickTool extends BaseBrowserTool {
       }
 
       const browserId = this.getBrowserId(args, context);
+      const contextSessionId = context?.sessionId || 'default';
+
+      // Check if this is an OSA session (no-sandbox on macOS)
+      if (this.isOSASession(agentId, contextSessionId, browserId)) {
+        return this.executeClickWithOSA(args, context, agentId, browserId, contextSessionId);
+      }
+
       const session = this.getSessionForAgent(agentId, browserId, context);
       if (!session) {
         const missingIdText = `No active browser session found for this agent with browserId "${browserId}". Run the navigate tool first to create one.`;
@@ -314,5 +321,79 @@ Session: ${metadata.sessionId}`;
           ...annotation,
         }
       : null;
+  }
+
+  /**
+   * Execute click using OSA (AppleScript) browser for no-sandbox sessions on macOS
+   */
+  private async executeClickWithOSA(
+    args: any,
+    context: ToolExecutionContext | undefined,
+    agentId: string,
+    browserId: string,
+    sessionId: string
+  ): Promise<BrowserToolRunResult> {
+    console.log(
+      `🍎 [Click] Using OSA browser for click at (${args.x}, ${args.y}) (session: ${sessionId})`
+    );
+
+    const clickResult = await this.browserService.clickWithOSA(sessionId, args.x, args.y, {
+      clickType: 'left',
+    });
+
+    if (!clickResult.success) {
+      const result: CallToolResult = {
+        content: [
+          {
+            type: 'text',
+            text: `OSA click failed: ${clickResult.error || 'Unknown error'}`,
+          },
+        ],
+        isError: true,
+      };
+      return { result, skipAutomaticCapture: true };
+    }
+
+    // Wait after click if specified
+    const waitTime = args.waitAfter !== undefined ? args.waitAfter : 300;
+    if (waitTime > 0) {
+      await new Promise(resolve => setTimeout(resolve, waitTime));
+    }
+
+    // Get page info after click
+    const pageInfo = await this.browserService.getPageInfoWithOSA(sessionId);
+
+    const result: CallToolResult = {
+      content: [
+        {
+          type: 'text',
+          text: `Click successful at coordinates (${args.x}, ${args.y})
+
+Title: ${pageInfo.title}
+URL: ${pageInfo.url}
+Browser ID: ${browserId}
+Mode: OSA (AppleScript)
+
+Session: ${sessionId}`,
+        },
+      ],
+      isError: false,
+      _meta: {
+        action: 'click',
+        browserId,
+        agentId,
+        x: args.x,
+        y: args.y,
+        url: pageInfo.url,
+        title: pageInfo.title,
+        mode: 'osa',
+      },
+    };
+
+    return {
+      result,
+      sessionId,
+      skipAutomaticCapture: true, // OSA doesn't have automatic capture
+    };
   }
 }

@@ -1,7 +1,5 @@
 import { ToolId } from '@aglit-ai/types';
 
-export const SUGGEST_FOLLOW_UP_TOOL_ID = 'p1_system_suggest_follow_up' as ToolId;
-
 /**
  * Baseline tool coverage for power-user desktop agents.
  * Mirrors the Software Engineer agent and is shared with other desktop-first personas.
@@ -36,7 +34,6 @@ export const SOFTWARE_ENGINEERING_TOOL_IDS: ToolId[] = [
   'p1_file_delete',
   // Desktop tools
   'p1_desktop_get_displays',
-  'p1_desktop_list_applications',
   'p1_app_open',
   'p1_app_click',
   'p1_app_type',
@@ -48,5 +45,4 @@ export const SOFTWARE_ENGINEERING_TOOL_IDS: ToolId[] = [
   'p1_desktop_move_cursor',
   'p1_desktop_get_cursor_position',
   'p1_app_accessibility_tree',
-  SUGGEST_FOLLOW_UP_TOOL_ID,
 ];

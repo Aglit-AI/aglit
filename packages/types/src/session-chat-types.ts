@@ -170,6 +170,7 @@ export interface ToolExecutionRecord {
   approvalStatus?: 'pending' | 'approved' | 'rejected'; // Approval state
   provider?: string; // Provider that emitted this tool execution (claude, mcp, etc.)
   hiddenFromConversation?: boolean; // Whether this execution should be hidden from conversation prefills
+  source?: 'user' | 'automation'; // Origin of the tool execution (user = interact mode, automation = agent)
 }
 
 /**

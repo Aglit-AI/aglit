@@ -1,7 +1,5 @@
 import type { ToolId } from '@aglit-ai/types';
 
-const SUGGEST_FOLLOW_UP_TOOL_ID = 'p1_system_suggest_follow_up' as ToolId;
-
 export const BUILDER_TERMINAL_TOOL_IDS: ToolId[] = [
   'p1_terminal_open_terminal',
   'p1_terminal_terminal_type',
@@ -37,7 +35,6 @@ export const BUILDER_BROWSER_TOOL_IDS: ToolId[] = [
 
 export const BUILDER_DESKTOP_TOOL_IDS = [
   'p1_desktop_get_displays',
-  'p1_desktop_list_applications',
   'p1_app_open',
   'p1_app_visual_analysis',
   'p1_app_click',
@@ -54,7 +51,4 @@ export const BUILDER_DESKTOP_TOOL_IDS = [
 ] as ToolId[];
 
 // Shared system tools surfaced across all builders and orchestrator agents.
-export const BUILDER_EVALUATION_TOOL_IDS = [
-  'p1_system_finalize_task',
-  SUGGEST_FOLLOW_UP_TOOL_ID,
-] as ToolId[];
+export const BUILDER_EVALUATION_TOOL_IDS = ['p1_system_finalize_task'] as ToolId[];

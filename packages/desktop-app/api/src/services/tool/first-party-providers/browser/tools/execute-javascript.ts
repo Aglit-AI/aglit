@@ -96,6 +96,13 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
 
     try {
       agentId = this.resolveAgentId(args, context);
+      const contextSessionId = context?.sessionId || 'default';
+
+      // Check if this is an OSA session (no-sandbox on macOS)
+      if (this.isOSASession(agentId, contextSessionId, browserId)) {
+        return this.executeJavaScriptWithOSA(args, context, agentId, browserId, contextSessionId);
+      }
+
       const session = this.getSessionForAgent(agentId, browserId, context);
       if (!session) {
         const result: CallToolResult = {
@@ -534,5 +541,118 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         skipAutomaticCapture: true,
       };
     }
+  }
+
+  /**
+   * Execute JavaScript using OSA (AppleScript) browser for no-sandbox sessions on macOS
+   */
+  private async executeJavaScriptWithOSA(
+    args: any,
+    context: ToolExecutionContext | undefined,
+    agentId: string,
+    browserId: string,
+    sessionId: string
+  ): Promise<BrowserToolRunResult> {
+    const code = args.code;
+    const startTime = Date.now();
+
+    console.log(
+      `🍎 [ExecuteJavaScript] Using OSA browser for JavaScript execution (session: ${sessionId})`
+    );
+
+    const jsResult = await this.browserService.executeJavaScriptWithOSA(sessionId, code);
+
+    const executionTime = Date.now() - startTime;
+
+    if (!jsResult.success) {
+      const result: CallToolResult = {
+        content: [
+          {
+            type: 'text',
+            text: `OSA JavaScript execution failed: ${jsResult.error || 'Unknown error'}`,
+          },
+        ],
+        isError: true,
+        _meta: {
+          action: 'execute_javascript',
+          browserId,
+          agentId,
+          mode: 'osa',
+        },
+      };
+      return { result, skipAutomaticCapture: true };
+    }
+
+    // Get page info after execution
+    const pageInfo = await this.browserService.getPageInfoWithOSA(sessionId);
+
+    const scriptPreviewLine = (() => {
+      if (typeof code !== 'string' || code.trim().length === 0) {
+        return '';
+      }
+      const firstLine = code.split('\n').find((line: string) => line.trim().length > 0) ?? code;
+      const trimmed = firstLine.trim();
+      const maxLength = 80;
+      return trimmed.length > maxLength ? `${trimmed.slice(0, maxLength)}…` : trimmed;
+    })();
+
+    const rawReasonText = extractReasonFromArgs(args, '');
+    const hasExplicitReason = rawReasonText && rawReasonText !== 'Browser action';
+    const reasonForDisplay = hasExplicitReason ? rawReasonText : '';
+
+    const annotationText = reasonForDisplay
+      ? `JavaScript: ${reasonForDisplay}`
+      : scriptPreviewLine
+        ? `JavaScript: ${scriptPreviewLine}`
+        : 'JavaScript';
+
+    // Build structured JSON response
+    const structuredResponse: Record<string, unknown> = {
+      result: jsResult.returnValue,
+      success: true,
+      mode: 'osa',
+      executionTime,
+      pageInfo: {
+        title: pageInfo.title,
+        url: pageInfo.url,
+      },
+    };
+
+    const responseText = JSON.stringify(structuredResponse, null, 2);
+
+    const result: CallToolResult = {
+      content: [
+        {
+          type: 'text',
+          text: responseText,
+        },
+      ],
+      isError: false,
+      _meta: {
+        action: 'execute_javascript',
+        script: code,
+        reason: reasonForDisplay,
+        toolReason: annotationText,
+        browserId,
+        agentId,
+        url: pageInfo.url,
+        title: pageInfo.title,
+        executionTime,
+        success: true,
+        mode: 'osa',
+        annotation: {
+          type: 'execute_javascript',
+          label: 'JavaScript',
+          text: annotationText,
+          preview: scriptPreviewLine || undefined,
+        },
+      },
+    };
+
+    return {
+      result,
+      sessionId,
+      skipAutomaticCapture: true, // OSA doesn't have automatic capture
+    };
   }
 }

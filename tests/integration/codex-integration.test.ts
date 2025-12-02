@@ -3,23 +3,29 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, jest } from '@jest/globals';
-import { CodexToolProvider } from '../../electron/tools/providers/codex/codex-tool-provider';
-import { ToolRegistry } from '../../electron/tools/tool-registry';
-import { AgentManagementService } from '../../electron/routers/services/agent-management-service';
+import { CodexToolProvider } from '../../packages/desktop-app/electron/tools/providers/codex/codex-tool-provider';
+import { ToolRegistry } from '../../packages/desktop-app/electron/tools/tool-registry';
+import { AgentManagementService } from '../../packages/desktop-app/electron/routers/services/agent-management-service';
 
 // Mock the tool registry for integration testing
+type MockTool = {
+  execute: jest.MockedFunction<(args: any) => Promise<any>>;
+};
+
 class MockToolRegistry extends ToolRegistry {
-  private mockTools: Map<string, any> = new Map();
+  private mockTools: Map<string, MockTool> = new Map();
 
   constructor() {
     super();
     // Mock terminal tools for testing
-    this.mockTools.set('terminal_type', {
-      execute: jest.fn().mockResolvedValue({
+    const terminalTool: MockTool = {
+      execute: jest.fn(async () => ({
         content: [{ type: 'text', text: 'Mock command output' }],
         isError: false
-      })
-    });
+      }))
+    };
+
+    this.mockTools.set('terminal_type', terminalTool);
   }
 
   async executeTool(toolName: string, args: any): Promise<any> {
@@ -269,22 +275,19 @@ describe('Codex System Integration', () => {
 
     it('should handle tool execution errors gracefully', async () => {
       // Mock an error in the underlying tool registry
-      const originalExecuteTool = toolRegistry.executeTool;
-      toolRegistry.executeTool = jest.fn().mockRejectedValue(new Error('Mock execution error'));
+      const executeSpy = jest
+        .spyOn(toolRegistry, 'executeTool')
+        .mockRejectedValue(new Error('Mock execution error'));
 
-      const result = await codexProvider.executeTool(
-        'codex_execute',
-        {
-          prompt: 'Test error handling',
-          agentId: 'software-engineer-agent'
-        }
-      );
+      const result = await codexProvider.executeTool('codex_execute', {
+        prompt: 'Test error handling',
+        agentId: 'software-engineer-agent'
+      });
 
       expect(result).toBeDefined();
       expect(result.isError).toBe(true);
 
-      // Restore original method
-      toolRegistry.executeTool = originalExecuteTool;
+      executeSpy.mockRestore();
     });
 
     it('should handle invalid configuration scopes', async () => {
@@ -330,7 +333,8 @@ describe('Codex System Integration', () => {
     it('should validate commands against security settings', async () => {
       const codexTool = codexProvider.getTool('codex_execute');
 
-      if (codexTool && typeof codexTool.validateWithSecurity === 'function') {
+      const validator = codexTool?.validateWithSecurity;
+      if (typeof validator === 'function') {
         const securitySettings = {
           cliFlags: ['--scope', 'project'],
           timeout: 300,
@@ -343,7 +347,7 @@ describe('Codex System Integration', () => {
 
         // Valid command
         expect(() => {
-          codexTool.validateWithSecurity(
+          validator(
             { prompt: 'npm install', command: 'npm install' },
             securitySettings
           );
@@ -351,7 +355,7 @@ describe('Codex System Integration', () => {
 
         // Invalid command
         expect(() => {
-          codexTool.validateWithSecurity(
+          validator(
             { prompt: 'rm -rf /', command: 'rm -rf /' },
             securitySettings
           );
@@ -359,7 +363,7 @@ describe('Codex System Integration', () => {
 
         // Invalid directory
         expect(() => {
-          codexTool.validateWithSecurity(
+          validator(
             { prompt: 'ls /etc', workingDirectory: '/etc/nginx' },
             securitySettings
           );

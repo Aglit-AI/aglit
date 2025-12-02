@@ -2107,6 +2107,7 @@ export class AgentManagementService {
       const toolStartIso = new Date(toolStartTimeMs).toISOString();
       const hideToolExecutionFromConversation = this.shouldHideToolExecutionFromConversation(_meta);
 
+      const toolSource = _meta?.source === 'user' ? 'user' : 'automation';
       const baseMetadata: Record<string, unknown> = {
         provider: 'mcp',
         agentId,
@@ -2116,6 +2117,7 @@ export class AgentManagementService {
         isExecuting: true,
         hiddenFromConversation: hideToolExecutionFromConversation,
         hidden_from_conversation: hideToolExecutionFromConversation,
+        source: toolSource,
       };
       baseMetadataForNonStreaming = baseMetadata;
 

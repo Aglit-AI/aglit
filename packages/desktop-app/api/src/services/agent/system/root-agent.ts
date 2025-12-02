@@ -338,11 +338,6 @@ export const ROOT_AGENT: AgentConfig = {
   securityConfig: {
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
   },
-  toolIdToAgentSpecificToolContext: {
-    // Require explicit approval for installing applications
-    p1_desktop_install_app: {
-      x_aglit_ai_requires_approval: true,
-    },
-  },
+  toolIdToAgentSpecificToolContext: {},
   hidden: false,
 };

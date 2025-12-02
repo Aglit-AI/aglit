@@ -129,9 +129,11 @@ class PythonInstaller {
         return false;
       }
 
-      this.log('📦 Running Python installer (may prompt for your password)...');
+      this.log('📦 Running Python installer (will prompt for your password)...');
+      // Use osascript to show native macOS admin dialog instead of sudo TTY prompt
+      // This works properly when running from Electron/GUI context
       const installResult = await this.runCommand(
-        `sudo /usr/sbin/installer -pkg "${downloadPath}" -target /`,
+        `osascript -e 'do shell script "/usr/sbin/installer -pkg \\"${downloadPath}\\" -target /" with administrator privileges'`,
         { allowFail: true }
       );
 

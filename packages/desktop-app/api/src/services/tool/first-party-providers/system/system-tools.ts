@@ -32,11 +32,11 @@ import { CreateTaskTool } from './tools/create-task-tool';
 import { DeleteTaskTool } from './tools/delete-task-tool';
 import { ListTasksTool } from './tools/list-tasks-tool';
 import { SpeakTool } from './tools/speak-tool';
-import { SuggestFollowUpTool } from './tools/suggest-followup-tool';
 import { UpdateTaskTool } from './tools/update-task-tool';
 import { ViewTaskTool } from './tools/view-task-tool';
 import { WaitTool } from './tools/wait-tool';
 import { readAgentMemories, writeAgentMemories } from '../../../agent/agent-memory-storage';
+const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 
 /**
  * NOTE: The following tool IDs are used by the *remote MCP server only*:
@@ -62,7 +62,6 @@ export class SystemToolsProvider {
   name = 'System';
   requiresAuth = false;
   private speakTool: SpeakTool;
-  private suggestFollowUpTool: SuggestFollowUpTool;
   private createChatTool: CreateChatTool;
   private createChatsTool: CreateChatsTool;
   private waitTool: WaitTool;
@@ -81,7 +80,6 @@ export class SystemToolsProvider {
     @inject(TaskService) private readonly taskService: TaskService
   ) {
     this.speakTool = new SpeakTool();
-    this.suggestFollowUpTool = new SuggestFollowUpTool();
     this.createChatTool = new CreateChatTool(
       this.agentService,
       this.sessionManager,
@@ -181,6 +179,17 @@ export class SystemToolsProvider {
             description:
               'Optional rewrite of the agent’s memory (max 5KB). Mention session IDs, reused assets, or lessons so future sessions can refer back to them.',
           },
+          followUpSuggestions: {
+            type: 'array',
+            description:
+              'Optional list of follow-up actions (1-6 items) for the user to take after finalization.',
+            minItems: 1,
+            maxItems: MAX_FOLLOW_UP_SUGGESTIONS,
+            items: {
+              type: 'string',
+              description: 'Short, actionable suggestion (e.g., "Open the PR for review").',
+            },
+          },
         },
         required: ['summary'],
       },
@@ -229,7 +238,6 @@ export class SystemToolsProvider {
         },
       },
       finalizeTool,
-      this.toProviderTool(this.suggestFollowUpTool),
       this.toProviderTool(this.waitTool),
     ];
 
@@ -277,9 +285,6 @@ export class SystemToolsProvider {
 
       case 'p1_system_speak':
         return this.speakTool.execute(args, context);
-
-      case 'p1_system_suggest_follow_up':
-        return this.suggestFollowUpTool.execute(args, context);
 
       case 'p1_system_create_chat':
         return this.createChatTool.execute(args, context);
@@ -539,7 +544,10 @@ export class SystemToolsProvider {
         metadata,
         agentId: overrideAgentId,
         memories: memoryInput,
+        followUpSuggestions: camelFollowUpInput,
+        follow_up_suggestions: legacyFollowUpInput,
       } = args;
+      const followUpInput = camelFollowUpInput ?? (legacyFollowUpInput as unknown);
 
       if (!summary && !feedback) {
         return {
@@ -555,6 +563,26 @@ export class SystemToolsProvider {
 
       const normalizedScore = this.normalizeOverallScore(overallScore);
       const resolvedMetadata = this.ensurePlainObject(metadata);
+      const followUpSuggestions = this.sanitizeFollowUpSuggestions(followUpInput);
+
+      const followUpProvided =
+        Object.prototype.hasOwnProperty.call(args, 'followUpSuggestions') ||
+        Object.prototype.hasOwnProperty.call(args, 'follow_up_suggestions');
+
+      if (followUpProvided) {
+        if (followUpSuggestions.length === 0) {
+          return {
+            content: [
+              {
+                type: 'text',
+                text: 'followUpSuggestions must contain at least one non-empty string',
+              },
+            ],
+            isError: true,
+          };
+        }
+      }
+
       const targetAgentId = (overrideAgentId || context?.agentId || 'unknown').toString();
       const targetAgent = await this.agentService.getAgent(targetAgentId).catch(() => null);
       const memorySettingEnabled = targetAgent?.memoryEnabled !== false;
@@ -569,6 +597,7 @@ export class SystemToolsProvider {
         overallScore: normalizedScore,
         memoryRewrite: Boolean(memoryInput),
         memoryEnabled: memorySettingEnabled,
+        followUpSuggestionCount: followUpSuggestions.length,
       });
 
       const enrichedMetadata: Record<string, any> = {
@@ -586,6 +615,10 @@ export class SystemToolsProvider {
 
       if (normalizedScore !== undefined) {
         enrichedMetadata.overallScore = normalizedScore;
+      }
+
+      if (followUpSuggestions.length > 0) {
+        enrichedMetadata.followUpSuggestions = followUpSuggestions;
       }
 
       const evaluationEntry = await this.evaluationService.submitEvaluation(
@@ -636,12 +669,17 @@ export class SystemToolsProvider {
         : memoryNote
           ? `\nMemory rewrite skipped: ${memoryNote}`
           : '';
+      const followUpSection =
+        followUpSuggestions.length > 0
+          ? `\nSuggested follow-up actions:\n${followUpSuggestions.map(item => `• ${item}`).join('\n')}`
+          : '';
 
       const confirmationMessage = `✅ Feedback submitted successfully!
 
 Feedback ID: ${evaluationEntry.id}
 Agent: ${targetAgentId}
 Summary: ${summary}${scoreLine}${toolLine}${historyLine}${memoryLine}
+${followUpSection}
 
 Feedback: ${feedback || 'N/A'}
 
@@ -671,9 +709,11 @@ Thank you for helping improve the system!`;
             sessionId: context?.sessionId,
             timestamp: evaluationEntry.createdAt,
             metadata: enrichedMetadata,
+            followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
           },
           memoriesStored,
           memoryNote,
+          followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
         },
       };
     } catch (error) {
@@ -712,6 +752,33 @@ Thank you for helping improve the system!`;
     }
 
     return Math.max(0, Math.min(1, normalized));
+  }
+
+  private sanitizeFollowUpSuggestions(value: unknown): string[] {
+    if (!Array.isArray(value)) {
+      return [];
+    }
+
+    const seen = new Set<string>();
+    const normalized: string[] = [];
+
+    value.forEach(entry => {
+      if (typeof entry !== 'string') {
+        return;
+      }
+      const trimmed = entry.trim();
+      if (!trimmed) {
+        return;
+      }
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) {
+        return;
+      }
+      seen.add(key);
+      normalized.push(trimmed);
+    });
+
+    return normalized.slice(0, MAX_FOLLOW_UP_SUGGESTIONS);
   }
 
   // ─────────────────────────────────────────────────────────────

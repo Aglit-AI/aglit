@@ -10,7 +10,6 @@ import { ErrorToastContainer } from './components/ErrorToast';
 import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
-import { DependencySetupDialog } from './components/setup/DependencySetupDialog';
 import { ProviderSetupDialog } from './components/setup/ProviderSetupDialog';
 import { getApiBaseUrl } from './config/api';
 import api from './hooks/api';
@@ -30,12 +29,7 @@ import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/T
 import { View, usePageStore } from './stores/pageStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import './utils/debugHelpers';
-import {
-  type SetupStepKey,
-  determineInitialSetupStep,
-  fetchDependencySetupStatus,
-  fetchProviderSetupStatus,
-} from './utils/setupChecks';
+import { type SetupStepKey, fetchProviderSetupStatus } from './utils/setupChecks';
 
 const resolveSkipSetupFlag = (): boolean => {
   if (
@@ -122,9 +116,9 @@ export default function App() {
 
   // Guided setup stepper
   const [showProviderSetupDialog, setShowProviderSetupDialog] = useState(false);
-  const [showDependencySetupDialog, setShowDependencySetupDialog] = useState(false);
   const [initialSetupChecked, setInitialSetupChecked] = useState(false);
   const [skipSetupFlag, setSkipSetupFlag] = useState(() => resolveSkipSetupFlag());
+  const dependencyInstallTriggeredRef = useRef(false);
 
   // Authentication state
   const { isAuthenticated, isAuthResolved } = useAuth();
@@ -171,11 +165,44 @@ export default function App() {
   // Subscription sync
   const { syncNow } = useSubscriptionSync();
 
-  // Evaluate whether the guided setup should be shown
+  // Trigger background dependency installation on app load
+  useEffect(() => {
+    if (dependencyInstallTriggeredRef.current) {
+      return;
+    }
+
+    dependencyInstallTriggeredRef.current = true;
+
+    // Fire and forget - install dependencies in background without blocking
+    const triggerBackgroundInstall = async () => {
+      try {
+        const response = await api.call<{ success: boolean; installId?: string }>({
+          method: 'POST',
+          path: '/system/setup/dependencies/install-all',
+        });
+        if (response?.success && response.installId) {
+          console.log('ℹ️ [App] Background dependency install started:', response.installId);
+        }
+      } catch (error) {
+        // Silent failure - dependencies can be installed later from settings
+        console.warn('⚠️ [App] Background dependency install failed to start:', error);
+      }
+    };
+
+    // Delay slightly to not compete with critical startup tasks
+    const installTimer = setTimeout(() => {
+      triggerBackgroundInstall();
+    }, 3000);
+
+    return () => {
+      clearTimeout(installTimer);
+    };
+  }, []);
+
+  // Evaluate whether the guided setup should be shown (provider setup only now)
   useEffect(() => {
     if (skipSetupFlag) {
       setShowProviderSetupDialog(false);
-      setShowDependencySetupDialog(false);
       if (!initialSetupChecked) {
         setInitialSetupChecked(true);
       }
@@ -189,19 +216,13 @@ export default function App() {
     const setupCheckTimer = setTimeout(() => {
       const runInitialSetupCheck = async () => {
         try {
-          const [providerStatus, dependencyStatus] = await Promise.all([
-            fetchProviderSetupStatus(),
-            fetchDependencySetupStatus(),
-          ]);
+          const providerStatus = await fetchProviderSetupStatus();
 
-          const initialStep = determineInitialSetupStep(providerStatus, dependencyStatus);
-          if (initialStep === 'provider') {
+          // Only show provider setup if no providers are configured or authenticated
+          if (!providerStatus.providerConfigured || !providerStatus.providerAuthenticated) {
             setShowProviderSetupDialog(true);
-          } else if (initialStep === 'dependencies') {
-            setShowDependencySetupDialog(true);
           } else {
             setShowProviderSetupDialog(false);
-            setShowDependencySetupDialog(false);
           }
         } catch (error) {
           console.warn('⚠️ [App] Failed to evaluate setup status:', error);
@@ -578,18 +599,13 @@ export default function App() {
     setShowProviderSetupDialog(false);
   }, []);
 
-  const handleCloseDependencySetup = useCallback(() => {
-    setShowDependencySetupDialog(false);
-  }, []);
-
   useEffect(() => {
     (window as any).openSetupStepper = (options?: { step?: SetupStepKey }) => {
       const target = options?.step ?? 'provider';
       if (target === 'provider') {
         setShowProviderSetupDialog(true);
-      } else if (target === 'dependencies') {
-        setShowDependencySetupDialog(true);
       }
+      // Dependencies now install automatically in background - no dialog needed
     };
 
     return () => {
@@ -738,14 +754,6 @@ export default function App() {
           <ProviderSetupDialog
             isOpen={showProviderSetupDialog}
             onClose={handleCloseProviderSetup}
-          />
-        )}
-
-        {initialSetupChecked && showDependencySetupDialog && (
-          <DependencySetupDialog
-            isOpen={showDependencySetupDialog}
-            onClose={handleCloseDependencySetup}
-            onComplete={handleCloseDependencySetup}
           />
         )}
 

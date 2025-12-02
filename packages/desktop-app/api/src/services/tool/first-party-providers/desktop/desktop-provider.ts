@@ -17,8 +17,6 @@ import { DesktopClickTool } from './tools/desktop-click';
 import { DragTool } from './tools/drag';
 import { GetCursorPositionTool } from './tools/get-cursor-position';
 import { GetDisplaysTool } from './tools/get-displays';
-import { InstallAppTool } from './tools/install-app';
-import { ListApplicationsTool } from './tools/list-applications';
 import { ListOpenApplicationsTool } from './tools/list-open-applications';
 import { MoveCursorTool } from './tools/move-cursor';
 import { DesktopScrollTool } from './tools/scroll';
@@ -122,9 +120,7 @@ export class DesktopProvider {
       MoveCursorTool,
       GetDisplaysTool,
       GetCursorPositionTool,
-      ListApplicationsTool,
       ListOpenApplicationsTool,
-      InstallAppTool,
     ]);
 
     logger.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);

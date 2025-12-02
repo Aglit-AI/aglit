@@ -4,8 +4,6 @@ import { DEFAULT_TERMINAL_PROFILE_IDS } from '../terminal-profiles';
 
 const OUTREACH_ASSISTANT_BROWSER_PROFILE_ID = DEFAULT_BROWSER_PROFILE_IDS.LINKEDIN_GMAIL;
 const OUTREACH_ASSISTANT_TERMINAL_PROFILE_ID = DEFAULT_TERMINAL_PROFILE_IDS.SESSION_HOME_READ_WRITE;
-const SUGGEST_FOLLOW_UP_TOOL_ID = 'p1_system_suggest_follow_up' as ToolId;
-
 export const OUTREACH_ASSISTANT_AGENT: AgentConfig = {
   id: 'outreach-assistant-agent',
   name: 'Outreacher',
@@ -102,8 +100,6 @@ export const OUTREACH_ASSISTANT_AGENT: AgentConfig = {
 
     // Desktop tools for opening applications
     'p1_app_open',
-    'p1_desktop_list_applications',
     'p1_desktop_get_displays',
-    SUGGEST_FOLLOW_UP_TOOL_ID,
   ] as ToolId[],
 };

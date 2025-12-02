@@ -229,6 +229,13 @@ export class BrowserViewTool extends BaseBrowserTool {
 
     try {
       const agentId = this.resolveAgentId(args, context);
+      const contextSessionId = context?.sessionId || 'default';
+
+      // Check if this is an OSA session (no-sandbox on macOS)
+      if (this.isOSASession(agentId, contextSessionId, browserId)) {
+        return this.executeViewWithOSA(args, context, agentId, browserId, contextSessionId, reason);
+      }
+
       const session = this.getSessionForAgent(agentId, browserId, context);
       if (!session) {
         const result: CallToolResult = {
@@ -402,5 +409,118 @@ export class BrowserViewTool extends BaseBrowserTool {
         skipAutomaticCapture: true,
       };
     }
+  }
+
+  /**
+   * Execute view using OSA (AppleScript) browser for no-sandbox sessions on macOS
+   */
+  private async executeViewWithOSA(
+    args: any,
+    context: ToolExecutionContext | undefined,
+    agentId: string,
+    browserId: string,
+    sessionId: string,
+    reason: string
+  ): Promise<BrowserToolRunResult> {
+    console.log(`🍎 [BrowserView] Using OSA browser for screenshot (session: ${sessionId})`);
+
+    // Create temp path for screenshot
+    const tempDir = path.join(os.tmpdir(), 'aglit-osa-screenshots');
+    await fs.mkdir(tempDir, { recursive: true });
+    const screenshotPath = path.join(tempDir, `osa-screenshot-${Date.now()}.png`);
+
+    const screenshotResult = await this.browserService.screenshotWithOSA(sessionId, screenshotPath);
+
+    if (!screenshotResult.success) {
+      const result: CallToolResult = {
+        content: [
+          {
+            type: 'text',
+            text: `OSA screenshot failed: ${screenshotResult.error || 'Unknown error'}`,
+          },
+        ],
+        isError: true,
+        _meta: {
+          action: 'view_browser',
+          browserId,
+          agentId,
+          mode: 'osa',
+        },
+      };
+      return { result, skipAutomaticCapture: true };
+    }
+
+    // Get page info
+    const pageInfo = await this.browserService.getPageInfoWithOSA(sessionId);
+
+    let fileSizeLabel = 'unknown size';
+    try {
+      const stats = await fs.stat(screenshotPath);
+      const kilobytes = stats.size / 1024;
+      fileSizeLabel = `${kilobytes.toFixed(1)} KB`;
+    } catch {
+      // Best effort only
+    }
+
+    const mimeType = 'image/png';
+
+    const summaryLines = [
+      `📸 Browser screenshot captured (OSA)`,
+      `URL: ${pageInfo.url}`,
+      `Title: ${pageInfo.title}`,
+      `Browser ID: ${browserId}`,
+      `Session: ${sessionId}`,
+      `Size: ${fileSizeLabel}`,
+      `File: ${screenshotPath}`,
+      '',
+      'Mode: OSA (AppleScript)',
+    ];
+    const summary = summaryLines.join('\n');
+
+    const content: CallToolResult['content'] = [
+      {
+        type: 'resource_link',
+        name: pageInfo.title ? `Browser screenshot – ${pageInfo.title}` : 'Browser screenshot',
+        uri: screenshotPath,
+        description: 'Captured browser screenshot for visual inspection.',
+        _meta: {
+          'x-type-subtype': 'image',
+          browserId,
+          sessionId,
+          screenshotPath,
+          mimeType,
+          url: pageInfo.url,
+          title: pageInfo.title,
+          mode: 'osa',
+        },
+      },
+      {
+        type: 'text',
+        text: summary,
+      },
+    ];
+
+    const result: CallToolResult = {
+      content,
+      isError: false,
+      _meta: {
+        action: 'view_browser',
+        visualTarget: 'browser',
+        toolReason: reason || `View browser: ${pageInfo.url}`,
+        browserId,
+        sessionId,
+        url: pageInfo.url,
+        title: pageInfo.title,
+        screenshotPath,
+        mode: 'osa',
+      },
+    };
+
+    return {
+      result,
+      sessionId,
+      captureUrl: pageInfo.url,
+      skipAutomaticCapture: true,
+    };
   }
 }

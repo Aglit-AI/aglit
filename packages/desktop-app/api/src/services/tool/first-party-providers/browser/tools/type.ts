@@ -125,6 +125,13 @@ Examples:
 
     try {
       const agentId = this.resolveAgentId(args, context);
+      const contextSessionId = context?.sessionId || 'default';
+
+      // Check if this is an OSA session (no-sandbox on macOS)
+      if (this.isOSASession(agentId, contextSessionId, browserId)) {
+        return this.executeTypeWithOSA(args, context, agentId, browserId, contextSessionId);
+      }
+
       const session = this.getSessionForAgent(agentId, browserId, context);
       if (!session) {
         const result: CallToolResult = {
@@ -313,5 +320,84 @@ Session: ${metadata.sessionId}`;
         skipAutomaticCapture: true,
       };
     }
+  }
+
+  /**
+   * Execute type using OSA (AppleScript) browser for no-sandbox sessions on macOS
+   */
+  private async executeTypeWithOSA(
+    args: any,
+    context: ToolExecutionContext | undefined,
+    agentId: string,
+    browserId: string,
+    sessionId: string
+  ): Promise<BrowserToolRunResult> {
+    console.log(`🍎 [Type] Using OSA browser for typing "${args.text}" (session: ${sessionId})`);
+
+    const typeResult = await this.browserService.typeWithOSA(sessionId, args.text, {
+      pressEnter: args.pressEnter || false,
+      clearBeforeType: args.clearBeforeType !== undefined ? Boolean(args.clearBeforeType) : true,
+    });
+
+    if (!typeResult.success) {
+      const result: CallToolResult = {
+        content: [
+          {
+            type: 'text',
+            text: `OSA type failed: ${typeResult.error || 'Unknown error'}`,
+          },
+        ],
+        isError: true,
+      };
+      return { result, skipAutomaticCapture: true };
+    }
+
+    // Wait after typing if specified
+    const waitTime = args.waitAfter !== undefined ? args.waitAfter : 300;
+    if (waitTime > 0) {
+      await new Promise(resolve => setTimeout(resolve, waitTime));
+    }
+
+    // Get page info after typing
+    const pageInfo = await this.browserService.getPageInfoWithOSA(sessionId);
+
+    const previewText =
+      typeof args.text === 'string'
+        ? args.text.length > 120
+          ? `${args.text.slice(0, 120)}…`
+          : args.text
+        : '';
+
+    const result: CallToolResult = {
+      content: [
+        {
+          type: 'text',
+          text: `Typing completed: "${previewText}"
+
+Title: ${pageInfo.title}
+URL: ${pageInfo.url}
+Browser ID: ${browserId}
+Mode: OSA (AppleScript)
+
+Session: ${sessionId}`,
+        },
+      ],
+      isError: false,
+      _meta: {
+        action: 'type',
+        browserId,
+        agentId,
+        text: args.text,
+        url: pageInfo.url,
+        title: pageInfo.title,
+        mode: 'osa',
+      },
+    };
+
+    return {
+      result,
+      sessionId,
+      skipAutomaticCapture: true, // OSA doesn't have automatic capture
+    };
   }
 }

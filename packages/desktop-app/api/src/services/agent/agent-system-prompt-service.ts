@@ -1,18 +1,15 @@
-import type { AgentAsset, AgentConfig, ToolId } from '@aglit-ai/types';
+import type { AgentAsset, AgentConfig } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
 // Shared finalize tool description
 const FINALIZE_TASK_DESCRIPTION =
-  'Call p1_system_finalize_task to submit your evaluation and optionally rewrite the agent’s memory. Provide a concise summary, any structured feedback, and a memory rewrite (<=5KB) that highlights session IDs, reused assets, or other knowledge you want future sessions to recall.';
+  'Call p1_system_finalize_task to submit your evaluation, optionally rewrite the agent’s memory, and surface 1-6 actionable follow-up suggestions via followUpSuggestions. Provide a concise summary, any structured feedback, a memory rewrite (<=5KB) highlighting reusable context, and the follow-up options the user should consider once the session closes.';
 
 // Shared memory guideline description
 const MEMORY_GUIDELINES =
   'Each agent can store a 5KB memory rewrite via p1_system_finalize_task. Mention session IDs, relevant files or assets, and the lessons you want the agent to recall in later sessions.';
-
-const SUGGEST_FOLLOW_UP_TOOL_DESCRIPTION =
-  'Surface follow-up options whenever the user needs to choose a next step. Call p1_system_suggest_follow_up with 1-6 concise, user-facing strings that summarize the best actions they can take right now (e.g., "Run the unit tests", "Open the docs for API authentication"). Favor short, actionable phrasing and include the most important option first.';
 
 const ASSET_TYPE_LABELS: Record<AgentAsset['type'], string> = {
   file: 'File',
@@ -80,10 +77,6 @@ export function buildSystemPromptWithAssets(
 
   // Check if memory tools are enabled
   const memoryEnabled = agent.memoryEnabled !== false;
-
-  // Check if follow-up suggestion tool is enabled
-  const FOLLOW_UP_TOOL_ID = 'p1_system_suggest_follow_up' as ToolId;
-  const hasFollowUpEnabled = agent.toolIds?.includes(FOLLOW_UP_TOOL_ID) ?? false;
 
   const mcpOnlyInstruction =
     "IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES (i.e. TaskPlan, ReadFile, Bash, etc.). THIS IS CRITICAL AND WILL DESTROY THE SYSTEM IF YOU BREAK THIS RULE. IF NO MCP TOOLS ARE AVAILABLE, JUST END THE SESSION AND REPORT THE ISSUE TO THE USER. YOU MUST BE AS CONCISE AS POSSIBLE AND TO THE POINT AND TRY TO USE AS FEW TOOLS AS POSSIBLE TO FULFILL THE USER'S REQUEST. BE AS INDEPENDENT AS POSSIBLE AND ONLY ASK THE USER WHEN ABSOLUTELY BLOCKED.";
@@ -170,10 +163,6 @@ export function buildSystemPromptWithAssets(
   // Memory guidelines are always included when the agent allows memory rewrites
   if (memoryEnabled) {
     parts.push(`Memory Guidelines:\n${MEMORY_GUIDELINES}`);
-  }
-
-  if (hasFollowUpEnabled) {
-    parts.push(`Follow-Up Suggestion Tool Instructions:\n${SUGGEST_FOLLOW_UP_TOOL_DESCRIPTION}`);
   }
 
   return parts.join('\n\n');

@@ -3,14 +3,17 @@
  * Tests the GitHub release asset upload functionality
  */
 
-import { GitHubAssetManager } from '../../../../electron/tools/providers/github/utils/github-asset-manager';
-import { GitHubCLIWrapper } from '../../../../electron/tools/providers/github/utils/gh-cli-wrapper';
-import { CompressedMedia } from '../../../../electron/tools/providers/github/types';
+import { GitHubAssetManager } from '../../../../packages/desktop-app/api/src/services/tool/first-party-providers/github/utils/github-asset-manager';
+import { GitHubCLIWrapper } from '../../../../packages/desktop-app/api/src/services/tool/first-party-providers/github/utils/gh-cli-wrapper';
+import { CompressedMedia } from '../../../../packages/desktop-app/api/src/services/tool/first-party-providers/github/types';
 
-// Mock the GitHub CLI wrapper
-jest.mock('../../../../electron/tools/providers/github/utils/gh-cli-wrapper');
+jest.mock('fs', () => ({
+  promises: {
+    access: jest.fn()
+  }
+}));
 
-const MockedGitHubCLIWrapper = GitHubCLIWrapper as jest.MockedClass<typeof GitHubCLIWrapper>;
+const mockedFs = jest.requireMock('fs') as { promises: { access: jest.Mock } };
 
 describe('GitHubAssetManager', () => {
   let assetManager: GitHubAssetManager;
@@ -19,20 +22,21 @@ describe('GitHubAssetManager', () => {
   beforeEach(() => {
     // Clear all mocks
     jest.clearAllMocks();
+    mockedFs.promises.access.mockResolvedValue(undefined);
 
     // Create mock instance
     mockGhCli = {
       checkAvailability: jest.fn(),
       getRepoInfo: jest.fn(),
+      parseJsonOutput: jest.fn(),
       checkReleaseExists: jest.fn(),
       createRelease: jest.fn(),
       uploadReleaseAsset: jest.fn(),
+      generateAssetUrl: jest.fn(),
     } as any;
 
-    // Mock the constructor to return our mock instance
-    MockedGitHubCLIWrapper.mockImplementation(() => mockGhCli);
-
     assetManager = new GitHubAssetManager();
+    (assetManager as any).ghCli = mockGhCli;
 
     // Setup default mocks
     mockGhCli.checkAvailability.mockResolvedValue({
@@ -51,6 +55,7 @@ describe('GitHubAssetManager', () => {
       exitCode: 0,
       command: 'gh repo view'
     });
+    mockGhCli.parseJsonOutput.mockImplementation((stdout: string) => JSON.parse(stdout));
 
     mockGhCli.checkReleaseExists.mockResolvedValue({
       exists: false

@@ -537,6 +537,177 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
   router.post('/dependencies/bootstrap', runBootstrapHandler);
   registerRoute('POST', '/dependencies/bootstrap', runBootstrapHandler);
 
+  // Background installer state tracking
+  interface BackgroundInstallState {
+    installId: string;
+    status: 'running' | 'completed' | 'failed';
+    startedAt: Date;
+    completedAt?: Date;
+    dependencies: {
+      id: string;
+      name: string;
+      status: 'pending' | 'installing' | 'installed' | 'failed' | 'skipped';
+      error?: string;
+    }[];
+    currentDependency?: string;
+    error?: string;
+  }
+  const backgroundInstalls = new Map<string, BackgroundInstallState>();
+
+  // Background install all dependencies (non-blocking)
+  const installAllBackgroundHandler = async (_req: Request, res: Response) => {
+    try {
+      const installId = `install-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const dependencies = await getSystemDependenciesStatus();
+      const missingDeps = dependencies.filter(d => !d.isInstalled && d.installerScript);
+
+      if (missingDeps.length === 0) {
+        res.json({
+          success: true,
+          data: {
+            installId: null,
+            message: 'All dependencies are already installed',
+            alreadyInstalled: true,
+          },
+        });
+        return;
+      }
+
+      // Initialize state
+      const state: BackgroundInstallState = {
+        installId,
+        status: 'running',
+        startedAt: new Date(),
+        dependencies: missingDeps.map(d => ({
+          id: d.id,
+          name: d.name,
+          status: 'pending' as const,
+        })),
+      };
+      backgroundInstalls.set(installId, state);
+
+      // Return immediately with install ID
+      res.json({
+        success: true,
+        data: {
+          installId,
+          message: 'Background installation started',
+          dependencies: state.dependencies.map(d => ({ id: d.id, name: d.name })),
+        },
+      });
+
+      // Run installations in background (sequentially to avoid password prompt conflicts)
+      (async () => {
+        let nodeExecutable: string | null = null;
+        try {
+          nodeExecutable = PathManager.getNodeExecutablePath();
+        } catch {
+          nodeExecutable = process.execPath;
+        }
+
+        for (const dep of missingDeps) {
+          const depState = state.dependencies.find(d => d.id === dep.id);
+          if (!depState) continue;
+
+          state.currentDependency = dep.id;
+          depState.status = 'installing';
+
+          const installerPath = resolveInstallerScript(dep.installerScript!);
+          if (!installerPath) {
+            depState.status = 'failed';
+            depState.error = 'Installer script not found';
+            continue;
+          }
+
+          try {
+            await new Promise<void>((resolve, reject) => {
+              const child = spawn(nodeExecutable!, [installerPath], {
+                stdio: 'pipe',
+                detached: false,
+                env: {
+                  ...process.env,
+                  PATH: [
+                    path.join(os.homedir(), '.aglit-ai', 'bin'),
+                    path.join(os.homedir(), '.local', 'bin'),
+                    '/usr/local/bin',
+                    '/opt/homebrew/bin',
+                    process.env.PATH ?? '',
+                  ].join(path.delimiter),
+                },
+              });
+
+              let errorOutput = '';
+              child.stderr?.on('data', data => {
+                errorOutput += data.toString();
+              });
+
+              child.on('close', code => {
+                if (code === 0) {
+                  resolve();
+                } else {
+                  reject(new Error(errorOutput || `Exit code ${code}`));
+                }
+              });
+
+              child.on('error', reject);
+            });
+
+            depState.status = 'installed';
+          } catch (error) {
+            depState.status = 'failed';
+            depState.error = error instanceof Error ? error.message : 'Installation failed';
+            console.error(`❌ [Setup] Background install of ${dep.name} failed:`, error);
+          }
+        }
+
+        state.status = state.dependencies.some(d => d.status === 'failed') ? 'failed' : 'completed';
+        state.completedAt = new Date();
+        state.currentDependency = undefined;
+
+        // Clean up old installs after 10 minutes
+        setTimeout(
+          () => {
+            backgroundInstalls.delete(installId);
+          },
+          10 * 60 * 1000
+        );
+      })();
+    } catch (error) {
+      console.error('❌ [Setup] Failed to start background installation:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to start background installation',
+      });
+    }
+  };
+  router.post('/dependencies/install-all', installAllBackgroundHandler);
+  registerRoute('POST', '/dependencies/install-all', installAllBackgroundHandler);
+
+  // Check background install status
+  const getInstallStatusHandler = async (req: Request, res: Response) => {
+    const { installId } = req.params;
+    const state = backgroundInstalls.get(installId);
+
+    if (!state) {
+      res.status(404).json({
+        success: false,
+        error: 'Install session not found or expired',
+      });
+      return;
+    }
+
+    res.json({
+      success: true,
+      data: {
+        ...state,
+        startedAt: state.startedAt.toISOString(),
+        completedAt: state.completedAt?.toISOString(),
+      },
+    });
+  };
+  router.get('/dependencies/install-status/:installId', getInstallStatusHandler);
+  registerRoute('GET', '/dependencies/install-status/:installId', getInstallStatusHandler);
+
   const createTerminalHandler = async (req: Request, res: Response) => {
     try {
       const command =

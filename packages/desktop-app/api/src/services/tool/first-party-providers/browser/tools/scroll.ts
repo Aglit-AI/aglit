@@ -75,6 +75,13 @@ export class ScrollTool extends BaseBrowserTool {
     try {
       agentId = this.resolveAgentId(args, context);
       browserId = this.getBrowserId(args, context);
+      const contextSessionId = context?.sessionId || 'default';
+
+      // Check if this is an OSA session (no-sandbox on macOS)
+      if (this.isOSASession(agentId, contextSessionId, browserId)) {
+        return this.executeScrollWithOSA(args, context, agentId, browserId, contextSessionId);
+      }
+
       session = this.getSessionForAgent(agentId, browserId, context);
       if (!session) {
         throw new Error(
@@ -138,6 +145,67 @@ export class ScrollTool extends BaseBrowserTool {
         deltaX,
         deltaY,
         source,
+        toolReason,
+      },
+    };
+
+    return { result, skipAutomaticCapture: true };
+  }
+
+  /**
+   * Execute scroll using OSA (AppleScript) browser for no-sandbox sessions on macOS
+   */
+  private async executeScrollWithOSA(
+    args: any,
+    context: ToolExecutionContext | undefined,
+    agentId: string,
+    browserId: string,
+    sessionId: string
+  ): Promise<BrowserToolRunResult> {
+    const deltaX = typeof args.deltaX === 'number' ? args.deltaX : 0;
+    const deltaY = typeof args.deltaY === 'number' ? args.deltaY : 0;
+
+    console.log(
+      `🍎 [Scroll] Using OSA browser for scroll (Δx=${deltaX}, Δy=${deltaY}) (session: ${sessionId})`
+    );
+
+    const scrollResult = await this.browserService.scrollWithOSA(sessionId, deltaX, deltaY);
+
+    if (!scrollResult.success) {
+      const result: CallToolResult = {
+        content: [
+          {
+            type: 'text',
+            text: `OSA scroll failed: ${scrollResult.error || 'Unknown error'}`,
+          },
+        ],
+        isError: true,
+      };
+      return { result, skipAutomaticCapture: true };
+    }
+
+    const direction = deltaY > 0 ? 'down' : deltaY < 0 ? 'up' : deltaX > 0 ? 'right' : 'left';
+    const amount = Math.abs(deltaY) || Math.abs(deltaX);
+    const toolReason = `Scroll ${direction} ${amount}px`;
+
+    const result: CallToolResult = {
+      content: [
+        {
+          type: 'text',
+          text: `Scrolled by Δx=${deltaX}, Δy=${deltaY} in browserId ${browserId}.
+Mode: OSA (AppleScript)
+Session: ${sessionId}`,
+        },
+      ],
+      isError: false,
+      _meta: {
+        sessionId,
+        agentId,
+        browserId,
+        action: 'scroll',
+        deltaX,
+        deltaY,
+        mode: 'osa',
         toolReason,
       },
     };

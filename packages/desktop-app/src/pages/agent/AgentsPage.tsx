@@ -2523,7 +2523,7 @@ export function AgentsPage() {
         variant: 'primary',
         size: 'md',
         icon: <Sparkles size={16} />,
-        onClick: () => handleLaunchAgent(current.id, launchPhrases[0]),
+        onClick: () => handleLaunchAgent(current.id),
         tooltip: 'Start a new session with this agent',
         dropdownActions: launchPhrases.map(phrase => ({
           id: `launch-${phrase.phrase}`,

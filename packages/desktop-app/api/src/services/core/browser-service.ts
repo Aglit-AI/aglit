@@ -25,7 +25,9 @@ import { sanitizeStreamId } from '../live-stream/stream-snapshot-service';
 import { BrowserProfileService, type BrowserProfile } from '../profile/browser-profile-service';
 import { deriveBrowserStreamId } from '../provider/support/tool-event-service';
 import { FileStorageManager } from './file-storage-manager';
+import { OSABrowserProvider } from './osa-browser-provider';
 import { SessionManager } from './session-manager';
+import { selectBrowserProvider } from './browser-provider-interface';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -98,6 +100,18 @@ const resolveBrowserWindowName = (
 
 type BrowserRuntime = 'chrome' | 'electron' | 'aglit-self';
 
+export interface BrowserCookieDefinition {
+  name: string;
+  value: string;
+  url?: string;
+  domain?: string;
+  path?: string;
+  expires?: number;
+  httpOnly?: boolean;
+  secure?: boolean;
+  sameSite?: 'Strict' | 'Lax' | 'None';
+}
+
 export interface BrowserSecurityOptions {
   allowedOrigins?: string[];
   // headless?: boolean;  // Commented out - always run in headed mode
@@ -109,6 +123,7 @@ export interface BrowserSecurityOptions {
   forkProfile?: boolean; // If true, clone profile data to isolated session directory
   displayNumber?: number; // Which display/screen to open the window on (0 = primary, 1 = secondary, etc.)
   selfAutomationAppId?: string; // Target app identifier for aglit-self runtime
+  initialCookies?: BrowserCookieDefinition[];
 }
 
 export interface ElectronLogEntry {
@@ -369,6 +384,8 @@ export class BrowserService {
   private storageManager: FileStorageManager;
   private defaultSessionId = 'default';
   private playwrightModule: typeof import('playwright') | null = null;
+  private stealthChromiumLauncher: (typeof import('playwright'))['chromium'] | null = null;
+  private stealthPluginApplied = false;
 
   // Memory management constants
   private static readonly MAX_TRACE_FILES = 50; // Max trace files to keep
@@ -416,6 +433,11 @@ export class BrowserService {
   > = new Map();
   private chromeExecutablePath: string | null = null;
 
+  // OSA Browser Provider for no-sandbox mode on macOS
+  private osaBrowserProvider: OSABrowserProvider | null = null;
+  // Track which sessions use OSA vs Playwright
+  private osaSessionIds: Set<string> = new Set();
+
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager,
     @inject('BrowserProfileService') private browserProfileService: BrowserProfileService,
@@ -427,6 +449,51 @@ export class BrowserService {
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
     this.idleCheckInterval = setInterval(() => this.checkIdleSessions(), 60_000);
     this.idleCheckInterval.unref();
+
+    // Initialize OSA provider on macOS
+    if (process.platform === 'darwin') {
+      this.osaBrowserProvider = new OSABrowserProvider();
+    }
+  }
+
+  /**
+   * Determine if OSA browser should be used based on profile settings.
+   * OSA is used for "no-sandbox" profiles on macOS (profiles with no allowedOrigins).
+   */
+  private shouldUseOSABrowser(
+    allowedOrigins: string[] | undefined,
+    browserProfileId?: string
+  ): boolean {
+    // Only available on macOS
+    if (process.platform !== 'darwin') {
+      return false;
+    }
+
+    // If no OSA provider initialized, can't use it
+    if (!this.osaBrowserProvider) {
+      return false;
+    }
+
+    // Use OSA if:
+    // 1. Profile has no allowedOrigins (empty array or undefined) = no-sandbox
+    // 2. OR profile ID explicitly indicates no-sandbox
+    const hasNoRestrictions = !allowedOrigins || allowedOrigins.length === 0;
+    const isNoSandboxProfile = browserProfileId?.includes('no-sandbox');
+
+    return hasNoRestrictions || !!isNoSandboxProfile;
+  }
+
+  /**
+   * Get the OSA browser provider (lazy init on macOS)
+   */
+  private getOSAProvider(): OSABrowserProvider | null {
+    if (process.platform !== 'darwin') {
+      return null;
+    }
+    if (!this.osaBrowserProvider) {
+      this.osaBrowserProvider = new OSABrowserProvider();
+    }
+    return this.osaBrowserProvider;
   }
 
   private checkIdleSessions(): void {
@@ -733,7 +800,9 @@ export class BrowserService {
     return key ? this.sessions.get(key) : undefined;
   }
 
-  getSessionInfo(sessionId: string): { sessionId: string; agentId: string } | null {
+  getSessionInfo(
+    sessionId: string
+  ): { sessionId: string; agentId: string; browserId: string } | null {
     const session = this.findSession(sessionId);
     if (!session) {
       return null;
@@ -741,6 +810,7 @@ export class BrowserService {
     return {
       sessionId: session.sessionId,
       agentId: session.agentId,
+      browserId: session.browserId,
     };
   }
 
@@ -1526,6 +1596,142 @@ export class BrowserService {
     );
   }
 
+  private getRandomizedViewportSize(): { width: number; height: number } {
+    const jitter = (range: number) => Math.round((Math.random() - 0.5) * range);
+    const width = Math.max(1024, BrowserService.DEFAULT_WINDOW_BOUNDS.width + jitter(180));
+    const height = Math.max(720, BrowserService.DEFAULT_WINDOW_BOUNDS.height + jitter(160));
+    return { width, height };
+  }
+
+  private async getStealthChromiumLauncher(): Promise<(typeof import('playwright'))['chromium']> {
+    if (this.stealthChromiumLauncher) {
+      return this.stealthChromiumLauncher;
+    }
+
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const playwrightExtra = require('playwright-extra');
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const StealthPlugin = require('playwright-extra-plugin-stealth');
+      if (!this.stealthPluginApplied) {
+        playwrightExtra.chromium.use(StealthPlugin());
+        this.stealthPluginApplied = true;
+      }
+      this.stealthChromiumLauncher =
+        playwrightExtra.chromium as (typeof import('playwright'))['chromium'];
+      console.log('🕵️ [BrowserService] Enabled Playwright stealth plugin');
+      return this.stealthChromiumLauncher;
+    } catch (error) {
+      console.warn(
+        '⚠️ [BrowserService] Failed to initialize playwright-extra stealth plugin. Falling back to default Playwright Chromium.',
+        error
+      );
+      const fallback = (await this.getPlaywrightModuleSafe()).chromium;
+      this.stealthChromiumLauncher = fallback;
+      return fallback;
+    }
+  }
+
+  private async getChromiumLauncher(): Promise<(typeof import('playwright'))['chromium']> {
+    return this.getStealthChromiumLauncher();
+  }
+
+  private extractProfileCookies(
+    profile?: BrowserProfile | null
+  ): BrowserCookieDefinition[] | undefined {
+    const rawOptions = profile?.settings?.sessionOptions;
+    if (!rawOptions || typeof rawOptions !== 'object') {
+      return undefined;
+    }
+
+    const cookies = (rawOptions as Record<string, unknown>).initialCookies;
+    if (!Array.isArray(cookies)) {
+      return undefined;
+    }
+
+    const normalized: BrowserCookieDefinition[] = [];
+    for (const cookie of cookies) {
+      if (cookie && typeof cookie === 'object' && typeof (cookie as any).name === 'string') {
+        normalized.push(cookie as BrowserCookieDefinition);
+      }
+    }
+    return normalized.length ? normalized : undefined;
+  }
+
+  private buildCookiePayload(
+    cookies?: BrowserCookieDefinition[]
+  ): Parameters<BrowserContext['addCookies']>[0] {
+    if (!Array.isArray(cookies) || cookies.length === 0) {
+      return [];
+    }
+
+    type PlaywrightCookie = Parameters<BrowserContext['addCookies']>[0][number];
+    const normalized: PlaywrightCookie[] = [];
+
+    for (const cookie of cookies) {
+      if (!cookie || typeof cookie.name !== 'string' || typeof cookie.value !== 'string') {
+        continue;
+      }
+      const name = cookie.name.trim();
+      if (!name) {
+        continue;
+      }
+      const entry: Parameters<BrowserContext['addCookies']>[0][number] = {
+        name,
+        value: cookie.value,
+      };
+
+      if (typeof cookie.url === 'string' && cookie.url.trim().length > 0) {
+        entry.url = cookie.url.trim();
+      }
+      if (typeof cookie.domain === 'string' && cookie.domain.trim().length > 0) {
+        entry.domain = cookie.domain.trim();
+      }
+      if (typeof cookie.path === 'string' && cookie.path.trim().length > 0) {
+        entry.path = cookie.path.trim();
+      } else if (!entry.url && entry.domain) {
+        entry.path = '/';
+      }
+      if (typeof cookie.expires === 'number' && Number.isFinite(cookie.expires)) {
+        entry.expires = cookie.expires;
+      }
+      if (typeof cookie.httpOnly === 'boolean') {
+        entry.httpOnly = cookie.httpOnly;
+      }
+      if (typeof cookie.secure === 'boolean') {
+        entry.secure = cookie.secure;
+      }
+      if (cookie.sameSite === 'Strict' || cookie.sameSite === 'Lax' || cookie.sameSite === 'None') {
+        entry.sameSite = cookie.sameSite;
+      }
+
+      if (!entry.url && !entry.domain) {
+        continue;
+      }
+
+      normalized.push(entry as PlaywrightCookie);
+    }
+
+    return normalized as Parameters<BrowserContext['addCookies']>[0];
+  }
+
+  private async applyInitialCookies(
+    context: BrowserContext,
+    cookies?: BrowserCookieDefinition[]
+  ): Promise<void> {
+    const payload = this.buildCookiePayload(cookies);
+    if (!payload.length) {
+      return;
+    }
+
+    try {
+      await context.addCookies(payload);
+      console.log(`🍪 [BrowserService] Imported ${payload.length} initial cookies into session`);
+    } catch (error) {
+      console.warn('⚠️ [BrowserService] Failed to import initial cookies:', error);
+    }
+  }
+
   /**
    * Check if domain is allowed based on security options
    */
@@ -1700,6 +1906,8 @@ export class BrowserService {
       forkProfile = !browserProfileId;
     }
 
+    const profileInitialCookies = this.extractProfileCookies(loadedBrowserProfile);
+
     const selfAutomationAppId =
       runtime === 'aglit-self'
         ? this.resolveSelfAutomationAppId(normalizedBrowserId, options)
@@ -1790,27 +1998,23 @@ export class BrowserService {
           );
         }
 
+        const viewport = this.getRandomizedViewportSize();
+        const chromiumLauncher = await this.getChromiumLauncher();
+
         const commonArgs = [
           '--disable-background-timer-throttling',
           '--disable-backgrounding-occluded-windows',
           '--disable-renderer-backgrounding',
           // '--auto-open-devtools-for-tabs',
-          `--window-size=${BrowserService.DEFAULT_WINDOW_BOUNDS.width},${BrowserService.DEFAULT_WINDOW_BOUNDS.height}`,
+          `--window-size=${viewport.width},${viewport.height}`,
         ];
-
-        const chromiumLauncher = playwrightModule.chromium;
-        if (!chromiumLauncher) {
-          throw new Error(
-            'Chromium launcher not available in the Playwright module. Please ensure Playwright is installed correctly.'
-          );
-        }
 
         const buildLaunchOptions = (executable: string) => ({
           headless: false,
           executablePath: executable,
           args: [`--remote-debugging-port=${debuggingPort}`, ...commonArgs],
           useWebSocket: true,
-          viewport: null, // Use full window size
+          viewport,
           // Video recording disabled - use screenshots instead to reduce CPU usage
           // recordVideo was spawning ffmpeg which consumed 80%+ CPU continuously
           timeout: toolTimeout,
@@ -1859,6 +2063,14 @@ export class BrowserService {
         if (launchedBrowser) {
           browser = launchedBrowser;
         }
+      }
+
+      const combinedInitialCookies = [
+        ...(profileInitialCookies ?? []),
+        ...(Array.isArray(options.initialCookies) ? options.initialCookies : []),
+      ];
+      if (combinedInitialCookies.length) {
+        await this.applyInitialCookies(context, combinedInitialCookies);
       }
 
       const perOperationTimeout = Math.min(timeoutMs, BrowserService.TOOL_TIMEOUT_MS);
@@ -2504,6 +2716,27 @@ app.on('window-all-closed', () => {
   ): Promise<BrowserNavigationResult> {
     const normalizedBrowserId = this.normalizeBrowserId(browserId);
     let lastKnownAgentId: string | undefined = agentId;
+
+    // Check if we should use OSA browser (no-sandbox on macOS)
+    const browserProfileId = options.browserProfileId;
+    let resolvedAllowedOrigins: string[] | undefined = options.allowedOrigins;
+
+    // Load profile to check security settings
+    if (browserProfileId) {
+      try {
+        const profile = await this.browserProfileService.getProfile(browserProfileId);
+        if (profile) {
+          resolvedAllowedOrigins = profile.settings.securitySettings?.allowedOrigins;
+        }
+      } catch (e) {
+        // Ignore profile loading errors, fall back to Playwright
+      }
+    }
+
+    // Use OSA browser for no-sandbox profiles on macOS
+    if (this.shouldUseOSABrowser(resolvedAllowedOrigins, browserProfileId)) {
+      return this.navigateWithOSA(sessionId, normalizedBrowserId, url, options, agentId);
+    }
 
     const attemptNavigation = async () => {
       const session = await this.getOrCreateSession(
@@ -7966,6 +8199,187 @@ Remember: This data persists until the browser session is closed. Use it to unde
       throw new Error(
         `Failed to clear session data: ${error instanceof Error ? error.message : error}`
       );
+    }
+  }
+
+  // ============================================================================
+  // OSA Browser Methods (AppleScript-based automation for no-sandbox on macOS)
+  // ============================================================================
+
+  /**
+   * Navigate using OSA browser (AppleScript-based, for no-sandbox profiles on macOS)
+   */
+  private async navigateWithOSA(
+    sessionId: string,
+    browserId: string,
+    url: string,
+    options: BrowserSecurityOptions,
+    agentId: string
+  ): Promise<BrowserNavigationResult> {
+    const osaProvider = this.getOSAProvider();
+    if (!osaProvider) {
+      return {
+        sessionId,
+        url,
+        title: '',
+        success: false,
+        error: 'OSA browser is only available on macOS',
+      };
+    }
+
+    console.log(`🍎 [BrowserService] Using OSA browser for no-sandbox navigation: ${url}`);
+
+    // Track this session as OSA-based
+    const internalSessionId = this.buildInternalSessionId(sessionId, agentId, browserId);
+    this.osaSessionIds.add(internalSessionId);
+
+    try {
+      const result = await osaProvider.navigate(sessionId, url, {
+        displayNumber: options.displayNumber,
+        timeoutMs: options.timeoutMs,
+        browserType: 'chrome', // Default to Chrome
+      });
+
+      if (result.success) {
+        // Create session folder for consistency
+        const sessionPath = this.getSessionFolderPath(sessionId, agentId, browserId);
+        await fs.promises.mkdir(sessionPath, { recursive: true });
+
+        return {
+          sessionId,
+          url: result.url,
+          title: result.title,
+          success: true,
+          sessionPath,
+        };
+      } else {
+        return {
+          sessionId,
+          url,
+          title: '',
+          success: false,
+          error: result.error || 'OSA navigation failed',
+        };
+      }
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      console.error(`❌ [BrowserService] OSA navigation failed: ${errorMessage}`);
+      return {
+        sessionId,
+        url,
+        title: '',
+        success: false,
+        error: errorMessage,
+      };
+    }
+  }
+
+  /**
+   * Check if a session is using OSA browser
+   */
+  isOSASession(sessionId: string, agentId: string, browserId?: string): boolean {
+    const normalizedBrowserId = this.normalizeBrowserId(browserId);
+    const internalSessionId = this.buildInternalSessionId(sessionId, agentId, normalizedBrowserId);
+    return this.osaSessionIds.has(internalSessionId);
+  }
+
+  /**
+   * Click at coordinates using OSA browser
+   */
+  async clickWithOSA(
+    sessionId: string,
+    x: number,
+    y: number,
+    options?: { clickType?: 'left' | 'right' | 'double' }
+  ): Promise<{ success: boolean; error?: string }> {
+    const osaProvider = this.getOSAProvider();
+    if (!osaProvider) {
+      return { success: false, error: 'OSA browser not available' };
+    }
+    return osaProvider.click(sessionId, x, y, options);
+  }
+
+  /**
+   * Type text using OSA browser
+   */
+  async typeWithOSA(
+    sessionId: string,
+    text: string,
+    options?: { delay?: number; clearBeforeType?: boolean; pressEnter?: boolean }
+  ): Promise<{ success: boolean; error?: string }> {
+    const osaProvider = this.getOSAProvider();
+    if (!osaProvider) {
+      return { success: false, error: 'OSA browser not available' };
+    }
+    return osaProvider.type(sessionId, text, options);
+  }
+
+  /**
+   * Scroll using OSA browser
+   */
+  async scrollWithOSA(
+    sessionId: string,
+    deltaX: number,
+    deltaY: number
+  ): Promise<{ success: boolean; error?: string }> {
+    const osaProvider = this.getOSAProvider();
+    if (!osaProvider) {
+      return { success: false, error: 'OSA browser not available' };
+    }
+    return osaProvider.scroll(sessionId, deltaX, deltaY);
+  }
+
+  /**
+   * Take screenshot using OSA browser
+   */
+  async screenshotWithOSA(
+    sessionId: string,
+    savePath: string,
+    options?: { format?: 'png' | 'jpeg' | 'webp' }
+  ): Promise<{ success: boolean; screenshotPath?: string; error?: string }> {
+    const osaProvider = this.getOSAProvider();
+    if (!osaProvider) {
+      return { success: false, error: 'OSA browser not available' };
+    }
+    return osaProvider.screenshot(sessionId, savePath, options);
+  }
+
+  /**
+   * Execute JavaScript using OSA browser
+   */
+  async executeJavaScriptWithOSA(
+    sessionId: string,
+    code: string
+  ): Promise<{ success: boolean; returnValue?: any; error?: string }> {
+    const osaProvider = this.getOSAProvider();
+    if (!osaProvider) {
+      return { success: false, error: 'OSA browser not available' };
+    }
+    return osaProvider.executeJavaScript(sessionId, code);
+  }
+
+  /**
+   * Get page info using OSA browser
+   */
+  async getPageInfoWithOSA(sessionId: string): Promise<{ url: string; title: string }> {
+    const osaProvider = this.getOSAProvider();
+    if (!osaProvider) {
+      return { url: '', title: '' };
+    }
+    return osaProvider.getPageInfo(sessionId);
+  }
+
+  /**
+   * Close OSA session
+   */
+  async closeOSASession(sessionId: string, agentId: string, browserId?: string): Promise<void> {
+    const normalizedBrowserId = this.normalizeBrowserId(browserId);
+    const internalSessionId = this.buildInternalSessionId(sessionId, agentId, normalizedBrowserId);
+    this.osaSessionIds.delete(internalSessionId);
+
+    const osaProvider = this.getOSAProvider();
+    if (osaProvider) {
+      await osaProvider.closeSession(sessionId);
     }
   }
 }

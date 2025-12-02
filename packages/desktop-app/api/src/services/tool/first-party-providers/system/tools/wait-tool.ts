@@ -3,7 +3,7 @@ import type { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 
-const MAX_WAIT_SECONDS = 300; // 5 minutes max
+const MAX_WAIT_SECONDS = 30; // 30 seconds max per invocation
 const DEFAULT_WAIT_SECONDS = 5;
 
 export class WaitTool extends BaseTool {
@@ -12,7 +12,7 @@ export class WaitTool extends BaseTool {
   }
 
   get description(): string {
-    return `Pause execution for a specified number of seconds. Use this when you need to wait before proceeding (e.g., waiting for an external process, rate limiting, or giving time for a system to stabilize). Maximum wait time is ${MAX_WAIT_SECONDS} seconds.`;
+    return `Pause execution for a specified number of seconds. Use this when you need to wait before proceeding (e.g., waiting for an external process, rate limiting, or giving time for a system to stabilize). Maximum wait time per call is ${MAX_WAIT_SECONDS} seconds—run the tool again if you need to wait longer.`;
   }
 
   get shortDescription(): string {
@@ -29,7 +29,7 @@ export class WaitTool extends BaseTool {
       properties: {
         seconds: {
           type: 'number',
-          description: `Number of seconds to wait (1-${MAX_WAIT_SECONDS}). Defaults to ${DEFAULT_WAIT_SECONDS} if not specified.`,
+          description: `Number of seconds to wait (1-${MAX_WAIT_SECONDS}). Defaults to ${DEFAULT_WAIT_SECONDS} if not specified. Requests above ${MAX_WAIT_SECONDS} seconds will fail—chain multiple waits instead.`,
           minimum: 1,
           maximum: MAX_WAIT_SECONDS,
           default: DEFAULT_WAIT_SECONDS,
@@ -47,14 +47,22 @@ export class WaitTool extends BaseTool {
     args: Record<string, unknown>,
     _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    let seconds = Number(args.seconds);
+    const requestedSeconds = Number(args.seconds);
+    const hasExplicitSeconds = !isNaN(requestedSeconds);
+    let seconds = requestedSeconds;
+
+    if (hasExplicitSeconds && requestedSeconds > MAX_WAIT_SECONDS) {
+      return this.createErrorResult(
+        `System wait can only pause for up to ${MAX_WAIT_SECONDS} seconds per call. Requested ${requestedSeconds} seconds. Run the wait tool again if you need more time.`,
+        {
+          requestedSeconds,
+          maxWaitSeconds: MAX_WAIT_SECONDS,
+        }
+      );
+    }
 
     if (isNaN(seconds) || seconds < 1) {
       seconds = DEFAULT_WAIT_SECONDS;
-    }
-
-    if (seconds > MAX_WAIT_SECONDS) {
-      seconds = MAX_WAIT_SECONDS;
     }
 
     const reason = typeof args.reason === 'string' ? args.reason.trim() : undefined;
@@ -73,7 +81,8 @@ export class WaitTool extends BaseTool {
 
     return this.createSuccessResult(
       {
-        requestedSeconds: seconds,
+        requestedSeconds: hasExplicitSeconds ? requestedSeconds : seconds,
+        effectiveSeconds: seconds,
         actualSeconds: parseFloat(actualWaitSeconds),
         reason: reason || null,
       },
