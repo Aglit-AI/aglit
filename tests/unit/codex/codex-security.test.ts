@@ -9,7 +9,7 @@ import {
   WEB_DEV_SECURITY,
   RESTRICTED_CODEX_SECURITY,
   SECURITY_PRESETS
-} from '../../../electron/tools/providers/codex/utils/security';
+} from '../../../packages/desktop-app/electron/tools/providers/codex/utils/security';
 
 describe('Codex Security Framework', () => {
   describe('Security Presets', () => {

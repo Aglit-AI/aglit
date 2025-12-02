@@ -127,7 +127,7 @@ const ThinkingStatusBanner = memo(({ agentName }: { agentName?: string | null })
 });
 
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
-const SUGGEST_FOLLOW_UP_TOOL_IDS = new Set(['p1_system_suggest_follow_up']);
+const FINALIZE_TOOL_ID = 'p1_system_finalize_task';
 
 const normalizeToolIdentifier = (value: unknown): string => {
   if (typeof value !== 'string') {
@@ -298,7 +298,7 @@ const collectFollowUpSuggestions = (
   if (!normalizedId) {
     normalizedId = normalizeToolIdentifier(execution.toolName);
   }
-  if (!SUGGEST_FOLLOW_UP_TOOL_IDS.has(normalizedId)) {
+  if (normalizedId !== FINALIZE_TOOL_ID) {
     return null;
   }
 

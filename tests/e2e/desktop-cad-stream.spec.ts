@@ -86,7 +86,6 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
             'p1_app_click',
             'p1_app_type',
             'p1_app_accessibility_tree',
-            'p1_desktop_list_applications',
             'p1_desktop_get_displays',
             'p1_desktop_get_cursor_position',
             'p1_terminal_open_terminal',

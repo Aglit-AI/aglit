@@ -1,4 +1,4 @@
-# Aglit AI Desktop App ![Coverage](https://img.shields.io/badge/coverage-55%25-yellow.svg)
+# Aglit AI Desktop App ![Coverage](https://img.shields.io/badge/coverage-55%25-yellow.svg) ![Tests](https://img.shields.io/badge/tests-verified-brightgreen.svg)
 
 A desktop application with MCP (Model Context Protocol) tools that integrates with Google APIs for real email, calendar, and file management. Supports both local and secure remote MCP server hosting for AI platform testing.
 

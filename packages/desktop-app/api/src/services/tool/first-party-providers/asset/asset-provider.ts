@@ -385,6 +385,34 @@ export class AssetProvider {
       throw new Error('assetPath is required');
     }
 
+    // Handle absolute paths that point directly to session assets
+    // Pattern: /path/to/.aglit-ai/agents/{agentId}/sessions/{sessionId}/...
+    const absoluteSessionPathMatch = raw.match(
+      /[\/\\]agents[\/\\]([^\/\\]+)[\/\\]sessions[\/\\]([^\/\\]+)[\/\\](.+)$/
+    );
+    if (absoluteSessionPathMatch) {
+      const [, agentId, sessionId, relativePath] = absoluteSessionPathMatch;
+      const relativeSegments = relativePath
+        .split(/[\/\\]/)
+        .map(seg => decodeURIComponent(seg))
+        .filter(Boolean);
+
+      if (agentId && sessionId && relativeSegments.length > 0) {
+        const normalizedPath = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${relativeSegments
+          .map(part => encodeURIComponent(part))
+          .join('/')}`;
+
+        // Use the original absolute path directly since it's already absolute
+        return {
+          agentId,
+          sessionId,
+          relativeSegments,
+          normalizedPath,
+          absolutePath: raw,
+        };
+      }
+    }
+
     const stripPrefix = (value: string): string => {
       let working = value;
       if (working.startsWith('session-assets://')) {

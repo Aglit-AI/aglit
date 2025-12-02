@@ -1730,6 +1730,42 @@ export function useChatDialogController({
     }
   }, []);
 
+  const consumePendingClientMessage = useCallback(
+    (targetSessionId: string, content: string): boolean => {
+      if (!targetSessionId) {
+        return false;
+      }
+      const pending = pendingClientMessagesRef.current[targetSessionId];
+      if (!pending || pending.length === 0) {
+        return false;
+      }
+      const normalized = content.trim();
+      let consumed = false;
+      const remaining: SessionMessage[] = [];
+      pending.forEach(message => {
+        if (
+          !consumed &&
+          message.role === 'user' &&
+          typeof message.content === 'string' &&
+          message.content.trim() === normalized
+        ) {
+          consumed = true;
+          return;
+        }
+        remaining.push(message);
+      });
+      if (consumed) {
+        if (remaining.length > 0) {
+          pendingClientMessagesRef.current[targetSessionId] = remaining;
+        } else {
+          delete pendingClientMessagesRef.current[targetSessionId];
+        }
+      }
+      return consumed;
+    },
+    []
+  );
+
   const initializeSessionFromConversation = useCallback(
     (conversation: SessionConversation) => {
       const normalized = sanitizeConversationUserMessages(
@@ -3102,6 +3138,9 @@ export function useChatDialogController({
         }
         if (normalizedRole === 'user') {
           normalizedContent = stripSystemPromptPrefix(normalizedContent);
+          if (consumePendingClientMessage(trackedSessionId, normalizedContent)) {
+            return;
+          }
         }
         if (normalizedRole === 'assistant') {
           updateStreamingOutput(() => '');
@@ -3149,6 +3188,7 @@ export function useChatDialogController({
       resolvedAgent?.id,
       markSessionEnded,
       rebuildConversationFromEvents,
+      consumePendingClientMessage,
     ]
   );
 
@@ -3212,13 +3252,6 @@ export function useChatDialogController({
           }
 
           resolvedSessionId = init.sessionId.trim();
-          // Include the user's message in the initial session so it displays immediately
-          const initialUserMessage = {
-            role: 'user' as const,
-            content: trimmed,
-            timestamp: new Date(),
-            ...(attachments && attachments.length > 0 ? { attachments } : {}),
-          };
           sourceSession = {
             id: resolvedSessionId,
             agentId,
@@ -3226,8 +3259,8 @@ export function useChatDialogController({
             sessionPath: '',
             startTime: new Date(),
             lastActivity: new Date(),
-            title: trimmed.substring(0, 60),
-            messages: [initialUserMessage],
+            title: '',
+            messages: [],
             toolExecutions: [],
             sessionContext: {
               provider,
@@ -3657,35 +3690,35 @@ export function useChatDialogController({
       return;
     }
 
-    // Use isSubscribed instead of isTracking to allow re-subscription after session_stop.
-    // isTracking returns true if we have stored events (kept for replay), but the SSE
-    // connection may have been closed. isSubscribed checks for an active connection.
-    if (sessionEventsManager.isSubscribed(targetSessionId)) {
-      return;
-    }
+    let unsubscribed = false;
 
-    let subscribed = true;
-    sessionEventsManager
-      .subscribeToSession(targetSessionId, targetAgentId)
-      .catch(error =>
-        console.warn('[ChatDialogController] Failed to subscribe to session events', {
-          targetSessionId,
-          targetAgentId,
-          error,
-        })
-      )
-      .finally(() => {
-        if (!subscribed && sessionEventsManager.isTracking(targetSessionId)) {
-          sessionEventsManager.unsubscribeFromSession(targetSessionId);
-        }
-      });
+    const ensureSubscription = () => {
+      if (unsubscribed) {
+        return;
+      }
+
+      if (!sessionEventsManager.isSubscribed(targetSessionId)) {
+        sessionEventsManager.subscribeToSession(targetSessionId, targetAgentId).catch(error => {
+          console.warn('[ChatDialogController] Failed to subscribe to session events', {
+            targetSessionId,
+            targetAgentId,
+            error,
+          });
+        });
+      }
+    };
+
+    ensureSubscription();
+
+    const interval = window.setInterval(() => {
+      ensureSubscription();
+    }, 30_000);
 
     return () => {
-      if (subscribed) {
-        subscribed = false;
-        if (sessionEventsManager.isTracking(targetSessionId)) {
-          sessionEventsManager.unsubscribeFromSession(targetSessionId);
-        }
+      unsubscribed = true;
+      window.clearInterval(interval);
+      if (sessionEventsManager.isTracking(targetSessionId)) {
+        sessionEventsManager.unsubscribeFromSession(targetSessionId);
       }
     };
   }, [
@@ -3695,9 +3728,6 @@ export function useChatDialogController({
     agentId,
     resolvedAgent?.id,
     storeSessionKey,
-    // Re-run when session becomes active again (e.g., queued message starts processing)
-    // This ensures we re-subscribe to SSE after session_stop closed the previous connection
-    storeSessionActiveStatus,
   ]);
 
   // Subscribe to session events from sessionEventsManager

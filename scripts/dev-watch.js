@@ -19,8 +19,6 @@ const API_DIR = path.join(DESKTOP_APP_DIR, 'api');
 const API_DIST_INDEX = path.join(API_DIR, 'dist', 'index.js');
 const API_TSBUILDINFO = path.join(API_DIR, 'tsconfig.tsbuildinfo');
 
-// Ensure workspace-aware npm commands still work even if global npmrc disables them
-process.env.npm_config_workspaces = 'true';
 
 // Color codes for console output
 const colors = {
@@ -196,8 +194,8 @@ async function main() {
 
     // Build packages (reduced verbosity)
     log('📦 Building packages...', colors.yellow);
-    await runCommand('npm', ['run', 'build', '--workspace=@aglit-ai/types'], ROOT_DIR, 'TYPES-BUILD');
-    await runCommand('npm', ['run', 'build', '--workspace=@aglit-ai/crypto'], ROOT_DIR, 'CRYPTO-BUILD');
+    await runCommand('pnpm', ['--filter', '@aglit-ai/types', 'run', 'build'], ROOT_DIR, 'TYPES-BUILD');
+    await runCommand('pnpm', ['--filter', '@aglit-ai/crypto', 'run', 'build'], ROOT_DIR, 'CRYPTO-BUILD');
 
     log('🔧 Verifying native dependencies...', colors.yellow);
     await runCommand('node', ['scripts/rebuild-native.js'], ROOT_DIR, 'ELECTRON-REBUILD');
@@ -211,10 +209,10 @@ async function main() {
     watchers.push(runCommandBackground('node', ['scripts/sync-task-interface.js', '--watch'], ROOT_DIR, 'TASK-INTERFACE-WATCH'));
 
     // Start watchers with reduced startup logging
-    watchers.push(runCommandBackground('npm', ['run', 'watch', '--workspace=@aglit-ai/types'], ROOT_DIR, 'TYPES-WATCH'));
+    watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/types', 'run', 'watch'], ROOT_DIR, 'TYPES-WATCH'));
     await new Promise(resolve => setTimeout(resolve, 2000));
 
-    watchers.push(runCommandBackground('npm', ['run', 'watch', '--workspace=@aglit-ai/crypto'], ROOT_DIR, 'CRYPTO-WATCH'));
+    watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/crypto', 'run', 'watch'], ROOT_DIR, 'CRYPTO-WATCH'));
     await new Promise(resolve => setTimeout(resolve, 2000));
 
     ensureApiEmitReadiness();
@@ -231,16 +229,16 @@ async function main() {
     );
     await new Promise(resolve => setTimeout(resolve, 2000));
 
-    watchers.push(runCommandBackground('npm', ['run', 'dev:electron', '--workspace=@aglit-ai/desktop-app'], ROOT_DIR, 'DESKTOP-ELECTRON'));
+    watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/desktop-app', 'run', 'dev:electron'], ROOT_DIR, 'DESKTOP-ELECTRON'));
 
     // Wait for backend API (port 49117) before starting UI server
     await new Promise(resolve => setTimeout(resolve, 3000));
 
-    watchers.push(runCommandBackground('npm', ['run', 'dev:web', '--workspace=@aglit-ai/desktop-app'], ROOT_DIR, 'DESKTOP-UI'));
+    watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/desktop-app', 'run', 'dev:web'], ROOT_DIR, 'DESKTOP-UI'));
     watchers.push(
       runCommandBackground(
-        'npm',
-        ['run', 'dev:public-chat', '--workspace=@aglit-ai/desktop-app'],
+        'pnpm',
+        ['--filter', '@aglit-ai/desktop-app', 'run', 'dev:public-chat'],
         ROOT_DIR,
         'PUBLIC-CHAT-BUILD'
       )
@@ -252,6 +250,39 @@ async function main() {
         DESKTOP_APP_DIR,
         'DESKTOP-TSC',
         { failOnExit: true }
+      )
+    );
+
+    // Start web-app (landing page + app)
+    watchers.push(
+      runCommandBackground(
+        'pnpm',
+        ['--filter', '@aglit-ai/web-app', 'run', 'dev'],
+        ROOT_DIR,
+        'WEB-APP',
+        { failOnExit: false }
+      )
+    );
+
+    // Start public-api (Cloudflare Workers local dev)
+    watchers.push(
+      runCommandBackground(
+        'pnpm',
+        ['--filter', '@aglit-ai/public-api', 'run', 'dev'],
+        ROOT_DIR,
+        'PUBLIC-API',
+        { failOnExit: false }
+      )
+    );
+
+    // Start mobile-app (Expo)
+    watchers.push(
+      runCommandBackground(
+        'pnpm',
+        ['--filter', '@aglit-ai/mobile-app', 'run', 'dev'],
+        ROOT_DIR,
+        'MOBILE-APP',
+        { failOnExit: false }
       )
     );
 

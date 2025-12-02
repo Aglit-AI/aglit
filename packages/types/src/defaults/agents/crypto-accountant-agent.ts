@@ -4,7 +4,6 @@ import { DEFAULT_TERMINAL_PROFILE_IDS } from '../terminal-profiles';
 
 const CRYPTO_ACCOUNTANT_BROWSER_PROFILE_ID = DEFAULT_BROWSER_PROFILE_IDS.BLOCKCHAIN_SANDBOX;
 const CRYPTO_ACCOUNTANT_TERMINAL_PROFILE_ID = DEFAULT_TERMINAL_PROFILE_IDS.SESSION_HOME_READ_ONLY;
-const SUGGEST_FOLLOW_UP_TOOL_ID = 'p1_system_suggest_follow_up' as ToolId;
 
 export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
   id: 'crypto-accountant-agent',
@@ -123,8 +122,6 @@ export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
 
     // Desktop tools for opening generated files
     'p1_app_open',
-    'p1_desktop_list_applications',
     'p1_desktop_get_displays',
-    SUGGEST_FOLLOW_UP_TOOL_ID,
   ] as ToolId[],
 };

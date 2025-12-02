@@ -2062,24 +2062,48 @@ export const ChatTimeline = memo(function ChatTimeline({
       };
 
       return (
-        <div className="flex justify-start px-1 sm:px-3">
-          <div className="w-full max-w-[640px] rounded-3xl border border-slate-700/60 bg-slate-900/60 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.35)]">
-            <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/85">
-              <User size={14} className="text-sky-300" />
-              <span className="font-semibold text-sky-200">User</span>
-              <span className="text-[11px] text-slate-400">{formatTimestamp(item.timestamp)}</span>
+        <div className="flex justify-end px-1 sm:px-3">
+          <div className="w-full max-w-[640px] rounded-3xl border border-sky-500/25 bg-sky-500/10 px-4 py-4">
+            <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-slate-400">
+              <User size={16} className="text-sky-200" />
+              <span className="text-sky-100 font-semibold">You</span>
+              <span className="text-[11px] text-slate-500">{formatTimestamp(item.timestamp)}</span>
             </div>
-            <p className="mt-3 text-sm text-slate-200">User actions were detected:</p>
-            <div className="mt-3 space-y-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent">
               {actions.map((action, actionIndex) => {
                 const summary = summaryForAction(action);
+                const isExecuting = (action.metadata as any)?.isExecuting === true;
+                const isError = action.isError === true;
+                const pillClass = [
+                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors shrink-0',
+                  isError
+                    ? 'border-red-500/60 bg-red-500/10 text-red-200'
+                    : isExecuting
+                      ? 'border-sky-500/60 bg-sky-500/10 text-sky-100'
+                      : 'border-slate-600/60 bg-slate-800/60 text-slate-200',
+                ].join(' ');
                 return (
-                  <div key={actionIndex} className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/60 bg-sky-500/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-sky-200">
-                      {formatToolName(action.toolName || 'Tool')}
+                  <button
+                    key={actionIndex}
+                    onClick={() => setSelectedTool(action)}
+                    className={pillClass}
+                    title={summary || action.toolName || 'Tool'}
+                  >
+                    <Wrench size={11} className="text-slate-400" />
+                    <span className="font-medium">
+                      {formatToolName(action.toolName || 'Tool').slice(0, 20)}
                     </span>
-                    {summary ? <span className="text-xs text-slate-300">{summary}</span> : null}
-                  </div>
+                    {isExecuting && (
+                      <span className="ml-1 flex items-center">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-200" />
+                      </span>
+                    )}
+                    {isError && (
+                      <span className="ml-1 flex items-center">
+                        <AlertCircle className="h-3.5 w-3.5 text-red-300" />
+                      </span>
+                    )}
+                  </button>
                 );
               })}
             </div>

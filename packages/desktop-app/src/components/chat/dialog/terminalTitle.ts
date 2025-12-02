@@ -1,16 +1,22 @@
+type NullableString = string | null | undefined;
+
+const normalizeCandidate = (value: NullableString): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
 export const resolveTerminalTitle = (
-  canonicalTerminalSuffix: string | null,
-  metadataTerminalStreamId: string | null
+  persistedSnapshotTitle: NullableString,
+  canonicalTerminalSuffix: NullableString,
+  metadataTerminalStreamId: NullableString
 ): string => {
-  const normalizedSuffix =
-    typeof canonicalTerminalSuffix === 'string' && canonicalTerminalSuffix.trim().length > 0
-      ? canonicalTerminalSuffix.trim()
-      : null;
+  const normalizedPersisted = normalizeCandidate(persistedSnapshotTitle);
+  const normalizedSuffix = normalizeCandidate(canonicalTerminalSuffix);
+  const normalizedMetadataId = normalizeCandidate(metadataTerminalStreamId);
 
-  const normalizedMetadataId =
-    typeof metadataTerminalStreamId === 'string' && metadataTerminalStreamId.trim().length > 0
-      ? metadataTerminalStreamId.trim()
-      : null;
-
-  return normalizedSuffix ?? normalizedMetadataId ?? 'Terminal';
+  return normalizedPersisted ?? normalizedSuffix ?? normalizedMetadataId ?? 'Terminal';
 };

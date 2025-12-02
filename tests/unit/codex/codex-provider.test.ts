@@ -3,11 +3,11 @@
  */
 
 import { describe, it, expect, beforeEach, jest } from '@jest/globals';
-import { CodexToolProvider } from '../../../electron/tools/providers/codex/codex-tool-provider';
-import { ToolRegistry } from '../../../electron/tools/tool-registry';
+import { CodexToolProvider } from '../../../packages/desktop-app/electron/tools/providers/codex/codex-tool-provider';
+import { ToolRegistry } from '../../../packages/desktop-app/electron/tools/tool-registry';
 
 // Mock dependencies
-jest.mock('../../../electron/tools/tool-registry');
+jest.mock('../../../packages/desktop-app/electron/tools/tool-registry');
 
 describe('CodexToolProvider', () => {
   let codexProvider: CodexToolProvider;

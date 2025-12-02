@@ -116,7 +116,6 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     expect(agent).toBeDefined();
 
     const expectedTools = [
-      'p1_desktop_list_applications',
       'p1_app_open',
       'p1_app_visual_analysis',
       'p1_terminal_open_terminal',
@@ -144,7 +143,6 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     expect(agent).toBeDefined();
 
     const expectedTools = [
-      'p1_desktop_list_applications',
       'p1_app_open',
       'p1_terminal_open_terminal',
       'p1_terminal_terminal_type',
@@ -217,7 +215,6 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
   it('should execute tools for FreeCad 3D rendering example', async () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
-      'p1_desktop_list_applications',
       'p1_app_open',
       'p1_app_visual_analysis',
       'p1_terminal_open_terminal',
@@ -236,7 +233,6 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
   it('should execute tools for Unity game example', async () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
-      'p1_desktop_list_applications',
       'p1_app_open',
       'p1_terminal_open_terminal',
       'p1_terminal_terminal_type',

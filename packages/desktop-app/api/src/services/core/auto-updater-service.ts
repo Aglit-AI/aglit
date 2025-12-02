@@ -161,11 +161,24 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
-    console.log('🧹 Clearing cache before update install...');
-    this.clearCache();
-
     console.log('🚀 Installing update and restarting...');
-    setImmediate(() => autoUpdater.quitAndInstall(false, true));
+
+    // Don't clear cache synchronously before quit - it can block the quit process
+    // especially session.defaultSession.clearCache() which is async.
+    // The cache will be cleared on next startup via checkAndClearCacheOnVersionChange()
+
+    // Use setImmediate to allow IPC response to complete before quitting
+    setImmediate(() => {
+      // isSilent=false shows installer UI, isForceRunAfter=true restarts app after install
+      autoUpdater.quitAndInstall(false, true);
+    });
+
+    // Fallback: if quitAndInstall doesn't exit the app after 5 seconds, force quit.
+    // This handles edge cases on macOS where quitAndInstall may silently fail.
+    setTimeout(() => {
+      console.warn('⚠️ quitAndInstall did not exit app after 5s, forcing quit...');
+      app.exit(0);
+    }, 5000);
   }
 
   /**

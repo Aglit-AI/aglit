@@ -123,6 +123,31 @@ export abstract class BaseBrowserTool extends BaseTool {
     return agentId;
   }
 
+  /**
+   * Check if the current session is using OSA (AppleScript) browser instead of Playwright.
+   * OSA sessions are used for no-sandbox profiles on macOS.
+   */
+  protected isOSASession(agentId: string, sessionId: string, browserId?: string): boolean {
+    return this.browserService.isOSASession(sessionId, agentId, browserId);
+  }
+
+  /**
+   * Check if the OSA browser provider has a session for this agent.
+   * This is useful when we need to check if there's an active OSA session even
+   * without knowing the exact session ID.
+   */
+  protected hasOSASession(
+    agentId: string,
+    browserId: string,
+    context?: ToolExecutionContext
+  ): boolean {
+    const sessionId = context?.sessionId;
+    if (!sessionId) {
+      return false;
+    }
+    return this.browserService.isOSASession(sessionId, agentId, browserId);
+  }
+
   protected resolveSession(
     args: Record<string, any>,
     context?: ToolExecutionContext,

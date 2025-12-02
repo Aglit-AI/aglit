@@ -81,6 +81,29 @@ export class NavigateTool extends BaseBrowserTool {
           description:
             'When true, automatically begin a manual capture after navigation. Call p1_browser_stop_capture later to collect artifacts.',
         },
+        initialCookies: {
+          type: 'array',
+          description:
+            'Optional cookies to pre-load before navigation (useful for bypassing MFA or CAPTCHA challenges). Each cookie must include at least a name, value, and either a domain or URL.',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              value: { type: 'string' },
+              domain: { type: 'string' },
+              path: { type: 'string' },
+              url: { type: 'string' },
+              expires: { type: 'number' },
+              httpOnly: { type: 'boolean' },
+              secure: { type: 'boolean' },
+              sameSite: {
+                type: 'string',
+                enum: ['Strict', 'Lax', 'None'],
+              },
+            },
+            required: ['name', 'value'],
+          },
+        },
       },
       required: ['url'],
     };
@@ -144,6 +167,7 @@ export class NavigateTool extends BaseBrowserTool {
       timeoutMs,
       runtime: 'chrome',
       forkProfile: true,
+      initialCookies: Array.isArray(args.initialCookies) ? args.initialCookies : undefined,
     };
 
     try {

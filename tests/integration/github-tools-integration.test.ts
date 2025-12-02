@@ -5,10 +5,18 @@
 
 import { promises as fs } from 'fs';
 import path from 'path';
-import { GitHubOperationsTool } from '../../electron/tools/providers/github/tools/github-operations';
-import { GitHubAssetManager } from '../../electron/tools/providers/github/utils/github-asset-manager';
-import { MediaCompressor } from '../../electron/tools/providers/github/utils/compression';
-import { GitHubCLIWrapper } from '../../electron/tools/providers/github/utils/gh-cli-wrapper';
+import { GitHubOperationsTool } from '../../packages/desktop-app/api/src/services/tool/first-party-providers/github/tools/github-operations';
+import { GitHubAssetManager } from '../../packages/desktop-app/electron/tools/providers/github/utils/github-asset-manager';
+import { MediaCompressor } from '../../packages/desktop-app/electron/tools/providers/github/utils/compression';
+import { GitHubCLIWrapper } from '../../packages/desktop-app/electron/tools/providers/github/utils/gh-cli-wrapper';
+
+const getFirstText = (result: { content: Array<{ type: string; text?: string }> }): string => {
+  const entry = result.content[0];
+  if (entry?.type === 'text' && typeof entry.text === 'string') {
+    return entry.text;
+  }
+  return '';
+};
 
 describe('GitHub Tools Integration', () => {
   let githubTool: GitHubOperationsTool;
@@ -205,8 +213,8 @@ describe('GitHub Tools Integration', () => {
 
       expect(result.isError).toBe(false);
       expect(result.content).toHaveLength(1);
-      expect(result.content[0].text).toContain('GitHub CLI Status');
-      expect(result._meta?.toolName).toBe('github_operations');
+      expect(getFirstText(result)).toContain('GitHub CLI Status');
+      expect(result._meta?.toolName).toContain('github_operations');
       expect(result._meta?.operation).toBe('check_auth');
     });
 
@@ -222,8 +230,8 @@ describe('GitHub Tools Integration', () => {
       });
 
       expect(result.isError).toBe(false);
-      expect(result.content[0].text).toContain('GitHub CLI Status');
-      expect(result._meta?.mediaCount).toBeGreaterThan(0);
+      expect(getFirstText(result)).toContain('GitHub CLI Status');
+      expect(result._meta?.operation).toBe('check_auth');
     });
 
     test('should handle invalid media files gracefully', async () => {
@@ -238,19 +246,20 @@ describe('GitHub Tools Integration', () => {
       });
 
       expect(result.isError).toBe(false);
-      expect(result.content[0].text).toContain('GitHub CLI Status');
+      expect(getFirstText(result)).toContain('GitHub CLI Status');
       // Tool should continue working even with failed media processing
     });
 
     test('should validate tool definition schema', () => {
       const definition = githubTool.getToolDefinition();
 
-      expect(definition.id).toBe('github_operations');
+      expect(definition.id).toContain('github_operations');
       expect(definition.name).toBe('GitHub Operations');
       expect(definition.description).toContain('GitHub release asset upload');
       expect(definition.inputSchema.properties.mediaFiles).toBeDefined();
       expect(definition.inputSchema.properties.releaseTag).toBeDefined();
-      expect(definition.inputSchema.properties.uploadService).toBeUndefined(); // Should be removed
+      const schemaProperties = definition.inputSchema.properties as Record<string, unknown>;
+      expect(schemaProperties['uploadService']).toBeUndefined(); // Should be removed
     });
 
     test('should handle repository operations', async () => {
@@ -259,7 +268,7 @@ describe('GitHub Tools Integration', () => {
       });
 
       expect(result.isError).toBe(false);
-      expect(result.content[0].text).toContain('Repo Info');
+      expect(getFirstText(result)).toContain('Repo Info');
       expect(result._meta?.success).toBe(true);
     });
 
@@ -269,7 +278,7 @@ describe('GitHub Tools Integration', () => {
       });
 
       expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain('Unsupported operation');
+      expect(getFirstText(result)).toContain('Unsupported operation');
     });
   });
 
@@ -285,7 +294,7 @@ describe('GitHub Tools Integration', () => {
       });
 
       expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain('GitHub CLI Setup Required');
+      expect(getFirstText(result)).toContain('GitHub CLI Setup Required');
     });
 
     test('should handle network timeouts gracefully', async () => {

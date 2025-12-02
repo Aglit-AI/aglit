@@ -59,6 +59,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     github: 'App',
     terminal: 'Shell',
     mobile: 'App',
+    // 'osa-browser': 'Browser', // Removed - OSA browser is now integrated into the unified BrowserProvider
   };
 
   constructor(@inject('AgentManagementService') private readonly agentManagementService?: any) {}
@@ -102,6 +103,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         (await import('./first-party-providers/system/chat-builder-provider')).ChatBuilderProvider,
       async () => (await import('./first-party-providers/system/system-tools')).SystemToolsProvider,
       async () => (await import('./first-party-providers/asset/asset-provider')).AssetProvider,
+      // OSA Browser removed - now integrated into unified BrowserProvider
+      // The BrowserService automatically delegates to OSA on macOS for no-sandbox profiles
     ];
 
     for (const loadProvider of providerLoaders) {
