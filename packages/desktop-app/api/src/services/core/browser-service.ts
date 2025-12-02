@@ -14,7 +14,15 @@ import type {
   Page,
   Video,
 } from 'playwright';
-import type { VisualFrame } from '@aglit-ai/types';
+import type {
+  VisualFrame,
+  DebuggerScriptInfo,
+  DebuggerBreakpointInfo,
+  DebuggerCallFrame,
+  DebuggerState,
+  DebuggerVariable,
+  DebuggerScope,
+} from '@aglit-ai/types';
 import { container, delay, inject, singleton } from 'tsyringe';
 import { promisify } from 'util';
 import { PathManager } from '../../utils/path-manager';
@@ -28,6 +36,7 @@ import { FileStorageManager } from './file-storage-manager';
 import { OSABrowserProvider } from './osa-browser-provider';
 import { SessionManager } from './session-manager';
 import { selectBrowserProvider } from './browser-provider-interface';
+import { DesktopCapturerService, CaptureFrame } from './desktop-capturer-service';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -219,6 +228,31 @@ interface BrowserProfileSessionRecord {
   streamId?: string;
 }
 
+/**
+ * Tracks the state of a CDP debugger session for a browser
+ */
+export interface DebuggerSessionState {
+  cdpSession: CDPSession;
+  enabled: boolean;
+  isPaused: boolean;
+  pausedAt?: {
+    scriptId: string;
+    lineNumber: number;
+    columnNumber: number;
+    functionName?: string;
+  };
+  pauseReason?: 'breakpoint' | 'exception' | 'debuggerStatement' | 'step' | 'other';
+  exception?: { text: string; objectId?: string };
+  callStack?: DebuggerCallFrame[];
+  scripts: Map<string, DebuggerScriptInfo>;
+  breakpoints: Map<string, DebuggerBreakpointInfo>;
+  pauseOnExceptions: 'none' | 'uncaught' | 'all';
+  agentId: string;
+  sessionId: string;
+  browserId: string;
+  streamId?: string;
+}
+
 interface SelfAutomationConfig {
   port: number;
   host: string;
@@ -277,6 +311,7 @@ export interface BrowserNavigationResult {
   success: boolean;
   error?: string;
   sessionPath?: string;
+  netLogPath?: string; // Path to Chrome network log file (OSA browser with net-log only)
 }
 
 export interface BrowserSessionPathDetails {
@@ -437,6 +472,22 @@ export class BrowserService {
   private osaBrowserProvider: OSABrowserProvider | null = null;
   // Track which sessions use OSA vs Playwright
   private osaSessionIds: Set<string> = new Set();
+  // Track OSA live streams (key: internalSessionId, value: { streamId, unsubscribe, windowId })
+  private osaLiveStreams: Map<
+    string,
+    {
+      streamId: string;
+      unsubscribe: () => Promise<void>;
+      chromeWindowId?: number; // Chrome AppleScript window ID
+      desktopWindowId?: string; // Desktop capturer window ID (e.g., "window:123:0")
+      agentId: string;
+      sessionId: string;
+      browserId: string;
+    }
+  > = new Map();
+
+  // Track CDP debugger sessions (key: internalSessionId)
+  private debuggerSessions: Map<string, DebuggerSessionState> = new Map();
 
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager,
@@ -4471,6 +4522,725 @@ Remember: This data persists until the browser session is closed. Use it to unde
     return client;
   }
 
+  // ========== CDP Debugger Session Management ==========
+
+  /**
+   * Get or create a CDP debugger session for a browser session.
+   * The debugger session is persistent and tracks scripts, breakpoints, and pause state.
+   */
+  async getDebuggerSession(
+    internalSessionId: string,
+    options?: { agentId?: string; sessionId?: string; browserId?: string; streamId?: string }
+  ): Promise<DebuggerSessionState | null> {
+    // Check if we already have a debugger session
+    const existing = this.debuggerSessions.get(internalSessionId);
+    if (existing) {
+      return existing;
+    }
+
+    // Get the browser session
+    const session = this.sessions.get(internalSessionId);
+    if (!session) {
+      console.warn(`⚠️ [BrowserService] No browser session found for ${internalSessionId}`);
+      return null;
+    }
+
+    // Don't create debugger sessions for OSA-only sessions (they use their own CDP)
+    if (this.osaSessionIds.has(internalSessionId) && !session.page) {
+      console.warn(`⚠️ [BrowserService] OSA sessions require Playwright for debugging`);
+      return null;
+    }
+
+    try {
+      // Create a new CDP session for debugging
+      const cdpSession = await session.context.newCDPSession(session.page);
+
+      const debuggerState: DebuggerSessionState = {
+        cdpSession,
+        enabled: false,
+        isPaused: false,
+        scripts: new Map(),
+        breakpoints: new Map(),
+        pauseOnExceptions: 'none',
+        agentId: options?.agentId || session.agentId,
+        sessionId: options?.sessionId || session.sessionId,
+        browserId: options?.browserId || session.browserId,
+        streamId: options?.streamId,
+      };
+
+      // Set up CDP event listeners
+      cdpSession.on('Debugger.scriptParsed', (params: any) => {
+        this.handleDebuggerScriptParsed(internalSessionId, params);
+      });
+
+      cdpSession.on('Debugger.paused', (params: any) => {
+        this.handleDebuggerPaused(internalSessionId, params);
+      });
+
+      cdpSession.on('Debugger.resumed', () => {
+        this.handleDebuggerResumed(internalSessionId);
+      });
+
+      // Enable debugger and runtime domains
+      await cdpSession.send('Debugger.enable');
+      await cdpSession.send('Runtime.enable');
+      debuggerState.enabled = true;
+
+      this.debuggerSessions.set(internalSessionId, debuggerState);
+      console.log(`🐛 [BrowserService] Debugger session created for ${internalSessionId}`);
+
+      return debuggerState;
+    } catch (error) {
+      console.error(
+        `❌ [BrowserService] Failed to create debugger session:`,
+        error instanceof Error ? error.message : error
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Check if a debugger session exists for the given internal session ID
+   */
+  hasDebuggerSession(internalSessionId: string): boolean {
+    return this.debuggerSessions.has(internalSessionId);
+  }
+
+  /**
+   * Get debugger session state without creating one
+   */
+  getDebuggerSessionState(internalSessionId: string): DebuggerSessionState | undefined {
+    return this.debuggerSessions.get(internalSessionId);
+  }
+
+  /**
+   * Get current debugger state as a serializable object for annotations
+   */
+  getDebuggerStateSnapshot(internalSessionId: string): DebuggerState | null {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state) {
+      return null;
+    }
+
+    const scriptUrl = state.pausedAt ? state.scripts.get(state.pausedAt.scriptId)?.url : undefined;
+
+    return {
+      debuggingEnabled: state.enabled,
+      isPaused: state.isPaused,
+      pausedAt: state.pausedAt
+        ? {
+            scriptId: state.pausedAt.scriptId,
+            scriptUrl: scriptUrl || 'unknown',
+            lineNumber: state.pausedAt.lineNumber,
+            columnNumber: state.pausedAt.columnNumber,
+            functionName: state.pausedAt.functionName,
+          }
+        : undefined,
+      pauseReason: state.pauseReason,
+      exception: state.exception,
+      breakpoints: Array.from(state.breakpoints.values()),
+      callStack: state.callStack,
+      scriptCount: state.scripts.size,
+    };
+  }
+
+  /**
+   * Close and clean up a debugger session
+   */
+  async closeDebuggerSession(internalSessionId: string): Promise<void> {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state) {
+      return;
+    }
+
+    try {
+      // Disable debugger before detaching
+      if (state.enabled) {
+        await state.cdpSession.send('Debugger.disable').catch(() => {});
+      }
+      await state.cdpSession.detach().catch(() => {});
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserService] Error closing debugger session:`,
+        error instanceof Error ? error.message : error
+      );
+    }
+
+    this.debuggerSessions.delete(internalSessionId);
+    console.log(`🐛 [BrowserService] Debugger session closed for ${internalSessionId}`);
+  }
+
+  /**
+   * Handle Debugger.scriptParsed CDP event
+   */
+  private handleDebuggerScriptParsed(internalSessionId: string, params: any): void {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state) return;
+
+    const scriptInfo: DebuggerScriptInfo = {
+      scriptId: params.scriptId,
+      url: params.url || '(inline)',
+      startLine: params.startLine || 0,
+      endLine: params.endLine || 0,
+      hasSourceMap: Boolean(params.sourceMapURL),
+    };
+
+    state.scripts.set(params.scriptId, scriptInfo);
+  }
+
+  /**
+   * Handle Debugger.paused CDP event
+   */
+  private handleDebuggerPaused(internalSessionId: string, params: any): void {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state) return;
+
+    const topFrame = params.callFrames?.[0];
+    const pauseLocation = topFrame?.location;
+
+    state.isPaused = true;
+    state.pausedAt = pauseLocation
+      ? {
+          scriptId: pauseLocation.scriptId,
+          lineNumber: pauseLocation.lineNumber,
+          columnNumber: pauseLocation.columnNumber || 0,
+          functionName: topFrame.functionName || undefined,
+        }
+      : undefined;
+
+    // Map pause reason from CDP to our type
+    const reasonMap: Record<string, DebuggerSessionState['pauseReason']> = {
+      debugCommand: 'step',
+      DOM: 'other',
+      EventListener: 'other',
+      XHR: 'other',
+      promiseRejection: 'exception',
+      exception: 'exception',
+      assert: 'exception',
+      CSPViolation: 'other',
+      debuggerStatement: 'debuggerStatement',
+      breakpoint: 'breakpoint',
+      ambiguous: 'other',
+      instrumentation: 'other',
+      step: 'step',
+    };
+    state.pauseReason = reasonMap[params.reason] || 'other';
+
+    // Handle exception info
+    if (params.data && (params.reason === 'exception' || params.reason === 'promiseRejection')) {
+      state.exception = {
+        text: params.data.description || params.data.value || 'Unknown exception',
+        objectId: params.data.objectId,
+      };
+    } else {
+      state.exception = undefined;
+    }
+
+    // Parse call stack
+    state.callStack = params.callFrames?.map((frame: any) => {
+      const scriptInfo = state.scripts.get(frame.location?.scriptId);
+      return {
+        callFrameId: frame.callFrameId,
+        functionName: frame.functionName || '(anonymous)',
+        scriptId: frame.location?.scriptId || '',
+        url: frame.url || scriptInfo?.url || 'unknown',
+        lineNumber: frame.location?.lineNumber || 0,
+        columnNumber: frame.location?.columnNumber || 0,
+        scopeChain: frame.scopeChain?.map((scope: any) => ({
+          type: scope.type || 'local',
+          name: scope.name,
+          objectId: scope.object?.objectId,
+        })),
+      };
+    });
+
+    console.log(
+      `🛑 [BrowserService] Debugger paused at ${state.pausedAt?.functionName || 'anonymous'}:${state.pausedAt?.lineNumber} (${state.pauseReason})`
+    );
+
+    // Emit live stream annotation if we have a stream
+    this.emitDebuggerAnnotation(internalSessionId, 'debugger_paused');
+  }
+
+  /**
+   * Handle Debugger.resumed CDP event
+   */
+  private handleDebuggerResumed(internalSessionId: string): void {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state) return;
+
+    state.isPaused = false;
+    state.pausedAt = undefined;
+    state.pauseReason = undefined;
+    state.exception = undefined;
+    state.callStack = undefined;
+
+    console.log(`▶️ [BrowserService] Debugger resumed for ${internalSessionId}`);
+
+    // Emit live stream annotation
+    this.emitDebuggerAnnotation(internalSessionId, 'debugger_resumed');
+  }
+
+  /**
+   * Emit a debugger annotation to the live stream
+   */
+  private async emitDebuggerAnnotation(
+    internalSessionId: string,
+    action:
+      | 'debugger_enabled'
+      | 'debugger_paused'
+      | 'debugger_resumed'
+      | 'debugger_breakpoint_set'
+      | 'debugger_breakpoint_removed'
+      | 'debugger_step'
+      | 'debugger_exception'
+  ): Promise<void> {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state || !state.streamId) return;
+
+    const debugState = this.getDebuggerStateSnapshot(internalSessionId);
+    if (!debugState) return;
+
+    try {
+      await this.liveStreamControllerService.annotateStreamAction({
+        agentId: state.agentId,
+        sessionId: state.sessionId,
+        streamId: state.streamId,
+        streamType: 'browser',
+        toolResult: {
+          _meta: {
+            action,
+            toolReason: this.getDebuggerActionReason(action, state),
+            debugState,
+          },
+        },
+      });
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserService] Failed to emit debugger annotation:`,
+        error instanceof Error ? error.message : error
+      );
+    }
+  }
+
+  /**
+   * Get a human-readable reason for a debugger action
+   */
+  private getDebuggerActionReason(action: string, state: DebuggerSessionState): string {
+    switch (action) {
+      case 'debugger_enabled':
+        return 'JavaScript debugging enabled';
+      case 'debugger_paused':
+        if (state.pausedAt) {
+          const funcName = state.pausedAt.functionName || 'anonymous';
+          const line = state.pausedAt.lineNumber;
+          const reason = state.pauseReason || 'breakpoint';
+          return `Paused at ${funcName}:${line} (${reason})`;
+        }
+        return 'Execution paused';
+      case 'debugger_resumed':
+        return 'Execution resumed';
+      case 'debugger_breakpoint_set':
+        return `Breakpoint set (${state.breakpoints.size} total)`;
+      case 'debugger_breakpoint_removed':
+        return `Breakpoint removed (${state.breakpoints.size} remaining)`;
+      case 'debugger_step':
+        return 'Stepped to next statement';
+      case 'debugger_exception':
+        return state.exception?.text || 'Exception caught';
+      default:
+        return action;
+    }
+  }
+
+  /**
+   * List all parsed scripts in the debugger session
+   */
+  getDebuggerScripts(internalSessionId: string): DebuggerScriptInfo[] {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state) return [];
+    return Array.from(state.scripts.values());
+  }
+
+  /**
+   * List all breakpoints in the debugger session
+   */
+  getDebuggerBreakpoints(internalSessionId: string): DebuggerBreakpointInfo[] {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state) return [];
+    return Array.from(state.breakpoints.values());
+  }
+
+  /**
+   * Add a breakpoint and track it in the session state
+   */
+  async addDebuggerBreakpoint(
+    internalSessionId: string,
+    options: {
+      url?: string;
+      urlRegex?: string;
+      scriptId?: string;
+      lineNumber: number;
+      columnNumber?: number;
+      condition?: string;
+    }
+  ): Promise<DebuggerBreakpointInfo | null> {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state) {
+      console.warn(`⚠️ [BrowserService] No debugger session for ${internalSessionId}`);
+      return null;
+    }
+
+    try {
+      let result: any;
+
+      if (options.scriptId) {
+        // Set breakpoint by script ID (more precise)
+        result = await state.cdpSession.send('Debugger.setBreakpoint', {
+          location: {
+            scriptId: options.scriptId,
+            lineNumber: options.lineNumber,
+            columnNumber: options.columnNumber || 0,
+          },
+          condition: options.condition,
+        });
+      } else {
+        // Set breakpoint by URL (works across page reloads)
+        result = await state.cdpSession.send('Debugger.setBreakpointByUrl', {
+          url: options.url,
+          urlRegex: options.urlRegex,
+          lineNumber: options.lineNumber,
+          columnNumber: options.columnNumber || 0,
+          condition: options.condition,
+        });
+      }
+
+      const breakpointInfo: DebuggerBreakpointInfo = {
+        breakpointId: result.breakpointId,
+        url: options.url || options.urlRegex || `script:${options.scriptId}`,
+        lineNumber: options.lineNumber,
+        columnNumber: options.columnNumber,
+        condition: options.condition,
+      };
+
+      state.breakpoints.set(result.breakpointId, breakpointInfo);
+      console.log(
+        `🔴 [BrowserService] Breakpoint set: ${breakpointInfo.breakpointId} at line ${options.lineNumber}`
+      );
+
+      this.emitDebuggerAnnotation(internalSessionId, 'debugger_breakpoint_set');
+      return breakpointInfo;
+    } catch (error) {
+      console.error(
+        `❌ [BrowserService] Failed to set breakpoint:`,
+        error instanceof Error ? error.message : error
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Remove a breakpoint by ID
+   */
+  async removeDebuggerBreakpoint(
+    internalSessionId: string,
+    breakpointId: string
+  ): Promise<boolean> {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state) return false;
+
+    try {
+      await state.cdpSession.send('Debugger.removeBreakpoint', { breakpointId });
+      state.breakpoints.delete(breakpointId);
+      console.log(`⚪ [BrowserService] Breakpoint removed: ${breakpointId}`);
+      this.emitDebuggerAnnotation(internalSessionId, 'debugger_breakpoint_removed');
+      return true;
+    } catch (error) {
+      console.error(
+        `❌ [BrowserService] Failed to remove breakpoint:`,
+        error instanceof Error ? error.message : error
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Set pause on exceptions behavior
+   */
+  async setDebuggerPauseOnExceptions(
+    internalSessionId: string,
+    mode: 'none' | 'uncaught' | 'all'
+  ): Promise<boolean> {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state) return false;
+
+    try {
+      await state.cdpSession.send('Debugger.setPauseOnExceptions', { state: mode });
+      state.pauseOnExceptions = mode;
+      console.log(`⚠️ [BrowserService] Pause on exceptions set to: ${mode}`);
+      return true;
+    } catch (error) {
+      console.error(
+        `❌ [BrowserService] Failed to set pause on exceptions:`,
+        error instanceof Error ? error.message : error
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Resume execution (when paused)
+   */
+  async debuggerResume(internalSessionId: string): Promise<boolean> {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state || !state.isPaused) return false;
+
+    try {
+      await state.cdpSession.send('Debugger.resume');
+      return true;
+    } catch (error) {
+      console.error(
+        `❌ [BrowserService] Failed to resume:`,
+        error instanceof Error ? error.message : error
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Step over (when paused)
+   */
+  async debuggerStepOver(internalSessionId: string): Promise<boolean> {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state || !state.isPaused) return false;
+
+    try {
+      await state.cdpSession.send('Debugger.stepOver');
+      this.emitDebuggerAnnotation(internalSessionId, 'debugger_step');
+      return true;
+    } catch (error) {
+      console.error(
+        `❌ [BrowserService] Failed to step over:`,
+        error instanceof Error ? error.message : error
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Step into (when paused)
+   */
+  async debuggerStepInto(internalSessionId: string): Promise<boolean> {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state || !state.isPaused) return false;
+
+    try {
+      await state.cdpSession.send('Debugger.stepInto');
+      this.emitDebuggerAnnotation(internalSessionId, 'debugger_step');
+      return true;
+    } catch (error) {
+      console.error(
+        `❌ [BrowserService] Failed to step into:`,
+        error instanceof Error ? error.message : error
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Step out (when paused)
+   */
+  async debuggerStepOut(internalSessionId: string): Promise<boolean> {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state || !state.isPaused) return false;
+
+    try {
+      await state.cdpSession.send('Debugger.stepOut');
+      this.emitDebuggerAnnotation(internalSessionId, 'debugger_step');
+      return true;
+    } catch (error) {
+      console.error(
+        `❌ [BrowserService] Failed to step out:`,
+        error instanceof Error ? error.message : error
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Restart execution from a call frame
+   */
+  async debuggerRestartFrame(internalSessionId: string, callFrameId: string): Promise<boolean> {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state || !state.isPaused) return false;
+
+    try {
+      await state.cdpSession.send('Debugger.restartFrame', { callFrameId });
+      return true;
+    } catch (error) {
+      console.error(
+        `❌ [BrowserService] Failed to restart frame:`,
+        error instanceof Error ? error.message : error
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Evaluate expression in the context of a call frame
+   */
+  async debuggerEvaluate(
+    internalSessionId: string,
+    expression: string,
+    callFrameId?: string
+  ): Promise<{ result: any; exceptionDetails?: any } | null> {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state) return null;
+
+    try {
+      if (callFrameId && state.isPaused) {
+        // Evaluate on specific call frame when paused
+        const result = await state.cdpSession.send('Debugger.evaluateOnCallFrame', {
+          callFrameId,
+          expression,
+          generatePreview: true,
+          throwOnSideEffect: false,
+        });
+        return result as { result: any; exceptionDetails?: any };
+      } else {
+        // Evaluate in global context
+        const result = await state.cdpSession.send('Runtime.evaluate', {
+          expression,
+          generatePreview: true,
+          awaitPromise: true,
+        });
+        return result as { result: any; exceptionDetails?: any };
+      }
+    } catch (error) {
+      console.error(
+        `❌ [BrowserService] Failed to evaluate:`,
+        error instanceof Error ? error.message : error
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Get script source code
+   */
+  async getDebuggerScriptSource(
+    internalSessionId: string,
+    scriptId: string
+  ): Promise<{ scriptSource: string; bytecode?: string } | null> {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state) return null;
+
+    try {
+      const result = await state.cdpSession.send('Debugger.getScriptSource', { scriptId });
+      return result as { scriptSource: string; bytecode?: string };
+    } catch (error) {
+      console.error(
+        `❌ [BrowserService] Failed to get script source:`,
+        error instanceof Error ? error.message : error
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Get variables in a scope
+   */
+  async getDebuggerScopeVariables(
+    internalSessionId: string,
+    objectId: string
+  ): Promise<DebuggerVariable[]> {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state) return [];
+
+    try {
+      const result = await state.cdpSession.send('Runtime.getProperties', {
+        objectId,
+        ownProperties: true,
+        accessorPropertiesOnly: false,
+        generatePreview: true,
+      });
+
+      return (result.result || []).map((prop: any) => ({
+        name: prop.name,
+        value: this.formatDebuggerValue(prop.value),
+        type: prop.value?.type || 'undefined',
+        objectId: prop.value?.objectId,
+      }));
+    } catch (error) {
+      console.error(
+        `❌ [BrowserService] Failed to get scope variables:`,
+        error instanceof Error ? error.message : error
+      );
+      return [];
+    }
+  }
+
+  /**
+   * Set a variable value in the current scope
+   */
+  async setDebuggerVariableValue(
+    internalSessionId: string,
+    scopeNumber: number,
+    variableName: string,
+    callFrameId: string,
+    newValue: { value?: any; objectId?: string; unserializableValue?: string }
+  ): Promise<boolean> {
+    const state = this.debuggerSessions.get(internalSessionId);
+    if (!state || !state.isPaused) return false;
+
+    try {
+      await state.cdpSession.send('Debugger.setVariableValue', {
+        scopeNumber,
+        variableName,
+        newValue,
+        callFrameId,
+      });
+      return true;
+    } catch (error) {
+      console.error(
+        `❌ [BrowserService] Failed to set variable value:`,
+        error instanceof Error ? error.message : error
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Format a CDP RemoteObject value for display
+   */
+  private formatDebuggerValue(value: any): string {
+    if (!value) return 'undefined';
+    if (value.unserializableValue) return value.unserializableValue;
+    if (value.type === 'undefined') return 'undefined';
+    if (value.type === 'string') return JSON.stringify(value.value);
+    if (value.type === 'number' || value.type === 'boolean') return String(value.value);
+    if (value.type === 'symbol') return value.description || 'Symbol';
+    if (value.type === 'function') return value.description || 'function';
+    if (value.type === 'object') {
+      if (value.subtype === 'null') return 'null';
+      if (value.subtype === 'array') return value.description || 'Array';
+      if (value.subtype === 'regexp') return value.description || 'RegExp';
+      if (value.subtype === 'date') return value.description || 'Date';
+      if (value.subtype === 'error') return value.description || 'Error';
+      if (value.preview) {
+        // Use preview for objects
+        const entries = value.preview.properties || [];
+        const props = entries.slice(0, 3).map((p: any) => `${p.name}: ${p.value}`);
+        const more = entries.length > 3 ? ', ...' : '';
+        return `{${props.join(', ')}${more}}`;
+      }
+      return value.description || value.className || 'Object';
+    }
+    return String(value.value ?? value.description ?? 'unknown');
+  }
+
+  // ========== End CDP Debugger Session Management ==========
+
   private async captureScreenshotViaCDP(
     session: BrowserSession,
     options: { fullPage?: boolean }
@@ -4647,6 +5417,23 @@ Remember: This data persists until the browser session is closed. Use it to unde
    */
   getSession(sessionId: string): BrowserSession | undefined {
     return this.findSession(sessionId);
+  }
+
+  /**
+   * Get the internal session ID for a session (used for debugger session management)
+   */
+  getInternalSessionId(sessionId: string, browserId?: string): string | undefined {
+    const normalizedBrowserId = this.normalizeBrowserId(browserId);
+    const session = this.findSession(sessionId, undefined, normalizedBrowserId);
+    return session?.internalSessionId;
+  }
+
+  /**
+   * Get the live stream ID for a session (if streaming is active)
+   */
+  getStreamIdForSession(internalSessionId: string): string | undefined {
+    const session = this.sessions.get(internalSessionId);
+    return session?.liveStream?.streamId;
   }
 
   /**
@@ -8245,6 +9032,21 @@ Remember: This data persists until the browser session is closed. Use it to unde
         const sessionPath = this.getSessionFolderPath(sessionId, agentId, browserId);
         await fs.promises.mkdir(sessionPath, { recursive: true });
 
+        // Start live stream for OSA browser using desktop capturer
+        void this.startOSALiveStream(
+          sessionId,
+          agentId,
+          browserId,
+          result.windowId,
+          result.title,
+          result.url
+        ).catch(error => {
+          console.warn(
+            `⚠️ [BrowserService] Failed to start OSA live stream for session ${sessionId}:`,
+            error
+          );
+        });
+
         return {
           sessionId,
           url: result.url,
@@ -8264,6 +9066,93 @@ Remember: This data persists until the browser session is closed. Use it to unde
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       console.error(`❌ [BrowserService] OSA navigation failed: ${errorMessage}`);
+      return {
+        sessionId,
+        url,
+        title: '',
+        success: false,
+        error: errorMessage,
+      };
+    }
+  }
+
+  /**
+   * Navigate using OSA browser with network logging enabled.
+   *
+   * This method will QUIT Chrome entirely and relaunch it with --log-net-log
+   * to capture all network traffic. Use this only when network logging is required
+   * and the user has approved closing their existing Chrome session.
+   */
+  async navigateWithOSANetworkLogs(
+    sessionId: string,
+    browserId: string,
+    url: string,
+    agentId: string
+  ): Promise<BrowserNavigationResult> {
+    const osaProvider = this.getOSAProvider();
+    if (!osaProvider) {
+      return {
+        sessionId,
+        url,
+        title: '',
+        success: false,
+        error: 'OSA browser is only available on macOS',
+      };
+    }
+
+    console.log(`📡 [BrowserService] Using OSA browser with network logging for: ${url}`);
+
+    // Track this session as OSA-based
+    const normalizedBrowserId = this.normalizeBrowserId(browserId);
+    const internalSessionId = this.buildInternalSessionId(sessionId, agentId, normalizedBrowserId);
+    this.osaSessionIds.add(internalSessionId);
+
+    try {
+      // Use the OSA provider's network-logging enabled navigation
+      const result = await osaProvider.navigateWithNetworkLogs(sessionId, url);
+
+      if (result.success) {
+        // Create session folder for consistency
+        const sessionPath = this.getSessionFolderPath(sessionId, agentId, normalizedBrowserId);
+        await fs.promises.mkdir(sessionPath, { recursive: true });
+
+        // Start live stream for OSA browser using desktop capturer
+        void this.startOSALiveStream(
+          sessionId,
+          agentId,
+          normalizedBrowserId,
+          result.windowId,
+          result.title,
+          result.url
+        ).catch(error => {
+          console.warn(
+            `⚠️ [BrowserService] Failed to start OSA live stream for session ${sessionId}:`,
+            error
+          );
+        });
+
+        return {
+          sessionId,
+          url: result.url,
+          title: result.title,
+          success: true,
+          sessionPath,
+          netLogPath: result.netLogPath,
+        };
+      } else {
+        return {
+          sessionId,
+          url,
+          title: '',
+          success: false,
+          error: result.error || 'OSA navigation with network logging failed',
+        };
+      }
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      console.error(
+        `❌ [BrowserService] OSA navigation with network logging failed: ${errorMessage}`
+      );
       return {
         sessionId,
         url,
@@ -8377,9 +9266,271 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const internalSessionId = this.buildInternalSessionId(sessionId, agentId, normalizedBrowserId);
     this.osaSessionIds.delete(internalSessionId);
 
+    // Stop OSA live stream if active
+    await this.stopOSALiveStream(internalSessionId);
+
     const osaProvider = this.getOSAProvider();
     if (osaProvider) {
       await osaProvider.closeSession(sessionId);
     }
+  }
+
+  /**
+   * Start a live stream for an OSA browser session using the desktop capturer
+   */
+  private async startOSALiveStream(
+    sessionId: string,
+    agentId: string,
+    browserId: string,
+    chromeWindowId: number | undefined,
+    pageTitle: string,
+    pageUrl: string
+  ): Promise<void> {
+    const internalSessionId = this.buildInternalSessionId(sessionId, agentId, browserId);
+
+    // Check if already streaming
+    if (this.osaLiveStreams.has(internalSessionId)) {
+      console.log(`🎥 [BrowserService] OSA live stream already active for ${internalSessionId}`);
+      return;
+    }
+
+    const streamId = deriveBrowserStreamId(sessionId, { browserId });
+    const windowName = resolveBrowserWindowName(pageTitle, pageUrl, null);
+
+    try {
+      // Find the Chrome window using the desktop capturer
+      const desktopCapturer = container.resolve(DesktopCapturerService);
+      const windows = await desktopCapturer.listWindows('com.google.Chrome');
+
+      // Find the Chrome window - if we have a chromeWindowId, try to match by title
+      // The Chrome AppleScript window ID doesn't directly map to CGWindowNumber
+      // So we match by title or just use the first Chrome window
+      let targetWindow = windows[0];
+      if (windows.length > 1 && pageTitle) {
+        // Try to find window by title match
+        const titleMatch = windows.find(w => w.title === pageTitle || w.name === pageTitle);
+        if (titleMatch) {
+          targetWindow = titleMatch;
+        }
+      }
+
+      if (!targetWindow) {
+        console.warn('⚠️ [BrowserService] No Chrome window found for OSA live stream');
+        return;
+      }
+
+      const desktopWindowId = targetWindow.id;
+      console.log(
+        `🎥 [BrowserService] Starting OSA live stream for Chrome window: ${desktopWindowId} (title: ${targetWindow.title})`
+      );
+
+      // Publish initial stream event
+      const now = Date.now();
+      await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
+        streamId,
+        sessionId,
+        agentId,
+        appId: 'browser',
+        appName: 'Browser (OSA)',
+        windowId: browserId,
+        windowName,
+        timestamp: now,
+        status: 'running',
+      });
+
+      // Persist initial stream state
+      await this.liveStreamControllerService.persistStreamSnapshot({
+        agentId,
+        sessionId,
+        streamId,
+        streamType: 'browser',
+        snapshot: {
+          streamId,
+          sessionId,
+          agentId,
+          appId: 'browser',
+          appName: 'Browser (OSA)',
+          windowId: browserId,
+          windowName,
+          timestamp: now,
+          updatedAt: now,
+          status: 'running',
+          frames: [],
+        },
+      });
+
+      // Start capturing frames using the desktop capturer
+      const unsubscribe = await desktopCapturer.startWindowCapture(
+        desktopWindowId,
+        (frame: CaptureFrame) => {
+          void this.handleOSALiveFrame(agentId, sessionId, browserId, streamId, frame).catch(
+            error => {
+              console.warn('⚠️ [BrowserService] Failed to process OSA live stream frame:', error);
+            }
+          );
+        },
+        {
+          format: 'webp',
+          quality: 70,
+          width: 1280,
+          height: 720,
+        }
+      );
+
+      // Store the stream info
+      this.osaLiveStreams.set(internalSessionId, {
+        streamId,
+        unsubscribe,
+        chromeWindowId,
+        desktopWindowId,
+        agentId,
+        sessionId,
+        browserId,
+      });
+
+      console.log(`🎥 [BrowserService] OSA live stream started for session ${sessionId}`);
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to start OSA live stream: ${error}`);
+    }
+  }
+
+  /**
+   * Stop an OSA live stream
+   */
+  private async stopOSALiveStream(internalSessionId: string): Promise<void> {
+    const streamInfo = this.osaLiveStreams.get(internalSessionId);
+    if (!streamInfo) {
+      return;
+    }
+
+    const { streamId, unsubscribe, agentId, sessionId, browserId } = streamInfo;
+    this.osaLiveStreams.delete(internalSessionId);
+
+    try {
+      await unsubscribe();
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserService] Failed to unsubscribe OSA live stream for ${internalSessionId}:`,
+        error
+      );
+    }
+
+    // Publish stream ended event
+    const timestamp = Date.now();
+    const osaProvider = this.getOSAProvider();
+    let pageTitle = '';
+    let pageUrl = '';
+    if (osaProvider) {
+      const pageInfo = await osaProvider.getPageInfo(sessionId);
+      pageTitle = pageInfo.title;
+      pageUrl = pageInfo.url;
+    }
+    const windowName = resolveBrowserWindowName(pageTitle, pageUrl, null);
+
+    await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
+      streamId,
+      sessionId,
+      agentId,
+      appId: 'browser',
+      appName: 'Browser (OSA)',
+      windowId: browserId,
+      windowName,
+      timestamp,
+      status: 'ended',
+    });
+
+    await this.liveStreamControllerService.persistStreamSnapshot({
+      agentId,
+      sessionId,
+      streamId,
+      streamType: 'browser',
+      snapshot: {
+        streamId,
+        sessionId,
+        agentId,
+        appId: 'browser',
+        appName: 'Browser (OSA)',
+        windowId: browserId,
+        windowName,
+        timestamp,
+        updatedAt: timestamp,
+        status: 'ended',
+      },
+    });
+
+    console.log(`🎥 [BrowserService] OSA live stream stopped for session ${sessionId}`);
+  }
+
+  /**
+   * Handle a frame from the OSA live stream
+   */
+  private async handleOSALiveFrame(
+    agentId: string,
+    sessionId: string,
+    browserId: string,
+    streamId: string,
+    frame: CaptureFrame
+  ): Promise<void> {
+    if (!frame.data) {
+      return;
+    }
+
+    const timestamp = frame.metadata?.timestamp ?? Date.now();
+    const mimeType = frame.format === 'png' ? 'image/png' : 'image/webp';
+
+    // Get session folder path for saving frames
+    const sessionPath = this.getSessionFolderPath(sessionId, agentId, browserId);
+    await fs.promises.mkdir(sessionPath, { recursive: true });
+
+    // Save the frame to disk
+    const frameFilename = `osa-stream-${Date.now()}.${frame.format}`;
+    const framePath = path.join(sessionPath, frameFilename);
+    const frameBuffer = Buffer.from(frame.data, 'base64');
+    await fs.promises.writeFile(framePath, frameBuffer);
+
+    // Convert to session asset URI
+    const assetPath = this.toSessionAssetUri(framePath);
+    const frameEntry: VisualFrame = {
+      type: 'visual',
+      path: assetPath || framePath,
+      timestamp,
+    };
+
+    // Get current page info from OSA provider
+    const osaProvider = this.getOSAProvider();
+    let pageTitle = frame.metadata?.windowName || '';
+    let pageUrl = '';
+    if (osaProvider) {
+      const pageInfo = await osaProvider.getPageInfo(sessionId);
+      pageTitle = pageInfo.title || pageTitle;
+      pageUrl = pageInfo.url;
+    }
+    const windowName = resolveBrowserWindowName(pageTitle, pageUrl, frame.metadata?.windowName);
+
+    // Update stream state
+    const streamStateRepository = container.resolve<StreamStateRepository>(StreamStateRepository);
+    streamStateRepository.updateStream(agentId, sessionId, streamId, {
+      updatedAt: timestamp,
+      url: pageUrl,
+      windowName,
+      frames: [frameEntry],
+    });
+
+    // Publish live event
+    const state = streamStateRepository.loadState(agentId, sessionId);
+    const currentStream = state[streamId];
+
+    await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
+      streamId,
+      sessionId,
+      agentId,
+      appId: 'browser',
+      appName: 'Browser (OSA)',
+      windowId: browserId,
+      windowName,
+      timestamp,
+      status: (currentStream?.status as 'running' | 'ended' | 'error') ?? 'running',
+      frames: [frameEntry],
+    });
   }
 }

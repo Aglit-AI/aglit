@@ -1,5 +1,7 @@
 import {
   Fragment,
+  type KeyboardEvent,
+  type MouseEvent,
   memo,
   useCallback,
   useEffect,
@@ -184,7 +186,230 @@ interface ChatTimelineProps {
   exampleCarouselVariant?: 'default' | 'compact';
   isDialogOpen?: boolean;
   onOpenApprovalDialog?: () => void;
+  isSessionActive: boolean;
+  wasSessionManuallyStopped: boolean;
 }
+
+type AssistantChainMessage = SessionConversation['messages'][number] & {
+  tools?: ToolExecutionRecord[];
+};
+
+type AssistantChainDialogPayload = {
+  messages: AssistantChainMessage[];
+};
+
+type AssistantMessageWithChain = AssistantChainMessage & {
+  __assistantChain?: AssistantChainMessage[];
+};
+
+const cloneAssistantMessageForChain = (message: AssistantChainMessage): AssistantChainMessage => {
+  return {
+    ...message,
+    tools: Array.isArray(message.tools) ? [...(message.tools as ToolExecutionRecord[])] : [],
+  };
+};
+
+const toTimestampValue = (value: Date | string | number | undefined): number | null => {
+  if (!value) {
+    return null;
+  }
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === 'string') {
+    const parsed = new Date(value);
+    const ms = parsed.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+};
+
+const isSameAssistantMessage = (
+  candidate: AssistantChainMessage | null,
+  latest: AssistantChainMessage | null
+): boolean => {
+  if (!candidate || !latest) {
+    return false;
+  }
+  if (candidate === latest) {
+    return true;
+  }
+  const candidateTs = toTimestampValue(candidate.timestamp);
+  const latestTs = toTimestampValue(latest.timestamp);
+  if (candidateTs !== null && latestTs !== null) {
+    return candidateTs === latestTs;
+  }
+  const candidateId = candidate.toolUseId || (candidate as any).id || null;
+  const latestId = latest.toolUseId || (latest as any).id || null;
+  if (candidateId && latestId && candidateId === latestId) {
+    return true;
+  }
+  if (typeof candidate.content === 'string' && typeof latest.content === 'string') {
+    return candidate.content === latest.content;
+  }
+  return false;
+};
+
+const doesExecutionMatchPendingApproval = (
+  execution: ToolExecutionRecord,
+  pending: SessionPausedAction | null | undefined
+): boolean => {
+  if (!pending || pending.status !== 'pending') {
+    return false;
+  }
+
+  const executionId = typeof execution.id === 'string' ? execution.id.trim() : '';
+  const pendingId = typeof pending.id === 'string' ? pending.id.trim() : '';
+  if (executionId && pendingId) {
+    if (
+      executionId === pendingId ||
+      executionId.endsWith(pendingId) ||
+      pendingId.endsWith(executionId)
+    ) {
+      return true;
+    }
+  }
+
+  const executionResolvedId = resolveToolId(execution);
+  const pendingResolvedId =
+    typeof pending.tool?.resolvedId === 'string'
+      ? pending.tool.resolvedId.trim().toLowerCase()
+      : '';
+  if (pendingResolvedId && executionResolvedId === pendingResolvedId) {
+    return true;
+  }
+
+  const pendingToolName =
+    typeof pending.tool?.name === 'string' ? pending.tool.name.trim().toLowerCase() : '';
+  const executionToolName =
+    typeof execution.toolName === 'string' ? execution.toolName.trim().toLowerCase() : '';
+  if (pendingToolName && executionToolName && executionToolName.includes(pendingToolName)) {
+    return true;
+  }
+
+  return false;
+};
+
+const aggregateToolsForChain = (messages: AssistantChainMessage[]): ToolExecutionRecord[] => {
+  if (!messages || messages.length === 0) {
+    return [];
+  }
+
+  const aggregated: ToolExecutionRecord[] = [];
+  const seenKeys = new Set<string>();
+
+  messages.forEach(chainMessage => {
+    const toolList = Array.isArray(chainMessage.tools)
+      ? (chainMessage.tools as ToolExecutionRecord[])
+      : [];
+    toolList.forEach((tool, index) => {
+      if (!tool) {
+        return;
+      }
+      const key = resolveToolExecutionKey(
+        tool,
+        `${
+          chainMessage.timestamp instanceof Date
+            ? chainMessage.timestamp.getTime()
+            : chainMessage.timestamp
+        }-${index}`
+      );
+      if (seenKeys.has(key)) {
+        return;
+      }
+      seenKeys.add(key);
+      aggregated.push(tool);
+    });
+  });
+
+  return aggregated;
+};
+
+const collapseAssistantTimelineItems = (timelineItems: ChatTimelineItem[]): ChatTimelineItem[] => {
+  if (!timelineItems || timelineItems.length === 0) {
+    return timelineItems;
+  }
+
+  const collapsed: ChatTimelineItem[] = [];
+  let activeAssistant: {
+    startIndex: number;
+    chainEntries: ChatTimelineItem[];
+    rawMessages: AssistantChainMessage[];
+  } | null = null;
+
+  const updateActiveEntry = () => {
+    if (!activeAssistant) {
+      return;
+    }
+    const chainMessages = activeAssistant.rawMessages;
+    if (chainMessages.length === 0) {
+      return;
+    }
+    const latestEntry = activeAssistant.chainEntries[activeAssistant.chainEntries.length - 1];
+    if (!latestEntry) {
+      return;
+    }
+    const latestRawIndex = activeAssistant.rawMessages.length - 1;
+    if (latestRawIndex >= 0) {
+      const latestData = latestEntry.data as AssistantChainMessage;
+      activeAssistant.rawMessages[latestRawIndex] = {
+        ...activeAssistant.rawMessages[latestRawIndex],
+        content: latestData.content,
+        attachments: latestData.attachments,
+        timestamp: latestData.timestamp,
+      };
+    }
+    const chainSnapshots = activeAssistant.rawMessages.map(message => ({
+      ...message,
+      tools: Array.isArray(message.tools) ? [...(message.tools as ToolExecutionRecord[])] : [],
+    }));
+    const aggregatedTools = aggregateToolsForChain(chainMessages);
+    const latestMessage = latestEntry.data as AssistantChainMessage;
+    const decoratedMessage: AssistantMessageWithChain = {
+      ...latestMessage,
+      tools: aggregatedTools,
+      __assistantChain: chainSnapshots,
+    };
+    const aggregatedItem: ChatTimelineItem = {
+      ...latestEntry,
+      data: decoratedMessage,
+    };
+    collapsed[activeAssistant.startIndex] = aggregatedItem;
+  };
+
+  timelineItems.forEach(item => {
+    if (item.type === 'message' && item.data?.role === 'assistant') {
+      if (!activeAssistant) {
+        activeAssistant = {
+          startIndex: collapsed.length,
+          chainEntries: [],
+          rawMessages: [],
+        };
+        collapsed.push(item);
+      }
+      activeAssistant.chainEntries.push(item);
+      activeAssistant.rawMessages.push(
+        cloneAssistantMessageForChain(item.data as AssistantChainMessage)
+      );
+      updateActiveEntry();
+      return;
+    }
+
+    if (item.type === 'message' && item.data?.role !== 'assistant') {
+      activeAssistant = null;
+      collapsed.push(item);
+      return;
+    }
+
+    collapsed.push(item);
+  });
+
+  return collapsed;
+};
 
 const getToolResultText = (result: any): string | null => {
   if (!result) return null;
@@ -674,13 +899,16 @@ const MessageItem = memo(
     item,
     index: _index,
     session,
-    latestAssistantMessage: _latestAssistantMessage,
+    latestAssistantMessage,
     collapsedMessages: _collapsedMessages,
     onToggleMessageCollapsed: _onToggleMessageCollapsed,
     formatTimestamp,
     onToolBadgeClick,
     pendingToolApproval,
     onOpenApprovalDialog,
+    onAssistantCardClick,
+    isSessionActive,
+    wasSessionManuallyStopped,
   }: {
     item: ChatTimelineItem;
     index: number;
@@ -692,12 +920,20 @@ const MessageItem = memo(
     onToolBadgeClick?: (tool: ToolExecutionRecord) => void;
     pendingToolApproval?: SessionPausedAction | null;
     onOpenApprovalDialog?: () => void;
+    onAssistantCardClick?: (message: AssistantChainMessage) => void;
+    isSessionActive: boolean;
+    wasSessionManuallyStopped: boolean;
   }) => {
     const message = item.data;
     const tools = (message.tools || []) as ToolExecutionRecord[];
     const isUserMessage = message.role === 'user';
     const isAssistantMessage = message.role === 'assistant';
     const isSystemMessage = message.role === 'system';
+    const isLatestAssistant = Boolean(
+      isAssistantMessage && isSameAssistantMessage(message, latestAssistantMessage)
+    );
+    const shouldGlow = Boolean(isAssistantMessage && isLatestAssistant && isSessionActive);
+    const isCardInteractive = Boolean(isAssistantMessage && onAssistantCardClick);
     const messageText =
       typeof message.content === 'string'
         ? message.content
@@ -709,7 +945,9 @@ const MessageItem = memo(
           : '';
     const isSyntheticAssistant =
       isAssistantMessage &&
-      Boolean((message?.metadata as Record<string, unknown> | undefined)?.synthetic === true);
+      Boolean(
+        ((message as any)?.metadata as Record<string, unknown> | undefined)?.synthetic === true
+      );
     const assistantToolPlaceholder = isSyntheticAssistant && tools.length > 0;
     const userLines =
       isUserMessage && typeof messageText === 'string' ? messageText.split(/\r?\n/) : [];
@@ -718,18 +956,45 @@ const MessageItem = memo(
     const renderedContent = messageText;
     const hiddenUserLineCount = shouldScrollUser ? Math.max(totalUserLines - 5, 0) : 0;
 
+    const showAssistantThinkingStyle =
+      (isAssistantMessage && isLatestAssistant && (isSessionActive || wasSessionManuallyStopped)) ||
+      isSyntheticAssistant;
+    const assistantTextBaseClass = showAssistantThinkingStyle
+      ? 'text-slate-200/85 text-sm italic'
+      : 'text-slate-100 text-sm';
+    const assistantTextClass = [assistantTextBaseClass, shouldGlow ? 'assistant-text-glow' : '']
+      .filter(Boolean)
+      .join(' ');
+
     const attachments: SessionMessageAttachment[] = Array.isArray(message.attachments)
       ? (message.attachments as SessionMessageAttachment[])
       : [];
     const toolScrollContainerRef = useRef<HTMLDivElement | null>(null);
-    const previousToolCountRef = useRef<number>(tools.length);
+    const toolDisplayList = useMemo(() => {
+      const seen = new Set<string>();
+      return tools.filter((tool, toolIdx) => {
+        if (!tool) {
+          return false;
+        }
+        const key = resolveToolExecutionKey(
+          tool,
+          `${item.timestamp instanceof Date ? item.timestamp.getTime() : item.timestamp}-${toolIdx}`
+        );
+        if (seen.has(key)) {
+          return false;
+        }
+        seen.add(key);
+        return true;
+      });
+    }, [tools, item.timestamp]);
+    const previousToolCountRef = useRef<number>(toolDisplayList.length);
 
     useEffect(() => {
       if (!isAssistantMessage) {
-        previousToolCountRef.current = tools.length;
+        previousToolCountRef.current = toolDisplayList.length;
         return;
       }
-      if (tools.length > previousToolCountRef.current) {
+      if (toolDisplayList.length > previousToolCountRef.current) {
         const container = toolScrollContainerRef.current;
         if (container) {
           container.scrollTo({
@@ -738,16 +1003,41 @@ const MessageItem = memo(
           });
         }
       }
-      previousToolCountRef.current = tools.length;
-    }, [isAssistantMessage, tools.length]);
+      previousToolCountRef.current = toolDisplayList.length;
+    }, [isAssistantMessage, toolDisplayList.length]);
 
     const containerClass =
       isAssistantMessage || isSystemMessage
         ? 'flex justify-start px-1 sm:px-3'
         : 'flex justify-end px-1 sm:px-3';
-    const bubbleClass = isAssistantMessage
-      ? 'w-full max-w-[720px] rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4 break-words'
-      : 'w-full max-w-[640px] rounded-3xl border border-sky-500/25 bg-sky-500/10 px-4 py-4 break-words';
+    const baseBubbleClass = isAssistantMessage
+      ? 'w-full max-w-[720px] rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4 break-words relative overflow-hidden transition-shadow'
+      : 'w-full max-w-[640px] rounded-3xl border border-sky-500/25 bg-sky-500/10 px-4 py-4 break-words relative overflow-hidden';
+    const bubbleClass = [
+      baseBubbleClass,
+      isCardInteractive
+        ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 hover:border-sky-500/60'
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const handleAssistantClick = () => {
+      if (!isCardInteractive || !onAssistantCardClick) {
+        return;
+      }
+      onAssistantCardClick(message as AssistantChainMessage);
+    };
+
+    const handleAssistantKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+      if (!isCardInteractive) {
+        return;
+      }
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        handleAssistantClick();
+      }
+    };
 
     const iconNode = isAssistantMessage ? (
       <Bot size={16} className="text-sky-300" />
@@ -761,209 +1051,226 @@ const MessageItem = memo(
 
     return (
       <div className={containerClass}>
-        <div className={bubbleClass}>
-          <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-slate-400">
-            {iconNode}
-            <span
-              className={
-                isAssistantMessage
-                  ? 'text-slate-200 font-semibold'
-                  : isUserMessage
-                    ? 'text-sky-100 font-semibold'
-                    : 'text-slate-300 font-semibold'
-              }
+        <div
+          className={bubbleClass}
+          role={isCardInteractive ? 'button' : undefined}
+          tabIndex={isCardInteractive ? 0 : undefined}
+          onClick={isCardInteractive ? handleAssistantClick : undefined}
+          onKeyDown={isCardInteractive ? handleAssistantKeyDown : undefined}
+        >
+          <div className="relative z-10">
+            <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-slate-400">
+              {iconNode}
+              <span
+                className={
+                  isAssistantMessage
+                    ? 'text-slate-200 font-semibold'
+                    : isUserMessage
+                      ? 'text-sky-100 font-semibold'
+                      : 'text-slate-300 font-semibold'
+                }
+              >
+                {labelText}
+              </span>
+              <span className="text-[11px] text-slate-500">
+                {formatTimestamp(message.timestamp)}
+              </span>
+            </div>
+
+            <div
+              className={`relative break-words ${
+                shouldScrollUser
+                  ? 'max-h-48 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent'
+                  : ''
+              }`}
+              ref={node => {
+                if (shouldScrollUser && node) {
+                  requestAnimationFrame(() => {
+                    node.scrollTop = node.scrollHeight;
+                  });
+                }
+              }}
             >
-              {labelText}
-            </span>
-            <span className="text-[11px] text-slate-500">{formatTimestamp(message.timestamp)}</span>
-          </div>
-
-          <div
-            className={`relative break-words ${
-              shouldScrollUser
-                ? 'max-h-48 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent'
-                : ''
-            }`}
-            ref={node => {
-              if (shouldScrollUser && node) {
-                requestAnimationFrame(() => {
-                  node.scrollTop = node.scrollHeight;
-                });
-              }
-            }}
-          >
-            {assistantToolPlaceholder ? (
-              <div className="text-slate-300 text-sm italic">Working with tools…</div>
-            ) : hasMarkdown(messageText) ? (
-              <MarkdownRenderer
-                content={renderedContent}
-                className={`prose prose-invert prose-xs max-w-none break-words ${
-                  isAssistantMessage ? 'text-slate-100 text-sm' : 'text-sky-100 text-sm'
-                }`}
-                enableBreaks
-              />
-            ) : (
-              <div
-                className={`whitespace-pre-wrap break-words ${
-                  isAssistantMessage ? 'text-slate-100 text-sm' : 'text-sky-100 text-sm'
-                }`}
-              >
-                {messageText}
-              </div>
-            )}
-            {shouldScrollUser && hiddenUserLineCount > 0 && (
-              <div className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-slate-950/80 via-slate-950/45 to-transparent" />
-            )}
-          </div>
-          {attachments.length > 0 && (
-            <div className="mt-3">
-              <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent">
-                {attachments.map((attachment: SessionMessageAttachment, attachmentIdx: number) => {
-                  const href = formatAttachmentUrl(session, attachment);
-                  const displayName = attachment.name || `Attachment ${attachmentIdx + 1}`;
-                  const sizeLabel = formatAttachmentSize(attachment.size);
-                  const metaLabel = [sizeLabel, attachment.mimeType].filter(Boolean).join(' · ');
-                  const pillClass = [
-                    'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors shrink-0',
-                    href
-                      ? 'border-slate-600/60 bg-slate-900/50 text-slate-200 hover:border-sky-500/60 hover:text-sky-100'
-                      : 'border-slate-700/70 bg-slate-800/50 text-slate-400 cursor-not-allowed',
-                  ].join(' ');
-                  const commonContent = (
-                    <>
-                      <Paperclip size={11} className="text-slate-400" />
-                      <span className="font-medium">
-                        {displayName.length > 24 ? `${displayName.slice(0, 21)}…` : displayName}
-                      </span>
-                      {metaLabel ? (
-                        <span className="text-[10px] text-slate-400">{metaLabel}</span>
-                      ) : null}
-                    </>
-                  );
-                  if (href) {
-                    return (
-                      <a
-                        key={attachment.sessionAssetUri ?? attachment.relativePath ?? attachmentIdx}
-                        href={href}
-                        target="_blank"
-                        rel="noreferrer"
-                        download
-                        className={pillClass}
-                        title={`Download ${displayName}`}
-                      >
-                        {commonContent}
-                      </a>
-                    );
-                  }
-                  return (
-                    <span
-                      key={attachment.sessionAssetUri ?? attachment.relativePath ?? attachmentIdx}
-                      className={pillClass}
-                      title={`${displayName} (unavailable)`}
-                    >
-                      {commonContent}
-                    </span>
-                  );
-                })}
-              </div>
+              {assistantToolPlaceholder ? (
+                <div className="text-slate-300 text-sm italic">Working with tools…</div>
+              ) : hasMarkdown(messageText) ? (
+                <MarkdownRenderer
+                  content={renderedContent}
+                  className={`prose prose-invert prose-xs max-w-none break-words ${
+                    isAssistantMessage ? assistantTextClass : 'text-sky-100 text-sm'
+                  }`}
+                  enableBreaks
+                />
+              ) : (
+                <div
+                  className={`whitespace-pre-wrap break-words ${
+                    isAssistantMessage ? assistantTextClass : 'text-sky-100 text-sm'
+                  }`}
+                >
+                  {messageText}
+                </div>
+              )}
+              {shouldScrollUser && hiddenUserLineCount > 0 && (
+                <div className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-slate-950/80 via-slate-950/45 to-transparent" />
+              )}
             </div>
-          )}
-
-          {isAssistantMessage && tools.length > 0 && (
-            <div className="mt-3">
-              <div
-                ref={toolScrollContainerRef}
-                className="flex items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent"
-              >
-                {tools.map((tool, toolIdx) => {
-                  const executionKey = resolveToolExecutionKey(
-                    tool,
-                    `${item.timestamp instanceof Date ? item.timestamp.getTime() : 'tool'}-${toolIdx}`
-                  );
-                  const formattedName = formatToolName(tool.toolName || 'Tool');
-                  const metadata = (tool.metadata ?? {}) as Record<string, unknown>;
-                  const approvalStatus = (tool.approvalStatus ?? null) as
-                    | 'pending'
-                    | 'approved'
-                    | 'rejected'
-                    | null;
-                  const metadataStatus =
-                    typeof metadata?.status === 'string' ? metadata.status : null;
-                  const isPendingApproval =
-                    approvalStatus === 'pending' ||
-                    (tool.requiresApproval === true &&
-                      approvalStatus !== 'approved' &&
-                      approvalStatus !== 'rejected') ||
-                    metadataStatus === 'pending';
-
-                  // Check if this tool matches the current pending approval
-                  const matchesPendingApproval =
-                    pendingToolApproval?.status === 'pending' &&
-                    pendingToolApproval?.id &&
-                    (tool.id === pendingToolApproval.id ||
-                      tool.id.endsWith(pendingToolApproval.id) ||
-                      pendingToolApproval.id.endsWith(tool.id));
-
-                  const isExecuting =
-                    metadata?.isExecuting === true ||
-                    (isPendingApproval && !matchesPendingApproval);
-                  const isError = tool.isError === true;
-                  const pillClass = [
-                    'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors shrink-0',
-                    isError
-                      ? 'border-red-500/60 bg-red-500/10 text-red-200'
-                      : matchesPendingApproval
-                        ? 'border-amber-500/60 bg-amber-500/10 text-amber-100 hover:border-amber-400/80 hover:bg-amber-500/20'
-                        : isExecuting
-                          ? 'border-sky-500/60 bg-sky-500/10 text-sky-100'
-                          : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:border-sky-500/60 hover:bg-slate-700/60 hover:text-sky-200',
-                  ].join(' ');
-
-                  const statusIcon = matchesPendingApproval ? (
-                    <AlertTriangle className="h-3.5 w-3.5 text-amber-300" />
-                  ) : isExecuting ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-200" />
-                  ) : isError ? (
-                    <AlertCircle className="h-3.5 w-3.5 text-red-300" />
-                  ) : null;
-
-                  const handleClick = () => {
-                    if (matchesPendingApproval && onOpenApprovalDialog) {
-                      onOpenApprovalDialog();
-                    } else {
-                      onToolBadgeClick?.(tool);
-                    }
-                  };
-
-                  return (
-                    <button
-                      key={executionKey}
-                      onClick={handleClick}
-                      className={pillClass}
-                      title={
-                        matchesPendingApproval
-                          ? 'Approval Required - Click to review'
-                          : tool.toolName || 'Tool'
+            {attachments.length > 0 && (
+              <div className="mt-3">
+                <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent">
+                  {attachments.map(
+                    (attachment: SessionMessageAttachment, attachmentIdx: number) => {
+                      const href = formatAttachmentUrl(session, attachment);
+                      const displayName = attachment.name || `Attachment ${attachmentIdx + 1}`;
+                      const sizeLabel = formatAttachmentSize(attachment.size);
+                      const metaLabel = [sizeLabel, attachment.mimeType]
+                        .filter(Boolean)
+                        .join(' · ');
+                      const pillClass = [
+                        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors shrink-0',
+                        href
+                          ? 'border-slate-600/60 bg-slate-900/50 text-slate-200 hover:border-sky-500/60 hover:text-sky-100'
+                          : 'border-slate-700/70 bg-slate-800/50 text-slate-400 cursor-not-allowed',
+                      ].join(' ');
+                      const commonContent = (
+                        <>
+                          <Paperclip size={11} className="text-slate-400" />
+                          <span className="font-medium">
+                            {displayName.length > 24 ? `${displayName.slice(0, 21)}…` : displayName}
+                          </span>
+                          {metaLabel ? (
+                            <span className="text-[10px] text-slate-400">{metaLabel}</span>
+                          ) : null}
+                        </>
+                      );
+                      if (href) {
+                        return (
+                          <a
+                            key={
+                              attachment.sessionAssetUri ?? attachment.relativePath ?? attachmentIdx
+                            }
+                            href={href}
+                            target="_blank"
+                            rel="noreferrer"
+                            download
+                            className={pillClass}
+                            title={`Download ${displayName}`}
+                          >
+                            {commonContent}
+                          </a>
+                        );
                       }
-                    >
-                      <Wrench
-                        size={11}
-                        className={matchesPendingApproval ? 'text-amber-400' : 'text-slate-400'}
-                      />
-                      <span className="font-medium">
-                        {formattedName.length > 20
-                          ? `${formattedName.slice(0, 20)}…`
-                          : formattedName}
-                      </span>
-                      {statusIcon ? (
-                        <span className="ml-1 flex items-center">{statusIcon}</span>
-                      ) : null}
-                    </button>
-                  );
-                })}
+                      return (
+                        <span
+                          key={
+                            attachment.sessionAssetUri ?? attachment.relativePath ?? attachmentIdx
+                          }
+                          className={pillClass}
+                          title={`${displayName} (unavailable)`}
+                        >
+                          {commonContent}
+                        </span>
+                      );
+                    }
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+
+            {isAssistantMessage && toolDisplayList.length > 0 && (
+              <div className="mt-3">
+                <div
+                  ref={toolScrollContainerRef}
+                  className="flex items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent"
+                >
+                  {toolDisplayList.map((tool, toolIdx) => {
+                    const executionKey = resolveToolExecutionKey(
+                      tool,
+                      `${item.timestamp instanceof Date ? item.timestamp.getTime() : 'tool'}-${toolIdx}`
+                    );
+                    const formattedName = formatToolName(tool.toolName || 'Tool');
+                    const metadata = (tool.metadata ?? {}) as Record<string, unknown>;
+                    const approvalStatus = (tool.approvalStatus ?? null) as
+                      | 'pending'
+                      | 'approved'
+                      | 'rejected'
+                      | null;
+                    const metadataStatus =
+                      typeof metadata?.status === 'string' ? metadata.status : null;
+                    const isPendingApproval =
+                      approvalStatus === 'pending' ||
+                      (tool.requiresApproval === true &&
+                        approvalStatus !== 'approved' &&
+                        approvalStatus !== 'rejected') ||
+                      metadataStatus === 'pending';
+
+                    // Check if this tool matches the current pending approval
+                    const matchesPendingApproval = doesExecutionMatchPendingApproval(
+                      tool,
+                      pendingToolApproval
+                    );
+
+                    const isExecuting =
+                      metadata?.isExecuting === true ||
+                      (isPendingApproval && !matchesPendingApproval);
+                    const isError = tool.isError === true;
+                    const pillClass = [
+                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors shrink-0',
+                      isError
+                        ? 'border-red-500/60 bg-red-500/10 text-red-200'
+                        : matchesPendingApproval
+                          ? 'border-amber-500/60 bg-amber-500/10 text-amber-100 hover:border-amber-400/80 hover:bg-amber-500/20'
+                          : isExecuting
+                            ? 'border-sky-500/60 bg-sky-500/10 text-sky-100'
+                            : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:border-sky-500/60 hover:bg-slate-700/60 hover:text-sky-200',
+                    ].join(' ');
+
+                    const statusIcon = matchesPendingApproval ? (
+                      <AlertTriangle className="h-3.5 w-3.5 text-amber-300" />
+                    ) : isExecuting ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-200" />
+                    ) : isError ? (
+                      <AlertCircle className="h-3.5 w-3.5 text-red-300" />
+                    ) : null;
+
+                    const handleToolClick = (event: MouseEvent<HTMLButtonElement>) => {
+                      event.stopPropagation();
+                      if (matchesPendingApproval && onOpenApprovalDialog) {
+                        onOpenApprovalDialog();
+                        return;
+                      }
+                      onToolBadgeClick?.(tool);
+                    };
+
+                    return (
+                      <button
+                        key={executionKey}
+                        onClick={handleToolClick}
+                        className={pillClass}
+                        title={
+                          matchesPendingApproval
+                            ? 'Approval Required - Click to review'
+                            : tool.toolName || 'Tool'
+                        }
+                      >
+                        <Wrench
+                          size={11}
+                          className={matchesPendingApproval ? 'text-amber-400' : 'text-slate-400'}
+                        />
+                        <span className="font-medium">
+                          {formattedName.length > 20
+                            ? `${formattedName.slice(0, 20)}…`
+                            : formattedName}
+                        </span>
+                        {statusIcon ? (
+                          <span className="ml-1 flex items-center">{statusIcon}</span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -984,7 +1291,8 @@ const MessageItem = memo(
     const nextKey = `${nextMessage.timestamp instanceof Date ? nextMessage.timestamp.toISOString() : nextMessage.timestamp}-${next.index}`;
     return (
       prev.collapsedMessages[prevKey] === next.collapsedMessages[nextKey] &&
-      prev.latestAssistantMessage === next.latestAssistantMessage
+      prev.latestAssistantMessage === next.latestAssistantMessage &&
+      prev.onAssistantCardClick === next.onAssistantCardClick
     );
   }
 );
@@ -1016,16 +1324,23 @@ export const ChatTimeline = memo(function ChatTimeline({
   exampleCarouselVariant = 'default',
   isDialogOpen,
   onOpenApprovalDialog,
+  isSessionActive,
+  wasSessionManuallyStopped,
 }: ChatTimelineProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const updateIsAtBottomRef = useRef<() => void>(() => {});
-  const previousItemCountRef = useRef(items.length);
+  const displayItems = useMemo(() => collapseAssistantTimelineItems(items), [items]);
+  const previousItemCountRef = useRef(displayItems.length);
   const [isAtBottom, setIsAtBottom] = useState(true);
   const [expandedGroupTools, setExpandedGroupTools] = useState<Record<string, number | null>>({});
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
+  const [assistantDialogPayload, setAssistantDialogPayload] =
+    useState<AssistantChainDialogPayload | null>(null);
   const [showRawResponse, setShowRawResponse] = useState(false);
   const [toolDialogTab, setToolDialogTab] = useState<'formatted' | 'json'>('formatted');
   const previousStreamingRef = useRef<boolean>(false);
+  const emptyCollapsedMessagesRef = useRef<Record<string, boolean>>({});
+  const noopToggleCollapsed = useCallback(() => {}, []);
 
   const derivedAgentName = useMemo(() => {
     const fromProp = typeof agentName === 'string' ? agentName.trim() : '';
@@ -1199,13 +1514,30 @@ export const ChatTimeline = memo(function ChatTimeline({
     });
   }, [examplePhraseCount, maxExampleOffset, visibleExampleCount]);
 
+  const handleAssistantCardClick = useCallback((message: AssistantChainMessage) => {
+    if (!message) {
+      return;
+    }
+    const chain = Array.isArray((message as AssistantMessageWithChain)?.__assistantChain)
+      ? ((message as AssistantMessageWithChain).__assistantChain as AssistantChainMessage[])
+      : [message];
+    const normalizedChain = chain.length > 0 ? chain : [message];
+    setAssistantDialogPayload({
+      messages: normalizedChain,
+    });
+  }, []);
+
   useEffect(() => {
     onToolDialogToggle?.(Boolean(selectedTool));
   }, [selectedTool, onToolDialogToggle]);
 
+  const closeAssistantDialog = useCallback(() => {
+    setAssistantDialogPayload(null);
+  }, []);
+
   const scrollToTimelineEnd = useCallback(
     (behavior: 'smooth' | 'auto' = 'smooth') => {
-      if (!items.length) {
+      if (!displayItems.length) {
         return;
       }
 
@@ -1221,16 +1553,17 @@ export const ChatTimeline = memo(function ChatTimeline({
         container.scrollTop = Math.max(targetTop, 0);
       }
     },
-    [items.length]
+    [displayItems.length]
   );
 
   useEffect(() => {
-    if (!items.length || !scrollContainerRef.current) {
+    if (!displayItems.length || !scrollContainerRef.current) {
       return;
     }
 
-    const latest = items[items.length - 1];
-    const latestMessageRole = latest.type === 'message' ? latest.data?.role : null;
+    const latestDisplayEntry = displayItems[displayItems.length - 1];
+    const latestMessageRole =
+      latestDisplayEntry.type === 'message' ? latestDisplayEntry.data?.role : null;
 
     if (latestMessageRole !== 'user') {
       return;
@@ -1242,10 +1575,10 @@ export const ChatTimeline = memo(function ChatTimeline({
     });
 
     return () => cancelAnimationFrame(raf);
-  }, [items, scrollToTimelineEnd]);
+  }, [displayItems, scrollToTimelineEnd]);
 
   useEffect(() => {
-    if (!items.length || !scrollContainerRef.current) {
+    if (!displayItems.length || !scrollContainerRef.current) {
       return;
     }
 
@@ -1289,21 +1622,21 @@ export const ChatTimeline = memo(function ChatTimeline({
         clearTimeout(timeoutHandle);
       }
     };
-  }, [items.length, scrollToTimelineEnd]);
+  }, [displayItems.length, scrollToTimelineEnd]);
 
   useEffect(() => {
     if (!scrollContainerRef.current) {
-      previousItemCountRef.current = items.length;
+      previousItemCountRef.current = displayItems.length;
       return;
     }
-    if (items.length > previousItemCountRef.current && isAtBottom) {
+    if (displayItems.length > previousItemCountRef.current && isAtBottom) {
       scrollToTimelineEnd('auto');
     }
-    previousItemCountRef.current = items.length;
-  }, [items.length, isAtBottom, scrollToTimelineEnd]);
+    previousItemCountRef.current = displayItems.length;
+  }, [displayItems.length, isAtBottom, scrollToTimelineEnd]);
 
   useEffect(() => {
-    if (!isAtBottom || !items.length || !scrollContainerRef.current) {
+    if (!isAtBottom || !displayItems.length || !scrollContainerRef.current) {
       return;
     }
 
@@ -1312,7 +1645,7 @@ export const ChatTimeline = memo(function ChatTimeline({
     });
 
     return () => cancelAnimationFrame(raf);
-  }, [items, isAtBottom, scrollToTimelineEnd]);
+  }, [displayItems, isAtBottom, scrollToTimelineEnd]);
 
   useEffect(() => {
     const wasStreaming = previousStreamingRef.current;
@@ -1322,7 +1655,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       return;
     }
 
-    if (!items.length || !scrollContainerRef.current) {
+    if (!displayItems.length || !scrollContainerRef.current) {
       return;
     }
 
@@ -1337,7 +1670,7 @@ export const ChatTimeline = memo(function ChatTimeline({
   // Scroll to bottom when dialog opens and has items
   useLayoutEffect(() => {
     // Scroll to bottom when dialog opens and has items
-    if (!isDialogOpen || !items.length || !scrollContainerRef.current) {
+    if (!isDialogOpen || !displayItems.length || !scrollContainerRef.current) {
       return;
     }
 
@@ -1348,7 +1681,7 @@ export const ChatTimeline = memo(function ChatTimeline({
     });
 
     return () => cancelAnimationFrame(raf);
-  }, [isDialogOpen, items.length, scrollToTimelineEnd]);
+  }, [isDialogOpen, displayItems.length, scrollToTimelineEnd]);
 
   const renderSingleTool = (
     execution: ToolExecutionRecord,
@@ -1501,23 +1834,20 @@ export const ChatTimeline = memo(function ChatTimeline({
         return fromFullMetadata;
       }
 
-      if (pendingToolApproval) {
-        const matchesCurrent =
-          pendingToolApproval.id === execution.id ||
-          execution.id.endsWith(pendingToolApproval.id) ||
-          pendingToolApproval.id.endsWith(execution.id);
-        if (matchesCurrent) {
-          const pendingArgs = pendingToolApproval.tool?.arguments;
-          if (pendingArgs && typeof pendingArgs === 'object') {
-            const fromPendingArgs = extractReasonFromObject(pendingArgs as Record<string, unknown>);
-            if (fromPendingArgs) {
-              return fromPendingArgs;
-            }
+      if (
+        pendingToolApproval &&
+        doesExecutionMatchPendingApproval(execution, pendingToolApproval)
+      ) {
+        const pendingArgs = pendingToolApproval.tool?.arguments;
+        if (pendingArgs && typeof pendingArgs === 'object') {
+          const fromPendingArgs = extractReasonFromObject(pendingArgs as Record<string, unknown>);
+          if (fromPendingArgs) {
+            return fromPendingArgs;
           }
-          const fromMessage = extractReasonString(pendingToolApproval.message);
-          if (fromMessage) {
-            return fromMessage;
-          }
+        }
+        const fromMessage = extractReasonString(pendingToolApproval.message);
+        if (fromMessage) {
+          return fromMessage;
         }
       }
 
@@ -1565,8 +1895,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       return undefined;
     })();
 
-    const pendingMatches =
-      pendingToolApproval?.id === execution.id && pendingToolApproval?.status === 'pending';
+    const pendingMatches = doesExecutionMatchPendingApproval(execution, pendingToolApproval);
 
     // Debug logging for approval controls
     if (ENABLE_SESSION_DEBUG_LOGS) {
@@ -1865,6 +2194,9 @@ export const ChatTimeline = memo(function ChatTimeline({
           onToolBadgeClick={setSelectedTool}
           pendingToolApproval={pendingToolApproval}
           onOpenApprovalDialog={onOpenApprovalDialog}
+          onAssistantCardClick={handleAssistantCardClick}
+          isSessionActive={isSessionActive}
+          wasSessionManuallyStopped={wasSessionManuallyStopped}
         />
       );
     }
@@ -2258,8 +2590,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       return undefined;
     })();
 
-    const pendingMatches =
-      pendingToolApproval?.id === execution.id && pendingToolApproval?.status === 'pending';
+    const pendingMatches = doesExecutionMatchPendingApproval(execution, pendingToolApproval);
 
     if (ENABLE_SESSION_DEBUG_LOGS) {
       sessionDebugLog(() => [
@@ -2655,7 +2986,7 @@ export const ChatTimeline = memo(function ChatTimeline({
   }, []);
 
   const renderedItems = useMemo(() => {
-    return items.map((item, index) => {
+    return displayItems.map((item, index) => {
       const timestampKey =
         item.timestamp instanceof Date ? item.timestamp.getTime() : item.timestamp;
       const keyPrefix = item.type === 'message' ? 'message' : 'tool';
@@ -2667,9 +2998,9 @@ export const ChatTimeline = memo(function ChatTimeline({
         </div>
       );
     });
-  }, [items, session.id, renderTimelineItem]);
+  }, [displayItems, session.id, renderTimelineItem]);
 
-  if (items.length === 0) {
+  if (displayItems.length === 0) {
     const thinkingBanner = showStreamingBanner ? (
       <div className="mt-6 flex w-full justify-start px-1 sm:px-3">
         <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
@@ -2835,6 +3166,55 @@ export const ChatTimeline = memo(function ChatTimeline({
       >
         <div className="flex flex-col">{renderedItems}</div>
       </div>
+
+      {/* Assistant Chain Dialog */}
+      {assistantDialogPayload && (
+        <Dialog
+          isOpen={true}
+          onClose={closeAssistantDialog}
+          title="Assistant reasoning"
+          maxWidth="4xl"
+          showCloseButton={true}
+        >
+          <div className="flex max-h-[70vh] flex-col gap-4 overflow-y-auto pr-1">
+            {assistantDialogPayload.messages.map((chainMessage, chainIndex) => {
+              const chainItem: ChatTimelineItem = {
+                type: 'message',
+                timestamp:
+                  chainMessage.timestamp instanceof Date
+                    ? chainMessage.timestamp
+                    : new Date(chainMessage.timestamp),
+                data: chainMessage,
+              };
+              const chainKey = `${chainIndex}-${
+                chainItem.timestamp instanceof Date
+                  ? chainItem.timestamp.getTime()
+                  : chainItem.timestamp
+              }`;
+
+              return (
+                <div key={`assistant-chain-${chainKey}`} className="pb-4 last:pb-0">
+                  <MessageItem
+                    item={chainItem}
+                    index={chainIndex}
+                    session={session}
+                    latestAssistantMessage={null}
+                    collapsedMessages={emptyCollapsedMessagesRef.current}
+                    onToggleMessageCollapsed={noopToggleCollapsed}
+                    formatTimestamp={formatTimestamp}
+                    onToolBadgeClick={setSelectedTool}
+                    pendingToolApproval={pendingToolApproval}
+                    onOpenApprovalDialog={onOpenApprovalDialog}
+                    onAssistantCardClick={undefined}
+                    isSessionActive={false}
+                    wasSessionManuallyStopped={wasSessionManuallyStopped}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </Dialog>
+      )}
 
       {/* Tool Detail Dialog */}
       {selectedTool &&

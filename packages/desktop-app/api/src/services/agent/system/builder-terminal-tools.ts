@@ -5,7 +5,6 @@ export const BUILDER_TERMINAL_TOOL_IDS: ToolId[] = [
   'p1_terminal_terminal_type',
   'p1_terminal_view_terminal',
   'p1_terminal_close_terminal',
-  'p1_terminal_terminal_snapshot',
 ];
 
 export const BUILDER_FILE_TOOL_IDS: ToolId[] = [

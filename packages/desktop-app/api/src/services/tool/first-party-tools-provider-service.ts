@@ -54,9 +54,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     containerbuilder: 'System',
     desktop: 'App',
     file: 'System',
-    google: 'App',
-    'google-workspace': 'App',
-    github: 'App',
     terminal: 'Shell',
     mobile: 'App',
     // 'osa-browser': 'Browser', // Removed - OSA browser is now integrated into the unified BrowserProvider
@@ -77,9 +74,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     const providerLoaders: ProviderLoader[] = [
       async () =>
         (await import('./first-party-providers/browser/browser-provider')).BrowserProvider,
-      async () => (await import('./first-party-providers/google/google-provider')).GoogleProvider,
-      // GitHub provider disabled - using MCP integrations instead
-      // async () => (await import('./first-party-providers/github/github-provider')).GitHubProvider,
       async () => (await import('./first-party-providers/app/apple/apple-provider')).AppleProvider,
       async () =>
         (await import('./first-party-providers/desktop/desktop-provider')).DesktopProvider,
@@ -314,19 +308,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     return tool.execute(args, context || {});
   }
 
-  getOAuthProviderIdForTool(toolName: string): string | undefined {
-    const providerId = this.toolToProviderId.get(toolName);
-    if (!providerId) {
-      return undefined;
-    }
-
-    const map: Record<string, string> = {
-      'google-workspace': 'google',
-      googletools: 'google',
-    };
-
-    const normalized = normalizeProviderId(providerId);
-    return map[providerId] || map[normalized] || undefined;
+  getOAuthProviderIdForTool(_toolName: string): string | undefined {
+    return undefined;
   }
 
   private deriveDisplayName(toolId: string, _providerName: string): string {

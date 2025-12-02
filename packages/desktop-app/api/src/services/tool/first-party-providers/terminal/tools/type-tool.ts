@@ -54,6 +54,10 @@ Terminal-specific tips:
     return 'system';
   }
 
+  get autoExecute(): boolean {
+    return false;
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

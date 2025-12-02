@@ -1141,6 +1141,7 @@ type ChatDialogController = {
   queuedMessages: SessionQueuedMessage[];
   queuedPendingCount: number;
   queueing: boolean;
+  wasManuallyStoppedSession: boolean;
 };
 
 export function useChatDialogController({
@@ -1356,6 +1357,7 @@ export function useChatDialogController({
   const storeSessionStopped =
     Boolean(storeActiveSession && storeActiveSession.status === 'stopped') && !storeSessionEnded;
   const isStoppedSession = storeSessionEnded || storeSessionStopped;
+  const wasManuallyStoppedSession = storeSessionStopped;
   const storeSessionActiveStatus =
     Boolean(storeActiveSession && (storeActiveSession.status ?? 'active') === 'active') &&
     !storeSessionEnded;
@@ -1419,6 +1421,7 @@ export function useChatDialogController({
     return hasStreamingOutput || liveStreamsRunning;
   }, [
     isStoppedSession,
+    wasManuallyStoppedSession,
     storeSessionEnded,
     storeSessionStopped,
     storeActiveSession?.status,
@@ -3561,7 +3564,7 @@ export function useChatDialogController({
         },
       });
       setMessage('');
-      info('Added to checklist');
+      info('Message queued. Stop this session if you want to send the message immediately.');
       await refreshQueuedMessages(activeSessionId);
     } catch (error) {
       console.error('❌ [ChatDialog] Failed to enqueue checklist message:', error);
@@ -3886,6 +3889,21 @@ export function useChatDialogController({
       console.error('❌ [abortStreaming] Failed to stop session:', error);
     }
 
+    // Dequeue any pending messages into the chat input so user can send them immediately
+    if (queuedMessages.length > 0) {
+      const dequeuedContent = queuedMessages.map(msg => msg.content).join('\n');
+      setMessage(prev => {
+        const trimmedPrev = prev.trim();
+        if (trimmedPrev) {
+          return `${trimmedPrev}\n${dequeuedContent}`;
+        }
+        return dequeuedContent;
+      });
+      // Clear the local queue state - backend queue will be cleared when messages are sent
+      setQueuedMessages([]);
+      setQueuedPendingCount(0);
+    }
+
     // Reset local UI state only - session active state comes from SSE stream
     setLoading(false);
     setStreamingOutput('');
@@ -3896,6 +3914,7 @@ export function useChatDialogController({
     agentId,
     storeSessionKey,
     markSessionStoppedLocally,
+    queuedMessages,
   ]);
 
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
@@ -3958,5 +3977,6 @@ export function useChatDialogController({
     queuedMessages,
     queuedPendingCount,
     queueing: queueSubmitting,
+    wasManuallyStoppedSession,
   };
 }

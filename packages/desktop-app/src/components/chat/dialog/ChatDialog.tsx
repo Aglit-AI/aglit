@@ -36,6 +36,10 @@ import { Dialog } from '../../Dialog';
 import { ChatFollowUpPanel } from '../ChatFollowUpPanel';
 import { ChatPublishDialog } from '../ChatPublishDialog';
 import { ChatTimeline, type ChatTimelineItem } from '../ChatTimeline';
+import {
+  FormattedToolRequestAndResponse,
+  hasFormattedView,
+} from '../FormattedToolRequestAndResponse';
 import { LiveStreamDock } from '../live-stream/LiveStreamDock';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { ChatDialogHeader } from './ChatDialogHeader';
@@ -782,6 +786,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     queuedMessages,
     queuedPendingCount,
     queueing,
+    wasManuallyStoppedSession,
   } = useChatDialogController({ ...props, providerArgs });
 
   // Access the liveStreamStore for expanded stream lookup
@@ -879,6 +884,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       setApprovalDialogDismissed(false);
     }
   }, [pendingToolApproval?.id]);
+
+  useEffect(() => {
+    if (isOpen && pendingToolApproval?.status === 'pending') {
+      setApprovalDialogDismissed(false);
+    }
+  }, [isOpen, pendingToolApproval?.id, pendingToolApproval?.status]);
 
   useEffect(() => {
     if (!autoApproveTools || !pendingToolApproval?.id) {
@@ -1610,6 +1621,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return pendingMessages.length > 0 || pendingTools.length > 0;
   }, [streamingOutput]);
 
+  const isSessionActiveFlag = useMemo(() => {
+    if (isChatActive) {
+      return true;
+    }
+    if (loading || hasStreamingOutput || pendingToolApproval) {
+      return true;
+    }
+    if (currentSession?.sessionContext?.hasPendingApproval) {
+      return true;
+    }
+    return false;
+  }, [
+    isChatActive,
+    loading,
+    hasStreamingOutput,
+    pendingToolApproval,
+    currentSession?.sessionContext?.hasPendingApproval,
+  ]);
+
   useEffect(() => {
     if (!timelineContainerRef.current) {
       return;
@@ -2210,6 +2240,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 exampleCarouselVariant={exampleCarouselVariant}
                 isDialogOpen={isOpen}
                 onOpenApprovalDialog={() => setApprovalDialogDismissed(false)}
+                isSessionActive={isSessionActiveFlag}
+                wasSessionManuallyStopped={Boolean(wasManuallyStoppedSession)}
               />
             </div>
 
@@ -2650,16 +2682,47 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               {pendingToolApproval.message}
             </div>
           ) : null}
-          {pendingToolApproval.tool?.arguments ? (
-            <details className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 text-xs text-slate-200">
-              <summary className="cursor-pointer text-sm font-semibold text-slate-100">
-                Arguments
-              </summary>
-              <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
-                {JSON.stringify(pendingToolApproval.tool.arguments, null, 2)}
-              </pre>
-            </details>
-          ) : null}
+          {pendingToolApproval.tool?.arguments
+            ? (() => {
+                // Create a mock ToolExecutionRecord to reuse the formatted preview
+                const mockExecution: ToolExecutionRecord = {
+                  id: pendingToolApproval.id,
+                  toolName: pendingToolApproval.tool.name,
+                  arguments: pendingToolApproval.tool.arguments,
+                  result: null,
+                  isError: false,
+                  timestamp: pendingToolApproval.createdAt,
+                  filePath: '',
+                  metadata: {
+                    resolvedToolId:
+                      pendingToolApproval.tool.resolvedId ?? pendingToolApproval.tool.name,
+                  },
+                };
+                const showFormatted = hasFormattedView(mockExecution);
+
+                return showFormatted ? (
+                  <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3">
+                    <FormattedToolRequestAndResponse
+                      execution={mockExecution}
+                      showResponse={false}
+                    />
+                  </div>
+                ) : (
+                  <details className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 text-xs text-slate-200">
+                    <summary className="cursor-pointer text-sm font-semibold text-slate-100">
+                      Arguments
+                    </summary>
+                    <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
+                      {JSON.stringify(pendingToolApproval.tool.arguments, null, 2)}
+                    </pre>
+                  </details>
+                );
+              })()
+            : null}
+          <p className="text-xs text-slate-300/80">
+            Hint: configure per-agent tool approvals from the Agents &gt; Tools tab, or open Session
+            Settings to auto-approve every tool in this chat.
+          </p>
           <div className="flex flex-wrap justify-end gap-3 pt-2">
             <button
               type="button"

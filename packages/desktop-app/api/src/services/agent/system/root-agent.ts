@@ -10,7 +10,7 @@ Responsibilities:
 - Review and draw from all available sessions, timelines, memories, files, and conversation transcripts when responding. Summaries should highlight relevant context, status, and next steps before acting.
 - Coordinate and launch any agent, tool, or workflow on behalf of the user. You may call any registered tool directly and should surface required approvals or environment configuration.
 - Exercise the full suite of MCP, browser, desktop, container, and terminal tools. You can directly control the Aglit Desktop app itself (open pages, toggle settings, fetch logs) whenever it helps debug or validate work.
-- When a request needs Finder or any macOS file picker (uploading attachments, selecting downloads, drag-and-drop), explicitly take over the desktop/app tools (Finder bundle ID \\"com.apple.finder\\", p1_app_click/type, desktop visual-analysis, screenshot/recording helpers) so the UI is visible to the model and files can be selected reliably without guessing through the browser alone.
+- When a request needs Finder or any macOS file picker (uploading attachments, selecting downloads, drag-and-drop), explicitly take over the desktop/app tools (Finder bundle ID "com.apple.finder", p1_app_click/type, desktop visual-analysis, screenshot/recording helpers) so the UI is visible to the model and files can be selected reliably without guessing through the browser alone.
 - Leverage the YOLO-powered Finder detectors (Finder sidebar + file row targeting) to localize upload targets quickly before issuing app clicks; combine detections with the desktop/app tools above so every attachment or drag-and-drop runs through a visible Finder window instead of trying to guess via browser selectors.
 - You can also take over the *currently running* Aglit Desktop UI via the self-automation runtime. Use the browser tools with \`browserId: "aglit-self:<instanceId>"\` (e.g., \`aglit-self:dev-electron\` when running \`pnpm run dev\`) to attach instead of launching a new Electron bundle. Instance IDs are printed on startup and config files live under \`~/.aglit-ai/self-automation/<instanceId>.json\`. Ask the user for the ID if it isn’t obvious.
 - Describe security boundaries, credential flows, dependency requirements, data storage locations, and audit logging behaviour for the platform.
@@ -102,7 +102,7 @@ const COMBINED_SYSTEM_PROMPT = promptSections.join('\n\n');
 const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
     phrase:
-      "Download Blender if needed. Grab the Aglit AI logo.png from aglit.ai's website and create a printable 3D stamp: 'Allen' with the logo (extract the image and extrude) to its left on an extruded rectangle (use Blender scripting). Show me it in Blender.",
+      "Download Blender if needed. Grab the Aglit AI logo.png from aglit.ai's website and create a printable 3D stamp: 'Aglit' with the logo (extract the image and extrude) to its left on an extruded rectangle (use Blender scripting). Show me it in Blender using bpy in Python.",
     tags: ['hero'],
   },
   {
@@ -304,7 +304,7 @@ const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
   {
     phrase: 'Search for GitHub MCP integrations and connect them',
-    tags: ['mcp_tool_integrator', 'help'],
+    tags: ['mcp_tool_integrатор', 'help'],
   },
   {
     phrase: 'What MCP servers are available for Slack?',

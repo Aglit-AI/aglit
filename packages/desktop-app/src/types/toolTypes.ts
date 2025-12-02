@@ -27,6 +27,7 @@ export interface MCPTool {
   security?: Record<string, unknown>;
   isDefault?: boolean;
   requiresAuth?: boolean;
+  autoExecute?: boolean;
   examplePhrases?: Array<string | { phrase: string; description?: string }>;
 }
 

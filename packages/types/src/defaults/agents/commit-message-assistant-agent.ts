@@ -41,6 +41,5 @@ export const COMMIT_MESSAGE_ASSISTANT_AGENT: AgentConfig = {
     'p1_terminal_file_update',
     'p1_terminal_view_terminal',
     'p1_terminal_close_terminal',
-    'p1_terminal_terminal_snapshot',
   ] as ToolId[],
 };

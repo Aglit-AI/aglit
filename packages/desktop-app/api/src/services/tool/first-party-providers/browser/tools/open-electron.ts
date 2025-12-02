@@ -22,7 +22,7 @@ export class OpenElectronTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'Open a new Electron-based browser session using a bundled Electron main script. Ideal for exercising the desktop application in an automated environment. Pair with `electron_logs` to retrieve main-process stdout/stderr and `view_logs` for renderer console output.';
+    return 'Open a new Electron-based browser session using a bundled Electron main script. Ideal for exercising the desktop application in an automated environment. CDP debugging is automatically enabled, so all debugger tools (breakpoints, stepping, variable inspection) work out of the box. Pair with `electron_logs` to retrieve main-process stdout/stderr and `view_logs` for renderer console output.';
   }
 
   get shortDescription(): string {
@@ -123,6 +123,29 @@ export class OpenElectronTool extends BaseBrowserTool {
         browserId
       );
 
+      // Enable CDP debugger session by default for Electron apps
+      // This allows all debugger tools to work with Electron
+      const internalSessionId = this.browserService.getInternalSessionId(sessionId, browserId);
+      if (internalSessionId) {
+        try {
+          const streamId = enableStream ? `${sessionId}:electron` : undefined;
+          await this.browserService.getDebuggerSession(
+            internalSessionId,
+            agentId,
+            sessionId,
+            streamId
+          );
+          console.log(
+            `🐛 [OpenElectron] CDP debugger session enabled for ${sessionId} (agent: ${agentId})`
+          );
+        } catch (debuggerError) {
+          console.warn(
+            `⚠️ [OpenElectron] Failed to enable debugger for session ${sessionId}:`,
+            debuggerError
+          );
+        }
+      }
+
       if (showDebugger) {
         try {
           await this.browserService.ensureDeveloperConsoleVisible(sessionId, {
@@ -177,6 +200,7 @@ export class OpenElectronTool extends BaseBrowserTool {
               `**Session ID**: ${sessionId}`,
               `**Browser ID**: ${browserId}`,
               args.mainEntryPath ? `**Main Entry**: ${args.mainEntryPath}` : null,
+              '**CDP Debugger**: enabled (use debugger tools for breakpoints, stepping, etc.)',
               enableStream
                 ? streamRequested
                   ? '**Live Stream**: requested'
@@ -198,6 +222,7 @@ export class OpenElectronTool extends BaseBrowserTool {
           streamRequested,
           enableStream,
           showDebugger,
+          debuggerEnabled: !!internalSessionId,
         },
       };
       return {

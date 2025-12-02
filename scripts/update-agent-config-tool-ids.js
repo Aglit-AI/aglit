@@ -37,7 +37,6 @@ const toolIdMapping = {
   'terminal_type': 'p1_terminal_terminal_type',
   'view_terminal': 'p1_terminal_view_terminal',
   'close_terminal': 'p1_terminal_close_terminal',
-  'terminal_snapshot': 'p1_terminal_terminal_snapshot',
   'terminal_file_write': 'p1_terminal_file_write',
   'terminal_file_update': 'p1_terminal_file_update',
   'analyze_file_and_folder': 'p1_terminal_analyze_file_and_folder',
@@ -57,10 +56,6 @@ const toolIdMapping = {
   'clear_evaluation': 'p1_system_clear_evaluation',
   'get_evaluation': 'p1_system_get_evaluation',
   'integrate_with_mcp': 'p1_system_integrate_with_mcp',
-
-  // GitHub tools
-  'github_operations': 'p1_github_github_operations',
-  'github_create_pr_with_media': 'p1_github_github_create_pr_with_media',
 
   // Apple tools
   'create_calendar_event': 'p1_app_create_calendar_event',
@@ -88,11 +83,6 @@ const toolIdMapping = {
   'open_location': 'p1_app_open_location',
   'make_call': 'p1_app_make_call',
 
-  // Google tools
-  'google_drive_list': 'p1_google_google_drive_list',
-  'google_drive_read_file': 'p1_google_google_drive_read_file',
-  'gmail_list_messages': 'p1_google_gmail_list_messages',
-  'gmail_send_message': 'p1_google_gmail_send_message',
 };
 
 function updateAgentConfig() {

@@ -27,7 +27,6 @@ import {
 import { DesktopService } from '../../../core/desktop-service';
 import { CloseTerminalTool } from './tools/close-terminal';
 import { OpenTerminalTool } from './tools/open-terminal';
-import { TerminalSnapshotTool } from './tools/snapshot';
 import { TypeTool } from './tools/type-tool';
 import { ViewTerminalTool } from './tools/view-terminal';
 
@@ -60,8 +59,6 @@ export class TerminalProvider {
       TypeTool,
       CloseTerminalTool,
       { class: ViewTerminalTool, params: [desktopService] },
-      // Snapshot tool for session state recreation
-      { class: TerminalSnapshotTool, params: [desktopService] },
     ]);
 
     logger.log(
@@ -358,6 +355,7 @@ export class TerminalProvider {
         providerType,
         providerName,
         requiresAuth: false,
+        autoExecute: typeof tool.autoExecute === 'boolean' ? tool.autoExecute : undefined,
         inputSchema: tool.inputSchema as any,
       };
     });

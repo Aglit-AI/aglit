@@ -11,7 +11,6 @@ import {
   UnifiedOAuthStorage,
   UserOAuthSession,
 } from '../services/core/oauth-storage-schema';
-import { GoogleAuthProvider } from '../services/tool/first-party-providers/google/google-auth';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { getManagementApiBaseUrl } from '../config/remote-config';
 
@@ -63,17 +62,31 @@ export class UserOAuthRouter {
   }
 
   /**
-   * Get GoogleAuthProvider instance with current redirect URI.
+   * Generate Google OAuth authorization URL.
    * Created lazily to ensure SERVER_PORT is set correctly (especially in bundled apps).
    */
-  private getGoogleAuthProvider(): GoogleAuthProvider {
+  private buildGoogleOAuthUrl(state: string): string {
     const redirectUri = UserOAuthRouter.DEFAULT_REDIRECT_URI;
-    console.log('🔐 [OAuth] Creating GoogleAuthProvider with redirect URI:', redirectUri);
-    return new GoogleAuthProvider(
-      UserOAuthRouter.GOOGLE_CLIENT_ID,
-      '', // Secret not needed in local backend
-      redirectUri
-    );
+    console.log('🔐 [OAuth] Generating Google auth URL with redirect URI:', redirectUri);
+
+    const scopes = [
+      'https://www.googleapis.com/auth/userinfo.profile',
+      'https://www.googleapis.com/auth/userinfo.email',
+      'openid',
+    ].join(' ');
+
+    const params = new URLSearchParams({
+      client_id: UserOAuthRouter.GOOGLE_CLIENT_ID,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: scopes,
+      state,
+      access_type: 'offline',
+      prompt: 'consent',
+      include_granted_scopes: 'true',
+    });
+
+    return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
   }
 
   /**
@@ -314,9 +327,7 @@ export class UserOAuthRouter {
       }
 
       // Generate OAuth URL locally (only needs client ID, not secret)
-      // Use getGoogleAuthProvider() to ensure redirect URI uses current SERVER_PORT
-      const googleAuth = this.getGoogleAuthProvider();
-      const authUrl = googleAuth.getAuthUrl(state);
+      const authUrl = this.buildGoogleOAuthUrl(state);
       console.log('🔐 [OAuth] Generated auth URL:', authUrl);
 
       res.json({ authUrl });

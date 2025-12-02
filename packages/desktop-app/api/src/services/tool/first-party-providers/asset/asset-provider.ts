@@ -44,6 +44,7 @@ export class AssetProvider {
         providerType: 'p1',
         providerName: 'asset',
         requiresAuth: false,
+        autoExecute: true,
         inputSchema: {
           type: 'object',
           properties: {
@@ -132,6 +133,7 @@ export class AssetProvider {
         providerType: 'p1',
         providerName: 'asset',
         requiresAuth: false,
+        autoExecute: true,
         inputSchema: {
           type: 'object',
           properties: {

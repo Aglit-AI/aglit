@@ -52,7 +52,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
   }
 
   get autoExecute(): boolean {
-    return true;
+    return false; // Typing can execute commands or submit forms - require approval
   }
 
   get inputSchema() {

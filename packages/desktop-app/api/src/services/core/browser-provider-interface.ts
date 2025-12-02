@@ -16,6 +16,8 @@ export interface BrowserProviderNavigationResult {
   url: string;
   title: string;
   error?: string;
+  windowId?: number; // Chrome window ID (OSA provider only)
+  netLogPath?: string; // Path to Chrome network log file (OSA with net-log only)
 }
 
 /**

@@ -102,7 +102,6 @@ export type ToolName =
   | 'terminal_type'
   | 'view_terminal'
   | 'close_terminal'
-  | 'terminal_snapshot'
   | 'terminal_file_write'
   | 'terminal_file_update'
   | 'github_operations'

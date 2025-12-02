@@ -47,7 +47,7 @@ export class AppClickTool extends BaseDesktopTool {
   }
 
   get autoExecute(): boolean {
-    return true;
+    return false; // Clicking can trigger actions - require approval
   }
 
   get inputSchema() {

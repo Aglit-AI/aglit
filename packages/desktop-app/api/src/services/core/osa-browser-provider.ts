@@ -54,38 +54,83 @@ interface OSASession {
   browserId: string;
   agentId: string;
   browserType: OSABrowserType;
+  windowId?: number; // Chrome window ID for targeting specific window
+  jsAccessVerified: boolean; // Track if Chrome JS access has been verified/enabled
+  netLogPath?: string; // Path to Chrome network log file (if net-log capture is enabled)
   createdAt: Date;
   lastActivity: number;
   currentUrl?: string;
   currentTitle?: string;
   consoleLogs: BrowserProviderConsoleLogEntry[];
   userActions: Array<{ timestamp: number; action: string; value?: string; url?: string }>;
+  networkLogs: BrowserProviderNetworkLogEntry[]; // Parsed network logs from Chrome net-log
 }
 
 /**
  * AppleScript command generators for each browser
  */
 interface BrowserAppleScriptCommands {
-  navigateTo: (url: string) => string;
-  getUrl: () => string;
-  getTitle: () => string;
-  executeJs: (code: string) => string;
+  createWindow: (url: string) => string;
+  navigateTo: (url: string, windowId?: number) => string;
+  getUrl: (windowId?: number) => string;
+  getTitle: (windowId?: number) => string;
+  executeJs: (code: string, windowId?: number) => string;
   activate: () => string;
-  isLoading: () => string;
+  isLoading: (windowId?: number) => string;
+  closeWindow: (windowId: number) => string;
   enableJsAccess?: () => string;
 }
 
 const BROWSER_COMMANDS: Record<OSABrowserType, BrowserAppleScriptCommands> = {
   chrome: {
-    navigateTo: (url: string) =>
-      `tell application "Google Chrome" to set URL of active tab of front window to "${url}"`,
-    getUrl: () => `tell application "Google Chrome" to get URL of active tab of front window`,
-    getTitle: () => `tell application "Google Chrome" to get title of active tab of front window`,
-    executeJs: (code: string) =>
-      `tell application "Google Chrome" to execute front window's active tab javascript "${code.replace(/"/g, '\\"')}"`,
+    createWindow: (url: string) =>
+      `tell application "Google Chrome"
+        activate
+        set newWindow to make new window
+        set URL of active tab of newWindow to "${url}"
+        return id of newWindow
+      end tell`,
+    navigateTo: (url: string, windowId?: number) =>
+      windowId
+        ? `tell application "Google Chrome"
+            set theWindow to first window whose id is ${windowId}
+            set URL of active tab of theWindow to "${url}"
+          end tell`
+        : `tell application "Google Chrome" to set URL of active tab of front window to "${url}"`,
+    getUrl: (windowId?: number) =>
+      windowId
+        ? `tell application "Google Chrome"
+            set theWindow to first window whose id is ${windowId}
+            return URL of active tab of theWindow
+          end tell`
+        : `tell application "Google Chrome" to get URL of active tab of front window`,
+    getTitle: (windowId?: number) =>
+      windowId
+        ? `tell application "Google Chrome"
+            set theWindow to first window whose id is ${windowId}
+            return title of active tab of theWindow
+          end tell`
+        : `tell application "Google Chrome" to get title of active tab of front window`,
+    executeJs: (code: string, windowId?: number) =>
+      windowId
+        ? `tell application "Google Chrome"
+            set theWindow to first window whose id is ${windowId}
+            tell active tab of theWindow to execute javascript "${code.replace(/"/g, '\\"')}"
+          end tell`
+        : `tell application "Google Chrome" to execute front window's active tab javascript "${code.replace(/"/g, '\\"')}"`,
     activate: () => `tell application "Google Chrome" to activate`,
-    isLoading: () =>
-      `tell application "Google Chrome" to get loading of active tab of front window`,
+    isLoading: (windowId?: number) =>
+      windowId
+        ? `tell application "Google Chrome"
+            set theWindow to first window whose id is ${windowId}
+            return loading of active tab of theWindow
+          end tell`
+        : `tell application "Google Chrome" to get loading of active tab of front window`,
+    closeWindow: (windowId: number) =>
+      `tell application "Google Chrome"
+        set theWindow to first window whose id is ${windowId}
+        close theWindow
+      end tell`,
     enableJsAccess: () =>
       `tell application "System Events"
         tell process "Google Chrome"
@@ -96,37 +141,123 @@ const BROWSER_COMMANDS: Record<OSABrowserType, BrowserAppleScriptCommands> = {
       end tell`,
   },
   safari: {
-    navigateTo: (url: string) =>
-      `tell application "Safari" to set URL of current tab of front window to "${url}"`,
-    getUrl: () => `tell application "Safari" to get URL of current tab of front window`,
-    getTitle: () => `tell application "Safari" to get name of current tab of front window`,
-    executeJs: (code: string) =>
-      `tell application "Safari" to do JavaScript "${code.replace(/"/g, '\\"')}" in current tab of front window`,
+    createWindow: (url: string) =>
+      `tell application "Safari"
+        activate
+        make new document with properties {URL:"${url}"}
+        return id of front window
+      end tell`,
+    navigateTo: (url: string, windowId?: number) =>
+      windowId
+        ? `tell application "Safari"
+            set theWindow to first window whose id is ${windowId}
+            set URL of current tab of theWindow to "${url}"
+          end tell`
+        : `tell application "Safari" to set URL of current tab of front window to "${url}"`,
+    getUrl: (windowId?: number) =>
+      windowId
+        ? `tell application "Safari"
+            set theWindow to first window whose id is ${windowId}
+            return URL of current tab of theWindow
+          end tell`
+        : `tell application "Safari" to get URL of current tab of front window`,
+    getTitle: (windowId?: number) =>
+      windowId
+        ? `tell application "Safari"
+            set theWindow to first window whose id is ${windowId}
+            return name of current tab of theWindow
+          end tell`
+        : `tell application "Safari" to get name of current tab of front window`,
+    executeJs: (code: string, windowId?: number) =>
+      windowId
+        ? `tell application "Safari"
+            set theWindow to first window whose id is ${windowId}
+            do JavaScript "${code.replace(/"/g, '\\"')}" in current tab of theWindow
+          end tell`
+        : `tell application "Safari" to do JavaScript "${code.replace(/"/g, '\\"')}" in current tab of front window`,
     activate: () => `tell application "Safari" to activate`,
-    isLoading: () =>
-      `tell application "Safari" to do JavaScript "document.readyState !== 'complete'" in current tab of front window`,
+    isLoading: (windowId?: number) =>
+      windowId
+        ? `tell application "Safari"
+            set theWindow to first window whose id is ${windowId}
+            do JavaScript "document.readyState !== 'complete'" in current tab of theWindow
+          end tell`
+        : `tell application "Safari" to do JavaScript "document.readyState !== 'complete'" in current tab of front window`,
+    closeWindow: (windowId: number) =>
+      `tell application "Safari"
+        set theWindow to first window whose id is ${windowId}
+        close theWindow
+      end tell`,
   },
   firefox: {
-    navigateTo: (url: string) => `tell application "Firefox" to open location "${url}"`,
-    getUrl: () =>
+    createWindow: (url: string) =>
+      `tell application "Firefox"
+        activate
+        open location "${url}"
+        delay 1
+        return 0
+      end tell`,
+    navigateTo: (url: string, _windowId?: number) =>
+      `tell application "Firefox" to open location "${url}"`,
+    getUrl: (_windowId?: number) =>
       `tell application "System Events" to tell process "Firefox" to get value of attribute "AXTitle" of front window`,
-    getTitle: () =>
+    getTitle: (_windowId?: number) =>
       `tell application "System Events" to tell process "Firefox" to get value of attribute "AXTitle" of front window`,
-    executeJs: (_code: string) =>
+    executeJs: (_code: string, _windowId?: number) =>
       `return "Firefox does not support JavaScript execution via AppleScript"`,
     activate: () => `tell application "Firefox" to activate`,
-    isLoading: () => `return false`,
+    isLoading: (_windowId?: number) => `return false`,
+    closeWindow: (_windowId: number) => `tell application "Firefox" to close front window`,
   },
   edge: {
-    navigateTo: (url: string) =>
-      `tell application "Microsoft Edge" to set URL of active tab of front window to "${url}"`,
-    getUrl: () => `tell application "Microsoft Edge" to get URL of active tab of front window`,
-    getTitle: () => `tell application "Microsoft Edge" to get title of active tab of front window`,
-    executeJs: (code: string) =>
-      `tell application "Microsoft Edge" to execute front window's active tab javascript "${code.replace(/"/g, '\\"')}"`,
+    createWindow: (url: string) =>
+      `tell application "Microsoft Edge"
+        activate
+        set newWindow to make new window
+        set URL of active tab of newWindow to "${url}"
+        return id of newWindow
+      end tell`,
+    navigateTo: (url: string, windowId?: number) =>
+      windowId
+        ? `tell application "Microsoft Edge"
+            set theWindow to first window whose id is ${windowId}
+            set URL of active tab of theWindow to "${url}"
+          end tell`
+        : `tell application "Microsoft Edge" to set URL of active tab of front window to "${url}"`,
+    getUrl: (windowId?: number) =>
+      windowId
+        ? `tell application "Microsoft Edge"
+            set theWindow to first window whose id is ${windowId}
+            return URL of active tab of theWindow
+          end tell`
+        : `tell application "Microsoft Edge" to get URL of active tab of front window`,
+    getTitle: (windowId?: number) =>
+      windowId
+        ? `tell application "Microsoft Edge"
+            set theWindow to first window whose id is ${windowId}
+            return title of active tab of theWindow
+          end tell`
+        : `tell application "Microsoft Edge" to get title of active tab of front window`,
+    executeJs: (code: string, windowId?: number) =>
+      windowId
+        ? `tell application "Microsoft Edge"
+            set theWindow to first window whose id is ${windowId}
+            tell active tab of theWindow to execute javascript "${code.replace(/"/g, '\\"')}"
+          end tell`
+        : `tell application "Microsoft Edge" to execute front window's active tab javascript "${code.replace(/"/g, '\\"')}"`,
     activate: () => `tell application "Microsoft Edge" to activate`,
-    isLoading: () =>
-      `tell application "Microsoft Edge" to get loading of active tab of front window`,
+    isLoading: (windowId?: number) =>
+      windowId
+        ? `tell application "Microsoft Edge"
+            set theWindow to first window whose id is ${windowId}
+            return loading of active tab of theWindow
+          end tell`
+        : `tell application "Microsoft Edge" to get loading of active tab of front window`,
+    closeWindow: (windowId: number) =>
+      `tell application "Microsoft Edge"
+        set theWindow to first window whose id is ${windowId}
+        close theWindow
+      end tell`,
   },
 };
 
@@ -152,7 +283,7 @@ export class OSABrowserProvider implements IBrowserProvider {
 
   getCapabilities(): BrowserProviderCapabilities {
     return {
-      networkLogging: false, // Not available via AppleScript
+      networkLogging: true, // Available via Chrome --log-net-log flag
       consoleLogging: true, // Via injected script
       tracing: false,
       liveStreaming: false, // Could be added via screencast
@@ -219,14 +350,15 @@ export class OSABrowserProvider implements IBrowserProvider {
    */
   private async waitForPageLoad(
     browserType: OSABrowserType,
-    timeoutMs: number = 30000
+    timeoutMs: number = 30000,
+    windowId?: number
   ): Promise<void> {
     const commands = BROWSER_COMMANDS[browserType];
     const startTime = Date.now();
 
     while (Date.now() - startTime < timeoutMs) {
       try {
-        const loading = await this.runAppleScript(commands.isLoading());
+        const loading = await this.runAppleScript(commands.isLoading(windowId));
         if (loading.toLowerCase() === 'false') {
           return;
         }
@@ -238,36 +370,62 @@ export class OSABrowserProvider implements IBrowserProvider {
   }
 
   /**
-   * Get or create a session
+   * Get or create a session (without window - use navigate to create with window)
    */
-  private async getOrCreateSession(
-    sessionId: string,
-    browserType: OSABrowserType = 'chrome'
-  ): Promise<OSASession> {
-    let session = this.sessions.get(sessionId);
+  private getSession(sessionId: string): OSASession | undefined {
+    const session = this.sessions.get(sessionId);
     if (session) {
       session.lastActivity = Date.now();
-      return session;
     }
+    return session;
+  }
 
+  /**
+   * Create a new session with a dedicated browser window
+   */
+  private async createSessionWithWindow(
+    sessionId: string,
+    url: string,
+    browserType: OSABrowserType = 'chrome'
+  ): Promise<{ session: OSASession; windowId: number }> {
     // Ensure browser is running
     await this.ensureBrowserRunning(browserType);
 
+    const commands = BROWSER_COMMANDS[browserType];
+
+    // Create a new window and get its ID
+    const windowIdStr = await this.runAppleScript(commands.createWindow(url));
+    const windowId = parseInt(windowIdStr, 10);
+
+    if (isNaN(windowId)) {
+      throw new Error(
+        `Failed to create browser window: received invalid window ID "${windowIdStr}"`
+      );
+    }
+
+    console.log(`🍎 [OSABrowserProvider] Created new ${browserType} window with ID ${windowId}`);
+
     // Create new session
-    session = {
+    const session: OSASession = {
       sessionId,
       browserId: `osa-${Date.now()}`,
       agentId: 'unknown',
       browserType,
+      windowId,
+      jsAccessVerified: false,
       createdAt: new Date(),
       lastActivity: Date.now(),
       consoleLogs: [],
       userActions: [],
+      networkLogs: [],
     };
 
     this.sessions.set(sessionId, session);
-    console.log(`🍎 [OSABrowserProvider] Created session ${sessionId} for ${browserType}`);
-    return session;
+    console.log(
+      `🍎 [OSABrowserProvider] Created session ${sessionId} with window ${windowId} for ${browserType}`
+    );
+
+    return { session, windowId };
   }
 
   async navigate(
@@ -277,22 +435,34 @@ export class OSABrowserProvider implements IBrowserProvider {
   ): Promise<BrowserProviderNavigationResult> {
     try {
       const browserType = (options?.browserType as OSABrowserType) || 'chrome';
-      const session = await this.getOrCreateSession(sessionId, browserType);
       const commands = BROWSER_COMMANDS[browserType];
 
-      // Activate browser first
-      await this.runAppleScript(commands.activate());
-      await new Promise(resolve => setTimeout(resolve, 300));
+      // Check if session already exists
+      let session = this.getSession(sessionId);
+      let windowId: number | undefined;
 
-      // Navigate to URL
-      await this.runAppleScript(commands.navigateTo(url));
+      if (session && session.windowId) {
+        // Existing session - navigate in the existing window
+        windowId = session.windowId;
+        console.log(`🍎 [OSABrowserProvider] Navigating in existing window ${windowId}`);
+
+        // Activate browser and navigate
+        await this.runAppleScript(commands.activate());
+        await new Promise(resolve => setTimeout(resolve, 300));
+        await this.runAppleScript(commands.navigateTo(url, windowId));
+      } else {
+        // New session - create a new window
+        const result = await this.createSessionWithWindow(sessionId, url, browserType);
+        session = result.session;
+        windowId = result.windowId;
+      }
 
       // Wait for page to load
-      await this.waitForPageLoad(browserType, options?.timeoutMs || 30000);
+      await this.waitForPageLoad(browserType, options?.timeoutMs || 30000, windowId);
 
-      // Get page info
-      const currentUrl = await this.runAppleScript(commands.getUrl());
-      const title = await this.runAppleScript(commands.getTitle());
+      // Get page info using window ID
+      const currentUrl = await this.runAppleScript(commands.getUrl(windowId));
+      const title = await this.runAppleScript(commands.getTitle(windowId));
 
       // Update session
       session.currentUrl = currentUrl;
@@ -309,9 +479,141 @@ export class OSABrowserProvider implements IBrowserProvider {
         success: true,
         url: currentUrl,
         title,
+        windowId,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
+      console.error(`❌ [OSABrowserProvider] Navigate failed: ${errorMessage}`);
+      return {
+        success: false,
+        url,
+        title: '',
+        error: errorMessage,
+      };
+    }
+  }
+
+  /**
+   * Navigate with network logging enabled.
+   *
+   * This method will QUIT Chrome entirely and relaunch it with --log-net-log
+   * to capture all network traffic. Only use this when the user has explicitly
+   * approved closing their Chrome session.
+   */
+  async navigateWithNetworkLogs(
+    sessionId: string,
+    url: string
+  ): Promise<BrowserProviderNavigationResult> {
+    const browserType: OSABrowserType = 'chrome';
+
+    console.log(`📡 [OSABrowserProvider] Starting navigation with network logging for: ${url}`);
+
+    // Setup net-log path
+    const userDataPath = PathManager.getUserDataPath();
+    const netLogDir = path.join(userDataPath, 'agents', 'osa-sessions', sessionId, 'browser');
+    let netLogPath: string;
+    try {
+      fs.mkdirSync(netLogDir, { recursive: true });
+      netLogPath = path.join(netLogDir, 'network.json');
+      console.log(`📡 [OSABrowserProvider] Network log will be saved to: ${netLogPath}`);
+    } catch (err) {
+      const errorMessage = `Failed to create net-log directory: ${err}`;
+      console.error(`❌ [OSABrowserProvider] ${errorMessage}`);
+      return {
+        success: false,
+        url,
+        title: '',
+        error: errorMessage,
+      };
+    }
+
+    try {
+      // Step 1: Quit Chrome if it's running (required for --log-net-log to work)
+      const isRunning = await this.isBrowserRunning('chrome');
+      if (isRunning) {
+        console.log(`📡 [OSABrowserProvider] Quitting Chrome to enable network logging...`);
+        await this.runAppleScript(`tell application "Google Chrome" to quit`);
+        // Wait for Chrome to fully quit
+        await new Promise(resolve => setTimeout(resolve, 1500));
+      }
+
+      // Step 2: Launch Chrome with net-log args
+      console.log(`📡 [OSABrowserProvider] Launching Chrome with net-log capture...`);
+      await execAsync(
+        `open -a "Google Chrome" "${url}" --args --log-net-log="${netLogPath}" --net-log-capture-mode=Everything`
+      );
+      // Wait for Chrome to start and begin loading
+      await new Promise(resolve => setTimeout(resolve, 2500));
+
+      // Step 3: Get the window ID
+      let windowId: number;
+      try {
+        const windowIdStr = await this.runAppleScript(
+          `tell application "Google Chrome" to return id of front window`
+        );
+        windowId = parseInt(windowIdStr, 10);
+        if (isNaN(windowId)) {
+          throw new Error(`Invalid window ID: ${windowIdStr}`);
+        }
+      } catch (err) {
+        const errorMessage = `Failed to get Chrome window ID: ${err}`;
+        console.error(`❌ [OSABrowserProvider] ${errorMessage}`);
+        return {
+          success: false,
+          url,
+          title: '',
+          error: errorMessage,
+        };
+      }
+
+      console.log(`📡 [OSABrowserProvider] Chrome launched with net-log, window ID: ${windowId}`);
+
+      // Step 4: Wait for page to load
+      await this.waitForPageLoad(browserType, 30000, windowId);
+
+      // Step 5: Get page info
+      const commands = BROWSER_COMMANDS[browserType];
+      const currentUrl = await this.runAppleScript(commands.getUrl(windowId));
+      const title = await this.runAppleScript(commands.getTitle(windowId));
+
+      // Step 6: Create session
+      const session: OSASession = {
+        sessionId,
+        browserId: `osa-netlog-${Date.now()}`,
+        agentId: 'unknown',
+        browserType,
+        windowId,
+        jsAccessVerified: false,
+        netLogPath,
+        createdAt: new Date(),
+        lastActivity: Date.now(),
+        consoleLogs: [],
+        userActions: [
+          {
+            timestamp: Date.now(),
+            action: 'navigate_with_network_logs',
+            value: url,
+            url: currentUrl,
+          },
+        ],
+        networkLogs: [],
+      };
+
+      this.sessions.set(sessionId, session);
+      console.log(
+        `📡 [OSABrowserProvider] Created net-log session ${sessionId} with window ${windowId}`
+      );
+
+      return {
+        success: true,
+        url: currentUrl,
+        title,
+        windowId,
+        netLogPath,
+      };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      console.error(`❌ [OSABrowserProvider] Navigate with network logs failed: ${errorMessage}`);
       return {
         success: false,
         url,
@@ -504,12 +806,16 @@ for _ in 1...${clickCount} {
         };
       }
 
-      const appName = BROWSER_APP_NAMES[session.browserType];
-
-      // Get window ID
-      const windowId = await this.runAppleScript(
-        `tell application "${appName}" to get id of front window`
-      );
+      // Use session's window ID if available, otherwise get front window
+      let windowId: string;
+      if (session.windowId) {
+        windowId = String(session.windowId);
+      } else {
+        const appName = BROWSER_APP_NAMES[session.browserType];
+        windowId = await this.runAppleScript(
+          `tell application "${appName}" to get id of front window`
+        );
+      }
 
       // Use screencapture command
       const format = options?.format || 'png';
@@ -550,7 +856,13 @@ for _ in 1...${clickCount} {
       }
 
       const commands = BROWSER_COMMANDS[session.browserType];
-      const result = await this.runAppleScript(commands.executeJs(code));
+
+      // Auto-enable Chrome JS access on first execution
+      if (session.browserType === 'chrome' && !session.jsAccessVerified) {
+        await this.ensureChromeJavaScriptAccessForSession(session);
+      }
+
+      const result = await this.runAppleScript(commands.executeJs(code, session.windowId));
 
       session.lastActivity = Date.now();
       session.userActions.push({
@@ -568,6 +880,30 @@ for _ in 1...${clickCount} {
 
       // Check if it's a "JS not enabled" error for Chrome
       if (errorMessage.includes('JavaScript through AppleScript is turned off')) {
+        // Try to auto-enable and retry once
+        const session = this.sessions.get(sessionId);
+        if (session && session.browserType === 'chrome' && !session.jsAccessVerified) {
+          try {
+            console.log('🍎 [OSABrowserProvider] Attempting to auto-enable Chrome JS access...');
+            const enabled = await this.enableChromeJavaScriptAccess();
+            if (enabled) {
+              session.jsAccessVerified = true;
+              // Retry the JS execution
+              const commands = BROWSER_COMMANDS[session.browserType];
+              const result = await this.runAppleScript(commands.executeJs(code, session.windowId));
+              return {
+                success: true,
+                returnValue: result,
+              };
+            }
+          } catch (enableError) {
+            console.error(
+              '❌ [OSABrowserProvider] Failed to auto-enable Chrome JS access:',
+              enableError
+            );
+          }
+        }
+
         return {
           success: false,
           error:
@@ -582,6 +918,33 @@ for _ in 1...${clickCount} {
     }
   }
 
+  /**
+   * Ensure Chrome JavaScript access is enabled for a session
+   */
+  private async ensureChromeJavaScriptAccessForSession(session: OSASession): Promise<void> {
+    if (session.jsAccessVerified) return;
+
+    try {
+      // Test if JS access works by running a simple script
+      const commands = BROWSER_COMMANDS.chrome;
+      await this.runAppleScript(commands.executeJs('1+1', session.windowId));
+      session.jsAccessVerified = true;
+      console.log('🍎 [OSABrowserProvider] Chrome JS access verified');
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      if (errorMessage.includes('JavaScript through AppleScript is turned off')) {
+        console.log('🍎 [OSABrowserProvider] Chrome JS access disabled, attempting to enable...');
+        const enabled = await this.enableChromeJavaScriptAccess();
+        if (enabled) {
+          session.jsAccessVerified = true;
+          console.log('✅ [OSABrowserProvider] Chrome JS access enabled successfully');
+        } else {
+          console.warn('⚠️ [OSABrowserProvider] Failed to enable Chrome JS access');
+        }
+      }
+    }
+  }
+
   async getPageInfo(sessionId: string): Promise<BrowserProviderPageInfo> {
     const session = this.sessions.get(sessionId);
     if (!session) {
@@ -593,8 +956,8 @@ for _ in 1...${clickCount} {
 
     try {
       const commands = BROWSER_COMMANDS[session.browserType];
-      const url = await this.runAppleScript(commands.getUrl());
-      const title = await this.runAppleScript(commands.getTitle());
+      const url = await this.runAppleScript(commands.getUrl(session.windowId));
+      const title = await this.runAppleScript(commands.getTitle(session.windowId));
 
       return {
         url,
@@ -613,9 +976,172 @@ for _ in 1...${clickCount} {
     return session?.consoleLogs || [];
   }
 
-  async getNetworkLogs(_sessionId: string): Promise<BrowserProviderNetworkLogEntry[]> {
-    // Network logging not available via AppleScript
+  async getNetworkLogs(sessionId: string): Promise<BrowserProviderNetworkLogEntry[]> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      return [];
+    }
+
+    // Return cached logs if available
+    if (session.networkLogs.length > 0) {
+      return session.networkLogs;
+    }
+
+    // Try to parse net-log file if it exists
+    if (session.netLogPath) {
+      try {
+        const logs = await this.parseChromeNetLog(session.netLogPath);
+        session.networkLogs = logs;
+        return logs;
+      } catch (err) {
+        console.warn(`⚠️ [OSABrowserProvider] Failed to parse net-log:`, err);
+      }
+    }
+
     return [];
+  }
+
+  /**
+   * Parse Chrome net-log JSON file into BrowserProviderNetworkLogEntry format
+   */
+  private async parseChromeNetLog(netLogPath: string): Promise<BrowserProviderNetworkLogEntry[]> {
+    if (!fs.existsSync(netLogPath)) {
+      console.log(`📡 [OSABrowserProvider] Net-log file not found: ${netLogPath}`);
+      return [];
+    }
+
+    try {
+      const content = fs.readFileSync(netLogPath, 'utf8');
+      const data = JSON.parse(content);
+
+      // Get event type mappings
+      const eventTypes = data.constants?.logEventTypes || {};
+      const idToEventType: Record<number, string> = {};
+      for (const [name, id] of Object.entries(eventTypes)) {
+        idToEventType[id as number] = name;
+      }
+
+      const events = data.events || [];
+      const requestMap = new Map<
+        number,
+        {
+          id: string;
+          url?: string;
+          method?: string;
+          status?: number;
+          requestHeaders?: Record<string, string>;
+          responseHeaders?: Record<string, string>;
+          startTime?: number;
+          endTime?: number;
+          error?: string;
+        }
+      >();
+
+      // Process events to extract network request info
+      for (const event of events) {
+        const sourceId = event.source?.id;
+        if (!sourceId) continue;
+
+        const eventType = idToEventType[event.type] || String(event.type);
+        const params = event.params || {};
+        const phase = event.phase; // 1 = begin, 2 = end
+
+        // URL_REQUEST_START_JOB - Initial request info
+        if (eventType === 'URL_REQUEST_START_JOB' && phase === 1) {
+          if (!requestMap.has(sourceId)) {
+            requestMap.set(sourceId, { id: String(sourceId) });
+          }
+          const req = requestMap.get(sourceId)!;
+          req.url = params.url;
+          req.method = params.method || 'GET';
+          req.startTime = parseInt(String(event.time), 10);
+        }
+
+        // HTTP_TRANSACTION_READ_RESPONSE_HEADERS - Response headers
+        if (eventType === 'HTTP_TRANSACTION_READ_RESPONSE_HEADERS' && phase === 1) {
+          const req = requestMap.get(sourceId);
+          if (req && params.headers) {
+            const headers = params.headers as string[];
+            if (headers.length > 0) {
+              // First line is status like "HTTP/1.1 200 OK"
+              const statusMatch = headers[0].match(/HTTP\/[\d.]+ (\d+)/);
+              if (statusMatch) {
+                req.status = parseInt(statusMatch[1], 10);
+              }
+              // Parse remaining headers
+              req.responseHeaders = {};
+              for (let i = 1; i < headers.length; i++) {
+                const colonIndex = headers[i].indexOf(':');
+                if (colonIndex > 0) {
+                  const key = headers[i].substring(0, colonIndex).trim();
+                  const value = headers[i].substring(colonIndex + 1).trim();
+                  req.responseHeaders[key] = value;
+                }
+              }
+            }
+          }
+        }
+
+        // HTTP_TRANSACTION_SEND_REQUEST_HEADERS - Request headers
+        if (eventType === 'HTTP_TRANSACTION_SEND_REQUEST_HEADERS' && phase === 1) {
+          const req = requestMap.get(sourceId);
+          if (req && params.headers) {
+            req.requestHeaders = {};
+            const headers = params.headers as string[];
+            for (const header of headers) {
+              const colonIndex = header.indexOf(':');
+              if (colonIndex > 0) {
+                const key = header.substring(0, colonIndex).trim();
+                const value = header.substring(colonIndex + 1).trim();
+                req.requestHeaders[key] = value;
+              }
+            }
+          }
+        }
+
+        // REQUEST_ALIVE end - Mark request complete
+        if (eventType === 'REQUEST_ALIVE' && phase === 2) {
+          const req = requestMap.get(sourceId);
+          if (req) {
+            req.endTime = parseInt(String(event.time), 10);
+          }
+        }
+      }
+
+      // Convert to BrowserProviderNetworkLogEntry format
+      const networkLogs: BrowserProviderNetworkLogEntry[] = [];
+      requestMap.forEach(req => {
+        if (!req.url) return;
+
+        // Skip chrome-extension and internal URLs
+        if (
+          req.url.startsWith('chrome-extension://') ||
+          req.url.startsWith('chrome://') ||
+          req.url.startsWith('devtools://')
+        ) {
+          return;
+        }
+
+        networkLogs.push({
+          id: req.id,
+          timestamp: req.startTime || 0,
+          url: req.url,
+          method: req.method || 'GET',
+          status: req.status,
+          requestHeaders: req.requestHeaders,
+          responseHeaders: req.responseHeaders,
+          error: req.error,
+        });
+      });
+
+      console.log(
+        `📡 [OSABrowserProvider] Parsed ${networkLogs.length} network requests from net-log`
+      );
+      return networkLogs;
+    } catch (err) {
+      console.error(`❌ [OSABrowserProvider] Error parsing net-log:`, err);
+      return [];
+    }
   }
 
   hasSession(sessionId: string): boolean {
@@ -643,6 +1169,44 @@ for _ in 1...${clickCount} {
     const session = this.sessions.get(sessionId);
     if (!session) {
       return;
+    }
+
+    // If we have net-log enabled, we need to gracefully quit Chrome to flush the log
+    // But only if this is the only session using net-log
+    const hasNetLog = session.netLogPath && session.browserType === 'chrome';
+    const otherNetLogSessions = Array.from(this.sessions.values()).filter(
+      s => s.sessionId !== sessionId && s.netLogPath && s.browserType === 'chrome'
+    );
+
+    if (hasNetLog && otherNetLogSessions.length === 0) {
+      // This is the only net-log session - we need to quit Chrome to flush the log
+      console.log(
+        `📡 [OSABrowserProvider] Quitting Chrome to flush net-log for session ${sessionId}...`
+      );
+      try {
+        await this.runAppleScript(`tell application "Google Chrome" to quit`);
+        // Wait for Chrome to close and flush the log
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        console.log(
+          `📡 [OSABrowserProvider] Chrome quit - net-log should be saved to: ${session.netLogPath}`
+        );
+      } catch (error) {
+        console.warn(`⚠️ [OSABrowserProvider] Failed to quit Chrome for net-log flush:`, error);
+      }
+    } else if (session.windowId && session.browserType === 'chrome') {
+      // Close just the Chrome window if we have a windowId
+      try {
+        const commands = BROWSER_COMMANDS[session.browserType];
+        const closeScript = commands.closeWindow(session.windowId);
+        await this.runAppleScript(closeScript);
+        console.log(`🍎 [OSABrowserProvider] Closed Chrome window ${session.windowId}`);
+      } catch (error) {
+        // Window may have been manually closed by user, just log and continue
+        console.warn(
+          `⚠️ [OSABrowserProvider] Failed to close Chrome window ${session.windowId}:`,
+          error
+        );
+      }
     }
 
     this.sessions.delete(sessionId);
