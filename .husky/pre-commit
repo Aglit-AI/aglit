@@ -5,6 +5,43 @@ set -e
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
 
+# Check if package.json files were modified but pnpm-lock.yaml wasn't updated
+check_dependencies() {
+  # Get list of staged package.json files
+  staged_package_jsons=$(git diff --cached --name-only --diff-filter=ACM | grep -E '(^|/)package\.json$' || true)
+
+  if [ -n "$staged_package_jsons" ]; then
+    # Check if pnpm-lock.yaml is also staged
+    lockfile_staged=$(git diff --cached --name-only | grep -E '^pnpm-lock\.yaml$' || true)
+
+    if [ -z "$lockfile_staged" ]; then
+      # Check if the lockfile has unstaged changes (forgot to stage it)
+      lockfile_unstaged=$(git diff --name-only | grep -E '^pnpm-lock\.yaml$' || true)
+
+      if [ -n "$lockfile_unstaged" ]; then
+        echo "❌ Error: package.json was modified but pnpm-lock.yaml changes are not staged."
+        echo "   Please stage the lockfile: git add pnpm-lock.yaml"
+        exit 1
+      fi
+
+      # Check if dependencies in staged package.json actually changed
+      for pkg_file in $staged_package_jsons; do
+        # Compare dependencies sections between staged and HEAD
+        staged_deps=$(git show ":$pkg_file" 2>/dev/null | grep -E '"(dependencies|devDependencies|peerDependencies|optionalDependencies)"' -A 1000 | head -200 || true)
+        head_deps=$(git show "HEAD:$pkg_file" 2>/dev/null | grep -E '"(dependencies|devDependencies|peerDependencies|optionalDependencies)"' -A 1000 | head -200 || true)
+
+        if [ "$staged_deps" != "$head_deps" ]; then
+          echo "❌ Error: Dependencies in $pkg_file were modified but pnpm-lock.yaml was not updated."
+          echo "   Please run 'pnpm install' and stage the lockfile."
+          exit 1
+        fi
+      done
+    fi
+  fi
+}
+
+check_dependencies
+
 if command -v pnpm >/dev/null 2>&1; then
   pnpm exec lint-staged --cwd "$repo_root"
 else
