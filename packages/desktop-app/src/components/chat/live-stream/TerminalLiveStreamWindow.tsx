@@ -143,9 +143,9 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   const frameStripRef = useRef<HTMLDivElement | null>(null);
 
   // Check if we have the required context for interactive mode
-  // Only allow interaction if the PTY is still alive (status === 'running')
-  // When status is 'ended', the PTY is closed and cannot accept input
-  const hasInteractionContext = Boolean(sessionId && agentId && windowId && status === 'running');
+  // Allow interaction as long as we have the required identifiers - the PTY may still be alive
+  // even if the session has stopped. The backend will return an error if the resource is gone.
+  const hasInteractionContext = Boolean(sessionId && agentId && windowId);
 
   // Reset mode to replay when interaction is no longer supported (e.g., PTY closed)
   useEffect(() => {

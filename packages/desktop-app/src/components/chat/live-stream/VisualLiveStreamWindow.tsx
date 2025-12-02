@@ -156,11 +156,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   }, [streamType, windowId]);
 
   // Check if we have the required context for interactive mode
-  // Only allow interaction if the resource is still alive (status === 'running')
-  // When status is 'ended', the browser/app is closed and cannot accept input
+  // Allow interaction as long as we have the required identifiers - the resource may still be alive
+  // even if the session has stopped. The backend will return an error if the resource is gone.
   const hasInteractionContext = useMemo(() => {
-    // Resource must be running to support interaction
-    if (status !== 'running') return false;
     if (!sessionId || !agentId) return false;
     switch (streamType) {
       case 'browser':
@@ -172,7 +170,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       default:
         return false;
     }
-  }, [sessionId, agentId, streamType, windowId, appId, windowIdNum, status]);
+  }, [sessionId, agentId, streamType, windowId, appId, windowIdNum]);
 
   // Reset mode to replay when interaction is no longer supported (e.g., browser/app closed)
   useEffect(() => {
@@ -190,7 +188,13 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     browserId: streamType === 'browser' ? windowId : undefined,
     bundleId: streamType === 'app' ? appId : undefined,
     windowId: windowIdNum,
-    displayId: streamType === 'desktop' && windowId ? parseInt(windowId, 10) : undefined,
+    displayId:
+      streamType === 'desktop' && windowId
+        ? (() => {
+            const parsed = parseInt(windowId, 10);
+            return Number.isFinite(parsed) ? parsed : undefined;
+          })()
+        : undefined,
     enabled: isInteractive && hasInteractionContext,
     hideUserActionsFromAgent,
   });
@@ -217,6 +221,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // State for frame playback
   const [showAllFrames, setShowAllFrames] = useState(false);
   const [autoScrollFrames, setAutoScrollFrames] = useState(true);
+
+  // State for interact mode text input
+  const [interactInputText, setInteractInputText] = useState('');
+  const interactInputRef = useRef<HTMLInputElement>(null);
 
   // Thumbnail natural sizes for click indicator positioning
   const thumbnailSizeMap = useRef<Map<number, { naturalWidth: number; naturalHeight: number }>>(
@@ -644,6 +652,50 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     }
   }, [isInteractive]);
 
+  // Focus the interact input when entering interact mode (for browser streams)
+  useEffect(() => {
+    if (isInteractive && streamType === 'browser' && interactInputRef.current) {
+      // Small delay to allow UI to render
+      setTimeout(() => interactInputRef.current?.focus(), 100);
+    }
+  }, [isInteractive, streamType]);
+
+  // Handler for submitting text from the interact input bar
+  const handleInteractInputSubmit = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!isInteractive || !interaction.isReady || !interactInputText.trim()) return;
+
+      const textToSend = interactInputText;
+      setInteractInputText(''); // Clear immediately for responsiveness
+
+      try {
+        // For browser, append \r to submit/press Enter
+        await interaction.type({
+          text: textToSend + '\\r',
+          reason: 'User typed text',
+          clearBeforeType: false,
+        });
+      } catch (error) {
+        console.error('[VisualLiveStreamWindow] Failed to send text:', error);
+        // Restore text on error
+        setInteractInputText(textToSend);
+      }
+    },
+    [isInteractive, interaction, interactInputText]
+  );
+
+  // Handler for text input keydown (to handle Enter without shift)
+  const handleInteractInputKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        void handleInteractInputSubmit(e as unknown as React.FormEvent);
+      }
+    },
+    [handleInteractInputSubmit]
+  );
+
   // Update frame rate when mode changes
   // Increase capture frame rate when interact mode is enabled
   // Interact mode: 2 FPS (500ms interval) for smoother interaction feedback
@@ -949,8 +1001,39 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         )}
       </div>
 
-      {/* Frame timeline (full variant only, with multiple frames) */}
-      {showTimeline && (
+      {/* Interact mode input bar (browser streams only, replaces timeline) */}
+      {isInteractive && streamType === 'browser' && !isPreview && (
+        <form
+          onSubmit={handleInteractInputSubmit}
+          className="flex-shrink-0 border-t border-slate-700 bg-slate-900/95 px-3 py-3"
+        >
+          <div className="flex items-center gap-2">
+            <input
+              ref={interactInputRef}
+              type="text"
+              value={interactInputText}
+              onChange={e => setInteractInputText(e.target.value)}
+              onKeyDown={handleInteractInputKeyDown}
+              placeholder="Type text and press Enter to send..."
+              className="flex-1 rounded-lg border border-slate-600 bg-slate-800/80 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500/50"
+              disabled={!interaction.isReady}
+            />
+            <button
+              type="submit"
+              disabled={!interaction.isReady || !interactInputText.trim()}
+              className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Send
+            </button>
+          </div>
+          <p className="mt-1.5 text-xs text-slate-500">
+            Click on the image above to interact. Text will be typed and Enter pressed.
+          </p>
+        </form>
+      )}
+
+      {/* Frame timeline (full variant only, with multiple frames, hidden in interact mode) */}
+      {showTimeline && !isInteractive && (
         <div className="flex-shrink-0 border-t border-slate-700 bg-slate-900 max-h-[180px]">
           {/* Frame filter toggle */}
           <div className="flex items-center justify-between px-3 py-2 border-b border-slate-700/50">

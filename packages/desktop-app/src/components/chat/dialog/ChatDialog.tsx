@@ -752,6 +752,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     onSessionIdChange,
     hideHeader = false,
     initialSession = null,
+    onChatDeleted,
   } = props;
 
   const {
@@ -790,9 +791,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [publishAgentConfig, setPublishAgentConfig] = useState<AgentConfig | null>(null);
   const [publishLoading, setPublishLoading] = useState(false);
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
-  const [settingsDialogTab, setSettingsDialogTab] = useState<ChatSessionSettingsTab>('settings');
+  const [settingsDialogTab, setSettingsDialogTab] = useState<ChatSessionSettingsTab>('details');
   const [configSection, setConfigSection] = useState<ChatConfigSection>('session');
-  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const [docsDialogOpen, setDocsDialogOpen] = useState(false);
   const [docsTab, setDocsTab] = useState<'overview' | 'api'>('overview');
   const [closeResourcesLoading, setCloseResourcesLoading] = useState(false);
@@ -1446,47 +1446,41 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     showError,
   ]);
 
-  const handleRenameChat = useCallback(async () => {
-    const targetSessionId = currentSession?.id ?? sessionId ?? null;
-    const trimmedTitle = renameValue.trim();
+  const handleSaveChatTitle = useCallback(
+    async (newTitle: string) => {
+      const targetSessionId = currentSession?.id ?? sessionId ?? null;
+      const trimmedTitle = newTitle.trim();
 
-    if (!targetSessionId) {
-      showError('Session has not started yet.');
-      return;
-    }
+      if (!targetSessionId) {
+        showError('Session has not started yet.');
+        return;
+      }
 
-    if (!trimmedTitle) {
-      showError('Please enter a chat name.');
-      return;
-    }
+      if (!trimmedTitle) {
+        showError('Please enter a chat name.');
+        return;
+      }
 
-    try {
-      setRenameSubmitting(true);
-      const encodedSessionId = encodeURIComponent(targetSessionId);
-      const encodedAgentId = encodeURIComponent(agentId);
-      await api.call<{ success: boolean; title?: string }>({
-        method: 'PATCH',
-        path: `/chats/${encodedSessionId}/title?agentId=${encodedAgentId}`,
-        body: { title: trimmedTitle },
-      });
-      await reconnectSession();
-      await refreshSessionHistory(undefined, agentId).catch(() => {});
-      setRenameDialogOpen(false);
-    } catch (error) {
-      console.error('❌ Failed to rename chat:', error);
-      showError('Failed to rename chat.');
-    } finally {
-      setRenameSubmitting(false);
-    }
-  }, [
-    agentId,
-    currentSession?.id,
-    refreshSessionHistory,
-    reconnectSession,
-    renameValue,
-    sessionId,
-    showError,
-  ]);
+      try {
+        setRenameSubmitting(true);
+        const encodedSessionId = encodeURIComponent(targetSessionId);
+        const encodedAgentId = encodeURIComponent(agentId);
+        await api.call<{ success: boolean; title?: string }>({
+          method: 'PATCH',
+          path: `/chats/${encodedSessionId}/title?agentId=${encodedAgentId}`,
+          body: { title: trimmedTitle },
+        });
+        await reconnectSession();
+        await refreshSessionHistory(undefined, agentId).catch(() => {});
+      } catch (error) {
+        console.error('❌ Failed to rename chat:', error);
+        showError('Failed to rename chat.');
+      } finally {
+        setRenameSubmitting(false);
+      }
+    },
+    [agentId, currentSession?.id, refreshSessionHistory, reconnectSession, sessionId, showError]
+  );
 
   const handleDeleteChat = useCallback(async () => {
     const targetSessionId = currentSession?.id ?? sessionId ?? null;
@@ -1506,7 +1500,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       });
       await refreshSessionHistory(undefined, agentId).catch(() => {});
       setDeleteDialogOpen(false);
-      resetAndClose();
+
+      // Call the onChatDeleted callback if provided (for navigation handling)
+      if (onChatDeleted) {
+        onChatDeleted();
+      } else {
+        resetAndClose();
+      }
     } catch (error) {
       console.error('❌ Failed to delete chat:', error);
       showError('Failed to delete chat.');
@@ -1517,6 +1517,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     abortStreaming,
     agentId,
     currentSession?.id,
+    onChatDeleted,
     refreshSessionHistory,
     resetAndClose,
     sessionId,
@@ -1565,25 +1566,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       URL.revokeObjectURL(url);
     } catch (error) {
       console.error('❌ Failed to download session export:', error);
-      setCopyStatus('error');
-      setTimeout(() => setCopyStatus('idle'), 2000);
     }
   }, [exportJson, currentSession]);
-
-  const handleCopyExport = useCallback(async () => {
-    if (!sessionId) {
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(sessionId);
-      setCopyStatus('copied');
-      setTimeout(() => setCopyStatus('idle'), 2000);
-    } catch (error) {
-      console.error('❌ Failed to copy session ID:', error);
-      setCopyStatus('error');
-      setTimeout(() => setCopyStatus('idle'), 2000);
-    }
-  }, [sessionId]);
 
   const handleToggleMessageCollapsed = useCallback((key: string) => {
     setCollapsedMessages(prev => ({ ...prev, [key]: !prev[key] }));
@@ -1785,8 +1769,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   useEffect(() => {
     if (!isOpen) {
       setSettingsDialogOpen(false);
-      setCopyStatus('idle');
-      setSettingsDialogTab('settings');
+      setSettingsDialogTab('details');
       setConfigSection('session');
     }
   }, [isOpen]);
@@ -1925,9 +1908,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const dockStreamsAvailable = visibleStreams.length > 0;
   const hasMinimizedStreams = minimizedStreams.length > 0;
 
-  // Stop button is available when the session is active according to the SSE stream.
-  // This is the single source of truth from /active/streams endpoint.
-  const stopAvailable = isChatActive;
+  // Stop button is available when the session is active according to the SSE stream,
+  // OR when we're in a loading state (user just sent a message and waiting for SSE update).
+  // The SSE stream is the source of truth, but loading provides immediate feedback.
+  const stopAvailable = isChatActive || loading;
 
   // Log sidebar visibility changes
   useEffect(() => {
@@ -2106,11 +2090,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     .join(' ')
     .trim();
   const effectiveSessionId = currentSession?.id ?? sessionId ?? null;
-  const canUseSessionActions = Boolean(effectiveSessionId);
+  const canUseSessionActions = Boolean(effectiveSessionId && allowSessionActions);
   const showLocalRemoteChatButton = Boolean(import.meta.env.DEV && agentId);
 
   const handleOpenSettingsDialog = useCallback((targetTab?: ChatSessionSettingsTab) => {
-    setSettingsDialogTab(targetTab ?? 'settings');
+    setSettingsDialogTab(targetTab ?? 'details');
     setSettingsDialogOpen(true);
   }, []);
 
@@ -2480,17 +2464,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const settingsDialog = (
     <ChatSessionSettingsDialog
       isOpen={settingsDialogOpen}
-      onClose={() => {
-        setSettingsDialogOpen(false);
-        setCopyStatus('idle');
-      }}
+      onClose={() => setSettingsDialogOpen(false)}
       activeTab={settingsDialogTab}
       onTabChange={setSettingsDialogTab}
       sessionId={sessionId}
       exportJson={exportJson}
-      copyStatus={copyStatus}
       onDownloadExport={handleDownloadExport}
-      onCopySessionId={handleCopyExport}
       sessionConfigSummary={sessionConfigSummary}
       configSection={configSection}
       onConfigSectionChange={setConfigSection}
@@ -2502,15 +2481,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       onAgentViewUserActionsChange={setShareUserActionsWithAgent}
       onCloseResources={canUseSessionActions ? handleCloseResources : undefined}
       closeResourcesLoading={closeResourcesLoading}
-      onRenameChat={
-        canUseSessionActions
-          ? () => {
-              setSettingsDialogOpen(false);
-              setRenameDialogOpen(true);
-            }
-          : undefined
-      }
-      renameDisabled={renameSubmitting}
+      chatTitle={sessionTitle}
+      onSaveChatTitle={canUseSessionActions ? handleSaveChatTitle : undefined}
+      renameSaving={renameSubmitting}
       onDeleteChat={
         canUseSessionActions
           ? () => {
@@ -2564,7 +2537,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           </button>
           <button
             type="button"
-            onClick={() => void handleRenameChat()}
+            onClick={() => {
+              void handleSaveChatTitle(renameValue).then(() => setRenameDialogOpen(false));
+            }}
             disabled={renameSubmitting || renameValue.trim().length === 0}
             className="rounded-lg bg-sky-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-sky-500 disabled:opacity-60"
           >

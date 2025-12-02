@@ -419,6 +419,23 @@ export function RemoteChatPage() {
     window.history.back();
   }, []);
 
+  const handleChatDeleted = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const bridge = (window as any).ReactNativeWebView;
+    if (bridge?.postMessage) {
+      bridge.postMessage(JSON.stringify({ type: 'chatDeleted' }));
+      return;
+    }
+    if (window.parent !== window) {
+      window.parent.postMessage({ type: 'chatDeleted' }, '*');
+    }
+    const appBaseUrl =
+      (window as any).__AGLIT_APP_BASE_URL__ ??
+      (window as any).__PUBLIC_CHAT_APP_URL__ ??
+      'https://app.aglit.ai';
+    window.location.assign(appBaseUrl);
+  }, []);
+
   const remoteChatApiBasePath = useMemo(() => {
     const isPublicChat =
       typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
@@ -1453,7 +1470,7 @@ export function RemoteChatPage() {
             onAutoLaunchComplete={() => {}}
             initialSession={initialSessionSnapshot}
             forkSessionId={forkSessionId}
-            allowSessionActions={false}
+            allowSessionActions={true}
             streamPreferencesOverride={streamPreferencesOverride ?? undefined}
             hideToolEvents={streamPreferencesOverride?.hideToolUse === true}
             agentConfigOverride={agent}
@@ -1469,6 +1486,7 @@ export function RemoteChatPage() {
             examplePhraseTagFilter={sessionExampleFilterParam}
             sessionApiConfig={sessionApiConfig}
             onSessionIdChange={handleSessionIdChange}
+            onChatDeleted={handleChatDeleted}
           />
         </main>
       ) : null}

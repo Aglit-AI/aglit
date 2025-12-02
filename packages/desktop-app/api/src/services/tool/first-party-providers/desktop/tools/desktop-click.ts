@@ -109,8 +109,11 @@ export class DesktopClickTool extends BaseDesktopTool {
       throw new Error('clickType must be one of: left, right, double, touchpad_expand');
     }
 
-    if (args.displayId !== undefined && typeof args.displayId !== 'number') {
-      throw new Error('displayId must be a number when provided');
+    if (
+      args.displayId !== undefined &&
+      (typeof args.displayId !== 'number' || !Number.isFinite(args.displayId))
+    ) {
+      throw new Error('displayId must be a finite number when provided');
     }
 
     if (args.screenIndex !== undefined && typeof args.screenIndex !== 'number') {

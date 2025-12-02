@@ -78,6 +78,11 @@ export type ChatDialogProps = {
   providerArgs?: string[];
   containerClassName?: string;
   onSessionIdChange?: (sessionId: string | null) => void;
+  /**
+   * Callback fired after a chat is successfully deleted.
+   * Use this to handle navigation (e.g., close webview on mobile, redirect on web).
+   */
+  onChatDeleted?: () => void;
 };
 
 export type ChatAgentSummary = {

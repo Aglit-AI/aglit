@@ -1,9 +1,17 @@
+import { useCallback, useEffect, useState } from 'react';
+
 import { Switch } from '@headlessui/react';
-import { Check, Copy, Download } from 'lucide-react';
+import { Download } from 'lucide-react';
 
 import { Dialog } from '../../Dialog';
 
-export type ChatSessionSettingsTab = 'settings' | 'transcript' | 'configuration';
+export type ChatSessionSettingsTab =
+  | 'details'
+  | 'transcript'
+  | 'configuration'
+  | 'tools'
+  | 'profiles';
+/** @deprecated Use ChatSessionSettingsTab instead */
 export type ChatConfigSection = 'session' | 'tools' | 'profiles';
 
 export interface SessionConfigSummary {
@@ -30,12 +38,12 @@ interface ChatSessionSettingsDialogProps {
   onTabChange: (tab: ChatSessionSettingsTab) => void;
   sessionId?: string | null;
   exportJson: string | null;
-  copyStatus: 'idle' | 'copied' | 'error';
   onDownloadExport: () => void;
-  onCopySessionId: () => void;
   sessionConfigSummary: SessionConfigSummary;
-  configSection: ChatConfigSection;
-  onConfigSectionChange: (section: ChatConfigSection) => void;
+  /** @deprecated No longer used - tabs are flattened */
+  configSection?: ChatConfigSection;
+  /** @deprecated No longer used - tabs are flattened */
+  onConfigSectionChange?: (section: ChatConfigSection) => void;
   toolSummary: ToolSummaryItem[];
   sessionProfiles: SessionProfilesSummary;
   autoApproveTools: boolean;
@@ -44,8 +52,12 @@ interface ChatSessionSettingsDialogProps {
   onAgentViewUserActionsChange: (value: boolean) => void;
   onCloseResources?: () => void;
   closeResourcesLoading?: boolean;
-  onRenameChat?: () => void;
-  renameDisabled?: boolean;
+  /** Current chat title for inline editing */
+  chatTitle?: string;
+  /** Callback to save the new chat title */
+  onSaveChatTitle?: (title: string) => Promise<void>;
+  /** Whether the rename operation is in progress */
+  renameSaving?: boolean;
   onDeleteChat?: () => void;
   deleteDisabled?: boolean;
 }
@@ -57,12 +69,8 @@ export function ChatSessionSettingsDialog({
   onTabChange,
   sessionId,
   exportJson,
-  copyStatus,
   onDownloadExport,
-  onCopySessionId,
   sessionConfigSummary,
-  configSection,
-  onConfigSectionChange,
   toolSummary,
   sessionProfiles,
   autoApproveTools,
@@ -71,25 +79,43 @@ export function ChatSessionSettingsDialog({
   onAgentViewUserActionsChange,
   onCloseResources,
   closeResourcesLoading = false,
-  onRenameChat,
-  renameDisabled = false,
+  chatTitle,
+  onSaveChatTitle,
+  renameSaving = false,
   onDeleteChat,
   deleteDisabled = false,
 }: ChatSessionSettingsDialogProps) {
   const tabs: { id: ChatSessionSettingsTab; label: string }[] = [
-    { id: 'settings', label: 'Settings' },
+    { id: 'details', label: 'Details' },
     { id: 'transcript', label: 'Transcript' },
     { id: 'configuration', label: 'Configuration' },
-  ];
-
-  const configTabs: { id: ChatConfigSection; label: string }[] = [
-    { id: 'session', label: 'Session' },
     { id: 'tools', label: 'Tools' },
     { id: 'profiles', label: 'Profiles' },
   ];
 
   const displaySessionId = sessionId ?? 'Unavailable';
-  const hasSessionActions = Boolean(onCloseResources || onRenameChat || onDeleteChat);
+
+  // Local state for chat title editing
+  const [localTitle, setLocalTitle] = useState(chatTitle ?? '');
+  const [titleDirty, setTitleDirty] = useState(false);
+
+  // Sync local title when chatTitle prop changes (e.g., after save)
+  useEffect(() => {
+    if (!titleDirty) {
+      setLocalTitle(chatTitle ?? '');
+    }
+  }, [chatTitle, titleDirty]);
+
+  const handleTitleChange = useCallback((value: string) => {
+    setLocalTitle(value);
+    setTitleDirty(true);
+  }, []);
+
+  const handleSaveTitle = useCallback(async () => {
+    if (!onSaveChatTitle || !localTitle.trim()) return;
+    await onSaveChatTitle(localTitle.trim());
+    setTitleDirty(false);
+  }, [onSaveChatTitle, localTitle]);
 
   const handleAutoApproveChange = (nextValue: boolean) => {
     onAutoApproveChange(nextValue);
@@ -100,276 +126,235 @@ export function ChatSessionSettingsDialog({
   };
 
   const renderSettingsTab = () => (
-    <div className="space-y-6">
-      <div className="rounded-xl border border-slate-800/70 bg-slate-900/70 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <p className="text-base font-semibold text-slate-100">
-              Auto approve tools for this session
-            </p>
-            <p className="text-sm text-slate-400">
-              Automatically approve tool requests so the agent can continue without interruptions.
-            </p>
+    <div className="space-y-3">
+      {/* Chat name field */}
+      {onSaveChatTitle ? (
+        <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 overflow-hidden">
+          <div className="px-3 py-2 border-b border-slate-800/50">
+            <p className="text-sm font-semibold text-slate-100">Chat name</p>
           </div>
+          <div className="px-3 py-2 flex items-center gap-2">
+            <input
+              type="text"
+              value={localTitle}
+              onChange={e => handleTitleChange(e.target.value)}
+              disabled={renameSaving}
+              placeholder="Name this chat"
+              className="flex-1 rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60"
+            />
+            {titleDirty && localTitle.trim() ? (
+              <button
+                type="button"
+                onClick={() => void handleSaveTitle()}
+                disabled={renameSaving}
+                className="rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:opacity-60"
+              >
+                {renameSaving ? 'Saving…' : 'Save'}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 overflow-hidden">
+        <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800/50">
+          <p className="text-sm font-semibold text-slate-100">Auto approve tools</p>
           <Switch
             checked={autoApproveTools}
             onChange={handleAutoApproveChange}
-            className={`relative inline-flex h-7 w-14 items-center rounded-full transition ${
+            className={`relative inline-flex h-5 w-10 items-center rounded-full transition ${
               autoApproveTools ? 'bg-emerald-500/80' : 'bg-slate-600/80'
             }`}
           >
             <span className="sr-only">Enable auto approval</span>
             <span
-              className={`inline-block h-6 w-6 transform rounded-full bg-white shadow transition ${
-                autoApproveTools ? 'translate-x-7' : 'translate-x-1'
+              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                autoApproveTools ? 'translate-x-5' : 'translate-x-1'
               }`}
             />
           </Switch>
         </div>
+        <p className="px-3 py-2 text-xs text-slate-400">
+          Automatically approve tool requests so the agent can continue without interruptions.
+        </p>
       </div>
 
-      <div className="rounded-xl border border-slate-800/70 bg-slate-900/70 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <p className="text-base font-semibold text-slate-100">Let agent see your actions</p>
-            <p className="text-sm text-slate-400">
-              Share manual clicks, typing, and terminal actions with the agent so it can learn from
-              your intervention. Disable this before entering passwords or other secrets—the agent
-              and conversation export will exclude those interactions when off.
-            </p>
-            <p className="mt-1 text-xs text-slate-500">
-              Tip: keep this enabled during normal work so the agent can observe your workflows, but
-              toggle it off temporarily whenever you need to enter credentials.
-            </p>
-          </div>
+      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 overflow-hidden">
+        <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800/50">
+          <p className="text-sm font-semibold text-slate-100">Let agent see your actions</p>
           <Switch
             checked={allowAgentViewUserActions}
             onChange={handleAgentViewActionsChange}
-            className={`relative inline-flex h-7 w-14 items-center rounded-full transition ${
+            className={`relative inline-flex h-5 w-10 items-center rounded-full transition ${
               allowAgentViewUserActions ? 'bg-emerald-500/80' : 'bg-slate-600/80'
             }`}
           >
             <span className="sr-only">Let agent see your actions</span>
             <span
-              className={`inline-block h-6 w-6 transform rounded-full bg-white shadow transition ${
-                allowAgentViewUserActions ? 'translate-x-7' : 'translate-x-1'
+              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                allowAgentViewUserActions ? 'translate-x-5' : 'translate-x-1'
               }`}
             />
           </Switch>
         </div>
+        <p className="px-3 py-2 text-xs text-slate-400">
+          Share manual clicks, typing, and terminal actions with the agent. Disable before entering
+          passwords or secrets.
+        </p>
       </div>
-
-      {hasSessionActions ? (
-        <div className="space-y-3">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-400">
-            Session Actions
-          </p>
-          <div className="flex flex-wrap gap-3">
-            {onCloseResources ? (
-              <button
-                type="button"
-                onClick={onCloseResources}
-                disabled={closeResourcesLoading}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-4 py-2 text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-white disabled:opacity-60"
-              >
-                {closeResourcesLoading ? 'Closing…' : 'Close Resources'}
-              </button>
-            ) : null}
-            {onRenameChat ? (
-              <button
-                type="button"
-                onClick={onRenameChat}
-                disabled={renameDisabled}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-4 py-2 text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-white disabled:opacity-60"
-              >
-                Rename Chat
-              </button>
-            ) : null}
-            {onDeleteChat ? (
-              <button
-                type="button"
-                onClick={onDeleteChat}
-                disabled={deleteDisabled}
-                className="inline-flex items-center gap-2 rounded-lg border border-rose-500/50 bg-rose-500/10 px-4 py-2 text-sm font-semibold text-rose-100 transition hover:bg-rose-500/20 disabled:opacity-60"
-              >
-                Delete Chat
-              </button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 
   const renderTranscriptTab = () => (
-    <div className="space-y-4 text-sm text-slate-200">
-      <div className="space-y-2">
-        <span className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-200/70">
-          Session ID
-        </span>
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex-1 rounded-lg border border-blue-400/20 bg-slate-950/60 px-3 py-2">
-            <code className="block truncate font-mono text-sm text-blue-100/90">
-              {displaySessionId}
-            </code>
-          </div>
-          <button
-            type="button"
-            onClick={onCopySessionId}
-            className={`inline-flex items-center gap-2 rounded-lg border border-blue-400/30 px-4 py-2 text-sm font-semibold transition-all ${
-              copyStatus === 'copied'
-                ? 'bg-emerald-500/20 text-emerald-200'
-                : copyStatus === 'error'
-                  ? 'bg-rose-500/20 text-rose-200'
-                  : 'bg-slate-900/40 text-blue-100 hover:bg-slate-800/60'
-            }`}
-          >
-            {copyStatus === 'copied' ? <Check size={16} /> : <Copy size={16} />}
-            {copyStatus === 'copied'
-              ? 'Copied!'
-              : copyStatus === 'error'
-                ? 'Copy Failed'
-                : 'Copy Session ID'}
-          </button>
-        </div>
+    <div className="space-y-3 text-sm text-slate-200">
+      <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
+        <span className="text-slate-400">Session ID</span>
+        <code className="font-mono text-xs text-slate-100 truncate max-w-[200px]">
+          {displaySessionId}
+        </code>
       </div>
       {exportJson ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={onDownloadExport}
-            className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-4 py-2 text-sm font-semibold text-white shadow-[0_0_20px_rgba(59,130,246,0.35)] hover:shadow-[0_0_32px_rgba(59,130,246,0.55)] transition-all"
-          >
-            <Download size={16} />
-            Download JSON
-          </button>
-          <p className="text-xs text-blue-100/70">
-            JSON includes messages, tool executions, and metadata for archival purposes.
-          </p>
-        </div>
+        <button
+          type="button"
+          onClick={onDownloadExport}
+          className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-white w-full justify-center"
+        >
+          <Download size={16} />
+          Download Transcript
+        </button>
       ) : (
-        <p className="text-sm text-blue-100/80">Session data is not available to export.</p>
+        <p className="text-sm text-slate-400">Session data is not available to export.</p>
       )}
     </div>
   );
 
   const renderConfigurationTab = () => (
-    <div className="space-y-5">
-      <div className="flex flex-wrap gap-2">
-        {configTabs.map(tab => {
-          const isActive = configSection === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => onConfigSectionChange(tab.id)}
-              className={`rounded-lg border px-3 py-1.5 text-sm font-semibold transition ${
-                isActive
-                  ? 'border-sky-400 bg-sky-500/10 text-sky-100'
-                  : 'border-slate-700/70 text-slate-200 hover:border-sky-400/50 hover:text-sky-50'
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
+    <div className="space-y-2 text-sm text-slate-200">
+      <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
+        <span className="text-slate-400">Agent</span>
+        <span className="font-semibold text-slate-100">
+          {sessionConfigSummary.agentName ?? 'Agent'}
+        </span>
       </div>
+      <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
+        <span className="text-slate-400">Provider</span>
+        <span className="font-semibold text-slate-100">
+          {sessionConfigSummary.provider ?? 'Unknown'}
+        </span>
+      </div>
+      <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
+        <span className="text-slate-400">Model</span>
+        <span className="font-semibold text-slate-100">
+          {sessionConfigSummary.model ?? 'Not recorded'}
+        </span>
+      </div>
+      <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
+        <span className="text-slate-400">Agent Version</span>
+        <span className="font-semibold text-slate-100">
+          {sessionConfigSummary.agentVersion ?? 'Not recorded'}
+        </span>
+      </div>
+    </div>
+  );
 
-      {configSection === 'session' ? (
-        <div className="space-y-2 text-sm text-slate-200">
-          <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
-            <span className="text-slate-400">Agent</span>
-            <span className="font-semibold text-slate-100">
-              {sessionConfigSummary.agentName ?? 'Agent'}
-            </span>
-          </div>
-          <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
-            <span className="text-slate-400">Provider</span>
-            <span className="font-semibold text-slate-100">
-              {sessionConfigSummary.provider ?? 'Unknown'}
-            </span>
-          </div>
-          <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
-            <span className="text-slate-400">Model</span>
-            <span className="font-semibold text-slate-100">
-              {sessionConfigSummary.model ?? 'Not recorded'}
-            </span>
-          </div>
-          <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
-            <span className="text-slate-400">Agent Version</span>
-            <span className="font-semibold text-slate-100">
-              {sessionConfigSummary.agentVersion ?? 'Not recorded'}
-            </span>
-          </div>
+  const renderToolsTab = () => (
+    <div className="space-y-2 text-sm text-slate-200">
+      {toolSummary.length === 0 ? (
+        <p className="text-slate-400">No tools have run in this session yet.</p>
+      ) : (
+        <div className="rounded-lg border border-slate-800/70 bg-slate-900/70">
+          <ul className="divide-y divide-slate-800/70">
+            {toolSummary.map(item => (
+              <li key={item.name} className="flex items-center justify-between px-3 py-2">
+                <span className="font-semibold text-slate-100">{item.name}</span>
+                <span className="text-xs text-slate-400">
+                  {item.count} run{item.count === 1 ? '' : 's'}
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
-      ) : null}
+      )}
+    </div>
+  );
 
-      {configSection === 'tools' ? (
-        <div className="space-y-2 text-sm text-slate-200">
-          {toolSummary.length === 0 ? (
-            <p className="text-slate-400">No tools have run in this session yet.</p>
-          ) : (
-            <div className="rounded-lg border border-slate-800/70 bg-slate-900/70">
-              <ul className="divide-y divide-slate-800/70">
-                {toolSummary.map(item => (
-                  <li key={item.name} className="flex items-center justify-between px-3 py-2">
-                    <span className="font-semibold text-slate-100">{item.name}</span>
-                    <span className="text-xs text-slate-400">
-                      {item.count} run{item.count === 1 ? '' : 's'}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-      ) : null}
+  const renderProfilesTab = () => (
+    <div className="space-y-2 text-sm text-slate-200">
+      <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
+        <span className="text-slate-400">Browser Profile</span>
+        <span className="font-semibold text-slate-100">
+          {sessionProfiles.browserProfileId ?? 'Not captured'}
+        </span>
+      </div>
+      <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
+        <span className="text-slate-400">Terminal Profile</span>
+        <span className="font-semibold text-slate-100">
+          {sessionProfiles.terminalProfileId ?? 'Not captured'}
+        </span>
+      </div>
+    </div>
+  );
 
-      {configSection === 'profiles' ? (
-        <div className="space-y-2 text-sm text-slate-200">
-          <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
-            <span className="text-slate-400">Browser Profile</span>
-            <span className="font-semibold text-slate-100">
-              {sessionProfiles.browserProfileId ?? 'Not captured'}
-            </span>
-          </div>
-          <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
-            <span className="text-slate-400">Terminal Profile</span>
-            <span className="font-semibold text-slate-100">
-              {sessionProfiles.terminalProfileId ?? 'Not captured'}
-            </span>
-          </div>
-        </div>
-      ) : null}
+  const customHeader = (
+    <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
+      <h2 className="text-lg sm:text-xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
+        Settings
+      </h2>
+      <div className="flex items-center gap-2">
+        {onCloseResources ? (
+          <button
+            type="button"
+            onClick={onCloseResources}
+            disabled={closeResourcesLoading}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700/70 bg-slate-900/70 px-2.5 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-white disabled:opacity-60"
+          >
+            {closeResourcesLoading ? 'Closing…' : 'Close Resources'}
+          </button>
+        ) : null}
+        {onDeleteChat ? (
+          <button
+            type="button"
+            onClick={onDeleteChat}
+            disabled={deleteDisabled}
+            className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/50 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/20 disabled:opacity-60"
+          >
+            Delete
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 
   return (
-    <Dialog isOpen={isOpen} onClose={onClose} title="Chat Settings" maxWidth="4xl">
-      <div className="space-y-6">
-        <div className="flex flex-wrap gap-2">
-          {tabs.map(tab => {
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => onTabChange(tab.id)}
-                className={`rounded-lg border px-4 py-2 text-sm font-semibold transition ${
-                  isActive
-                    ? 'border-sky-400 bg-sky-500/10 text-sky-100'
-                    : 'border-slate-700/70 text-slate-200 hover:border-sky-400/50 hover:text-sky-50'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
+    <Dialog isOpen={isOpen} onClose={onClose} headerContent={customHeader} maxWidth="4xl">
+      <div className="space-y-4">
+        <div className="overflow-x-auto -mx-4 sm:-mx-8 px-4 sm:px-8">
+          <div className="flex border-b border-slate-700 min-w-max">
+            {tabs.map(tab => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => onTabChange(tab.id)}
+                  className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 whitespace-nowrap ${
+                    isActive
+                      ? 'text-sky-400 border-sky-400'
+                      : 'text-slate-400 border-transparent hover:text-slate-200 hover:border-slate-600'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {activeTab === 'settings' ? renderSettingsTab() : null}
+        {activeTab === 'details' ? renderSettingsTab() : null}
         {activeTab === 'transcript' ? renderTranscriptTab() : null}
         {activeTab === 'configuration' ? renderConfigurationTab() : null}
+        {activeTab === 'tools' ? renderToolsTab() : null}
+        {activeTab === 'profiles' ? renderProfilesTab() : null}
       </div>
     </Dialog>
   );
