@@ -3,3 +3,6 @@
 dist/
 node_modules/
 web-build/
+
+# Compiled output
+App.js
