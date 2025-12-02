@@ -35,6 +35,10 @@ export class CloseTerminalTool {
     return 'system';
   }
 
+  get autoExecute(): boolean {
+    return true;
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

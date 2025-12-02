@@ -61,6 +61,10 @@ export class ImageAnalysisTool {
     return 'file';
   }
 
+  get autoExecute(): boolean {
+    return true;
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

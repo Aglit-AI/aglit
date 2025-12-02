@@ -134,6 +134,15 @@ export function buildSystemPromptWithAssets(
     '- When users ask what is happening, remind them they can open the live stream panel to watch the browser/desktop/terminal feeds in real time or replay them later.',
   ].join('\n');
 
+  const executionDisciplineGuidance = [
+    'Planning Discipline:',
+    '- Begin every task by writing a concise checklist of the concrete steps required to fulfill the latest request. Reference the checklist as you work and update it when scope changes.',
+    '- Only describe actions you are actively taking. Do not claim you will perform a step unless you are about to execute it, and explain what remains on the checklist instead of backtracking later.',
+    '- Prefer the minimal set of tool calls needed to complete the task. Reuse open browser sessions, terminals, or desktops and avoid redundant inspection tools when you already have the context.',
+    '- Operate autonomously and ask the user for input only when secrets, irreversible production actions, or missing access block progress.',
+    '- Keep responses crisp: cite evidence (screenshots, logs, annotations) before declaring a task complete so the user can verify results without follow-up questions.',
+  ].join('\n');
+
   const parts: string[] = [];
 
   // Always lead with the MCP-only directive so it takes precedence
@@ -154,6 +163,7 @@ export function buildSystemPromptWithAssets(
 
   parts.push(communicationGuidance);
   parts.push(liveStreamGuidance);
+  parts.push(executionDisciplineGuidance);
 
   // If evaluation is enabled, add the finalize_task tool description to the system prompt
   if (hasEvaluationEnabled) {

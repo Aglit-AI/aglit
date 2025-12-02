@@ -1998,31 +1998,9 @@ export class AgentManagementService {
           pendingEntry.toolExecutionId,
           {
             pollIntervalMs: 500,
-            timeoutMs: 300000, // 5 minutes
+            // No timeout - approvals wait indefinitely until user responds
           }
         );
-
-        if (approvalResult.status === 'timeout') {
-          verboseLog('⏱️ [AgentManagementService] Approval timed out (non-stream):', {
-            toolExecutionId: pendingEntry.toolExecutionId,
-          });
-          // Clean up the pending approval
-          this.toolApprovalService.consumePendingApproval(pendingEntry.toolExecutionId, {
-            status: 'rejected',
-            resolvedAt: new Date().toISOString(),
-            message: 'Approval timed out',
-          });
-          const timeoutResponse: JSONRPCResponse = {
-            jsonrpc: '2.0',
-            id: req.body.id || null,
-            result: {
-              content: [{ type: 'text', text: 'Tool approval timed out after 5 minutes' }],
-              isError: true,
-            },
-          };
-          res.status(408).json(timeoutResponse);
-          return;
-        }
 
         if (approvalResult.status === 'rejected') {
           verboseLog('❌ [AgentManagementService] Approval rejected (non-stream):', {
@@ -2575,6 +2553,10 @@ export class AgentManagementService {
 
     if (override && typeof override.autoExecute === 'boolean') {
       return override.autoExecute === false;
+    }
+
+    if (tool?.autoExecute === false) {
+      return true;
     }
 
     return false;

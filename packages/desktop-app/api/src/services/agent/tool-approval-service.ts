@@ -38,7 +38,9 @@ export class ToolApprovalService {
   ): void {
     const entry = this.pendingApprovals.get(toolExecutionId);
     if (!entry) {
-      console.warn(`⚠️ [ToolApprovalService] Attempted to resolve unknown approval: ${toolExecutionId}`);
+      console.warn(
+        `⚠️ [ToolApprovalService] Attempted to resolve unknown approval: ${toolExecutionId}`
+      );
       return;
     }
 
@@ -167,22 +169,15 @@ export class ToolApprovalService {
     toolExecutionId: string,
     options: {
       pollIntervalMs?: number;
-      timeoutMs?: number;
       abortSignal?: AbortSignal;
     } = {}
-  ): Promise<{ status: 'approved' | 'rejected' | 'timeout' | 'aborted'; entry?: PendingApprovalEntry }> {
-    const { pollIntervalMs = 500, timeoutMs = 300000 } = options; // Default: 500ms poll, 5min timeout
-    const startTime = Date.now();
+  ): Promise<{ status: 'approved' | 'rejected' | 'aborted'; entry?: PendingApprovalEntry }> {
+    const { pollIntervalMs = 500 } = options;
 
     while (true) {
       // Check for abort signal
       if (options.abortSignal?.aborted) {
         return { status: 'aborted' };
-      }
-
-      // Check timeout
-      if (Date.now() - startTime > timeoutMs) {
-        return { status: 'timeout' };
       }
 
       const entry = this.pendingApprovals.get(toolExecutionId);
@@ -205,10 +200,14 @@ export class ToolApprovalService {
       await new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(resolve, pollIntervalMs);
         if (options.abortSignal) {
-          options.abortSignal.addEventListener('abort', () => {
-            clearTimeout(timeout);
-            reject(new Error('Aborted'));
-          }, { once: true });
+          options.abortSignal.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timeout);
+              reject(new Error('Aborted'));
+            },
+            { once: true }
+          );
         }
       }).catch(() => {
         // Aborted - will be handled in next iteration

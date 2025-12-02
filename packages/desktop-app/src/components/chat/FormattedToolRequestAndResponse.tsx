@@ -97,7 +97,6 @@ const TOOLS_WITH_FORMATTED_VIEW = new Set<string>([
   'p1_file_view',
   'p1_terminal_open_terminal',
   'p1_terminal_terminal_type',
-  'p1_terminal_terminal_snapshot',
   'p1_terminal_view_terminal',
   'p1_terminal_close_terminal',
   'p1_browser_navigate',
@@ -202,7 +201,10 @@ function FormattedToolRequestAndResponseComponent({
       ) as Record<string, unknown> | undefined;
       return (
         <TerminalCommandPreview
-          command={args.command || args.text || args.input}
+          command={
+            args.command || args.text || args.input || args.text_to_be_typed || args.textToBeTyped
+          }
+          terminalId={args.terminal_id || args.terminalId}
           output={meta?.output as string | undefined}
         />
       );
@@ -215,21 +217,6 @@ function FormattedToolRequestAndResponseComponent({
       return (
         <TerminalSnapshotPreview
           reason={args.reason}
-          commandCount={meta?.commandCount as number | undefined}
-          terminalId={
-            args.terminal_id || args.terminalId || (meta?.terminalId as string | undefined)
-          }
-        />
-      );
-    }
-
-    case 'p1_terminal_terminal_snapshot': {
-      const meta = (
-        result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
-      ) as Record<string, unknown> | undefined;
-      return (
-        <TerminalSnapshotPreview
-          reason={args.reason || args.description}
           commandCount={meta?.commandCount as number | undefined}
           terminalId={
             args.terminal_id || args.terminalId || (meta?.terminalId as string | undefined)

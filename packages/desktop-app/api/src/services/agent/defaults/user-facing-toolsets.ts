@@ -26,7 +26,6 @@ export const SOFTWARE_ENGINEERING_TOOL_IDS: ToolId[] = [
   'p1_terminal_terminal_type',
   'p1_terminal_view_terminal',
   'p1_terminal_close_terminal',
-  'p1_terminal_terminal_snapshot',
   // File tools
   'p1_file_view',
   'p1_file_write',

@@ -592,11 +592,119 @@ export interface ClickToolAnnotation extends BaseToolAnnotation {
   coordinates: { x: number; y: number };
 }
 
+// ============================================================================
+// Debugger Annotations
+// ============================================================================
+
+/**
+ * Script info from CDP Debugger.scriptParsed event
+ */
+export interface DebuggerScriptInfo {
+  scriptId: string;
+  url: string;
+  startLine: number;
+  endLine: number;
+  hasSourceMap: boolean;
+}
+
+/**
+ * Breakpoint info for tracking active breakpoints
+ */
+export interface DebuggerBreakpointInfo {
+  breakpointId: string;
+  url: string;
+  lineNumber: number;
+  columnNumber?: number;
+  condition?: string;
+}
+
+/**
+ * Call frame info when paused
+ */
+export interface DebuggerCallFrame {
+  callFrameId: string;
+  functionName: string;
+  scriptId: string;
+  url: string;
+  lineNumber: number;
+  columnNumber: number;
+  scopeChain?: DebuggerScope[];
+}
+
+/**
+ * Scope info for variable inspection
+ */
+export interface DebuggerScope {
+  type: 'global' | 'local' | 'with' | 'closure' | 'catch' | 'block' | 'script' | 'eval' | 'module';
+  name?: string;
+  objectId?: string;
+}
+
+/**
+ * Variable info from scope inspection
+ */
+export interface DebuggerVariable {
+  name: string;
+  value: string;
+  type: string;
+  objectId?: string;
+  subproperties?: DebuggerVariable[];
+}
+
+/**
+ * Current debugger state - attached to stream annotations
+ */
+export interface DebuggerState {
+  /** Whether debugging is enabled for this session */
+  debuggingEnabled: boolean;
+  /** Whether execution is currently paused */
+  isPaused: boolean;
+  /** Location where execution is paused */
+  pausedAt?: {
+    scriptId: string;
+    scriptUrl: string;
+    lineNumber: number;
+    columnNumber: number;
+    functionName?: string;
+  };
+  /** Reason for pause (breakpoint, exception, debugger statement, etc.) */
+  pauseReason?: 'breakpoint' | 'exception' | 'debuggerStatement' | 'step' | 'other';
+  /** Exception info if paused on exception */
+  exception?: {
+    text: string;
+    objectId?: string;
+  };
+  /** Active breakpoints */
+  breakpoints?: DebuggerBreakpointInfo[];
+  /** Call stack when paused */
+  callStack?: DebuggerCallFrame[];
+  /** Variables in current scope (when paused) */
+  scopeVariables?: DebuggerVariable[];
+  /** Total number of loaded scripts */
+  scriptCount?: number;
+}
+
+/**
+ * Debugger annotation - for debugger state changes
+ */
+export interface DebuggerToolAnnotation extends BaseToolAnnotation {
+  action:
+    | 'debugger_enabled'
+    | 'debugger_paused'
+    | 'debugger_resumed'
+    | 'debugger_breakpoint_set'
+    | 'debugger_breakpoint_removed'
+    | 'debugger_step'
+    | 'debugger_exception';
+  /** Current debugger state */
+  debugState: DebuggerState;
+}
+
 /**
  * Union of all tool annotation types.
  * Use type narrowing on `action` field to access specific properties.
  */
-export type ToolAnnotation = ClickToolAnnotation | BaseToolAnnotation;
+export type ToolAnnotation = ClickToolAnnotation | DebuggerToolAnnotation | BaseToolAnnotation;
 
 // ============================================================================
 // Live Stream Event

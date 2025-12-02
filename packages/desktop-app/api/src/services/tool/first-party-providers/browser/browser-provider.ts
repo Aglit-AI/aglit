@@ -29,6 +29,8 @@ import { BrowserDownloadTool } from './tools/browser-download-tool';
 import { BrowserCheckDownloadProgressTool } from './tools/browser-check-download-progress-tool';
 import { MovePointerTool } from './tools/move-pointer';
 import { NavigateTool } from './tools/navigate';
+import { NavigateWithNetworkLogsTool } from './tools/navigate-with-network-logs';
+import { NavigateWithDebuggerTool } from './tools/navigate-with-debugger';
 import { OpenElectronTool } from './tools/open-electron';
 import { OpenTabTool } from './tools/open-tab';
 import { CloseTabTool } from './tools/close-tab';
@@ -43,6 +45,22 @@ import { TypeTool } from './tools/type';
 import { ViewBrowserLogsTool } from './tools/view-logs';
 import { BrowserViewTool } from './tools/view-browser';
 import { SetInputFilesTool } from './tools/set-input-files';
+// Debugger tools
+import { DebuggerListScriptsTool } from './tools/debugger-list-scripts';
+import { DebuggerGetScriptSourceTool } from './tools/debugger-get-script-source';
+import { DebuggerAddBreakpointTool } from './tools/debugger-add-breakpoint';
+import { DebuggerRemoveBreakpointTool } from './tools/debugger-remove-breakpoint';
+import { DebuggerListBreakpointsTool } from './tools/debugger-list-breakpoints';
+import { DebuggerPauseOnExceptionsTool } from './tools/debugger-pause-on-exceptions';
+import { DebuggerResumeTool } from './tools/debugger-resume';
+import { DebuggerStepOverTool } from './tools/debugger-step-over';
+import { DebuggerStepIntoTool } from './tools/debugger-step-into';
+import { DebuggerStepOutTool } from './tools/debugger-step-out';
+import { DebuggerRestartFrameTool } from './tools/debugger-restart-frame';
+import { DebuggerGetCallStackTool } from './tools/debugger-get-call-stack';
+import { DebuggerGetScopeVariablesTool } from './tools/debugger-get-scope-variables';
+import { DebuggerEvaluateTool } from './tools/debugger-evaluate';
+import { DebuggerSetVariableTool } from './tools/debugger-set-variable';
 
 @singleton()
 export class BrowserProvider {
@@ -91,6 +109,8 @@ export class BrowserProvider {
     this.registerTools([
       OpenElectronTool,
       NavigateTool,
+      NavigateWithNetworkLogsTool,
+      NavigateWithDebuggerTool,
       ClickTool,
       MovePointerTool,
       ScrollTool,
@@ -117,6 +137,22 @@ export class BrowserProvider {
       ElectronLogsTool,
       BrowserDownloadTool,
       BrowserCheckDownloadProgressTool,
+      // JavaScript debugger tools
+      DebuggerListScriptsTool,
+      DebuggerGetScriptSourceTool,
+      DebuggerAddBreakpointTool,
+      DebuggerRemoveBreakpointTool,
+      DebuggerListBreakpointsTool,
+      DebuggerPauseOnExceptionsTool,
+      DebuggerResumeTool,
+      DebuggerStepOverTool,
+      DebuggerStepIntoTool,
+      DebuggerStepOutTool,
+      DebuggerRestartFrameTool,
+      DebuggerGetCallStackTool,
+      DebuggerGetScopeVariablesTool,
+      DebuggerEvaluateTool,
+      DebuggerSetVariableTool,
     ]);
 
     console.log(
@@ -435,6 +471,7 @@ export class BrowserProvider {
         providerType,
         providerName,
         requiresAuth: this.requiresAuth,
+        autoExecute: tool.autoExecute,
         inputSchema: tool.inputSchema as any,
         browserStreamLabel: (tool as any).browserStreamLabel,
       };

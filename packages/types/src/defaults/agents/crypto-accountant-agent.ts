@@ -118,7 +118,6 @@ export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
     'p1_terminal_file_update',
     'p1_terminal_view_terminal',
     'p1_terminal_close_terminal',
-    'p1_terminal_terminal_snapshot',
 
     // Desktop tools for opening generated files
     'p1_app_open',

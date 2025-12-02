@@ -59,6 +59,10 @@ Usage:
     return 'file';
   }
 
+  get autoExecute(): boolean {
+    return false;
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

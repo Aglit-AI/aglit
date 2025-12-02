@@ -112,6 +112,7 @@ const DESKTOP_REQUIREMENT_COPY = 'Requires the Aglit desktop app to be running.'
 const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
 const USER_EMAIL_STORAGE_KEY = 'aglit_user_email';
 const PUSH_TOKEN_STORAGE_KEY = 'aglit_push_token';
+const OAUTH_PROVIDER_STORAGE_KEY = 'aglit_oauth_provider';
 const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000; // 55 minutes
 const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry
 const AGENTS_PER_ROW = 2;
@@ -683,6 +684,7 @@ export default function App(): JSX.Element {
   console.log(`[app] render #${renderCount.current}`);
   const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshTokenRef = useRef<string | null>(null);
+  const oauthProviderRef = useRef<'google' | 'apple'>('google');
   const accessExpiryRef = useRef<number | null>(null);
   const refreshAccessTokenRef = useRef<() => Promise<void> | void>();
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
@@ -1947,6 +1949,8 @@ true;
       setHasSession(false);
       await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
       await SecureStore.deleteItemAsync(USER_EMAIL_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(OAUTH_PROVIDER_STORAGE_KEY);
+      oauthProviderRef.current = 'google';
       updateAccessToken(null);
     },
     [cancelPendingChatSchedule, clearRefreshTimer, closeChatModal, updateAccessToken]
@@ -2038,6 +2042,7 @@ true;
         credentials: 'include',
         body: JSON.stringify({
           refreshToken,
+          provider: oauthProviderRef.current,
           userEmail: userEmail ?? undefined,
         }),
       }));
@@ -2128,8 +2133,12 @@ true;
       try {
         const storedRefreshToken = await SecureStore.getItemAsync(REFRESH_TOKEN_STORAGE_KEY);
         const storedEmail = await SecureStore.getItemAsync(USER_EMAIL_STORAGE_KEY);
+        const storedProvider = await SecureStore.getItemAsync(OAUTH_PROVIDER_STORAGE_KEY);
         if (storedEmail) {
           setUserEmail(storedEmail);
+        }
+        if (storedProvider === 'google' || storedProvider === 'apple') {
+          oauthProviderRef.current = storedProvider;
         }
         if (storedRefreshToken) {
           refreshTokenRef.current = storedRefreshToken;
@@ -2186,6 +2195,9 @@ true;
       }
 
       const payload: AuthPayload = await exchangeResponse.json();
+      // Store the OAuth provider for token refresh
+      oauthProviderRef.current = 'google';
+      await SecureStore.setItemAsync(OAUTH_PROVIDER_STORAGE_KEY, 'google');
       await applyAuthPayload(payload);
       scheduleRefresh(accessExpiryRef.current);
       setAuthError(null);
@@ -2236,6 +2248,9 @@ true;
       }
 
       const payload: AuthPayload = await exchangeResponse.json();
+      // Store the OAuth provider for token refresh
+      oauthProviderRef.current = 'apple';
+      await SecureStore.setItemAsync(OAUTH_PROVIDER_STORAGE_KEY, 'apple');
       await applyAuthPayload(payload);
       scheduleRefresh(accessExpiryRef.current);
       setAuthError(null);
