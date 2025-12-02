@@ -76,7 +76,7 @@ const AGENTS_PER_PAGE = 1;
 const CHAT_PAGE_SIZE = 10;
 const CHAT_FETCH_LIMIT = 20;
 const CHAT_FETCH_STEP = 20;
-const PRIMARY_BUILD_SHORTCUT_KEYS = DEFAULT_BUILD_SHORTCUT_ORDER.slice(0, 3);
+const PRIMARY_BUILD_SHORTCUT_KEYS = ['build-agents', 'build-tools', 'build-tasks'];
 const ROOT_AGENT_ID = 'root-agent';
 const ROOT_AGENT_NAME = 'Aglit Assistant';
 const ROOT_AGENT_TAGLINE = 'Access every session and memory across your workspace.';
@@ -1558,20 +1558,22 @@ true;
             createRootAgentChatTarget(ROOT_AGENT_CONTEXT_IDS.agentBuilder, 'Agent Builder')
           ),
       },
-      // Temporarily hidden
-      // {
-      //   key: 'build-tasks',
-      //   title: BUILDER_SHORTCUT_COPY['build-tasks'].title,
-      //   description: BUILDER_SHORTCUT_COPY['build-tasks'].description,
-      //   icon: ListTodo,
-      //   onPress: () => openBuilderChat(TASK_BUILDER_ID, 'Task Builder'),
-      // },
       {
         key: 'build-tools',
         title: BUILDER_SHORTCUT_COPY['build-tools'].title,
         description: BUILDER_SHORTCUT_COPY['build-tools'].description,
         icon: Wrench,
         onPress: openToolBuilderSelector,
+      },
+      {
+        key: 'build-tasks',
+        title: BUILDER_SHORTCUT_COPY['build-tasks'].title,
+        description: BUILDER_SHORTCUT_COPY['build-tasks'].description,
+        icon: CalendarClock,
+        onPress: () =>
+          queueActiveChat(
+            createRootAgentChatTarget(ROOT_AGENT_CONTEXT_IDS.taskBuilder, 'Task Builder')
+          ),
       },
       {
         key: 'build-browsers',

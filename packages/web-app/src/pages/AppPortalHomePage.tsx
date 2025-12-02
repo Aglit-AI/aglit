@@ -1569,8 +1569,8 @@ export function AppPortalHomePage() {
                       </p>
                     </div>
                   </div>
-                  <div className="flex gap-3 max-w-md md:max-w-lg lg:max-w-xl">
-                    {homeBuildShortcuts.slice(0, 2).map(item => {
+                  <div className="grid w-full gap-3 max-w-2xl grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
+                    {homeBuildShortcuts.map(item => {
                       const Icon = item.icon;
                       return (
                         <button
