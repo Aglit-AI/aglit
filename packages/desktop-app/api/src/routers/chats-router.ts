@@ -29,6 +29,7 @@ import { DesktopCapturerService } from '../services/core/desktop-capturer-servic
 import { DesktopService } from '../services/core/desktop-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TerminalService } from '../services/core/terminal-service';
+import { JsDebugService } from '../services/core/js-debug-service';
 import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
@@ -56,6 +57,7 @@ export interface ChatsRouterDependencies {
   browserService?: BrowserService;
   desktopService?: DesktopService;
   terminalService?: TerminalService;
+  jsDebugService?: JsDebugService;
   toolsProviderService?: any;
   toolApprovalService?: ToolApprovalService;
 }
@@ -118,6 +120,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
     deps.liveStreamStateService || container.resolve(StreamStateRepository);
   const liveStreamControllerService =
     deps.liveStreamControllerService || container.resolve(LiveStreamControllerService);
+  const jsDebugService = deps.jsDebugService || container.resolve(JsDebugService);
   const storageManager =
     deps.storageManager || container.resolve<FileStorageManager>('StorageManager');
   const toolApprovalService = deps.toolApprovalService || container.resolve(ToolApprovalService);
@@ -1086,6 +1089,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
         desktopService,
         desktopCapturerService,
         terminalService,
+        jsDebugService,
         storageManager,
       });
     } catch (error) {

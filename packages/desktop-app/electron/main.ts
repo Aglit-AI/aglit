@@ -16,6 +16,7 @@ import { promisify } from 'util';
 import type { RemoteAccessServerConfig } from '../api/src/remote-access-server';
 import { resetRemoteInfraConfigCache, getRemoteInfraConfig } from '../api/src/config/remote-config';
 import { RemoteSessionService } from '../api/src/services/remote/remote-session-service.js';
+import { JsDebugService } from '../api/src/services/core/js-debug-service';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 export const logger = log;
 const execAsync = promisify(exec);
@@ -1519,12 +1520,14 @@ async function initializeServices() {
       const terminalProfileService =
         container.resolve<TerminalProfileService>(TerminalProfileService);
       const terminalService = container.resolve<TerminalService>(TerminalService);
+      const jsDebugService = container.resolve<JsDebugService>(JsDebugService);
       const systemSettingsService = container.resolve<SystemSettingsService>(SystemSettingsService);
 
       // Register core services in container first
       container.registerInstance('OAuthManager', oauthManager);
       container.registerInstance('TerminalProfileService', terminalProfileService);
       container.registerInstance('TerminalService', terminalService);
+      container.registerInstance('JsDebugService', jsDebugService);
       container.registerInstance('SystemSettingsService', systemSettingsService);
       container.registerInstance(SystemSettingsService, systemSettingsService);
 
@@ -2515,6 +2518,7 @@ async function initializeServices() {
                     desktopService,
                     desktopCapturerService,
                     terminalService,
+                    jsDebugService,
                     storageManager,
                   });
 
