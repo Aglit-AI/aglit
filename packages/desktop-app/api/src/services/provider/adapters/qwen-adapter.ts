@@ -29,6 +29,7 @@ interface QwenInvocationRuntime {
   stdoutBuffer: string;
   stderrBuffer: string;
   deliveredResponse: boolean;
+  partialToolInput: Map<string, string>;
 }
 
 export class QwenAdapter implements ProviderAdapter {
@@ -42,6 +43,23 @@ export class QwenAdapter implements ProviderAdapter {
       toolName?: string;
     }
   >();
+  private readonly streamSessions = new Map<
+    string,
+    {
+      messageId: string | null;
+      text: string;
+      logged: boolean;
+    }
+  >();
+
+  private ensureStreamState(sessionId: string) {
+    let state = this.streamSessions.get(sessionId);
+    if (!state) {
+      state = { messageId: null, text: '', logged: false };
+      this.streamSessions.set(sessionId, state);
+    }
+    return state;
+  }
 
   /**
    * Lazy-load the CLI path to ensure provider modules are installed first
@@ -72,10 +90,59 @@ export class QwenAdapter implements ProviderAdapter {
     const key = 'qwenRuntime';
     let runtime = context.runtimeState[key] as QwenInvocationRuntime | undefined;
     if (!runtime) {
-      runtime = { stdoutBuffer: '', stderrBuffer: '', deliveredResponse: false };
+      runtime = {
+        stdoutBuffer: '',
+        stderrBuffer: '',
+        deliveredResponse: false,
+        partialToolInput: new Map(),
+      };
       context.runtimeState[key] = runtime;
     }
     return runtime;
+  }
+
+  private finalizeStreamState(
+    sessionId: string,
+    context: StreamEventContext,
+    options: { clear?: boolean } = {}
+  ): void {
+    const state = this.streamSessions.get(sessionId);
+    if (!state) {
+      return;
+    }
+
+    const trimmed = state.text.trim();
+    if (!trimmed) {
+      state.logged = false;
+      state.text = '';
+      if (options.clear) {
+        this.streamSessions.delete(sessionId);
+      }
+      return;
+    }
+
+    context.logAssistantMessage(trimmed);
+    context.appendAssistantOutput(trimmed.endsWith('\n') ? trimmed : `${trimmed}\n`);
+    context.safeWrite({
+      type: 'message_added',
+      message: {
+        role: 'assistant',
+        content: trimmed,
+        id: `qwen-${Date.now()}`,
+        createdAt: new Date().toISOString(),
+      },
+    });
+
+    state.logged = true;
+    state.text = '';
+
+    if (options.clear) {
+      this.streamSessions.delete(sessionId);
+    }
+  }
+
+  private flushPendingAssistantMessage(context: AdapterInvocationContext): void {
+    this.finalizeStreamState(context.sessionId, context);
   }
 
   sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs {
@@ -110,19 +177,30 @@ export class QwenAdapter implements ProviderAdapter {
 
     if (!isInteractive && prompt !== undefined) {
       const normalizedPrompt = this.normalizePrompt(prompt);
-      const hasPromptFlag = this.hasFlag(cliArgs, '-p', '--prompt');
-      if (!hasPromptFlag) {
-        cliArgs.push('-p', normalizedPrompt);
-      }
 
+      // Add flags first, then positional prompt at the end
       const hasOutputFormat = this.hasFlag(cliArgs, '-o', '--output-format');
       if (!hasOutputFormat) {
-        cliArgs.push('--output-format', 'json');
+        // Use stream-json for real-time streaming of chain-of-thought and tool use
+        cliArgs.push('--output-format', 'stream-json');
+      }
+
+      // Include partial messages to see streaming text deltas
+      if (!cliArgs.includes('--include-partial-messages')) {
+        cliArgs.push('--include-partial-messages');
       }
 
       const hasApprovalMode = this.hasFlag(cliArgs, '--approval-mode', '--approval-mode');
       if (!hasApprovalMode) {
         cliArgs.push('--approval-mode', 'yolo');
+      }
+
+      // Use positional prompt instead of -p flag (which is deprecated in 0.3.0)
+      // The prompt must be the LAST argument
+      const hasPromptFlag = this.hasFlag(cliArgs, '-p', '--prompt');
+      const hasPromptInteractive = this.hasFlag(cliArgs, '-i', '--prompt-interactive');
+      if (!hasPromptFlag && !hasPromptInteractive) {
+        cliArgs.push(normalizedPrompt);
       }
     }
 
@@ -573,14 +651,17 @@ export class QwenAdapter implements ProviderAdapter {
   handleInvocationStart(_payload: InvocationStartPayload, context: AdapterInvocationContext): void {
     const runtime = this.getRuntime(context);
     runtime.stdoutBuffer = '';
+    runtime.stderrBuffer = '';
     runtime.deliveredResponse = false;
+    runtime.partialToolInput.clear();
     this.clearToolStatesForSession(context.sessionId);
+    this.streamSessions.delete(context.sessionId);
   }
 
   handleStdoutChunk(payload: StdoutChunkPayload, context: AdapterInvocationContext): void {
     const runtime = this.getRuntime(context);
     runtime.stdoutBuffer += payload.stripped;
-    this.tryEmitResponse(context);
+    // Note: With stream-json, we don't need tryEmitResponse since events are parsed individually
   }
 
   handleStderrChunk(payload: StderrChunkPayload, context: AdapterInvocationContext): void {
@@ -593,13 +674,110 @@ export class QwenAdapter implements ProviderAdapter {
       return null;
     }
 
-    const { safeWrite, logAssistantMessage, appendAssistantOutput } = context;
+    const { safeWrite, appendAssistantOutput } = context;
+    const runtime = this.getRuntime(context);
 
+    // Handle system init event
     if (event.type === 'system' && event.subtype === 'init') {
-      verboseLog('✅ [Qwen] Session init:', event.session_id);
+      verboseLog('✅ [Qwen] Session init:', event.session_id, 'version:', event.qwen_code_version);
       return { handled: true };
     }
 
+    // Handle stream_event wrapper (used for real-time streaming)
+    if (event.type === 'stream_event' && event.event) {
+      const innerEvent = event.event;
+
+      // message_start - beginning of a new assistant message
+      if (innerEvent.type === 'message_start') {
+        const state = this.ensureStreamState(context.sessionId);
+        state.messageId = innerEvent.message?.id ?? innerEvent.message_id ?? null;
+        state.text = '';
+        state.logged = false;
+        return { handled: true };
+      }
+
+      // content_block_start - beginning of a content block (text or tool_use)
+      if (innerEvent.type === 'content_block_start' && innerEvent.content_block) {
+        const block = innerEvent.content_block;
+
+        if (block.type === 'tool_use') {
+          // Flush any pending text before tool use
+          this.flushPendingAssistantMessage(context);
+
+          const toolId = this.normalizeToolId(block.id);
+          const toolName = this.normalizeToolName(block.name);
+
+          // Initialize partial input accumulator for this tool
+          runtime.partialToolInput.set(toolId, '');
+
+          // Store tool state for later
+          const stateKey = this.buildToolStateKey(context.sessionId, toolId);
+          this.toolStates.set(stateKey, { toolName });
+
+          // Emit tool_start event
+          safeWrite({
+            type: 'tool_start',
+            timestamp: new Date().toISOString(),
+            data: {
+              id: toolId,
+              toolName,
+              arguments: block.input ?? {},
+              timestamp: new Date().toISOString(),
+              toolExecutionContext: {
+                callId: toolId,
+                status: 'executing',
+              },
+            },
+          });
+          return { handled: true };
+        }
+
+        if (block.type === 'text') {
+          // Text block starting - nothing special to do
+          return { handled: true };
+        }
+      }
+
+      // content_block_delta - streaming content (text or tool input)
+      if (innerEvent.type === 'content_block_delta' && innerEvent.delta) {
+        const delta = innerEvent.delta;
+
+        // Text delta - chain of thought streaming!
+        if (delta.type === 'text_delta' && delta.text) {
+          const state = this.ensureStreamState(context.sessionId);
+          state.text += delta.text;
+          // Stream the text to the user immediately
+          appendAssistantOutput(delta.text);
+          return { handled: true, suppressDefault: true };
+        }
+
+        // Tool input JSON delta - accumulate partial input
+        if (delta.type === 'input_json_delta' && delta.partial_json) {
+          // Find which tool this belongs to (should be the most recent one)
+          const lastToolId = Array.from(runtime.partialToolInput.keys()).pop();
+          if (lastToolId) {
+            const current = runtime.partialToolInput.get(lastToolId) || '';
+            runtime.partialToolInput.set(lastToolId, current + delta.partial_json);
+          }
+          return { handled: true };
+        }
+      }
+
+      // content_block_stop - end of a content block
+      if (innerEvent.type === 'content_block_stop') {
+        // Content block finished - nothing special needed
+        return { handled: true };
+      }
+
+      // message_stop - end of assistant message
+      if (innerEvent.type === 'message_stop') {
+        // Finalize any accumulated text
+        this.finalizeStreamState(context.sessionId, context);
+        return { handled: true };
+      }
+    }
+
+    // Handle complete assistant message (non-streaming or final message)
     if (event.type === 'assistant' && event.message?.content) {
       for (const content of event.message.content) {
         if (content.type === 'tool_use') {
@@ -607,44 +785,31 @@ export class QwenAdapter implements ProviderAdapter {
           continue;
         }
 
-        if (content.type === 'tool_result') {
-          this.emitToolResultFromContent(content as Record<string, unknown>, context);
-          continue;
-        }
-
         if (content.type === 'text' && content.text) {
-          logAssistantMessage(content.text);
-          appendAssistantOutput(content.text);
-
-          safeWrite({
-            type: 'message_added',
-            message: {
-              role: 'assistant',
-              content: content.text,
-              timestamp: new Date(),
-            },
-          });
+          // Mark response as delivered since we have a complete message
+          runtime.deliveredResponse = true;
+          // Note: Don't emit message_added here since we already streamed the text
+          // The finalizeStreamState handles this
         }
       }
       return { handled: true };
     }
 
+    // Handle user message (contains tool results)
     if (event.type === 'user' && event.message?.content) {
-      let handled = false;
       for (const content of event.message.content) {
         if (content.type === 'tool_result') {
           this.emitToolResultFromContent(content as Record<string, unknown>, context);
-          handled = true;
         }
-      }
-      if (handled) {
-        return { handled: true };
       }
       return { handled: true };
     }
 
+    // Handle final result
     if (event.type === 'result') {
-      verboseLog('💰 [Qwen] Usage:', event.usage);
+      this.finalizeStreamState(context.sessionId, context, { clear: true });
+      runtime.deliveredResponse = true;
+      verboseLog('💰 [Qwen] Usage:', event.usage, 'Duration:', event.duration_ms, 'ms');
       return { handled: true };
     }
 
@@ -717,15 +882,29 @@ export class QwenAdapter implements ProviderAdapter {
   }
 
   handleProcessExit(context: AdapterInvocationContext): ProcessExitResult | void {
+    // Finalize any pending streamed content
+    this.finalizeStreamState(context.sessionId, context, { clear: true });
     this.clearToolStatesForSession(context.sessionId);
+
     const runtime = this.getRuntime(context);
-    console.log(
-      `[QwenAdapter] Process exit for session ${context.sessionId}. Stdout buffer length: ${runtime.stdoutBuffer.length}`
+    verboseLog(
+      `[QwenAdapter] Process exit for session ${context.sessionId}. ` +
+        `Delivered: ${runtime.deliveredResponse}, Stdout buffer: ${runtime.stdoutBuffer.length} chars`
     );
+
+    // If we already delivered a response via streaming, we're done
     if (runtime.deliveredResponse) {
       return undefined;
     }
 
+    // Check if there's any streamed assistant output
+    const assistantOutput = context.getAssistantOutput()?.trim();
+    if (assistantOutput) {
+      // Content was already streamed, mark as delivered
+      return undefined;
+    }
+
+    // Fallback: try to parse the result from stdout (for non-streaming responses)
     const parsed = this.parseJsonResponse(runtime.stdoutBuffer);
     if (parsed?.response && typeof parsed.response === 'string') {
       const trimmed = parsed.response.trim();
@@ -736,16 +915,7 @@ export class QwenAdapter implements ProviderAdapter {
       }
     }
 
-    const fallback = runtime.stdoutBuffer.trim();
-    if (fallback.length > 0) {
-      console.warn(
-        `[QwenAdapter] Falling back to raw stdout response (JSON parse failed, length ${runtime.stdoutBuffer.length})`
-      );
-      return {
-        assistantResponse: fallback,
-      };
-    }
-
+    // Check stderr for errors
     const errorPayload = this.parseJsonPayload(runtime.stderrBuffer);
     if (errorPayload && typeof errorPayload === 'object') {
       const errorMessage = this.extractErrorMessage(errorPayload);
@@ -765,7 +935,7 @@ export class QwenAdapter implements ProviderAdapter {
       };
     }
 
-    console.warn('[QwenAdapter] No response emitted; stdout/stderr buffers were empty');
+    verboseLog('[QwenAdapter] No response emitted; stdout/stderr buffers were empty');
     return undefined;
   }
 
