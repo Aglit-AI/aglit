@@ -9,12 +9,14 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { UserInformationService } from '../core/services/user-information-service';
+import { SubscriptionService } from '../core/services/subscription-service';
 import { AuthorizationService } from '../services/authorization-service';
 import {
   CreateUserWithOAuthRequest,
   CreateUserWithOAuthResponse,
   UpdateUserRequest,
   EnterpriseSeatRecord,
+  User,
 } from '@aglit-ai/types';
 
 // Import Cloudflare Workers types
@@ -31,6 +33,7 @@ type AuthenticatedContextUser = {
 type Variables = {
   userService: UserInformationService;
   authService: AuthorizationService;
+  subscriptionService?: SubscriptionService;
   authenticatedUser?: AuthenticatedContextUser;
   sessionId?: string | null;
   sessionCsrfToken?: string | null;
@@ -40,16 +43,23 @@ interface Env {
   USER_REGISTRY: KVNamespace;
   USER_TUNNELS: KVNamespace;
   USER_SESSIONS: KVNamespace;
+  SUBSCRIPTION_REGISTRY: KVNamespace;
   ENTERPRISE_SEATS?: KVNamespace;
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
   // Apple Sign In configuration
   APPLE_CLIENT_ID: string;
+  APPLE_BUNDLE_ID?: string; // iOS app bundle ID for native Sign in with Apple
   APPLE_TEAM_ID: string;
   APPLE_KEY_ID: string;
   APPLE_PRIVATE_KEY: string; // Set as Cloudflare secret
   DOMAIN_NAME: string;
+  STRIPE_SECRET_KEY: string;
+  STRIPE_PRO_PRICE_ID: string;
+  STRIPE_BUSINESS_PRICE_ID: string;
+  STRIPE_ENTERPRISE_PRICE_ID: string;
+  STRIPE_WEBHOOK_SECRET: string;
 }
 
 // Create Hono app with type safety
@@ -262,9 +272,25 @@ const proxyDesktopWithRetries = async (
 app.use('*', async (c, next) => {
   const userService = new UserInformationService(c.env.USER_REGISTRY);
   const authService = new AuthorizationService(c.env.USER_SESSIONS);
+  let subscriptionService: SubscriptionService | undefined;
+
+  try {
+    subscriptionService = new SubscriptionService(
+      c.env.SUBSCRIPTION_REGISTRY,
+      c.env.STRIPE_SECRET_KEY,
+      c.env,
+      c.env.USER_REGISTRY,
+      c.env.ENTERPRISE_SEATS
+    );
+  } catch (error) {
+    console.error('[UserManagement] Failed to initialize SubscriptionService:', error);
+  }
 
   c.set('userService', userService);
   c.set('authService', authService);
+  if (subscriptionService) {
+    c.set('subscriptionService', subscriptionService);
+  }
 
   await next();
 });
@@ -398,6 +424,29 @@ const sanitizeFilename = (filename: string | undefined | null, fallback: string)
   return withoutDangerousChars.slice(0, 180);
 };
 
+const deleteAllAgentArchivesForUser = async (c: WorkerContext, userId: string): Promise<number> => {
+  const prefix = `${AGENT_ARCHIVE_PREFIX}${userId}:`;
+  let deletedCount = 0;
+  let cursor: string | undefined;
+
+  while (true) {
+    const list = await c.env.USER_REGISTRY.list({ prefix, cursor });
+
+    if (list.keys.length > 0) {
+      await Promise.all(list.keys.map(key => c.env.USER_REGISTRY.delete(key.name)));
+      deletedCount += list.keys.length;
+    }
+
+    if (list.list_complete || !list.cursor) {
+      break;
+    }
+
+    cursor = list.cursor;
+  }
+
+  return deletedCount;
+};
+
 const resolveRequestedUserId = (
   requestedUserId: string | undefined,
   authenticatedUser: AuthenticatedContextUser | undefined
@@ -459,9 +508,13 @@ app.post('/create-with-oauth', async c => {
       }
 
       // Verify Apple identity token
+      // Accept both Services ID (web) and Bundle ID (iOS native) as valid audiences
+      const validAudiences = [c.env.APPLE_CLIENT_ID, c.env.APPLE_BUNDLE_ID].filter(
+        (s): s is string => Boolean(s)
+      );
       const appleUserInfo = await authService.verifyAppleIdentityToken(
         identityToken,
-        c.env.APPLE_CLIENT_ID
+        validAudiences
       );
 
       if (!appleUserInfo) {
@@ -483,10 +536,15 @@ app.post('/create-with-oauth', async c => {
       // If authorization code provided, exchange for refresh token
       if (authorizationCode && c.env.APPLE_PRIVATE_KEY) {
         try {
+          // Use the client ID that was matched during identity token verification
+          // iOS native auth uses Bundle ID, web auth uses Services ID
+          const tokenExchangeClientId = appleUserInfo.matchedClientId || c.env.APPLE_CLIENT_ID;
+          console.log('🍎 [Hono] Using client ID for token exchange:', tokenExchangeClientId);
+
           // Generate client secret (Apple requires JWT as client_secret)
           const clientSecret = await authService.generateAppleClientSecret(
             c.env.APPLE_TEAM_ID,
-            c.env.APPLE_CLIENT_ID,
+            tokenExchangeClientId,
             c.env.APPLE_KEY_ID,
             c.env.APPLE_PRIVATE_KEY
           );
@@ -497,7 +555,7 @@ app.post('/create-with-oauth', async c => {
 
           const tokenResult = await authService.exchangeAppleAuthorizationCode(
             authorizationCode,
-            c.env.APPLE_CLIENT_ID,
+            tokenExchangeClientId,
             clientSecret,
             appleRedirectUri
           );
@@ -1081,8 +1139,7 @@ app.put('/me', requireAuth, async c => {
   }
 });
 
-// DELETE /me - Delete current user
-app.delete('/me', requireAuth, async c => {
+const handleAccountDeletion = async (c: WorkerContext) => {
   try {
     const authenticatedUser = c.get('authenticatedUser');
     if (!authenticatedUser) {
@@ -1094,10 +1151,74 @@ app.delete('/me', requireAuth, async c => {
         401
       );
     }
-    const userService = c.get('userService');
 
-    const result = await userService.deleteUser(authenticatedUser.id);
-    return c.json(result);
+    const userService = c.get('userService') as UserInformationService;
+    const authService = c.get('authService') as AuthorizationService;
+    const subscriptionService = c.get('subscriptionService') as SubscriptionService | undefined;
+    const sessionId = c.get('sessionId') as string | null;
+
+    let userRecord: User | null = null;
+    try {
+      const response = await userService.getUser(authenticatedUser.id);
+      userRecord = response.user;
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('not found')) {
+        return c.json(
+          {
+            error: 'Not Found',
+            message: error.message,
+          },
+          404
+        );
+      }
+      throw error;
+    }
+
+    let subscriptionCancellationScheduled = false;
+    let subscriptionCancellationError: string | undefined;
+    if (userRecord?.subscriptionID) {
+      if (subscriptionService) {
+        try {
+          await subscriptionService.cancelMembershipAtEndOfPeriodForUser(authenticatedUser.id);
+          subscriptionCancellationScheduled = true;
+        } catch (error) {
+          console.error('Account deletion subscription cancellation error:', error);
+          subscriptionCancellationError =
+            error instanceof Error ? error.message : 'Unknown subscription cancellation error';
+        }
+      } else {
+        subscriptionCancellationError = 'Subscription service unavailable';
+        console.error('[UserManagement] Subscription service is unavailable during deletion flow.');
+      }
+    }
+
+    const deletedAgentCount = await deleteAllAgentArchivesForUser(c, authenticatedUser.id);
+
+    let remoteAccessRevoked = false;
+    try {
+      const existingTunnel = await c.env.USER_TUNNELS.get(authenticatedUser.id);
+      await c.env.USER_TUNNELS.delete(authenticatedUser.id);
+      remoteAccessRevoked = !!existingTunnel;
+    } catch (error) {
+      console.error('Account deletion remote access cleanup error:', error);
+    }
+
+    const deletionResult = await userService.deleteUser(authenticatedUser.id);
+
+    if (sessionId) {
+      await authService.invalidateSession(sessionId);
+    }
+
+    return c.json({
+      success: true,
+      message:
+        'Your account and published agent configs have been deleted. If you had an active subscription, it has been cancelled and will remain active until the end of the current billing period (end of month).',
+      deletedUserId: deletionResult.deletedUserId,
+      deletedAgentCount,
+      subscriptionCancellationScheduled,
+      subscriptionCancellationError,
+      remoteAccessRevoked,
+    });
   } catch (error) {
     console.error('Delete user error:', error);
 
@@ -1119,7 +1240,13 @@ app.delete('/me', requireAuth, async c => {
       500
     );
   }
-});
+};
+
+// DELETE /me - Delete current user
+app.delete('/me', requireAuth, handleAccountDeletion);
+
+// POST /me/delete-account - Explicit account deletion entrypoint
+app.post('/me/delete-account', requireAuth, handleAccountDeletion);
 
 // POST /me/logout - Invalidate current session and clear cookie
 app.post('/me/logout', requireAuth, async c => {
