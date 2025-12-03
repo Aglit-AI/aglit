@@ -1460,12 +1460,14 @@ for _ in 1...${clickCount} {
       if (!session.electronWindowId) {
         // No Electron window ID available - try to get it now
         const bundleId = this.getBrowserBundleId(session.browserType);
-        session.electronWindowId = await this.getElectronWindowId(bundleId, session.currentTitle);
+        const electronWindowId = await this.getElectronWindowId(bundleId, session.currentTitle);
 
-        if (!session.electronWindowId) {
+        if (!electronWindowId) {
           // Still can't find it, silently skip
           return;
         }
+
+        session.electronWindowId = electronWindowId;
       }
 
       // Use DesktopCapturerService with the stable Electron window ID
@@ -1586,11 +1588,13 @@ for _ in 1...${clickCount} {
       // Ensure we have an Electron window ID
       if (!session.electronWindowId) {
         const bundleId = this.getBrowserBundleId(session.browserType);
-        session.electronWindowId = await this.getElectronWindowId(bundleId, session.currentTitle);
+        const electronWindowId = await this.getElectronWindowId(bundleId, session.currentTitle);
 
-        if (!session.electronWindowId) {
+        if (!electronWindowId) {
           return { error: 'Window not found for capture' };
         }
+
+        session.electronWindowId = electronWindowId;
       }
 
       // Create capture directory
