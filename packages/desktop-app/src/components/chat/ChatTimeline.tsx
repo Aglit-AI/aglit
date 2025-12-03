@@ -3294,10 +3294,7 @@ export const ChatTimeline = memo(function ChatTimeline({
               const isLastMessage = chainIndex === assistantDialogPayload.messages.length - 1;
               const isLatestInChain = isLastMessage && isSessionActive;
 
-              // Only show full text for the last message when session is NOT active (truly finished)
-              // If session is active, truncate everything (still in progress)
-              const shouldTruncate = isSessionActive || !isLastMessage;
-
+              // In the dialog, never truncate - always show full content
               return (
                 <div key={`assistant-chain-${chainKey}`} className="pb-4 last:pb-0">
                   <MessageItem
@@ -3314,7 +3311,7 @@ export const ChatTimeline = memo(function ChatTimeline({
                     onAssistantCardClick={undefined}
                     isSessionActive={isSessionActive}
                     wasSessionManuallyStopped={wasSessionManuallyStopped}
-                    truncateToOneLine={shouldTruncate}
+                    truncateToOneLine={false}
                   />
                 </div>
               );

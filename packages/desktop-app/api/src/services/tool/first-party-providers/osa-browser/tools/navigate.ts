@@ -30,10 +30,13 @@ export class OSANavigateTool extends BaseOSABrowserTool {
   get description(): string {
     return [
       'Navigate to a URL using native macOS AppleScript browser automation.',
-      'Supports Chrome, Safari, Firefox, and Edge.',
       '',
-      'This is a lightweight alternative to Playwright that uses native macOS',
-      'automation. It does not require any additional dependencies.',
+      "**No-Sandbox Browser Profile**: This tool uses the user's actual browser",
+      'with their existing logins, cookies, and extensions. Unlike the sandboxed',
+      'Playwright browser, this gives access to authenticated sessions.',
+      '',
+      "Supports Chrome, Safari, Firefox, and Edge. By default, uses the user's",
+      'system default browser. Specify browserType to override.',
       '',
       'Note: For Chrome, you may need to enable "Allow JavaScript from Apple Events"',
       'in View > Developer menu for JavaScript execution to work.',
@@ -67,8 +70,7 @@ export class OSANavigateTool extends BaseOSABrowserTool {
         browserType: {
           type: 'string',
           enum: ['chrome', 'safari', 'firefox', 'edge'],
-          description: 'Which browser to use (default: chrome)',
-          default: 'chrome',
+          description: 'Which browser to use. If not specified, uses the system default browser.',
         },
         browserId: {
           type: 'string',
@@ -111,7 +113,7 @@ export class OSANavigateTool extends BaseOSABrowserTool {
     }
 
     const browserId = this.getBrowserId(args, context);
-    const browserType = this.resolveBrowserType(args);
+    const browserType = await this.resolveBrowserType(args);
     const sessionId = context?.sessionId || this.osaBrowserService.generateSessionId();
 
     try {
