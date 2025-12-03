@@ -1266,6 +1266,8 @@ export function useChatDialogController({
   const activeStreamIdRef = useRef<string | null>(null);
   const activeStreamControllerRef = useRef<AbortController | null>(null);
   const approvalTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  // Guard against double-click race condition - blocks duplicate submissions synchronously
+  const isSendingRef = useRef(false);
   const forkHydratedRef = useRef(false);
   // Track which approval notifications have been shown to prevent duplicates
   const shownApprovalNotificationsRef = useRef<Set<string>>(new Set());
@@ -1737,44 +1739,12 @@ export function useChatDialogController({
     }
   }, []);
 
-  const consumePendingClientMessage = useCallback(
-    (targetSessionId: string, content: string): boolean => {
-      if (!targetSessionId) {
-        return false;
-      }
-      const pending = pendingClientMessagesRef.current[targetSessionId];
-      if (!pending || pending.length === 0) {
-        return false;
-      }
-      const normalized = content.trim();
-      let consumed = false;
-      const remaining: SessionMessage[] = [];
-      pending.forEach(message => {
-        if (
-          !consumed &&
-          message.role === 'user' &&
-          typeof message.content === 'string' &&
-          message.content.trim() === normalized
-        ) {
-          consumed = true;
-          return;
-        }
-        remaining.push(message);
-      });
-      if (consumed) {
-        if (remaining.length > 0) {
-          pendingClientMessagesRef.current[targetSessionId] = remaining;
-        } else {
-          delete pendingClientMessagesRef.current[targetSessionId];
-        }
-      }
-      return consumed;
-    },
-    []
-  );
+  // NOTE: consumePendingClientMessage was removed because it caused a race condition on mobile.
+  // See the comment in processStreamEvent for details.
+  // Pending messages are now only consumed by appendPendingMessages during hydration.
 
   const initializeSessionFromConversation = useCallback(
-    (conversation: SessionConversation) => {
+    (conversation: SessionConversation, options?: { fromServer?: boolean }) => {
       const normalized = sanitizeConversationUserMessages(
         dedupeSessionToolExecutions(conversation)
       );
@@ -1789,7 +1759,14 @@ export function useChatDialogController({
         liveStreamSnapshots: normalized.liveStreamSnapshots,
       };
       sessionEventsRef.current[normalized.id] = conversationToEvents(normalized);
-      appendPendingMessages(normalized.id);
+      // Only append and consume pending messages when data comes from server.
+      // Local initialization (handleStream) already includes the user message in
+      // the conversation, so appending would mark it as consumed prematurely.
+      // This prevents messages from disappearing when server hydration races with
+      // the local optimistic update.
+      if (options?.fromServer) {
+        appendPendingMessages(normalized.id);
+      }
       rebuildConversationFromEvents(normalized.id);
       processedEventCountsRef.current[normalized.id] = 0;
       delete liveProcessedEventBufferRef.current[normalized.id];
@@ -2174,7 +2151,7 @@ export function useChatDialogController({
         if (result.success && result.conversation) {
           hydratedSessionsRef.current.add(targetSessionId);
           hydrationRetryAttemptsRef.current[targetSessionId] = 0;
-          initializeSessionFromConversation(result.conversation);
+          initializeSessionFromConversation(result.conversation, { fromServer: true });
           const streamsAgentId = result.conversation.agentId ?? agentId;
           if (streamsAgentId) {
             void hydrateSessionLiveStreams(streamsAgentId, targetSessionId);
@@ -2470,7 +2447,7 @@ export function useChatDialogController({
       return;
     }
 
-    initializeSessionFromConversation(initialSession);
+    initializeSessionFromConversation(initialSession, { fromServer: true });
     setSessionId(initialSession.id);
   }, [initialSession, isOpen, initializeSessionFromConversation]);
 
@@ -2643,8 +2620,60 @@ export function useChatDialogController({
         return;
       }
 
+      // Handle session_finalized event - this is when the agent properly calls p1_system_finalize_task
+      if (event.type === 'session_finalized') {
+        const finalMessage = (event as any)?.finalMessage;
+        console.log(
+          `🏁 [ChatDialogController] Session finalized with message (${finalMessage?.length ?? 0} chars)`
+        );
+
+        // Add the final message as an assistant message
+        if (finalMessage && typeof finalMessage === 'string' && finalMessage.trim().length > 0) {
+          const finalAssistantMessage: SessionMessage = {
+            role: 'assistant',
+            content: finalMessage.trim(),
+            timestamp: new Date(),
+            id: crypto.randomUUID(),
+            finalized: true, // Mark this as the finalized message
+          };
+
+          setCurrentSession(prev => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              messages: [...prev.messages, finalAssistantMessage],
+              lastActivity: new Date(),
+            };
+          });
+        }
+        return;
+      }
+
       // Handle stop event
       if (event.type === 'session_stop' || event.type === 'stopped') {
+        // Check if auto-continue is needed (session ended without finalization)
+        const autoContinue = (event as any)?.autoContinue === true;
+        const autoContinueReason = (event as any)?.autoContinueReason;
+
+        if (autoContinue) {
+          console.log(
+            `🔄 [ChatDialogController] Auto-continue triggered: ${autoContinueReason || 'Session ended without finalization'}`
+          );
+          // Don't set loading=false - we're about to continue
+          // Send a continuation message to resume the session
+          const continueMessage =
+            '[System: Session ended unexpectedly. Please continue from where you left off and complete the task. Remember to call p1_system_finalize_task when finished.]';
+          // Use setTimeout to allow current event processing to complete
+          setTimeout(() => {
+            handleStream({
+              message: continueMessage,
+              suppressUserMessageLog: true,
+              recordUserMessage: false,
+            });
+          }, 100);
+          return;
+        }
+
         // Always log session_stop for debugging
         console.log('🛑 [ChatDialogController] Session stopped - setting loading=false');
         if (ENABLE_SESSION_DEBUG_LOGS) {
@@ -3184,9 +3213,15 @@ export function useChatDialogController({
         }
         if (normalizedRole === 'user') {
           normalizedContent = stripSystemPromptPrefix(normalizedContent);
-          if (consumePendingClientMessage(trackedSessionId, normalizedContent)) {
-            return;
-          }
+          // NOTE: We intentionally do NOT call consumePendingClientMessage here.
+          // Consuming pending messages before hydration causes a race condition on mobile:
+          // 1. Provider stream or session events stream receives user message echo
+          // 2. consumePendingClientMessage removes it from pending
+          // 3. Hydration replaces sessionEventsRef with server events
+          // 4. appendPendingMessages has nothing to add back (already consumed)
+          // 5. If server hasn't persisted the message yet → message is LOST
+          // The deduplication logic below (alreadyInEvents check) handles duplicates.
+          // Let appendPendingMessages consume pending messages during hydration instead.
         }
         if (normalizedRole === 'assistant') {
           updateStreamingOutput(() => '');
@@ -3234,7 +3269,6 @@ export function useChatDialogController({
       resolvedAgent?.id,
       markSessionEnded,
       rebuildConversationFromEvents,
-      consumePendingClientMessage,
       refreshQueuedMessages,
     ]
   );
@@ -3259,6 +3293,12 @@ export function useChatDialogController({
       if (!trimmed) {
         return;
       }
+
+      // Prevent duplicate submissions from rapid clicks (race condition guard)
+      if (isSendingRef.current) {
+        return;
+      }
+      isSendingRef.current = true;
 
       const messageWithSystemPrompt = trimmed;
 
@@ -3329,6 +3369,7 @@ export function useChatDialogController({
         } catch (error) {
           console.error('❌ Failed to initialise session', error);
           setLoading(false);
+          isSendingRef.current = false;
           showError(
             error instanceof Error ? error.message : 'Unable to start session. Please try again.'
           );
@@ -3338,6 +3379,7 @@ export function useChatDialogController({
 
       if (!resolvedSessionId) {
         setLoading(false);
+        isSendingRef.current = false;
         return;
       }
 
@@ -3530,6 +3572,8 @@ export function useChatDialogController({
         if (activeStreamControllerRef.current === controller) {
           activeStreamControllerRef.current = null;
         }
+        // Reset the send guard so user can send again
+        isSendingRef.current = false;
         // Session state is managed by SSE stream - isChatActive derives from that.
         // No need to manually set loading=false here; the active/streams SSE will
         // update the store when the session ends.

@@ -98,6 +98,10 @@ interface ProviderInvocationRegistryEntry {
   agentName?: string;
   title?: string;
   provider?: string;
+  /** True if p1_system_finalize_task was called during this session */
+  finalized?: boolean;
+  /** True when session is waiting for user approval (tool or permission) */
+  hasPendingApproval?: boolean;
 }
 
 const activeProviderInvocations = new Map<string, ProviderInvocationRegistryEntry>();
@@ -650,6 +654,7 @@ export function getActiveProviderInvocations(): ActiveSessionSnapshot[] {
       agentName: entry.agentName,
       title: entry.title,
       provider: entry.provider,
+      hasPendingApproval: entry.hasPendingApproval ?? false,
     });
   }
 
@@ -670,6 +675,53 @@ export function isSessionActive(sessionId: string): boolean {
   for (const entry of activeProviderInvocations.values()) {
     if (entry.sessionId === sessionId) {
       return entry.status === 'active';
+    }
+  }
+  return false;
+}
+
+/**
+ * Update the pending approval status for a session.
+ * Called when a tool requires approval or when approval is resolved.
+ */
+export function setSessionPendingApproval(sessionId: string, hasPendingApproval: boolean): boolean {
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId === sessionId) {
+      entry.hasPendingApproval = hasPendingApproval;
+      // Broadcast the change to SSE clients
+      notifyActiveSessionsChanged('session-refresh');
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Mark a session as properly finalized (p1_system_finalize_task was called).
+ * Sessions that end without being finalized may be auto-continued.
+ */
+export function markSessionFinalized(sessionId: string): boolean {
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId === sessionId) {
+      entry.finalized = true;
+      console.log(`✅ [ProviderInvocationRegistry] Session ${sessionId} marked as finalized`);
+      return true;
+    }
+  }
+  console.warn(
+    `⚠️ [ProviderInvocationRegistry] Could not mark session ${sessionId} as finalized - not found`
+  );
+  return false;
+}
+
+/**
+ * Check if a session was properly finalized.
+ * Used to determine if auto-continue should be triggered on exit.
+ */
+export function isSessionFinalized(sessionId: string): boolean {
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId === sessionId) {
+      return entry.finalized === true;
     }
   }
   return false;

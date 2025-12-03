@@ -46,6 +46,7 @@ export interface ActiveSession {
   title?: string;
   provider?: string;
   messageStreamActive?: boolean; // True when model is actively generating text
+  hasPendingApproval?: boolean; // True when session is waiting for user approval
 }
 
 function generateStreamId(): string {
@@ -475,6 +476,7 @@ class SSESubscriptionManager {
         agentName: snapshot.agentName,
         title: snapshot.title,
         provider: snapshot.provider,
+        hasPendingApproval: snapshot.hasPendingApproval ?? false,
       };
       this.sessions.set(sessionId, session);
 

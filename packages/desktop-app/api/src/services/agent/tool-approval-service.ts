@@ -1,5 +1,6 @@
 import { SessionPausedAction } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
+import { setSessionPendingApproval } from '../chat/chat-orchestrator-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 
 export interface PendingApprovalEntry {
@@ -53,6 +54,11 @@ export class ToolApprovalService {
     };
     this.pendingApprovals.set(toolExecutionId, resolvedEntry);
     this.saveToStorage(resolvedEntry);
+
+    // Clear the pending approval status on the active session
+    if (entry.sessionId) {
+      setSessionPendingApproval(entry.sessionId, false);
+    }
 
     const resolver = this.approvalResolvers.get(toolExecutionId);
     if (resolver) {

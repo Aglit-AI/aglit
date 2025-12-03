@@ -143,6 +143,15 @@ export function buildSystemPromptWithAssets(
     '- Keep responses crisp: cite evidence (screenshots, logs, annotations) before declaring a task complete so the user can verify results without follow-up questions.',
   ].join('\n');
 
+  const sessionCompletionGuidance = [
+    'Session Completion (CRITICAL):',
+    '- You MUST call p1_system_finalize_task when you have completed the task or cannot make further progress.',
+    '- Sessions that end without calling p1_system_finalize_task will be automatically continued.',
+    '- The finalMessage field is REQUIRED - this is the message shown to the user when the session ends.',
+    '- Format finalMessage as a well-structured summary with results, next steps, and any relevant details.',
+    '- Do NOT simply stop responding - always finalize properly so the session ends cleanly.',
+  ].join('\n');
+
   const parts: string[] = [];
 
   // Always lead with the MCP-only directive so it takes precedence
@@ -164,6 +173,7 @@ export function buildSystemPromptWithAssets(
   parts.push(communicationGuidance);
   parts.push(liveStreamGuidance);
   parts.push(executionDisciplineGuidance);
+  parts.push(sessionCompletionGuidance);
 
   // If evaluation is enabled, add the finalize_task tool description to the system prompt
   if (hasEvaluationEnabled) {

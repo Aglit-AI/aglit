@@ -137,8 +137,19 @@ function FormattedToolRequestAndResponseComponent({
   const oldContent = args.old_content || args.oldContent || args.old_string || args.oldString;
   const newContent =
     args.new_content || args.newContent || args.new_string || args.newString || content;
-  const diff = args.diff || args.patch;
   const language = getLanguageFromPath(filePath);
+
+  // Extract diff from result metadata (file_update tool stores it here)
+  const resultMeta = useMemo(() => {
+    if (!result || typeof result !== 'object') return null;
+    const r = result as Record<string, unknown>;
+    const meta = r._meta as Record<string, unknown> | undefined;
+    const assetEvent = meta?.assetEvent as Record<string, unknown> | undefined;
+    const metadata = assetEvent?.metadata as Record<string, unknown> | undefined;
+    return metadata;
+  }, [result]);
+
+  const diff = args.diff || args.patch || resultMeta?.diffText;
 
   const resultContent = useMemo(() => {
     if (!result) return null;
@@ -166,7 +177,7 @@ function FormattedToolRequestAndResponseComponent({
           filePath={filePath}
           oldContent={oldContent}
           newContent={newContent}
-          diff={diff}
+          diff={typeof diff === 'string' ? diff : undefined}
           language={language}
         />
       );

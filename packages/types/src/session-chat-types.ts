@@ -125,6 +125,10 @@ export interface SessionMessage {
   toolUseId?: string; // Links to specific tool execution
   hidden?: boolean; // Whether message should be hidden by default
   attachments?: SessionMessageAttachment[];
+  /** True if this is the finalized message from p1_system_finalize_task */
+  finalized?: boolean;
+  /** Unique identifier for this message */
+  id?: string;
 }
 
 export interface SessionQueuedMessage {

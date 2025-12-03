@@ -973,16 +973,25 @@ const MessageItem = memo(
     const hiddenUserLineCount = shouldScrollUser ? Math.max(totalUserLines - 5, 0) : 0;
 
     // Determine assistant message styling based on session state
-    // 1. Gradient glow: Session is actively running (not finished)
-    // 2. Greyed/italic: Session was manually stopped/interrupted by user
-    // 3. White normal: Session finished naturally
-    const shouldGlow = Boolean(isAssistantMessage && isLatestAssistant && isSessionActive);
+    // 1. Finalized message (from p1_system_finalize_task): White normal text
+    // 2. Gradient glow: Session is actively running (not finished)
+    // 3. Greyed/italic: Session was manually stopped, synthetic, or non-finalized messages in active session
+    // 4. White normal: Session finished naturally (legacy behavior)
+    const isFinalized = Boolean((message as any)?.finalized);
+    const shouldGlow = Boolean(
+      isAssistantMessage && isLatestAssistant && isSessionActive && !isFinalized
+    );
     const showAssistantThinkingStyle =
-      (isAssistantMessage && isLatestAssistant && wasSessionManuallyStopped) ||
-      isSyntheticAssistant;
-    const assistantTextBaseClass = showAssistantThinkingStyle
-      ? 'text-slate-200/85 text-sm italic'
-      : 'text-slate-100 text-sm';
+      isAssistantMessage &&
+      !isFinalized &&
+      (wasSessionManuallyStopped ||
+        isSyntheticAssistant ||
+        (isSessionActive && !isLatestAssistant));
+    const assistantTextBaseClass = isFinalized
+      ? 'text-white text-sm' // Finalized messages get clean white text
+      : showAssistantThinkingStyle
+        ? 'text-slate-200/85 text-sm italic'
+        : 'text-slate-100 text-sm';
     const assistantTextClass = [assistantTextBaseClass, shouldGlow ? 'assistant-text-glow' : '']
       .filter(Boolean)
       .join(' ');

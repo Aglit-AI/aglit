@@ -156,4 +156,14 @@ export const SYSTEM_TOOLS = ['p1_system_get_system_prompt', 'p1_system_finalize_
 
 export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 
+// Tools that indicate proper task completion (used for requireFinalization checks)
+export const FINALIZATION_TOOLS = ['p1_system_finalize_task'] as const;
+
+export type FinalizationTool = (typeof FINALIZATION_TOOLS)[number];
+
+/** Check if a tool ID is a finalization tool */
+export function isFinalizationTool(toolId: string): boolean {
+  return FINALIZATION_TOOLS.includes(toolId as FinalizationTool);
+}
+
 // Re-export schema-derived tool builder types for convenience

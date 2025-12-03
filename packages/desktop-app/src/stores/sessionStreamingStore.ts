@@ -97,7 +97,9 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
     streamingUpdatedAt: session.lastActivity,
     // Use messageStreamActive to track actual model streaming (not just session being active)
     isStreaming: session.messageStreamActive ?? false,
-    hasPendingApproval: false,
+    // Use hasPendingApproval from backend SSE data
+    hasPendingApproval: session.hasPendingApproval ?? false,
+    // pausedAction requires more context - use hasPendingApproval for now
     pausedAction: null,
   };
 };
