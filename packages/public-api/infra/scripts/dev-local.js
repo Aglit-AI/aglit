@@ -14,7 +14,7 @@
  * 3. Assigns different ports to avoid conflicts
  */
 
-const { spawn } = require('child_process');
+const { spawn, execSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 
@@ -50,6 +50,7 @@ const SECRET_VARS = [
   'APNS_KEY_ID',
   'APNS_TEAM_ID',
   'APNS_BUNDLE_ID',
+  'APPLE_PRIVATE_KEY', // Sign In with Apple private key
 ];
 
 // Non-secret vars to override for local dev
@@ -146,6 +147,79 @@ function loadAPNsKey() {
   return fs.readFileSync(keyPath, 'utf8');
 }
 
+function loadAppleSignInKey() {
+  // Load Apple Sign In private key from secrets folder
+  const keyId = process.env.APPLE_KEY_ID;
+  if (!keyId) {
+    return null;
+  }
+  // Try multiple naming conventions for the Apple Sign In key
+  const possiblePaths = [
+    path.resolve(__dirname, '..', '..', 'secrets', `AuthKey_${keyId}.p8`),
+    path.resolve(__dirname, '..', '..', 'secrets', `AppleSignIn_${keyId}.p8`),
+    path.resolve(__dirname, '..', '..', 'secrets', `SignInWithApple_${keyId}.p8`),
+  ];
+
+  for (const keyPath of possiblePaths) {
+    if (fs.existsSync(keyPath)) {
+      console.log(`${GREEN}✓ Loaded Apple Sign In key from ${path.basename(keyPath)}${RESET}`);
+      return fs.readFileSync(keyPath, 'utf8');
+    }
+  }
+
+  console.log(`${YELLOW}Warning: Apple Sign In key not found. Expected one of:${RESET}`);
+  possiblePaths.forEach(p => console.log(`  - ${path.basename(p)}`));
+  console.log(`${YELLOW}Place the .p8 key file in packages/public-api/secrets/${RESET}`);
+  return null;
+}
+
+function killExistingProcesses() {
+  console.log(`${YELLOW}Checking for existing wrangler/workerd processes...${RESET}`);
+
+  try {
+    // Kill processes using our specific ports (more reliable than pkill)
+    const ports = [8787, 8788, 9229, 9230];
+    let killedAny = false;
+
+    for (const port of ports) {
+      try {
+        const pids = execSync(`lsof -ti:${port}`, { encoding: 'utf-8', stdio: 'pipe' })
+          .trim()
+          .split('\n')
+          .filter(Boolean);
+
+        if (pids.length > 0) {
+          execSync(`kill ${pids.join(' ')}`, { stdio: 'ignore' });
+          console.log(`${GREEN}✓ Killed processes using port ${port}${RESET}`);
+          killedAny = true;
+        }
+      } catch (err) {
+        // Port not in use or lsof failed - both are fine
+      }
+    }
+
+    // Also kill any remaining wrangler/workerd processes
+    try {
+      execSync('pkill -f "wrangler|workerd"', { stdio: 'ignore' });
+      console.log(`${GREEN}✓ Killed remaining wrangler/workerd processes${RESET}`);
+      killedAny = true;
+    } catch (err) {
+      // No processes found - this is fine
+    }
+
+    if (!killedAny) {
+      console.log(`${GREEN}✓ No existing processes found${RESET}`);
+    }
+
+    // Wait for ports to be released
+    const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+    return delay(2000); // Increased from 1s to 2s for more reliable port release
+  } catch (error) {
+    console.log(`${YELLOW}Warning: Could not kill existing processes: ${error.message}${RESET}`);
+    // Continue anyway - the bind error will tell us if ports are still in use
+  }
+}
+
 function startWorker(worker) {
   const cwd = path.resolve(__dirname, '..', '..');
 
@@ -179,6 +253,12 @@ function startWorker(worker) {
   const apnsKey = loadAPNsKey();
   if (apnsKey) {
     process.env.APNS_KEY = apnsKey;
+  }
+
+  // Load Apple Sign In key from secrets folder
+  const appleSignInKey = loadAppleSignInKey();
+  if (appleSignInKey) {
+    process.env.APPLE_PRIVATE_KEY = appleSignInKey;
   }
 
   // Pass secrets via --var flags (wrangler doesn't read from process.env for bindings)
@@ -235,6 +315,9 @@ async function main() {
   console.log('Press Ctrl+C to stop all workers.');
   console.log('='.repeat(60));
   console.log('');
+
+  // Kill existing processes and wait for ports to be released
+  await killExistingProcesses();
 
   const children = WORKERS.map(startWorker);
 

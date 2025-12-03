@@ -45,6 +45,10 @@ export class ImageAnalysisTool {
     return 'p1_image_analyze';
   }
 
+  get displayName(): string {
+    return 'Analyze File';
+  }
+
   get description(): string {
     return `Ask the active agent a question about an image by embedding its contents directly into a temporary provider invocation. Large images are automatically compressed to ≤50KB. Pass the image file path plus a query describing what you need to know about the image. Only supports common image formats (JPEG, PNG, GIF, BMP, WebP, etc.).`;
   }

@@ -15,6 +15,10 @@ export class PhotosTool extends BaseAppleTool {
     return 'p1_app_photos';
   }
 
+  get displayName(): string {
+    return 'Manage Photos';
+  }
+
   get description(): string {
     return 'Browse, search, and manage photos using the macOS Photos app. Can search by keywords, dates, and organize in albums.';
   }

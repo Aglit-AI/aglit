@@ -208,8 +208,15 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
         error?.message?.includes('HTTP 401') ||
         error?.message?.includes('Unauthorized');
 
+      // Check if user account doesn't exist yet in backend (404)
+      const isUserNotFound =
+        error?.message?.includes('HTTP 404') || error?.message?.includes('User Not Found');
+
       if (isAuthError) {
         console.log('ℹ️ [Subscription Sync] Skipping - authentication required');
+      } else if (isUserNotFound) {
+        // User account not synced to backend yet - treat as free tier
+        console.log('ℹ️ [Subscription Sync] User account not synced to backend yet');
       } else {
         console.error('❌ [Subscription Sync] Failed to sync subscription status:', error);
       }

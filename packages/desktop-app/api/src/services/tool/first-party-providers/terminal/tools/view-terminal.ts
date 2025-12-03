@@ -48,6 +48,10 @@ export class ViewTerminalTool {
     return 'p1_terminal_view_terminal';
   }
 
+  get displayName(): string {
+    return 'View Terminal';
+  }
+
   get description(): string {
     return 'View the current terminal output by session ID using the recorded headless stream.';
   }

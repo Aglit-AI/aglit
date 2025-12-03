@@ -12,6 +12,10 @@ export class AppCloseTool extends BaseDesktopTool {
     return 'p1_app_close';
   }
 
+  get displayName(): string {
+    return 'Close Application';
+  }
+
   get description(): string {
     return 'Close a macOS application and ensure any active streams (videos/screenshots) are finalized and saved before closing. This is the preferred way to close applications as it ensures recordings are preserved.';
   }

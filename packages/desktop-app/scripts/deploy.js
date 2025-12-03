@@ -110,7 +110,11 @@ function buildApp() {
   // Build desktop app
   run('pnpm run build');
 
-  success('Application built successfully');
+  // Validate DI container to catch circular dependency issues
+  log('Validating DI container...');
+  run('pnpm run validate:di');
+
+  success('Application built and validated successfully');
 }
 
 function packageInstallers({ noSign = false } = {}) {

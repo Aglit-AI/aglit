@@ -24,6 +24,10 @@ export class ClickTool extends BaseBrowserTool {
     return 'p1_browser_click';
   }
 
+  get displayName(): string {
+    return 'Click in Browser';
+  }
+
   get description(): string {
     return 'Click at specific x,y coordinates on the page. Use execute_javascript to find element coordinates by running: document.querySelector("selector").getBoundingClientRect(). The click waits 300ms by default for page changes - increase waitAfter for slower sites.';
   }

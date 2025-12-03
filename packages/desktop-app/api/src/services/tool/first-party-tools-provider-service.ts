@@ -317,8 +317,10 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   private deriveDisplayName(toolId: string, _providerName: string): string {
     const parts = toolId.split('_');
     if (parts.length >= 3 && parts[0] === 'p1') {
-      const toolPart = parts.slice(2).join('_');
-      return `${this.titleCase(toolPart)}`;
+      // Format: p1_<provider>_<name> → "Provider: Name"
+      const providerType = this.titleCase(parts[1]);
+      const toolName = parts.slice(2).join('_');
+      return `${providerType}: ${this.titleCase(toolName)}`;
     }
 
     if (parts.length >= 2 && parts[0] === 'p1') {

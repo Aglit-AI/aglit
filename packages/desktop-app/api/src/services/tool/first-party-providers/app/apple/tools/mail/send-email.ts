@@ -15,6 +15,10 @@ export class SendEmailTool extends BaseMailTool {
     return 'p1_app_send_email';
   }
 
+  get displayName(): string {
+    return 'Send Email';
+  }
+
   get description(): string {
     return 'Send an email using the macOS Mail app.';
   }

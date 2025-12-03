@@ -22,6 +22,10 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
     return 'p1_app_open';
   }
 
+  get displayName(): string {
+    return 'Open Application';
+  }
+
   get description(): string {
     return 'Open a macOS application by bundle ID (e.g., "com.apple.reminders") or app name (e.g., "Reminders"). The app will be brought to the foreground and ready for automation.';
   }

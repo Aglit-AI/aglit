@@ -15,6 +15,10 @@ export class SearchNotesTool extends BaseAppleTool {
     return 'p1_app_search_notes';
   }
 
+  get displayName(): string {
+    return 'Search Notes';
+  }
+
   get description(): string {
     return 'Search for notes by content or title in Apple Notes';
   }

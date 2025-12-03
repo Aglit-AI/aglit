@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { container, inject, singleton, delay } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import {
   ProviderTool,
@@ -105,7 +105,7 @@ export class DesktopProvider {
   private tools: Map<string, DesktopTool> = new Map();
   private desktopService: DesktopService;
 
-  constructor(@inject(delay(() => DesktopService)) desktopService: DesktopService) {
+  constructor(@inject(DesktopService) desktopService: DesktopService) {
     // Use the singleton DesktopService from the container
     this.desktopService = desktopService;
 

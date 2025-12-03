@@ -89,7 +89,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
             'p1_desktop_get_displays',
             'p1_desktop_get_cursor_position',
             'p1_terminal_open_terminal',
-            'p1_terminal_terminal_type',
+            'p1_terminal_type',
             'p1_terminal_file_write',
             'p1_terminal_file_update',
             'p1_terminal_view_terminal',

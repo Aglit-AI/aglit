@@ -83,7 +83,7 @@ export function buildSystemPromptWithAssets(
   // const terminalWorkflowChecklist = [
   //   'Terminal Workflow (always follow these steps instead of calling `shell`):',
   //   '1. Open a terminal with `p1_terminal_open_terminal` (one per task is OK).',
-  //   '2. Send commands via `p1_terminal_terminal_type`, remembering to include `\\n` to press Enter.',
+  //   '2. Send commands via `p1_terminal_type`, remembering to include `\\n` to press Enter.',
   //   '3. View output with `p1_terminal_view_terminal` and keep using the same terminal_id for follow-up commands.',
   //   '4. Use `p1_terminal_file_write` / `file_update` for edits; never rely on direct shell redirections.',
   //   '5. Close finished sessions with `p1_terminal_close_terminal` to keep things tidy.',

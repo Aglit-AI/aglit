@@ -21,6 +21,10 @@ export class GetMenuStructureTool extends BaseDesktopTool {
     return 'p1_app_menu_structure';
   }
 
+  get displayName(): string {
+    return 'Get Menu Structure';
+  }
+
   get description(): string {
     return 'Inspect the macOS menu bar for a target process and return structured information about available menu items.';
   }

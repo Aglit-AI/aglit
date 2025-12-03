@@ -86,6 +86,22 @@ export type UpdateUserResponse = {
 export type DeleteUserResponse = {
   message: string;
   deletedUserId: string;
+  /**
+   * Count of published agent archives that were removed during account deletion
+   */
+  deletedAgentCount?: number;
+  /**
+   * True when we successfully scheduled subscription cancellation at the end of the cycle
+   */
+  subscriptionCancellationScheduled?: boolean;
+  /**
+   * Whether remote access tunnels were removed as part of the deletion
+   */
+  remoteAccessRevoked?: boolean;
+  /**
+   * When we could not cancel the subscription we provide a human readable reason
+   */
+  subscriptionCancellationError?: string;
 };
 
 // Authentication-related types - discriminated union by provider

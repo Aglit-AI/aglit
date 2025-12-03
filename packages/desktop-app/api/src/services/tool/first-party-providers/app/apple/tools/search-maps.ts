@@ -15,6 +15,10 @@ export class SearchMapsTool extends BaseAppleTool {
     return 'p1_app_search_maps';
   }
 
+  get displayName(): string {
+    return 'Search Maps';
+  }
+
   get description(): string {
     return 'Search for locations, businesses, or addresses in Apple Maps';
   }

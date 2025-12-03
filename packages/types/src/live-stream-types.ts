@@ -73,6 +73,12 @@ export const getStreamTypeFromAppId = (appId: string): LiveStreamType => {
 };
 
 /**
+ * Internal managed stream types recognized by live stream controllers.
+ * These map directly to the underlying capture surface (browser, desktop, etc.)
+ */
+export type ManagedStreamType = 'browser' | 'desktop' | 'app' | 'terminal' | 'file';
+
+/**
  * Derive display title from appName and windowName.
  * Returns "AppName: WindowName" or just one if they're the same or one is missing.
  */
@@ -812,6 +818,47 @@ export interface LiveStreamEventEnvelope {
   sessionId: string;
   agentId: string;
   event: LiveStream;
+}
+
+// ============================================================================
+// Live Stream Controller Contracts
+// ============================================================================
+
+/**
+ * Request payload for annotating a stream with tool metadata.
+ */
+export interface LiveStreamAnnotationRequest {
+  agentId?: string | null;
+  sessionId?: string | null;
+  streamId?: string | null;
+  streamType: ManagedStreamType;
+  toolResult: { _meta?: Record<string, unknown> };
+}
+
+/**
+ * Request payload for persisting a snapshot of a stream.
+ */
+export interface LiveStreamSnapshotPersistRequest {
+  agentId?: string | null;
+  sessionId?: string | null;
+  streamId?: string | null;
+  streamType: ManagedStreamType;
+  snapshot: LiveStream;
+}
+
+/**
+ * Interface implemented by services that manage live stream state/broadcasting.
+ */
+export interface LiveStreamController {
+  publishEvent(
+    agentId?: string | null,
+    sessionId?: string | null,
+    event?: LiveStream
+  ): Promise<void>;
+  persistStreamSnapshot(params: LiveStreamSnapshotPersistRequest): Promise<void>;
+  annotateStreamAction(params: LiveStreamAnnotationRequest): Promise<void>;
+  getStreamState(agentId: string, sessionId: string): Record<string, any>;
+  setInteractiveMode(agentId: string, sessionId: string, streamId: string, enabled: boolean): void;
 }
 
 // ============================================================================

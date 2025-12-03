@@ -26,6 +26,10 @@ export class AppTypeTool extends BaseDesktopTool {
     return 'p1_app_type';
   }
 
+  get displayName(): string {
+    return 'Type in Application';
+  }
+
   get description(): string {
     return `Type text into a specific application window. Requires bundleId to scope typing to a particular app and optionally accepts a windowId to ensure typing targets dialogs or secondary windows. Works in background with minimal disruption to user.
 

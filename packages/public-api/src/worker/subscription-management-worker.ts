@@ -315,7 +315,23 @@ app.get('/status', requireAuth, async c => {
     console.log(`✅ [Subscription] Status request for user: ${authenticatedUser.email}`);
 
     // Get full user details from database including subscription info
-    const userResult = await userService.getUser(authenticatedUser.id);
+    // Note: getUser() throws if user doesn't exist, so we wrap in try-catch
+    let userResult;
+    try {
+      userResult = await userService.getUser(authenticatedUser.id);
+    } catch (getUserError: any) {
+      // User not found in database - return 404 instead of 500
+      if (getUserError?.message?.includes('not found')) {
+        return c.json(
+          {
+            error: 'User Not Found',
+            message: 'User account not found. Please sign in again to sync your account.',
+          },
+          404
+        );
+      }
+      throw getUserError; // Re-throw other errors
+    }
     if (!userResult.user) {
       return c.json(
         {

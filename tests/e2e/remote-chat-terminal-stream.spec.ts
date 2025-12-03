@@ -91,7 +91,7 @@ test.describe('Remote chat terminal stream', () => {
         baseUrl,
         agentId: AGENT_ID,
         sessionId,
-        toolName: 'p1_terminal_terminal_type',
+        toolName: 'p1_terminal_type',
         args: {
           terminal_id: terminalSessionId,
           text_to_be_typed: `echo ${marker}\r`,

@@ -20,6 +20,10 @@ export class AppStartRecordingTool extends DesktopStartRecordingTool {
     return 'p1_app_start_recording';
   }
 
+  get displayName(): string {
+    return 'Start Application Recording';
+  }
+
   get description(): string {
     return 'Start recording the screen or focused application. Use the matching stop tool to save the video to session assets.';
   }

@@ -320,7 +320,7 @@ export function useTerminalStream({
         metadata: {
           source: 'user',
           action: 'terminal_type',
-          toolName: 'p1_terminal_terminal_type',
+          toolName: 'p1_terminal_type',
           streamId,
           terminalSessionId: resolvedTerminalSessionId,
           rawInput,
@@ -411,7 +411,7 @@ export function useTerminalStream({
             jsonrpc: '2.0',
             id: `terminal_type-${Date.now()}`,
             params: {
-              name: 'p1_terminal_terminal_type',
+              name: 'p1_terminal_type',
               arguments: {
                 text_to_be_typed: data,
                 terminal_id: resolvedTerminalSessionId,

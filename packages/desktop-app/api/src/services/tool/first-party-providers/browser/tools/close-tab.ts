@@ -21,6 +21,10 @@ export class CloseTabTool extends BaseBrowserTool {
     return 'p1_browser_close_tab';
   }
 
+  get displayName(): string {
+    return 'Close Browser Tab';
+  }
+
   get description(): string {
     return 'Close a specific tab by its index in a browser session. Lists remaining tabs after closing.';
   }

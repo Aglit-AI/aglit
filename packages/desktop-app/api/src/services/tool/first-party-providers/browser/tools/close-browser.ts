@@ -21,6 +21,10 @@ export class CloseBrowserTool extends BaseBrowserTool {
     return 'p1_browser_close_browser';
   }
 
+  get displayName(): string {
+    return 'Close Browser';
+  }
+
   get description(): string {
     return 'Close a browser session or all browser sessions. Cleans up resources and saves final session data.';
   }

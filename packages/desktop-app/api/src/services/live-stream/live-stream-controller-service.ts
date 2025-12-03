@@ -3,7 +3,15 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
-import type { LiveStream, TerminalFrame } from '@aglit-ai/types';
+import type {
+  LiveStream,
+  TerminalFrame,
+  LiveStreamAnnotationRequest,
+  LiveStreamController,
+  LiveStreamSnapshotPersistRequest,
+  LiveStreamType,
+  ManagedStreamType,
+} from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, getDefaultAppName, getStreamTypeFromAppId } from '@aglit-ai/types';
 
 import {
@@ -24,11 +32,7 @@ import { StreamSnapshotService } from './stream-snapshot-service';
 import { StreamStateRepository } from './stream-state-repository';
 
 type StreamStatus = 'running' | 'ended' | 'error';
-
-import type { LiveStreamType } from '@aglit-ai/types';
 import { buildDefaultToolReason } from '../tool/tool-reason';
-
-export type ManagedStreamType = 'browser' | 'desktop' | 'app' | 'terminal' | 'file';
 
 /**
  * Derive stream identity from streamType when top-level fields are missing.
@@ -216,24 +220,11 @@ class FileStreamMetadataController extends BaseStreamController {
   readonly type: ManagedStreamType = 'file';
 }
 
-interface AnnotateParams {
-  agentId?: string | null;
-  sessionId?: string | null;
-  streamId?: string | null;
-  streamType: ManagedStreamType;
-  toolResult: { _meta?: Record<string, unknown> };
-}
-
-interface PersistParams {
-  agentId?: string | null;
-  sessionId?: string | null;
-  streamId?: string | null;
-  streamType: ManagedStreamType;
-  snapshot: StreamSnapshotPayload;
-}
+type AnnotateParams = LiveStreamAnnotationRequest;
+type PersistParams = LiveStreamSnapshotPersistRequest;
 
 @singleton()
-export class LiveStreamControllerService {
+export class LiveStreamControllerService implements LiveStreamController {
   private static readonly MAX_TERMINAL_SNAPSHOT_CHARS = 200_000;
 
   private readonly controllers = new Map<ManagedStreamType, StreamController>();
@@ -1816,4 +1807,17 @@ export class LiveStreamControllerService {
 
     return null;
   }
+}
+
+// Ensure string tokens resolve to the singleton implementation to support interface-based injection.
+if (!container.isRegistered('LiveStreamControllerService')) {
+  container.register<LiveStreamController>('LiveStreamControllerService', {
+    useToken: LiveStreamControllerService,
+  });
+}
+
+if (!container.isRegistered('LiveStreamController')) {
+  container.register<LiveStreamController>('LiveStreamController', {
+    useToken: 'LiveStreamControllerService',
+  });
 }

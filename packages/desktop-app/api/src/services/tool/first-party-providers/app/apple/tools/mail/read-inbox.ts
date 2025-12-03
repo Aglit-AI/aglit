@@ -13,6 +13,10 @@ export class ReadInboxTool extends BaseMailTool {
     return 'p1_app_read_inbox';
   }
 
+  get displayName(): string {
+    return 'Read Inbox';
+  }
+
   get description(): string {
     return 'Read messages from a mailbox in the macOS Mail app.';
   }

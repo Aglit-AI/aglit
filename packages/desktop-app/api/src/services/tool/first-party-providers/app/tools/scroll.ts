@@ -20,6 +20,10 @@ export class AppScrollTool extends BaseDesktopTool {
     return 'p1_app_scroll';
   }
 
+  get displayName(): string {
+    return 'Scroll in Application';
+  }
+
   get description(): string {
     return 'Scroll in the currently focused application window or at specific coordinates. Useful for navigating long lists, documents, or web pages. Supports vertical and horizontal scrolling.';
   }

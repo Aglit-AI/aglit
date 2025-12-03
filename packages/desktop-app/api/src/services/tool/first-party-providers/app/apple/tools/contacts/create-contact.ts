@@ -15,6 +15,10 @@ export class CreateContactTool extends BaseAppleTool {
     return 'p1_app_create_contact';
   }
 
+  get displayName(): string {
+    return 'Create Contact';
+  }
+
   get description(): string {
     return 'Create a new contact in the macOS Contacts app with name, phone, email, company, and notes';
   }

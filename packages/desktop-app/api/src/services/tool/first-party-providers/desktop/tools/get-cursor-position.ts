@@ -19,6 +19,10 @@ export class GetCursorPositionTool extends BaseDesktopTool {
     return 'p1_desktop_get_cursor_position';
   }
 
+  get displayName(): string {
+    return 'Get Cursor Position';
+  }
+
   get description(): string {
     return 'Get the current mouse cursor position in screen coordinates. Useful for finding coordinates to use with the click tool.';
   }

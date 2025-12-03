@@ -45,7 +45,7 @@ test.describe('Terminal stream replay', () => {
         baseUrl,
         agentId: AGENT_ID,
         sessionId,
-        toolName: 'p1_terminal_terminal_type',
+        toolName: 'p1_terminal_type',
         args: {
           text_to_be_typed: `printf '${TERMINAL_MARKER}\\n'\\n`,
         },

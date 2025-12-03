@@ -36,6 +36,10 @@ export class ListUpcomingEventsTool extends BaseAppleTool {
     return 'p1_app_list_upcoming_events';
   }
 
+  get displayName(): string {
+    return 'List Upcoming Events';
+  }
+
   get description(): string {
     return 'List upcoming Calendar events within the next N days (default 7) with human-readable summaries.';
   }

@@ -353,16 +353,25 @@ const collapseAssistantTimelineItems = (timelineItems: ChatTimelineItem[]): Chat
     if (!latestEntry) {
       return;
     }
-    const latestRawIndex = activeAssistant.rawMessages.length - 1;
-    if (latestRawIndex >= 0) {
-      const latestData = latestEntry.data as AssistantChainMessage;
-      activeAssistant.rawMessages[latestRawIndex] = {
-        ...activeAssistant.rawMessages[latestRawIndex],
-        content: latestData.content,
-        attachments: latestData.attachments,
-        timestamp: latestData.timestamp,
-      };
-    }
+
+    // Sync ALL messages in rawMessages with their corresponding chainEntries
+    // to ensure each message has its own tools
+    // Important: We preserve each message's individual tools from when they were first added
+    activeAssistant.chainEntries.forEach((entry, idx) => {
+      if (idx < activeAssistant!.rawMessages.length) {
+        const entryData = entry.data as AssistantChainMessage;
+        // Keep the original tools from rawMessages (individual message tools)
+        // Only update content, attachments, and timestamp
+        activeAssistant!.rawMessages[idx] = {
+          ...activeAssistant!.rawMessages[idx],
+          content: entryData.content,
+          attachments: entryData.attachments,
+          timestamp: entryData.timestamp,
+          // Don't update tools here - keep original individual tools
+        };
+      }
+    });
+
     const chainSnapshots = activeAssistant.rawMessages.map(message => ({
       ...message,
       tools: Array.isArray(message.tools) ? [...(message.tools as ToolExecutionRecord[])] : [],
@@ -909,6 +918,7 @@ const MessageItem = memo(
     onAssistantCardClick,
     isSessionActive,
     wasSessionManuallyStopped,
+    truncateToOneLine = false,
   }: {
     item: ChatTimelineItem;
     index: number;
@@ -923,6 +933,7 @@ const MessageItem = memo(
     onAssistantCardClick?: (message: AssistantChainMessage) => void;
     isSessionActive: boolean;
     wasSessionManuallyStopped: boolean;
+    truncateToOneLine?: boolean;
   }) => {
     const message = item.data;
     const tools = (message.tools || []) as ToolExecutionRecord[];
@@ -932,7 +943,6 @@ const MessageItem = memo(
     const isLatestAssistant = Boolean(
       isAssistantMessage && isSameAssistantMessage(message, latestAssistantMessage)
     );
-    const shouldGlow = Boolean(isAssistantMessage && isLatestAssistant && isSessionActive);
     const isCardInteractive = Boolean(isAssistantMessage && onAssistantCardClick);
     const messageText =
       typeof message.content === 'string'
@@ -953,11 +963,22 @@ const MessageItem = memo(
       isUserMessage && typeof messageText === 'string' ? messageText.split(/\r?\n/) : [];
     const totalUserLines = userLines.length;
     const shouldScrollUser = isUserMessage && totalUserLines > 5;
-    const renderedContent = messageText;
+
+    // Truncate message to one line if requested (for intermediate chain messages)
+    const isTruncated = truncateToOneLine && messageText.includes('\n');
+    const truncatedMessageText = truncateToOneLine
+      ? messageText.split('\n')[0] || messageText
+      : messageText;
+    const renderedContent = truncatedMessageText;
     const hiddenUserLineCount = shouldScrollUser ? Math.max(totalUserLines - 5, 0) : 0;
 
+    // Determine assistant message styling based on session state
+    // 1. Gradient glow: Session is actively running (not finished)
+    // 2. Greyed/italic: Session was manually stopped/interrupted by user
+    // 3. White normal: Session finished naturally
+    const shouldGlow = Boolean(isAssistantMessage && isLatestAssistant && isSessionActive);
     const showAssistantThinkingStyle =
-      (isAssistantMessage && isLatestAssistant && (isSessionActive || wasSessionManuallyStopped)) ||
+      (isAssistantMessage && isLatestAssistant && wasSessionManuallyStopped) ||
       isSyntheticAssistant;
     const assistantTextBaseClass = showAssistantThinkingStyle
       ? 'text-slate-200/85 text-sm italic'
@@ -965,6 +986,16 @@ const MessageItem = memo(
     const assistantTextClass = [assistantTextBaseClass, shouldGlow ? 'assistant-text-glow' : '']
       .filter(Boolean)
       .join(' ');
+
+    // Debug logging for gradient issue
+    if (isAssistantMessage && shouldGlow) {
+      console.log('🎨 [MessageItem] Applying gradient to message:', {
+        messageContent: messageText.substring(0, 50),
+        isLatestAssistant,
+        isSessionActive,
+        shouldGlow,
+      });
+    }
 
     const attachments: SessionMessageAttachment[] = Array.isArray(message.attachments)
       ? (message.attachments as SessionMessageAttachment[])
@@ -1093,6 +1124,30 @@ const MessageItem = memo(
             >
               {assistantToolPlaceholder ? (
                 <div className="text-slate-300 text-sm italic">Working with tools…</div>
+              ) : truncateToOneLine ? (
+                <div
+                  className={`overflow-hidden whitespace-nowrap text-ellipsis ${
+                    isAssistantMessage ? assistantTextClass : 'text-sky-100 text-sm'
+                  }`}
+                >
+                  {truncatedMessageText}
+                  {isTruncated && (
+                    <span className="inline-flex items-center gap-0.5 ml-1 align-middle">
+                      <span
+                        className="inline-block h-1 w-1 rounded-full bg-slate-400 animate-bounce"
+                        style={{ animationDelay: '0ms', animationDuration: '1s' }}
+                      />
+                      <span
+                        className="inline-block h-1 w-1 rounded-full bg-slate-400 animate-bounce"
+                        style={{ animationDelay: '150ms', animationDuration: '1s' }}
+                      />
+                      <span
+                        className="inline-block h-1 w-1 rounded-full bg-slate-400 animate-bounce"
+                        style={{ animationDelay: '300ms', animationDuration: '1s' }}
+                      />
+                    </span>
+                  )}
+                </div>
               ) : hasMarkdown(messageText) ? (
                 <MarkdownRenderer
                   content={renderedContent}
@@ -1107,7 +1162,7 @@ const MessageItem = memo(
                     isAssistantMessage ? assistantTextClass : 'text-sky-100 text-sm'
                   }`}
                 >
-                  {messageText}
+                  {truncatedMessageText}
                 </div>
               )}
               {shouldScrollUser && hiddenUserLineCount > 0 && (
@@ -1187,8 +1242,19 @@ const MessageItem = memo(
                       tool,
                       `${item.timestamp instanceof Date ? item.timestamp.getTime() : 'tool'}-${toolIdx}`
                     );
-                    const formattedName = formatToolName(tool.toolName || 'Tool');
                     const metadata = (tool.metadata ?? {}) as Record<string, unknown>;
+                    const metadataDisplayName =
+                      typeof metadata.displayName === 'string' ? metadata.displayName : null;
+                    // Check if this tool matches the pending approval to get displayName from there
+                    const matchesForDisplayName = doesExecutionMatchPendingApproval(
+                      tool,
+                      pendingToolApproval
+                    );
+                    const pendingDisplayName = matchesForDisplayName
+                      ? pendingToolApproval?.tool?.displayName
+                      : null;
+                    const displayName = pendingDisplayName || metadataDisplayName;
+                    const formattedName = displayName || formatToolName(tool.toolName || 'Tool');
                     const approvalStatus = (tool.approvalStatus ?? null) as
                       | 'pending'
                       | 'approved'
@@ -1203,11 +1269,8 @@ const MessageItem = memo(
                         approvalStatus !== 'rejected') ||
                       metadataStatus === 'pending';
 
-                    // Check if this tool matches the current pending approval
-                    const matchesPendingApproval = doesExecutionMatchPendingApproval(
-                      tool,
-                      pendingToolApproval
-                    );
+                    // Reuse the match check from displayName computation
+                    const matchesPendingApproval = matchesForDisplayName;
 
                     const isExecuting =
                       metadata?.isExecuting === true ||
@@ -1234,7 +1297,15 @@ const MessageItem = memo(
 
                     const handleToolClick = (event: MouseEvent<HTMLButtonElement>) => {
                       event.stopPropagation();
+                      console.log('[Tool Click]', {
+                        toolName: tool.toolName,
+                        matchesPendingApproval,
+                        hasCallback: !!onOpenApprovalDialog,
+                        pendingToolApproval: pendingToolApproval?.id,
+                        toolId: tool.id,
+                      });
                       if (matchesPendingApproval && onOpenApprovalDialog) {
+                        console.log('[Tool Click] Opening approval dialog');
                         onOpenApprovalDialog();
                         return;
                       }
@@ -1249,7 +1320,7 @@ const MessageItem = memo(
                         title={
                           matchesPendingApproval
                             ? 'Approval Required - Click to review'
-                            : tool.toolName || 'Tool'
+                            : formattedName
                         }
                       >
                         <Wrench
@@ -2182,6 +2253,25 @@ export const ChatTimeline = memo(function ChatTimeline({
 
   const renderTimelineItem = (item: ChatTimelineItem, index: number): React.JSX.Element | null => {
     if (item.type === 'message') {
+      // Check if this message should be truncated to one line
+      const messageData = item.data as AssistantMessageWithChain;
+      const hasChain =
+        Array.isArray(messageData?.__assistantChain) && messageData.__assistantChain.length > 1;
+      const isAssistant = messageData?.role === 'assistant';
+
+      // Truncate if:
+      // 1. It's a chain message (multiple reasoning steps), OR
+      // 2. It's the latest assistant message and session is active (streaming/running)
+      const isLatest = Boolean(
+        isAssistant &&
+          latestAssistantMessage &&
+          isSameAssistantMessage(
+            messageData as AssistantChainMessage,
+            latestAssistantMessage as AssistantChainMessage
+          )
+      );
+      const shouldTruncate = hasChain || (isLatest && isSessionActive);
+
       return (
         <MessageItem
           item={item}
@@ -2197,6 +2287,7 @@ export const ChatTimeline = memo(function ChatTimeline({
           onAssistantCardClick={handleAssistantCardClick}
           isSessionActive={isSessionActive}
           wasSessionManuallyStopped={wasSessionManuallyStopped}
+          truncateToOneLine={shouldTruncate}
         />
       );
     }
@@ -3191,6 +3282,12 @@ export const ChatTimeline = memo(function ChatTimeline({
                   ? chainItem.timestamp.getTime()
                   : chainItem.timestamp
               }`;
+              const isLastMessage = chainIndex === assistantDialogPayload.messages.length - 1;
+              const isLatestInChain = isLastMessage && isSessionActive;
+
+              // Only show full text for the last message when session is NOT active (truly finished)
+              // If session is active, truncate everything (still in progress)
+              const shouldTruncate = isSessionActive || !isLastMessage;
 
               return (
                 <div key={`assistant-chain-${chainKey}`} className="pb-4 last:pb-0">
@@ -3198,7 +3295,7 @@ export const ChatTimeline = memo(function ChatTimeline({
                     item={chainItem}
                     index={chainIndex}
                     session={session}
-                    latestAssistantMessage={null}
+                    latestAssistantMessage={isLatestInChain ? chainMessage : null}
                     collapsedMessages={emptyCollapsedMessagesRef.current}
                     onToggleMessageCollapsed={noopToggleCollapsed}
                     formatTimestamp={formatTimestamp}
@@ -3206,8 +3303,9 @@ export const ChatTimeline = memo(function ChatTimeline({
                     pendingToolApproval={pendingToolApproval}
                     onOpenApprovalDialog={onOpenApprovalDialog}
                     onAssistantCardClick={undefined}
-                    isSessionActive={false}
+                    isSessionActive={isSessionActive}
                     wasSessionManuallyStopped={wasSessionManuallyStopped}
+                    truncateToOneLine={shouldTruncate}
                   />
                 </div>
               );

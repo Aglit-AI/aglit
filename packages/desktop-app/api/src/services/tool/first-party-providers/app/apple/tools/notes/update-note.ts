@@ -15,6 +15,10 @@ export class UpdateNoteTool extends BaseAppleTool {
     return 'p1_app_update_note';
   }
 
+  get displayName(): string {
+    return 'Update Note';
+  }
+
   get description(): string {
     return 'Update the title or content of an existing note in Apple Notes';
   }

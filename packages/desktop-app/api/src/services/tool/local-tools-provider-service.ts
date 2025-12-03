@@ -26,7 +26,7 @@ import {
   normalizeToolName,
   parseToolId,
 } from './tool-provider-types';
-import { ToolsProviderService } from './tools-provider-service';
+import type { ToolsProviderService } from './tools-provider-service';
 
 type StoredToolDefinition = {
   id: string;
@@ -239,7 +239,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   }
 
   private getToolsProvider(): ToolsProviderService {
-    return container.resolve(ToolsProviderService);
+    return container.resolve<ToolsProviderService>('ToolsProviderService');
   }
 
   private ensureDirectory(targetPath: string): void {

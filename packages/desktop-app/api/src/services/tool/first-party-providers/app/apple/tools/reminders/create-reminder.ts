@@ -17,6 +17,10 @@ export class CreateReminderTool extends BaseAppleTool {
     return 'p1_app_create_reminder';
   }
 
+  get displayName(): string {
+    return 'Create Reminder';
+  }
+
   get description(): string {
     return 'Create a new reminder in the Reminders app using EventKit (native macOS API). Much faster and more reliable than AppleScript. Supports due dates, notes, priority levels, and alarms.';
   }

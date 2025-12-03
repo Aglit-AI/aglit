@@ -122,7 +122,9 @@ export default function App() {
 
   // Authentication state
   const { isAuthenticated, isAuthResolved } = useAuth();
-  const isBootstrapping = !initialSetupChecked || !isAuthResolved;
+  // Don't block on auth resolution - show the app immediately after setup check
+  // Auth will resolve in the background and update the UI accordingly
+  const isBootstrapping = !initialSetupChecked;
 
   // Hide HTML splash when app is ready (APIs loaded)
   useEffect(() => {

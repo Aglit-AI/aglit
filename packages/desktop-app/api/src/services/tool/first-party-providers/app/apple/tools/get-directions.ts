@@ -15,6 +15,10 @@ export class GetDirectionsTool extends BaseAppleTool {
     return 'p1_app_get_directions';
   }
 
+  get displayName(): string {
+    return 'Get Directions';
+  }
+
   get description(): string {
     return 'Get directions between two locations in Apple Maps';
   }

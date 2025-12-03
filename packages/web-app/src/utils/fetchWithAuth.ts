@@ -157,13 +157,15 @@ export function setupGlobalFetchInterceptor(): void {
 
     const response = await originalFetch(input, init);
 
-    // Automatically redirect on 401 for any fetch call
-    if (response.status === 401) {
+    // Automatically redirect on 401 or 403 for any fetch call
+    // 401 = Unauthorized (no valid session)
+    // 403 = Forbidden (account deleted or access denied)
+    if (response.status === 401 || response.status === 403) {
       const autoRedirect = shouldAutoRedirectOn401();
 
       if (!autoRedirect) {
         console.warn(
-          '[Global Fetch Interceptor] Received 401 on non-app host, skipping auto redirect'
+          `[Global Fetch Interceptor] Received ${response.status} on non-app host, skipping auto redirect`
         );
         return response;
       }
@@ -176,8 +178,15 @@ export function setupGlobalFetchInterceptor(): void {
             ? input.href
             : (input as Request).url;
       const isAuthCheckEndpoint = url.includes('/users/me') && !url.includes('/users/me/');
+      const isUserEndpoint = url.includes('/users/me');
 
-      if (isAuthCheckEndpoint) {
+      if (response.status === 403 && isUserEndpoint) {
+        // 403 on /users/me/* endpoints indicates account was deleted
+        console.warn(
+          '[Global Fetch Interceptor] Account no longer exists (403), redirecting to login'
+        );
+        redirectToLogin();
+      } else if (isAuthCheckEndpoint) {
         // For /users/me, always redirect on 401
         // This handles the case where user visits app.aglit.ai without being logged in
         console.warn('[Global Fetch Interceptor] Auth check failed (401), redirecting to login');
@@ -189,7 +198,7 @@ export function setupGlobalFetchInterceptor(): void {
 
         if (!isWithinInitialDelay) {
           console.warn(
-            '[Global Fetch Interceptor] Received 401 Unauthorized, redirecting to login'
+            `[Global Fetch Interceptor] Received ${response.status} ${response.statusText}, redirecting to login`
           );
           redirectToLogin();
         }

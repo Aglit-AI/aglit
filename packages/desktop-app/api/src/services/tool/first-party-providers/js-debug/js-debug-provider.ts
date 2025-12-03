@@ -22,7 +22,7 @@ type JsDebugToolCtor = new (jsDebugService: JsDebugService) => BaseJsDebugTool;
 
 @singleton()
 export class JsDebugProvider {
-  name = 'js_debug';
+  name = 'jsdebug';
   requiresAuth = false;
   private tools: Map<string, BaseJsDebugTool> = new Map();
 

@@ -33,6 +33,10 @@ export class FileUpdateTool {
     return 'p1_file_update';
   }
 
+  get displayName(): string {
+    return 'Update File';
+  }
+
   get description(): string {
     return `Update, delete, or insert lines inside an existing file.
 

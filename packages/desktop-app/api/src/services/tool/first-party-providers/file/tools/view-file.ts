@@ -35,6 +35,10 @@ export class ViewFileTool {
     return 'p1_file_view';
   }
 
+  get displayName(): string {
+    return 'View File';
+  }
+
   get description(): string {
     return `View the contents of a file. Returns first ${MAX_CONTENT_LENGTH} characters in response, with full content in the file stream.
 

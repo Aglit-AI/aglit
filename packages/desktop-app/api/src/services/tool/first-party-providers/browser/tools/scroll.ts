@@ -19,6 +19,10 @@ export class ScrollTool extends BaseBrowserTool {
     return 'p1_browser_scroll';
   }
 
+  get displayName(): string {
+    return 'Scroll in Browser';
+  }
+
   get description(): string {
     return 'Scroll the current page by the specified deltas.';
   }

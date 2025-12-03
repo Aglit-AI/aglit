@@ -1,14 +1,13 @@
-import type { LiveStream } from '@aglit-ai/types';
+import type { LiveStream, LiveStreamController } from '@aglit-ai/types';
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 import { ChildProcess, exec, spawn } from 'child_process';
 import { randomUUID } from 'crypto';
 import { existsSync, promises as fs, readdirSync, statSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { container, delay, inject, singleton } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import { openNativeTerminalWindow } from '../../utils/open-native-terminal';
 import { AgentManagementService } from '../agent/agent-management-service';
-import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { StreamSnapshotService } from '../live-stream/stream-snapshot-service';
 import {
   TerminalEvent,
@@ -234,8 +233,8 @@ export class TerminalService {
     @inject('SessionManager') private sessionManager: SessionManager,
     @inject('ContainerBackendManager') private containerManager: ContainerBackendManager,
     @inject('WarmSessionManager') private warmSessionManager: WarmSessionManager,
-    @inject(delay(() => LiveStreamControllerService))
-    private readonly liveStreamControllerService: LiveStreamControllerService
+    @inject('LiveStreamControllerService')
+    private readonly liveStreamControllerService: LiveStreamController
   ) {
     this.storageManager = storageManager;
     console.log(

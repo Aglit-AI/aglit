@@ -30,6 +30,10 @@ export class AppClickTool extends BaseDesktopTool {
     return 'p1_app_click';
   }
 
+  get displayName(): string {
+    return 'Click in Application';
+  }
+
   get description(): string {
     return 'Click at specific coordinates within a macOS application window. Requires bundleId to scope clicks to a particular app.';
   }

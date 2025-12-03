@@ -4,7 +4,7 @@
  */
 
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
-import { delay, inject, singleton } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { LocalToolsProviderService } from '../../local-tools-provider-service';
 import {
@@ -12,7 +12,7 @@ import {
   ToolExecutionContext,
   deriveProviderMetadata,
 } from '../../tool-provider-types';
-import { ToolsProviderService } from '../../tools-provider-service';
+import type { ToolsProviderService } from '../../tools-provider-service';
 import { BaseAgentBuilderTool } from './base-agent-builder-tool';
 
 // Import individual tool classes
@@ -66,13 +66,11 @@ export class AgentBuilderProvider {
   private sessionsService?: ChatHistoryService;
 
   constructor(
-    @inject(delay(() => ToolsProviderService)) toolsProviderService?: ToolsProviderService,
     @inject('AgentManagementService') agentManagementService?: any,
-    @inject(delay(() => LocalToolsProviderService)) userToolsService?: LocalToolsProviderService,
+    @inject(LocalToolsProviderService) userToolsService?: LocalToolsProviderService,
     @inject('EvaluationStorageService') evaluationService?: any,
-    @inject(delay(() => ChatHistoryService)) sessionsService?: ChatHistoryService
+    @inject(ChatHistoryService) sessionsService?: ChatHistoryService
   ) {
-    this.toolsProviderService = toolsProviderService;
     this.agentManagementService = agentManagementService;
     this.userToolsService = userToolsService;
     this.evaluationService = evaluationService;
@@ -103,6 +101,18 @@ export class AgentBuilderProvider {
     ]);
 
     logger.log(`🔧 [AgentBuilderProvider] Initialized with ${this.tools.size} agent builder tools`);
+  }
+
+  private resolveToolsProviderService(): ToolsProviderService | undefined {
+    if (this.toolsProviderService) {
+      return this.toolsProviderService;
+    }
+    try {
+      this.toolsProviderService = container.resolve<ToolsProviderService>('ToolsProviderService');
+    } catch (error) {
+      logger.warn('⚠️ [AgentBuilderProvider] Failed to resolve ToolsProviderService:', error);
+    }
+    return this.toolsProviderService;
   }
 
   /**
@@ -196,7 +206,7 @@ export class AgentBuilderProvider {
 
       // Ensure dependencies are set (in case delayed injection resolved after construction)
       tool.setDependencies?.(
-        this.toolsProviderService,
+        this.resolveToolsProviderService(),
         this.agentManagementService,
         this.userToolsService,
         this.evaluationService

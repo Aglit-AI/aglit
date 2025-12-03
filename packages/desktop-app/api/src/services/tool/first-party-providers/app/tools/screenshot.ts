@@ -18,6 +18,10 @@ export class AppScreenshotTool extends BaseDesktopTool {
     return 'p1_app_screenshot';
   }
 
+  get displayName(): string {
+    return 'Take Application Screenshot';
+  }
+
   get description(): string {
     return 'Capture a fresh screenshot of an application window by bundle ID. Saves the image to the session assets so you can verify the current UI.';
   }

@@ -14,6 +14,10 @@ export class DeleteCalendarEventTool extends BaseAppleTool {
     return 'p1_app_delete_calendar_event';
   }
 
+  get displayName(): string {
+    return 'Delete Calendar Event';
+  }
+
   get description(): string {
     return 'Delete a calendar event by title and optionally calendar name';
   }

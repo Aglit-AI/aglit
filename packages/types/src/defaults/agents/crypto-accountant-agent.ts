@@ -112,7 +112,7 @@ export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
 
     // Terminal tools for data processing and CSV generation
     'p1_terminal_open_terminal',
-    'p1_terminal_terminal_type',
+    'p1_terminal_type',
     'p1_terminal_read',
     'p1_terminal_file_write',
     'p1_terminal_file_update',

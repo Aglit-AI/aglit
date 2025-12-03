@@ -56,7 +56,7 @@ interface OSASession {
   agentId: string;
   browserType: OSABrowserType;
   windowId?: number; // AppleScript window ID for controlling the window via AppleScript
-  electronWindowId?: string; // Electron desktopCapturer window ID (format: "window:12345:0") for capture
+  electronWindowId?: string; // Electron desktopCapturer window ID (format: "window:12345:0") - the middle number IS the CGWindowID
   jsAccessVerified: boolean; // Track if Chrome JS access has been verified/enabled
   netLogPath?: string; // Path to Chrome network log file (if net-log capture is enabled)
   createdAt: Date;
@@ -82,7 +82,6 @@ interface VisualFrame {
 @singleton()
 export class OSABrowserProvider implements IBrowserProvider {
   private sessions: Map<string, OSASession> = new Map();
-  private sessionAliases: Map<string, string> = new Map();
 
   constructor() {
     if (process.platform === 'darwin') {
@@ -703,18 +702,43 @@ for _ in 1...${clickCount} {
         };
       }
 
-      // Use session's window ID if available, otherwise get front window
-      let windowId: string;
-      if (session.windowId) {
-        windowId = String(session.windowId);
-      } else {
-        const appName = BROWSER_APP_NAMES[session.browserType];
-        windowId = await this.runAppleScript(
-          `tell application "${appName}" to get id of front window`
+      // Extract CGWindowID from Electron window ID format "window:12345:0"
+      let cgWindowId: string;
+      if (session.electronWindowId) {
+        const parts = session.electronWindowId.split(':');
+        cgWindowId = parts[1]; // The middle number IS the CGWindowID
+        console.log(
+          `🍎 [OSABrowserProvider] Extracted CGWindowID ${cgWindowId} from Electron ID ${session.electronWindowId}`
         );
+      } else {
+        // Fallback: try to get window ID from Electron enumerator
+        const electronId = await this.getElectronWindowId(session.browserType);
+        if (electronId) {
+          const parts = electronId.split(':');
+          cgWindowId = parts[1];
+          console.log(
+            `🍎 [OSABrowserProvider] Fallback: extracted CGWindowID ${cgWindowId} from ${electronId}`
+          );
+        } else {
+          // Last resort: use AppleScript window ID (may not work with screencapture)
+          if (session.windowId) {
+            cgWindowId = String(session.windowId);
+            console.warn(
+              `⚠️ [OSABrowserProvider] Using AppleScript window ID ${cgWindowId} - may not work with screencapture`
+            );
+          } else {
+            const appName = BROWSER_APP_NAMES[session.browserType];
+            cgWindowId = await this.runAppleScript(
+              `tell application "${appName}" to get id of front window`
+            );
+            console.warn(
+              `⚠️ [OSABrowserProvider] Using front window ID ${cgWindowId} - may not work with screencapture`
+            );
+          }
+        }
       }
 
-      // Use screencapture command
+      // Use screencapture command with CGWindowID
       const format = options?.format || 'png';
       const actualPath = savePath.endsWith(`.${format}`) ? savePath : `${savePath}.${format}`;
 
@@ -722,7 +746,8 @@ for _ in 1...${clickCount} {
       const dir = path.dirname(actualPath);
       fs.mkdirSync(dir, { recursive: true });
 
-      await execAsync(`screencapture -l ${windowId} -o "${actualPath}"`);
+      console.log(`📸 [OSABrowserProvider] Capturing window ${cgWindowId} to ${actualPath}`);
+      await execAsync(`screencapture -x -l ${cgWindowId} -o "${actualPath}"`);
 
       session.lastActivity = Date.now();
 
@@ -1112,14 +1137,6 @@ for _ in 1...${clickCount} {
     }
 
     this.sessions.delete(sessionId);
-
-    // Remove aliases
-    for (const [key, value] of this.sessionAliases.entries()) {
-      if (value === sessionId) {
-        this.sessionAliases.delete(key);
-      }
-    }
-
     console.log(`🍎 [OSABrowserProvider] Closed session ${sessionId}`);
   }
 

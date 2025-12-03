@@ -15,6 +15,10 @@ export class SearchNearbyTool extends BaseAppleTool {
     return 'p1_app_search_nearby';
   }
 
+  get displayName(): string {
+    return 'Search Nearby';
+  }
+
   get description(): string {
     return 'Search for nearby places in Apple Maps (restaurants, gas stations, coffee shops, etc.)';
   }

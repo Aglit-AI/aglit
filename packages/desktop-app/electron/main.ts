@@ -171,6 +171,8 @@ if (!process.env.AGLIT_CONTAINER_WARM_ENABLED) {
 let BrowserWindow: any,
   Menu: any,
   Notification: any,
+  Tray: any,
+  nativeImage: any,
   app: any,
   ipcMain: any,
   BrowserView: any,
@@ -184,6 +186,8 @@ try {
   BrowserWindow = electron.BrowserWindow;
   Menu = electron.Menu;
   Notification = electron.Notification;
+  Tray = electron.Tray;
+  nativeImage = electron.nativeImage;
   app = electron.app;
   ipcMain = electron.ipcMain;
   BrowserView = electron.BrowserView;
@@ -478,6 +482,7 @@ import { ProviderProcessManagerService } from '../api/src/services/provider/prov
 
 import { PathManager } from '../api/src/utils/path-manager';
 import { PermissionManager } from '../api/src/utils/permission-manager';
+import { getFetch } from '../api/src/utils/fetch';
 
 const rawSelfAutomationId =
   process.env.AGLIT_SELF_AUTOMATION_ID ??
@@ -784,7 +789,7 @@ import { ToolApprovalService } from '../api/src/services/agent/tool-approval-ser
 import { AgentManagementService } from '../api/src/services/agent/agent-management-service';
 
 // Live stream orchestration
-import type { LiveStream } from '@aglit-ai/types';
+import type { ActiveSessionSnapshot, LiveStream } from '@aglit-ai/types';
 import {
   emitEventToSession,
   getActiveProviderInvocations,
@@ -934,6 +939,11 @@ let servicesInitialized = false;
 const browserViews = new Map<string, any>();
 let autoUpdaterService: AutoUpdaterService | null = null;
 let sleepBlockerId: number | null = null;
+let statusTray: any = null;
+let trayMenuUpdateTimer: NodeJS.Timeout | null = null;
+let stopAllSessionsInFlight = false;
+const TRAY_REFRESH_INTERVAL_MS = 15000;
+const MAX_TRAY_SESSION_MENU_ITEMS = 6;
 
 /**
  * Prevent display from sleeping when Anywhere Access is active.
@@ -970,6 +980,284 @@ function allowDisplaySleep(): void {
     sleepBlockerId = null;
   }
 }
+
+const getServerPortNumber = (): number => {
+  const candidate = Number.parseInt(
+    process.env.SERVER_PORT || process.env.PORT || `${DEFAULT_SERVER_PORT}`,
+    10
+  );
+  return Number.isFinite(candidate) ? candidate : DEFAULT_SERVER_PORT;
+};
+
+function focusMainApplicationWindow(): void {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  } else if (!isMCPOnly) {
+    void createWindow({ mode: 'local' }).catch(error => {
+      console.error('❌ Failed to recreate main window from tray:', error);
+    });
+  }
+
+  if (app && typeof app.focus === 'function') {
+    try {
+      app.focus({ steal: true });
+    } catch (error) {
+      console.warn('⚠️ [Tray] Failed to focus Electron app:', error);
+    }
+  }
+}
+
+const showTrayNotification = (title: string, body: string) => {
+  if (
+    !Notification ||
+    (typeof Notification.isSupported === 'function' && !Notification.isSupported())
+  ) {
+    console.log(`🔔 [Tray Notification] ${title}: ${body}`);
+    return;
+  }
+  try {
+    const notification = new Notification({ title, body });
+    notification.show();
+  } catch (error) {
+    console.warn('⚠️ [Tray] Failed to show notification:', error);
+  }
+};
+
+const getTrayIconImage = (): any => {
+  if (!nativeImage) {
+    return null;
+  }
+  try {
+    const iconPath = PathManager.getDesktopResourcesPath(
+      'assets',
+      'icons',
+      'aglit-trayTemplate.png'
+    );
+    const image = nativeImage.createFromPath(iconPath);
+    if (image && typeof image.isEmpty === 'function' && !image.isEmpty()) {
+      image.setTemplateImage(true);
+      return image;
+    }
+    return null;
+  } catch (error) {
+    console.warn('⚠️ [Tray] Failed to load tray icon:', error);
+    return null;
+  }
+};
+
+const getActiveSessionsForTray = (): ActiveSessionSnapshot[] => {
+  if (!servicesInitialized) {
+    return [];
+  }
+  return getActiveProviderInvocations().filter(
+    session => (session.status ?? 'active') === 'active'
+  );
+};
+
+const buildTraySessionLabel = (session: ActiveSessionSnapshot, index: number): string => {
+  const sessionTitle =
+    typeof session.title === 'string' && session.title.trim().length > 0
+      ? session.title.trim()
+      : `Session ${session.sessionId?.slice?.(-6) ?? index + 1}`;
+  const agentLabel = session.agentName || session.agentId || 'Agent';
+  return `${index + 1}. ${sessionTitle} • ${agentLabel}`;
+};
+
+const scheduleTrayMenuRefresh = () => {
+  if (trayMenuUpdateTimer) {
+    clearTimeout(trayMenuUpdateTimer);
+    trayMenuUpdateTimer = null;
+  }
+  trayMenuUpdateTimer = setTimeout(() => {
+    void refreshStatusTrayMenu();
+  }, TRAY_REFRESH_INTERVAL_MS);
+};
+
+const refreshStatusTrayMenu = async () => {
+  if (!statusTray || !Menu) {
+    return;
+  }
+
+  const activeSessions = getActiveSessionsForTray();
+  const template: any[] = [{ label: 'Aglit AI', enabled: false }, { type: 'separator' }];
+
+  if (activeSessions.length === 0) {
+    template.push({ label: 'No active sessions', enabled: false });
+  } else {
+    activeSessions.slice(0, MAX_TRAY_SESSION_MENU_ITEMS).forEach((session, index) => {
+      template.push({
+        label: buildTraySessionLabel(session, index),
+        enabled: false,
+      });
+    });
+    if (activeSessions.length > MAX_TRAY_SESSION_MENU_ITEMS) {
+      template.push({
+        label: `+${activeSessions.length - MAX_TRAY_SESSION_MENU_ITEMS} more sessions`,
+        enabled: false,
+      });
+    }
+  }
+
+  template.push({ type: 'separator' });
+
+  template.push({
+    label: stopAllSessionsInFlight
+      ? 'Stopping sessions...'
+      : activeSessions.length > 0
+        ? 'Stop All Sessions'
+        : 'No sessions to stop',
+    enabled: activeSessions.length > 0 && !stopAllSessionsInFlight,
+    click: () => {
+      void stopAllSessionsFromTray();
+    },
+  });
+
+  template.push({ type: 'separator' });
+
+  template.push({
+    label: 'Show Aglit AI',
+    click: () => {
+      focusMainApplicationWindow();
+    },
+  });
+  template.push({
+    label: 'Quit Aglit AI',
+    click: () => {
+      app?.quit?.();
+    },
+  });
+
+  try {
+    const menu = Menu.buildFromTemplate(template);
+    statusTray.setContextMenu(menu);
+  } catch (error) {
+    console.warn('⚠️ [Tray] Failed to build tray menu:', error);
+  } finally {
+    scheduleTrayMenuRefresh();
+  }
+};
+
+const destroyStatusTray = () => {
+  if (trayMenuUpdateTimer) {
+    clearTimeout(trayMenuUpdateTimer);
+    trayMenuUpdateTimer = null;
+  }
+  if (statusTray) {
+    try {
+      statusTray.destroy();
+    } catch (error) {
+      console.warn('⚠️ [Tray] Failed to destroy status tray:', error);
+    }
+    statusTray = null;
+  }
+};
+
+const stopAllSessionsFromTray = async (): Promise<void> => {
+  if (stopAllSessionsInFlight) {
+    return;
+  }
+  stopAllSessionsInFlight = true;
+  await refreshStatusTrayMenu();
+
+  try {
+    const activeSessions = getActiveSessionsForTray();
+    const uniqueSessionIds = Array.from(
+      new Set(
+        activeSessions
+          .map(session => session.sessionId)
+          .filter(
+            (sessionId): sessionId is string =>
+              typeof sessionId === 'string' && sessionId.length > 0
+          )
+      )
+    );
+
+    if (uniqueSessionIds.length === 0) {
+      showTrayNotification('Aglit AI', 'There are no active sessions to stop.');
+      return;
+    }
+
+    const fetch = await getFetch();
+    const port = getServerPortNumber();
+    const failures: string[] = [];
+
+    await Promise.all(
+      uniqueSessionIds.map(async sessionId => {
+        try {
+          const response = await fetch(
+            `http://localhost:${port}/chats/${encodeURIComponent(sessionId)}/stop`,
+            { method: 'POST' }
+          );
+          if (!response.ok) {
+            const errorBody = await response.text().catch(() => '');
+            throw new Error(
+              `HTTP ${response.status}${errorBody ? ` - ${errorBody.substring(0, 200)}` : ''}`
+            );
+          }
+        } catch (error) {
+          failures.push(sessionId);
+          console.warn(`⚠️ [Tray] Failed to stop session ${sessionId}:`, error);
+        }
+      })
+    );
+
+    if (failures.length === 0) {
+      showTrayNotification(
+        'Aglit AI',
+        `Stopped ${uniqueSessionIds.length} active session${uniqueSessionIds.length === 1 ? '' : 's'}.`
+      );
+    } else if (failures.length < uniqueSessionIds.length) {
+      showTrayNotification(
+        'Aglit AI',
+        `Partial success. ${uniqueSessionIds.length - failures.length} session(s) stopped, ${failures.length} failed.`
+      );
+    } else {
+      showTrayNotification('Aglit AI', 'Failed to stop active sessions. Check logs for details.');
+    }
+  } catch (error) {
+    console.error('❌ [Tray] Failed to stop sessions from tray:', error);
+    showTrayNotification('Aglit AI', 'Stopping sessions failed. See logs for details.');
+  } finally {
+    stopAllSessionsInFlight = false;
+    await refreshStatusTrayMenu();
+  }
+};
+
+const initializeStatusTray = async (): Promise<void> => {
+  if (process.platform !== 'darwin' || !Tray) {
+    return;
+  }
+  if (statusTray) {
+    await refreshStatusTrayMenu();
+    return;
+  }
+
+  const trayIcon = getTrayIconImage();
+  if (!trayIcon) {
+    console.warn('⚠️ [Tray] Tray icon unavailable. Skipping status tray creation.');
+    return;
+  }
+
+  statusTray = new Tray(trayIcon);
+  statusTray.setToolTip('Aglit AI — Manage running sessions');
+  if (typeof statusTray.setIgnoreDoubleClickEvents === 'function') {
+    statusTray.setIgnoreDoubleClickEvents(true);
+  }
+
+  if (typeof statusTray.on === 'function') {
+    statusTray.on('click', () => {
+      if (typeof statusTray.popUpContextMenu === 'function') {
+        statusTray.popUpContextMenu();
+      } else {
+        focusMainApplicationWindow();
+      }
+    });
+  }
+
+  await refreshStatusTrayMenu();
+};
 
 const activeProviderInvocationStreams = new Map<
   string,
@@ -2741,30 +3029,55 @@ async function initializeServices() {
               const { title, body, silent = false } = args;
 
               // Check if notifications are supported
-              if (Notification.isSupported()) {
-                const notification = new Notification({
-                  title: title || 'Aglit AI',
-                  body: body || 'Message completed',
-                  silent: silent,
-                  timeoutType: 'default',
-                });
-
-                notification.show();
-
-                // Focus the window when notification is clicked
-                notification.on('click', () => {
-                  if (mainWindow) {
-                    if (mainWindow.isMinimized()) mainWindow.restore();
-                    mainWindow.focus();
-                  }
-                });
-
-                return { success: true, message: 'Notification shown' };
-              } else {
+              if (!Notification.isSupported()) {
+                console.warn('📢 [Main] Notifications not supported on this platform');
                 return { success: false, message: 'Notifications not supported' };
               }
+
+              // On macOS, check if we have notification permission
+              if (process.platform === 'darwin' && systemPreferences) {
+                const notificationStatus =
+                  systemPreferences.getMediaAccessStatus('screen-recording');
+                console.log(
+                  '📢 [Main] macOS notification permission status (using screen-recording as proxy):',
+                  notificationStatus
+                );
+              }
+
+              console.log('📢 [Main] Showing notification:', { title, body });
+
+              const notification = new Notification({
+                title: title || 'Aglit AI',
+                body: body || 'Message completed',
+                silent: silent,
+                timeoutType: 'default',
+              });
+
+              notification.show();
+
+              console.log('📢 [Main] Notification.show() called successfully');
+
+              // Focus the window when notification is clicked
+              notification.on('click', () => {
+                console.log('📢 [Main] Notification clicked');
+                if (mainWindow) {
+                  if (mainWindow.isMinimized()) mainWindow.restore();
+                  mainWindow.focus();
+                }
+              });
+
+              // Add event listeners to track notification lifecycle
+              notification.on('show', () => {
+                console.log('📢 [Main] Notification shown event fired');
+              });
+
+              notification.on('close', () => {
+                console.log('📢 [Main] Notification closed event fired');
+              });
+
+              return { success: true, message: 'Notification shown' };
             } catch (error) {
-              console.error('Failed to show notification:', error);
+              console.error('❌ [Main] Failed to show notification:', error);
               return {
                 success: false,
                 error: error instanceof Error ? error.message : 'Unknown error',
@@ -3680,6 +3993,7 @@ if (isElectronContext) {
       }
       await initializeServices();
       servicesInitialized = true; // Mark as initialized for execution mode switching
+      await initializeStatusTray();
 
       // OAuth uses localhost callback, no custom protocol needed
       const serverPort = parseInt(process.env.SERVER_PORT || '49117');
@@ -3983,6 +4297,7 @@ if (isElectronContext) {
 
   app.on('before-quit', async () => {
     try {
+      destroyStatusTray();
       if (mcpRouter) {
         // MCP HTTP router doesn't need explicit stopping
         mcpRouter = null;

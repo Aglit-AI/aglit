@@ -15,6 +15,10 @@ export class CreateReminderListTool extends BaseAppleTool {
     return 'p1_app_create_reminder_list';
   }
 
+  get displayName(): string {
+    return 'Create Reminder List';
+  }
+
   get description(): string {
     return 'Create a new reminder list in Apple Reminders';
   }

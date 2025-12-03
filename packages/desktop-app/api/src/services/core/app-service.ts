@@ -1,7 +1,7 @@
-import { inject, singleton, delay } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { CallToolResult } from '@aglit-ai/types';
+import type { LiveStreamController } from '@aglit-ai/types';
 import { DesktopService } from './desktop-service';
-import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { deriveDesktopStreamId } from '../provider/support/tool-event-service';
 import {
   ClickActionType,
@@ -16,9 +16,9 @@ import {
 @singleton()
 export class AppService {
   constructor(
-    @inject(delay(() => DesktopService)) private desktopService: DesktopService,
-    @inject(delay(() => LiveStreamControllerService))
-    private liveStreamController: LiveStreamControllerService
+    @inject(DesktopService) private desktopService: DesktopService,
+    @inject('LiveStreamControllerService')
+    private liveStreamController: LiveStreamController
   ) {}
 
   /**

@@ -21,6 +21,10 @@ export class SnapshotTool extends BaseBrowserTool {
     return 'p1_browser_snapshot';
   }
 
+  get displayName(): string {
+    return 'Take Browser Snapshot';
+  }
+
   get description(): string {
     return 'Capture a complete snapshot of the current browser state including all page data, network activity, console logs, and user actions timeline. Use this to create a comprehensive checkpoint for recreating user flows, debugging, or sharing complete browser context. This captures everything not automatically saved by other tools.';
   }

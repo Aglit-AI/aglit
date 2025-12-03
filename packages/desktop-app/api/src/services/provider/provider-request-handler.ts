@@ -123,19 +123,28 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
   const maybeProcessQueuedMessages = async (
     agentId: string,
     sessionId: string,
-    _reason: string = 'unknown'
+    reason: string = 'unknown'
   ): Promise<void> => {
+    verboseLog(
+      `🔄 [ChatQueue] maybeProcessQueuedMessages called: reason=${reason}, agentId=${agentId}, sessionId=${sessionId}`
+    );
+
     if (!agentId || !sessionId) {
+      verboseLog(`🔄 [ChatQueue] Skipping: missing agentId or sessionId`);
       return;
     }
 
     const queueKey = `${agentId}:${sessionId}`;
     if (queueProcessingSessions.has(queueKey)) {
+      verboseLog(`🔄 [ChatQueue] Skipping: already processing queue for ${queueKey}`);
       return;
     }
 
     const pendingApprovals = toolApprovalService.listPendingApprovalsForSession(sessionId);
     if (pendingApprovals.length > 0) {
+      verboseLog(
+        `🔄 [ChatQueue] Skipping: ${pendingApprovals.length} pending approvals for session`
+      );
       return;
     }
 
@@ -144,13 +153,21 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     );
 
     if (activeInvocation) {
+      verboseLog(
+        `🔄 [ChatQueue] Skipping: active invocation exists for session (streamId=${activeInvocation.streamId})`
+      );
       return;
     }
 
     const claimed = await sessionQueueService.claimNextPending(agentId, sessionId);
     if (!claimed) {
+      verboseLog(`🔄 [ChatQueue] No pending messages to process`);
       return;
     }
+
+    verboseLog(
+      `🔄 [ChatQueue] Claimed queued message: ${claimed.id} - "${claimed.content.substring(0, 50)}..."`
+    );
 
     queueProcessingSessions.add(queueKey);
     await broadcastQueueState(agentId, sessionId);
@@ -163,6 +180,27 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       await sessionQueueService.markPending(agentId, sessionId, claimed.id);
       queueProcessingSessions.delete(queueKey);
       await broadcastQueueState(agentId, sessionId);
+      return;
+    }
+
+    // Check if server is ready before attempting to process
+    const internalPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+    try {
+      const healthCheck = await fetchImpl(`http://localhost:${internalPort}/health`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(2000),
+      });
+      if (!healthCheck.ok) {
+        throw new Error('Health check failed');
+      }
+    } catch {
+      console.warn('⚠️ [ChatQueue] Server not ready, deferring queue processing');
+      await sessionQueueService.markPending(agentId, sessionId, claimed.id);
+      queueProcessingSessions.delete(queueKey);
+      // Retry after a delay instead of immediately
+      setTimeout(() => {
+        void maybeProcessQueuedMessages(agentId, sessionId, 'server-retry');
+      }, 3000);
       return;
     }
 
@@ -191,9 +229,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             ? agentConfig.model.trim()
             : undefined;
 
-      const internalPort = process.env.SERVER_PORT || process.env.PORT || '49117';
       const queueResponse = await fetchImpl(
-        `http://127.0.0.1:${internalPort}/chats/${encodeURIComponent(agentId)}/stream`,
+        `http://localhost:${internalPort}/chats/${encodeURIComponent(agentId)}/stream`,
         {
           method: 'POST',
           headers: {
@@ -226,15 +263,21 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       await sessionQueueService.markCompleted(agentId, sessionId, claimed.id);
-    } catch (error) {
-      console.error('❌ [ChatQueue] Failed to process queued message:', error);
-      await sessionQueueService.markPending(agentId, sessionId, claimed.id);
-    } finally {
+      // Successfully processed - check for more messages immediately
       queueProcessingSessions.delete(queueKey);
       await broadcastQueueState(agentId, sessionId);
       setImmediate(() => {
         void maybeProcessQueuedMessages(agentId, sessionId, 'follow-up');
       });
+    } catch (error) {
+      console.error('❌ [ChatQueue] Failed to process queued message:', error);
+      await sessionQueueService.markPending(agentId, sessionId, claimed.id);
+      queueProcessingSessions.delete(queueKey);
+      await broadcastQueueState(agentId, sessionId);
+      // Delay retry on error to prevent tight loops
+      setTimeout(() => {
+        void maybeProcessQueuedMessages(agentId, sessionId, 'error-retry');
+      }, 5000);
     }
   };
 
@@ -340,24 +383,32 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       verboseLog('🚀 [ProviderInvocationRouter] Query:', query);
 
       finalizeQueuedMessage = async (status: 'completed' | 'failed') => {
-        if (!queuedMessageId || queuedMessageFinalized) {
-          return;
-        }
-        queuedMessageFinalized = true;
-        try {
-          if (status === 'completed') {
-            await sessionQueueService.markCompleted(agentId, actualSessionId, queuedMessageId);
-          } else {
-            await sessionQueueService.markPending(agentId, actualSessionId, queuedMessageId);
+        verboseLog(
+          `🔄 [ChatQueue] finalizeQueuedMessage called: status=${status}, queuedMessageId=${queuedMessageId}, agentId=${agentId}, sessionId=${actualSessionId}`
+        );
+
+        // Only mark the queued message if this session was processing one
+        if (queuedMessageId && !queuedMessageFinalized) {
+          queuedMessageFinalized = true;
+          try {
+            if (status === 'completed') {
+              await sessionQueueService.markCompleted(agentId, actualSessionId, queuedMessageId);
+            } else {
+              await sessionQueueService.markPending(agentId, actualSessionId, queuedMessageId);
+            }
+          } catch (error) {
+            console.warn('⚠️ [ProviderInvocationRouter] Failed to finalize queued message:', error);
           }
-        } catch (error) {
-          console.warn('⚠️ [ProviderInvocationRouter] Failed to finalize queued message:', error);
-        } finally {
-          await broadcastQueueState(agentId, actualSessionId);
-          setImmediate(() => {
-            void maybeProcessQueuedMessages(agentId, actualSessionId, 'finalize');
-          });
         }
+
+        // Always broadcast queue state and trigger processing of any pending queued messages
+        verboseLog(
+          `🔄 [ChatQueue] Broadcasting queue state and triggering queue processing for session ${actualSessionId}`
+        );
+        await broadcastQueueState(agentId, actualSessionId);
+        setImmediate(() => {
+          void maybeProcessQueuedMessages(agentId, actualSessionId, 'finalize');
+        });
       };
 
       let agentConfig: AgentConfig | undefined;

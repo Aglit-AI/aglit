@@ -21,6 +21,10 @@ export class ListTabsTool extends BaseBrowserTool {
     return 'p1_browser_list_tabs';
   }
 
+  get displayName(): string {
+    return 'List Browser Tabs';
+  }
+
   get description(): string {
     return 'List all open tabs in a browser session with their titles, URLs, and active status. Shows which tab is currently active for interaction.';
   }

@@ -6,11 +6,15 @@ import * as net from 'net';
 import * as path from 'path';
 import { tmpdir } from 'os';
 
-import type { DebuggerBreakpointInfo, DebuggerCallFrame, DebuggerState } from '@aglit-ai/types';
-import { delay, inject, singleton } from 'tsyringe';
+import type {
+  DebuggerBreakpointInfo,
+  DebuggerCallFrame,
+  DebuggerState,
+  LiveStreamController,
+} from '@aglit-ai/types';
+import { inject, singleton } from 'tsyringe';
 
 import { PathManager } from '../../utils/path-manager';
-import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 
 type DapRequest = {
   seq: number;
@@ -176,8 +180,8 @@ export class JsDebugService {
   private sessions = new Map<string, JsDebugSessionState>();
 
   constructor(
-    @inject(delay(() => LiveStreamControllerService))
-    private readonly liveStreamController: LiveStreamControllerService
+    @inject('LiveStreamControllerService')
+    private readonly liveStreamController: LiveStreamController
   ) {}
 
   async ensureSession(options: StartSessionOptions): Promise<JsDebugSessionState> {

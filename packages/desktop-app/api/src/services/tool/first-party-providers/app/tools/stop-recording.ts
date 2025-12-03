@@ -20,6 +20,10 @@ export class AppStopRecordingTool extends DesktopStopRecordingTool {
     return 'p1_app_stop_recording';
   }
 
+  get displayName(): string {
+    return 'Stop Application Recording';
+  }
+
   get description(): string {
     return 'Stop the active recording started by the app start recording tool and save the video to session assets.';
   }

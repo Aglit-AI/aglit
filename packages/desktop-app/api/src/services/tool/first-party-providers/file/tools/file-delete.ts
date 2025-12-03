@@ -25,6 +25,10 @@ export class FileDeleteTool {
     return 'p1_file_delete';
   }
 
+  get displayName(): string {
+    return 'Delete File';
+  }
+
   get description(): string {
     return `Delete a file from the filesystem.
 

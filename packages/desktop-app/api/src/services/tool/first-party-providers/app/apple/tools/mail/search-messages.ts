@@ -14,6 +14,10 @@ export class SearchMessagesTool extends BaseMailTool {
     return 'p1_app_search_messages';
   }
 
+  get displayName(): string {
+    return 'Search Messages';
+  }
+
   get description(): string {
     return 'Search messages by subject or sender in the macOS Mail app. For content search, use the glob patterns provided in results.';
   }

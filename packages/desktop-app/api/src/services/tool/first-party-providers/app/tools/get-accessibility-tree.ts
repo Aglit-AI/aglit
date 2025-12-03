@@ -17,6 +17,10 @@ export class GetAccessibilityTreeTool extends BaseDesktopTool {
     return 'p1_app_accessibility_tree';
   }
 
+  get displayName(): string {
+    return 'Get Accessibility Tree';
+  }
+
   get description(): string {
     return 'Inspect the macOS accessibility tree for a given application window using AppleScript accessibility APIs. Useful when you need to understand UI element hierarchy before automating interactions.';
   }

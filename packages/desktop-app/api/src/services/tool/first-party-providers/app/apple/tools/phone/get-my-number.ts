@@ -16,6 +16,10 @@ export class GetMyNumberTool extends BaseAppleTool {
     return 'p1_app_get_my_number';
   }
 
+  get displayName(): string {
+    return 'Get My Number';
+  }
+
   get description(): string {
     return 'Return the primary phone number from the macOS Contacts “My Card”.';
   }

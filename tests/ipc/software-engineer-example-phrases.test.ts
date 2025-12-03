@@ -87,7 +87,7 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
 
     const expectedTools = [
       'p1_terminal_open_terminal',
-      'p1_terminal_terminal_type',
+      'p1_terminal_type',
       'p1_terminal_file_write',
       'p1_terminal_file_update',
       'p1_terminal_view_terminal',
@@ -119,7 +119,7 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
       'p1_app_open',
       'p1_app_visual_analysis',
       'p1_terminal_open_terminal',
-      'p1_terminal_terminal_type',
+      'p1_terminal_type',
       'p1_terminal_file_write',
       'p1_terminal_file_update',
     ];
@@ -145,7 +145,7 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     const expectedTools = [
       'p1_app_open',
       'p1_terminal_open_terminal',
-      'p1_terminal_terminal_type',
+      'p1_terminal_type',
       'p1_terminal_file_write',
       'p1_terminal_file_update',
       'p1_terminal_view_terminal',
@@ -196,7 +196,7 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
       'p1_terminal_open_terminal',
-      'p1_terminal_terminal_type',
+      'p1_terminal_type',
       'p1_terminal_view_terminal',
       'p1_browser_open_browser',
       'p1_browser_navigate',
@@ -218,7 +218,7 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
       'p1_app_open',
       'p1_app_visual_analysis',
       'p1_terminal_open_terminal',
-      'p1_terminal_terminal_type',
+      'p1_terminal_type',
     ];
 
     console.log('\n🌉 Executing tools for FreeCad 3D rendering:');
@@ -235,7 +235,7 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     const toolsToTest = [
       'p1_app_open',
       'p1_terminal_open_terminal',
-      'p1_terminal_terminal_type',
+      'p1_terminal_type',
     ];
 
     console.log('\n🎮 Executing tools for Unity game:');

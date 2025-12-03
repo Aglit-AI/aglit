@@ -161,6 +161,10 @@ export class UserOAuthRouter {
 
       try {
         // Use Cloudflare Worker public API to refresh token (has client secrets)
+        // Add timeout to prevent hanging when management API is unavailable
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
+
         const refreshResponse = await fetch(`${getManagementApiBase()}/users/refresh-token`, {
           method: 'POST',
           headers: {
@@ -171,7 +175,10 @@ export class UserOAuthRouter {
             userEmail: session.user.email,
             provider: session.user.provider || 'google', // Default to google for backwards compatibility
           }),
+          signal: controller.signal,
         });
+
+        clearTimeout(timeoutId);
 
         if (refreshResponse.ok) {
           const tokenData = await refreshResponse.json();
@@ -816,6 +823,102 @@ export class UserOAuthRouter {
     }
   }
 
+  /**
+   * Permanently delete the authenticated account via the public API.
+   * Removes the local OAuth session after remote deletion succeeds.
+   */
+  private async deleteAccount(_req: Request, res: Response) {
+    try {
+      if (!this.unifiedStorage) {
+        await this.loadUnifiedStorage();
+      }
+
+      if (
+        !this.unifiedStorage ||
+        !this.unifiedStorage.userSessions ||
+        Object.keys(this.unifiedStorage.userSessions).length === 0
+      ) {
+        return res.status(401).json({
+          error: 'Authentication required',
+        });
+      }
+
+      let userSession = OAuthStorageHelper.getMostRecentSession(this.unifiedStorage);
+      if (!userSession) {
+        return res.status(401).json({
+          error: 'Authentication required',
+        });
+      }
+
+      try {
+        userSession = await this.refreshSessionIfNeeded(userSession);
+      } catch (error) {
+        console.warn('⚠️ [UserOAuth] Failed to refresh session before deletion:', error);
+      }
+
+      const accessToken = userSession?.tokens.accessToken;
+      if (!accessToken) {
+        return res.status(401).json({
+          error: 'Authentication required',
+        });
+      }
+
+      const managementApiBase = getManagementApiBase();
+      const remoteResponse = await fetch(`${managementApiBase}/users/me/delete-account`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: accessToken.startsWith('Bearer ') ? accessToken : `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ reason: 'desktop-app-request' }),
+        signal: AbortSignal.timeout(15000),
+      });
+
+      const rawBody = await remoteResponse.text();
+      let parsedBody: any = null;
+      if (rawBody) {
+        try {
+          parsedBody = JSON.parse(rawBody);
+        } catch {
+          parsedBody = { message: rawBody };
+        }
+      }
+
+      if (!remoteResponse.ok) {
+        return res.status(remoteResponse.status).json(
+          parsedBody || {
+            error: 'Failed to delete account',
+            message: 'The account deletion request was rejected by the server.',
+          }
+        );
+      }
+
+      if (this.unifiedStorage) {
+        this.unifiedStorage = OAuthStorageHelper.removeSession(
+          this.unifiedStorage,
+          userSession.sessionId
+        );
+        await this.persistUnifiedStorage();
+      }
+
+      res.clearCookie('session_id');
+
+      return res.json(
+        parsedBody || {
+          success: true,
+          message:
+            'Your account has been deleted. Published agent configs were removed and any active subscription will continue until the end of the current billing period.',
+        }
+      );
+    } catch (error) {
+      console.error('❌ [UserOAuth] Account deletion failed:', error);
+      return res.status(500).json({
+        error: 'Failed to delete account',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  }
+
   // Legacy helper methods removed - all OAuth storage now uses unified format
 
   /**
@@ -1076,6 +1179,13 @@ export function createUserOAuthRouter(
       method: 'POST',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['logoutUser'](req, res);
+      },
+    },
+    {
+      path: '/delete-account',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['deleteAccount'](req, res);
       },
     },
   ]);

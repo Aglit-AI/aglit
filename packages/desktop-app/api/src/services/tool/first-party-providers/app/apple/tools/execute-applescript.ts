@@ -15,6 +15,10 @@ export class ExecuteAppleScriptTool extends BaseAppleTool {
     return 'p1_app_execute_applescript';
   }
 
+  get displayName(): string {
+    return 'Execute AppleScript';
+  }
+
   get description(): string {
     return 'Execute custom Apple Script code with security validation and error handling';
   }

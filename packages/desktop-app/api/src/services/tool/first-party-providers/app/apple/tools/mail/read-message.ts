@@ -14,6 +14,10 @@ export class ReadMessageTool extends BaseMailTool {
     return 'p1_app_read_message';
   }
 
+  get displayName(): string {
+    return 'Read Message';
+  }
+
   get description(): string {
     return 'Read a specific message by its index number from the macOS Mail app.';
   }

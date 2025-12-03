@@ -15,6 +15,10 @@ export class CreateNoteTool extends BaseAppleTool {
     return 'p1_app_create_note';
   }
 
+  get displayName(): string {
+    return 'Create Note';
+  }
+
   get description(): string {
     return 'Create a new note in Apple Notes with title and content';
   }

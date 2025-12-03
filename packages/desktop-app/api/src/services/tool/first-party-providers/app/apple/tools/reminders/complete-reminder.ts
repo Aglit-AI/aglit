@@ -15,6 +15,10 @@ export class CompleteReminderTool extends BaseAppleTool {
     return 'p1_app_complete_reminder';
   }
 
+  get displayName(): string {
+    return 'Complete Reminder';
+  }
+
   get description(): string {
     return 'Mark a reminder as completed in Apple Reminders';
   }

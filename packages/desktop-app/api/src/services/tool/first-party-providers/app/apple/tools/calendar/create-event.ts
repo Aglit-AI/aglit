@@ -14,6 +14,10 @@ export class CreateCalendarEventTool extends BaseAppleTool {
     return 'p1_app_create_calendar_event';
   }
 
+  get displayName(): string {
+    return 'Create Calendar Event';
+  }
+
   get description(): string {
     return 'Create a new event in Apple Calendar with start/end times, location, and notes';
   }

@@ -58,7 +58,7 @@ export class NavigateTool extends BaseBrowserTool {
   }
 
   get autoExecute(): boolean {
-    return true; // Navigation is safe to auto-execute
+    return false; // Requires user approval
   }
 
   get inputSchema() {

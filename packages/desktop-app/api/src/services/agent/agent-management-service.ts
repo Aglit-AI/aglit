@@ -1945,10 +1945,12 @@ export class AgentManagementService {
 
       if (requiresApproval && !approvalBypassed) {
         const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
+        const toolDisplayName = tool.displayName || toolName;
         const pendingEntry: PendingApprovalEntry = {
           toolExecutionId: crypto.randomUUID(),
           agentId,
           toolName,
+          toolDisplayName,
           resolvedToolId,
           arguments: args,
           sessionId: requestSessionId,
@@ -1979,6 +1981,22 @@ export class AgentManagementService {
 
           // NOTE: We no longer kill the provider process here.
           // Instead, we poll for approval and return the result directly.
+
+          // Send push notification for tool approval
+          const toolDisplayName = tool.displayName || toolName;
+          console.log(`🔔 [AgentManagementService] Tool approval notification:`, {
+            toolId: tool.id,
+            toolName,
+            toolDisplayName,
+            hasDisplayName: !!tool.displayName,
+          });
+          await this.sendToolApprovalPushNotification(
+            agentId,
+            agentConfig.name || 'Agent',
+            requestSessionId,
+            pendingEntry.toolExecutionId,
+            toolDisplayName
+          );
         }
 
         verboseLog('⏸️ [AgentManagementService] Tool execution paused pending approval:', {
@@ -3026,6 +3044,7 @@ export class AgentManagementService {
       };
 
       fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
+      this.toolExecutionFileMap.set(pendingEntry.toolExecutionId, toolFilePath);
       verboseLog(
         `📝 [AgentManagementService] Logged pending approval to tool-use: ${toolFileName}`
       );

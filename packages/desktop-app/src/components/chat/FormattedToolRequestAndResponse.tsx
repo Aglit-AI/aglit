@@ -96,7 +96,7 @@ const TOOLS_WITH_FORMATTED_VIEW = new Set<string>([
   'p1_file_delete',
   'p1_file_view',
   'p1_terminal_open_terminal',
-  'p1_terminal_terminal_type',
+  'p1_terminal_type',
   'p1_terminal_view_terminal',
   'p1_terminal_close_terminal',
   'p1_browser_navigate',
@@ -195,7 +195,7 @@ function FormattedToolRequestAndResponseComponent({
         />
       );
 
-    case 'p1_terminal_terminal_type': {
+    case 'p1_terminal_type': {
       const meta = (
         result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
       ) as Record<string, unknown> | undefined;
