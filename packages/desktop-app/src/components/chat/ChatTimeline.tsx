@@ -1445,7 +1445,8 @@ export const ChatTimeline = memo(function ChatTimeline({
     [examplePhrases]
   );
 
-  const showStreamingBanner = false;
+  // Show the thinking banner when session is active but no messages have arrived yet
+  const showStreamingBanner = isSessionActive && !wasSessionManuallyStopped;
 
   const isCompactExampleCarousel = exampleCarouselVariant === 'compact';
   const examplePhraseCount = trimmedExamplePhrases.length;
