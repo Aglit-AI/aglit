@@ -160,7 +160,7 @@ for info in windowInfoList {
     let isOnScreen = info[kCGWindowIsOnscreen as String] as? Bool ?? false
 
     var entry: [String: Any] = [:]
-    entry["id"] = "window:\\(windowNumber):0"
+    entry["id"] = "window:" + String(windowNumber) + ":0"
     entry["windowNumber"] = windowNumber
     entry["title"] = windowName
     entry["appName"] = ownerName
