@@ -24,6 +24,8 @@
     "dev:web": "vite",
     "dev:backend": "echo 'Backend now runs in Electron - use pnpm run dev instead'",
     "dev:electron": "AGLIT_DESKTOP_DIST_DIR=packages/desktop-app/dist AGLIT_DISABLE_DIST_CACHE=1 nodemon",
+    "dev:prod": "NODE_ENV=production pnpm run rebuild && pnpm run install:electron && NODE_ENV=production AGLIT_DESKTOP_DIST_DIR=packages/desktop-app/dist AGLIT_DISABLE_DIST_CACHE=1 concurrently -k \"pnpm run dev:electron:prod\" \"wait-on tcp:49117 && pnpm run dev:web\" \"pnpm run dev:interfaces\" \"pnpm run dev:public-chat\" \"pnpm run type-check:watch\"",
+    "dev:electron:prod": "NODE_ENV=production AGLIT_DESKTOP_DIST_DIR=packages/desktop-app/dist AGLIT_DISABLE_DIST_CACHE=1 nodemon",
     "build:ui": "vite build",
     "build:electron": "tsc -p tsconfig.electron.json --noEmit && node scripts/build-electron-main.js && node scripts/build-mcp-stdio-server.js && node scripts/build-macos-helpers.js && node scripts/sync-runtime-scripts.js",
     "bundle:node": "node scripts/bundle-node.js",
