@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 
 import { Eye, FileEdit, FilePlus, FileText, Trash2 } from 'lucide-react';
 
@@ -6,35 +6,43 @@ import { CodePreview } from '../live-stream/CodePreview';
 import { SplitDiffPreview } from '../live-stream/SplitDiffPreview';
 import { shortenPath } from './helpers';
 
+// Generate a unified diff string where all lines are additions
+const generateAdditionsDiff = (filePath: string, content: string): string => {
+  if (!content) return '';
+  const lines = content.split('\n');
+  const lineCount = lines.length;
+  const header = `--- /dev/null\n+++ ${filePath}\n@@ -0,0 +1,${lineCount} @@\n`;
+  const addedLines = lines.map(line => `+${line}`).join('\n');
+  return header + addedLines;
+};
+
 interface FileWritePreviewProps {
   filePath: string;
   content: string;
   language: string | null;
 }
 
-export const FileWritePreview = memo(({ filePath, content, language }: FileWritePreviewProps) => (
-  <div className="space-y-3">
-    <div className="flex items-center gap-2 text-emerald-300">
-      <FilePlus size={16} />
-      <span className="font-medium">Creating file</span>
-    </div>
-    <div className="rounded-lg border border-slate-700/60 overflow-hidden">
-      <div className="flex items-center gap-2 px-3 py-2 bg-slate-900/80 border-b border-slate-700/60">
-        <FileText size={14} className="text-slate-400" />
-        <span className="text-xs font-mono text-slate-300" title={filePath}>
-          {shortenPath(filePath)}
-        </span>
+export const FileWritePreview = memo(({ filePath, content }: FileWritePreviewProps) => {
+  const diffText = useMemo(() => generateAdditionsDiff(filePath, content), [filePath, content]);
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 text-emerald-300">
+        <FilePlus size={16} />
+        <span className="font-medium">Creating file</span>
       </div>
-      <CodePreview
-        value={content}
-        language={language}
-        showLineNumbers
-        textSize="xs"
-        className="max-h-[400px]"
-      />
+      <div className="rounded-lg border border-slate-700/60 overflow-hidden">
+        <div className="flex items-center gap-2 px-3 py-2 bg-slate-900/80 border-b border-slate-700/60">
+          <FileText size={14} className="text-slate-400" />
+          <span className="text-xs font-mono text-slate-300" title={filePath}>
+            {shortenPath(filePath)}
+          </span>
+        </div>
+        <SplitDiffPreview diffText={diffText} className="rounded-none border-0 max-h-[400px]" />
+      </div>
     </div>
-  </div>
-));
+  );
+});
 FileWritePreview.displayName = 'FileWritePreview';
 
 interface FileUpdatePreviewProps {

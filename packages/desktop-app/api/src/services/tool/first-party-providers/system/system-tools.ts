@@ -120,6 +120,11 @@ export class SystemToolsProvider {
       inputSchema: {
         type: 'object',
         properties: {
+          finalMessage: {
+            type: 'string',
+            description:
+              'The final message to display to the user. This is the complete response that will be shown when the session ends. Should be a well-formatted summary of the work done, any results, and next steps.',
+          },
           summary: {
             type: 'string',
             description:
@@ -191,13 +196,14 @@ export class SystemToolsProvider {
             },
           },
         },
-        required: ['summary'],
+        required: ['finalMessage', 'summary'],
       },
       outputSchema: {
         type: 'object',
         properties: {
           status: { type: 'string', description: 'Feedback submission status' },
           message: { type: 'string', description: 'Confirmation message' },
+          finalMessage: { type: 'string', description: 'The final message that was displayed' },
           evaluationId: { type: 'string', description: 'ID of the stored evaluation entry' },
           evaluationEntry: {
             type: 'object',
@@ -536,6 +542,7 @@ export class SystemToolsProvider {
   ): Promise<CallToolResult> {
     try {
       const {
+        finalMessage,
         feedback,
         summary,
         toolId,
@@ -549,6 +556,19 @@ export class SystemToolsProvider {
       } = args;
       const followUpInput = camelFollowUpInput ?? (legacyFollowUpInput as unknown);
 
+      // Validate required fields
+      if (!finalMessage || typeof finalMessage !== 'string' || finalMessage.trim().length === 0) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: 'finalMessage is required when finalizing the task. Provide a well-formatted message to display to the user.',
+            },
+          ],
+          isError: true,
+        };
+      }
+
       if (!summary && !feedback) {
         return {
           content: [
@@ -559,6 +579,19 @@ export class SystemToolsProvider {
           ],
           isError: true,
         };
+      }
+
+      // Emit session_finalized event with the final message
+      if (context?.sessionId) {
+        emitEventToSession(context.sessionId, {
+          type: 'session_finalized',
+          finalMessage: finalMessage.trim(),
+          summary,
+          timestamp: new Date().toISOString(),
+        });
+        console.log(
+          `🏁 [SystemTools] Session ${context.sessionId} finalized with message (${finalMessage.length} chars)`
+        );
       }
 
       const normalizedScore = this.normalizeOverallScore(overallScore);
@@ -695,6 +728,7 @@ Thank you for helping improve the system!`;
         isError: false,
         _meta: {
           toolName: 'finalize_task',
+          finalMessage: finalMessage.trim(),
           feedback: {
             status: 'success',
             type: 'feedback',

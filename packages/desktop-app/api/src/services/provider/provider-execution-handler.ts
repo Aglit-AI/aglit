@@ -24,6 +24,7 @@ import {
   broadcastToSubscribers,
   emitEventToSession,
   getActiveProviderInvocations,
+  isSessionFinalized,
   ProviderInvocationHandle,
   registerProviderInvocation,
   unregisterProviderInvocation,
@@ -1007,6 +1008,20 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 });
               }
 
+              // Check if auto-continue should be triggered
+              // Auto-continue when:
+              // 1. Session exited successfully (code 0)
+              // 2. Session was NOT finalized (p1_system_finalize_task wasn't called)
+              // All agents must call p1_system_finalize_task to properly end a session
+              const sessionFinalized = isSessionFinalized(actualSessionId);
+              const shouldAutoContinue = success && !sessionFinalized;
+
+              if (shouldAutoContinue) {
+                console.log(
+                  `🔄 [ProviderInvocationRouter] Session ${actualSessionId} ended without finalization - auto-continue available`
+                );
+              }
+
               safeWrite({
                 type: 'session_stop',
                 success,
@@ -1016,6 +1031,11 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 sessionId: actualSessionId,
                 agentId,
                 status: 'ended',
+                // Include auto-continue flag so frontend can handle continuation
+                autoContinue: shouldAutoContinue,
+                autoContinueReason: shouldAutoContinue
+                  ? 'Session ended without calling p1_system_finalize_task'
+                  : undefined,
               });
 
               // Send push notification for session completion

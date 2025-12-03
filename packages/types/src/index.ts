@@ -55,11 +55,12 @@ export type {
   BackgroundToolOutput,
   ToolExecutionOptions,
   SystemTool,
+  FinalizationTool,
   GoogleContact,
   ContactSearchResult,
 } from './tool-types';
 
-export { SYSTEM_TOOLS } from './tool-types';
+export { FINALIZATION_TOOLS, isFinalizationTool, SYSTEM_TOOLS } from './tool-types';
 
 // Tool-specific types
 export * from './tools/auth';

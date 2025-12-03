@@ -13,6 +13,7 @@ import {
   AgentVersionDelta,
   AgentVersionHistory,
   CallToolResult,
+  isFinalizationTool,
   JSONRPCResponse,
   VersionChange,
 } from '@aglit-ai/types';
@@ -23,6 +24,8 @@ import {
   clearUserCancelledFlag,
   emitEventToSession,
   getActiveProviderInvocations,
+  markSessionFinalized,
+  setSessionPendingApproval,
   wasSessionUserCancelled,
 } from '../chat/chat-orchestrator-service';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
@@ -1968,6 +1971,9 @@ export class AgentManagementService {
         const pausedAction = toSessionPausedAction(pendingEntry);
 
         if (requestSessionId) {
+          // Update the active session's pending approval status for SSE broadcast
+          setSessionPendingApproval(requestSessionId, true);
+
           const emitted = emitEventToSession(requestSessionId, {
             type: 'paused_action_created',
             data: pausedAction,
@@ -2233,6 +2239,14 @@ export class AgentManagementService {
         this.unregisterActiveToolExecution(requestSessionId, toolExecutionId);
       }
       verboseLog(`✅ [AgentManagementService] Tool execution completed: ${toolName}`);
+
+      // Track finalization tool calls for auto-continue logic
+      if (requestSessionId && isFinalizationTool(toolName)) {
+        markSessionFinalized(requestSessionId);
+        verboseLog(
+          `🏁 [AgentManagementService] Session ${requestSessionId} marked as finalized via ${toolName}`
+        );
+      }
 
       emitToolEvent('tool_complete', {
         id: toolExecutionId,

@@ -159,14 +159,30 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.use(cookieParser());
 
   // CORS for all remote access endpoints
+  // When credentials: 'include' is used by clients, we must:
+  // 1. Echo back the Origin header (not use '*')
+  // 2. Set Access-Control-Allow-Credentials: true
   app.use((req, res, next) => {
+    const origin = req.headers.origin || '*';
     res.set({
-      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers':
-        'Content-Type, Authorization, x-api-key, mcp-protocol-version, Mcp-Session-Id, x-requested-with, accept',
+      'Access-Control-Allow-Headers': [
+        'Content-Type',
+        'Authorization',
+        'X-Aglit-Authorization',
+        'X-Aglit-Remote-Session',
+        'x-aglit-agent-id',
+        'x-aglit-request-nonce',
+        'x-aglit-request-signature',
+        'x-api-key',
+        'mcp-protocol-version',
+        'Mcp-Session-Id',
+        'x-requested-with',
+        'accept',
+      ].join(', '),
       'Access-Control-Expose-Headers': 'Mcp-Session-Id, mcp-protocol-version',
-      'Access-Control-Allow-Credentials': 'false',
+      'Access-Control-Allow-Credentials': 'true',
     });
     if (req.method === 'OPTIONS') {
       return res.sendStatus(200);
