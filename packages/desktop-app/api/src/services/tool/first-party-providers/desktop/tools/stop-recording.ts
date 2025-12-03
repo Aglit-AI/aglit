@@ -22,6 +22,10 @@ export class StopRecordingTool extends BaseDesktopTool {
     return 'p1_desktop_stop_recording';
   }
 
+  get displayName(): string {
+    return 'Stop Desktop Recording';
+  }
+
   get description(): string {
     return 'Stop the active screen recording and save the video file. The recording must have been started with start_recording.';
   }

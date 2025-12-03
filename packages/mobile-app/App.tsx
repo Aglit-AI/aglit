@@ -7,6 +7,7 @@ import type {
 } from 'react-native';
 import {
   ActivityIndicator,
+  Alert,
   Animated,
   Dimensions,
   Easing,
@@ -113,6 +114,7 @@ const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
 const USER_EMAIL_STORAGE_KEY = 'aglit_user_email';
 const PUSH_TOKEN_STORAGE_KEY = 'aglit_push_token';
 const OAUTH_PROVIDER_STORAGE_KEY = 'aglit_oauth_provider';
+const CSRF_TOKEN_STORAGE_KEY = 'aglit_csrf_token';
 const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000; // 55 minutes
 const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry
 const AGENTS_PER_ROW = 2;
@@ -262,6 +264,7 @@ type AuthPayload = {
   accessToken?: string | null;
   accessTokenExpiresAt?: number | string | null;
   refreshToken?: string | null;
+  csrfToken?: string | null;
   user?: { email?: string | null };
   userEmail?: string | null;
 };
@@ -352,6 +355,7 @@ type FetchRetryOptions = {
   retryOnStatuses?: number[];
   skipStatuses?: number[];
   onRetry?: (attempt: number, response?: Response | null, error?: unknown) => Promise<void> | void;
+  onAccountDeleted?: () => Promise<void> | void;
 };
 
 const DEFAULT_FETCH_RETRY_ATTEMPTS = 3;
@@ -395,6 +399,14 @@ const fetchWithRetry = async (
       const requestInit = rawInit ? { ...rawInit, headers } : undefined;
 
       response = await fetch(input as any, requestInit);
+
+      // Check if account was deleted (403 Forbidden indicates auth failure/account deleted)
+      if (response.status === 403 && typeof options.onAccountDeleted === 'function') {
+        console.warn('[fetchWithRetry] Account no longer exists (403), triggering logout...');
+        await options.onAccountDeleted();
+        return response;
+      }
+
       const shouldRetryStatus =
         response.status >= 400 &&
         response.status <= 599 &&
@@ -685,6 +697,7 @@ export default function App(): JSX.Element {
   const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshTokenRef = useRef<string | null>(null);
   const oauthProviderRef = useRef<'google' | 'apple'>('google');
+  const csrfTokenRef = useRef<string | null>(null);
   const accessExpiryRef = useRef<number | null>(null);
   const refreshAccessTokenRef = useRef<() => Promise<void> | void>();
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
@@ -750,6 +763,7 @@ export default function App(): JSX.Element {
   const [showProviderDropdown, setShowProviderDropdown] = useState(false);
   const [providerSettingsLoading, setProviderSettingsLoading] = useState(false);
   const [providerSettingsError, setProviderSettingsError] = useState<string | null>(null);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const refreshingRef = useRef(false);
   const mainScrollViewRef = useRef<ScrollViewType | null>(null);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
@@ -1201,6 +1215,27 @@ export default function App(): JSX.Element {
                 </View>
               </View>
 
+              {/* Data Section */}
+              <View style={styles.dataSection}>
+                <View style={styles.dataSectionHeader}>
+                  <Text style={styles.dataSectionTitle}>Data</Text>
+                </View>
+                <TouchableOpacity
+                  style={[
+                    styles.deleteAccountButton,
+                    isDeletingAccount && styles.deleteAccountButtonDisabled,
+                  ]}
+                  onPress={confirmDeleteAccount}
+                  disabled={isDeletingAccount}
+                >
+                  {isDeletingAccount ? (
+                    <ActivityIndicator size="small" color="#fee2e2" />
+                  ) : (
+                    <Text style={styles.deleteAccountButtonText}>Delete Account</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+
               <TouchableOpacity style={styles.signOutButton} onPress={handleAccountSignOut}>
                 <LogOut size={18} color="#f87171" strokeWidth={2.2} />
                 <Text style={styles.signOutLabel}>Sign out</Text>
@@ -1330,14 +1365,30 @@ export default function App(): JSX.Element {
 
   const buildAuthHeaders = useCallback((): Record<string, string> => {
     const token = accessTokenRef.current;
+    const csrfToken = csrfTokenRef.current;
+
+    console.log('[buildAuthHeaders] Token:', token ? 'present' : 'missing');
+    console.log('[buildAuthHeaders] CSRF token:', csrfToken ? csrfToken : 'missing');
+
     if (!token || token.length === 0) {
       return {};
     }
+
     const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
-    return {
+    const headers: Record<string, string> = {
       Authorization: bearerToken,
       'X-Aglit-Authorization': bearerToken,
     };
+
+    // Add CSRF token for non-GET requests
+    if (csrfToken && csrfToken.length > 0) {
+      headers['X-AGLIT-CSRF'] = csrfToken;
+      console.log('[buildAuthHeaders] Added X-AGLIT-CSRF header');
+    } else {
+      console.warn('[buildAuthHeaders] No CSRF token available - request will fail!');
+    }
+
+    return headers;
   }, []);
 
   const refreshAccessTokenSafely = useCallback(async () => {
@@ -1398,6 +1449,7 @@ export default function App(): JSX.Element {
                 await refreshAccessTokenSafely();
               }
             },
+            onAccountDeleted: handleAccountDeleted,
           }
         );
 
@@ -1931,6 +1983,7 @@ true;
     async (message?: string) => {
       refreshTokenRef.current = null;
       accessExpiryRef.current = null;
+      csrfTokenRef.current = null;
       clearRefreshTimer();
       cancelPendingChatSchedule();
       pendingChatTargetRef.current = null;
@@ -1950,11 +2003,18 @@ true;
       await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
       await SecureStore.deleteItemAsync(USER_EMAIL_STORAGE_KEY);
       await SecureStore.deleteItemAsync(OAUTH_PROVIDER_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(CSRF_TOKEN_STORAGE_KEY);
       oauthProviderRef.current = 'google';
       updateAccessToken(null);
     },
     [cancelPendingChatSchedule, clearRefreshTimer, closeChatModal, updateAccessToken]
   );
+
+  // Global handler for when account no longer exists (triggered by 403 Forbidden)
+  const handleAccountDeleted = useCallback(async () => {
+    console.warn('[handleAccountDeleted] Account no longer exists, logging out...');
+    await clearAuthState('Your account no longer exists. Please sign in again.');
+  }, [clearAuthState]);
 
   const applyAuthPayload = useCallback(
     async (payload: AuthPayload) => {
@@ -2134,11 +2194,17 @@ true;
         const storedRefreshToken = await SecureStore.getItemAsync(REFRESH_TOKEN_STORAGE_KEY);
         const storedEmail = await SecureStore.getItemAsync(USER_EMAIL_STORAGE_KEY);
         const storedProvider = await SecureStore.getItemAsync(OAUTH_PROVIDER_STORAGE_KEY);
+        const storedCsrfToken = await SecureStore.getItemAsync(CSRF_TOKEN_STORAGE_KEY);
+
         if (storedEmail) {
           setUserEmail(storedEmail);
         }
         if (storedProvider === 'google' || storedProvider === 'apple') {
           oauthProviderRef.current = storedProvider;
+        }
+        if (storedCsrfToken) {
+          csrfTokenRef.current = storedCsrfToken;
+          console.log('[auth] Restored CSRF token from storage');
         }
         if (storedRefreshToken) {
           refreshTokenRef.current = storedRefreshToken;
@@ -2166,11 +2232,16 @@ true;
 
   const finalizeWithAuthorizationCode = useCallback(
     async (authorizationCode: string) => {
+      console.log('[auth] finalizeWithAuthorizationCode starting...');
+      console.log('[auth] API_BASE_URL:', API_BASE_URL);
+
       const oauthRequest: CreateUserWithOAuthRequest = {
         provider: 'google',
         authorizationCode,
         redirectUri: GOOGLE_OAUTH_REDIRECT_URI,
       };
+
+      console.log('[auth] Making OAuth exchange request...');
       const exchangeResponse = await fetchWithRetry(
         `${API_BASE_URL}/users/create-with-oauth`,
         () => ({
@@ -2180,13 +2251,16 @@ true;
           body: JSON.stringify(oauthRequest),
         }),
         {
-          onRetry: async (_, res) => {
+          onRetry: async (attempt, res) => {
+            console.log(`[auth] OAuth exchange retry attempt ${attempt}, status: ${res?.status}`);
             if (res?.status === 401) {
               await refreshAccessTokenSafely();
             }
           },
         }
       );
+
+      console.log('[auth] OAuth exchange response received, status:', exchangeResponse.status);
 
       if (!exchangeResponse.ok) {
         const reason = await exchangeResponse.text();
@@ -2195,15 +2269,24 @@ true;
       }
 
       const payload: AuthPayload = await exchangeResponse.json();
+      console.log('[auth] OAuth exchange successful, applying auth payload...');
+
+      // Extract and store CSRF token from payload
+      if (payload.csrfToken) {
+        csrfTokenRef.current = payload.csrfToken;
+        await SecureStore.setItemAsync(CSRF_TOKEN_STORAGE_KEY, payload.csrfToken);
+        console.log('[auth] CSRF token extracted and stored');
+      } else {
+        console.warn('[auth] No CSRF token found in OAuth response');
+      }
+
       // Store the OAuth provider for token refresh
       oauthProviderRef.current = 'google';
       await SecureStore.setItemAsync(OAUTH_PROVIDER_STORAGE_KEY, 'google');
       await applyAuthPayload(payload);
       scheduleRefresh(accessExpiryRef.current);
       setAuthError(null);
-      if (__DEV__) {
-        console.log('[auth] OAuth exchange succeeded, auth state updated.');
-      }
+      console.log('[auth] OAuth exchange completed, auth state updated.');
     },
     [applyAuthPayload, scheduleRefresh, buildAuthHeaders, refreshAccessTokenSafely]
   );
@@ -2247,11 +2330,35 @@ true;
         throw new Error(reason || 'Failed to complete Apple Sign In.');
       }
 
-      const payload: AuthPayload = await exchangeResponse.json();
+      const payload: AuthPayload & { sessionId?: string } = await exchangeResponse.json();
+      console.log('[auth] Apple OAuth exchange successful, applying auth payload...', {
+        hasSessionId: !!payload.sessionId,
+        hasRefreshToken: !!payload.refreshToken,
+        hasCsrfToken: !!payload.csrfToken,
+      });
+
+      // Extract and store CSRF token from payload
+      if (payload.csrfToken) {
+        csrfTokenRef.current = payload.csrfToken;
+        await SecureStore.setItemAsync(CSRF_TOKEN_STORAGE_KEY, payload.csrfToken);
+        console.log('[auth] CSRF token extracted and stored');
+      } else {
+        console.warn('[auth] No CSRF token found in Apple OAuth response');
+      }
+
       // Store the OAuth provider for token refresh
       oauthProviderRef.current = 'apple';
       await SecureStore.setItemAsync(OAUTH_PROVIDER_STORAGE_KEY, 'apple');
       await applyAuthPayload(payload);
+
+      // For Apple Sign In, session is valid even without refresh token
+      // (iOS native auth may not provide a refresh token, but sessionId indicates valid auth)
+      if (payload.sessionId && !payload.refreshToken) {
+        console.log('[auth] Apple Sign In: no refresh token, but session is valid via sessionId');
+        setHasSession(true);
+        setIsRestoringSession(false);
+      }
+
       scheduleRefresh(accessExpiryRef.current);
       setAuthError(null);
       if (__DEV__) {
@@ -2410,6 +2517,94 @@ true;
     void handleSignOut();
   }, [closeAccountDrawer, handleSignOut]);
 
+  const deleteAccount = useCallback(async () => {
+    if (!hasSession) {
+      Alert.alert('Sign in required', 'You need to sign in before deleting your account.');
+      return;
+    }
+    if (isDeletingAccount) {
+      return;
+    }
+
+    setIsDeletingAccount(true);
+    try {
+      const response = await fetchWithRetry(
+        `${API_BASE_URL}/users/me/delete-account`,
+        () => ({
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...buildAuthHeaders(),
+          },
+          credentials: 'include',
+          body: JSON.stringify({ reason: 'mobile-app-request' }),
+        }),
+        {
+          onRetry: async (_attempt, res) => {
+            if (res?.status === 401) {
+              await refreshAccessTokenSafely();
+            }
+          },
+        }
+      );
+
+      const contentType = response.headers.get('content-type') || '';
+      let message =
+        'Your account was deleted. Published agents were removed and any active subscription will remain active until the end of the current billing period.';
+
+      if (contentType.includes('application/json')) {
+        const data = await response.json();
+        if (data?.message) {
+          message = data.message;
+        }
+        if (!response.ok) {
+          throw new Error(data?.error || message);
+        }
+      } else {
+        const text = await response.text();
+        if (text) {
+          message = text;
+        }
+        if (!response.ok) {
+          throw new Error(message || `HTTP ${response.status}`);
+        }
+      }
+
+      // Sign out the user after successful deletion
+      await clearAuthState();
+      // Show success message after user is signed out
+      setTimeout(() => {
+        Alert.alert('Account Deleted', message);
+      }, 300);
+    } catch (error) {
+      console.error('[Account] Failed to delete account', error);
+      Alert.alert(
+        'Unable to Delete Account',
+        error instanceof Error ? error.message : 'Please try again later.'
+      );
+      // Close the drawer even on error so user isn't stuck
+      setShowAccountDrawer(false);
+    } finally {
+      setIsDeletingAccount(false);
+    }
+  }, [hasSession, isDeletingAccount, buildAuthHeaders, refreshAccessTokenSafely, clearAuthState]);
+
+  const confirmDeleteAccount = useCallback(() => {
+    if (!hasSession) {
+      Alert.alert('Sign in required', 'You need to sign in before deleting your account.');
+      return;
+    }
+
+    Alert.alert(
+      'Delete your account?',
+      'This permanently deletes your Aglit account, removes all published agent configs, and cancels your subscription at the end of the current billing period.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete account', style: 'destructive', onPress: () => void deleteAccount() },
+      ]
+    );
+  }, [deleteAccount, hasSession]);
+
   const AGENT_BUILDER_ID = 'agent-builder';
   const TASK_BUILDER_ID = 'task-builder';
   const TOOL_BUILDER_ID = 'tool-builder';
@@ -2467,6 +2662,7 @@ true;
               await refreshAccessTokenSafely();
             }
           },
+          onAccountDeleted: handleAccountDeleted,
         }
       );
 
@@ -2563,6 +2759,7 @@ true;
                 await refreshAccessTokenSafely();
               }
             },
+            onAccountDeleted: handleAccountDeleted,
           }
         );
 
@@ -4821,6 +5018,41 @@ const styles = StyleSheet.create({
   signOutLabel: {
     color: '#fca5a5',
     fontWeight: '600',
+    fontSize: 13,
+  },
+  dataSection: {
+    marginTop: 16,
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(71,85,105,0.4)',
+    backgroundColor: 'rgba(15,23,42,0.6)',
+    gap: 12,
+  },
+  dataSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  dataSectionTitle: {
+    color: '#f1f5f9',
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  deleteAccountButton: {
+    paddingVertical: 10,
+    borderRadius: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(248,113,113,0.5)',
+    backgroundColor: 'rgba(239,68,68,0.4)',
+  },
+  deleteAccountButtonDisabled: {
+    opacity: 0.6,
+  },
+  deleteAccountButtonText: {
+    color: '#fee2e2',
+    fontWeight: '700',
     fontSize: 13,
   },
   // Provider Settings Styles

@@ -357,7 +357,7 @@ process.on('unhandledRejection', reason => {
       '-scheme',
       'AglitAI',
       '-configuration',
-      'Debug',
+      'Release',
       '-destination',
       destination,
       '-derivedDataPath',
@@ -379,7 +379,7 @@ process.on('unhandledRejection', reason => {
       derivedDataPath,
       'Build',
       'Products',
-      'Debug-iphoneos',
+      'Release-iphoneos',
       'AglitAI.app'
     );
     if (!fs.existsSync(appPath)) {

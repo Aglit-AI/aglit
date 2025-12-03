@@ -42,6 +42,10 @@ export class AppViewTool extends BaseDesktopTool {
     return 'p1_app_view';
   }
 
+  get displayName(): string {
+    return 'View Application';
+  }
+
   get description(): string {
     return 'Capture screenshots of macOS app windows with visual element detection. Returns structured JSON with window data, screenshot paths, and vision analysis results.\n\nNote: System-level dialogs (file pickers, permission prompts, system preferences) may not be captured by app tools. For these, use desktop tools (p1_desktop_view) which capture the entire screen.';
   }

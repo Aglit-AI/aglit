@@ -15,6 +15,10 @@ export class DeleteNoteTool extends BaseAppleTool {
     return 'p1_app_delete_note';
   }
 
+  get displayName(): string {
+    return 'Delete Note';
+  }
+
   get description(): string {
     return 'Delete a note from Apple Notes';
   }

@@ -10,7 +10,7 @@ import {
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import type { LiveStream } from '@aglit-ai/types';
+import type { LiveStream, LiveStreamController } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
@@ -18,7 +18,6 @@ import { DefaultAgentService } from '../agent/default-agent-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PerformanceMetricsService } from '../core/performance-metrics-service';
 import { WarmSessionManager } from '../core/warm-session-manager';
-import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -105,7 +104,8 @@ export class ChatHistoryService {
 
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager,
-    @inject(LiveStreamControllerService) private liveStreamController: LiveStreamControllerService,
+    @inject('LiveStreamControllerService')
+    private liveStreamController: LiveStreamController,
     @inject('WarmSessionManager') private warmSessionManager?: WarmSessionManager,
     @inject(PerformanceMetricsService) private performanceMetrics?: PerformanceMetricsService
   ) {}

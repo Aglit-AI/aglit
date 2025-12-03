@@ -15,6 +15,10 @@ export class ListNotesTool extends BaseAppleTool {
     return 'p1_app_list_notes';
   }
 
+  get displayName(): string {
+    return 'List Notes';
+  }
+
   get description(): string {
     return 'List notes from a specific folder in Apple Notes';
   }

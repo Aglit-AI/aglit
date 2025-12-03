@@ -17,6 +17,10 @@ export class DesktopViewTool extends BaseDesktopTool {
     return 'p1_desktop_view';
   }
 
+  get displayName(): string {
+    return 'View Desktop';
+  }
+
   get description(): string {
     return 'Capture screenshots of all desktop displays with visual element detection. Returns structured UI data (index.json) without AI analysis. Use this for fast snapshots when you need element coordinates but not LLM interpretation.';
   }

@@ -45,6 +45,7 @@ interface AppleUserInfo {
   emailVerified: boolean;
   firstName?: string;
   lastName?: string;
+  matchedClientId?: string; // The audience from the identity token (Services ID or Bundle ID)
 }
 
 interface AppleTokenResponse {
@@ -599,10 +600,12 @@ export class AuthorizationService {
   /**
    * Verify Apple identity token and extract user info.
    * Apple identity tokens are JWTs signed by Apple's keys.
+   * @param expectedClientIds - Can be a single client ID string or array of valid client IDs
+   *                            (e.g., Services ID for web, Bundle ID for iOS native)
    */
   async verifyAppleIdentityToken(
     identityToken: string,
-    expectedClientId: string
+    expectedClientIds: string | string[]
   ): Promise<AppleUserInfo | null> {
     try {
       // Decode header to get key ID
@@ -655,10 +658,11 @@ export class AuthorizationService {
         return null;
       }
 
-      // Validate audience (client ID)
-      if (payload.aud !== expectedClientId) {
+      // Validate audience (client ID) - accept any of the valid client IDs
+      const validIds = Array.isArray(expectedClientIds) ? expectedClientIds : [expectedClientIds];
+      if (!payload.aud || !validIds.includes(payload.aud)) {
         console.error('❌ [AuthService] Apple token audience mismatch', {
-          expected: expectedClientId,
+          expected: validIds,
           received: payload.aud,
         });
         return null;
@@ -682,12 +686,14 @@ export class AuthorizationService {
         sub: payload.sub.substring(0, 8) + '...',
         email: payload.email,
         emailVerified,
+        matchedClientId: payload.aud,
       });
 
       return {
         id: payload.sub,
         email: payload.email,
         emailVerified,
+        matchedClientId: payload.aud,
       };
     } catch (error) {
       console.error('❌ [AuthService] Error verifying Apple identity token:', error);

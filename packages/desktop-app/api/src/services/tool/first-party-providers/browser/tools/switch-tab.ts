@@ -21,6 +21,10 @@ export class SwitchTabTool extends BaseBrowserTool {
     return 'p1_browser_switch_tab';
   }
 
+  get displayName(): string {
+    return 'Switch Browser Tab';
+  }
+
   get description(): string {
     return 'Switch to a specific tab by its index in a browser session. The tab becomes active for subsequent browser actions.';
   }

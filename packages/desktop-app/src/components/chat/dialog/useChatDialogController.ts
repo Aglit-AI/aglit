@@ -1127,7 +1127,7 @@ type ChatDialogController = {
   canSend: boolean;
   sessionMessages: SessionConversation['messages'];
   approvalToolName: string;
-  handleApproveTool: (toolExecutionId: string) => Promise<void>;
+  handleApproveTool: (toolExecutionId: string, options?: { silent?: boolean }) => Promise<void>;
   handleRejectTool: (toolExecutionId: string) => Promise<void>;
   handleSendMessage: (options?: { attachment?: AttachmentPayload | null }) => Promise<void>;
   handleExamplePhraseClick: (phrase: string) => void;
@@ -1267,6 +1267,8 @@ export function useChatDialogController({
   const activeStreamControllerRef = useRef<AbortController | null>(null);
   const approvalTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const forkHydratedRef = useRef(false);
+  // Track which approval notifications have been shown to prevent duplicates
+  const shownApprovalNotificationsRef = useRef<Set<string>>(new Set());
   const sessionEventsRef = useRef<Record<string, SessionEvent[]>>({});
   const processedEventCountsRef = useRef<Record<string, number>>({});
   const liveProcessedEventBufferRef = useRef<Record<string, Set<string>>>({});
@@ -1594,6 +1596,8 @@ export function useChatDialogController({
       // Backend manages session state via SSE
       if (sessionIdRef.current === targetSessionId) {
         setCurrentSession(conversation);
+        // Don't restore pending approvals from saved state - they should only come from SSE events
+        // Restoring them causes duplicate notifications when the conversation is rebuilt (e.g., after sending a follow-up message)
       }
       const end =
         typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -2504,8 +2508,9 @@ export function useChatDialogController({
   }, [onClose]);
 
   const handleApproveTool = useCallback(
-    async (toolExecutionId: string) => {
+    async (toolExecutionId: string, options?: { silent?: boolean }) => {
       if (!pendingToolApproval) return;
+      const silent = options?.silent ?? false;
       try {
         setApprovingToolId(toolExecutionId);
         setPendingToolApproval(prev => {
@@ -2536,15 +2541,21 @@ export function useChatDialogController({
           );
           setApprovingToolId(null);
           setPendingToolApproval(null);
-          showError(
-            'Tool execution timed out. The approval may have been processed but no response was received.'
-          );
+          if (!silent) {
+            showError(
+              'Tool execution timed out. The approval may have been processed but no response was received.'
+            );
+          }
         }, 60000); // 60 second timeout
 
-        info('Tool approved. Waiting for results…');
+        if (!silent) {
+          info('Tool approved. Waiting for results…');
+        }
       } catch (error) {
         console.error('❌ Failed to approve tool', error);
-        showError('Unable to approve tool. Please try again.');
+        if (!silent) {
+          showError('Unable to approve tool. Please try again.');
+        }
         setPendingToolApproval(prev => {
           const next =
             prev && prev.id === toolExecutionId ? { ...prev, status: 'pending' as const } : prev;
@@ -2676,6 +2687,10 @@ export function useChatDialogController({
             void hydrateSessionLiveStreams(streamsAgentId, trackedSessionId, { force: true });
           }
         });
+
+        // Refresh queue state after session stops (queue events may not have been delivered)
+        void refreshQueuedMessages(trackedSessionId);
+
         // Backend manages completion status via SSE
         return;
       }
@@ -2935,18 +2950,46 @@ export function useChatDialogController({
         setPendingToolApproval(pausedAction);
 
         // Show desktop notification for tool approval (Electron or Web)
-        const toolName = pausedAction.tool?.name || 'a tool';
+        // Prevent duplicate notifications by tracking approval IDs
+        const approvalId = pausedAction.id;
+        console.log('📢 [ChatDialogController] Tool approval notification check:', {
+          approvalId,
+          alreadyShown: shownApprovalNotificationsRef.current.has(approvalId),
+          hasElectronAPI: !!window.electronAPI?.showNotification,
+        });
+
+        if (shownApprovalNotificationsRef.current.has(approvalId)) {
+          console.log(
+            '🔕 [ChatDialogController] Skipping duplicate notification for approval:',
+            approvalId
+          );
+          return;
+        }
+        shownApprovalNotificationsRef.current.add(approvalId);
+
+        const toolName = pausedAction.tool?.displayName || pausedAction.tool?.name || 'a tool';
         const displayAgentName = resolvedAgent?.name || 'Agent';
         const notificationTitle = 'Tool Approval Required';
         const notificationBody = `${displayAgentName} needs your approval to use ${toolName}.`;
 
         if (window.electronAPI?.showNotification) {
           // Electron desktop app
-          window.electronAPI.showNotification({
+          console.log('📢 [ChatDialogController] Requesting desktop notification:', {
             title: notificationTitle,
             body: notificationBody,
-            silent: false,
           });
+          window.electronAPI
+            .showNotification({
+              title: notificationTitle,
+              body: notificationBody,
+              silent: false,
+            })
+            .then(result => {
+              console.log('📢 [ChatDialogController] Notification result:', result);
+            })
+            .catch(error => {
+              console.error('📢 [ChatDialogController] Notification error:', error);
+            });
         } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
           // Web browser with permission granted - create notification with click handler
           const chatUrl = `${window.location.origin}/chat?agentId=${encodeURIComponent(agentId)}&sessionId=${encodeURIComponent(trackedSessionId)}`;
@@ -3192,6 +3235,7 @@ export function useChatDialogController({
       markSessionEnded,
       rebuildConversationFromEvents,
       consumePendingClientMessage,
+      refreshQueuedMessages,
     ]
   );
 

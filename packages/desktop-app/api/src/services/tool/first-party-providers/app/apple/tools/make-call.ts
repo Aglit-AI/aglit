@@ -15,6 +15,10 @@ export class MakeCallTool extends BaseAppleTool {
     return 'p1_app_make_call';
   }
 
+  get displayName(): string {
+    return 'Make Call';
+  }
+
   get description(): string {
     return 'Make a phone call or FaceTime call to a contact using macOS Phone or FaceTime apps';
   }

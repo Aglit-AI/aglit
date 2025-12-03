@@ -20,6 +20,10 @@ export class SetWindowBoundsTool extends BaseDesktopTool {
     return 'p1_app_set_bounds';
   }
 
+  get displayName(): string {
+    return 'Set Window Bounds';
+  }
+
   get description(): string {
     return 'Moves and/or resizes an application window. Use this to ensure windows are visible on-screen or to adjust their size. Coordinates are in screen space (top-left origin).';
   }

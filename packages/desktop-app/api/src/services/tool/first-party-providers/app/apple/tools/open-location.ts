@@ -15,6 +15,10 @@ export class OpenLocationTool extends BaseAppleTool {
     return 'p1_app_open_location';
   }
 
+  get displayName(): string {
+    return 'Open Location';
+  }
+
   get description(): string {
     return 'Open a specific location in Apple Maps';
   }

@@ -15,6 +15,10 @@ export class DeleteReminderTool extends BaseAppleTool {
     return 'p1_app_delete_reminder';
   }
 
+  get displayName(): string {
+    return 'Delete Reminder';
+  }
+
   get description(): string {
     return 'Delete a reminder from Apple Reminders';
   }

@@ -19,6 +19,10 @@ export class DragTool extends BaseDesktopTool {
     return 'p1_desktop_drag';
   }
 
+  get displayName(): string {
+    return 'Drag on Desktop';
+  }
+
   get description(): string {
     return 'Drag from start coordinates to end coordinates on the desktop. Useful for drag-and-drop operations, reordering items, or moving UI elements. Use get_displays to see display bounds and get_cursor_position to find coordinates.';
   }

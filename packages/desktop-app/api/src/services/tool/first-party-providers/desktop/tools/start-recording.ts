@@ -23,6 +23,10 @@ export class StartRecordingTool extends BaseDesktopTool {
     return 'p1_desktop_start_recording';
   }
 
+  get displayName(): string {
+    return 'Start Desktop Recording';
+  }
+
   get description(): string {
     return 'Start recording the screen. Use stop_recording to end the recording and save the video file. Recording continues until stopped.';
   }

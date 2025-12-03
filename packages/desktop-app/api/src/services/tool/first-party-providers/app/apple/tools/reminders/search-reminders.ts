@@ -15,6 +15,10 @@ export class SearchRemindersTool extends BaseAppleTool {
     return 'p1_app_search_reminders';
   }
 
+  get displayName(): string {
+    return 'Search Reminders';
+  }
+
   get description(): string {
     return 'Search for reminders by text or notes in Apple Reminders';
   }

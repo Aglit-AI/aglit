@@ -19,6 +19,10 @@ export class MoveCursorTool extends BaseDesktopTool {
     return 'p1_desktop_move_cursor';
   }
 
+  get displayName(): string {
+    return 'Move Cursor';
+  }
+
   get description(): string {
     return 'Move the mouse cursor to specific x,y coordinates without clicking. Works across all displays in the unified coordinate space. Use get_displays to see display bounds.';
   }

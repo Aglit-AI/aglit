@@ -23,6 +23,10 @@ export class DesktopScrollTool extends BaseDesktopTool {
     return 'p1_desktop_scroll';
   }
 
+  get displayName(): string {
+    return 'Scroll on Desktop';
+  }
+
   get description(): string {
     return 'Scroll anywhere on the desktop. Useful for panning long documents, image viewers, or canvas surfaces when no specific app context is required.';
   }

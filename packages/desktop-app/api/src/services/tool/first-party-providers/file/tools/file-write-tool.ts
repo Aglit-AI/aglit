@@ -28,6 +28,10 @@ export class FileWriteTool {
     return 'p1_file_write';
   }
 
+  get displayName(): string {
+    return 'Write File';
+  }
+
   get description(): string {
     return `Create a new file with the provided content. Errors if file already exists.
 

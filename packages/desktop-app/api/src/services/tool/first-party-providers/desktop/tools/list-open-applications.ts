@@ -20,6 +20,10 @@ export class ListOpenApplicationsTool extends BaseDesktopTool {
     return 'p1_desktop_list_open_applications';
   }
 
+  get displayName(): string {
+    return 'List Open Applications';
+  }
+
   get description(): string {
     return 'List the applications that are currently running, including which one is frontmost. Useful before capturing screenshots or sending automation commands.';
   }

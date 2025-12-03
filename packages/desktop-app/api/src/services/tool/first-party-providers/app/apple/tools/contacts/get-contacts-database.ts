@@ -14,6 +14,10 @@ export class GetContactsDatabaseTool extends BaseAppleTool {
     return 'p1_app_get_contacts_database';
   }
 
+  get displayName(): string {
+    return 'Get Contacts Database';
+  }
+
   get description(): string {
     return 'Get the file path to the macOS Contacts SQLite database. Use with Read tool or sqlite3 via Bash to query contacts directly.';
   }

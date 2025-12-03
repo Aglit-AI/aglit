@@ -21,6 +21,10 @@ export class FocusBrowserTool extends BaseBrowserTool {
     return 'p1_browser_focus_browser';
   }
 
+  get displayName(): string {
+    return 'Focus Browser Window';
+  }
+
   get description(): string {
     return 'Bring the browser window to the foreground. Use this when encountering interaction issues, stale sessions, or when the browser needs user attention. Particularly helpful when automated actions are blocked or when manual user interaction may be needed.';
   }

@@ -6,6 +6,7 @@ export interface PendingApprovalEntry {
   toolExecutionId: string;
   agentId: string;
   toolName: string;
+  toolDisplayName?: string;
   resolvedToolId: string;
   arguments: Record<string, any>;
   sessionId?: string;
@@ -227,6 +228,7 @@ export function toSessionPausedAction(entry: PendingApprovalEntry): SessionPause
     sessionId: entry.sessionId,
     tool: {
       name: entry.toolName,
+      displayName: entry.toolDisplayName,
       resolvedId: entry.resolvedToolId,
       arguments: entry.arguments,
     },

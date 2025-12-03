@@ -175,6 +175,10 @@ export class BrowserViewTool extends BaseBrowserTool {
     return 'p1_browser_view';
   }
 
+  get displayName(): string {
+    return 'View Browser';
+  }
+
   get description(): string {
     return 'Capture a fast browser screenshot (reuses live stream frame when available). Use this for quick visual verification without running vision analysis.';
   }

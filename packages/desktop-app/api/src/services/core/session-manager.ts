@@ -1,4 +1,4 @@
-import { inject, singleton, container, delay } from 'tsyringe';
+import { inject, singleton, container } from 'tsyringe';
 import { FileStorageManager } from './file-storage-manager';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -17,7 +17,7 @@ export interface SessionInitializationOptions {
 export class SessionManager {
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager,
-    @inject(delay(() => DesktopService)) private desktopService: DesktopService
+    @inject(DesktopService) private desktopService: DesktopService
   ) {
     console.log('🔧 [SessionManager] Initialized for managing agent session folders');
   }
@@ -73,7 +73,9 @@ export class SessionManager {
           streamType: 'desktop',
           captureTarget: { type: 'display', displayId: primaryDisplay.id },
         });
-        console.log(`🎥 [SessionManager] Auto-started desktop stream for display ${primaryDisplay.id}`);
+        console.log(
+          `🎥 [SessionManager] Auto-started desktop stream for display ${primaryDisplay.id}`
+        );
       }
     } catch (error) {
       console.warn(`⚠️ [SessionManager] Failed to auto-start desktop stream:`, error);

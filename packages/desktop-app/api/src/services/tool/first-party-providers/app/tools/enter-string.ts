@@ -21,6 +21,10 @@ export class AppEnterStringTool extends AppTypeTool {
     return 'p1_app_enter';
   }
 
+  get displayName(): string {
+    return 'Enter Text in Application';
+  }
+
   get description(): string {
     return `Type a string into the focused application and automatically press Enter afterwards.
 

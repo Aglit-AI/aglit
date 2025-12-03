@@ -23,6 +23,10 @@ export class DesktopClickTool extends BaseDesktopTool {
     return 'p1_desktop_click';
   }
 
+  get displayName(): string {
+    return 'Click on Desktop';
+  }
+
   get description(): string {
     return 'Click anywhere on the desktop using global screen coordinates or coordinates relative to a specific display.';
   }

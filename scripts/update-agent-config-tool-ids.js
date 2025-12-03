@@ -34,7 +34,7 @@ const toolIdMapping = {
 
   // Terminal tools
   'open_terminal': 'p1_terminal_open_terminal',
-  'terminal_type': 'p1_terminal_terminal_type',
+  'terminal_type': 'p1_terminal_type',
   'view_terminal': 'p1_terminal_view_terminal',
   'close_terminal': 'p1_terminal_close_terminal',
   'terminal_file_write': 'p1_terminal_file_write',

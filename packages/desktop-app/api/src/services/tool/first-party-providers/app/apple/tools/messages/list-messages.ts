@@ -42,6 +42,10 @@ export class ListMessagesTool extends BaseMessageTool {
     return 'p1_app_list_messages';
   }
 
+  get displayName(): string {
+    return 'List Messages';
+  }
+
   get description(): string {
     return 'List recent inbound SMS/iMessage conversations from the macOS Messages database with pagination support.';
   }

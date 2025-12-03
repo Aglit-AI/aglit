@@ -15,6 +15,10 @@ export class MapsTool extends BaseAppleTool {
     return 'p1_app_maps';
   }
 
+  get displayName(): string {
+    return 'Manage Maps';
+  }
+
   get description(): string {
     return 'Search locations, get directions, and manage maps using the macOS Maps app. Can search for places, businesses, and addresses.';
   }

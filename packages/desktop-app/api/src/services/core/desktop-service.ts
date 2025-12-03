@@ -1,9 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import type { VisualFrame } from '@aglit-ai/types';
-import { container, delay, inject, singleton } from 'tsyringe';
+import type { VisualFrame, LiveStreamController } from '@aglit-ai/types';
+import { container, inject, singleton } from 'tsyringe';
 import { isSessionActive } from '../chat/chat-orchestrator-service';
-import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { StreamStateRepository } from '../live-stream/stream-state-repository';
 import { ERROR_MESSAGES } from '../tool/first-party-providers/desktop/constants';
 import { IDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/IDesktopAutomation';
@@ -112,13 +111,13 @@ export class DesktopService {
   private storageManager: FileStorageManager;
   public desktopCapturerService: DesktopCapturerService | null = null;
   private liveStreamStateService: StreamStateRepository | null = null;
-  private readonly liveStreamControllerService: LiveStreamControllerService | null;
+  private readonly liveStreamControllerService: LiveStreamController | null;
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager = new FileStorageManager(),
-    @inject(delay(() => LiveStreamControllerService))
-    liveStreamControllerService?: LiveStreamControllerService,
-    @inject(delay(() => DesktopCapturerService)) desktopCapturerService?: DesktopCapturerService,
-    @inject(delay(() => StreamStateRepository)) liveStreamStateService?: StreamStateRepository
+    @inject('LiveStreamControllerService')
+    liveStreamControllerService?: LiveStreamController,
+    @inject(DesktopCapturerService) desktopCapturerService?: DesktopCapturerService,
+    @inject(StreamStateRepository) liveStreamStateService?: StreamStateRepository
   ) {
     this.storageManager = storageManager;
     this.desktopCapturerService =

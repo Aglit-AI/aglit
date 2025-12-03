@@ -19,6 +19,10 @@ export class CloseTerminalTool {
     return 'p1_terminal_close_terminal';
   }
 
+  get displayName(): string {
+    return 'Close Terminal';
+  }
+
   get description(): string {
     return 'Close a terminal session and clean up its resources. This will terminate the PTY process and remove the session from memory.';
   }

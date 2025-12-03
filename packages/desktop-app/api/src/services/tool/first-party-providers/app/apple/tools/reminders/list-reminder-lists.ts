@@ -15,6 +15,10 @@ export class ListReminderListsTool extends BaseAppleTool {
     return 'p1_app_list_reminder_lists';
   }
 
+  get displayName(): string {
+    return 'List Reminder Lists';
+  }
+
   get description(): string {
     return 'List all available reminder lists in Apple Reminders with counts';
   }

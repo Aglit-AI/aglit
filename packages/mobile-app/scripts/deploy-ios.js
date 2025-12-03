@@ -52,7 +52,11 @@ function success(message) {
 
 function run(command, options = {}) {
   if (!options.silent) {
-    log(`Running: ${command}`);
+    // Sanitize password from logs
+    const sanitizedCommand = options.sanitize
+      ? command.replace(/--password\s+"[^"]+"/g, '--password "***"')
+      : command;
+    log(`Running: ${sanitizedCommand}`);
   }
   try {
     const result = execSync(command, {
@@ -64,7 +68,11 @@ function run(command, options = {}) {
     return result;
   } catch (err) {
     if (!options.allowFail) {
-      error(`Command failed: ${command}`);
+      // Sanitize password from error logs too
+      const sanitizedCommand = options.sanitize
+        ? command.replace(/--password\s+"[^"]+"/g, '--password "***"')
+        : command;
+      error(`Command failed: ${sanitizedCommand}`);
       error(err.message);
       process.exit(1);
     }
@@ -154,7 +162,8 @@ function buildArchive(exportPath) {
 
   const archivePath = path.join(exportPath, `${SCHEME}.xcarchive`);
 
-  // For App Store builds, we skip signing during archive and sign during export
+  // Sign during archive to ensure entitlements (including Sign In with Apple) are properly embedded
+  // The -allowProvisioningUpdates flag lets Xcode manage provisioning automatically
   run(
     `xcodebuild archive \
       -workspace ${WORKSPACE} \
@@ -162,9 +171,7 @@ function buildArchive(exportPath) {
       -configuration Release \
       -archivePath "${archivePath}" \
       -destination "generic/platform=iOS" \
-      CODE_SIGN_IDENTITY="" \
-      CODE_SIGNING_REQUIRED=NO \
-      CODE_SIGNING_ALLOWED=NO`,
+      -allowProvisioningUpdates`,
     { cwd: IOS_PROJECT_PATH }
   );
 
@@ -233,7 +240,7 @@ function uploadToAppStore(ipaPath) {
       --file "${ipaPath}" \
       --username "${appleId}" \
       --password "${appPassword}"`,
-    { cwd: IOS_PROJECT_PATH }
+    { cwd: IOS_PROJECT_PATH, sanitize: true }
   );
 
   success('Upload complete! Build will appear in App Store Connect shortly.');

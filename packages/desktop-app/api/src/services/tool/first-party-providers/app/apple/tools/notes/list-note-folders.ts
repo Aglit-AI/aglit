@@ -15,6 +15,10 @@ export class ListNoteFoldersTool extends BaseAppleTool {
     return 'p1_app_list_note_folders';
   }
 
+  get displayName(): string {
+    return 'List Note Folders';
+  }
+
   get description(): string {
     return 'List all available folders in Apple Notes with note counts';
   }

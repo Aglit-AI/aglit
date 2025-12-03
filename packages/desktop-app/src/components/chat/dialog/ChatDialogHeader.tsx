@@ -16,10 +16,8 @@ type ChatDialogHeaderProps = {
   metadataTooltip?: string | null;
   variant?: 'default' | 'publicChat';
   onBack?: (() => void) | null;
-  onOpenLocalRemoteChat?: () => void;
   chatTitle?: string;
   onOpenSettings?: () => void;
-  showLocalRemoteChatButton?: boolean;
 };
 
 export const ChatDialogHeader = memo(function ChatDialogHeader({
@@ -33,10 +31,8 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
   metadataTooltip = null,
   variant = 'default',
   onBack,
-  onOpenLocalRemoteChat,
   chatTitle,
   onOpenSettings,
-  showLocalRemoteChatButton = false,
 }: ChatDialogHeaderProps) {
   const avatarSrc = agent?.picture || null;
   const agentDisplayName = agent?.name ?? agentId;
@@ -130,16 +126,6 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
 
         {showDocsButton || showPublishButton ? (
           <div className="flex items-center gap-2">
-            {showLocalRemoteChatButton && onOpenLocalRemoteChat ? (
-              <button
-                type="button"
-                onClick={onOpenLocalRemoteChat}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-                title="Open local remote chat (localhost, no Cloudflare)"
-              >
-                Local
-              </button>
-            ) : null}
             {showDocsButton ? (
               <button
                 type="button"

@@ -241,8 +241,9 @@ class SessionEventsManager {
       return;
     }
 
-    // Initialize store if not exists
-    if (!this.sessions.has(sessionId)) {
+    // Initialize store if not exists, or reset if session was previously ended
+    const existingStore = this.sessions.get(sessionId);
+    if (!existingStore) {
       this.sessions.set(sessionId, {
         sessionId,
         agentId,
@@ -251,6 +252,25 @@ class SessionEventsManager {
         connectionState: 'connecting',
         retryAttempt: 0,
       });
+    } else {
+      // Check if the session was previously ended (has session_stop/ended event)
+      const lastEvent = existingStore.events[existingStore.events.length - 1];
+      const wasEnded =
+        lastEvent &&
+        (lastEvent.type === 'session_stop' ||
+          lastEvent.type === 'stopped' ||
+          lastEvent.type === 'session_end' ||
+          lastEvent.type === 'ended');
+
+      if (wasEnded) {
+        sessionEventsDebugLog(
+          `🔄 [SessionEventsManager] Resubscribing to previously ended session: ${sessionId}`
+        );
+        // Clear the ended state so reconnection can proceed
+        existingStore.events = [];
+        existingStore.retryAttempt = 0;
+        existingStore.connectionState = 'connecting';
+      }
     }
 
     sessionEventsDebugLog(`🔌 [SessionEventsManager] Subscribing to session: ${sessionId}`);

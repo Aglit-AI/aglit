@@ -20,7 +20,6 @@ import type {
 import { normalizeProviderInput, providerDisplayLabel } from '@aglit-ai/types';
 import { Bot, Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
-import { getRemoteUserAuthHeaders } from '../../../config/api';
 import api from '../../../hooks/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
@@ -690,7 +689,13 @@ function getLatestAssistantMessage(
   for (let index = timeline.length - 1; index >= 0; index -= 1) {
     const entry = timeline[index];
     if (entry.type === 'message' && entry.data?.role === 'assistant') {
-      return entry.data;
+      // Skip synthetic assistant messages (placeholder messages created for pending tools)
+      const isSynthetic = Boolean(
+        (entry.data?.metadata as Record<string, unknown> | undefined)?.synthetic === true
+      );
+      if (!isSynthetic) {
+        return entry.data;
+      }
     }
   }
   return null;
@@ -809,6 +814,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [autoApproveTools, setAutoApproveTools] = useState(false);
   const [shareUserActionsWithAgent, setShareUserActionsWithAgent] = useState(true);
   const [approvalDialogDismissed, setApprovalDialogDismissed] = useState(false);
+  const [showApproveAllWarning, setShowApproveAllWarning] = useState(false);
+  const autoApprovedToolsRef = useRef<Set<string>>(new Set());
   const { error: showError } = useToast();
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const refreshSessionHistory = useSessionHistoryStore(state => state.loadRecentConversations);
@@ -855,6 +862,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (previousSessionId && previousSessionId !== activeSessionId) {
       setAutoApproveTools(false);
       setShareUserActionsWithAgent(true);
+      autoApprovedToolsRef.current.clear();
     }
     prevSessionIdRef.current = activeSessionId;
   }, [currentSession?.id]);
@@ -895,7 +903,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!autoApproveTools || !pendingToolApproval?.id) {
       return;
     }
-    void handleApproveTool(pendingToolApproval.id);
+    // Prevent duplicate approval attempts for the same tool
+    if (autoApprovedToolsRef.current.has(pendingToolApproval.id)) {
+      return;
+    }
+    autoApprovedToolsRef.current.add(pendingToolApproval.id);
+    void handleApproveTool(pendingToolApproval.id, { silent: true });
   }, [autoApproveTools, handleApproveTool, pendingToolApproval?.id]);
 
   const sessionDocsApiBaseUrl = useMemo(
@@ -2121,46 +2134,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     .trim();
   const effectiveSessionId = currentSession?.id ?? sessionId ?? null;
   const canUseSessionActions = Boolean(effectiveSessionId && allowSessionActions);
-  const showLocalRemoteChatButton = Boolean(import.meta.env.DEV && agentId);
 
   const handleOpenSettingsDialog = useCallback((targetTab?: ChatSessionSettingsTab) => {
     setSettingsDialogTab(targetTab ?? 'details');
     setSettingsDialogOpen(true);
   }, []);
-
-  const buildLocalRemoteChatUrl = useCallback((): string | null => {
-    if (!agentId) {
-      return null;
-    }
-    const hostname =
-      typeof window !== 'undefined' ? window.location.hostname || 'localhost' : 'localhost';
-    const baseUrl = `http://${hostname}:49118/remote-access/user`;
-    const params = new URLSearchParams();
-    params.set('agentId', agentId);
-    if (effectiveSessionId) {
-      params.set('sessionId', effectiveSessionId);
-    }
-    const authHeaders = getRemoteUserAuthHeaders();
-    const bearer =
-      authHeaders.Authorization || (authHeaders as Record<string, string>)['X-Aglit-Authorization'];
-    if (bearer) {
-      const token = bearer.toLowerCase().startsWith('bearer ')
-        ? bearer.slice('bearer '.length).trim()
-        : bearer.trim();
-      if (token) {
-        params.set('accessToken', token);
-      }
-    }
-    return `${baseUrl}?${params.toString()}`;
-  }, [agentId, effectiveSessionId]);
-
-  const handleOpenLocalRemoteChat = useCallback(() => {
-    const url = buildLocalRemoteChatUrl();
-    if (!url) {
-      return;
-    }
-    window.open(url, '_blank', 'noopener,noreferrer');
-  }, [buildLocalRemoteChatUrl]);
 
   const mainPanel = (
     <div className={mainPanelClasses}>
@@ -2183,10 +2161,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           metadataTooltip={metadataTooltip}
           variant={headerVariant}
           onBack={isPublicLayout ? (onBack ?? undefined) : undefined}
-          onOpenLocalRemoteChat={showLocalRemoteChatButton ? handleOpenLocalRemoteChat : undefined}
           onOpenSettings={() => handleOpenSettingsDialog()}
           chatTitle={sessionTitle}
-          showLocalRemoteChatButton={showLocalRemoteChatButton}
         />
       ) : null}
 
@@ -2239,7 +2215,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 onToolDialogToggle={setIsToolDialogOpen}
                 exampleCarouselVariant={exampleCarouselVariant}
                 isDialogOpen={isOpen}
-                onOpenApprovalDialog={() => setApprovalDialogDismissed(false)}
+                onOpenApprovalDialog={() => {
+                  console.log(
+                    '[ChatDialog] onOpenApprovalDialog called - setting dismissed to false'
+                  );
+                  setApprovalDialogDismissed(false);
+                }}
                 isSessionActive={isSessionActiveFlag}
                 wasSessionManuallyStopped={Boolean(wasManuallyStoppedSession)}
               />
@@ -2655,33 +2636,56 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     pendingToolApproval && !approvalDialogDismissed && !autoApproveTools
   );
 
+  console.log('[Approval Dialog State]', {
+    pendingToolApproval: pendingToolApproval?.id,
+    approvalDialogDismissed,
+    autoApproveTools,
+    shouldShowApprovalDialog,
+  });
+
+  // Extract tool reason from arguments
+  const approvalToolReason = (() => {
+    const args = pendingToolApproval?.tool?.arguments;
+    if (!args || typeof args !== 'object') return null;
+    const reasonKeys = ['x_aglit_ai_tool_reason', 'toolReason', 'reason'];
+    for (const key of reasonKeys) {
+      const value = (args as Record<string, unknown>)[key];
+      if (typeof value === 'string' && value.trim().length > 0) {
+        return value.trim();
+      }
+    }
+    return null;
+  })();
+
   const approvalDialog =
     pendingToolApproval && shouldShowApprovalDialog ? (
       <Dialog
         isOpen
         onClose={() => setApprovalDialogDismissed(true)}
-        title="Tool Approval Required"
         maxWidth="lg"
+        headerContent={
+          <div className="px-4 sm:px-8 py-4 sm:py-5 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
+            <h2 className="text-base sm:text-lg font-semibold text-slate-100">
+              {approvalToolReason || 'Tool Approval Required'}
+            </h2>
+          </div>
+        }
       >
         <div className="space-y-4 text-sm text-blue-50/90">
           <div className="space-y-1">
             <p className="text-xs uppercase tracking-wide text-blue-200/70">Tool</p>
             <p className="text-base font-semibold text-white">
-              {formatToolName(
-                pendingToolApproval.tool?.name ??
-                  pendingToolApproval.tool?.resolvedId ??
-                  'Tool Request'
-              )}
+              {pendingToolApproval.tool?.displayName ??
+                formatToolName(
+                  pendingToolApproval.tool?.name ??
+                    pendingToolApproval.tool?.resolvedId ??
+                    'Tool Request'
+                )}
             </p>
             <p className="text-xs text-blue-200/70">
               Session {pendingToolApproval.sessionId ?? currentSession?.id ?? '—'}
             </p>
           </div>
-          {pendingToolApproval.message ? (
-            <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 p-3 text-sm text-blue-100">
-              {pendingToolApproval.message}
-            </div>
-          ) : null}
           {pendingToolApproval.tool?.arguments
             ? (() => {
                 // Create a mock ToolExecutionRecord to reuse the formatted preview
@@ -2752,9 +2756,63 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               {approvingToolId === pendingToolApproval.id ? 'Approving…' : 'Approve'}
             </button>
           </div>
+          <div className="flex justify-center pt-2 border-t border-slate-700/40 mt-2">
+            <button
+              type="button"
+              className="text-xs text-sky-400/80 hover:text-sky-300 hover:underline transition-colors"
+              onClick={() => setShowApproveAllWarning(true)}
+            >
+              Approve All Tools this Session
+            </button>
+          </div>
         </div>
       </Dialog>
     ) : null;
+
+  const approveAllWarningDialog = showApproveAllWarning ? (
+    <Dialog
+      isOpen
+      onClose={() => setShowApproveAllWarning(false)}
+      title="Auto-Approve All Tools?"
+      maxWidth="md"
+      zIndex={100002}
+    >
+      <div className="space-y-4 text-sm text-blue-50/90">
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
+          <p className="text-amber-100 font-medium mb-2">
+            Warning: This will skip all tool approval prompts
+          </p>
+          <p className="text-amber-200/80 text-xs">
+            Tools will execute automatically without requiring your confirmation. This includes
+            tools that can modify files, run commands, access external services, and more.
+          </p>
+        </div>
+        <p className="text-slate-300 text-xs">
+          You can change this setting at any time in Session Settings to require approval again.
+        </p>
+        <div className="flex justify-end gap-3 pt-2">
+          <button
+            type="button"
+            className="rounded-lg border border-slate-600/60 px-4 py-2 text-sm text-slate-200 hover:bg-slate-800/60"
+            onClick={() => setShowApproveAllWarning(false)}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="rounded-lg border border-amber-500/50 bg-amber-500/20 px-4 py-2 text-sm font-semibold text-amber-100 hover:bg-amber-500/30"
+            onClick={() => {
+              setAutoApproveTools(true);
+              setShowApproveAllWarning(false);
+              setApprovalDialogDismissed(true);
+            }}
+          >
+            Enable Auto-Approve
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  ) : null;
 
   if (isPublicLayout) {
     return (
@@ -2786,6 +2844,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {renameDialog}
         {deleteDialog}
         {approvalDialog}
+        {approveAllWarningDialog}
         {activeStreamEntry && !isToolDialogOpen ? (
           <Dialog
             isOpen={true}
@@ -2878,6 +2937,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       {renameDialog}
       {deleteDialog}
       {approvalDialog}
+      {approveAllWarningDialog}
       {activeStreamEntry && !isToolDialogOpen ? (
         <Dialog
           isOpen={true}

@@ -25,6 +25,10 @@ export class OpenTerminalTool {
     return 'p1_terminal_open_terminal';
   }
 
+  get displayName(): string {
+    return 'Open Terminal';
+  }
+
   get description(): string {
     return 'Create a new terminal session with a dedicated terminalId for command execution. Supports terminal app selection and profile-based security controls. Always capture the returned terminalId and pass it to other terminal tools when you want multiple terminals in the same conversation.';
   }

@@ -15,6 +15,10 @@ export class ListRemindersTool extends BaseAppleTool {
     return 'p1_app_list_reminders';
   }
 
+  get displayName(): string {
+    return 'List Reminders';
+  }
+
   get description(): string {
     return 'List reminders from a specific list in Apple Reminders';
   }

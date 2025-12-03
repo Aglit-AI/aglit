@@ -21,6 +21,10 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
     return 'p1_app_select_menu';
   }
 
+  get displayName(): string {
+    return 'Select Menu Item';
+  }
+
   get description(): string {
     return 'Selects a menu item on the app or system menu bar using accessibility APIs. Supports nested menu paths like ["File", "Open…"].';
   }

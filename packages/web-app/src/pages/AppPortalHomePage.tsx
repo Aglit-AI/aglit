@@ -208,6 +208,7 @@ export function AppPortalHomePage() {
   const [showProviderDropdown, setShowProviderDropdown] = useState(false);
   const [providerSettingsLoading, setProviderSettingsLoading] = useState(false);
   const [providerSettingsError, setProviderSettingsError] = useState<string | null>(null);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
 
   useStartupSplash(!authLoading && !agentsLoading);
 
@@ -923,6 +924,70 @@ export function AppPortalHomePage() {
     setShowNavDrawer(false);
   }, [signOut]);
 
+  const handleDeleteAccount = useCallback(async () => {
+    if (!user) {
+      alert('Sign in to delete your account.');
+      return;
+    }
+    if (isDeletingAccount) {
+      return;
+    }
+
+    const confirmed = window.confirm(
+      'Deleting your account will remove all published agent configs and cancel your subscription at the end of the current billing period. This action cannot be undone. Continue?'
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    setIsDeletingAccount(true);
+    try {
+      const response = await fetch(`${API_BASE_URL}/users/me/delete-account`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ reason: 'web-app-request' }),
+      });
+
+      const contentType = response.headers.get('content-type') || '';
+      let message =
+        'Your account has been deleted. Published agents were removed and any active subscription remains active until the end of the current billing period.';
+
+      if (contentType.includes('application/json')) {
+        const data = await response.json();
+        if (typeof data?.message === 'string' && data.message.trim().length > 0) {
+          message = data.message;
+        }
+        if (!response.ok) {
+          throw new Error(data?.error || message);
+        }
+      } else {
+        const text = await response.text();
+        if (text) {
+          message = text;
+        }
+        if (!response.ok) {
+          throw new Error(message || `HTTP ${response.status}`);
+        }
+      }
+
+      alert(message);
+      await signOut();
+      setShowAccountDrawer(false);
+      setShowNavDrawer(false);
+    } catch (error) {
+      console.error('Failed to delete account:', error);
+      alert(
+        error instanceof Error
+          ? `Failed to delete account: ${error.message}`
+          : 'Failed to delete account. Please try again.'
+      );
+    } finally {
+      setIsDeletingAccount(false);
+    }
+  }, [user, isDeletingAccount, signOut]);
+
   // Load provider settings from desktop API
   const loadProviderSettings = useCallback(async () => {
     if (!user) {
@@ -1351,6 +1416,19 @@ export function AppPortalHomePage() {
                       className="w-full rounded-xl border border-slate-600/60 bg-slate-800/60 px-4 py-2.5 text-sm text-slate-200 placeholder-slate-500 transition focus:border-sky-400/60 focus:outline-none disabled:opacity-50"
                     />
                   </div>
+                </div>
+
+                {/* Data Section */}
+                <div className="space-y-3 rounded-2xl border border-slate-600/40 bg-slate-900/60 p-5">
+                  <p className="text-sm font-semibold text-slate-100">Data</p>
+                  <button
+                    type="button"
+                    onClick={handleDeleteAccount}
+                    disabled={isDeletingAccount}
+                    className="w-full rounded-xl border border-red-500/30 bg-red-500/20 px-4 py-2.5 text-sm font-semibold text-red-50 transition hover:bg-red-500/30 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {isDeletingAccount ? 'Deleting account…' : 'Delete Account'}
+                  </button>
                 </div>
 
                 <button

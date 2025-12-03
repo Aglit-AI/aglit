@@ -56,6 +56,10 @@ export class ListPhoneCallsTool extends BaseAppleTool {
     return 'p1_app_phone_list_calls';
   }
 
+  get displayName(): string {
+    return 'List Phone Calls';
+  }
+
   get description(): string {
     return 'List recent phone calls (missed, answered, outgoing) from the macOS CallHistory database with timestamp-based pagination.';
   }

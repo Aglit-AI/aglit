@@ -26,11 +26,15 @@ export class TypeTool {
   constructor(_desktopService?: DesktopService) {}
 
   get name(): string {
-    return 'p1_terminal_terminal_type';
+    return 'p1_terminal_type';
   }
 
   get id(): string {
-    return 'p1_terminal_terminal_type';
+    return 'p1_terminal_type';
+  }
+
+  get displayName(): string {
+    return 'Execute Command in Terminal';
   }
 
   get description(): string {

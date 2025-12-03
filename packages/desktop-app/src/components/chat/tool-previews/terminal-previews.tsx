@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 
 import { Camera, Play } from 'lucide-react';
 
@@ -10,32 +10,77 @@ interface TerminalCommandPreviewProps {
   terminalId?: string;
 }
 
+// Helper to normalize terminal output by converting carriage returns to newlines
+const normalizeTerminalOutput = (output: string): string => {
+  let normalized = output;
+
+  // First handle escaped sequences (literal strings like "\r" and "\n")
+  // Replace escaped \r\n with actual newline
+  normalized = normalized.replace(/\\r\\n/g, '\n');
+  // Replace escaped \n with actual newline
+  normalized = normalized.replace(/\\n/g, '\n');
+  // Replace escaped \r with actual newline
+  normalized = normalized.replace(/\\r/g, '\n');
+  // Replace escaped \t with actual tab
+  normalized = normalized.replace(/\\t/g, '\t');
+
+  // Then handle actual control characters
+  // Replace actual \r\n with \n (Windows line endings)
+  normalized = normalized.replace(/\r\n/g, '\n');
+  // Replace standalone actual \r with \n (carriage returns)
+  normalized = normalized.replace(/\r/g, '\n');
+
+  return normalized;
+};
+
 export const TerminalCommandPreview = memo(
-  ({ command, output, terminalId }: TerminalCommandPreviewProps) => (
-    <div className="space-y-3">
-      {terminalId && (
-        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
-          <div className="flex items-center gap-2">
-            <span className="text-slate-500">Terminal:</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 font-mono text-[11px]">
-              {terminalId}
-            </code>
+  ({ command, output, terminalId }: TerminalCommandPreviewProps) => {
+    const normalizedCommand = useMemo(
+      () => (command ? normalizeTerminalOutput(command) : undefined),
+      [command]
+    );
+
+    const normalizedOutput = useMemo(
+      () => (output ? normalizeTerminalOutput(output) : undefined),
+      [output]
+    );
+
+    return (
+      <div className="space-y-3">
+        {terminalId && (
+          <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
+            <div className="flex items-center gap-2">
+              <span className="text-slate-500">Terminal:</span>
+              <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 font-mono text-[11px]">
+                {terminalId}
+              </code>
+            </div>
           </div>
-        </div>
-      )}
-      {command && (
-        <CodePreview value={command} language="bash" textSize="sm" className="max-h-[300px]" />
-      )}
-      {output && (
-        <div className="rounded-lg border border-slate-700/60 overflow-hidden">
-          <div className="px-3 py-2 bg-slate-900/80 border-b border-slate-700/60">
-            <span className="text-xs text-slate-400 uppercase tracking-wide">Output</span>
+        )}
+        {normalizedCommand && (
+          <CodePreview
+            value={normalizedCommand}
+            language="bash"
+            textSize="sm"
+            className="max-h-[300px]"
+          />
+        )}
+        {normalizedOutput && (
+          <div className="rounded-lg border border-slate-700/60 overflow-hidden">
+            <div className="px-3 py-2 bg-slate-900/80 border-b border-slate-700/60">
+              <span className="text-xs text-slate-400 uppercase tracking-wide">Output</span>
+            </div>
+            <CodePreview
+              value={normalizedOutput}
+              language="bash"
+              textSize="xs"
+              className="max-h-[300px]"
+            />
           </div>
-          <CodePreview value={output} language="bash" textSize="xs" className="max-h-[300px]" />
-        </div>
-      )}
-    </div>
-  )
+        )}
+      </div>
+    );
+  }
 );
 TerminalCommandPreview.displayName = 'TerminalCommandPreview';
 

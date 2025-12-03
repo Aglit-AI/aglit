@@ -41,6 +41,7 @@ export interface SessionPausedAction {
   sessionId?: string; // Session that contains the paused action (may be absent for detached flows)
   tool?: {
     name: string; // Requested tool name (as emitted by the provider)
+    displayName?: string; // Human-friendly display name for the tool
     resolvedId?: string | null; // Canonical tool identifier once resolved
     arguments: Record<string, any>; // Tool arguments payload captured when paused
   };

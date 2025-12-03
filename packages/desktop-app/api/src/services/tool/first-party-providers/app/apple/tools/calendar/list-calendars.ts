@@ -20,6 +20,10 @@ export class ListCalendarsTool extends BaseAppleTool {
     return 'p1_app_list_calendars';
   }
 
+  get displayName(): string {
+    return 'List Calendars';
+  }
+
   get description(): string {
     return 'List all available calendars in Apple Calendar with event counts';
   }

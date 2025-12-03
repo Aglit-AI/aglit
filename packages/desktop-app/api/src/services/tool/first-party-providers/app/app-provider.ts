@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { container, delay, inject, singleton } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { DesktopService } from '../../../core/desktop-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
@@ -40,7 +40,7 @@ export class AppProvider implements FirstPartyToolProvider {
   private tools: Map<string, DesktopTool> = new Map();
   private desktopService: DesktopService;
 
-  constructor(@inject(delay(() => DesktopService)) desktopService: DesktopService) {
+  constructor(@inject(DesktopService) desktopService: DesktopService) {
     // Use the singleton DesktopService from the container (shared with desktop provider)
     this.desktopService = desktopService;
 

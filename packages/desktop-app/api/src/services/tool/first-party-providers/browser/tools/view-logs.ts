@@ -32,6 +32,10 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
     return 'p1_browser_view_logs';
   }
 
+  get displayName(): string {
+    return 'View Browser Console';
+  }
+
   get description(): string {
     return 'Review browser console output with pagination and stream the live developer console window. Ideal for triaging JavaScript errors, warnings, and debug statements without leaving the chat.';
   }

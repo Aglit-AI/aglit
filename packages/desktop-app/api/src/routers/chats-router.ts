@@ -981,9 +981,19 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
     const session = activeSessions.find(s => s.sessionId === sessionId);
 
     if (!session) {
-      // SSE headers are already set by BaseRouter, so use SSE format for errors
+      // Session not active - check if it exists in history (completed session)
+      // Send a session_stop event so the UI properly marks it as ended
+      console.log(
+        `⚠️ [SessionEventsStream] Session not active, sending session_stop event: ${sessionId}`
+      );
       safeWrite(
-        `data: ${JSON.stringify({ type: 'error', error: `No active session found with ID: ${sessionId}` })}\n\n`
+        `data: ${JSON.stringify({
+          type: 'session_stop',
+          sessionId,
+          reason: 'completed',
+          message: 'Session has completed',
+          timestamp: new Date().toISOString(),
+        })}\n\n`
       );
       res.end();
       return;

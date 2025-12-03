@@ -385,6 +385,7 @@
 				DEVELOPMENT_TEAM = "8DVJD3J343";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
+				APS_ENVIRONMENT = development;
 			};
 			name = Debug;
 		};
@@ -418,6 +419,7 @@
 				DEVELOPMENT_TEAM = "8DVJD3J343";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
+				APS_ENVIRONMENT = production;
 			};
 			name = Release;
 		};

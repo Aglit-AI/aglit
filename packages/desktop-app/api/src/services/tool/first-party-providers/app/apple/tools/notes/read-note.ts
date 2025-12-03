@@ -15,6 +15,10 @@ export class ReadNoteTool extends BaseAppleTool {
     return 'p1_app_read_note';
   }
 
+  get displayName(): string {
+    return 'Read Note';
+  }
+
   get description(): string {
     return 'Read the content of a specific note from Apple Notes';
   }

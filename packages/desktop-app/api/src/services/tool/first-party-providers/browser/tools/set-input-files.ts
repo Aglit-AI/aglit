@@ -25,6 +25,10 @@ export class SetInputFilesTool extends BaseBrowserTool {
     return 'p1_browser_set_input_files';
   }
 
+  get displayName(): string {
+    return 'Upload Files to Browser';
+  }
+
   get description(): string {
     return `Upload files to file input elements (<input type="file">) without triggering the native OS file picker dialog. Uses Playwright's setInputFiles() to directly attach files to the input element.
 

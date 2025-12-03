@@ -5,12 +5,7 @@ import { Download } from 'lucide-react';
 
 import { Dialog } from '../../Dialog';
 
-export type ChatSessionSettingsTab =
-  | 'details'
-  | 'transcript'
-  | 'configuration'
-  | 'tools'
-  | 'profiles';
+export type ChatSessionSettingsTab = 'details' | 'session' | 'tools' | 'profiles';
 /** @deprecated Use ChatSessionSettingsTab instead */
 export type ChatConfigSection = 'session' | 'tools' | 'profiles';
 
@@ -87,8 +82,7 @@ export function ChatSessionSettingsDialog({
 }: ChatSessionSettingsDialogProps) {
   const tabs: { id: ChatSessionSettingsTab; label: string }[] = [
     { id: 'details', label: 'Details' },
-    { id: 'transcript', label: 'Transcript' },
-    { id: 'configuration', label: 'Configuration' },
+    { id: 'session', label: 'Session' },
     { id: 'tools', label: 'Tools' },
     { id: 'profiles', label: 'Profiles' },
   ];
@@ -205,31 +199,31 @@ export function ChatSessionSettingsDialog({
     </div>
   );
 
-  const renderTranscriptTab = () => (
-    <div className="space-y-3 text-sm text-slate-200">
-      <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
-        <span className="text-slate-400">Session ID</span>
-        <code className="font-mono text-xs text-slate-100 truncate max-w-[200px]">
+  const renderSessionTab = () => (
+    <div className="space-y-2 text-sm text-slate-200">
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
+        <span className="text-slate-400 shrink-0">Session ID</span>
+        <code className="font-mono text-xs text-slate-100 truncate flex-1 text-right">
           {displaySessionId}
         </code>
-      </div>
-      {exportJson ? (
         <button
           type="button"
-          onClick={onDownloadExport}
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-white w-full justify-center"
+          onClick={() => {
+            navigator.clipboard.writeText(displaySessionId);
+          }}
+          className="shrink-0 text-slate-400 hover:text-sky-400 transition-colors p-1"
+          title="Copy session ID"
         >
-          <Download size={16} />
-          Download Transcript
+          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
+            />
+          </svg>
         </button>
-      ) : (
-        <p className="text-sm text-slate-400">Session data is not available to export.</p>
-      )}
-    </div>
-  );
-
-  const renderConfigurationTab = () => (
-    <div className="space-y-2 text-sm text-slate-200">
+      </div>
       <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
         <span className="text-slate-400">Agent</span>
         <span className="font-semibold text-slate-100">
@@ -254,6 +248,18 @@ export function ChatSessionSettingsDialog({
           {sessionConfigSummary.agentVersion ?? 'Not recorded'}
         </span>
       </div>
+      {exportJson ? (
+        <button
+          type="button"
+          onClick={onDownloadExport}
+          className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-white w-full justify-center mt-1"
+        >
+          <Download size={16} />
+          Download Transcript
+        </button>
+      ) : (
+        <p className="text-sm text-slate-400 mt-1">Session data is not available to export.</p>
+      )}
     </div>
   );
 
@@ -351,8 +357,7 @@ export function ChatSessionSettingsDialog({
         </div>
 
         {activeTab === 'details' ? renderSettingsTab() : null}
-        {activeTab === 'transcript' ? renderTranscriptTab() : null}
-        {activeTab === 'configuration' ? renderConfigurationTab() : null}
+        {activeTab === 'session' ? renderSessionTab() : null}
         {activeTab === 'tools' ? renderToolsTab() : null}
         {activeTab === 'profiles' ? renderProfilesTab() : null}
       </div>

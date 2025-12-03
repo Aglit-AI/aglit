@@ -13,6 +13,10 @@ export class ListMailboxesTool extends BaseMailTool {
     return 'p1_app_list_mailboxes';
   }
 
+  get displayName(): string {
+    return 'List Mailboxes';
+  }
+
   get description(): string {
     return 'List all available mailboxes and email accounts in the macOS Mail app.';
   }

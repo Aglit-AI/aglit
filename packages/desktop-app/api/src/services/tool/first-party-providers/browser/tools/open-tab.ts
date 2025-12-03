@@ -21,6 +21,10 @@ export class OpenTabTool extends BaseBrowserTool {
     return 'p1_browser_open_tab';
   }
 
+  get displayName(): string {
+    return 'Open Browser Tab';
+  }
+
   get description(): string {
     return 'Create a new tab in a browser session. Optionally navigate to a specific URL. The new tab becomes the active tab for subsequent actions.';
   }

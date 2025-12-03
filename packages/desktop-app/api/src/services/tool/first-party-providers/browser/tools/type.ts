@@ -24,6 +24,10 @@ export class TypeTool extends BaseBrowserTool {
     return 'p1_browser_type';
   }
 
+  get displayName(): string {
+    return 'Type in Browser';
+  }
+
   get description(): string {
     return `Type text into the currently focused element. IMPORTANT: Click the input field first to ensure focus. Waits 300ms by default after typing - increase waitAfter for slower form validation. By default the tool clears any existing text via Select All + Backspace; set "clearBeforeType": false if you want to append instead.
 

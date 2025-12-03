@@ -166,7 +166,7 @@ describe('Software Engineer Agent - Real E2E Example Phrases', () => {
 
       // Verify terminal tools were used
       const hasTerminalOpen = toolsCalled.has('p1_terminal_open_terminal');
-      const hasTerminalType = toolsCalled.has('p1_terminal_terminal_type');
+      const hasTerminalType = toolsCalled.has('p1_terminal_type');
       const hasTerminalFileWrite = toolsCalled.has('p1_terminal_file_write');
       const hasTerminalFileUpdate = toolsCalled.has('p1_terminal_file_update');
       const hasTerminalView = toolsCalled.has('p1_terminal_view_terminal');

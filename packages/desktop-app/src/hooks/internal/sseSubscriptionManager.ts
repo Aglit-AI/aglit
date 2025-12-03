@@ -491,6 +491,15 @@ class SSESubscriptionManager {
       }
       // Handle status transitions - unsubscribe when session completes/stops
       else if (previousSession && previousSession.status !== session.status) {
+        // Session restarted after ending (e.g., follow-up message after completion)
+        if (
+          (previousSession.status === 'ended' || previousSession.status === 'stopped') &&
+          session.status === 'active' &&
+          snapshot.agentId
+        ) {
+          debugLog(`🔄 [SSEManager] Session restarted after ending, re-subscribing: ${sessionId}`);
+          void sessionEventsManager.subscribeToSession(sessionId, snapshot.agentId);
+        }
         debugLog(
           `🔄 [SSEManager] Status transition detected for ${sessionId}: ${previousSession.status} → ${session.status}`
         );

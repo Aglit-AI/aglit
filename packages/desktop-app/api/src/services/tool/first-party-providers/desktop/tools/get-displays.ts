@@ -20,6 +20,10 @@ export class GetDisplaysTool extends BaseDesktopTool {
     return 'p1_desktop_get_displays';
   }
 
+  get displayName(): string {
+    return 'Get Display Information';
+  }
+
   get description(): string {
     return 'Get information about all connected displays including resolution, bounds, and coordinate space. Useful for determining valid coordinates for click and screenshot operations.';
   }

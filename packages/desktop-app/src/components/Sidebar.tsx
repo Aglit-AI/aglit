@@ -105,6 +105,7 @@ export function Sidebar({
   const [builderAccessEnabled, setBuilderAccessEnabled] = React.useState(false);
   const [builderAccessTwoFactorEnabled, setBuilderAccessTwoFactorEnabled] = React.useState(true);
   const [isSavingBuilderAccess, setIsSavingBuilderAccess] = React.useState(false);
+  const [isDeletingAccount, setIsDeletingAccount] = React.useState(false);
   const [providerSetupStatus, setProviderSetupStatus] = React.useState<ProviderSetupStatus | null>(
     null
   );
@@ -388,6 +389,45 @@ export function Sidebar({
       console.error('Sign out failed:', error);
       // Clear local state anyway
       setUser(null);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (isDeletingAccount) {
+      return;
+    }
+
+    const confirmed =
+      typeof window === 'undefined'
+        ? true
+        : window.confirm(
+            'Deleting your Aglit account will remove every published agent config and cancel your subscription at the end of the current billing month. This action cannot be undone. Continue?'
+          );
+
+    if (!confirmed) {
+      return;
+    }
+
+    setIsDeletingAccount(true);
+    try {
+      const response = await api.call<{ message?: string }>({
+        method: 'POST',
+        path: '/oauth/delete-account',
+        body: { source: 'desktop-app' },
+      });
+
+      const message =
+        typeof response?.message === 'string' && response.message.trim().length > 0
+          ? response.message
+          : 'Your account and published agents have been scheduled for deletion. Any active subscription will remain active until the end of the current billing period.';
+      alert(message);
+      setUser(null);
+      closeSettings();
+    } catch (error) {
+      console.error('Account deletion failed:', error);
+      alert('Failed to delete your account. Please try again or contact support.');
+    } finally {
+      setIsDeletingAccount(false);
     }
   };
 
@@ -1333,51 +1373,56 @@ export function Sidebar({
             {/* Data Management Tab */}
             {settingsTab === 'data' && (
               <div className="space-y-4">
-                <div>
-                  <p className="text-sm font-medium text-blue-100">Session History</p>
-                  <p className="mt-1 text-sm text-blue-100/70">
-                    Delete all agent session data, including conversations, tool executions, and
-                    browser captures.
-                  </p>
-                </div>
-                <button
-                  onClick={async () => {
-                    if (
-                      confirm(
-                        'Are you sure you want to delete all agent session data? This action cannot be undone.'
-                      )
-                    ) {
-                      try {
-                        const result = await api.call<{
-                          success: boolean;
-                          deletedCount: number;
-                          message: string;
-                        }>({
-                          method: 'DELETE',
-                          path: '/chats/all',
-                        });
+                {/* Data Section */}
+                <div className="space-y-3 rounded-2xl border border-slate-600/40 bg-slate-900/60 p-4">
+                  <p className="text-sm font-semibold text-slate-100">Data</p>
+                  <button
+                    onClick={async () => {
+                      if (
+                        confirm(
+                          'Are you sure you want to delete all agent session data? This action cannot be undone.'
+                        )
+                      ) {
+                        try {
+                          const result = await api.call<{
+                            success: boolean;
+                            deletedCount: number;
+                            message: string;
+                          }>({
+                            method: 'DELETE',
+                            path: '/chats/all',
+                          });
 
-                        if (result.success) {
-                          try {
-                            localStorage.clear();
-                            sessionStorage.clear();
-                          } catch (storageError) {
-                            console.warn('⚠️ Failed to clear browser storage:', storageError);
+                          if (result.success) {
+                            try {
+                              localStorage.clear();
+                              sessionStorage.clear();
+                            } catch (storageError) {
+                              console.warn('⚠️ Failed to clear browser storage:', storageError);
+                            }
+
+                            alert(`Successfully deleted ${result.deletedCount} session(s)`);
+                            window.location.reload();
                           }
-
-                          alert(`Successfully deleted ${result.deletedCount} session(s)`);
-                          window.location.reload();
+                        } catch (error) {
+                          console.error('Failed to delete sessions:', error);
+                          alert('Failed to delete session data. Please try again.');
                         }
-                      } catch (error) {
-                        console.error('Failed to delete sessions:', error);
-                        alert('Failed to delete session data. Please try again.');
                       }
-                    }
-                  }}
-                  className="px-4 py-2 text-xs font-medium text-red-100 bg-red-500/20 hover:bg-red-500/30 border border-red-400/30 rounded-lg transition-colors"
-                >
-                  Delete All Sessions
-                </button>
+                    }}
+                    className="w-full px-4 py-2 text-xs font-medium text-slate-100 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
+                  >
+                    Delete All Sessions
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeleteAccount}
+                    disabled={isDeletingAccount}
+                    className="w-full rounded-lg border border-red-400/40 bg-red-500/30 px-4 py-2 text-xs font-semibold text-red-50 transition-colors hover:bg-red-500/40 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {isDeletingAccount ? 'Deleting account…' : 'Delete Account'}
+                  </button>
+                </div>
               </div>
             )}
           </div>

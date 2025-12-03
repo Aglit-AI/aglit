@@ -5,7 +5,7 @@ import {
   SetupResult,
   SetupStatus,
 } from '@aglit-ai/types';
-import { container, delay, inject, singleton } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../../utils/mcp-logger';
 import {
   ProviderTool,
@@ -75,7 +75,7 @@ export class AppleProvider {
   private tools: Map<string, AppleTool> = new Map();
   private desktopService: DesktopService;
 
-  constructor(@inject(delay(() => DesktopService)) desktopService: DesktopService) {
+  constructor(@inject(DesktopService) desktopService: DesktopService) {
     this.desktopService = desktopService;
 
     // Register all Apple Script tools dynamically
