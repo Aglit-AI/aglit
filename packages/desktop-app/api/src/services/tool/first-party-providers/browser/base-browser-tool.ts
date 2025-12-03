@@ -347,22 +347,23 @@ export abstract class BaseBrowserTool extends BaseTool {
       return;
     }
 
-    await Promise.all(
-      sessionIds.map(async sessionId => {
-        try {
-          await this.browserService.ensureDeveloperConsoleVisible(sessionId, {
-            agentId,
-            force: true,
-            waitMs: 300,
-          });
-        } catch (error) {
-          console.warn(
-            `⚠️ [BaseBrowserTool] Failed to open developer console for session ${sessionId}:`,
-            error
-          );
-        }
-      })
-    );
+    // Temporarily disabled - causing issues with OSA browser sessions
+    // await Promise.all(
+    //   sessionIds.map(async sessionId => {
+    //     try {
+    //       await this.browserService.ensureDeveloperConsoleVisible(sessionId, {
+    //         agentId,
+    //         force: true,
+    //         waitMs: 300,
+    //       });
+    //     } catch (error) {
+    //       console.warn(
+    //         `⚠️ [BaseBrowserTool] Failed to open developer console for session ${sessionId}:`,
+    //         error
+    //       );
+    //     }
+    //   })
+    // );
   }
 
   private async collectCaptureData(
@@ -394,6 +395,10 @@ export abstract class BaseBrowserTool extends BaseTool {
       ? runResult.captureUrl
       : sessionIds.map(() => runResult.captureUrl ?? args?.url);
 
+    // Extract agentId and browserId from args or result metadata
+    const agentId = args?.agentId || (runResult.result._meta as any)?.agentId;
+    const browserId = args?.browserId || (runResult.result._meta as any)?.browserId;
+
     for (let index = 0; index < sessionIds.length; index++) {
       const id = sessionIds[index];
       if (!id) {
@@ -405,7 +410,13 @@ export abstract class BaseBrowserTool extends BaseTool {
 
       // Kick off full capture + trace snapshot in the background to avoid blocking tool completion.
       try {
-        this.browserService.triggerBackgroundCapture(id, captureUrl, this.constructor.name);
+        this.browserService.triggerBackgroundCapture(
+          id,
+          captureUrl,
+          this.constructor.name,
+          agentId,
+          browserId
+        );
       } catch (error) {
         entry.captureError =
           entry.captureError || (error instanceof Error ? error.message : String(error));

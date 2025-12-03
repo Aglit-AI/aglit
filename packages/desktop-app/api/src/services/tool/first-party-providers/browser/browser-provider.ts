@@ -24,6 +24,7 @@ import { ElectronLogsTool } from './tools/electron-logs';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript';
 import { FocusBrowserTool } from './tools/focus-browser';
 import { ListTabsTool } from './tools/list-tabs';
+import { ListBrowsersTool } from './tools/list-browsers';
 
 import { BrowserDownloadTool } from './tools/browser-download-tool';
 import { BrowserCheckDownloadProgressTool } from './tools/browser-check-download-progress-tool';
@@ -121,6 +122,7 @@ export class BrowserProvider {
       FocusBrowserTool,
       // Tab management helpers
       ListTabsTool,
+      ListBrowsersTool,
       OpenTabTool,
       CloseTabTool,
       SwitchTabTool,

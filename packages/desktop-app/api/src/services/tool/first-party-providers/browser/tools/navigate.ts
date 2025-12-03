@@ -21,6 +21,10 @@ export class NavigateTool extends BaseBrowserTool {
     return 'p1_browser_navigate';
   }
 
+  get displayName(): string {
+    return 'Navigate to URL';
+  }
+
   get description(): string {
     return [
       "Navigate to a URL and capture page data. Creates a new browser session if one doesn't exist. This forks the browser profile and storage it has. If the user needs to persist a login, hint to the user to open the browser profile under the security tab and have the user login.",
@@ -54,7 +58,7 @@ export class NavigateTool extends BaseBrowserTool {
   }
 
   get autoExecute(): boolean {
-    return false; // Write operation requires user approval
+    return true; // Navigation is safe to auto-execute
   }
 
   get inputSchema() {
@@ -207,6 +211,8 @@ export class NavigateTool extends BaseBrowserTool {
         await this.browserService.getLightweightMetadata(resolvedSessionId, {
           url: navigationResult.url,
           title: navigationResult.title,
+          agentId,
+          browserId,
         });
 
       const metadataRecord = metadata as unknown as Record<string, unknown>;
