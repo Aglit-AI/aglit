@@ -56,7 +56,8 @@ interface OSASession {
   browserId: string;
   agentId: string;
   browserType: OSABrowserType;
-  windowId?: number; // Chrome window ID for targeting specific window
+  windowId?: number; // AppleScript window ID for controlling the window via AppleScript
+  electronWindowId?: string; // Electron desktopCapturer window ID (format: "window:12345:0") for capture
   jsAccessVerified: boolean; // Track if Chrome JS access has been verified/enabled
   netLogPath?: string; // Path to Chrome network log file (if net-log capture is enabled)
   createdAt: Date;
@@ -394,6 +395,47 @@ export class OSABrowserProvider implements IBrowserProvider {
   }
 
   /**
+   * Get Electron window ID for a browser window by bundle ID and title
+   * This resolves the mismatch between AppleScript window IDs and Electron window IDs
+   */
+  private async getElectronWindowId(bundleId: string, titleHint?: string): Promise<string | null> {
+    try {
+      const { enumerateWindows } = await import('./window-enumerator');
+      const windows = await enumerateWindows();
+
+      // Filter by bundle ID
+      const matchingWindows = windows.filter(w => w.bundleId === bundleId);
+
+      if (matchingWindows.length === 0) {
+        return null;
+      }
+
+      // If we have a title hint, try to match by title
+      if (titleHint) {
+        const titleMatch = matchingWindows.find(
+          w => w.title && w.title.toLowerCase().includes(titleHint.toLowerCase())
+        );
+        if (titleMatch) {
+          return titleMatch.id;
+        }
+      }
+
+      // Otherwise, return the most recent window (highest ID number)
+      // Window IDs are typically sequential, so the newest window has the highest ID
+      const newest = matchingWindows.sort((a, b) => {
+        const aNum = parseInt(a.id.split(':')[1]) || 0;
+        const bNum = parseInt(b.id.split(':')[1]) || 0;
+        return bNum - aNum;
+      })[0];
+
+      return newest.id;
+    } catch (error) {
+      console.warn('⚠️ [OSABrowserProvider] Failed to get Electron window ID:', error);
+      return null;
+    }
+  }
+
+  /**
    * Create a new session with a dedicated browser window
    */
   private async createSessionWithWindow(
@@ -406,7 +448,7 @@ export class OSABrowserProvider implements IBrowserProvider {
 
     const commands = BROWSER_COMMANDS[browserType];
 
-    // Create a new window and get its ID
+    // Create a new window and get its AppleScript ID
     const windowIdStr = await this.runAppleScript(commands.createWindow(url));
     const windowId = parseInt(windowIdStr, 10);
 
@@ -418,13 +460,22 @@ export class OSABrowserProvider implements IBrowserProvider {
 
     console.log(`🍎 [OSABrowserProvider] Created new ${browserType} window with ID ${windowId}`);
 
+    // Get the Electron window ID for capture purposes
+    const bundleId = this.getBrowserBundleId(browserType);
+    const electronWindowId = await this.getElectronWindowId(bundleId, url);
+
+    console.log(
+      `🍎 [OSABrowserProvider] Electron window ID for capture: ${electronWindowId || 'not found'}`
+    );
+
     // Create new session
     const session: OSASession = {
       sessionId,
       browserId: `osa-${Date.now()}`,
       agentId: 'unknown',
       browserType,
-      windowId,
+      windowId, // AppleScript ID for control
+      electronWindowId: electronWindowId || undefined, // Electron ID for capture
       jsAccessVerified: false,
       createdAt: new Date(),
       lastActivity: Date.now(),
@@ -1406,12 +1457,18 @@ for _ in 1...${clickCount} {
       // Silently skip frames if the window cannot be captured (e.g., not visible, minimized)
       // Only bring the browser to focus when a tool is actually used, not during periodic capture
 
-      if (!session.windowId) {
-        // No window ID, can't capture - silently skip
-        return;
+      if (!session.electronWindowId) {
+        // No Electron window ID available - try to get it now
+        const bundleId = this.getBrowserBundleId(session.browserType);
+        session.electronWindowId = await this.getElectronWindowId(bundleId, session.currentTitle);
+
+        if (!session.electronWindowId) {
+          // Still can't find it, silently skip
+          return;
+        }
       }
 
-      // Use DesktopCapturerService for consistent capture behavior across all providers
+      // Use DesktopCapturerService with the stable Electron window ID
       // Set allowFocus: false to prevent stealing focus during live stream captures
       try {
         const { DesktopCapturerService } = await import('./desktop-capturer-service');
@@ -1419,8 +1476,7 @@ for _ in 1...${clickCount} {
 
         const bundleId = this.getBrowserBundleId(session.browserType);
         const windowInfo = {
-          id: `window:${session.windowId}`,
-          numericId: session.windowId,
+          id: session.electronWindowId,
           bundleId,
           appName: this.getBrowserAppName(session.browserType),
         };
@@ -1527,6 +1583,16 @@ for _ in 1...${clickCount} {
         return { error: `Session not found: ${sessionId}` };
       }
 
+      // Ensure we have an Electron window ID
+      if (!session.electronWindowId) {
+        const bundleId = this.getBrowserBundleId(session.browserType);
+        session.electronWindowId = await this.getElectronWindowId(bundleId, session.currentTitle);
+
+        if (!session.electronWindowId) {
+          return { error: 'Window not found for capture' };
+        }
+      }
+
       // Create capture directory
       const captureDir = path.join(sessionPath, 'captures');
       await fs.promises.mkdir(captureDir, { recursive: true });
@@ -1538,11 +1604,10 @@ for _ in 1...${clickCount} {
       const { DesktopCapturerService } = await import('./desktop-capturer-service');
       const desktopCapturer = container.resolve(DesktopCapturerService);
 
-      // Build window capture request using helper methods
+      // Build window capture request using Electron window ID
       const bundleId = this.getBrowserBundleId(session.browserType);
       const windowInfo = {
-        id: `window:${session.windowId}`,
-        numericId: session.windowId,
+        id: session.electronWindowId,
         bundleId,
         appName: this.getBrowserAppName(session.browserType),
       };
