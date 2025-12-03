@@ -87,6 +87,8 @@ class SSESubscriptionManager {
   private recentlyEndedSessions: Map<string, number> = new Map();
   // Sessions that user has locally marked as stopped - persists until backend confirms or page refresh
   private localStoppedSessions: Set<string> = new Set();
+  private visibilityHandler: (() => void) | null = null;
+  private lastVisibilityChange: number = 0;
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
@@ -98,6 +100,47 @@ class SSESubscriptionManager {
     sessionEventsManager.subscribe((sessionId: string) => {
       this.handleSessionEvent(sessionId);
     });
+
+    // Handle page visibility changes - Safari/iOS suspends SSE connections when app
+    // goes to background. Reconnect when page becomes visible to ensure fresh data.
+    if (typeof document !== 'undefined' && !this.isElectron) {
+      this.visibilityHandler = () => {
+        if (document.visibilityState === 'visible') {
+          const now = Date.now();
+          // Debounce visibility changes - only reconnect if at least 2 seconds have passed
+          if (now - this.lastVisibilityChange < 2000) {
+            return;
+          }
+          this.lastVisibilityChange = now;
+
+          if (this.listeners.size > 0) {
+            debugLog('👁️ [SSEManager] Page became visible, forcing SSE reconnect...');
+            // Force disconnect and reconnect to get fresh data
+            this.forceReconnect();
+          }
+        }
+      };
+      document.addEventListener('visibilitychange', this.visibilityHandler);
+    }
+  }
+
+  /**
+   * Force a reconnection to refresh SSE data (e.g., after page visibility change)
+   */
+  private forceReconnect(): void {
+    if (this.abortController) {
+      this.abortController.abort();
+      this.abortController = null;
+    }
+    this.isConnecting = false;
+    this.resetRetryState();
+
+    // Small delay to let abort complete, then reconnect
+    setTimeout(() => {
+      if (this.listeners.size > 0) {
+        this.connect();
+      }
+    }, 100);
   }
 
   /**
@@ -402,10 +445,7 @@ class SSESubscriptionManager {
     // Track previous sessions to detect new/removed/changed ones
     const previousSessions = new Map(this.sessions);
     const currentSessionIds = new Set<string>();
-    // Trigger immediate UI updates for important transitions (new sessions, stop/end)
-    // This prevents the stop button from flickering on Safari/WebView where
-    // the 100ms debounce could cause the button to disappear briefly
-    let hasImportantTransition = false;
+    let hasStopOrEndTransition = false;
 
     // Clear existing sessions and rebuild from snapshot
     this.sessions.clear();
@@ -464,7 +504,7 @@ class SSESubscriptionManager {
         });
         sessionEventsManager.unsubscribeFromSession(sessionId);
         this.markSessionEnded(sessionId);
-        hasImportantTransition = true;
+        hasStopOrEndTransition = true;
         currentSessionIds.delete(sessionId);
         continue;
       }
@@ -493,9 +533,8 @@ class SSESubscriptionManager {
         });
         void sessionEventsManager.subscribeToSession(sessionId, snapshot.agentId);
         this.requestRecentHistoryRefresh();
-        // New session appearing should trigger immediate UI update so the stop button
-        // shows up right away (especially important for Safari/WebView)
-        hasImportantTransition = true;
+        // Trigger immediate UI update so stop button shows up right away on Safari/iOS
+        hasStopOrEndTransition = true;
       }
       // Handle status transitions - unsubscribe when session completes/stops
       else if (previousSession && previousSession.status !== session.status) {
@@ -518,7 +557,7 @@ class SSESubscriptionManager {
           );
           sessionEventsManager.unsubscribeFromSession(sessionId);
           this.markSessionEnded(sessionId);
-          hasImportantTransition = true;
+          hasStopOrEndTransition = true;
           this.requestRecentHistoryRefresh();
         }
       }
@@ -529,14 +568,13 @@ class SSESubscriptionManager {
       if (!currentSessionIds.has(sessionId)) {
         sessionEventsManager.unsubscribeFromSession(sessionId);
         this.markSessionEnded(sessionId);
-        hasImportantTransition = true;
+        hasStopOrEndTransition = true;
         this.requestRecentHistoryRefresh();
       }
     }
 
-    // Notify all subscribers - use immediate notification for important transitions
-    // (new sessions, stop/end) to ensure UI updates without delay
-    this.notifyListeners(hasImportantTransition);
+    // Notify all subscribers - use immediate notification if any sessions stopped/ended
+    this.notifyListeners(hasStopOrEndTransition);
   }
 
   /**
