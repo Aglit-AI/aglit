@@ -198,14 +198,30 @@ export class OSABrowserProvider implements IBrowserProvider {
   private async getElectronWindowId(bundleId: string, titleHint?: string): Promise<string | null> {
     try {
       const { enumerateWindows } = await import('./window-enumerator');
-      const windows = await enumerateWindows();
 
-      // Filter by bundle ID
+      // Pass bundleId as filter to get fresh, filtered results from Swift
+      const windows = await enumerateWindows({ bundleId });
+
+      console.log(
+        `🔍 [OSABrowserProvider] Window enumeration returned ${windows.length} windows for bundleId: ${bundleId}`
+      );
+
+      // Filter by bundle ID (double-check, though Swift should have done this)
       const matchingWindows = windows.filter(w => w.bundleId === bundleId);
 
       if (matchingWindows.length === 0) {
+        console.warn(`⚠️ [OSABrowserProvider] No windows found for bundleId: ${bundleId}`);
         return null;
       }
+
+      console.log(
+        `🔍 [OSABrowserProvider] Found ${matchingWindows.length} matching windows:`,
+        matchingWindows.map(w => ({
+          id: w.id,
+          title: w.title,
+          bundleId: w.bundleId,
+        }))
+      );
 
       // If we have a title hint, try to match by title
       if (titleHint) {
@@ -213,6 +229,7 @@ export class OSABrowserProvider implements IBrowserProvider {
           w => w.title && w.title.toLowerCase().includes(titleHint.toLowerCase())
         );
         if (titleMatch) {
+          console.log(`✅ [OSABrowserProvider] Matched window by title: ${titleMatch.id}`);
           return titleMatch.id;
         }
       }
@@ -225,6 +242,7 @@ export class OSABrowserProvider implements IBrowserProvider {
         return bNum - aNum;
       })[0];
 
+      console.log(`✅ [OSABrowserProvider] Selected newest window: ${newest.id}`);
       return newest.id;
     } catch (error) {
       console.warn('⚠️ [OSABrowserProvider] Failed to get Electron window ID:', error);
@@ -257,8 +275,14 @@ export class OSABrowserProvider implements IBrowserProvider {
 
     console.log(`🍎 [OSABrowserProvider] Created new ${browserType} window with ID ${windowId}`);
 
+    // Wait a moment for the window to appear in the system window list
+    await new Promise(resolve => setTimeout(resolve, 500));
+
     // Get the Electron window ID for capture purposes
     const bundleId = this.getBrowserBundleId(browserType);
+    console.log(
+      `🍎 [OSABrowserProvider] Looking for Electron window ID with bundleId: ${bundleId}`
+    );
     const electronWindowId = await this.getElectronWindowId(bundleId, url);
 
     console.log(
