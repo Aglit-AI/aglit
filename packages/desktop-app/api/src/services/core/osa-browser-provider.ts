@@ -1263,6 +1263,36 @@ for _ in 1...${clickCount} {
     return `${sessionId}:browser:${browserId}`;
   }
 
+  private getBrowserAppName(browserType: OSABrowserType): string {
+    switch (browserType) {
+      case 'chrome':
+        return 'Google Chrome';
+      case 'safari':
+        return 'Safari';
+      case 'firefox':
+        return 'Firefox';
+      case 'edge':
+        return 'Microsoft Edge';
+      default:
+        return 'Google Chrome';
+    }
+  }
+
+  private getBrowserBundleId(browserType: OSABrowserType): string {
+    switch (browserType) {
+      case 'chrome':
+        return 'com.google.Chrome';
+      case 'safari':
+        return 'com.apple.Safari';
+      case 'firefox':
+        return 'org.mozilla.firefox';
+      case 'edge':
+        return 'com.microsoft.edgemac';
+      default:
+        return 'com.google.Chrome';
+    }
+  }
+
   private getLiveStreamControllerService(): LiveStreamControllerService | null {
     try {
       return container.isRegistered('LiveStreamControllerService')
@@ -1372,24 +1402,43 @@ for _ in 1...${clickCount} {
       const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.jpg`;
       const framePath = path.join(framesDir, filename);
 
-      // Use desktop capturer instead of raw screencapture to handle window finding
-      const { DesktopCapturerService } = await import('./desktop-capturer-service');
-      const desktopCapturer = container.resolve(DesktopCapturerService);
+      // For OSA sessions, capture the browser window without bringing it to focus
+      // Silently skip frames if the window cannot be captured (e.g., not visible, minimized)
+      // Only bring the browser to focus when a tool is actually used, not during periodic capture
 
-      const bundleId = session.browserType === 'chrome' ? 'com.google.Chrome' : 'com.apple.Safari';
-      const windowInfo = {
-        id: session.windowId ? `window:${session.windowId}` : `window:${bundleId}`,
-        numericId: session.windowId,
-        bundleId,
-        appName: session.browserType,
-      };
+      if (!session.windowId) {
+        // No window ID, can't capture - silently skip
+        return;
+      }
 
-      await desktopCapturer.captureWindowScreenshot(windowInfo, framePath, {
-        format: 'jpeg',
-      });
+      // Use DesktopCapturerService for consistent capture behavior across all providers
+      // Set allowFocus: false to prevent stealing focus during live stream captures
+      try {
+        const { DesktopCapturerService } = await import('./desktop-capturer-service');
+        const desktopCapturer = container.resolve(DesktopCapturerService);
+
+        const bundleId = this.getBrowserBundleId(session.browserType);
+        const windowInfo = {
+          id: `window:${session.windowId}`,
+          numericId: session.windowId,
+          bundleId,
+          appName: this.getBrowserAppName(session.browserType),
+        };
+
+        await desktopCapturer.captureWindowScreenshot(windowInfo, framePath, {
+          format: 'jpeg',
+          quality: 85,
+          allowFocus: false, // Don't steal focus during live stream
+        });
+      } catch {
+        // Window capture failed (likely not visible, minimized, or on different space)
+        // Silently skip this frame - don't log, don't activate the window
+        return;
+      }
 
       if (!fs.existsSync(framePath) || fs.statSync(framePath).size === 0) {
         if (fs.existsSync(framePath)) fs.unlinkSync(framePath);
+        // Silently skip empty captures
         return;
       }
 
@@ -1489,18 +1538,20 @@ for _ in 1...${clickCount} {
       const { DesktopCapturerService } = await import('./desktop-capturer-service');
       const desktopCapturer = container.resolve(DesktopCapturerService);
 
-      // Build window capture request
-      const bundleId = session.browserType === 'chrome' ? 'com.google.Chrome' : 'com.apple.Safari';
+      // Build window capture request using helper methods
+      const bundleId = this.getBrowserBundleId(session.browserType);
       const windowInfo = {
-        id: session.windowId ? `window:${session.windowId}` : `window:${bundleId}`,
+        id: `window:${session.windowId}`,
         numericId: session.windowId,
         bundleId,
-        appName: session.browserType,
+        appName: this.getBrowserAppName(session.browserType),
       };
 
       // Take a screenshot of the browser window
+      // Don't allow focus - capture should be non-intrusive
       await desktopCapturer.captureWindowScreenshot(windowInfo, capturePath, {
         format: 'png',
+        allowFocus: false,
       });
 
       console.log(`📸 [OSABrowserProvider] Captured page data: ${capturePath}`);
