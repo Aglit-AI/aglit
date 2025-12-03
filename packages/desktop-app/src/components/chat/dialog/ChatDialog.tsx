@@ -2671,99 +2671,105 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           </div>
         }
       >
-        <div className="space-y-4 text-sm text-blue-50/90">
-          <div className="space-y-1">
-            <p className="text-xs uppercase tracking-wide text-blue-200/70">Tool</p>
-            <p className="text-base font-semibold text-white">
-              {pendingToolApproval.tool?.displayName ??
-                formatToolName(
-                  pendingToolApproval.tool?.name ??
-                    pendingToolApproval.tool?.resolvedId ??
-                    'Tool Request'
-                )}
-            </p>
-            <p className="text-xs text-blue-200/70">
-              Session {pendingToolApproval.sessionId ?? currentSession?.id ?? '—'}
-            </p>
-          </div>
-          {pendingToolApproval.tool?.arguments
-            ? (() => {
-                // Create a mock ToolExecutionRecord to reuse the formatted preview
-                const mockExecution: ToolExecutionRecord = {
-                  id: pendingToolApproval.id,
-                  toolName: pendingToolApproval.tool.name,
-                  arguments: pendingToolApproval.tool.arguments,
-                  result: null,
-                  isError: false,
-                  timestamp: pendingToolApproval.createdAt,
-                  filePath: '',
-                  metadata: {
-                    resolvedToolId:
-                      pendingToolApproval.tool.resolvedId ?? pendingToolApproval.tool.name,
-                  },
-                };
-                const showFormatted = hasFormattedView(mockExecution);
+        <div className="flex flex-col max-h-[70vh]">
+          {/* Scrollable content area */}
+          <div className="flex-1 min-h-0 overflow-y-auto space-y-4 text-sm text-blue-50/90">
+            <div className="space-y-1">
+              <p className="text-xs uppercase tracking-wide text-blue-200/70">Tool</p>
+              <p className="text-base font-semibold text-white">
+                {pendingToolApproval.tool?.displayName ??
+                  formatToolName(
+                    pendingToolApproval.tool?.name ??
+                      pendingToolApproval.tool?.resolvedId ??
+                      'Tool Request'
+                  )}
+              </p>
+              <p className="text-xs text-blue-200/70">
+                Session {pendingToolApproval.sessionId ?? currentSession?.id ?? '—'}
+              </p>
+            </div>
+            {pendingToolApproval.tool?.arguments
+              ? (() => {
+                  // Create a mock ToolExecutionRecord to reuse the formatted preview
+                  const mockExecution: ToolExecutionRecord = {
+                    id: pendingToolApproval.id,
+                    toolName: pendingToolApproval.tool.name,
+                    arguments: pendingToolApproval.tool.arguments,
+                    result: null,
+                    isError: false,
+                    timestamp: pendingToolApproval.createdAt,
+                    filePath: '',
+                    metadata: {
+                      resolvedToolId:
+                        pendingToolApproval.tool.resolvedId ?? pendingToolApproval.tool.name,
+                    },
+                  };
+                  const showFormatted = hasFormattedView(mockExecution);
 
-                return showFormatted ? (
-                  <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3">
-                    <FormattedToolRequestAndResponse
-                      execution={mockExecution}
-                      showResponse={false}
-                    />
-                  </div>
-                ) : (
-                  <details className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 text-xs text-slate-200">
-                    <summary className="cursor-pointer text-sm font-semibold text-slate-100">
-                      Arguments
-                    </summary>
-                    <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
-                      {JSON.stringify(pendingToolApproval.tool.arguments, null, 2)}
-                    </pre>
-                  </details>
-                );
-              })()
-            : null}
-          <p className="text-xs text-slate-300/80">
-            Hint: configure per-agent tool approvals from the Agents &gt; Tools tab, or open Session
-            Settings to auto-approve every tool in this chat.
-          </p>
-          <div className="flex flex-wrap justify-end gap-3 pt-2">
-            <button
-              type="button"
-              className="rounded-lg border border-slate-600/60 px-4 py-2 text-sm text-slate-200 hover:bg-slate-800/60 disabled:opacity-60"
-              onClick={() => {
-                if (!pendingToolApproval) {
-                  return;
-                }
-                void handleRejectTool(pendingToolApproval.id);
-                setApprovalDialogDismissed(true);
-              }}
-              disabled={!pendingToolApproval}
-            >
-              Reject
-            </button>
-            <button
-              type="button"
-              className="rounded-lg border border-emerald-500/50 bg-emerald-500/20 px-4 py-2 text-sm font-semibold text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-60"
-              onClick={() => {
-                if (!pendingToolApproval) {
-                  return;
-                }
-                void handleApproveTool(pendingToolApproval.id);
-              }}
-              disabled={approvingToolId === pendingToolApproval.id}
-            >
-              {approvingToolId === pendingToolApproval.id ? 'Approving…' : 'Approve'}
-            </button>
+                  return showFormatted ? (
+                    <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3">
+                      <FormattedToolRequestAndResponse
+                        execution={mockExecution}
+                        showResponse={false}
+                      />
+                    </div>
+                  ) : (
+                    <details className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 text-xs text-slate-200">
+                      <summary className="cursor-pointer text-sm font-semibold text-slate-100">
+                        Arguments
+                      </summary>
+                      <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
+                        {JSON.stringify(pendingToolApproval.tool.arguments, null, 2)}
+                      </pre>
+                    </details>
+                  );
+                })()
+              : null}
+            <p className="text-xs text-slate-300/80">
+              Hint: configure per-agent tool approvals from the Agents &gt; Tools tab, or open
+              Session Settings to auto-approve every tool in this chat.
+            </p>
           </div>
-          <div className="flex justify-center pt-2 border-t border-slate-700/40 mt-2">
-            <button
-              type="button"
-              className="text-xs text-sky-400/80 hover:text-sky-300 hover:underline transition-colors"
-              onClick={() => setShowApproveAllWarning(true)}
-            >
-              Approve All Tools this Session
-            </button>
+          {/* Fixed footer with buttons */}
+          <div className="flex-shrink-0 pt-4 border-t border-slate-700/40 mt-4 space-y-3">
+            <div className="flex flex-wrap justify-end gap-3">
+              <button
+                type="button"
+                className="rounded-lg border border-slate-600/60 px-4 py-2 text-sm text-slate-200 hover:bg-slate-800/60 disabled:opacity-60"
+                onClick={() => {
+                  if (!pendingToolApproval) {
+                    return;
+                  }
+                  void handleRejectTool(pendingToolApproval.id);
+                  setApprovalDialogDismissed(true);
+                }}
+                disabled={!pendingToolApproval}
+              >
+                Reject
+              </button>
+              <button
+                type="button"
+                className="rounded-lg border border-emerald-500/50 bg-emerald-500/20 px-4 py-2 text-sm font-semibold text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-60"
+                onClick={() => {
+                  if (!pendingToolApproval) {
+                    return;
+                  }
+                  void handleApproveTool(pendingToolApproval.id);
+                }}
+                disabled={approvingToolId === pendingToolApproval.id}
+              >
+                {approvingToolId === pendingToolApproval.id ? 'Approving…' : 'Approve'}
+              </button>
+            </div>
+            <div className="flex justify-center">
+              <button
+                type="button"
+                className="text-xs text-sky-400/80 hover:text-sky-300 hover:underline transition-colors"
+                onClick={() => setShowApproveAllWarning(true)}
+              >
+                Approve All Tools this Session
+              </button>
+            </div>
           </div>
         </div>
       </Dialog>

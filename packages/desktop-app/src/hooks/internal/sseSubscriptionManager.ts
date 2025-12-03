@@ -402,7 +402,10 @@ class SSESubscriptionManager {
     // Track previous sessions to detect new/removed/changed ones
     const previousSessions = new Map(this.sessions);
     const currentSessionIds = new Set<string>();
-    let hasStopOrEndTransition = false;
+    // Trigger immediate UI updates for important transitions (new sessions, stop/end)
+    // This prevents the stop button from flickering on Safari/WebView where
+    // the 100ms debounce could cause the button to disappear briefly
+    let hasImportantTransition = false;
 
     // Clear existing sessions and rebuild from snapshot
     this.sessions.clear();
@@ -461,7 +464,7 @@ class SSESubscriptionManager {
         });
         sessionEventsManager.unsubscribeFromSession(sessionId);
         this.markSessionEnded(sessionId);
-        hasStopOrEndTransition = true;
+        hasImportantTransition = true;
         currentSessionIds.delete(sessionId);
         continue;
       }
@@ -480,7 +483,7 @@ class SSESubscriptionManager {
       };
       this.sessions.set(sessionId, session);
 
-      // Handle new sessions - subscribe to events
+      // Handle new sessions - subscribe to events and trigger immediate UI update
       if (!previousSession && snapshot.agentId) {
         debugLog(`🆕 [SSEManager] New session detected, subscribing to events:`, {
           sessionId,
@@ -490,6 +493,9 @@ class SSESubscriptionManager {
         });
         void sessionEventsManager.subscribeToSession(sessionId, snapshot.agentId);
         this.requestRecentHistoryRefresh();
+        // New session appearing should trigger immediate UI update so the stop button
+        // shows up right away (especially important for Safari/WebView)
+        hasImportantTransition = true;
       }
       // Handle status transitions - unsubscribe when session completes/stops
       else if (previousSession && previousSession.status !== session.status) {
@@ -512,7 +518,7 @@ class SSESubscriptionManager {
           );
           sessionEventsManager.unsubscribeFromSession(sessionId);
           this.markSessionEnded(sessionId);
-          hasStopOrEndTransition = true;
+          hasImportantTransition = true;
           this.requestRecentHistoryRefresh();
         }
       }
@@ -523,13 +529,14 @@ class SSESubscriptionManager {
       if (!currentSessionIds.has(sessionId)) {
         sessionEventsManager.unsubscribeFromSession(sessionId);
         this.markSessionEnded(sessionId);
-        hasStopOrEndTransition = true;
+        hasImportantTransition = true;
         this.requestRecentHistoryRefresh();
       }
     }
 
-    // Notify all subscribers - use immediate notification if any sessions stopped/ended
-    this.notifyListeners(hasStopOrEndTransition);
+    // Notify all subscribers - use immediate notification for important transitions
+    // (new sessions, stop/end) to ensure UI updates without delay
+    this.notifyListeners(hasImportantTransition);
   }
 
   /**

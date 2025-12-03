@@ -113,7 +113,8 @@ const DiffCell = ({ text, type }: { text: string | null; type: DiffVisualType })
   const content = normalizeLine(text ?? '');
   return (
     <div
-      className={`whitespace-pre-wrap border px-3 py-1 font-mono text-xs leading-relaxed ${typeClasses[type]}`}
+      className={`whitespace-pre-wrap break-words overflow-wrap-anywhere border px-3 py-1 font-mono text-xs leading-relaxed ${typeClasses[type]}`}
+      style={{ wordBreak: 'break-word', overflowWrap: 'anywhere' }}
     >
       {content || '\u00A0'}
     </div>
