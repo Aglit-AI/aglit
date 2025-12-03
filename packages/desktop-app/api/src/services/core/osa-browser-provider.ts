@@ -1349,7 +1349,6 @@ for _ in 1...${clickCount} {
   }
 
   private async captureAndPublishFrame(session: OSASession, streamId: string): Promise<void> {
-    if (!session.windowId) return;
     const liveStreamController = this.getLiveStreamControllerService();
     const streamStateRepository = this.getStreamStateRepository();
     if (!liveStreamController || !streamStateRepository) return;
@@ -1372,7 +1371,22 @@ for _ in 1...${clickCount} {
 
       const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.jpg`;
       const framePath = path.join(framesDir, filename);
-      await execAsync(`screencapture -l ${session.windowId} -o -x -t jpg "${framePath}"`);
+
+      // Use desktop capturer instead of raw screencapture to handle window finding
+      const { DesktopCapturerService } = await import('./desktop-capturer-service');
+      const desktopCapturer = container.resolve(DesktopCapturerService);
+
+      const bundleId = session.browserType === 'chrome' ? 'com.google.Chrome' : 'com.apple.Safari';
+      const windowInfo = {
+        id: session.windowId ? `window:${session.windowId}` : `window:${bundleId}`,
+        numericId: session.windowId,
+        bundleId,
+        appName: session.browserType,
+      };
+
+      await desktopCapturer.captureWindowScreenshot(windowInfo, framePath, {
+        format: 'jpeg',
+      });
 
       if (!fs.existsSync(framePath) || fs.statSync(framePath).size === 0) {
         if (fs.existsSync(framePath)) fs.unlinkSync(framePath);
@@ -1409,6 +1423,93 @@ for _ in 1...${clickCount} {
         frames: [frameEntry],
       });
     } catch {}
+  }
+
+  /**
+   * List all browser sessions for a given agent
+   */
+  async listSessionsForAgent(agentId: string): Promise<
+    Array<{
+      browserId: string;
+      sessionId: string;
+      currentUrl: string;
+      title: string;
+      runtime: 'osa';
+      createdAt?: Date;
+    }>
+  > {
+    const browsers: Array<{
+      browserId: string;
+      sessionId: string;
+      currentUrl: string;
+      title: string;
+      runtime: 'osa';
+      createdAt?: Date;
+    }> = [];
+
+    for (const [_sessionId, session] of this.sessions.entries()) {
+      if (session.agentId === agentId) {
+        browsers.push({
+          browserId: session.browserId,
+          sessionId: session.sessionId,
+          currentUrl: session.currentUrl || '',
+          title: session.currentTitle || '',
+          runtime: 'osa',
+          createdAt: session.createdAt,
+        });
+      }
+    }
+
+    return browsers;
+  }
+
+  /**
+   * Capture page data using desktop capturer
+   * For OSA sessions, we use the desktop capturer to take a visual snapshot
+   */
+  async capturePageData(
+    sessionId: string,
+    sessionPath: string,
+    url: string
+  ): Promise<{ capturePath?: string; error?: string }> {
+    try {
+      const session = this.sessions.get(sessionId);
+      if (!session) {
+        return { error: `Session not found: ${sessionId}` };
+      }
+
+      // Create capture directory
+      const captureDir = path.join(sessionPath, 'captures');
+      await fs.promises.mkdir(captureDir, { recursive: true });
+
+      const timestamp = Date.now();
+      const capturePath = path.join(captureDir, `capture-${timestamp}.png`);
+
+      // Get desktop capturer service to take a screenshot
+      const { DesktopCapturerService } = await import('./desktop-capturer-service');
+      const desktopCapturer = container.resolve(DesktopCapturerService);
+
+      // Build window capture request
+      const bundleId = session.browserType === 'chrome' ? 'com.google.Chrome' : 'com.apple.Safari';
+      const windowInfo = {
+        id: session.windowId ? `window:${session.windowId}` : `window:${bundleId}`,
+        numericId: session.windowId,
+        bundleId,
+        appName: session.browserType,
+      };
+
+      // Take a screenshot of the browser window
+      await desktopCapturer.captureWindowScreenshot(windowInfo, capturePath, {
+        format: 'png',
+      });
+
+      console.log(`📸 [OSABrowserProvider] Captured page data: ${capturePath}`);
+      return { capturePath };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      console.error('❌ [OSABrowserProvider] Failed to capture page data:', error);
+      return { error: errorMessage };
+    }
   }
 
   /**

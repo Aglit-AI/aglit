@@ -283,6 +283,18 @@ export interface IBrowserProvider {
    * Close all sessions
    */
   closeAllSessions(): Promise<void>;
+
+  /**
+   * Capture page data (HTML, screenshots, traces, etc.)
+   * Each provider implements this differently:
+   * - Playwright: Captures traces, HTML snapshots, screenshots
+   * - OSA: Uses desktop capturer for visual snapshots
+   */
+  capturePageData?(
+    sessionId: string,
+    sessionPath: string,
+    url: string
+  ): Promise<{ capturePath?: string; error?: string }>;
 }
 
 /**

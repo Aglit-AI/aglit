@@ -22,12 +22,12 @@ import type {
   DebuggerState,
   DebuggerVariable,
   DebuggerScope,
+  LiveStreamController,
 } from '@aglit-ai/types';
-import { container, delay, inject, singleton } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import { promisify } from 'util';
 import { PathManager } from '../../utils/path-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
-import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { StreamStateRepository } from '../live-stream/stream-state-repository';
 import { sanitizeStreamId } from '../live-stream/stream-snapshot-service';
 import { BrowserProfileService, type BrowserProfile } from '../profile/browser-profile-service';
@@ -493,8 +493,8 @@ export class BrowserService {
     @inject('StorageManager') storageManager: FileStorageManager,
     @inject('BrowserProfileService') private browserProfileService: BrowserProfileService,
     @inject('SessionManager') private sessionManager: SessionManager,
-    @inject(delay(() => LiveStreamControllerService))
-    private readonly liveStreamControllerService: LiveStreamControllerService
+    @inject('LiveStreamControllerService')
+    private readonly liveStreamControllerService: LiveStreamController
   ) {
     this.storageManager = storageManager;
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
@@ -1557,6 +1557,62 @@ export class BrowserService {
       this.updateAgentActiveSession(agentId, session.sessionId, session.browserId);
     }
     return session;
+  }
+
+  /**
+   * List all browser sessions for a given agent
+   */
+  async listBrowsersForAgent(agentId: string): Promise<
+    Array<{
+      browserId: string;
+      sessionId: string;
+      currentUrl: string;
+      title: string;
+      runtime: 'playwright' | 'osa';
+      createdAt?: Date;
+    }>
+  > {
+    const browsers: Array<{
+      browserId: string;
+      sessionId: string;
+      currentUrl: string;
+      title: string;
+      runtime: 'playwright' | 'osa';
+      createdAt?: Date;
+    }> = [];
+
+    // Get Playwright sessions
+    for (const [_internalSessionId, session] of this.sessions.entries()) {
+      if (session.agentId === agentId) {
+        try {
+          const url = session.page?.url() || '';
+          const title = (await session.page?.title().catch(() => '')) || '';
+          browsers.push({
+            browserId: session.browserId,
+            sessionId: session.sessionId,
+            currentUrl: url,
+            title,
+            runtime: 'playwright',
+            createdAt: session.createdAt,
+          });
+        } catch {
+          // Skip sessions that fail to read
+        }
+      }
+    }
+
+    // Get OSA sessions
+    const osaProvider = this.getOSAProvider();
+    if (osaProvider) {
+      try {
+        const osaSessions = await osaProvider.listSessionsForAgent(agentId);
+        browsers.push(...osaSessions);
+      } catch (error) {
+        console.warn('⚠️ [BrowserService] Failed to list OSA sessions:', error);
+      }
+    }
+
+    return browsers;
   }
 
   /**
@@ -3054,11 +3110,24 @@ app.on('window-all-closed', () => {
    * Trigger background page capture (fire-and-forget)
    * Use this helper in browser tools after state-changing operations
    */
-  triggerBackgroundCapture(sessionId: string, url?: string, toolName?: string): void {
+  triggerBackgroundCapture(
+    sessionId: string,
+    url?: string,
+    toolName?: string,
+    agentId?: string,
+    browserId?: string
+  ): void {
     (async () => {
       try {
         const logPrefix = toolName ? `[${toolName}]` : '[BackgroundCapture]';
         console.log(`📄 ${logPrefix} Starting background capture for session: ${sessionId}`);
+
+        // For OSA sessions, skip background capture (not yet implemented for OSA)
+        if (agentId && this.isOSASession(sessionId, agentId, browserId)) {
+          console.log(`⏭️ ${logPrefix} Skipping background capture for OSA session: ${sessionId}`);
+          return;
+        }
+
         const session = this.requireSession(sessionId);
         const sessionPath = this.getSessionFolderPath(
           sessionId,
@@ -7388,8 +7457,86 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
   async buildQuickToolMetadata(
     sessionId: string,
-    options?: { url?: string; title?: string; capturePath?: string; traceZipPath?: string }
+    options?: {
+      url?: string;
+      title?: string;
+      capturePath?: string;
+      traceZipPath?: string;
+      agentId?: string;
+      browserId?: string;
+    }
   ): Promise<BrowserToolMetadata> {
+    // Check if this is an OSA session
+    const isOSA =
+      options?.agentId && this.isOSASession(sessionId, options.agentId, options.browserId);
+
+    if (isOSA) {
+      // For OSA sessions, we don't have a Playwright session object
+      // Build minimal metadata from the provided options
+      const timestamp = new Date().toISOString();
+      const currentUrl = options?.url || '';
+      const title = options?.title || '';
+      const normalizedBrowserId = this.normalizeBrowserId(options.browserId);
+
+      const sessionPath = this.getSessionFolderPath(
+        sessionId,
+        options.agentId!,
+        normalizedBrowserId
+      );
+      const sessionPaths = this.buildSessionPathDetails(sessionPath, undefined);
+      const sanitizedSessionPaths = this.sanitizePathDetails(sessionPaths)!;
+
+      const capturePaths = this.buildCapturePathDetails(
+        options?.capturePath,
+        options?.traceZipPath
+      );
+      const sanitizedCapturePaths = this.sanitizePathDetails(capturePaths);
+
+      // Build minimal session stats for OSA sessions
+      const sessionStats = {
+        sessionId,
+        agentId: options.agentId!,
+        browserProfileId: undefined,
+        createdAt: new Date().toISOString(),
+        networkRequests: 'captured_via_tracing',
+        consoleLogs: 0,
+        currentUrl,
+      };
+
+      const metadata: BrowserToolMetadata = {
+        sessionId,
+        agentId: options.agentId!,
+        url: currentUrl,
+        title,
+        timestamp,
+        pageOverview: null,
+        humanReadableContent: undefined,
+        sessionStats,
+        pageMetadata: {
+          title,
+          url: currentUrl,
+          timestamp,
+          viewport: null,
+          sessionId,
+          agentId: options.agentId!,
+        },
+        paths: {
+          session: sanitizedSessionPaths,
+          capture: sanitizedCapturePaths,
+        },
+        capturePath: sanitizedCapturePaths?.capturePath,
+        screenshotPath: sanitizedSessionPaths.screenshotPath,
+        indexHtmlPath: sanitizedCapturePaths?.indexHtmlPath,
+        networkRequestsPath:
+          sanitizedCapturePaths?.networkRequestsPath ?? sanitizedSessionPaths.networkRequestsPath,
+        consoleLogsPath:
+          sanitizedCapturePaths?.consoleLogsPath ?? sanitizedSessionPaths.consoleLogsPath,
+        traceZipPath: sanitizedCapturePaths?.traceZipPath,
+      };
+
+      return metadata;
+    }
+
     const session = this.requireSession(sessionId);
 
     const timestamp = new Date().toISOString();
@@ -7461,7 +7608,14 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
   async getLightweightMetadata(
     sessionId: string,
-    options?: { url?: string; title?: string; capturePath?: string; traceZipPath?: string }
+    options?: {
+      url?: string;
+      title?: string;
+      capturePath?: string;
+      traceZipPath?: string;
+      agentId?: string;
+      browserId?: string;
+    }
   ): Promise<{ metadata: BrowserToolMetadata; preview: string }> {
     const metadata = await this.buildQuickToolMetadata(sessionId, options);
     const preview = this.formatMetadataPreview(metadata);
