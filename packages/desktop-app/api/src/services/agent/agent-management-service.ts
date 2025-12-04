@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
-import { delay, inject, singleton } from 'tsyringe';
+import { container, delay, inject, singleton } from 'tsyringe';
 
 import type { AglitToolRequestMeta, ToolId } from '@aglit-ai/types';
 import {
@@ -13,6 +13,8 @@ import {
   AgentVersionDelta,
   AgentVersionHistory,
   CallToolResult,
+  LiveStream,
+  WELL_KNOWN_APP_IDS,
   isFinalizationTool,
   JSONRPCResponse,
   VersionChange,
@@ -39,6 +41,7 @@ import {
 } from './tool-approval-service';
 
 import { StreamSnapshotService } from '../live-stream/stream-snapshot-service';
+import { StreamStateRepository } from '../live-stream/stream-state-repository';
 import type {
   PersistedStreamSnapshot,
   RemoteAccessService,
@@ -99,11 +102,13 @@ export class AgentManagementService {
   >();
   private userInformationService?: UserInformationService;
   private pushNotificationService?: PushNotificationService;
+  private liveStreamStateService: StreamStateRepository | null;
 
   constructor(
     private toolsProviderService: ToolsProviderService | null,
     @inject('StorageManager') private storageManager: FileStorageManager,
     private toolApprovalService: ToolApprovalService,
+    @inject(StreamStateRepository) streamStateRepository?: StreamStateRepository,
     @inject('RemoteAccessService') private remoteAccessService?: RemoteAccessService,
     @inject(delay(() => SystemSettingsService))
     private systemSettingsService?: SystemSettingsService
@@ -114,6 +119,7 @@ export class AgentManagementService {
       maxConcurrentExecutions: 10, // Allow more concurrent operations for agents
       cleanupInterval: 600000, // 10 minutes cleanup interval
     });
+    this.liveStreamStateService = streamStateRepository ?? null;
 
     // Note: initializeAsync() must be called explicitly after construction
   }
@@ -1955,6 +1961,13 @@ export class AgentManagementService {
     if (requiresApproval && !approvalBypassed) {
       const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
       const toolDisplayName = tool.displayName || toolName;
+      const streamIdentityHints = this.resolvePendingApprovalStreamIdentity({
+        agentId,
+        sessionId: requestSessionId,
+        toolName,
+        resolvedToolId,
+        args,
+      });
       const pendingEntry: PendingApprovalEntry = {
         toolExecutionId: crypto.randomUUID(),
         agentId,
@@ -1967,6 +1980,7 @@ export class AgentManagementService {
           requestedAt: new Date().toISOString(),
           status: 'pending',
           message: normalizedToolReason ?? undefined,
+          ...streamIdentityHints,
         };
 
         if (sessionPath) {
@@ -3573,8 +3587,12 @@ export class AgentManagementService {
   async rejectPendingTool(
     agentId: string,
     toolExecutionId: string,
-    reason?: string
+    reason?: string,
+    options?: {
+      hideReasonFromConversation?: boolean;
+    }
   ): Promise<void> {
+    const hideReasonFromConversation = options?.hideReasonFromConversation === true;
     const entry = this.toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'rejected',
       resolvedAt: new Date().toISOString(),
@@ -3603,6 +3621,7 @@ export class AgentManagementService {
           reason,
           toolDisplayName: entry.toolDisplayName,
           resolvedToolId,
+          hiddenFromConversation: hideReasonFromConversation,
         },
         sessionPath
       );
@@ -3626,7 +3645,9 @@ export class AgentManagementService {
         const resolvedAction = {
           ...pausedAction,
           status: 'rejected' as const,
-          reason: reason || 'User rejected the request.',
+          ...(hideReasonFromConversation || !reason
+            ? {}
+            : { reason: reason || 'User rejected the request.' }),
         };
         sseResponse.write(
           `data: ${JSON.stringify({
@@ -3647,12 +3668,45 @@ export class AgentManagementService {
       const resolvedAction = {
         ...pausedAction,
         status: 'rejected' as const,
-        reason: reason || 'User rejected the request.',
+        ...(hideReasonFromConversation || !reason
+          ? {}
+          : { reason: reason || 'User rejected the request.' }),
       };
       emitEventToSession(sessionId, {
         type: 'paused_action_resolved',
         data: resolvedAction,
       });
+    }
+  }
+
+  public async rejectPendingApprovalsForSession(
+    sessionId: string,
+    reason: string = 'Session ended before the tool could run.'
+  ): Promise<void> {
+    if (!sessionId) {
+      return;
+    }
+    const pendingApprovals =
+      this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+    if (pendingApprovals.length === 0) {
+      return;
+    }
+
+    for (const entry of pendingApprovals) {
+      try {
+        await this.rejectPendingTool(entry.agentId, entry.toolExecutionId, reason, {
+          hideReasonFromConversation: true,
+        });
+      } catch (error) {
+        console.warn(
+          '⚠️ [AgentManagementService] Failed to reject pending approval for stopped session:',
+          {
+            sessionId,
+            toolExecutionId: entry.toolExecutionId,
+            error,
+          }
+        );
+      }
     }
   }
 
@@ -3667,6 +3721,7 @@ export class AgentManagementService {
       reason?: string;
       toolDisplayName?: string;
       resolvedToolId?: string | null;
+      hiddenFromConversation?: boolean;
     },
     sessionPath: string
   ): Promise<void> {
@@ -3696,7 +3751,9 @@ export class AgentManagementService {
               }
             : {}),
           ...(rejection.resolvedToolId ? { resolvedToolId: rejection.resolvedToolId } : {}),
+          ...(rejection.hiddenFromConversation ? { hidden_from_conversation: true } : {}),
         },
+        ...(rejection.hiddenFromConversation ? { hidden_from_conversation: true } : {}),
       };
 
       fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
@@ -3711,7 +3768,9 @@ export class AgentManagementService {
             source: 'tool_rejection_reason',
             toolExecutionId: rejection.toolExecutionId,
             toolName,
+            ...(rejection.hiddenFromConversation ? { hidden_from_conversation: true } : {}),
           },
+          ...(rejection.hiddenFromConversation ? { hidden_from_conversation: true } : {}),
         };
         fs.appendFileSync(conversationLogPath, JSON.stringify(userMessage) + '\n', 'utf-8');
       }
@@ -3740,6 +3799,7 @@ export class AgentManagementService {
           agentId,
           rejectedAt: rejection.rejectedAt,
           requestedAt: rejection.requestedAt,
+          ...(rejection.hiddenFromConversation ? { hidden_from_conversation: true } : {}),
         },
       };
 
@@ -4055,5 +4115,276 @@ export class AgentManagementService {
 
   private shouldHideToolExecutionFromConversation(meta: AglitToolRequestMeta): boolean {
     return meta?.hiddenFromConversation === true && meta?.source === 'user';
+  }
+
+  private getStreamStateRepository(): StreamStateRepository | null {
+    if (this.liveStreamStateService) {
+      return this.liveStreamStateService;
+    }
+    try {
+      this.liveStreamStateService = container.isRegistered('StreamStateRepository')
+        ? container.resolve<StreamStateRepository>('StreamStateRepository')
+        : container.resolve(StreamStateRepository);
+      return this.liveStreamStateService;
+    } catch (error) {
+      console.warn(
+        '⚠️ [AgentManagementService] Unable to resolve StreamStateRepository:',
+        error instanceof Error ? error.message : error
+      );
+      this.liveStreamStateService = null;
+      return null;
+    }
+  }
+
+  private resolvePendingApprovalStreamIdentity(params: {
+    agentId: string;
+    sessionId?: string;
+    toolName?: string;
+    resolvedToolId?: string;
+    args: Record<string, any>;
+  }): Partial<PendingApprovalEntry> {
+    const { agentId, sessionId, toolName, resolvedToolId } = params;
+    const args = params.args ?? {};
+    const identity: Partial<PendingApprovalEntry> = {};
+
+    const streamIdHint = this.toIdentifierString(args.streamId ?? args.streamID);
+    if (streamIdHint) {
+      identity.streamId = streamIdHint;
+    }
+
+    const windowIdHint = this.toIdentifierString(
+      args.windowId ?? args.windowID ?? args.browserId ?? args.browserID
+    );
+    if (windowIdHint) {
+      identity.windowId = windowIdHint;
+    }
+
+    const appIdHint = this.toIdentifierString(args.bundleId ?? args.appId);
+    if (appIdHint) {
+      identity.appId = appIdHint;
+    }
+
+    if (typeof args.appName === 'string' && args.appName.trim().length > 0) {
+      identity.appName = args.appName.trim();
+    }
+
+    if (!agentId || !sessionId) {
+      return identity;
+    }
+
+    const repository = this.getStreamStateRepository();
+    if (!repository) {
+      return identity;
+    }
+
+    let streams: LiveStream[] = [];
+    try {
+      const state = repository.loadStateWithFrames(agentId, sessionId);
+      streams = Object.values(state)
+        .map(entry => (this.isValidLiveStreamEntry(entry) ? (entry as LiveStream) : null))
+        .filter((entry): entry is LiveStream => Boolean(entry));
+    } catch (error) {
+      console.warn(
+        '⚠️ [AgentManagementService] Failed to load stream state for pending approval:',
+        error instanceof Error ? error.message : error
+      );
+      return identity;
+    }
+
+    if (!streams.length) {
+      return identity;
+    }
+
+    const normalizedToolId = this.normalizeToolIdentifier(resolvedToolId ?? toolName);
+    const matchedStream =
+      this.findStreamForPendingApproval(normalizedToolId, args, streams) ??
+      (identity.streamId
+        ? streams.find(stream => stream.streamId === identity.streamId) ?? null
+        : null);
+
+    if (!matchedStream) {
+      return identity;
+    }
+
+    return {
+      streamId: matchedStream.streamId,
+      appId: matchedStream.appId,
+      appName: matchedStream.appName,
+      windowId: matchedStream.windowId,
+      windowName: matchedStream.windowName,
+      appIcon:
+        typeof matchedStream.appIcon === 'string' || matchedStream.appIcon === null
+          ? matchedStream.appIcon
+          : null,
+    };
+  }
+
+  private normalizeToolIdentifier(value?: string): string {
+    if (!value || typeof value !== 'string') {
+      return '';
+    }
+    const trimmed = value.trim().toLowerCase();
+    if (!trimmed) {
+      return '';
+    }
+    const segments = trimmed.split('__').filter(Boolean);
+    return segments.length > 0 ? segments[segments.length - 1] : trimmed;
+  }
+
+  private toIdentifierString(value: unknown): string | undefined {
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value.trim();
+    }
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return String(value);
+    }
+    return undefined;
+  }
+
+  private isValidLiveStreamEntry(entry: unknown): entry is LiveStream {
+    return Boolean(
+      entry &&
+        typeof entry === 'object' &&
+        typeof (entry as Record<string, unknown>).streamId === 'string'
+    );
+  }
+
+  private findStreamForPendingApproval(
+    normalizedToolId: string,
+    args: Record<string, any>,
+    streams: LiveStream[]
+  ): LiveStream | null {
+    if (!streams.length) {
+      return null;
+    }
+
+    const streamIdFromArgs = this.toIdentifierString(args.streamId ?? args.streamID);
+    if (streamIdFromArgs) {
+      const directByStreamId = streams.find(stream => stream.streamId === streamIdFromArgs);
+      if (directByStreamId) {
+        return directByStreamId;
+      }
+    }
+
+    const windowIdHint = this.toIdentifierString(
+      args.windowId ?? args.windowID ?? args.browserId ?? args.browserID
+    );
+    if (windowIdHint) {
+      const byWindowId = streams.find(stream => stream.windowId === windowIdHint);
+      if (byWindowId) {
+        return byWindowId;
+      }
+    }
+
+    const findByAppId = (appId: string, predicate?: (stream: LiveStream) => boolean) => {
+      const normalizedAppId = appId.toLowerCase();
+      return (
+        streams.find(stream => {
+          if (!stream.appId) {
+            return false;
+          }
+          if (stream.appId.toLowerCase() !== normalizedAppId) {
+            return false;
+          }
+          return predicate ? predicate(stream) : true;
+        }) ?? null
+      );
+    };
+
+    const browserMatch = () => {
+      const browserId = this.toIdentifierString(args.browserId ?? args.windowId);
+      return (
+        findByAppId(WELL_KNOWN_APP_IDS.BROWSER, stream =>
+          browserId ? stream.windowId === browserId : true
+        ) ?? null
+      );
+    };
+
+    const desktopMatch = () => {
+      const displayId = this.toIdentifierString(args.displayId);
+      if (displayId) {
+        const directDisplay = streams.find(
+          stream =>
+            stream.appId === WELL_KNOWN_APP_IDS.DESKTOP &&
+            (stream.windowId === displayId || stream.windowName?.includes(displayId))
+        );
+        if (directDisplay) {
+          return directDisplay;
+        }
+      }
+      const screenIndex =
+        typeof args.screenIndex === 'number' && Number.isFinite(args.screenIndex)
+          ? String(Math.max(1, Math.floor(args.screenIndex)))
+          : undefined;
+      if (screenIndex) {
+        const byIndex = streams.find(
+          stream =>
+            stream.appId === WELL_KNOWN_APP_IDS.DESKTOP &&
+            Boolean(stream.windowName?.includes(screenIndex))
+        );
+        if (byIndex) {
+          return byIndex;
+        }
+      }
+      return findByAppId(WELL_KNOWN_APP_IDS.DESKTOP);
+    };
+
+    const appMatch = () => {
+      const bundleId = this.toIdentifierString(args.bundleId ?? args.appId);
+      const windowId = this.toIdentifierString(args.windowId);
+      if (bundleId) {
+        const exact = streams.find(
+          stream =>
+            stream.appId?.toLowerCase() === bundleId.toLowerCase() &&
+            (!windowId || stream.windowId === windowId)
+        );
+        if (exact) {
+          return exact;
+        }
+        return (
+          streams.find(stream => stream.appId?.toLowerCase() === bundleId.toLowerCase()) ?? null
+        );
+      }
+      return null;
+    };
+
+    if (normalizedToolId.startsWith('p1_browser_')) {
+      const target = browserMatch();
+      if (target) {
+        return target;
+      }
+    }
+
+    if (normalizedToolId.startsWith('p1_desktop_')) {
+      const target = desktopMatch();
+      if (target) {
+        return target;
+      }
+    }
+
+    if (normalizedToolId.startsWith('p1_app_')) {
+      const target = appMatch();
+      if (target) {
+        return target;
+      }
+    }
+
+    if (normalizedToolId.startsWith('p1_terminal_')) {
+      const target = findByAppId(WELL_KNOWN_APP_IDS.TERMINAL);
+      if (target) {
+        return target;
+      }
+    }
+
+    const withVisualFrame = streams.find(stream =>
+      Array.isArray(stream.frames)
+        ? stream.frames.some(frame => frame && frame.type === 'visual')
+        : false
+    );
+    if (withVisualFrame) {
+      return withVisualFrame;
+    }
+
+    return streams[0] ?? null;
   }
 }

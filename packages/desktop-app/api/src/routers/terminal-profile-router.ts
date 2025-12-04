@@ -463,7 +463,7 @@ export function createTerminalProfileRouter(
           console.log(`🚀 [TerminalProfileRouter] Executing launch command: ${launchCommand}`);
           // Non-blocking command execution
           deps.terminalService
-            .executeCommandInSession(sessionId, launchCommand, options)
+            .executeCommandInSession(session.terminalId, launchCommand, options)
             .then(() => console.log(`✅ [TerminalProfileRouter] Launch command executed`))
             .catch(cmdError =>
               console.warn(`⚠️ [TerminalProfileRouter] Launch command failed: ${cmdError}`)
@@ -483,7 +483,7 @@ export function createTerminalProfileRouter(
 
         // Non-blocking welcome message
         deps.terminalService
-          .executeCommandInSession(sessionId, welcomeCommand, options)
+          .executeCommandInSession(session.terminalId, welcomeCommand, options)
           .then(() => console.log(`📝 [TerminalProfileRouter] Welcome message sent`))
           .catch(welcomeError =>
             console.warn(

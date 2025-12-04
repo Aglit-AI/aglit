@@ -71,11 +71,10 @@ const ModeToggle = memo(function ModeToggle({
   supportsInteract: boolean;
 }) {
   const isReplay = mode === 'replay';
-
-  // If interact mode is not supported, don't show the toggle
-  if (!supportsInteract) {
-    return null;
-  }
+  const interactDisabled = !supportsInteract;
+  const interactTitle = interactDisabled
+    ? 'Interact mode requires an active session context'
+    : 'Interact with the resource';
 
   return (
     <div className="flex rounded-md border border-slate-700/70 bg-slate-900/70 overflow-hidden">
@@ -91,11 +90,19 @@ const ModeToggle = memo(function ModeToggle({
       </button>
       <button
         type="button"
-        onClick={() => onModeChange('interact')}
+        disabled={interactDisabled}
+        onClick={() => {
+          if (interactDisabled) return;
+          onModeChange('interact');
+        }}
         className={`px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.15em] transition-colors ${
-          !isReplay ? 'bg-slate-700/80 text-slate-200' : 'text-slate-400 hover:text-slate-200'
+          !isReplay
+            ? 'bg-slate-700/80 text-slate-200'
+            : interactDisabled
+              ? 'text-slate-500 cursor-not-allowed'
+              : 'text-slate-400 hover:text-slate-200'
         }`}
-        title="Interact with the resource"
+        title={interactTitle}
       >
         Interact
       </button>

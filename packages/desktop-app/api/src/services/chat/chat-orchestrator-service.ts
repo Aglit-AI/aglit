@@ -671,6 +671,9 @@ export function killProviderInvocation(
  */
 async function stopLiveStreamsForSession(agentId: string, sessionId: string): Promise<void> {
   try {
+    // Clear pending approval indicator so UI doesn't show "pending" after stop
+    setSessionPendingApproval(sessionId, false);
+
     // Stop desktop/app capture streams
     const desktopService = container.isRegistered(DesktopService)
       ? container.resolve(DesktopService)
@@ -715,6 +718,23 @@ async function stopLiveStreamsForSession(agentId: string, sessionId: string): Pr
       } catch (error) {
         console.warn(
           `⚠️ [stopLiveStreamsForSession] Failed to finalize browser session ${sessionId}:`,
+          error
+        );
+      }
+    }
+
+    const agentManagementService = container.isRegistered('AgentManagementService')
+      ? container.resolve<AgentManagementService>('AgentManagementService')
+      : null;
+    if (agentManagementService) {
+      try {
+        await agentManagementService.rejectPendingApprovalsForSession(
+          sessionId,
+          'Session stopped before pending tool approvals were resolved.'
+        );
+      } catch (error) {
+        console.warn(
+          `⚠️ [stopLiveStreamsForSession] Failed to reject pending approvals for session ${sessionId}:`,
           error
         );
       }

@@ -517,7 +517,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         stream={event}
         mode={mode}
         onModeChange={setMode}
-        supportsInteract={hasInteractionContext}
+        supportsInteract
         rightContent={
           <div className="flex items-center gap-2">
             {/* Diff stats */}
@@ -562,6 +562,14 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
           </div>
         }
       />
+      {mode === 'interact' && !hasInteractionContext && !isPreview && (
+        <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] uppercase tracking-[0.12em] text-amber-200">
+          <span className="font-semibold">Interact unavailable</span>
+          <span className="ml-2 normal-case tracking-normal text-amber-100/80">
+            Waiting for file session context.
+          </span>
+        </div>
+      )}
 
       {/* File content - renders based on file category */}
       <div

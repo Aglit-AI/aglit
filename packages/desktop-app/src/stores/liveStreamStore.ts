@@ -182,26 +182,25 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
  * Get activity timestamp for sorting (most recent frame/annotation)
  */
 function getActivityTimestamp(event: LiveStream): number {
-  const frames = event.frames || [];
   const annotations = event.annotations || [];
-
-  let latest = event.timestamp || 0;
-
-  if (frames.length > 0) {
-    const lastFrame = frames[frames.length - 1];
-    if (lastFrame && lastFrame.timestamp > latest) {
-      latest = lastFrame.timestamp;
-    }
-  }
-
   if (annotations.length > 0) {
     const lastAnnotation = annotations[annotations.length - 1];
-    if (lastAnnotation && lastAnnotation.timestamp > latest) {
-      latest = lastAnnotation.timestamp;
+    if (lastAnnotation?.timestamp) {
+      return lastAnnotation.timestamp;
     }
   }
 
-  return latest;
+  const frames = event.frames || [];
+  const isDesktopStream = event.appId === WELL_KNOWN_APP_IDS.DESKTOP;
+
+  if (!isDesktopStream && frames.length > 0) {
+    const lastFrame = frames[frames.length - 1];
+    if (lastFrame?.timestamp) {
+      return lastFrame.timestamp;
+    }
+  }
+
+  return event.updatedAt || event.timestamp || event.createdAt || 0;
 }
 
 // ============================================================================

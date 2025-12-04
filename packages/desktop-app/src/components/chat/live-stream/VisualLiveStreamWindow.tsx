@@ -218,13 +218,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     }
   }, [sessionId, agentId, streamType, windowId, appId, windowIdNum]);
 
-  // Reset mode to replay when interaction is no longer supported (e.g., browser/app closed)
-  useEffect(() => {
-    if (!hasInteractionContext && mode === 'interact') {
-      setMode('replay');
-    }
-  }, [hasInteractionContext, mode]);
-
   // Use visual stream interaction hook for click/scroll/type
   // Only enable when we have all required context
   const interaction = useVisualStreamInteraction({
@@ -1049,8 +1042,16 @@ const convertToImageCoordinates = useCallback(
         stream={event}
         mode={mode}
         onModeChange={setMode}
-        supportsInteract={hasInteractionContext}
+        supportsInteract
       />
+      {mode === 'interact' && !hasInteractionContext && !isPreview && (
+        <div className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] uppercase tracking-[0.12em] text-amber-200">
+          <span className="font-semibold">Interact unavailable</span>
+          <span className="text-amber-100/80 normal-case tracking-normal">
+            Waiting for live session context. Ensure the stream is active.
+          </span>
+        </div>
+      )}
 
       {/* Zoom controls bar (separate row below header, above image) */}
       {isZoomEnabled && (

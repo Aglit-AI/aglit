@@ -1270,24 +1270,30 @@ export class LiveStreamControllerService implements LiveStreamController {
     sessionId: string,
     streamId: string,
     streamType: string,
-    streamSnapshot: {
-      title?: string;
-      status?: string;
-    },
+    streamSnapshot: LiveStream | null | undefined,
     payload: { annotations: any[] }
   ): Promise<void> {
     try {
       const identity = deriveStreamIdentityFromType(streamType, streamId);
+      const snapshotStatus =
+        streamSnapshot?.status === 'ended'
+          ? 'ended'
+          : streamSnapshot?.status === 'error'
+            ? 'error'
+            : streamSnapshot?.status === 'running'
+              ? 'running'
+              : undefined;
       const event: LiveStream = {
         streamId,
         sessionId,
         agentId,
-        appId: identity.appId,
-        appName: identity.appName,
-        windowId: identity.windowId,
-        windowName: identity.windowName,
+        appId: streamSnapshot?.appId ?? identity.appId,
+        appName: streamSnapshot?.appName ?? identity.appName,
+        windowId: streamSnapshot?.windowId ?? identity.windowId,
+        windowName: streamSnapshot?.windowName ?? identity.windowName,
+        appIcon: typeof streamSnapshot?.appIcon !== 'undefined' ? streamSnapshot?.appIcon : undefined,
         timestamp: Date.now(),
-        status: (streamSnapshot.status as 'running' | 'ended' | 'error') ?? 'running',
+        status: snapshotStatus ?? 'running',
         annotations: payload.annotations,
       };
       await this.publishEvent(agentId, sessionId, event);

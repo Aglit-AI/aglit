@@ -23,6 +23,48 @@ const execAsync = promisify(exec);
 const DEFAULT_SERVER_PORT = 49117;
 const ONE_DAY_IN_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_LOG_RETENTION_DAYS = 7;
+const ADDITIONAL_BINARY_PATHS = [
+  '/usr/local/bin',
+  '/opt/podman/bin',
+  '/opt/homebrew/bin',
+  path.join(os.homedir(), '.aglit-ai', 'bin'),
+  path.join(os.homedir(), '.local', 'bin'),
+];
+
+const ensureSystemBinaryPaths = (): void => {
+  const existingEntries = process.env.PATH ? process.env.PATH.split(path.delimiter) : [];
+  const normalized = new Set(existingEntries.filter(Boolean));
+  let mutated = false;
+
+  for (const candidate of ADDITIONAL_BINARY_PATHS) {
+    if (!candidate) {
+      continue;
+    }
+
+    try {
+      if (!fs.existsSync(candidate)) {
+        continue;
+      }
+    } catch {
+      continue;
+    }
+
+    if (normalized.has(candidate)) {
+      continue;
+    }
+
+    existingEntries.push(candidate);
+    normalized.add(candidate);
+    mutated = true;
+  }
+
+  if (mutated) {
+    process.env.PATH = existingEntries.join(path.delimiter);
+    console.log('🔧 [Runtime] Added dependency binary paths to PATH');
+  }
+};
+
+ensureSystemBinaryPaths();
 // Self-automation check must be a function to read env AFTER dotenv loads
 const isSelfAutomationEnabled = (): boolean => {
   const envVal = `${process.env.AGLIT_SELF_AUTOMATION ?? ''}`.trim().toLowerCase();

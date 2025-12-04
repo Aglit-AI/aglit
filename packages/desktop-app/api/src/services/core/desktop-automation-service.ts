@@ -38,6 +38,7 @@ import {
 import { DesktopCapturerService } from './window/desktop-capturer-service';
 import { FileStorageManager } from './file-storage-manager';
 import { deriveDesktopStreamId } from '../provider/support/tool-event-service';
+import { WindowManagementService } from './window';
 
 const execAsync = promisify(exec);
 
@@ -105,31 +106,75 @@ type DesktopStreamCaptureTarget =
 const deriveStreamIdentity = async (
   target: DesktopStreamCaptureTarget | undefined,
   streamType: 'desktop' | 'app',
-  label?: string
+  label: string | undefined,
+  options?: { windowManager?: WindowManagementService | null }
 ): Promise<WindowIdentitySeed> => {
+  const windowManager = options?.windowManager ?? null;
+  const fallbackLabel = label?.trim();
+
   if (!target) {
-    // Fallback when no target specified
+    const defaultName =
+      fallbackLabel ??
+      (streamType === 'app' ? 'Application' : streamType === 'desktop' ? 'Desktop' : 'Stream');
     return {
       appId: streamType === 'app' ? 'unknown-app' : 'desktop',
       windowId: 'unknown',
+      appName: streamType === 'app' ? defaultName : 'Desktop',
+      windowName: defaultName,
     };
   }
 
   if (target.type === 'display') {
-    const displayNum =
+    const parsedDisplay =
       typeof target.displayId === 'number'
         ? target.displayId
-        : parseInt(String(target.displayId), 10);
+        : Number.parseInt(String(target.displayId), 10);
+    const displayNum = Number.isFinite(parsedDisplay) ? parsedDisplay : 1;
+    const displayLabel = fallbackLabel ?? `Display #${displayNum}`;
     return {
       appId: 'desktop',
-      // windowId should be just the display ID as string for frontend parsing
-      windowId: String(displayNum || 1),
+      windowId: String(displayNum),
+      appName: 'Desktop',
+      windowName: displayLabel,
     };
   }
 
-  return {
+  const baseIdentity: WindowIdentitySeed = {
     appId: target.bundleId,
     windowId: String(target.windowId),
+  };
+
+  const candidateAppName = target.appName?.trim();
+  const candidateWindowName = target.windowName?.trim() ?? fallbackLabel ?? candidateAppName;
+
+  if (windowManager) {
+    try {
+      const hydrated = await windowManager.getWindowIdentity(target.windowId);
+      if (hydrated) {
+        return {
+          appId: hydrated.appId || baseIdentity.appId,
+          windowId: hydrated.windowId || baseIdentity.windowId,
+          appName: hydrated.appName ?? candidateAppName,
+          windowName:
+            hydrated.windowName ??
+            candidateWindowName ??
+            hydrated.appName ??
+            candidateAppName ??
+            'Window',
+        };
+      }
+    } catch (error) {
+      console.warn(
+        '⚠️ [DesktopService] Failed to hydrate window identity via WindowManagementService:',
+        error
+      );
+    }
+  }
+
+  return {
+    ...baseIdentity,
+    appName: candidateAppName ?? 'Application',
+    windowName: candidateWindowName ?? candidateAppName ?? 'Window',
   };
 };
 
@@ -173,13 +218,15 @@ export class DesktopService {
   public desktopCapturerService: DesktopCapturerService | null = null;
   private liveStreamStateService: StreamStateRepository | null = null;
   private readonly liveStreamControllerService: LiveStreamController | null;
+  private readonly windowManagementService: WindowManagementService | null;
   private displayInfoCache: { displays: DisplayInfo[]; expiresAt: number } | null = null;
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager = new FileStorageManager(),
     @inject('LiveStreamControllerService')
     liveStreamControllerService?: LiveStreamController,
     @inject(DesktopCapturerService) desktopCapturerService?: DesktopCapturerService,
-    @inject(StreamStateRepository) liveStreamStateService?: StreamStateRepository
+    @inject(StreamStateRepository) liveStreamStateService?: StreamStateRepository,
+    @inject(WindowManagementService) windowManagementService?: WindowManagementService
   ) {
     this.storageManager = storageManager;
     this.desktopCapturerService =
@@ -193,6 +240,11 @@ export class DesktopService {
         ? container.resolve(StreamStateRepository)
         : null);
     this.liveStreamControllerService = liveStreamControllerService ?? null;
+    this.windowManagementService =
+      windowManagementService ??
+      (container.isRegistered(WindowManagementService)
+        ? container.resolve(WindowManagementService)
+        : null);
     // Factory pattern: create platform-specific automation implementation
     this.automation = this.createPlatformAutomation();
     verboseLog(
