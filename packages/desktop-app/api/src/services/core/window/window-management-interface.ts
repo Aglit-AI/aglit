@@ -58,14 +58,20 @@ export interface EnumeratedWindow {
 }
 
 /**
- * Convert an EnumeratedWindow to WindowIdentityWithBounds
+ * Convert an EnumeratedWindow to WindowIdentityWithBounds.
+ *
+ * - appId = macOS bundle ID (e.g., "com.apple.finder")
+ * - windowId = CGWindowNumber-based ID (e.g., "window:1234:0")
  */
 export function toWindowIdentity(window: EnumeratedWindow, appIcon?: string | null): WindowIdentityWithBounds {
   return {
-    appId: window.bundleId || `app:${window.ownerName || 'unknown'}`,
-    appName: window.appName || window.ownerName || 'Unknown',
+    // appId is the actual macOS bundle ID, empty string if not available
+    appId: window.bundleId || '',
+    // appName comes from kCGWindowOwnerName in JXA
+    appName: window.appName,
+    // windowId is the CGWindowNumber-based identifier
     windowId: window.id,
-    windowName: window.title || window.appName || 'Window',
+    windowName: window.title || window.appName,
     appIcon: appIcon ?? null,
     bounds: window.bounds,
     isFrontmost: window.isFrontmost,

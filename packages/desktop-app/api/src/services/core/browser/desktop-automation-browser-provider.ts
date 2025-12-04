@@ -24,7 +24,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { promisify } from 'util';
 import { container, singleton } from 'tsyringe';
-import { PathManager } from '../../utils/path-manager';
+import { PathManager } from '../../../utils/path-manager';
 import type { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
 import type { StreamStateRepository } from '../../live-stream/stream-state-repository';
 import {
@@ -46,9 +46,8 @@ import {
   BrowserProviderScrollOptions,
   BrowserProviderScreenshotOptions,
 } from './browser-provider-interface';
-import { DesktopCapturerService } from './desktop-capturer-service';
-import { getAppIconBase64 } from './window-management-service';
-import { DesktopCaptureTarget, OsaWindowRegistry } from './osa-window-registry';
+import { DesktopCapturerService } from '../window/desktop-capturer-service';
+import { DesktopCaptureTarget, WindowManagementService, getWindowIdentity } from '../window';
 
 const execAsync = promisify(exec);
 
@@ -495,11 +494,11 @@ interface VisualFrame {
 @singleton()
 export class DesktopAutomationBrowserProvider implements IBrowserProvider {
   private sessions: Map<string, DesktopAutomationBrowserSession> = new Map();
-  private windowRegistry: OsaWindowRegistry;
+  private windowManager: WindowManagementService;
   private desktopCapturer: DesktopCapturerService;
 
   constructor() {
-    this.windowRegistry = container.resolve(OsaWindowRegistry);
+    this.windowManager = container.resolve(WindowManagementService);
     this.desktopCapturer = container.resolve(DesktopCapturerService);
     if (process.platform === 'darwin') {
       console.log('🍎 [DesktopAutomationBrowserProvider] Initialized for macOS');
@@ -666,7 +665,7 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
     };
 
     this.sessions.set(sessionId, session);
-    this.windowRegistry.registerSession(sessionId, browserType);
+    this.windowManager.registerBrowserWindow(sessionId, browserType);
     console.log(
       `🍎 [DesktopAutomationBrowserProvider] Created session ${sessionId} with window ${windowId} for ${browserType}`
     );
@@ -1102,14 +1101,15 @@ for _ in 1...${clickCount} {
       const dir = path.dirname(actualPath);
       fs.mkdirSync(dir, { recursive: true });
 
-      const numericId = this.parseWindowNumericId(captureTarget.id);
+      const targetWindowId = captureTarget.windowId ?? session.windowId ?? undefined;
+      const numericId = this.parseWindowNumericId(targetWindowId);
       await this.desktopCapturer.captureWindowScreenshot(
         {
-          id: captureTarget.id,
+          id: targetWindowId,
           numericId: numericId ?? undefined,
-          bundleId: captureTarget.bundleId,
+          bundleId: captureTarget.appId,
           appName: captureTarget.appName,
-          title: captureTarget.title,
+          title: captureTarget.windowName,
           bounds: captureTarget.bounds,
         },
         actualPath,
@@ -1127,7 +1127,7 @@ for _ in 1...${clickCount} {
         format,
       };
     } catch (error) {
-      this.windowRegistry.invalidate(sessionId);
+      this.windowManager.invalidateBrowserWindow(sessionId);
       return {
         success: false,
         error: error instanceof Error ? error.message : String(error),
@@ -1139,7 +1139,7 @@ for _ in 1...${clickCount} {
     session: DesktopAutomationBrowserSession,
     forceRefresh = false
   ): Promise<DesktopCaptureTarget | null> {
-    return await this.windowRegistry.getDesktopCaptureTarget(session.sessionId, {
+    return this.windowManager.getDesktopCaptureTargetForSession(session.sessionId, {
       forceRefresh,
     });
   }
@@ -1529,7 +1529,7 @@ for _ in 1...${clickCount} {
     }
 
     this.sessions.delete(sessionId);
-    this.windowRegistry.clearSession(sessionId);
+    this.windowManager.clearBrowserWindow(sessionId);
     console.log(`🍎 [DesktopAutomationBrowserProvider] Closed session ${sessionId}`);
   }
 
@@ -1602,24 +1602,15 @@ for _ in 1...${clickCount} {
     if (!liveStreamController) return;
 
     const streamId = this.deriveBrowserStreamId(session.sessionId, session.browserId);
-    const windowName = session.currentTitle || session.currentUrl || 'Browser';
     const now = Date.now();
-
-    // Use actual bundle ID and app name for the browser
-    const bundleId = BROWSER_BUNDLE_IDS[session.browserType];
-    const appName = BROWSER_APP_NAMES[session.browserType];
-    const appIcon = await getAppIconBase64(bundleId).catch(() => null);
 
     try {
       const streamEvent = {
         streamId,
         sessionId: session.sessionId,
         agentId: session.agentId,
-        appId: bundleId,
-        appName,
-        appIcon,
+        appId: BROWSER_BUNDLE_IDS[session.browserType],
         windowId: session.browserId,
-        windowName,
         timestamp: now,
         status: 'running' as const,
       };
@@ -1651,16 +1642,12 @@ for _ in 1...${clickCount} {
 
     const liveStreamController = this.getLiveStreamControllerService();
     if (liveStreamController) {
-      const bundleId = BROWSER_BUNDLE_IDS[session.browserType];
-      const appName = BROWSER_APP_NAMES[session.browserType];
       await liveStreamController.publishEvent(session.agentId, session.sessionId, {
         streamId,
         sessionId: session.sessionId,
         agentId: session.agentId,
-        appId: bundleId,
-        appName,
+        appId: BROWSER_BUNDLE_IDS[session.browserType],
         windowId: session.browserId,
-        windowName: session.currentTitle || session.currentUrl || 'Browser',
         timestamp: Date.now(),
         status: 'ended',
       });
@@ -1702,13 +1689,14 @@ for _ in 1...${clickCount} {
       }
 
       try {
+        const targetWindowId = captureTarget.windowId ?? session.windowId ?? undefined;
         await this.desktopCapturer.captureWindowScreenshot(
           {
-            id: captureTarget.id,
-            numericId: this.parseWindowNumericId(captureTarget.id) ?? undefined,
-            bundleId: captureTarget.bundleId,
+            id: targetWindowId,
+            numericId: this.parseWindowNumericId(targetWindowId) ?? undefined,
+            bundleId: captureTarget.appId,
             appName: captureTarget.appName,
-            title: captureTarget.title,
+            title: captureTarget.windowName,
             bounds: captureTarget.bounds,
           },
           framePath,
@@ -1719,7 +1707,7 @@ for _ in 1...${clickCount} {
           }
         );
       } catch {
-        this.windowRegistry.invalidate(session.sessionId);
+        this.windowManager.invalidateBrowserWindow(session.sessionId);
         return;
       }
 
@@ -1737,7 +1725,6 @@ for _ in 1...${clickCount} {
       } catch {}
 
       const assetPath = `aglit-ai://session/agents/${session.agentId}/sessions/${session.sessionId}/browsers/browser-${session.browserId}/live-stream/browser/${encodeURIComponent(streamId)}/${filename}`;
-      const windowName = session.currentTitle || session.currentUrl || 'Browser';
       const frameEntry: VisualFrame = { type: 'visual', path: assetPath, timestamp };
 
       const bundleId = BROWSER_BUNDLE_IDS[session.browserType];
@@ -1746,7 +1733,6 @@ for _ in 1...${clickCount} {
       streamStateRepository.updateStream(session.agentId, session.sessionId, streamId, {
         updatedAt: timestamp,
         url: session.currentUrl,
-        windowName,
         frames: [frameEntry],
       });
       await liveStreamController.publishEvent(session.agentId, session.sessionId, {
@@ -1754,9 +1740,7 @@ for _ in 1...${clickCount} {
         sessionId: session.sessionId,
         agentId: session.agentId,
         appId: bundleId,
-        appName,
         windowId: session.browserId,
-        windowName,
         timestamp,
         status: 'running',
         frames: [frameEntry],
@@ -1831,11 +1815,13 @@ for _ in 1...${clickCount} {
 
       await this.desktopCapturer.captureWindowScreenshot(
         {
-          id: captureTarget.id,
-          numericId: this.parseWindowNumericId(captureTarget.id) ?? undefined,
-          bundleId: captureTarget.bundleId,
+          id: captureTarget.windowId ?? session.windowId ?? undefined,
+          numericId:
+            this.parseWindowNumericId(captureTarget.windowId ?? session.windowId ?? undefined) ??
+            undefined,
+          bundleId: captureTarget.appId,
           appName: captureTarget.appName,
-          title: captureTarget.title,
+          title: captureTarget.windowName,
           bounds: captureTarget.bounds,
         },
         capturePath,
@@ -1850,7 +1836,7 @@ for _ in 1...${clickCount} {
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       console.error('❌ [DesktopAutomationBrowserProvider] Failed to capture page data:', error);
-      this.windowRegistry.invalidate(sessionId);
+      this.windowManager.invalidateBrowserWindow(sessionId);
       return { error: errorMessage };
     }
   }

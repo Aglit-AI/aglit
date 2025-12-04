@@ -5,12 +5,15 @@ import { container, inject, singleton } from 'tsyringe';
 
 import type {
   LiveStream,
-  TerminalFrame,
   LiveStreamAnnotationRequest,
   LiveStreamController,
+  LiveStreamPublishPayload,
+  LiveStreamSnapshotPayload,
   LiveStreamSnapshotPersistRequest,
   LiveStreamType,
   ManagedStreamType,
+  TerminalFrame,
+  WindowIdentity,
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, getDefaultAppName, getStreamTypeFromAppId } from '@aglit-ai/types';
 
@@ -20,9 +23,10 @@ import {
   getProviderInvocationEntry,
   notifyActiveSessionsChanged,
 } from '../chat/chat-orchestrator-service';
-import type { BrowserService } from '../core/browser-automation-service';
-import type { DesktopCapturerService } from '../core/browser/desktop-capturer-service';
+import type { BrowserService } from '../core/browser/browser-automation-service';
+import type { DesktopCapturerService } from '../core/window/desktop-capturer-service';
 import { DesktopService } from '../core/desktop-service';
+import { WindowManagementService } from '../core/window';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { JsDebugService } from '../core/js-debug-service';
 import type { TerminalService } from '../core/terminal/terminal-automation-service';
@@ -247,6 +251,7 @@ export class LiveStreamControllerService implements LiveStreamController {
 
   // Session-level locks to prevent race conditions on state.json writes
   private readonly persistLocks = new Map<string, Promise<void>>();
+  private readonly windowManagementService = container.resolve(WindowManagementService);
 
   constructor(
     @inject(StreamStateRepository)
@@ -311,10 +316,65 @@ export class LiveStreamControllerService implements LiveStreamController {
     );
   }
 
+  private static isDesktopWindowId(value?: string | null): boolean {
+    if (typeof value !== 'string') {
+      return false;
+    }
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return false;
+    }
+    return /^window:\d+/i.test(trimmed);
+  }
+
+  private async resolveWindowIdentity(windowId?: string | null): Promise<WindowIdentity | null> {
+    if (!LiveStreamControllerService.isDesktopWindowId(windowId)) {
+      return null;
+    }
+    try {
+      return await this.windowManagementService.getWindowIdentity(windowId!.trim());
+    } catch (error) {
+      console.warn(
+        `⚠️ [LiveStreamControllerService] Failed to resolve window identity for ${windowId}:`,
+        error
+      );
+      return null;
+    }
+  }
+
+  private async populateEventIdentity(event: LiveStreamPublishPayload): Promise<void> {
+    const resolvedIdentity = await this.resolveWindowIdentity(event.windowId);
+    if (resolvedIdentity) {
+      event.appId = resolvedIdentity.appId || event.appId || resolvedIdentity.windowId;
+      event.appName = resolvedIdentity.appName || event.appName || 'App';
+      event.windowId = resolvedIdentity.windowId || event.windowId || event.streamId;
+      event.windowName = resolvedIdentity.windowName || event.windowName || 'Window';
+      if (typeof resolvedIdentity.appIcon !== 'undefined') {
+        event.appIcon = resolvedIdentity.appIcon;
+      }
+      return;
+    }
+
+    const inferredType =
+      event.appId && event.appId.trim().length > 0
+        ? getStreamTypeFromAppId(event.appId)
+        : event.type && event.type !== ('live_stream_action' as const)
+          ? (event.type as string)
+          : null;
+    const fallbackIdentity = deriveStreamIdentityFromType(
+      inferredType ?? 'app',
+      event.windowId ?? event.streamId
+    );
+    event.appId = event.appId ?? fallbackIdentity.appId;
+    event.appName = event.appName ?? fallbackIdentity.appName;
+    event.windowId = event.windowId ?? fallbackIdentity.windowId;
+    event.windowName = event.windowName ?? fallbackIdentity.windowName;
+  }
+
   async publishEvent(
     agentId?: string | null,
     sessionId?: string | null,
-    event?: LiveStream
+    event?: LiveStreamPublishPayload
   ): Promise<void> {
     if (!agentId || !sessionId || !event) {
       console.warn('[LiveStreamControllerService] Missing identifiers for publish', {
@@ -325,38 +385,52 @@ export class LiveStreamControllerService implements LiveStreamController {
       return;
     }
 
-    if (!agentId || !sessionId) {
+    const normalizedEvent: LiveStreamPublishPayload = { ...event };
+    normalizedEvent.sessionId = sessionId;
+    normalizedEvent.agentId = agentId;
+    await this.populateEventIdentity(normalizedEvent);
+
+    if (
+      !normalizedEvent.appId ||
+      !normalizedEvent.appName ||
+      !normalizedEvent.windowId ||
+      !normalizedEvent.windowName
+    ) {
+      console.warn(
+        '[LiveStreamControllerService] Event missing identity after hydration',
+        normalizedEvent
+      );
       return;
     }
 
-    // Populate context fields on the event
-    event.sessionId = sessionId;
-    event.agentId = agentId;
-
-    const key = `${agentId}:${sessionId}:${event.streamId}`;
+    const key = `${agentId}:${sessionId}:${normalizedEvent.streamId}`;
     const timestamp =
-      typeof event.timestamp === 'number' && Number.isFinite(event.timestamp)
-        ? event.timestamp
+      typeof normalizedEvent.timestamp === 'number' && Number.isFinite(normalizedEvent.timestamp)
+        ? normalizedEvent.timestamp
         : Date.now();
-    event.timestamp = timestamp;
+    normalizedEvent.timestamp = timestamp;
 
     const previousCreatedAt = this.streamCreatedAt.get(key);
     const createdAtCandidate =
-      typeof event.createdAt === 'number' && Number.isFinite(event.createdAt)
-        ? event.createdAt
+      typeof normalizedEvent.createdAt === 'number' && Number.isFinite(normalizedEvent.createdAt)
+        ? normalizedEvent.createdAt
         : timestamp;
     const createdAt = previousCreatedAt ?? createdAtCandidate;
     if (!previousCreatedAt) {
       this.streamCreatedAt.set(key, createdAt);
     }
-    event.createdAt = createdAt;
-    event.updatedAt = timestamp;
+    normalizedEvent.createdAt = createdAt;
+    normalizedEvent.updatedAt = timestamp;
+
+    const finalEvent = normalizedEvent as LiveStream;
 
     // For visual frame events, enforce a minimum broadcast interval to avoid flooding
     // Use per-stream override if available (e.g., interactive mode uses shorter interval)
     const isVisualFrameEvent =
-      Array.isArray(event.frames) && event.frames.length > 0 && event.frames[0]?.type === 'visual';
-    const streamKey = `${agentId}/${sessionId}/${event.streamId}`;
+      Array.isArray(finalEvent.frames) &&
+      finalEvent.frames.length > 0 &&
+      finalEvent.frames[0]?.type === 'visual';
+    const streamKey = `${agentId}/${sessionId}/${finalEvent.streamId}`;
     const broadcastIntervalMs =
       this.frameBroadcastIntervalOverride.get(streamKey) ??
       LiveStreamControllerService.FRAME_BROADCAST_MIN_MS;
@@ -382,27 +456,27 @@ export class LiveStreamControllerService implements LiveStreamController {
     };
 
     const inferredTypeFromAppId = normalizeManagedStreamType(
-      event.appId ? getStreamTypeFromAppId(event.appId) : null
+      finalEvent.appId ? getStreamTypeFromAppId(finalEvent.appId) : null
     );
-    event.type =
-      (event.type as ManagedStreamType | undefined) ?? inferredTypeFromAppId ?? undefined;
+    finalEvent.type =
+      (finalEvent.type as ManagedStreamType | undefined) ?? inferredTypeFromAppId ?? undefined;
 
     // Debug logging to detect duplicate publications
-    if (event.type === 'terminal') {
+    if (finalEvent.type === 'terminal') {
       const framePreview =
-        event.frame && event.frame.length > 0
-          ? event.frame.length > 50
-            ? event.frame.substring(0, 50) + '...'
-            : event.frame
+        finalEvent.frame && finalEvent.frame.length > 0
+          ? finalEvent.frame.length > 50
+            ? finalEvent.frame.substring(0, 50) + '...'
+            : finalEvent.frame
           : '[binary frame omitted]';
       verboseLog(
-        `[LiveStreamControllerService] Publishing ${event.type} for ${event.streamId}: ${JSON.stringify(framePreview)}`
+        `[LiveStreamControllerService] Publishing ${finalEvent.type} for ${finalEvent.streamId}: ${JSON.stringify(framePreview)}`
       );
     }
 
     try {
-      await this.liveStreamEventStore.appendEvent(agentId, sessionId, event);
-      if (event.status === 'ended' || event.status === 'error') {
+      await this.liveStreamEventStore.appendEvent(agentId, sessionId, finalEvent);
+      if (finalEvent.status === 'ended' || finalEvent.status === 'error') {
         this.streamCreatedAt.delete(key);
         this.lastFrameBroadcastTime.delete(key);
       }
@@ -414,15 +488,17 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
 
     // Persist stream content immediately (with throttling to prevent excessive writes)
-    if (event.streamId) {
+    if (finalEvent.streamId) {
       // Determine stream type; prefer appId (canonical), fall back to type for legacy callers
       const streamType: ManagedStreamType | null =
-        normalizeManagedStreamType(event.appId ? getStreamTypeFromAppId(event.appId) : null) ??
-        (event.type === 'live_stream_action' ? this.inferStreamType(event.streamId) : null) ??
-        normalizeManagedStreamType(event.type as LiveStreamType | string | undefined);
+        normalizeManagedStreamType(finalEvent.appId ? getStreamTypeFromAppId(finalEvent.appId) : null) ??
+        (finalEvent.type === 'live_stream_action'
+          ? this.inferStreamType(finalEvent.streamId)
+          : null) ??
+        normalizeManagedStreamType(finalEvent.type as LiveStreamType | string | undefined);
 
       if (streamType === 'terminal') {
-        await this.persistTerminalBacklogContinuously(agentId, sessionId, event.streamId);
+        await this.persistTerminalBacklogContinuously(agentId, sessionId, finalEvent.streamId);
       }
     }
 
@@ -446,7 +522,7 @@ export class LiveStreamControllerService implements LiveStreamController {
           type: 'live_stream_event' as const,
           sessionId,
           agentId,
-          event,
+          event: finalEvent,
         };
 
         const hasSubscribers = entry?.subscribers && entry.subscribers.size > 0;
@@ -546,9 +622,41 @@ export class LiveStreamControllerService implements LiveStreamController {
       return;
     }
 
-    // Populate context fields on the snapshot
-    snapshot.sessionId = sessionId;
-    snapshot.agentId = agentId;
+    const normalizedSnapshot: LiveStreamSnapshotPayload = { ...snapshot };
+    normalizedSnapshot.sessionId = sessionId;
+    normalizedSnapshot.agentId = agentId;
+    await this.populateEventIdentity(normalizedSnapshot);
+
+    if (
+      !normalizedSnapshot.appId ||
+      !normalizedSnapshot.appName ||
+      !normalizedSnapshot.windowId ||
+      !normalizedSnapshot.windowName
+    ) {
+      console.warn(
+        '[LiveStreamControllerService] Snapshot missing identity after hydration',
+        normalizedSnapshot
+      );
+      return;
+    }
+
+    const snapshotTimestamp =
+      typeof normalizedSnapshot.timestamp === 'number' &&
+      Number.isFinite(normalizedSnapshot.timestamp)
+        ? normalizedSnapshot.timestamp
+        : Date.now();
+    normalizedSnapshot.timestamp = snapshotTimestamp;
+    normalizedSnapshot.updatedAt =
+      typeof normalizedSnapshot.updatedAt === 'number' &&
+      Number.isFinite(normalizedSnapshot.updatedAt)
+        ? normalizedSnapshot.updatedAt
+        : snapshotTimestamp;
+    normalizedSnapshot.createdAt =
+      typeof normalizedSnapshot.createdAt === 'number' &&
+      Number.isFinite(normalizedSnapshot.createdAt)
+        ? normalizedSnapshot.createdAt
+        : snapshotTimestamp;
+    const finalSnapshot = normalizedSnapshot as LiveStream;
 
     const controller = this.controllers.get(streamType);
     if (!controller) {
@@ -558,7 +666,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       return;
     }
 
-    await controller.persistSnapshot({ agentId, sessionId, streamId, streamType }, snapshot);
+    await controller.persistSnapshot({ agentId, sessionId, streamId, streamType }, finalSnapshot);
   }
 
   async clearStreamAnnotation(agentId: string, sessionId: string, streamId: string): Promise<void> {

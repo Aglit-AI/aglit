@@ -42,8 +42,9 @@ import {
   getTerminalAppName,
   detectTerminalApp,
 } from './terminal-provider-interface';
-import { enumerateWindows, EnumeratedWindow, getAppIconBase64 } from '../browser/window-management-service';
-import { DesktopCapturerService } from '../browser/desktop-capturer-service';
+import type { WindowIdentity } from '@aglit-ai/types';
+import { enumerateWindows, EnumeratedWindow, getWindowIdentity } from '../window';
+import { DesktopCapturerService } from '../window/desktop-capturer-service';
 import { DesktopService } from '../desktop-service';
 import type { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
 import type { StreamStateRepository } from '../../live-stream/stream-state-repository';
@@ -310,10 +311,10 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
     const windows = await enumerateWindows({ bundleId });
 
     // Try to match by window number or use first window
-    let matchedWindow = windows.find(w => w.windowNumber === windowNumber);
+    let matchedWindow = windows.find((w: EnumeratedWindow) => w.windowNumber === windowNumber);
     if (!matchedWindow && windows.length > 0) {
       // Fall back to frontmost or first window
-      matchedWindow = windows.find(w => w.isFrontmost) || windows[0];
+      matchedWindow = windows.find((w: EnumeratedWindow) => w.isFrontmost) || windows[0];
     }
 
     if (!matchedWindow) {
@@ -702,18 +703,28 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
     const windowName = session.title || `${session.appName} Terminal`;
     const now = Date.now();
 
-    const appIcon = await getAppIconBase64(session.bundleId).catch(() => null);
+    let resolvedIdentity: WindowIdentity | null = null;
+    try {
+      resolvedIdentity = await getWindowIdentity(session.windowId);
+    } catch {
+      resolvedIdentity = null;
+    }
+
+    const identityAppId = resolvedIdentity?.appId ?? session.bundleId;
+    const identityAppName = resolvedIdentity?.appName ?? session.appName;
+    const identityWindowName = resolvedIdentity?.windowName ?? windowName;
+    const identityIcon = resolvedIdentity?.appIcon ?? null;
 
     try {
       const streamEvent = {
         streamId,
         sessionId: session.parentSessionId,
         agentId: session.agentId,
-        appId: session.bundleId,
-        appName: session.appName,
-        appIcon,
+        appId: identityAppId,
+        appName: identityAppName,
+        appIcon: identityIcon,
         windowId: session.terminalId,
-        windowName,
+        windowName: identityWindowName,
         timestamp: now,
         status: 'running' as const,
       };

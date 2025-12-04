@@ -1,7 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 
-import { BrowserService } from '../../../../core/browser-automation-service';
+import { BrowserService } from '../../../../core/browser/browser-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
 

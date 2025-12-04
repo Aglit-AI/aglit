@@ -15,9 +15,15 @@ import type {
   LiveStream,
   Provider,
   SessionConversation,
+  SessionMessageAttachment,
   ToolExecutionRecord,
+  VisualFrame,
 } from '@aglit-ai/types';
-import { normalizeProviderInput, providerDisplayLabel } from '@aglit-ai/types';
+import {
+  WELL_KNOWN_APP_IDS,
+  normalizeProviderInput,
+  providerDisplayLabel,
+} from '@aglit-ai/types';
 import { Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
 import api from '../../../hooks/api';
@@ -54,13 +60,6 @@ import type { ChatDialogProps } from './types';
 import type { AttachmentPayload } from './useChatDialogController';
 import { dedupeToolExecutions, useChatDialogController } from './useChatDialogController';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
-import {
-  computeClickOverlay,
-  findStreamForToolPreview,
-  getLatestVisualFrameEntry,
-  isClickToolIdentifier,
-  normalizeToolIdentifier,
-} from '../utils/toolPreviewUtils';
 
 const ENABLE_CHAT_DIALOG_STREAM_DEBUG_LOGS = false;
 
@@ -70,7 +69,7 @@ const chatDialogStreamLog = (...args: unknown[]): void => {
   }
 };
 
-type PendingAttachmentState = {
+type PendingAttachmentState = SessionMessageAttachment & {
   file: File;
   previewUrl: string | null;
 };
@@ -115,6 +114,20 @@ const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 const FINALIZE_TOOL_ID = 'p1_system_finalize_task';
 
 const TRUNCATION_MARKER = '... [Output truncated';
+
+const CHAT_INPUT_PLACEHOLDER_HINTS: readonly string[] = [
+  'Queue requests via the checklist button.',
+  'Enable session auto-approve in header settings.',
+  'Build custom agents and tools with Aglit Assistant.',
+  'Limit terminal commands with custom agents.',
+  'Restrict websites with browser profiles.',
+  'Restrict folders with container profiles.',
+  'Publish chats so teammates can reuse the workflow.',
+  'Publish agent configs so others can run the same setup.',
+  'Use Anywhere Access to control your laptop remotely.',
+  'Publish remote MCP servers that any LLM can use.',
+  'Check agent performance in the Agents page Evaluations tab.',
+];
 
 const stripTruncationNotice = (value: string): string => {
   if (typeof value !== 'string') {
@@ -170,6 +183,240 @@ const resolveStreamEntryRecency = (entry: LiveStream): number => {
 type StoredStreamLayoutState = {
   minimized?: string[];
   expanded?: string | null;
+};
+
+const clamp = (value: number, min = 0, max = 1): number => Math.min(Math.max(value, min), max);
+
+const toFiniteNumber = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+const toIdentifierString = (value: unknown): string | undefined => {
+  if (typeof value === 'string' && value.trim().length > 0) {
+    return value.trim();
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return undefined;
+};
+
+const normalizeToolIdentifier = (value: unknown): string => {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const trimmed = value.trim().toLowerCase();
+  if (!trimmed) {
+    return '';
+  }
+  const segments = trimmed.split('__').filter(Boolean);
+  return segments.length > 0 ? segments[segments.length - 1] : trimmed;
+};
+
+const getLatestVisualFrameEntry = (stream?: LiveStream | null): VisualFrame | null => {
+  if (!stream?.frames || stream.frames.length === 0) {
+    return null;
+  }
+  for (let i = stream.frames.length - 1; i >= 0; i -= 1) {
+    const frame = stream.frames[i];
+    if (frame && frame.type === 'visual') {
+      return frame as VisualFrame;
+    }
+  }
+  return null;
+};
+
+const findStreamForToolPreview = (
+  normalizedToolId: string,
+  args: Record<string, any>,
+  streams: LiveStream[]
+): LiveStream | null => {
+  if (!streams.length) {
+    return null;
+  }
+
+  const streamIdFromArgs = toIdentifierString(args.streamId);
+  if (streamIdFromArgs) {
+    const direct = streams.find(stream => stream.streamId === streamIdFromArgs);
+    if (direct) {
+      return direct;
+    }
+  }
+
+  const findByAppId = (appId: string, predicate?: (stream: LiveStream) => boolean) => {
+    const normalizedAppId = appId.toLowerCase();
+    return (
+      streams.find(
+        stream =>
+          typeof stream.appId === 'string' &&
+          stream.appId.toLowerCase() === normalizedAppId &&
+          (!predicate || predicate(stream))
+      ) ?? null
+    );
+  };
+
+  const browserMatch = () => {
+    const browserId = toIdentifierString(args.browserId ?? args.windowId);
+    return (
+      findByAppId(WELL_KNOWN_APP_IDS.BROWSER, stream =>
+        browserId ? stream.windowId === browserId : true
+      ) ?? null
+    );
+  };
+
+  const desktopMatch = () => {
+    const displayId = toIdentifierString(args.displayId);
+    if (displayId) {
+      const direct = streams.find(
+        stream =>
+          stream.appId === WELL_KNOWN_APP_IDS.DESKTOP &&
+          (stream.windowId === displayId || stream.windowName?.includes(displayId))
+      );
+      if (direct) {
+        return direct;
+      }
+    }
+    const screenIndex =
+      typeof args.screenIndex === 'number' && Number.isFinite(args.screenIndex)
+        ? String(Math.max(1, Math.floor(args.screenIndex)))
+        : undefined;
+    if (screenIndex) {
+      const byIndex = streams.find(stream => stream.windowName?.includes(screenIndex));
+      if (byIndex) {
+        return byIndex;
+      }
+    }
+    return findByAppId(WELL_KNOWN_APP_IDS.DESKTOP);
+  };
+
+  const appMatch = () => {
+    const bundleId = toIdentifierString(args.bundleId ?? args.appId);
+    const windowId = toIdentifierString(args.windowId);
+    if (bundleId) {
+      const exact = streams.find(
+        stream =>
+          stream.appId?.toLowerCase() === bundleId.toLowerCase() &&
+          (!windowId || stream.windowId === windowId)
+      );
+      if (exact) {
+        return exact;
+      }
+      return streams.find(stream => stream.appId?.toLowerCase() === bundleId.toLowerCase()) ?? null;
+    }
+    return null;
+  };
+
+  if (normalizedToolId.startsWith('p1_browser_')) {
+    const target = browserMatch();
+    if (target) return target;
+  }
+
+  if (normalizedToolId.startsWith('p1_desktop_')) {
+    const target = desktopMatch();
+    if (target) return target;
+  }
+
+  if (normalizedToolId.startsWith('p1_app_')) {
+    const target = appMatch();
+    if (target) return target;
+  }
+
+  if (normalizedToolId.startsWith('p1_terminal_')) {
+    const target = findByAppId(WELL_KNOWN_APP_IDS.TERMINAL);
+    if (target) return target;
+  }
+
+  const withRecentFrame = streams.find(stream => getLatestVisualFrameEntry(stream));
+  if (withRecentFrame) {
+    return withRecentFrame;
+  }
+
+  return streams[0] ?? null;
+};
+
+const isClickToolIdentifier = (normalizedToolId: string): boolean => {
+  if (!normalizedToolId) {
+    return false;
+  }
+  return (
+    normalizedToolId.includes('_click') ||
+    normalizedToolId.endsWith('click') ||
+    normalizedToolId.includes('pointer')
+  );
+};
+
+const computeClickOverlay = (
+  normalizedToolId: string,
+  args: Record<string, any>,
+  frame: VisualFrame
+): { xPercent: number; yPercent: number } | null => {
+  const baseWidth =
+    frame.viewportWidth ?? frame.captureWidth ?? frame.displayBounds?.width ?? undefined;
+  const baseHeight =
+    frame.viewportHeight ?? frame.captureHeight ?? frame.displayBounds?.height ?? undefined;
+  if (!baseWidth || !baseHeight) {
+    return null;
+  }
+
+  const rawX =
+    toFiniteNumber(args.x) ??
+    toFiniteNumber(args.screenX) ??
+    toFiniteNumber(args.clientX) ??
+    toFiniteNumber(args.point?.x);
+  const rawY =
+    toFiniteNumber(args.y) ??
+    toFiniteNumber(args.screenY) ??
+    toFiniteNumber(args.clientY) ??
+    toFiniteNumber(args.point?.y);
+
+  if (rawX == null || rawY == null) {
+    return null;
+  }
+
+  let adjustedX = rawX;
+  let adjustedY = rawY;
+
+  let coordinateSystem =
+    typeof args.coordinateSystem === 'string'
+      ? args.coordinateSystem.toLowerCase()
+      : undefined;
+  if (!coordinateSystem) {
+    if (normalizedToolId.startsWith('p1_browser_')) {
+      coordinateSystem = 'viewport';
+    } else if (normalizedToolId.startsWith('p1_app_')) {
+      coordinateSystem = 'window';
+    } else {
+      coordinateSystem = 'screen';
+    }
+  }
+
+  if (coordinateSystem === 'screen' && frame.displayBounds) {
+    if (frame.displayBounds.x !== undefined) {
+      adjustedX -= frame.displayBounds.x;
+    }
+    if (frame.displayBounds.y !== undefined) {
+      adjustedY -= frame.displayBounds.y;
+    }
+  }
+
+  if (
+    coordinateSystem === 'viewport' &&
+    (frame.scrollX !== undefined || frame.scrollY !== undefined)
+  ) {
+    adjustedX += frame.scrollX ?? 0;
+    adjustedY += frame.scrollY ?? 0;
+  }
+
+  if (
+    coordinateSystem === 'window' &&
+    (frame.offsetX !== undefined || frame.offsetY !== undefined)
+  ) {
+    adjustedX += frame.offsetX ?? 0;
+    adjustedY += frame.offsetY ?? 0;
+  }
+
+  const xPercent = clamp(adjustedX / baseWidth);
+  const yPercent = clamp(adjustedY / baseHeight);
+  return { xPercent, yPercent };
 };
 
 const sanitizeSuggestionList = (input: unknown): string[] => {
@@ -1045,13 +1292,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return null;
     }
     const rawName =
-      typeof pendingAttachment.file.name === 'string' ? pendingAttachment.file.name.trim() : '';
-    const name = rawName.length > 0 ? rawName : 'attachment';
-    const sizeLabel =
-      Number.isFinite(pendingAttachment.file.size) && pendingAttachment.file.size > 0
-        ? formatFileSize(pendingAttachment.file.size)
+      typeof pendingAttachment.name === 'string' && pendingAttachment.name.trim().length > 0
+        ? pendingAttachment.name.trim()
         : null;
-    return { name, sizeLabel };
+    const name = rawName ?? pendingAttachment.file.name ?? 'attachment';
+    const sizeLabel =
+      Number.isFinite(pendingAttachment.size) && pendingAttachment.size
+        ? formatFileSize(pendingAttachment.size)
+        : null;
+    return {
+      name,
+      sizeLabel,
+      icon: pendingAttachment.appIcon ?? null,
+      subtitle: pendingAttachment.windowName ?? pendingAttachment.appName ?? null,
+    };
   }, [pendingAttachment]);
 
   const readAttachmentAsBase64 = useCallback((file: File): Promise<string> => {
@@ -1170,11 +1424,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const formatTimestamp = useCallback((date: Date | string) => DEFAULT_FORMAT_TIMESTAMP(date), []);
 
   // Rotate through example phrases every 3 seconds
-  const validExamplePhrases = useMemo(
-    () => examplePhrases.filter(item => item && item.trim().length > 0),
-    [examplePhrases]
+  const placeholderHints = useMemo(
+    () => CHAT_INPUT_PLACEHOLDER_HINTS.map(item => item.trim()).filter(item => item.length > 0),
+    []
   );
-  const currentExamplePhrase = useIntervalRotation(validExamplePhrases, 8000);
+  const currentExamplePhrase = useIntervalRotation(placeholderHints, 8000);
 
   const placeholder = useMemo(() => {
     if (messagePlaceholder) {
@@ -1658,17 +1912,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (pendingAttachment) {
       try {
         const base64 = await readAttachmentAsBase64(pendingAttachment.file);
-        const name =
-          (pendingAttachment.file.name && pendingAttachment.file.name.trim()) ||
-          pendingAttachmentSummary?.name ||
-          'attachment';
-        const mimeType =
-          (pendingAttachment.file.type && pendingAttachment.file.type.trim()) ||
-          'application/octet-stream';
         attachmentPayload = {
-          name,
-          mimeType,
-          size: pendingAttachment.file.size,
+          ...pendingAttachment,
+          name: pendingAttachment.name || pendingAttachment.file.name || 'attachment',
+          mimeType:
+            pendingAttachment.mimeType ||
+            pendingAttachment.file.type ||
+            'application/octet-stream',
+          size: pendingAttachment.size ?? pendingAttachment.file.size,
           base64,
           localUri: pendingAttachment.previewUrl ?? undefined,
         };
@@ -1719,7 +1970,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           URL.revokeObjectURL(prev.previewUrl);
         }
         const previewUrl = URL.createObjectURL(file);
-        return { file, previewUrl };
+        const trimmedName =
+          typeof file.name === 'string' && file.name.trim().length > 0 ? file.name.trim() : null;
+        return {
+          file,
+          previewUrl,
+          name: trimmedName ?? 'attachment',
+          mimeType: file.type || 'application/octet-stream',
+          size: file.size,
+        };
       });
       if (ENABLE_SESSION_DEBUG_LOGS) {
         sessionDebugLog('📎 Selected file (attachment stub):', file.name, file.type, file.size);
@@ -1745,8 +2004,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const blob = new Blob([byteArray], { type: screenshot.mimeType });
 
       // Create a filename based on the app name and window title
-      const sanitizedAppName = screenshot.appName.replace(/[^a-zA-Z0-9]/g, '-');
       const timestamp = Date.now();
+      const baseAppName = typeof screenshot.appName === 'string' && screenshot.appName.trim()
+        ? screenshot.appName.trim()
+        : 'App';
+      const sanitizedAppName = baseAppName.replace(/[^a-zA-Z0-9]/g, '-');
       const filename = `${sanitizedAppName}-screenshot-${timestamp}.png`;
 
       const file = new File([blob], filename, { type: screenshot.mimeType });
@@ -1763,7 +2025,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           URL.revokeObjectURL(prev.previewUrl);
         }
         const previewUrl = URL.createObjectURL(file);
-        return { file, previewUrl };
+        const sanitizedAppName = screenshot.appName.replace(/[^a-zA-Z0-9]/g, '-');
+        return {
+          file,
+          previewUrl,
+          name: filename,
+          mimeType: screenshot.mimeType,
+          size: file.size,
+          appId: screenshot.appId ?? null,
+          appName: screenshot.appName ?? null,
+          windowId: screenshot.windowId ?? null,
+          windowName: screenshot.windowName ?? screenshot.windowTitle ?? null,
+          appIcon: screenshot.appIcon ?? null,
+        };
       });
 
       if (ENABLE_SESSION_DEBUG_LOGS) {

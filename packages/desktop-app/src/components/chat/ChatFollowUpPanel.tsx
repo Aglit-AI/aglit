@@ -38,6 +38,8 @@ interface ChatFollowUpPanelProps {
   attachedInput?: {
     name: string;
     sizeLabel?: string | null;
+    icon?: string | null;
+    subtitle?: string | null;
   } | null;
   onAttachmentRemove?: () => void;
   onAbort?: () => void;
@@ -381,8 +383,23 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
         </div>
         {hasAttachment && attachedInput ? (
           <div className="flex items-center gap-2 rounded-lg border border-sky-400/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-100">
-            <Paperclip size={14} className="flex-shrink-0 text-sky-200" />
-            <span className="flex-1 truncate">{attachedInput.name}</span>
+            {attachedInput.icon ? (
+              <img
+                src={attachedInput.icon}
+                alt=""
+                className="h-6 w-6 flex-shrink-0 rounded-lg object-contain border border-sky-400/40"
+              />
+            ) : (
+              <Paperclip size={14} className="flex-shrink-0 text-sky-200" />
+            )}
+            <div className="flex-1 min-w-0">
+              <span className="block truncate">{attachedInput.name}</span>
+              {attachedInput.subtitle ? (
+                <span className="block truncate text-[11px] text-sky-200/70">
+                  {attachedInput.subtitle}
+                </span>
+              ) : null}
+            </div>
             {attachedInput.sizeLabel ? (
               <span className="text-[11px] text-sky-200/80">{attachedInput.sizeLabel}</span>
             ) : null}

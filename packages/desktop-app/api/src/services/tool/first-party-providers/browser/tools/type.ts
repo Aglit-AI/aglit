@@ -1,6 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
-import { BrowserService } from '../../../../core/browser-automation-service';
+import { BrowserService } from '../../../../core/browser/browser-automation-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { deriveBrowserStreamId } from '../../../../provider/support/tool-event-service';
 import { TYPING_TOOL_DESCRIPTION_TEMPLATE } from '../../../shared/text-input-processor';

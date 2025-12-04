@@ -24,8 +24,8 @@ import {
 } from '../services/chat/chat-orchestrator-service';
 import { ChatQueueService } from '../services/chat/chat-queue-service';
 import { ConversationSearchService } from '../services/chat/conversation-search-service';
-import { BrowserService } from '../services/core/browser-automation-service';
-import { DesktopCapturerService } from '../services/core/browser/desktop-capturer-service';
+import { BrowserService } from '../services/core/browser/browser-automation-service';
+import { DesktopCapturerService } from '../services/core/window/desktop-capturer-service';
 import { DesktopService } from '../services/core/desktop-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';

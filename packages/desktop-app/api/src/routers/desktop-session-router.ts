@@ -2,14 +2,14 @@ import { Request, Response } from 'express';
 import * as path from 'path';
 import * as fs from 'fs';
 import { DesktopService } from '../services/core/desktop-service';
-import { DesktopCapturerService } from '../services/core/browser/desktop-capturer-service';
+import { DesktopCapturerService } from '../services/core/window/desktop-capturer-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import {
   listRunningApplications,
   getWindowById,
   getWindowIdentity,
   enumerateWindows,
-} from '../services/core/browser/window-management-service';
+} from '../services/core/window';
 
 export interface DesktopSessionRouterDependencies {
   desktopService: DesktopService;
@@ -123,6 +123,15 @@ export function createDesktopSessionRouter(
         return res.status(404).json({ error: 'Window not found' });
       }
       const identity = await getWindowIdentity(normalizedWindowId);
+      const resolvedAppId = identity?.appId ?? windowInfo.bundleId ?? '';
+      const resolvedAppName =
+        identity?.appName ?? windowInfo.appName ?? windowInfo.ownerName ?? 'Application';
+      const resolvedWindowId = identity?.windowId ?? String(windowInfo.id);
+      const resolvedWindowName = identity?.windowName ?? windowInfo.title ?? resolvedAppName;
+      const resolvedAppIcon =
+        typeof identity?.appIcon === 'string' && identity.appIcon.trim().length > 0
+          ? identity.appIcon
+          : null;
 
       // Create a temporary file for the screenshot
       const tmpDir = path.join(process.env.TMPDIR || '/tmp', 'aglit-window-captures');
@@ -178,11 +187,13 @@ export function createDesktopSessionRouter(
           mimeType: 'image/png',
           width: bounds.width,
           height: bounds.height,
-          windowTitle: windowInfo.title,
-          appName: windowInfo.ownerName,
-          bundleId: windowInfo.bundleId,
-          windowId: String(windowInfo.id),
-          appId: identity?.appId ?? windowInfo.bundleId,
+          windowTitle: resolvedWindowName,
+          windowName: resolvedWindowName,
+          appName: resolvedAppName,
+          bundleId: resolvedAppId,
+          windowId: resolvedWindowId,
+          appId: resolvedAppId,
+          appIcon: resolvedAppIcon,
         },
       });
     } catch (error) {

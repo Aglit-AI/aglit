@@ -47,6 +47,8 @@ export interface ClickParams {
   y: number;
   /** Click type (default: 'left') */
   clickType?: ClickType;
+  /** Coordinate system for the provided x/y */
+  coordinateSystem?: 'viewport' | 'window' | 'display' | 'screen';
   /** Reason for the action (shown in live stream footer) */
   reason?: string;
 }
@@ -205,7 +207,7 @@ export function useVisualStreamInteraction({
 
   // Click handler
   const click = useCallback(
-    async ({ x, y, clickType = 'left', reason }: ClickParams) => {
+    async ({ x, y, clickType = 'left', reason, coordinateSystem }: ClickParams) => {
       const toolId = TOOL_IDS[streamType].click;
 
       switch (streamType) {
@@ -219,29 +221,38 @@ export function useVisualStreamInteraction({
           });
           break;
 
-        case 'desktop':
+        case 'desktop': {
+          const resolvedSystem: 'display' | 'screen' =
+            coordinateSystem === 'display' && displayId != null
+              ? 'display'
+              : displayId != null
+                ? 'display'
+                : 'screen';
           await executeTool(toolId, {
             x: Math.round(x),
             y: Math.round(y),
             clickType,
-            displayId,
-            coordinateSystem: displayId != null ? 'display' : 'screen',
+            displayId: resolvedSystem === 'display' ? displayId : undefined,
+            coordinateSystem: resolvedSystem,
             reason,
             initiatedBy: 'user',
           });
           break;
-
-        case 'app':
+        }
+        case 'app': {
+          const resolvedSystem: 'window' | 'screen' =
+            coordinateSystem === 'screen' ? 'screen' : 'window';
           await executeTool(toolId, {
             bundleId,
             windowId,
             x: Math.round(x),
             y: Math.round(y),
             clickType,
-            coordinateSystem: 'window', // Use window-relative for user clicks
+            coordinateSystem: resolvedSystem,
             initiatedBy: 'user',
           });
           break;
+        }
       }
     },
     [streamType, executeTool, browserId, displayId, bundleId, windowId]

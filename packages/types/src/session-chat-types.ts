@@ -1,4 +1,4 @@
-import type { LiveStream } from './live-stream-types';
+import type { LiveStream, WindowIdentity } from './live-stream-types';
 
 /**
  * Session-based chat types for reconstructing conversation history
@@ -109,7 +109,11 @@ export interface SessionConversation {
 /**
  * Individual message in a session conversation
  */
-export interface SessionMessageAttachment {
+type AttachmentIdentity = Partial<
+  Pick<WindowIdentity, 'appId' | 'appName' | 'windowId' | 'windowName' | 'appIcon'>
+>;
+
+export interface SessionMessageAttachment extends AttachmentIdentity {
   name: string;
   mimeType?: string;
   size?: number;

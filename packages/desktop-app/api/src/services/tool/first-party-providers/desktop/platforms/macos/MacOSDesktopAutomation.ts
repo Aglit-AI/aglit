@@ -18,7 +18,7 @@ import {
   RunningApplicationInfo,
 } from '../../types';
 import { ERROR_MESSAGES } from '../../constants';
-import { enumerateWindows, EnumeratedWindow } from '../../../../../core/browser/window-management-service';
+import { enumerateWindows, EnumeratedWindow } from '../../../../../core/window';
 
 const execAsync = promisify(exec);
 

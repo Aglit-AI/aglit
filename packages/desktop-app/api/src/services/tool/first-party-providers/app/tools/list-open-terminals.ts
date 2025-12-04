@@ -5,7 +5,7 @@ import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../../desktop/constants';
 import { DesktopAutomationTerminalProvider } from '../../../../core/terminal/desktop-automation-terminal-provider';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
-import { getAppIconBase64 } from '../../../../core/browser/window-management-service';
+import { getAppIconBase64 } from '../../../../core/window';
 import type { ExternalTerminalApp } from '../../../../core/terminal/terminal-provider-interface';
 
 /**

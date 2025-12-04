@@ -1,8 +1,8 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
-import type { BrowserToolMetadata } from '../../../core/browser-automation-service';
-import { BrowserService } from '../../../core/browser-automation-service';
+import type { BrowserToolMetadata } from '../../../core/browser/browser-automation-service';
+import { BrowserService } from '../../../core/browser/browser-automation-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { StreamStateRepository } from '../../../live-stream/stream-state-repository';
 import { deriveBrowserStreamId } from '../../../provider/support/tool-event-service';
