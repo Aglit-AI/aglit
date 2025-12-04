@@ -7,7 +7,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { promisify } from 'util';
-import { DesktopService } from '../../../core/desktop-service';
+import { DesktopService } from '../../../core/desktop-automation-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import {
   resolveSessionDirectories,
@@ -249,10 +249,10 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     await fs.promises.mkdir(artifactPath, { recursive: true });
     const outputPath = path.join(artifactPath, path.basename(filename));
 
-    // Use DesktopCapturerService instead of screencapture command
+    // Use WindowRecordingService instead of screencapture command
     // This works for all apps including those that block screencapture (like Blender)
     if (!this.desktopService.desktopCapturerService) {
-      throw new Error('DesktopCapturerService not available');
+      throw new Error('WindowRecordingService not available');
     }
 
     // Optimize: Check for existence of the window first to avoid expensive capture if it's gone
@@ -315,13 +315,10 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       });
     }
 
-    const streamLabel = formatAppStreamLabel(appName, window.title, bundleId);
-
     await this.publishScreenshotFrame({
       context,
       bundleId,
       hostPath: screenshotPath,
-      label: streamLabel,
       metadata: {
         toolId: this.id,
         appName,
@@ -398,10 +395,10 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     await fs.promises.mkdir(artifactPath, { recursive: true });
     const outputPath = path.join(artifactPath, path.basename(filename));
 
-    // Use DesktopCapturerService instead of screencapture command
+    // Use WindowRecordingService instead of screencapture command
     // This works for all displays and is more reliable
     if (!this.desktopService.desktopCapturerService) {
-      throw new Error('DesktopCapturerService not available');
+      throw new Error('WindowRecordingService not available');
     }
 
     await this.desktopService.desktopCapturerService.captureDisplayScreenshot(
@@ -445,7 +442,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       context,
       displayId: display.id,
       hostPath: screenshotPath,
-      label: `Desktop #${display.id}`,
       metadata: {
         toolId: this.id,
         displayBounds: display.bounds,
@@ -538,13 +534,12 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         return null;
       }
 
-      await this.publishScreenshotFrame({
-        context,
-        hostPath: screenshotPath,
-        label: 'Menu Bar',
-        metadata: {
-          toolId: this.id,
-          region,
+    await this.publishScreenshotFrame({
+      context,
+      hostPath: screenshotPath,
+      metadata: {
+        toolId: this.id,
+        region,
           displayId: targetDisplay.id,
         },
       });
@@ -631,7 +626,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     context?: ToolExecutionContext;
     bundleId?: string;
     displayId?: number | string;
-    label?: string;
     hostPath: string;
     metadata?: Record<string, unknown>;
   }): Promise<void> {
@@ -654,7 +648,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       agentId,
       sessionId,
       streamId,
-      label: options.label,
       hostPath: options.hostPath,
       metadata: {
         ...options.metadata,
@@ -1030,25 +1023,25 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     }
 
     const { bundleId, windowId, appName, windowName, label } = params;
-    if (!bundleId || windowId === undefined) {
+    if (!bundleId) {
       return;
     }
 
     try {
-    const normalizedWindowId = typeof windowId === 'number' ? String(windowId) : windowId;
-    const streamId = deriveDesktopStreamId(context.sessionId, {
-      bundleId,
-      windowId: normalizedWindowId,
-    });
-    await this.desktopService.captureAppFrame({
-      agentId: context.agentId,
-      sessionId: context.sessionId,
-      streamId,
-      bundleId,
-      windowId: normalizedWindowId,
-      appName,
-      windowName,
-      label,
+      const normalizedWindowId = String(windowId);
+      const streamId = deriveDesktopStreamId(context.sessionId, {
+        bundleId,
+        windowId: normalizedWindowId,
+      });
+      await this.desktopService.captureAppFrame({
+        agentId: context.agentId,
+        sessionId: context.sessionId,
+        streamId,
+        bundleId,
+        windowId: normalizedWindowId,
+        appName,
+        windowName,
+        label,
       });
     } catch (error) {
       console.warn(`⚠️  [${this.constructor.name}] Failed to capture frame:`, error);

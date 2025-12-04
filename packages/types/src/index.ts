@@ -92,6 +92,7 @@ export * from './html-templates';
 export * from './defaults/agent-profiles';
 export * from './defaults/browser-profiles';
 export * from './defaults/container-profiles';
+export * from './defaults/desktop-app-profiles';
 export * from './defaults/terminal-profiles';
 export * from './defaults/strings';
 export * from './root-agent-contexts';

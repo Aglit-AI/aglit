@@ -3,7 +3,7 @@ import { inject } from 'tsyringe';
 import { CallToolResult } from '@aglit-ai/types';
 
 import { JsDebugService } from '../../../core/js-debug-service';
-import { sanitizeStreamId } from '../../../live-stream/stream-snapshot-service';
+import { deriveTerminalStreamId } from '../../../provider/support/tool-event-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 
@@ -28,22 +28,22 @@ export abstract class BaseJsDebugTool extends BaseTool {
       throw new Error('agentId and sessionId are required for js-debug tools');
     }
 
-    const rawStreamId =
-      args.streamId ||
-      args.terminalId ||
-      context?.terminalId ||
-      (context?.sessionId && context?.terminalId
-        ? `${context.sessionId}:terminal:${context.terminalId}`
-        : context?.sessionId
-          ? `${context.sessionId}:terminal:default`
-          : '');
+    let streamId: string | undefined;
+    if (typeof args.streamId === 'string' && args.streamId.trim().length > 0) {
+      streamId = args.streamId.trim();
+    } else if (sessionId) {
+      const terminalSource =
+        (typeof args.terminalId === 'string' && args.terminalId.trim().length > 0
+          ? args.terminalId.trim()
+          : undefined) ??
+        (typeof context?.terminalId === 'string' && context.terminalId.trim().length > 0
+          ? context.terminalId.trim()
+          : undefined) ??
+        'default';
+      streamId = deriveTerminalStreamId(sessionId, terminalSource);
+    }
 
-    const streamId =
-      typeof rawStreamId === 'string' && rawStreamId.trim().length > 0
-        ? sanitizeStreamId(rawStreamId.trim())
-        : '';
-
-    return { agentId, sessionId, streamId };
+    return { agentId, sessionId, streamId: streamId ?? '' };
   }
 
   protected createTextResult(text: string): CallToolResult {

@@ -135,7 +135,9 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
     try {
       agentId = this.resolveAgentId(args, context);
       const session = this.getSessionForAgent(agentId, browserId, context);
-      resolvedSessionId = session?.sessionId;
+      resolvedSessionId =
+        session?.sessionId ??
+        this.browserService.resolveSessionIdForAgent(agentId, context?.sessionId, browserId);
       if (!resolvedSessionId) {
         throw new Error(
           `No active browser session is available for console inspection (browserId "${browserId}"). Start a session with \`p1_browser_navigate\` first.`
@@ -152,7 +154,9 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
       };
     }
 
-    if (args.forceOpenConsole !== false) {
+    const isOSASession = this.browserService.isOSASession(resolvedSessionId, agentId, browserId);
+
+    if (!isOSASession && args.forceOpenConsole !== false) {
       await this.browserService.ensureDeveloperConsoleVisible(resolvedSessionId, {
         agentId,
         force: true,

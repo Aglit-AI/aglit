@@ -109,11 +109,58 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     }
 
     const page = session?.page;
+    const downloadReason = extractReasonFromArgs(args);
+
+    // If this is a desktop (OSA) session, trigger the download in the existing window/tab
+    if (this.browserService.isOSASession(sessionId, agentId, browserId)) {
+      try {
+        await this.browserService.triggerDesktopDownload(sessionId, args.url, { newTab: true });
+
+        return {
+          result: {
+            content: [
+              {
+                type: 'text',
+                text: `✅ Download started in existing browser window ${browserId}. Chrome will save the file using your current session/cookies.`,
+              },
+            ],
+            isError: false,
+            _meta: {
+              sessionId,
+              browserId,
+              agentId,
+              action: 'browser_stream_download',
+              reason: downloadReason,
+              url: args.url,
+            },
+          },
+          sessionId,
+          skipAutomaticCapture: true,
+        };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        return {
+          result: {
+            content: [{ type: 'text', text: `❌ Failed to trigger download in desktop browser: ${errorMessage}` }],
+            isError: true,
+            _meta: {
+              sessionId,
+              browserId,
+              agentId,
+              action: 'browser_stream_download',
+              url: args.url,
+              reason: downloadReason,
+            },
+          },
+          sessionId,
+          skipAutomaticCapture: true,
+        };
+      }
+    }
+
     if (!page) {
       throw new Error('Browser page is not available. Open a page before attempting to download.');
     }
-
-    const downloadReason = extractReasonFromArgs(args);
 
     try {
       const result = await this.downloadManager.startDownload({

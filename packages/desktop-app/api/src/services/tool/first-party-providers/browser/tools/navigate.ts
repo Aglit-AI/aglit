@@ -80,11 +80,6 @@ export class NavigateTool extends BaseBrowserTool {
             'Which display/screen to open the browser on (0 = primary, 1 = secondary, etc.)',
           default: 0,
         },
-        start_capture: {
-          type: 'boolean',
-          description:
-            'When true, automatically begin a manual capture after navigation. Call p1_browser_stop_capture later to collect artifacts.',
-        },
         initialCookies: {
           type: 'array',
           description:
@@ -211,6 +206,12 @@ export class NavigateTool extends BaseBrowserTool {
         typeof navigationResult.windowId === 'string' && navigationResult.windowId.trim().length > 0
           ? navigationResult.windowId.trim()
           : browserId;
+
+      // If we reused an existing window, avoid forcing focus/activation
+      const usedExistingWindow = Boolean(browserId);
+      if (usedExistingWindow && navigationResult.success && navigationResult.windowId) {
+        // No-op hook: kept for future use if we need to track backgrounded sessions.
+      }
       if (context && resolvedBrowserId) {
         (context as ToolExecutionContext).browserId = resolvedBrowserId;
       }
@@ -239,11 +240,6 @@ export class NavigateTool extends BaseBrowserTool {
         metadata.source = 'automation';
       }
 
-      const startCaptureRequested = args?.start_capture === true;
-      if (startCaptureRequested) {
-        await this.browserService.startManualCaptureSession(resolvedSessionId);
-      }
-
       const reasonText = extractReasonFromArgs(args, '') || null;
 
       const summary = this.buildBrowserActionSummary({
@@ -261,11 +257,6 @@ export class NavigateTool extends BaseBrowserTool {
       });
 
       let summaryMessage = summary.message;
-      if (startCaptureRequested) {
-        summaryMessage +=
-          '\n\n📸 Manual capture activated. Run p1_browser_stop_capture when you want to collect the artifacts.';
-      }
-
       const navigationSummary =
         navigationResult.url && navigationResult.url.trim().length > 0
           ? `Navigated to ${navigationResult.url}`
@@ -296,7 +287,6 @@ export class NavigateTool extends BaseBrowserTool {
           url: navigationResult.url,
           title: navigationResult.title,
           toolReason,
-          manualCaptureActive: startCaptureRequested || undefined,
           resources: summary.resources,
         },
         metadata: {

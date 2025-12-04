@@ -75,8 +75,6 @@ export interface TypeParams {
   text: string;
   /** Reason for typing (shown in live stream footer) */
   reason?: string;
-  /** Clear existing text before typing (browser only, default: false for user input) */
-  clearBeforeType?: boolean;
 }
 
 /** Result from the hook */
@@ -90,28 +88,6 @@ export interface UseVisualStreamInteractionResult {
   /** Whether the hook is ready for interactions */
   isReady: boolean;
 }
-
-// ============================================================================
-// Tool IDs
-// ============================================================================
-
-const TOOL_IDS = {
-  browser: {
-    click: 'p1_browser_click',
-    scroll: 'p1_browser_scroll',
-    type: 'p1_browser_type',
-  },
-  desktop: {
-    click: 'p1_desktop_click',
-    scroll: 'p1_desktop_scroll',
-    type: 'p1_desktop_type', // Note: Desktop may use AppleScript directly
-  },
-  app: {
-    click: 'p1_desktop_click',
-    scroll: 'p1_desktop_scroll',
-    type: 'p1_desktop_type',
-  },
-} as const;
 
 // ============================================================================
 // Helper: Determine stream type from appId
@@ -141,10 +117,9 @@ export function useVisualStreamInteraction({
   sessionId,
   agentId,
   streamType,
-  browserId = 'default',
+  browserId,
   bundleId,
   windowId,
-  displayId,
   enabled = true,
   hideUserActionsFromAgent = false,
 }: UseVisualStreamInteractionParams): UseVisualStreamInteractionResult {
@@ -157,9 +132,8 @@ export function useVisualStreamInteraction({
     }
     switch (streamType) {
       case 'browser':
-        return true; // browserId has default
       case 'desktop':
-        return true; // displayId is optional
+        return true;
       case 'app':
         return Boolean(bundleId && windowId != null);
       default:
@@ -167,9 +141,8 @@ export function useVisualStreamInteraction({
     }
   }, [enabled, sessionId, agentId, streamType, bundleId, windowId]);
 
-  // Generic tool execution helper
-  const executeTool = useCallback(
-    async (toolName: string, args: Record<string, unknown>) => {
+  const executeDesktopInteraction = useCallback(
+    async (action: 'click' | 'scroll' | 'type', args: Record<string, unknown>) => {
       if (!isReady) {
         console.warn('[VisualStreamInteraction] Not ready for interactions');
         return;
@@ -178,184 +151,193 @@ export function useVisualStreamInteraction({
       try {
         await apiClient.call({
           method: 'POST',
-          path: '/agents/:agentId/tools/execute',
-          params: { agentId },
+          path: `/chats/${sessionId}/live-streams/desktop/${action}`,
           body: {
-            jsonrpc: '2.0',
-            id: `${toolName}-${Date.now()}`,
-            params: {
-              name: toolName,
-              arguments: {
-                ...args,
-                __userInitiated: true,
-              },
-            },
-            _meta: {
-              sessionId,
-              source: 'user',
-              hiddenFromConversation: hideUserActionsFromAgent === true,
-            },
+            ...args,
+            sessionId,
+            agentId,
           },
         });
       } catch (error) {
-        console.error(`[VisualStreamInteraction] Failed to execute ${toolName}:`, error);
+        console.error(`[VisualStreamInteraction] Desktop ${action} failed:`, error);
         throw error;
       }
     },
-    [apiClient, agentId, sessionId, isReady, hideUserActionsFromAgent]
+    [agentId, apiClient, isReady, sessionId]
+  );
+
+  const executeBrowserInteraction = useCallback(
+    async (action: 'click' | 'scroll' | 'type', args: Record<string, unknown>) => {
+      if (!isReady) {
+        console.warn('[VisualStreamInteraction] Not ready for interactions');
+        return;
+      }
+
+      try {
+        await apiClient.call({
+          method: 'POST',
+          path: `/chats/${sessionId}/live-streams/browser/${action}`,
+          body: {
+            ...args,
+            sessionId,
+            agentId,
+          },
+        });
+      } catch (error) {
+        console.error(`[VisualStreamInteraction] Browser ${action} failed:`, error);
+        throw error;
+      }
+    },
+    [agentId, apiClient, isReady, sessionId]
   );
 
   // Click handler
   const click = useCallback(
     async ({ x, y, clickType = 'left', reason, coordinateSystem }: ClickParams) => {
-      const toolId = TOOL_IDS[streamType].click;
+      const normalizedX = Math.round(x);
+      const normalizedY = Math.round(y);
 
-      switch (streamType) {
-        case 'browser':
-          await executeTool(toolId, {
-            x: Math.round(x),
-            y: Math.round(y),
-            browserId,
-            reason,
-            initiatedBy: 'user',
-          });
-          break;
-
-        case 'desktop': {
-          const resolvedSystem: 'display' | 'screen' =
-            coordinateSystem === 'display' && displayId != null
-              ? 'display'
-              : displayId != null
-                ? 'display'
-                : 'screen';
-          await executeTool(toolId, {
-            x: Math.round(x),
-            y: Math.round(y),
-            clickType,
-            displayId: resolvedSystem === 'display' ? displayId : undefined,
-            coordinateSystem: resolvedSystem,
-            reason,
-            initiatedBy: 'user',
-          });
-          break;
-        }
-        case 'app': {
-          const resolvedSystem: 'window' | 'screen' =
-            coordinateSystem === 'screen' ? 'screen' : 'window';
-          await executeTool(toolId, {
-            bundleId,
-            windowId,
-            x: Math.round(x),
-            y: Math.round(y),
-            clickType,
-            coordinateSystem: resolvedSystem,
-            initiatedBy: 'user',
-          });
-          break;
-        }
+      if (streamType === 'browser') {
+        await executeBrowserInteraction('click', {
+          x: normalizedX,
+          y: normalizedY,
+          browserId,
+          reason,
+          hideFromConversation: hideUserActionsFromAgent === true,
+        });
+        return;
       }
+
+      if (streamType === 'app') {
+        const resolvedSystem: 'window' | 'screen' =
+          coordinateSystem === 'screen' ? 'screen' : 'window';
+        await executeDesktopInteraction('click', {
+          bundleId,
+          windowId,
+          x: normalizedX,
+          y: normalizedY,
+          clickType,
+          coordinateSystem: resolvedSystem,
+          initiatedBy: 'user',
+        });
+        return;
+      }
+
+      await executeDesktopInteraction('click', {
+        bundleId: 'desktop',
+        x: normalizedX,
+        y: normalizedY,
+        clickType,
+        coordinateSystem: 'screen',
+        initiatedBy: 'user',
+      });
     },
-    [streamType, executeTool, browserId, displayId, bundleId, windowId]
+    [
+      streamType,
+      executeDesktopInteraction,
+      executeBrowserInteraction,
+      bundleId,
+      windowId,
+      browserId,
+      hideUserActionsFromAgent,
+    ]
   );
 
   // Scroll handler
   const scroll = useCallback(
     async ({ direction, deltaX, deltaY, amount = 100, x, y }: ScrollParams) => {
-      const toolId = TOOL_IDS[streamType].scroll;
-
-      switch (streamType) {
-        case 'browser':
-          // Browser uses deltaX/deltaY directly
-          await executeTool(toolId, {
-            deltaX: deltaX ?? 0,
-            deltaY: deltaY ?? 0,
-            browserId,
-            initiatedBy: 'user',
-          });
-          break;
-
-        case 'desktop':
-          // Desktop uses direction enum
-          // Convert deltaX/deltaY to direction if not provided
-          let scrollDir = direction;
-          if (!scrollDir && (deltaX != null || deltaY != null)) {
-            if (Math.abs(deltaY ?? 0) >= Math.abs(deltaX ?? 0)) {
-              scrollDir = (deltaY ?? 0) > 0 ? 'down' : 'up';
-            } else {
-              scrollDir = (deltaX ?? 0) > 0 ? 'right' : 'left';
-            }
-          }
-          if (scrollDir) {
-            await executeTool(toolId, {
-              direction: scrollDir,
-              amount: Math.min(Math.abs(deltaY ?? deltaX ?? amount), 1000),
-              x,
-              y,
-            });
-          }
-          break;
-
-        case 'app':
-          // App uses direction enum like desktop
-          let appScrollDir = direction;
-          if (!appScrollDir && (deltaX != null || deltaY != null)) {
-            if (Math.abs(deltaY ?? 0) >= Math.abs(deltaX ?? 0)) {
-              appScrollDir = (deltaY ?? 0) > 0 ? 'down' : 'up';
-            } else {
-              appScrollDir = (deltaX ?? 0) > 0 ? 'right' : 'left';
-            }
-          }
-          if (appScrollDir) {
-            await executeTool(toolId, {
-              bundleId,
-              windowId,
-              direction: appScrollDir,
-              amount: Math.min(Math.abs(deltaY ?? deltaX ?? amount), 1000),
-              x,
-              y,
-            });
-          }
-          break;
+      let derivedDirection = direction;
+      if (!derivedDirection && (deltaX != null || deltaY != null)) {
+        if (Math.abs(deltaY ?? 0) >= Math.abs(deltaX ?? 0)) {
+          derivedDirection = (deltaY ?? 0) > 0 ? 'down' : 'up';
+        } else {
+          derivedDirection = (deltaX ?? 0) > 0 ? 'right' : 'left';
+        }
       }
+
+      if (!derivedDirection) {
+        return;
+      }
+
+      if (streamType === 'browser') {
+        await executeBrowserInteraction('scroll', {
+          deltaX,
+          deltaY,
+          browserId,
+          reason: 'User scroll',
+          hideFromConversation: hideUserActionsFromAgent === true,
+        });
+        return;
+      }
+
+      const payload: Record<string, unknown> = {
+        direction: derivedDirection,
+        amount: Math.min(Math.abs(deltaY ?? deltaX ?? amount), 1000),
+        x,
+        y,
+        initiatedBy: 'user',
+      };
+
+      if (streamType === 'app') {
+        await executeDesktopInteraction('scroll', {
+          ...payload,
+          bundleId,
+          windowId,
+        });
+        return;
+      }
+
+      await executeDesktopInteraction('scroll', {
+        ...payload,
+        bundleId: 'desktop',
+      });
     },
-    [streamType, executeTool, browserId, bundleId, windowId]
+    [
+      streamType,
+      executeDesktopInteraction,
+      executeBrowserInteraction,
+      bundleId,
+      windowId,
+      browserId,
+      hideUserActionsFromAgent,
+    ]
   );
 
   // Type handler
   const type = useCallback(
-    async ({ text, reason, clearBeforeType = false }: TypeParams) => {
-      const toolId = TOOL_IDS[streamType].type;
+    async ({ text, reason }: TypeParams) => {
 
-      switch (streamType) {
-        case 'browser':
-          await executeTool(toolId, {
-            text,
-            browserId,
-            reason,
-            clearBeforeType,
-          });
-          break;
-
-        case 'desktop':
-          // Desktop typing via AppleScript - may need different approach
-          // For now, we'll use the same pattern
-          await executeTool(toolId, {
-            text,
-            reason,
-          });
-          break;
-
-        case 'app':
-          await executeTool(toolId, {
-            bundleId,
-            windowId,
-            text,
-            reason,
-          });
-          break;
+      if (streamType === 'browser') {
+        await executeBrowserInteraction('type', {
+          text,
+          browserId,
+          reason,
+          hideFromConversation: hideUserActionsFromAgent === true,
+        });
+        return;
       }
+
+      if (streamType !== 'app') {
+        console.warn('[VisualStreamInteraction] Typing requires an app stream with window context');
+        return;
+      }
+
+      await executeDesktopInteraction('type', {
+        bundleId,
+        windowId,
+        text,
+        reason,
+      });
     },
-    [streamType, executeTool, browserId, bundleId, windowId]
+    [
+      streamType,
+      executeDesktopInteraction,
+      executeBrowserInteraction,
+      bundleId,
+      windowId,
+      browserId,
+      hideUserActionsFromAgent,
+    ]
   );
 
   return {

@@ -7,6 +7,7 @@ import 'reflect-metadata';
 // Export main routers
 export { createAgentRouter } from './routers/agent-router';
 export { createBrowserProfileRouter } from './routers/browser-profile-router';
+export { createDesktopAppProfileRouter } from './routers/desktop-app-profile-router';
 export { createDesktopSessionRouter } from './routers/desktop-session-router';
 export { createGeminiRouter } from './routers/gemini-router';
 export { createChatsRouter } from './routers/chats-router';
@@ -52,8 +53,9 @@ export { ApiKeyService } from './services/auth/api-key-service';
 export { AutoUpdaterService } from './services/core/auto-updater-service';
 export { BrowserService } from './services/core/browser/browser-automation-service';
 export { ContainerBackendManager } from './services/core/container-service';
-export { DesktopCapturerService } from './services/core/window';
-export { DesktopService } from './services/core/desktop-service';
+export { WindowRecordingService } from './services/core/window';
+export { DesktopService } from './services/core/desktop-automation-service';
+export { DesktopAppSecurityService } from './services/core/desktop/desktop-app-security-service';
 export { PerformanceMetricsService } from './services/core/performance-metrics-service';
 export { SessionManager } from './services/core/session-manager';
 export { TerminalService } from './services/core/terminal/terminal-automation-service';
@@ -63,6 +65,7 @@ export { LiveStreamEventStore } from './services/live-stream/live-stream-event-s
 export { StreamStateRepository } from './services/live-stream/stream-state-repository';
 export { BrowserProfileService } from './services/profile/browser-profile-service';
 export { TerminalProfileService } from './services/profile/terminal-profile-service';
+export { DesktopAppProfileService } from './services/profile/desktop-app-profile-service';
 export { OAuthCredentialService } from './services/remote/oauth-credential-service';
 export { ChatOrchestratorService } from './services/chat/chat-orchestrator-service';
 export { ChatHistoryService } from './services/chat/chat-history-service';

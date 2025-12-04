@@ -236,15 +236,11 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
         return { result, sessionId: resolvedSessionId, skipAutomaticCapture: true };
       }
 
-      // Get the stream ID if available
-      const streamId = this.browserService.getStreamIdForSession(internalSessionId);
-
       // Initialize the debugger session
       const debuggerSession = await this.browserService.getDebuggerSession(internalSessionId, {
         agentId,
         sessionId: resolvedSessionId,
         browserId,
-        streamId,
       });
 
       if (!debuggerSession) {

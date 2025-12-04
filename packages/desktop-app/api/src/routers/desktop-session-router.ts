@@ -1,8 +1,8 @@
 import { Request, Response } from 'express';
 import * as path from 'path';
 import * as fs from 'fs';
-import { DesktopService } from '../services/core/desktop-service';
-import { DesktopCapturerService } from '../services/core/window/desktop-capturer-service';
+import { DesktopService } from '../services/core/desktop-automation-service';
+import { WindowRecordingService } from '../services/core/window/window-recording-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import {
   listRunningApplications,
@@ -13,7 +13,7 @@ import {
 
 export interface DesktopSessionRouterDependencies {
   desktopService: DesktopService;
-  desktopCapturerService?: DesktopCapturerService;
+  desktopCapturerService?: WindowRecordingService;
 }
 
 export function createDesktopSessionRouter(

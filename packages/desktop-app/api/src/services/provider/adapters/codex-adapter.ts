@@ -136,11 +136,14 @@ export class CodexAdapter implements ProviderAdapter {
       sanitizedProviderArgs.push(current);
     }
 
+    sanitizedProviderArgs.push('-c', 'features.shell_tool=false');
+    sanitizedProviderArgs.push('-c', 'features.unified_exec=false');
     sanitizedProviderArgs.push('-c', 'experimental_use_exec_command_tool=false');
     sanitizedProviderArgs.push('-c', 'experimental_use_unified_exec_tool=false');
-    sanitizedProviderArgs.push('-c', 'tools.command.enabled=false');
-    sanitizedProviderArgs.push('-c', 'tools.exec.enabled=false');
-    sanitizedProviderArgs.push('-c', 'tools.bash.enabled=false');
+    sanitizedProviderArgs.push('-c', 'tools.command=false');
+    sanitizedProviderArgs.push('-c', 'tools.exec=false');
+    sanitizedProviderArgs.push('-c', 'tools.bash=false');
+    sanitizedProviderArgs.push('-c', 'tools.web_search=false');
     sanitizedProviderArgs.push('-c', 'exec_command.enabled=false');
     sanitizedProviderArgs.push('-c', 'shell.enabled=false');
     sanitizedProviderArgs.push('-c', 'shell_environment_policy.inherit="none"');
@@ -193,6 +196,11 @@ export class CodexAdapter implements ProviderAdapter {
     // Build environment section including model if specified
     const envEntries: [string, string | undefined][] = Object.entries(params.env || {});
 
+    // Give Codex effectively infinite tool runtime by setting a huge timeout (≈100 years)
+    // Codex CLI reads tool_timeout_sec from the MCP server entry in config.toml.
+    // See codex docs: docs/config.md and mcp_cmd.rs: tool_timeout_sec is only read from config.
+    const toolTimeoutSec = 100 * 365 * 24 * 60 * 60; // ~100 years in seconds
+
     const envSection = envEntries
       .filter(([, value]) => value !== undefined && value !== null && value !== '')
       .map(([key, value]) => `${key} = ${JSON.stringify(String(value))}`)
@@ -203,21 +211,23 @@ export class CodexAdapter implements ProviderAdapter {
 experimental_use_exec_command_tool = false
 experimental_use_unified_exec_tool = false
 
+[features]
+shell_tool = false
+unified_exec = false
+
 [mcp_servers."${serverName}"]
 command = "${escapedNodeExecutable}"
 args = ["${escapedCommandPath}", "--agent-id", "${params.agentId}", "--session-id", "${params.sessionId}"]
+tool_timeout_sec = ${toolTimeoutSec}
 
 [mcp_servers."${serverName}".env]
 ${envSection}
 
-[tools.command]
-enabled = false
-
-[tools.exec]
-enabled = false
-
-[tools.bash]
-enabled = false
+[tools]
+command = false
+exec = false
+bash = false
+web_search = false
 
 [exec_command]
 enabled = false
@@ -237,18 +247,19 @@ trust_level = "trusted"
 experimental_use_exec_command_tool = false
 experimental_use_unified_exec_tool = false
 
+[features]
+shell_tool = false
+unified_exec = false
+
 [mcp_servers."${serverName}"]
 command = "${escapedNodeExecutable}"
 args = ["${escapedCommandPath}", "--agent-id", "${params.agentId}", "--session-id", "${params.sessionId}"]
 
-[tools.command]
-enabled = false
-
-[tools.exec]
-enabled = false
-
-[tools.bash]
-enabled = false
+[tools]
+command = false
+exec = false
+bash = false
+web_search = false
 
 [exec_command]
 enabled = false

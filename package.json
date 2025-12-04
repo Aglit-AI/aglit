@@ -55,6 +55,8 @@
     "test:e2e:resume-analysis": "pnpm --filter @aglit-ai/desktop-app run test:e2e:resume-analysis",
     "test:e2e:debug": "pnpm --filter @aglit-ai/desktop-app run test:e2e:debug",
     "test:all": "pnpm --filter @aglit-ai/desktop-app run test:all",
+    "test:linux-automation": "bash scripts/test-linux-automation.sh",
+    "capture:linux-screens": "bash scripts/linux-gui-screenshots.sh",
     "prepare": "husky || true",
     "deploy": "pnpm run build && node scripts/deploy-all.js",
     "rebuild": "npx electron-rebuild -f -w better-sqlite3 --force-abi",

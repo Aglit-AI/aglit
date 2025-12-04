@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals';
-import type { DesktopService } from '../../packages/desktop-app/api/src/services/core/desktop-service';
+import type { DesktopService } from '../../packages/desktop-app/api/src/services/core/desktop-automation-service';
 import type { DesktopWindow, DisplayInfo } from '../../packages/desktop-app/api/src/services/tool/first-party-providers/desktop/types';
 
 type AsyncFn<T = unknown> = (...args: any[]) => Promise<T>;

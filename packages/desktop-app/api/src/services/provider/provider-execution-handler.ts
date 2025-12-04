@@ -31,8 +31,8 @@ import {
 } from '../chat/chat-orchestrator-service';
 import type { ChatQueueService } from '../chat/chat-queue-service';
 import type { BrowserService } from '../core/browser/browser-automation-service';
-import type { DesktopCapturerService } from '../core/window/desktop-capturer-service';
-import type { DesktopService } from '../core/desktop-service';
+import type { WindowRecordingService } from '../core/window/window-recording-service';
+import type { DesktopService } from '../core/desktop-automation-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { TerminalService } from '../core/terminal/terminal-automation-service';
 import { SystemSettingsService } from '../system-settings-service';
@@ -66,7 +66,7 @@ export interface ExecuteInvocationHandlerDependencies {
   browserService?: BrowserService;
   desktopService?: DesktopService;
   terminalService?: TerminalService;
-  desktopCapturerService?: DesktopCapturerService;
+  desktopCapturerService?: WindowRecordingService;
   apiKeyService: ApiKeyService;
   liveStreamStateService: StreamStateRepository;
   liveStreamEventStore: LiveStreamEventStore;

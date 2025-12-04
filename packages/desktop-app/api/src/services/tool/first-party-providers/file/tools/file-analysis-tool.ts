@@ -449,7 +449,7 @@ export class ImageAnalysisTool {
   private captureAssistantResponse(handle: ProviderInvocationHandle): Promise<string> {
     return new Promise((resolve, reject) => {
       let stdoutBuffer = '';
-      let lastAssistantMessage = '';
+      let fullResponse = '';
 
       const processChunk = (chunk: string | Buffer) => {
         stdoutBuffer += chunk.toString();
@@ -457,9 +457,13 @@ export class ImageAnalysisTool {
         while (newlineIndex !== -1) {
           const line = stdoutBuffer.slice(0, newlineIndex);
           stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
-          const latest = this.extractAssistantLine(line);
-          if (latest) {
-            lastAssistantMessage = latest;
+          const extracted = this.extractAssistantLine(line);
+          if (extracted) {
+            if (extracted.isDelta) {
+              fullResponse += extracted.content;
+            } else {
+              fullResponse = extracted.content;
+            }
           }
           newlineIndex = stdoutBuffer.indexOf('\n');
         }
@@ -488,9 +492,13 @@ export class ImageAnalysisTool {
 
       handle.onExit((code, signal) => {
         if (stdoutBuffer.trim().length > 0) {
-          const latest = this.extractAssistantLine(stdoutBuffer);
-          if (latest) {
-            lastAssistantMessage = latest;
+          const extracted = this.extractAssistantLine(stdoutBuffer);
+          if (extracted) {
+            if (extracted.isDelta) {
+              fullResponse += extracted.content;
+            } else {
+              fullResponse = extracted.content;
+            }
           }
           stdoutBuffer = '';
         }
@@ -505,17 +513,17 @@ export class ImageAnalysisTool {
           return;
         }
 
-        if (!lastAssistantMessage) {
+        if (!fullResponse) {
           reject(new Error('Provider finished without returning any assistant response.'));
           return;
         }
 
-        resolve(lastAssistantMessage.trim());
+        resolve(fullResponse.trim());
       });
     });
   }
 
-  private extractAssistantLine(line: string): string | null {
+  private extractAssistantLine(line: string): { content: string; isDelta: boolean } | null {
     const trimmed = line.trim();
     if (!trimmed) {
       return null;
@@ -523,59 +531,71 @@ export class ImageAnalysisTool {
 
     try {
       const parsed = JSON.parse(trimmed);
-      const segments: string[] = [];
 
-      const push = (value?: unknown) => {
-        if (typeof value === 'string' && value.trim().length > 0) {
-          segments.push(value.trim());
+      // Priority 1: Complete Responses (isDelta: false)
+      if (typeof parsed.result === 'string') return { content: parsed.result, isDelta: false };
+      if (typeof parsed.response === 'string') return { content: parsed.response, isDelta: false };
+      if (typeof parsed.answer === 'string') return { content: parsed.answer, isDelta: false };
+
+      // Codex item.completed
+      if (parsed.type === 'item.completed' && parsed.item && typeof parsed.item.text === 'string') {
+        return { content: parsed.item.text, isDelta: false };
+      }
+
+      // Priority 2: Deltas (isDelta: true)
+
+      // Gemini message_delta
+      if (parsed.type === 'message_delta' && parsed.delta && typeof parsed.delta.text === 'string') {
+        return { content: parsed.delta.text, isDelta: true };
+      }
+
+      // Qwen stream wrapper
+      if (parsed.type === 'stream_event' && parsed.event && parsed.event.delta) {
+        const text = parsed.event.delta.text || parsed.event.delta.thinking;
+        if (typeof text === 'string') {
+          return { content: text, isDelta: true };
         }
+      }
+
+      // Qwen content_block_delta (direct)
+      if (parsed.type === 'content_block_delta' && parsed.delta) {
+        const text = parsed.delta.text || parsed.delta.thinking;
+        if (typeof text === 'string') {
+          return { content: text, isDelta: true };
+        }
+      }
+
+      // Generic Delta Fields
+      if (parsed.delta) {
+        if (typeof parsed.delta === 'string') return { content: parsed.delta, isDelta: true };
+        if (typeof parsed.delta.text === 'string') return { content: parsed.delta.text, isDelta: true };
+      }
+
+      if (typeof parsed.text === 'string') return { content: parsed.text, isDelta: true };
+      if (typeof parsed.completion === 'string') return { content: parsed.completion, isDelta: true };
+
+      // Priority 3: Legacy/Fallbacks (Assume Delta or Complete based on field?)
+      // "payload.message" from old Codex - assuming complete for safety
+      if (parsed.payload && typeof parsed.payload.message === 'string') {
+        return { content: parsed.payload.message, isDelta: false };
+      }
+
+      // Aggregated content arrays (rarely used in stream-json but handling just in case)
+      const segments: string[] = [];
+      const collect = (val: any) => {
+        if (typeof val === 'string') segments.push(val);
+        else if (val && typeof val.text === 'string') segments.push(val.text);
       };
 
-      // Check for Claude stream-json "result" event which contains the final response
-      push(parsed.result);
-
-      push(parsed.text);
-      push(parsed.completion);
-      push(parsed.response);
-      push(parsed.answer);
-      push(parsed.delta);
-      // Codex stream-json "agent_message" event: payload.message is a string
-      push(parsed.payload?.message);
-
-      if (Array.isArray(parsed.output)) {
-        parsed.output.forEach((item: any) => {
-          if (typeof item === 'string') {
-            push(item);
-          } else if (item && typeof item.text === 'string') {
-            push(item.text);
-          }
-        });
-      }
-
-      // Check for Claude stream-json "assistant" event: message.content[].text
-      if (parsed.message && Array.isArray(parsed.message.content)) {
-        parsed.message.content.forEach((entry: any) => {
-          if (typeof entry === 'string') {
-            push(entry);
-          } else if (entry && typeof entry.text === 'string') {
-            push(entry.text);
-          }
-        });
-      }
-
-      if (Array.isArray(parsed.content)) {
-        parsed.content.forEach((entry: any) => {
-          if (typeof entry === 'string') {
-            push(entry);
-          } else if (entry && typeof entry.text === 'string') {
-            push(entry.text);
-          }
-        });
-      }
+      if (Array.isArray(parsed.output)) parsed.output.forEach(collect);
+      if (parsed.message && Array.isArray(parsed.message.content)) parsed.message.content.forEach(collect);
+      if (Array.isArray(parsed.content)) parsed.content.forEach(collect);
 
       if (segments.length > 0) {
-        return segments.join('\n');
+        // If we found content in arrays, treat as complete replacement (usually how these formats work)
+        return { content: segments.join('\n'), isDelta: false };
       }
+
     } catch {
       // ignore non-JSON lines
     }

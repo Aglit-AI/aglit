@@ -81,13 +81,19 @@ export class SwitchTabTool extends BaseBrowserTool {
     try {
       const agentId = this.resolveAgentId(args, context);
       const session = this.getSessionForAgent(agentId, browserId, context);
-      if (!session) {
-        throw new Error(
-          `No active browser session found for browserId \"${browserId}\". Use 'navigate' before switching tabs.`
+      sessionId = session?.sessionId;
+      if (!sessionId) {
+        sessionId = this.browserService.resolveSessionIdForAgent(
+          agentId,
+          context?.sessionId,
+          browserId
         );
       }
-
-      sessionId = session.sessionId;
+      if (!sessionId) {
+        throw new Error(
+          `No active browser session found for browserId "${browserId}". Use 'navigate' before switching tabs.`
+        );
+      }
 
       const result = await this.browserService.switchToPage(sessionId, args.tabIndex);
 

@@ -1,7 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../base-desktop-tool';
-import { DesktopService } from '../../../../core/desktop-service';
+import { DesktopService } from '../../../../core/desktop-automation-service';
 import { DESKTOP_CATEGORIES } from '../constants';
 
 /**
@@ -25,7 +25,7 @@ export class ListOpenApplicationsTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'List the applications that are currently running, including which one is frontmost. Useful before capturing screenshots or sending automation commands.';
+    return 'See every app that is already open (with bundle IDs and window titles) so you can reuse an existing window before launching or creating a new application.';
   }
 
   get shortDescription(): string {

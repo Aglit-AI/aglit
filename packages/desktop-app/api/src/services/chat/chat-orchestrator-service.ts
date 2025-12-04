@@ -24,9 +24,8 @@ import {
 import { PathManager } from '../../utils/path-manager';
 import { appendSessionContext, readSessionConfig } from './chat-history-service';
 
-import { BrowserService } from '../core/browser/browser-automation-service';
-import { DesktopCapturerService } from '../core/window/desktop-capturer-service';
-import { DesktopService } from '../core/desktop-service';
+import { WindowRecordingService } from '../core/window/window-recording-service';
+import { DesktopService } from '../core/desktop-automation-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { TerminalService } from '../core/terminal/terminal-automation-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
@@ -146,9 +145,14 @@ const showSessionNotification = (title: string, body: string, silent = true) => 
   }
 
   try {
+    const normalizedTitle =
+      typeof title === 'string' && title.trim().length > 0 ? title : 'Aglit AI';
+    const normalizedBody =
+      typeof body === 'string' && body.trim().length > 0 ? body : 'Message completed';
+
     const notification = new NotificationCtor({
-      title,
-      body,
+      title: normalizedTitle,
+      body: normalizedBody,
       silent,
       timeoutType: 'default',
     });
@@ -690,10 +694,10 @@ async function stopLiveStreamsForSession(agentId: string, sessionId: string): Pr
       }
     }
 
-    const desktopCapturerService = container.isRegistered('DesktopCapturerService')
-      ? container.resolve<DesktopCapturerService>('DesktopCapturerService')
-      : container.isRegistered(DesktopCapturerService)
-        ? container.resolve(DesktopCapturerService)
+    const desktopCapturerService = container.isRegistered('WindowRecordingService')
+      ? container.resolve<WindowRecordingService>('WindowRecordingService')
+      : container.isRegistered(WindowRecordingService)
+        ? container.resolve(WindowRecordingService)
         : null;
     if (desktopCapturerService) {
       try {
@@ -707,22 +711,6 @@ async function stopLiveStreamsForSession(agentId: string, sessionId: string): Pr
     }
 
     // Stop browser capture streams
-    const browserService = container.isRegistered(BrowserService)
-      ? container.resolve(BrowserService)
-      : null;
-
-    if (browserService) {
-      try {
-        // BrowserService finalizes replay assets during session end
-        await browserService.finalizeSessionReplay(sessionId, agentId);
-      } catch (error) {
-        console.warn(
-          `⚠️ [stopLiveStreamsForSession] Failed to finalize browser session ${sessionId}:`,
-          error
-        );
-      }
-    }
-
     const agentManagementService = container.isRegistered('AgentManagementService')
       ? container.resolve<AgentManagementService>('AgentManagementService')
       : null;
@@ -1943,14 +1931,10 @@ export class ChatOrchestratorService {
       await liveStreamController.finalizeSessionBeforeCancel({
         sessionId,
         agentId,
-        browserService: this.resolveOptionalService<BrowserService>(
-          'BrowserService',
-          BrowserService
-        ),
         desktopService,
-        desktopCapturerService: this.resolveOptionalService<DesktopCapturerService>(
-          'DesktopCapturerService',
-          DesktopCapturerService
+        desktopCapturerService: this.resolveOptionalService<WindowRecordingService>(
+          'WindowRecordingService',
+          WindowRecordingService
         ),
         terminalService: this.resolveOptionalService<TerminalService>(
           'TerminalService',

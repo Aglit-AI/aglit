@@ -8,6 +8,9 @@ node_modules
 credentials.json
 dist
 dist-electron
+packages/desktop-app/shared/desktop-app-profiles.d.ts
+packages/desktop-app/shared/desktop-app-profiles.js
+packages/desktop-app/shared/desktop-app-profiles.js.map
 dist-test
 out
 *.log
@@ -15,6 +18,9 @@ out
 .env.development
 oauth-tokens.json
 logs/
+# VM artifacts (large disk images / cloud-init blobs)
+scripts/vm/**/artifacts/
+
 # Local data directory (contains credentials.json with OAuth tokens)
 .aglit-ai/
 
@@ -134,6 +140,9 @@ playwright-report/**/*.jpg
 playwright-report/**/*.jpeg
 playwright-report/**/*.webm
 playwright-report/**/*.gif
+
+# VM artifacts
+scripts/vm/linux/artifacts/
 
 # Build artifacts and releases
 release/

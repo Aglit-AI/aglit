@@ -3,14 +3,12 @@
     "name": "Aglit AI",
     "slug": "aglit-mobile-app",
     "owner": "aglit-ai",
-    "version": "0.1.43",
+    "version": "0.1.44",
     "orientation": "default",
     "scheme": "aglit",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
-    "assetBundlePatterns": [
-      "**/*"
-    ],
+    "assetBundlePatterns": ["**/*"],
     "ios": {
       "supportsTablet": true,
       "icon": "./assets/icon.png",
@@ -55,8 +53,6 @@
         "projectId": "3645bcf0-2a06-427c-8a0d-e4c78040cad4"
       }
     },
-    "plugins": [
-      "expo-font"
-    ]
+    "plugins": ["expo-font"]
   }
 }

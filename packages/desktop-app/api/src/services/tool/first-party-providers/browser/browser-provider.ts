@@ -18,8 +18,6 @@ import {
   ToolExecutionContext,
   deriveProviderMetadata,
 } from '../../tool-provider-types';
-import { ClickTool } from './tools/click';
-import { CloseBrowserTool } from './tools/close-browser';
 import { ElectronLogsTool } from './tools/electron-logs';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript';
 import { ListTabsTool } from './tools/list-tabs';
@@ -27,23 +25,14 @@ import { ListBrowsersTool } from './tools/list-browsers';
 
 import { BrowserDownloadTool } from './tools/browser-download-tool';
 import { BrowserCheckDownloadProgressTool } from './tools/browser-check-download-progress-tool';
-import { MovePointerTool } from './tools/move-pointer';
 import { NavigateTool } from './tools/navigate';
 import { NavigateWithNetworkLogsTool } from './tools/navigate-with-network-logs';
 import { NavigateWithDebuggerTool } from './tools/navigate-with-debugger';
 import { OpenElectronTool } from './tools/open-electron';
 import { OpenTabTool } from './tools/open-tab';
 import { CloseTabTool } from './tools/close-tab';
-import { ScrollTool } from './tools/scroll';
-import { SnapshotTool } from './tools/snapshot';
-import { StartRecordingTool } from './tools/start-recording';
-import { StopRecordingTool } from './tools/stop-recording';
-import { StartCaptureTool } from './tools/start-capture';
-import { StopCaptureTool } from './tools/stop-capture';
 import { SwitchTabTool } from './tools/switch-tab';
-import { TypeTool } from './tools/type';
 import { ViewBrowserLogsTool } from './tools/view-logs';
-import { BrowserViewTool } from './tools/view-browser';
 // Debugger tools
 import { DebuggerListScriptsTool } from './tools/debugger-list-scripts';
 import { DebuggerGetScriptSourceTool } from './tools/debugger-get-script-source';
@@ -110,11 +99,6 @@ export class BrowserProvider {
       NavigateTool,
       NavigateWithNetworkLogsTool,
       NavigateWithDebuggerTool,
-      ClickTool,
-      MovePointerTool,
-      ScrollTool,
-      TypeTool,
-      CloseBrowserTool,
       ExecuteJavaScriptTool,
       // Tab management helpers
       ListTabsTool,
@@ -122,16 +106,7 @@ export class BrowserProvider {
       OpenTabTool,
       CloseTabTool,
       SwitchTabTool,
-      // Video recording tools
-      StartRecordingTool,
-      StopRecordingTool,
-      StartCaptureTool,
-      StopCaptureTool,
-      // Snapshot tool for user flow recreation
-      SnapshotTool,
       ViewBrowserLogsTool,
-      // View tool for screenshots (without LLM analysis, faster)
-      BrowserViewTool,
       ElectronLogsTool,
       BrowserDownloadTool,
       BrowserCheckDownloadProgressTool,

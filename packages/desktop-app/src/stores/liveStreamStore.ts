@@ -21,7 +21,7 @@ import type {
   ToolAnnotation,
   VisualFrame,
 } from '@aglit-ai/types';
-import { WELL_KNOWN_APP_IDS, deriveStreamTitle, isWellKnownAppId } from '@aglit-ai/types';
+import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 
 // ============================================================================
 // Types
@@ -179,6 +179,22 @@ const preferIdentityValue = (
   return fallback;
 };
 
+const isMeaningfulIcon = (value: string | null | undefined): value is string =>
+  typeof value === 'string' && value.trim().length > 0;
+
+const getFramePath = (frame?: LiveStreamFrameEntry | null): string | null => {
+  if (!frame) {
+    return null;
+  }
+  if ((frame as VisualFrame).type === 'visual') {
+    return (frame as VisualFrame).path ?? null;
+  }
+  if ((frame as FileFrame).type === 'file') {
+    return (frame as FileFrame).summary ?? null;
+  }
+  return null;
+};
+
 function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): LiveStream {
   if (!existing) {
     return {
@@ -187,6 +203,14 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
       annotations: incoming.annotations || [],
       createdAt: incoming.createdAt || incoming.timestamp || Date.now(),
     };
+  }
+
+  // Once a stream is ended or errored, ignore redundant snapshots that would revert identity/status.
+  if (existing.status === 'ended' && incoming.status !== 'error') {
+    return existing;
+  }
+  if (existing.status === 'error' && incoming.status === 'running') {
+    return existing;
   }
 
   const now = Date.now();
@@ -209,7 +233,9 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
     streamId: incoming.streamId,
     appId: resolvedAppId,
     appName: resolvedAppName,
-    appIcon: incoming.appIcon ?? existing.appIcon,
+    appIcon: isMeaningfulIcon(incoming.appIcon)
+      ? incoming.appIcon
+      : existing.appIcon ?? incoming.appIcon ?? null,
     windowId: resolvedWindowId,
     windowName: resolvedWindowName,
 
@@ -226,38 +252,99 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
     createdAt: existing.createdAt || incoming.createdAt || now,
     updatedAt: incoming.updatedAt || now,
 
-    // Status - incoming takes precedence if specified
-    status: incoming.status || existing.status || 'running',
+    // Status - once ended or errored, do not revert to running snapshots
+    status:
+      existing.status === 'ended' && incoming.status !== 'error'
+        ? 'ended'
+        : existing.status === 'error' && incoming.status === 'running'
+          ? 'error'
+          : incoming.status || existing.status || 'running',
   };
 }
+
+const hasStreamChanged = (
+  existing: LiveStream | undefined,
+  next: LiveStream,
+  useVisualFrameDiff = false
+): boolean => {
+  if (!existing) {
+    return true;
+  }
+  const primitiveKeys: Array<keyof LiveStream> = [
+    'appId',
+    'appName',
+    'appIcon',
+    'windowId',
+    'windowName',
+    'sessionId',
+    'agentId',
+    'status',
+    'timestamp',
+    'updatedAt',
+    'createdAt',
+  ];
+  for (const key of primitiveKeys) {
+    if ((existing as any)[key] !== (next as any)[key]) {
+      return true;
+    }
+  }
+
+  const framesA = existing.frames ?? [];
+  const framesB = next.frames ?? [];
+  if (framesA.length !== framesB.length) {
+    return true;
+  }
+  if (useVisualFrameDiff && framesA.length > 0 && framesB.length > 0) {
+    const lastFrameA = framesA[framesA.length - 1];
+    const lastFrameB = framesB[framesB.length - 1];
+    const lastPathA = getFramePath(lastFrameA);
+    const lastPathB = getFramePath(lastFrameB);
+    if ((lastFrameA?.timestamp ?? null) !== (lastFrameB?.timestamp ?? null) || lastPathA !== lastPathB) {
+      return true;
+    }
+  }
+
+  const annotationsA = existing.annotations ?? [];
+  const annotationsB = next.annotations ?? [];
+  if (annotationsA.length !== annotationsB.length) {
+    return true;
+  }
+  if (annotationsA.length > 0 && annotationsB.length > 0) {
+    const lastA = annotationsA[annotationsA.length - 1];
+    const lastB = annotationsB[annotationsB.length - 1];
+    if ((lastA?.timestamp ?? null) !== (lastB?.timestamp ?? null)) {
+      return true;
+    }
+  }
+
+  return false;
+};
 
 /**
  * Get activity timestamp for sorting (most recent frame/annotation)
  */
 function getActivityTimestamp(event: LiveStream): number {
+  if (
+    typeof event.latestAnnotationTimestamp === 'number' &&
+    Number.isFinite(event.latestAnnotationTimestamp)
+  ) {
+    return event.latestAnnotationTimestamp;
+  }
   const annotations = event.annotations || [];
   if (annotations.length > 0) {
     const lastAnnotation = annotations[annotations.length - 1];
-    if (lastAnnotation?.timestamp) {
-      return lastAnnotation.timestamp;
+    const annotationTimestamp = lastAnnotation?.timestamp;
+    if (typeof annotationTimestamp === 'number') {
+      return annotationTimestamp;
     }
   }
 
-  const frames = event.frames || [];
-  const appId = event.appId;
-  const isDesktopStream = appId === WELL_KNOWN_APP_IDS.DESKTOP;
-  const isNativeAppStream =
-    typeof appId === 'string' && appId.length > 0 && !isWellKnownAppId(appId);
-  const shouldIgnoreFrameRecency = isDesktopStream || isNativeAppStream;
-
-  if (!shouldIgnoreFrameRecency && frames.length > 0) {
-    const lastFrame = frames[frames.length - 1];
-    if (lastFrame?.timestamp) {
-      return lastFrame.timestamp;
-    }
+  if (event.appId === WELL_KNOWN_APP_IDS.DESKTOP) {
+    return Number.NEGATIVE_INFINITY;
   }
 
-  return event.updatedAt || event.timestamp || event.createdAt || 0;
+  // When no annotations exist, keep ordering stable by the stream's creation time.
+  return event.createdAt || event.timestamp || event.updatedAt || 0;
 }
 
 // ============================================================================
@@ -290,6 +377,10 @@ export const useLiveStreamStore = create<LiveStreamState>()(
           merged.agentId = agentId;
         }
 
+        if (!hasStreamChanged(existing, merged, true)) {
+          return state;
+        }
+
         return {
           streams: {
             ...state.streams,
@@ -305,18 +396,24 @@ export const useLiveStreamStore = create<LiveStreamState>()(
     updateStream: (sessionId, event, agentId) => {
       set(state => {
         const sessionStreams = state.streams[sessionId] || {};
-        // Add context fields for interaction support
-        const updatedEvent = { ...event };
-        updatedEvent.sessionId = sessionId;
-        if (agentId) {
-          updatedEvent.agentId = agentId;
+        const existing = sessionStreams[event.streamId];
+        const normalizedEvent: LiveStream = {
+          ...event,
+          sessionId,
+          agentId: agentId ?? event.agentId,
+        };
+        const merged = mergeEvents(existing, normalizedEvent);
+
+        if (!hasStreamChanged(existing, merged, true)) {
+          return state;
         }
+
         return {
           streams: {
             ...state.streams,
             [sessionId]: {
               ...sessionStreams,
-              [event.streamId]: updatedEvent,
+              [event.streamId]: merged,
             },
           },
         };
@@ -345,23 +442,33 @@ export const useLiveStreamStore = create<LiveStreamState>()(
 
     hydrateStreams: (sessionId, events, agentId) => {
       set(state => {
-        const sessionStreams: SessionStreamMap = {};
+        const currentSessionStreams = state.streams[sessionId] || {};
+        let changed = false;
+        const nextSessionStreams: SessionStreamMap = { ...currentSessionStreams };
+
         for (const event of events) {
-          // Add context fields for interaction support
-          const updatedEvent = { ...event };
-          updatedEvent.sessionId = sessionId;
-          if (agentId) {
-            updatedEvent.agentId = agentId;
+          const normalized: LiveStream = {
+            ...event,
+            sessionId,
+            agentId: agentId ?? event.agentId,
+          };
+          const existing = nextSessionStreams[event.streamId];
+          const merged = mergeEvents(existing, normalized);
+          if (!hasStreamChanged(existing, merged, true)) {
+            continue;
           }
-          sessionStreams[event.streamId] = updatedEvent;
+          changed = true;
+          nextSessionStreams[event.streamId] = merged;
         }
+
+        if (!changed) {
+          return state;
+        }
+
         return {
           streams: {
             ...state.streams,
-            [sessionId]: {
-              ...state.streams[sessionId],
-              ...sessionStreams,
-            },
+            [sessionId]: nextSessionStreams,
           },
         };
       });
@@ -542,3 +649,320 @@ export function isDesktopStream(event: LiveStream): boolean {
 export function isStreamRunning(event: LiveStream): boolean {
   return event.status === 'running';
 }
+
+// ============================================================================
+// Stream Target Matching Helpers
+// ============================================================================
+
+export interface StreamTargetHints {
+  streamId?: string;
+  appId?: string | null;
+  windowId?: string;
+  windowName?: string | null;
+  displayId?: string;
+  screenIndex?: string | null;
+  browserId?: string;
+}
+
+export const toIdentifierString = (value: unknown): string | undefined => {
+  if (typeof value === 'string' && value.trim().length > 0) {
+    return value.trim();
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return undefined;
+};
+
+const sanitizeMetadataSource = (value: unknown): Record<string, any> | null => {
+  if (value && typeof value === 'object') {
+    return value as Record<string, any>;
+  }
+  return null;
+};
+
+const pickFirstString = (
+  sources: Record<string, any>[],
+  keys: string[]
+): string | undefined => {
+  for (const source of sources) {
+    for (const key of keys) {
+      const candidate = source[key];
+      if (typeof candidate === 'string' && candidate.trim().length > 0) {
+        return candidate.trim();
+      }
+    }
+  }
+  return undefined;
+};
+
+const pickFirstIdentifier = (
+  sources: Record<string, any>[],
+  keys: string[]
+): string | undefined => {
+  for (const source of sources) {
+    for (const key of keys) {
+      if (key in source) {
+        const identifier = toIdentifierString(source[key]);
+        if (identifier) {
+          return identifier;
+        }
+      }
+    }
+  }
+  return undefined;
+};
+
+const pickFirstScreenIndex = (sources: Record<string, any>[]): string | undefined => {
+  for (const source of sources) {
+    const raw = source.screenIndex ?? source.screen_index ?? source.displayIndex;
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      return String(Math.max(1, Math.floor(raw)));
+    }
+    const fromString = toIdentifierString(raw);
+    if (fromString) {
+      return fromString;
+    }
+  }
+  return undefined;
+};
+
+export const deriveStreamTargetHints = (
+  args?: Record<string, any>,
+  metadataSources?: Array<Record<string, any> | null | undefined>
+): StreamTargetHints => {
+  const sources: Record<string, any>[] = [];
+  if (Array.isArray(metadataSources)) {
+    for (const source of metadataSources) {
+      const normalized = sanitizeMetadataSource(source);
+      if (normalized) {
+        sources.push(normalized);
+      }
+    }
+  }
+  const normalizedArgs = sanitizeMetadataSource(args);
+  if (normalizedArgs) {
+    sources.push(normalizedArgs);
+  }
+
+  if (sources.length === 0) {
+    return {};
+  }
+
+  const appId =
+    pickFirstString(sources, [
+      'desktopAppleBundleId',
+      'appBundleId',
+      'bundleId',
+      'appId',
+      'targetAppId',
+    ]) || null;
+  const windowId = pickFirstIdentifier(sources, [
+    'windowId',
+    'windowID',
+    'windowIdentifier',
+    'window',
+    'browserId',
+  ]);
+  const windowName =
+    pickFirstString(sources, ['windowName', 'windowTitle', 'title']) || null;
+  const displayId = pickFirstIdentifier(sources, [
+    'displayId',
+    'displayID',
+    'display',
+    'screenId',
+    'screenID',
+    'screen',
+  ]);
+  const browserId = pickFirstIdentifier(sources, ['browserId', 'browserID']);
+  const streamId = pickFirstIdentifier(sources, [
+    'streamId',
+    'streamID',
+    'recordingStreamId',
+  ]);
+  const screenIndex = pickFirstScreenIndex(sources) ?? null;
+
+  return {
+    streamId,
+    appId,
+    windowId,
+    windowName,
+    displayId,
+    screenIndex,
+    browserId,
+  };
+};
+
+const matchAppStream = (
+  streams: LiveStream[],
+  appId: string | null,
+  windowId?: string,
+  windowName?: string | null
+): LiveStream | null => {
+  if (!appId) {
+    return null;
+  }
+  const normalized = appId.toLowerCase();
+  if (windowId) {
+    const byWindow = streams.find(
+      stream =>
+        stream.appId?.toLowerCase() === normalized && stream.windowId === windowId
+    );
+    if (byWindow) {
+      return byWindow;
+    }
+  }
+  if (windowName) {
+    const byName = streams.find(
+      stream =>
+        stream.appId?.toLowerCase() === normalized &&
+        stream.windowName?.trim() === windowName
+    );
+    if (byName) {
+      return byName;
+    }
+  }
+  return (
+    streams.find(stream => stream.appId?.toLowerCase() === normalized) ?? null
+  );
+};
+
+const matchDesktopStream = (
+  streams: LiveStream[],
+  displayId?: string,
+  screenIndex?: string | null
+): LiveStream | null => {
+  if (displayId) {
+    const direct = streams.find(
+      stream =>
+        stream.appId === WELL_KNOWN_APP_IDS.DESKTOP &&
+        (stream.windowId === displayId || stream.windowName?.includes(displayId))
+    );
+    if (direct) {
+      return direct;
+    }
+  }
+  if (screenIndex) {
+    const byIndex = streams.find(
+      stream =>
+        stream.appId === WELL_KNOWN_APP_IDS.DESKTOP &&
+        (stream.windowName?.includes(screenIndex) ||
+          stream.windowId?.includes(screenIndex))
+    );
+    if (byIndex) {
+      return byIndex;
+    }
+  }
+  return (
+    streams.find(stream => stream.appId === WELL_KNOWN_APP_IDS.DESKTOP) ?? null
+  );
+};
+
+export const findStreamForToolPreview = (
+  normalizedToolId: string,
+  streams: LiveStream[],
+  hints: StreamTargetHints
+): LiveStream | null => {
+  if (!streams.length) {
+    return null;
+  }
+
+  if (hints.streamId) {
+    const byStreamId = streams.find(stream => stream.streamId === hints.streamId);
+    if (byStreamId) {
+      return byStreamId;
+    }
+  }
+
+  const normalizedAppId = hints.appId
+    ? hints.appId.toLowerCase()
+    : undefined;
+  const windowId = hints.windowId;
+  const windowName = hints.windowName;
+  const displayId = hints.displayId;
+  const browserId = hints.browserId;
+
+  if (windowId) {
+    const direct = streams.find(stream => stream.windowId === windowId);
+    if (direct) {
+      if (!normalizedAppId || direct.appId?.toLowerCase() === normalizedAppId) {
+        return direct;
+      }
+    }
+  }
+
+  if (normalizedAppId && normalizedAppId !== WELL_KNOWN_APP_IDS.DESKTOP) {
+    const appStream = matchAppStream(streams, normalizedAppId, windowId, windowName);
+    if (appStream) {
+      return appStream;
+    }
+  }
+
+  const isBrowserTool = normalizedToolId.startsWith('p1_browser_');
+  if (isBrowserTool || normalizedAppId === WELL_KNOWN_APP_IDS.BROWSER) {
+    const matchedBrowser = matchAppStream(
+      streams,
+      WELL_KNOWN_APP_IDS.BROWSER,
+      browserId ?? windowId,
+      windowName
+    );
+    if (matchedBrowser) {
+      return matchedBrowser;
+    }
+  }
+
+  const isDesktopTool = normalizedToolId.startsWith('p1_desktop_');
+  if (
+    (isDesktopTool && (!normalizedAppId || normalizedAppId === WELL_KNOWN_APP_IDS.DESKTOP)) ||
+    normalizedAppId === WELL_KNOWN_APP_IDS.DESKTOP
+  ) {
+    const desktopStream = matchDesktopStream(streams, displayId, hints.screenIndex);
+    if (desktopStream) {
+      return desktopStream;
+    }
+  }
+
+  const isAppTool = normalizedToolId.startsWith('p1_app_');
+  if (isAppTool && normalizedAppId) {
+    const appStream = matchAppStream(streams, normalizedAppId, windowId, windowName);
+    if (appStream) {
+      return appStream;
+    }
+  }
+
+  if (!normalizedAppId && windowId) {
+    const fallbackWindow = streams.find(stream => stream.windowId === windowId);
+    if (fallbackWindow) {
+      return fallbackWindow;
+    }
+  }
+
+  const isTerminalTool = normalizedToolId.startsWith('p1_terminal_');
+  if (isTerminalTool || normalizedAppId === WELL_KNOWN_APP_IDS.TERMINAL) {
+    const terminalStream = matchAppStream(
+      streams,
+      WELL_KNOWN_APP_IDS.TERMINAL,
+      windowId,
+      windowName
+    );
+    if (terminalStream) {
+      return terminalStream;
+    }
+  }
+
+  if (normalizedAppId && normalizedAppId !== WELL_KNOWN_APP_IDS.DESKTOP) {
+    const fallbackApp = matchAppStream(streams, normalizedAppId, windowId, windowName);
+    if (fallbackApp) {
+      return fallbackApp;
+    }
+  }
+
+  const withRecentFrame = streams.find(stream =>
+    (stream.frames ?? []).some(frame => frame.type === 'visual')
+  );
+  if (withRecentFrame) {
+    return withRecentFrame;
+  }
+
+  return streams[0] ?? null;
+};

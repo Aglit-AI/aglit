@@ -469,6 +469,8 @@ import {
   BrowserProfileService,
   BrowserProvider,
   BrowserService,
+  DesktopAppSecurityService,
+  DesktopAppProfileService,
   ChatGPTDesktopManager,
   ChatHistoryService,
   ChatOrchestratorService,
@@ -477,6 +479,7 @@ import {
   ContainerBackendManager,
   createAgentRouter,
   createBrowserProfileRouter,
+  createDesktopAppProfileRouter,
   createDesktopSessionRouter,
   createGeminiRouter,
   createPerformanceMetricsRouter,
@@ -497,7 +500,7 @@ import {
   createUserOAuthRouter,
   createUserRouter,
   createUserSettingsRouter,
-  DesktopCapturerService,
+  WindowRecordingService,
   DesktopService,
   DynamicClientRegistry,
   EvaluationStorageService,
@@ -1841,11 +1844,16 @@ async function initializeServices() {
       const browserService = container.resolve<BrowserService>(BrowserService);
       container.registerInstance('BrowserService', browserService);
 
-      // Initialize and register DesktopCapturerService
+      const desktopAppProfileService = container.resolve<DesktopAppProfileService>(
+        DesktopAppProfileService
+      );
+      container.registerInstance('DesktopAppProfileService', desktopAppProfileService);
+
+      // Initialize and register WindowRecordingService
       const desktopCapturerService =
-        container.resolve<DesktopCapturerService>(DesktopCapturerService);
-      container.registerInstance('DesktopCapturerService', desktopCapturerService);
-      console.log('✅ DesktopCapturerService initialized and registered');
+        container.resolve<WindowRecordingService>(WindowRecordingService);
+      container.registerInstance('WindowRecordingService', desktopCapturerService);
+      console.log('✅ WindowRecordingService initialized and registered');
 
       // Initialize and register ApiKeyService (depends on StorageManager)
       const apiKeyService = container.resolve<ApiKeyService>(ApiKeyService);
@@ -1931,6 +1939,7 @@ async function initializeServices() {
         null as any,
         storageManager,
         toolApprovalService,
+        liveStreamControllerService,
         remoteAccessService,
         systemSettingsService
       );
@@ -1938,6 +1947,11 @@ async function initializeServices() {
       container.registerInstance('AgentManagementService', agentManagementService);
       container.registerInstance(AgentManagementService, agentManagementService);
       console.log('✅ Agent management service initialized and agents loaded from disk');
+
+      const desktopAppSecurityService = container.resolve<DesktopAppSecurityService>(
+        DesktopAppSecurityService
+      );
+      container.registerInstance('DesktopAppSecurityService', desktopAppSecurityService);
 
       const allAgentIds = agentManagementService.getAllAgentIds();
       if (allAgentIds.length > 0) {
@@ -2360,6 +2374,10 @@ async function initializeServices() {
         browserService,
       });
 
+      const desktopAppProfileRouter = createDesktopAppProfileRouter({
+        desktopAppProfileService,
+      });
+
       // Create and mount the desktop session router
       const desktopSessionRouter = createDesktopSessionRouter({
         desktopService,
@@ -2762,6 +2780,11 @@ async function initializeServices() {
       // Note: /chat route is now handled by the separate Remote Access Server on port 49118
 
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
+      validateAndMountRouter(
+        '/desktop-app-profiles',
+        desktopAppProfileRouter,
+        'Desktop & App Profile'
+      );
       validateAndMountRouter('/desktop-sessions', desktopSessionRouter, 'Desktop Session');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
       // Mount unified chats router (session history + provider invocation)
@@ -2829,7 +2852,7 @@ async function initializeServices() {
 
               let desktopCapturerService: any;
               try {
-                desktopCapturerService = container.resolve<any>('DesktopCapturerService');
+                desktopCapturerService = container.resolve<any>('WindowRecordingService');
               } catch {
                 desktopCapturerService = undefined;
               }
@@ -2871,7 +2894,6 @@ async function initializeServices() {
                   await liveStreamControllerService.finalizeSessionBeforeCancel({
                     sessionId: session.sessionId,
                     agentId: session.agentId,
-                    browserService,
                     desktopService,
                     desktopCapturerService,
                     terminalService,
@@ -3097,6 +3119,16 @@ async function initializeServices() {
             try {
               const { title, body, silent = false } = args;
 
+              // Normalize to strings to avoid invalid payloads (e.g., objects/buffers)
+              const normalizedTitle =
+                typeof title === 'string' && title.trim().length > 0
+                  ? title
+                  : 'Aglit AI';
+              const normalizedBody =
+                typeof body === 'string' && body.trim().length > 0
+                  ? body
+                  : 'Message completed';
+
               // Check if notifications are supported
               if (!Notification.isSupported()) {
                 console.warn('📢 [Main] Notifications not supported on this platform');
@@ -3105,19 +3137,30 @@ async function initializeServices() {
 
               // On macOS, check if we have notification permission
               if (process.platform === 'darwin' && systemPreferences) {
-                const notificationStatus =
-                  systemPreferences.getMediaAccessStatus('screen-recording');
-                console.log(
-                  '📢 [Main] macOS notification permission status (using screen-recording as proxy):',
-                  notificationStatus
-                );
+                try {
+                  const notificationStatus =
+                    systemPreferences.getMediaAccessStatus('screen-recording');
+                  console.log(
+                    '📢 [Main] macOS notification permission status (using screen-recording as proxy):',
+                    notificationStatus
+                  );
+                } catch (statusError) {
+                  // Older macOS builds may not support this media type; don't block notifications.
+                  console.warn(
+                    '⚠️ [Main] Unable to query macOS notification permission status:',
+                    statusError
+                  );
+                }
               }
 
-              console.log('📢 [Main] Showing notification:', { title, body });
+              console.log('📢 [Main] Showing notification:', {
+                title: normalizedTitle,
+                body: normalizedBody,
+              });
 
               const notification = new Notification({
-                title: title || 'Aglit AI',
-                body: body || 'Message completed',
+                title: normalizedTitle,
+                body: normalizedBody,
                 silent: silent,
                 timeoutType: 'default',
               });
@@ -3153,6 +3196,37 @@ async function initializeServices() {
               };
             }
           });
+
+          ipcMain.handle(
+            'context-menu:show-edit',
+            async (event: any, options: { readOnly?: boolean } = {}) => {
+              try {
+                const browserWindow = BrowserWindow.fromWebContents(event.sender);
+                if (!browserWindow) {
+                  return { success: false, message: 'No window available' };
+                }
+
+                const isReadOnly = Boolean(options.readOnly);
+                const menuTemplate = [
+                  { role: 'undo', enabled: !isReadOnly },
+                  { role: 'redo', enabled: !isReadOnly },
+                  { type: 'separator' },
+                  { role: 'cut', enabled: !isReadOnly },
+                  { role: 'copy' },
+                  { role: 'paste', enabled: !isReadOnly },
+                  { type: 'separator' },
+                  { role: 'selectAll' },
+                ];
+
+                const menu = Menu.buildFromTemplate(menuTemplate);
+                menu.popup({ window: browserWindow });
+                return { success: true };
+              } catch (error) {
+                console.error('⚠️ [Main] Failed to show edit context menu:', error);
+                return { success: false, error: error instanceof Error ? error.message : String(error) };
+              }
+            }
+          );
 
           // Enable provider invocation streaming over IPC
           ipcMain.removeAllListeners('provider-invocations:stream:cancel');

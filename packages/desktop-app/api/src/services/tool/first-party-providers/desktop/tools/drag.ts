@@ -1,6 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BaseDesktopTool } from '../base-desktop-tool';
-import { DesktopService } from '../../../../core/desktop-service';
+import { DesktopService } from '../../../../core/desktop-automation-service';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
 
 /**

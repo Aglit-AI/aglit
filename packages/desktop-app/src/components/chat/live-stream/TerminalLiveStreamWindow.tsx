@@ -345,6 +345,22 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
             : { maxHeight: showTimeline ? 'calc(85vh - 280px)' : 'calc(85vh - 120px)' }
         }
         onClick={isPreview ? onExpand : undefined}
+        onWheel={
+          isPreview
+            ? event => {
+                event.preventDefault();
+                event.stopPropagation();
+              }
+            : undefined
+        }
+        onTouchMove={
+          isPreview
+            ? event => {
+                event.preventDefault();
+                event.stopPropagation();
+              }
+            : undefined
+        }
       >
         <TerminalStreamView
           content={terminalContent}
@@ -355,6 +371,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
           onInput={handleInput}
           streamId={streamId}
           autoScroll={isRunning || isInteractive}
+          disableScroll={isPreview}
         />
       </div>
 

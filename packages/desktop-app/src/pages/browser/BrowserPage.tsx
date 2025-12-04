@@ -1314,8 +1314,9 @@ export function BrowserPage() {
         path: '/agents/root-agent/tools/execute',
         body: {
           params: {
-            name: 'p1_browser_close_browser',
+            name: 'p1_desktop_close',
             arguments: {
+              bundleId: 'browser',
               closeAll: true,
               x_aglit_ai_tool_reason: 'User requested to close all browser sessions from settings',
             },

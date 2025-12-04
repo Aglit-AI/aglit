@@ -24,7 +24,7 @@ import {
   ToolExecutionContext,
   deriveProviderMetadata,
 } from '../../tool-provider-types';
-import { DesktopService } from '../../../core/desktop-service';
+import { DesktopService } from '../../../core/desktop-automation-service';
 import { CloseTerminalTool } from './tools/close-terminal';
 import { OpenTerminalTool } from './tools/open-terminal';
 import { TypeTool } from './tools/type-tool';

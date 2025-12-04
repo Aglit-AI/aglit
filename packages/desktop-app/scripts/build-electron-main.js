@@ -25,6 +25,39 @@ if (!fs.existsSync(outDir)) {
 }
 
 const isProd = process.env.NODE_ENV === 'production';
+const targetPlatform = (
+  process.env.AGLIT_DESKTOP_TARGET_OS ||
+  process.env.AGLIT_TARGET_PLATFORM ||
+  process.platform ||
+  ''
+).toLowerCase();
+const forceBundleRobotjs = process.env.AGLIT_BUNDLE_ROBOTJS === '1';
+
+// RobotJS is a Linux-only dependency; bundling it on macOS/Windows causes build failures because the native
+// binary isn't present. Skip it unless we're explicitly building for Linux (or force-enabled via env).
+const shouldBundleRobotjs = forceBundleRobotjs || targetPlatform === 'linux';
+
+const externalModules = [
+  'electron',
+  'better-sqlite3',
+  'get-windows',
+  '@mapbox/node-pre-gyp',
+  'mock-aws-s3',
+  'aws-sdk',
+  'nock',
+  'playwright',
+  'ws',
+  'fluent-ffmpeg',
+  '@ffmpeg-installer/ffmpeg',
+  'node-pty',
+  'sharp',
+  'semver',
+  'detect-libc',
+];
+
+if (!shouldBundleRobotjs) {
+  externalModules.push('@hurdlegroup/robotjs');
+}
 
 async function build() {
   try {
@@ -41,23 +74,7 @@ async function build() {
       treeShaking: true,
       sourcemap: false,
       logLevel: 'info',
-      external: [
-        'electron',
-        'better-sqlite3',
-        'get-windows',
-        '@mapbox/node-pre-gyp',
-        'mock-aws-s3',
-        'aws-sdk',
-        'nock',
-        'playwright',
-        'ws',
-        'fluent-ffmpeg',
-        '@ffmpeg-installer/ffmpeg',
-        'node-pty',
-        'sharp',
-        'semver',
-        'detect-libc',
-      ],
+      external: externalModules,
     });
 
     console.log(`[build-electron-main] Wrote bundled Electron files to ${outDir}`);

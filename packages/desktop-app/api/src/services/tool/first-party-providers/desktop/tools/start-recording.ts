@@ -1,6 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BaseDesktopTool } from '../base-desktop-tool';
-import { DesktopService } from '../../../../core/desktop-service';
+import { DesktopService } from '../../../../core/desktop-automation-service';
 import { DESKTOP_CATEGORIES, DEFAULT_PATHS, ERROR_MESSAGES } from '../constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { spawn } from 'child_process';
@@ -155,6 +155,8 @@ export class StartRecordingTool extends BaseDesktopTool {
       }
 
       console.log(`✅ [StartRecording] Recording started (PID: ${recordingProcess.pid})`);
+
+      this.desktopService.boostCaptureRateForRecording(display);
 
       return this.formatSuccessResult(
         `Screen recording started!\n\n` +

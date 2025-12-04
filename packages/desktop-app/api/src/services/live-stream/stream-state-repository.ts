@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
-import type { LiveStream, LiveStreamType } from '@aglit-ai/types';
+import type { LiveStream, LiveStreamType, ToolAnnotation } from '@aglit-ai/types';
 import { getStreamTypeFromAppId } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { RemoteAccessService, StreamSnapshotUpdates } from '../remote/remote-access-service';
@@ -89,9 +89,10 @@ export class StreamStateRepository {
     if (!streamId || typeof streamId !== 'string') {
       return streamId;
     }
-    if (streamType === 'terminal') {
-      return normalizeTerminalStreamKey(streamId);
-    }
+    // Remove special handling for terminal streams to allow unique streamIds
+    // if (streamType === 'terminal') {
+    //   return normalizeTerminalStreamKey(streamId);
+    // }
     return streamId;
   }
 
@@ -256,6 +257,8 @@ export class StreamStateRepository {
    * Prevents actionHistory and other critical fields from being overwritten
    */
   private mergeStreamState(current: any, updates: any): any {
+    const safeUpdates = this.sanitizeIdentityUpdates(current, updates);
+
     const scrubSnapshots = (value: any): any => {
       if (!value || typeof value !== 'object') {
         return value;
@@ -275,36 +278,36 @@ export class StreamStateRepository {
 
     const merged = {
       ...current,
-      ...updates,
+      ...safeUpdates,
     };
 
     // Smart merge for recording object
-    if (updates.recording || current.recording) {
+    if (safeUpdates.recording || current.recording) {
       merged.recording = {
         ...current.recording,
-        ...updates.recording,
+        ...safeUpdates.recording,
       };
 
-      if (updates.recording?.current || current.recording?.current) {
+      if (safeUpdates.recording?.current || current.recording?.current) {
         merged.recording.current = {
           ...current.recording?.current,
-          ...updates.recording?.current,
+          ...safeUpdates.recording?.current,
         };
       }
     }
 
     // Annotations list: if updates provides annotations, use it directly (already includes history)
     // This replaces the old actionHistory pattern in media.metadata
-    if (Array.isArray(updates.annotations)) {
-      merged.annotations = updates.annotations;
+    if (Array.isArray(safeUpdates.annotations)) {
+      merged.annotations = safeUpdates.annotations;
     }
 
     // Frames array: merge by appending new frames (dedupe by timestamp)
     // For terminal frames, keep only the latest (full snapshot replaces previous)
     // For visual/file frames, accumulate for scrubbing
-    if (Array.isArray(updates.frames) && updates.frames.length > 0) {
+    if (Array.isArray(safeUpdates.frames) && safeUpdates.frames.length > 0) {
       const currentFrames = Array.isArray(current.frames) ? current.frames : [];
-      const newFrames = updates.frames;
+      const newFrames = safeUpdates.frames;
 
       // Check if this is a terminal stream (terminal frames replace, don't accumulate)
       const isTerminalFrame = newFrames[0]?.type === 'terminal';
@@ -320,6 +323,103 @@ export class StreamStateRepository {
     }
 
     return scrubSnapshots(merged);
+  }
+
+  private sanitizeIdentityUpdates(current: any, updates: any): any {
+    if (!updates || typeof updates !== 'object') {
+      return updates;
+    }
+    const sanitized: Record<string, any> = { ...(updates as Record<string, any>) };
+
+    const cleanStringField = (
+      key: string,
+      placeholderValues: string[] = [],
+      options?: { treatNullAsPlaceholder?: boolean }
+    ) => {
+      if (!Object.prototype.hasOwnProperty.call(sanitized, key)) {
+        return;
+      }
+      let nextValue = sanitized[key];
+      if (typeof nextValue === 'number' && Number.isFinite(nextValue)) {
+        nextValue = String(Math.trunc(nextValue));
+      }
+      if (typeof nextValue === 'string') {
+        nextValue = nextValue.trim();
+      }
+
+      const treatNullAsPlaceholder = options?.treatNullAsPlaceholder ?? true;
+      const isPlaceholder =
+        typeof nextValue === 'undefined' ||
+        nextValue === '' ||
+        (treatNullAsPlaceholder && nextValue === null) ||
+        (typeof nextValue === 'string' &&
+          placeholderValues.includes(nextValue));
+
+      const hasMeaningfulCurrent = this.hasMeaningfulIdentityValue(
+        current?.[key],
+        placeholderValues
+      );
+
+      if (isPlaceholder && hasMeaningfulCurrent) {
+        delete sanitized[key];
+        return;
+      }
+
+      if (typeof nextValue === 'string') {
+        sanitized[key] = nextValue;
+      } else if (!hasMeaningfulCurrent) {
+        sanitized[key] = nextValue;
+      } else if (typeof nextValue === 'undefined') {
+        delete sanitized[key];
+      }
+    };
+
+    const cleanIconField = (key: string) => {
+      if (!Object.prototype.hasOwnProperty.call(sanitized, key)) {
+        return;
+      }
+      const nextValue = sanitized[key];
+      const normalizedIcon =
+        typeof nextValue === 'string' ? nextValue.trim() : nextValue ?? null;
+      const currentValue = current?.[key];
+      const hasMeaningfulCurrent =
+        typeof currentValue === 'string' && currentValue.trim().length > 0;
+      const isPlaceholder =
+        normalizedIcon === null ||
+        normalizedIcon === '' ||
+        typeof normalizedIcon === 'undefined';
+
+      if (isPlaceholder && hasMeaningfulCurrent) {
+        delete sanitized[key];
+        return;
+      }
+      sanitized[key] =
+        typeof normalizedIcon === 'string' ? normalizedIcon : normalizedIcon ?? null;
+    };
+
+    cleanStringField('appId', ['unknown-app']);
+    cleanStringField('appName', ['App', 'Application']);
+    cleanStringField('windowId', ['unknown']);
+    cleanStringField('windowName', ['Window', 'App']);
+    cleanStringField('displayId');
+    cleanStringField('browserId');
+    cleanIconField('appIcon');
+
+    return sanitized;
+  }
+
+  private hasMeaningfulIdentityValue(value: any, placeholderValues: string[]): boolean {
+    if (value === null || typeof value === 'undefined') {
+      return false;
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) {
+        return false;
+      }
+      return !placeholderValues.includes(trimmed);
+    }
+    return true;
   }
 
   /**
@@ -404,7 +504,7 @@ export class StreamStateRepository {
       if (streamType !== 'terminal') {
         continue;
       }
-      const normalizedKey = this.normalizeStreamIdentifier(key, 'terminal');
+      const normalizedKey = normalizeTerminalStreamKey(key);
       if (!normalizedKey || normalizedKey === key) {
         (entry as Record<string, unknown>).streamId = normalizedKey ?? key;
         continue;
@@ -448,7 +548,7 @@ export class StreamStateRepository {
         delete state[streamId];
       }
 
-      const existing = state[normalizedStreamId] || {};
+      const existing = (state[normalizedStreamId] as LiveStream | undefined) || ({} as LiveStream);
       const existingStatusRaw =
         typeof existing.status === 'string' && existing.status.length > 0
           ? (existing.status as string)
@@ -479,6 +579,37 @@ export class StreamStateRepository {
         );
         return;
       }
+
+      // Persist the most recent meaningful app icon so ended streams keep their branding.
+      const iconUpdates = Object.prototype.hasOwnProperty.call(update, 'appIcon')
+        ? this.sanitizeIdentityUpdates(existing, { appIcon: update.appIcon })
+        : null;
+      const normalizeIconValue = (
+        value: string | null | undefined
+      ): string | null | undefined => {
+        if (typeof value === 'string') {
+          const trimmed = value.trim();
+          return trimmed.length > 0 ? trimmed : null;
+        }
+        if (value === null) {
+          return null;
+        }
+        if (typeof value === 'undefined') {
+          return undefined;
+        }
+        return null;
+      };
+      const sanitizedIcon =
+        iconUpdates && Object.prototype.hasOwnProperty.call(iconUpdates, 'appIcon')
+          ? normalizeIconValue(iconUpdates.appIcon as string | null | undefined)
+          : undefined;
+      const existingIcon = normalizeIconValue(existing.appIcon);
+      const resolvedAppIcon =
+        typeof sanitizedIcon !== 'undefined'
+          ? sanitizedIcon
+          : typeof existingIcon !== 'undefined'
+            ? existingIcon
+            : null;
 
       const normalizeStatusValue = (value?: string | null): 'running' | 'ended' | 'error' => {
         if (!value) {
@@ -534,22 +665,60 @@ export class StreamStateRepository {
         mergedFrames = existingFrames;
       }
 
+      const createdAtExisting =
+        typeof existing.createdAt === 'number' && Number.isFinite(existing.createdAt)
+          ? existing.createdAt
+          : undefined;
+      const createdAtIncoming =
+        typeof update.createdAt === 'number' && Number.isFinite(update.createdAt)
+          ? update.createdAt
+          : undefined;
+      const createdAt = createdAtExisting ?? createdAtIncoming ?? now;
+      const timestamp =
+        typeof update.timestamp === 'number' && Number.isFinite(update.timestamp)
+          ? update.timestamp
+          : existing.timestamp ?? now;
+
+      const existingAnnotations = Array.isArray(existing.annotations)
+        ? (existing.annotations as ToolAnnotation[])
+        : [];
+      const annotationsInput = Array.isArray(update.annotations)
+        ? (update.annotations as ToolAnnotation[])
+        : undefined;
+      const lastAnnotation =
+        (annotationsInput && annotationsInput[annotationsInput.length - 1]) ||
+        existingAnnotations[existingAnnotations.length - 1] ||
+        null;
+      const incomingLatestAnnotationTimestamp =
+        typeof (update as any)?.latestAnnotationTimestamp === 'number' &&
+        Number.isFinite((update as any)?.latestAnnotationTimestamp)
+          ? ((update as any).latestAnnotationTimestamp as number)
+          : null;
+      const resolvedLatestAnnotationTimestamp =
+        incomingLatestAnnotationTimestamp ??
+        (lastAnnotation && typeof lastAnnotation.timestamp === 'number'
+          ? lastAnnotation.timestamp
+          : existing.latestAnnotationTimestamp ?? null);
+
       const next: LiveStream = {
         streamId: normalizedStreamId,
         appId,
         appName,
         windowId,
         windowName,
+        appIcon: resolvedAppIcon,
         status:
           existingFinalized && resolvedStatus === 'running'
             ? existingStatusNormalized
             : resolvedStatus,
         updatedAt: now,
-        timestamp: now,
+        timestamp,
+        createdAt,
         frames: mergedFrames ?? [],
         annotations: update.annotations ?? existing.annotations ?? [],
         sessionId: update.sessionId ?? existing.sessionId ?? session,
         agentId: update.agentId ?? existing.agentId ?? agent,
+        latestAnnotationTimestamp: resolvedLatestAnnotationTimestamp,
       };
 
       state[normalizedStreamId] = next;

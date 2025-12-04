@@ -16,7 +16,7 @@ import { PathManager } from '../../../../utils/path-manager';
 import { formatFileSize, inferMimeTypeFromPath } from '../file/file-tool-service';
 import { readSessionConfig } from '../../../chat/chat-history-service';
 
-export const TARGET_IMAGE_BYTES = 50 * 1024;
+export const TARGET_IMAGE_BYTES = 30 * 1024; // Keep attachments ≤30KB to protect Codex context windows
 
 export interface PreparedImageAttachment {
   base64: string;
@@ -212,7 +212,7 @@ async function ensureSessionDirectory(agentId: string, sessionId: string): Promi
 function captureProviderResponse(handle: ProviderInvocationHandle): Promise<string> {
   return new Promise((resolve, reject) => {
     let stdoutBuffer = '';
-    let lastAssistantMessage = '';
+    let fullResponse = '';
 
     const processChunk = (chunk: string | Buffer) => {
       stdoutBuffer += chunk.toString();
@@ -220,9 +220,13 @@ function captureProviderResponse(handle: ProviderInvocationHandle): Promise<stri
       while (newlineIndex !== -1) {
         const line = stdoutBuffer.slice(0, newlineIndex);
         stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
-        const latest = extractAssistantLine(line);
-        if (latest) {
-          lastAssistantMessage = latest;
+        const extracted = extractAssistantLine(line);
+        if (extracted) {
+          if (extracted.isDelta) {
+            fullResponse += extracted.content;
+          } else {
+            fullResponse = extracted.content;
+          }
         }
         newlineIndex = stdoutBuffer.indexOf('\n');
       }
@@ -251,9 +255,13 @@ function captureProviderResponse(handle: ProviderInvocationHandle): Promise<stri
 
     handle.onExit((code, signal) => {
       if (stdoutBuffer.trim().length > 0) {
-        const latest = extractAssistantLine(stdoutBuffer);
-        if (latest) {
-          lastAssistantMessage = latest;
+        const extracted = extractAssistantLine(stdoutBuffer);
+        if (extracted) {
+          if (extracted.isDelta) {
+            fullResponse += extracted.content;
+          } else {
+            fullResponse = extracted.content;
+          }
         }
         stdoutBuffer = '';
       }
@@ -266,17 +274,17 @@ function captureProviderResponse(handle: ProviderInvocationHandle): Promise<stri
         return;
       }
 
-      if (!lastAssistantMessage) {
+      if (!fullResponse) {
         reject(new Error('Provider finished without returning any assistant response.'));
         return;
       }
 
-      resolve(lastAssistantMessage.trim());
+      resolve(fullResponse.trim());
     });
   });
 }
 
-function extractAssistantLine(line: string): string | null {
+function extractAssistantLine(line: string): { content: string; isDelta: boolean } | null {
   const trimmed = line.trim();
   if (!trimmed) {
     return null;
@@ -284,42 +292,62 @@ function extractAssistantLine(line: string): string | null {
 
   try {
     const parsed = JSON.parse(trimmed);
-    const segments: string[] = [];
 
-    const maybePush = (value?: unknown) => {
-      if (typeof value === 'string' && value.trim().length > 0) {
-        segments.push(value.trim());
+    // Priority 1: Complete Responses (isDelta: false)
+    if (typeof parsed.result === 'string') return { content: parsed.result, isDelta: false };
+    if (typeof parsed.response === 'string') return { content: parsed.response, isDelta: false };
+    if (typeof parsed.answer === 'string') return { content: parsed.answer, isDelta: false };
+
+    // Codex item.completed
+    if (parsed.type === 'item.completed' && parsed.item && typeof parsed.item.text === 'string') {
+      return { content: parsed.item.text, isDelta: false };
+    }
+
+    // Priority 2: Deltas (isDelta: true)
+
+    // Gemini message_delta
+    if (parsed.type === 'message_delta' && parsed.delta && typeof parsed.delta.text === 'string') {
+      return { content: parsed.delta.text, isDelta: true };
+    }
+
+    // Qwen stream wrapper
+    if (parsed.type === 'stream_event' && parsed.event && parsed.event.delta) {
+      const text = parsed.event.delta.text || parsed.event.delta.thinking;
+      if (typeof text === 'string') {
+        return { content: text, isDelta: true };
       }
+    }
+
+    // Qwen content_block_delta (direct)
+    if (parsed.type === 'content_block_delta' && parsed.delta) {
+      const text = parsed.delta.text || parsed.delta.thinking;
+      if (typeof text === 'string') {
+        return { content: text, isDelta: true };
+      }
+    }
+
+    // Generic Delta Fields
+    if (parsed.delta) {
+      if (typeof parsed.delta === 'string') return { content: parsed.delta, isDelta: true };
+      if (typeof parsed.delta.text === 'string') return { content: parsed.delta.text, isDelta: true };
+    }
+
+    if (typeof parsed.text === 'string') return { content: parsed.text, isDelta: true };
+    if (typeof parsed.completion === 'string') return { content: parsed.completion, isDelta: true };
+
+    // Priority 3: Aggregated arrays (Assume Complete)
+    const segments: string[] = [];
+    const collect = (val: any) => {
+      if (typeof val === 'string') segments.push(val);
+      else if (val && typeof val.text === 'string') segments.push(val.text);
     };
 
-    maybePush(parsed.text);
-    maybePush(parsed.completion);
-    maybePush(parsed.response);
-    maybePush(parsed.answer);
-    maybePush(parsed.delta);
-
-    if (Array.isArray(parsed.output)) {
-      parsed.output.forEach((item: any) => {
-        if (typeof item === 'string') {
-          maybePush(item);
-        } else if (item && typeof item.text === 'string') {
-          maybePush(item.text);
-        }
-      });
-    }
-
-    if (Array.isArray(parsed.content)) {
-      parsed.content.forEach((entry: any) => {
-        if (typeof entry === 'string') {
-          maybePush(entry);
-        } else if (entry && typeof entry.text === 'string') {
-          maybePush(entry.text);
-        }
-      });
-    }
+    if (Array.isArray(parsed.output)) parsed.output.forEach(collect);
+    if (parsed.message && Array.isArray(parsed.message.content)) parsed.message.content.forEach(collect);
+    if (Array.isArray(parsed.content)) parsed.content.forEach(collect);
 
     if (segments.length > 0) {
-      return segments.join('\n');
+      return { content: segments.join('\n'), isDelta: false };
     }
   } catch {
     // ignore non-JSON lines
@@ -328,34 +356,38 @@ function extractAssistantLine(line: string): string | null {
   return null;
 }
 
+const MAX_ANALYSIS_DIMENSION = 640;
+const MIN_ANALYSIS_DIMENSION = 256;
+
 async function resizeBufferIfNeeded(buffer: Buffer, targetBytes: number): Promise<Buffer> {
-  const MIN_DIMENSION = 360;
   try {
     const metadata = await sharp(buffer).metadata();
     if (!metadata.width || !metadata.height) {
       return buffer;
     }
 
-    let workingBuffer = buffer;
-    let width = metadata.width;
-    let height = metadata.height;
+    const needsDownscale =
+      metadata.width > MAX_ANALYSIS_DIMENSION || metadata.height > MAX_ANALYSIS_DIMENSION;
+    const bytesTooLarge = buffer.length > targetBytes * 2;
 
-    while (
-      workingBuffer.length > targetBytes * 4 &&
-      width > MIN_DIMENSION &&
-      height > MIN_DIMENSION
-    ) {
-      width = Math.max(MIN_DIMENSION, Math.floor(width * 0.85));
-      height = Math.max(MIN_DIMENSION, Math.floor(height * 0.85));
-      workingBuffer = await sharp(workingBuffer)
-        .resize({ width, height, fit: 'inside', withoutEnlargement: true })
-        .toBuffer();
+    if (!needsDownscale && !bytesTooLarge) {
+      return buffer;
     }
 
-    return Buffer.from(workingBuffer);
+    const scale = Math.min(
+      MAX_ANALYSIS_DIMENSION / metadata.width,
+      MAX_ANALYSIS_DIMENSION / metadata.height,
+      1
+    );
+    const width = Math.max(MIN_ANALYSIS_DIMENSION, Math.floor(metadata.width * scale));
+    const height = Math.max(MIN_ANALYSIS_DIMENSION, Math.floor(metadata.height * scale));
+
+    return await sharp(buffer)
+      .resize({ width, height, fit: 'inside', withoutEnlargement: true })
+      .toBuffer();
   } catch (error) {
     console.warn('[CaptureAnalysisHelper] Unable to downscale screenshot:', error);
-    return Buffer.from(buffer);
+    return buffer;
   }
 }
 

@@ -167,6 +167,50 @@ export default function App() {
   // Subscription sync
   const { syncNow } = useSubscriptionSync();
 
+  const findEditableElement = useCallback((target: EventTarget | null): HTMLElement | null => {
+    if (!(target instanceof HTMLElement)) {
+      return null;
+    }
+
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target.isContentEditable
+    ) {
+      return target;
+    }
+
+    const editableAncestor = target.closest(
+      'input, textarea, [contenteditable]:not([contenteditable="false"])'
+    );
+    return editableAncestor instanceof HTMLElement ? editableAncestor : null;
+  }, []);
+
+  const isReadOnlyEditableElement = useCallback((element: HTMLElement): boolean => {
+    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+      return Boolean(element.readOnly || element.disabled);
+    }
+    const attr = element.getAttribute('contenteditable');
+    return attr === 'false';
+  }, []);
+
+  const selectAllEditableContent = useCallback((element: HTMLElement) => {
+    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+      element.select();
+      return;
+    }
+
+    const selection = window.getSelection();
+    if (!selection) {
+      return;
+    }
+
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }, []);
+
   // Trigger background dependency installation on app load
   useEffect(() => {
     if (dependencyInstallTriggeredRef.current) {
@@ -288,26 +332,47 @@ export default function App() {
     };
   }, [syncNow, isAuthenticated]); // Only run once on auth state change
 
-  // Global keyboard shortcuts for input fields
+  // Global keyboard shortcuts for editable fields
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      // Only handle shortcuts for input and textarea elements
-      const target = e.target as HTMLElement;
-      if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
+      if (!e.key || e.key.toLowerCase() !== 'a' || (!e.metaKey && !e.ctrlKey)) {
         return;
       }
 
-      // Handle Cmd+A (macOS) or Ctrl+A (Windows/Linux) for select all
-      if (e.key === 'a' && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        target.select();
+      const editableElement = findEditableElement(e.target);
+      if (!editableElement) {
         return;
       }
+
+      e.preventDefault();
+      selectAllEditableContent(editableElement);
     };
 
     document.addEventListener('keydown', handleGlobalKeyDown);
     return () => document.removeEventListener('keydown', handleGlobalKeyDown);
-  }, []);
+  }, [findEditableElement, selectAllEditableContent]);
+
+  // Native context menu for editable fields
+  useEffect(() => {
+    if (!window.electronAPI?.showEditContextMenu) {
+      return;
+    }
+
+    const handleContextMenu = (event: MouseEvent) => {
+      const editableElement = findEditableElement(event.target);
+      if (!editableElement) {
+        return;
+      }
+
+      event.preventDefault();
+      window.electronAPI.showEditContextMenu?.({
+        readOnly: isReadOnlyEditableElement(editableElement),
+      });
+    };
+
+    document.addEventListener('contextmenu', handleContextMenu);
+    return () => document.removeEventListener('contextmenu', handleContextMenu);
+  }, [findEditableElement, isReadOnlyEditableElement]);
 
   // Handle traffic light hover
   useEffect(() => {

@@ -97,18 +97,12 @@ export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
 
     // Browser tools for blockchain.com research
     'p1_browser_navigate',
-    'p1_browser_click',
-    'p1_browser_type',
-    'p1_browser_close_browser',
-    'p1_browser_snapshot',
     'p1_browser_view_logs',
     'p1_browser_execute_javascript',
     'p1_browser_list_tabs',
     'p1_browser_open_tab',
     'p1_browser_close_tab',
     'p1_browser_switch_tab',
-    'p1_browser_start_recording',
-    'p1_browser_stop_recording',
 
     // Terminal tools for data processing and CSV generation
     'p1_terminal_open_terminal',
@@ -119,8 +113,19 @@ export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
     'p1_terminal_view_terminal',
     'p1_terminal_close_terminal',
 
-    // Desktop tools for opening generated files
+    // Desktop tools for opening generated files and manipulating UI
     'p1_desktop_open',
+    'p1_desktop_close',
     'p1_desktop_get_displays',
+    'p1_desktop_view',
+    'p1_desktop_screenshot',
+    'p1_desktop_click',
+    'p1_desktop_move_cursor',
+    'p1_desktop_drag',
+    'p1_desktop_scroll',
+    'p1_desktop_type',
+    'p1_desktop_enter',
+    'p1_desktop_start_recording',
+    'p1_desktop_stop_recording',
   ] as ToolId[],
 };

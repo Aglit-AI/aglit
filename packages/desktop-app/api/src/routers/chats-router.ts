@@ -25,8 +25,8 @@ import {
 import { ChatQueueService } from '../services/chat/chat-queue-service';
 import { ConversationSearchService } from '../services/chat/conversation-search-service';
 import { BrowserService } from '../services/core/browser/browser-automation-service';
-import { DesktopCapturerService } from '../services/core/window/desktop-capturer-service';
-import { DesktopService } from '../services/core/desktop-service';
+import { WindowRecordingService } from '../services/core/window/window-recording-service';
+import { DesktopService } from '../services/core/desktop-automation-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { JsDebugService } from '../services/core/js-debug-service';
@@ -166,16 +166,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
     }
   }
 
-  let desktopCapturerService: DesktopCapturerService | undefined;
+  let desktopCapturerService: WindowRecordingService | undefined;
   try {
-    desktopCapturerService = container.resolve<DesktopCapturerService>('DesktopCapturerService');
+    desktopCapturerService = container.resolve<WindowRecordingService>('WindowRecordingService');
   } catch (error) {
     try {
-      desktopCapturerService = container.resolve(DesktopCapturerService);
+      desktopCapturerService = container.resolve(WindowRecordingService);
     } catch {
       desktopCapturerService = undefined;
       console.warn(
-        '⚠️ [ChatsRouter] DesktopCapturerService not available; desktop window streaming disabled.'
+        '⚠️ [ChatsRouter] WindowRecordingService not available; desktop window streaming disabled.'
       );
     }
   }
@@ -977,14 +977,31 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
     }
 
     // Find the active session
-    const activeSessions = getActiveProviderInvocations();
-    const session = activeSessions.find(s => s.sessionId === sessionId);
+    const findActiveSession = () =>
+      getActiveProviderInvocations().find(s => s.sessionId === sessionId) ?? null;
+
+    let session = findActiveSession();
+    if (!session) {
+      const waitForActivation = async (): Promise<typeof session> => {
+        const WAIT_TIMEOUT_MS = 5000;
+        const POLL_INTERVAL_MS = 200;
+        const deadline = Date.now() + WAIT_TIMEOUT_MS;
+        while (Date.now() < deadline) {
+          const candidate = findActiveSession();
+          if (candidate) {
+            return candidate;
+          }
+          await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
+        }
+        return null;
+      };
+
+      session = await waitForActivation();
+    }
 
     if (!session) {
-      // Session not active - check if it exists in history (completed session)
-      // Send a session_stop event so the UI properly marks it as ended
       console.log(
-        `⚠️ [SessionEventsStream] Session not active, sending session_stop event: ${sessionId}`
+        `⚠️ [SessionEventsStream] Session not active after wait, sending session_stop: ${sessionId}`
       );
       safeWrite(
         `data: ${JSON.stringify({
@@ -1095,7 +1112,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       await liveStreamControllerService.finalizeSessionBeforeCancel({
         sessionId,
         agentId: resolvedAgentId ?? undefined,
-        browserService,
         desktopService,
         desktopCapturerService,
         terminalService,
@@ -1187,7 +1203,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       storageManager,
       desktopCapturerService,
       desktopService,
-      toolsProviderService,
     },
     { prefix: 'chats/:sessionId/live-streams', mergeParams: true }
   );

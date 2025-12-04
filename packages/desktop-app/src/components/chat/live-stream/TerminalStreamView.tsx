@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties, TouchEvent, WheelEvent } from 'react';
 
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
@@ -14,6 +15,7 @@ interface TerminalStreamViewProps {
   chunk?: string | null;
   chunkRevision?: number;
   className?: string;
+  style?: CSSProperties;
   autoScroll?: boolean;
   variant?: TerminalStreamVariant;
   title?: string;
@@ -23,6 +25,7 @@ interface TerminalStreamViewProps {
   onReady?: (terminal: Terminal, fitAddon: FitAddon) => void;
   onResize?: (dimensions: { cols: number; rows: number }) => void;
   streamId?: string;
+  disableScroll?: boolean;
 }
 
 const OUTER_BASE_CLASSES =
@@ -62,6 +65,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   chunk: _chunk = null,
   chunkRevision: _chunkRevision = 0,
   className,
+  style,
   autoScroll = true,
   variant = 'full',
   title = 'Terminal',
@@ -71,6 +75,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   onReady,
   onResize,
   streamId,
+  disableScroll = false,
 }: TerminalStreamViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [terminal, setTerminal] = useState<Terminal | null>(null);
@@ -186,11 +191,14 @@ export const TerminalStreamView = memo(function TerminalStreamView({
         'shadow-[0_10px_30px_rgba(0,0,0,0.35)]'
       );
     }
+    if (disableScroll && isCompact) {
+      classes.push('pointer-events-none', 'select-none');
+    }
     if (className) {
       classes.push(className);
     }
     return classes.join(' ');
-  }, [className, isCompact]);
+  }, [className, disableScroll, isCompact]);
 
   useEffect(() => {
     interactiveRef.current = interactive;
@@ -440,8 +448,21 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     []
   );
 
+  const handleWheel = disableScroll
+    ? (event: WheelEvent<HTMLDivElement>) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    : undefined;
+  const handleTouchMove = disableScroll
+    ? (event: TouchEvent<HTMLDivElement>) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    : undefined;
+
   return (
-    <div className={outerClasses}>
+    <div className={outerClasses} style={style} onWheel={handleWheel} onTouchMove={handleTouchMove}>
       {showHeader ? (
         <div
           className={

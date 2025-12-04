@@ -1,0 +1,325 @@
+import { randomUUID } from 'crypto';
+import { inject, singleton } from 'tsyringe';
+
+import {
+  DEFAULT_DESKTOP_APP_PROFILE_IDS,
+  MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS,
+  type DesktopAppProfileSettingsDefinition,
+  type DesktopAppSecuritySettingsDefinition,
+  type ManagedDesktopAppProfileDefinition,
+} from '@aglit-ai/types';
+
+import { FileStorageManager } from '../core/file-storage-manager';
+
+export interface DesktopAppSecuritySettings extends DesktopAppSecuritySettingsDefinition {}
+
+export interface DesktopAppProfileSettings
+  extends Omit<DesktopAppProfileSettingsDefinition, 'securitySettings'> {
+  securitySettings: DesktopAppSecuritySettings;
+}
+
+export interface DesktopAppProfile {
+  id: string;
+  name: string;
+  description?: string;
+  createdAt: Date;
+  updatedAt: Date;
+  lastUsed?: Date;
+  isActive: boolean;
+  isDefault?: boolean;
+  version?: number;
+  settings: DesktopAppProfileSettings;
+}
+
+export interface CreateDesktopAppProfileRequest {
+  name: string;
+  description?: string;
+  allowedAppIds: string[];
+}
+
+export interface UpdateDesktopAppProfileRequest {
+  name?: string;
+  description?: string;
+  allowedAppIds?: string[];
+}
+
+@singleton()
+export class DesktopAppProfileService {
+  private readonly databaseKey = 'desktop-app-profiles';
+  private readonly metadataKey = '__metadata__';
+  private profiles: Map<string, DesktopAppProfile> = new Map();
+  private initializationPromise: Promise<void> | null = null;
+
+  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
+    void this.ensureInitialized();
+  }
+
+  async listProfiles(): Promise<DesktopAppProfile[]> {
+    await this.ensureInitialized();
+    return Array.from(this.profiles.values()).map(profile => ({ ...profile }));
+  }
+
+  async getProfile(profileId: string): Promise<DesktopAppProfile | null> {
+    await this.ensureInitialized();
+    return this.profiles.get(profileId) || null;
+  }
+
+  async createProfile(request: CreateDesktopAppProfileRequest): Promise<DesktopAppProfile> {
+    await this.ensureInitialized();
+    const sanitizedName = (request.name || '').trim();
+    if (!sanitizedName) {
+      throw new Error('Profile name is required');
+    }
+
+    const allowedAppIds = this.normalizeAllowedAppIds(request.allowedAppIds);
+    if (allowedAppIds.length === 0) {
+      throw new Error('Provide at least one bundle ID or "*" wildcard');
+    }
+
+    const now = new Date();
+    const profile: DesktopAppProfile = {
+      id: randomUUID(),
+      name: sanitizedName,
+      description: request.description?.trim() || '',
+      createdAt: now,
+      updatedAt: now,
+      isActive: true,
+      isDefault: false,
+      version: 1,
+      settings: {
+        securitySettings: {
+          allowedAppIds,
+        },
+      },
+    };
+
+    await this.saveProfile(profile);
+    this.profiles.set(profile.id, profile);
+    return profile;
+  }
+
+  async updateProfile(
+    profileId: string,
+    updates: UpdateDesktopAppProfileRequest
+  ): Promise<DesktopAppProfile> {
+    await this.ensureInitialized();
+    const existing = this.profiles.get(profileId);
+    if (!existing) {
+      throw new Error('Desktop app profile not found');
+    }
+    if (this.isManagedProfile(existing.settings)) {
+      throw new Error('Managed profiles cannot be updated');
+    }
+
+    let nextName = existing.name;
+    if (typeof updates.name === 'string') {
+      const trimmed = updates.name.trim();
+      if (!trimmed) {
+        throw new Error('Profile name cannot be empty');
+      }
+      nextName = trimmed;
+    }
+
+    let nextDescription = existing.description || '';
+    if (typeof updates.description === 'string') {
+      nextDescription = updates.description.trim();
+    }
+
+    let nextAllowedAppIds = existing.settings.securitySettings.allowedAppIds;
+    if (updates.allowedAppIds !== undefined) {
+      const normalized = this.normalizeAllowedAppIds(updates.allowedAppIds);
+      if (normalized.length === 0) {
+        throw new Error('Provide at least one bundle ID or "*" wildcard');
+      }
+      nextAllowedAppIds = normalized;
+    }
+
+    const updatedProfile: DesktopAppProfile = {
+      ...existing,
+      name: nextName,
+      description: nextDescription,
+      updatedAt: new Date(),
+      version: (existing.version ?? 1) + 1,
+      settings: {
+        ...(existing.settings || {}),
+        securitySettings: {
+          allowedAppIds: nextAllowedAppIds,
+        },
+      },
+    };
+
+    await this.saveProfile(updatedProfile);
+    this.profiles.set(profileId, updatedProfile);
+    return updatedProfile;
+  }
+
+  async deleteProfile(profileId: string): Promise<void> {
+    await this.ensureInitialized();
+    const existing = this.profiles.get(profileId);
+    if (!existing) {
+      throw new Error('Desktop app profile not found');
+    }
+    if (this.isManagedProfile(existing.settings)) {
+      throw new Error('Managed profiles cannot be deleted');
+    }
+
+    await this.storageManager.delete(this.databaseKey, profileId);
+    this.profiles.delete(profileId);
+  }
+
+  async getAllowedAppIds(profileId?: string | null): Promise<string[]> {
+    await this.ensureInitialized();
+    const resolvedId = profileId || DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP;
+    const profile =
+      this.profiles.get(resolvedId) ||
+      this.profiles.get(DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP);
+    if (!profile) {
+      return ['*', 'desktop'];
+    }
+    return profile.settings.securitySettings.allowedAppIds;
+  }
+
+  getDefaultProfileId(): string {
+    return DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP;
+  }
+
+  private async ensureInitialized(): Promise<void> {
+    if (!this.initializationPromise) {
+      this.initializationPromise = this.initialize();
+    }
+    return this.initializationPromise;
+  }
+
+  private async initialize(): Promise<void> {
+    await this.loadProfiles();
+    await this.ensureManagedProfiles();
+  }
+
+  private isManagedProfile(settings?: DesktopAppProfileSettings | null): boolean {
+    const metadata = settings?.metadata as DesktopAppProfileSettingsDefinition['metadata'];
+    return Boolean(metadata && (metadata as { managed?: boolean }).managed);
+  }
+
+  private async loadProfiles(): Promise<void> {
+    try {
+      const profileIds = await this.storageManager.list(this.databaseKey);
+
+      for (const profileId of profileIds) {
+        if (profileId === this.metadataKey) {
+          continue;
+        }
+
+        try {
+          const storedProfile = await this.storageManager.get<any>(this.databaseKey, profileId);
+          if (!storedProfile) {
+            continue;
+          }
+
+          const profile: DesktopAppProfile = {
+            ...storedProfile,
+            createdAt: new Date(storedProfile.createdAt),
+            updatedAt: new Date(storedProfile.updatedAt),
+            lastUsed: storedProfile.lastUsed ? new Date(storedProfile.lastUsed) : undefined,
+            settings: {
+              ...(storedProfile.settings || {}),
+              securitySettings: {
+                allowedAppIds: this.normalizeAllowedAppIds(
+                  storedProfile.settings?.securitySettings?.allowedAppIds
+                ),
+              },
+            },
+          };
+
+          this.profiles.set(profileId, profile);
+        } catch (error) {
+          console.error(`Failed to load desktop app profile ${profileId}:`, error);
+        }
+      }
+    } catch (error) {
+      console.error('Failed to load desktop app profiles:', error);
+    }
+  }
+
+  private async ensureManagedProfiles(): Promise<void> {
+    for (const definition of MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS) {
+      await this.ensureManagedProfile(definition);
+    }
+  }
+
+  private async ensureManagedProfile(definition: ManagedDesktopAppProfileDefinition) {
+    const existing = this.profiles.get(definition.id);
+    const now = new Date();
+    const allowedAppIds = this.normalizeAllowedAppIds(
+      definition.settings.securitySettings.allowedAppIds
+    );
+
+    if (
+      existing &&
+      existing.settings.securitySettings.allowedAppIds.join(',') === allowedAppIds.join(',') &&
+      existing.name === definition.name &&
+      existing.description === definition.description
+    ) {
+      return;
+    }
+
+    const managedProfile: DesktopAppProfile = {
+      id: definition.id,
+      name: definition.name,
+      description: definition.description,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      lastUsed: existing?.lastUsed,
+      isActive: existing?.isActive ?? true,
+      isDefault: true,
+      version: existing ? (existing.version ?? 1) + 1 : definition.version ?? 1,
+      settings: {
+        securitySettings: {
+          allowedAppIds,
+        },
+        metadata: {
+          ...(definition.settings.metadata || {}),
+          managed: true,
+          slug: definition.slug,
+        },
+      },
+    };
+
+    await this.saveProfile(managedProfile);
+    this.profiles.set(managedProfile.id, managedProfile);
+  }
+
+  private normalizeAllowedAppIds(input?: unknown): string[] {
+    if (!Array.isArray(input)) {
+      return [];
+    }
+
+    const deduped: string[] = [];
+    const seen = new Set<string>();
+    for (const value of input) {
+      if (typeof value !== 'string') {
+        continue;
+      }
+      const trimmed = value.trim();
+      if (!trimmed) {
+        continue;
+      }
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      deduped.push(trimmed);
+    }
+    return deduped;
+  }
+
+  private async saveProfile(profile: DesktopAppProfile): Promise<void> {
+    const serialized = {
+      ...profile,
+      createdAt: profile.createdAt.toISOString(),
+      updatedAt: profile.updatedAt.toISOString(),
+      lastUsed: profile.lastUsed?.toISOString(),
+    };
+    await this.storageManager.put(this.databaseKey, profile.id, serialized);
+  }
+}

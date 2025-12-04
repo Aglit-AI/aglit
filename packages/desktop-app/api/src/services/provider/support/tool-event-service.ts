@@ -1,4 +1,4 @@
-import { StreamSnapshotService } from '../../live-stream/stream-snapshot-service';
+import { LiveStreamStreamIdService } from '../../live-stream/stream-id-service';
 
 export const resolveToolIdentifier = (
   toolName: string | undefined,
@@ -89,110 +89,12 @@ export const isDesktopToolEvent = (eventData: any): boolean => {
 export const deriveDesktopStreamId = (
   sessionId: string,
   payload: Record<string, unknown> | undefined
-): string => {
-  const metadata =
-    payload && typeof payload.metadata === 'object'
-      ? (payload.metadata as Record<string, unknown>)
-      : undefined;
-  const displayCandidate =
-    metadata && metadata.display !== undefined
-      ? metadata.display
-      : metadata && metadata.displayId !== undefined
-        ? metadata.displayId
-        : metadata && metadata.screenId !== undefined
-          ? metadata.screenId
-          : payload && payload.display !== undefined
-            ? payload.display
-            : payload && payload.displayId !== undefined
-              ? payload.displayId
-              : payload && payload.screenId !== undefined
-                ? payload.screenId
-                : undefined;
-
-  const rawBundleId =
-    (metadata && typeof metadata.desktopAppleBundleId === 'string'
-      ? (metadata.desktopAppleBundleId as string)
-      : undefined) ||
-    (typeof payload?.appBundleId === 'string' ? (payload.appBundleId as string) : undefined) ||
-    (typeof payload?.bundleId === 'string' ? (payload.bundleId as string) : undefined) ||
-    null;
-  const streamMode =
-    typeof metadata?.desktopStreamMode === 'string'
-      ? (metadata.desktopStreamMode as string)
-      : undefined;
-  const hasBundleId = typeof rawBundleId === 'string' && rawBundleId.trim().length > 0;
-
-  // Prefer app streams when bundle information is present or mode is explicitly app
-  if (streamMode === 'app' || hasBundleId) {
-    const windowTitleRaw =
-      (metadata && typeof metadata.windowTitle === 'string'
-        ? (metadata.windowTitle as string)
-        : undefined) ||
-      (typeof payload?.windowTitle === 'string' ? (payload.windowTitle as string) : undefined) ||
-      null;
-    const windowIdValue =
-      metadata && typeof metadata.windowId !== 'undefined'
-        ? metadata.windowId
-        : typeof payload?.windowId !== 'undefined'
-          ? payload.windowId
-          : undefined;
-
-    const normalizedWindowId =
-      windowIdValue !== undefined && windowIdValue !== null
-        ? typeof windowIdValue === 'string'
-          ? windowIdValue
-          : `window:${windowIdValue}:0`
-        : undefined;
-
-    const windowSuffix =
-      normalizedWindowId !== undefined
-        ? `_window_${StreamSnapshotService.sanitizeStreamId(normalizedWindowId)}`
-        : windowTitleRaw
-          ? `_window_${StreamSnapshotService.sanitizeStreamId(windowTitleRaw)}`
-          : '';
-
-    const suffix = rawBundleId
-      ? `app_${StreamSnapshotService.sanitizeStreamId(rawBundleId)}${windowSuffix}`
-      : `app${windowSuffix}`;
-    return `${sessionId}:${suffix}`;
-  }
-
-  if (
-    displayCandidate !== undefined &&
-    displayCandidate !== null &&
-    String(displayCandidate).trim().length > 0
-  ) {
-    const sanitizedDisplay = StreamSnapshotService.sanitizeStreamId(String(displayCandidate));
-    return `${sessionId}:desktop:display${sanitizedDisplay}`;
-  }
-
-  // Fallback to primary desktop stream when no display/bundle data is present
-  // Previously this created `:app` streams which caused duplicates with desktop streams
-  return `${sessionId}:desktop:display1`;
-};
+): string => LiveStreamStreamIdService.deriveDesktopStreamId(sessionId, payload);
 
 export const deriveBrowserStreamId = (
   sessionId: string,
   options?: { browserId?: string | null; metadata?: Record<string, unknown> | null }
-): string => {
-  const metadata = options?.metadata;
-  const candidate =
-    options?.browserId ??
-    (metadata && typeof metadata.browserId === 'string'
-      ? (metadata.browserId as string)
-      : undefined) ??
-    (metadata && typeof (metadata as any).browser_id === 'string'
-      ? ((metadata as any).browser_id as string)
-      : undefined) ??
-    'default';
+): string => LiveStreamStreamIdService.deriveBrowserStreamId(sessionId, options);
 
-  const normalized =
-    typeof candidate === 'string' && candidate.trim().length > 0 ? candidate.trim() : 'default';
-  // Strip leading "browser-" prefix if present to avoid double "browser" in path
-  // (e.g., sessionId:browser:browser-UUID -> sessionId:browser:UUID)
-  const withoutPrefix = normalized.startsWith('browser-')
-    ? normalized.slice('browser-'.length)
-    : normalized;
-  const sanitized = StreamSnapshotService.sanitizeStreamId(withoutPrefix);
-  return `${sessionId}:browser:${sanitized}`;
-};
+export const deriveTerminalStreamId = (sessionId: string, terminalId?: string | null): string =>
+  LiveStreamStreamIdService.deriveTerminalStreamId(sessionId, terminalId);
