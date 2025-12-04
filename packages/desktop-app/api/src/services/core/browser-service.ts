@@ -9168,7 +9168,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       };
     }
 
-    console.log(`🍎 [BrowserService] Using OSA browser for no-sandbox navigation: ${url}`);
+    console.log(`🍎 [BrowserService] Using OSA browser (Chrome) for no-sandbox navigation: ${url}`);
 
     // Track this session as OSA-based
     const internalSessionId = this.buildInternalSessionId(sessionId, agentId, browserId);
@@ -9178,7 +9178,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const result = await osaProvider.navigate(sessionId, url, {
         displayNumber: options.displayNumber,
         timeoutMs: options.timeoutMs,
-        browserType: 'chrome', // Default to Chrome
+        browserType: 'chrome',
         agentId, // Pass agentId for live streaming
       });
 
@@ -9486,7 +9486,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         sessionId,
         agentId,
         appId: 'browser',
-        appName: 'Browser (OSA)',
+        appName: 'Browser',
         windowId: browserId,
         windowName,
         timestamp: now,
@@ -9504,7 +9504,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
           sessionId,
           agentId,
           appId: 'browser',
-          appName: 'Browser (OSA)',
+          appName: 'Browser',
           windowId: browserId,
           windowName,
           timestamp: now,
@@ -9587,7 +9587,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       sessionId,
       agentId,
       appId: 'browser',
-      appName: 'Browser (OSA)',
+      appName: 'Browser',
       windowId: browserId,
       windowName,
       timestamp,
@@ -9604,7 +9604,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         sessionId,
         agentId,
         appId: 'browser',
-        appName: 'Browser (OSA)',
+        appName: 'Browser',
         windowId: browserId,
         windowName,
         timestamp,
@@ -9680,7 +9680,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       sessionId,
       agentId,
       appId: 'browser',
-      appName: 'Browser (OSA)',
+      appName: 'Browser',
       windowId: browserId,
       windowName,
       timestamp,

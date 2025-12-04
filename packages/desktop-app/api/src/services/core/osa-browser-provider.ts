@@ -46,7 +46,9 @@ import {
   BrowserProviderScrollOptions,
   BrowserProviderScreenshotOptions,
 } from './browser-provider-interface';
+import { DesktopCapturerService } from './desktop-capturer-service';
 import { BROWSER_COMMANDS, BROWSER_APP_NAMES, type OSABrowserType } from './osa-browser-commands';
+import { DesktopCaptureTarget, OsaWindowRegistry } from './osa-window-registry';
 
 const execAsync = promisify(exec);
 
@@ -56,7 +58,6 @@ interface OSASession {
   agentId: string;
   browserType: OSABrowserType;
   windowId?: number; // AppleScript window ID for controlling the window via AppleScript
-  electronWindowId?: string; // Electron desktopCapturer window ID (format: "window:12345:0") - the middle number IS the CGWindowID
   jsAccessVerified: boolean; // Track if Chrome JS access has been verified/enabled
   netLogPath?: string; // Path to Chrome network log file (if net-log capture is enabled)
   createdAt: Date;
@@ -82,8 +83,12 @@ interface VisualFrame {
 @singleton()
 export class OSABrowserProvider implements IBrowserProvider {
   private sessions: Map<string, OSASession> = new Map();
+  private windowRegistry: OsaWindowRegistry;
+  private desktopCapturer: DesktopCapturerService;
 
   constructor() {
+    this.windowRegistry = container.resolve(OsaWindowRegistry);
+    this.desktopCapturer = container.resolve(DesktopCapturerService);
     if (process.platform === 'darwin') {
       console.log('🍎 [OSABrowserProvider] Initialized for macOS');
     } else {
@@ -122,7 +127,22 @@ export class OSABrowserProvider implements IBrowserProvider {
       }
       return stdout.trim();
     } catch (error: any) {
-      const errorMessage = error.stderr || error.message || String(error);
+      // execAsync errors include stdout/stderr as properties
+      const stderr = error.stderr?.trim() || '';
+      const stdout = error.stdout?.trim() || '';
+      const code = error.code;
+      const baseMessage = error.message || String(error);
+
+      // Build detailed error message
+      const details: string[] = [];
+      if (stderr) details.push(`stderr: ${stderr}`);
+      if (stdout) details.push(`stdout: ${stdout}`);
+      if (code !== undefined) details.push(`exit code: ${code}`);
+
+      const errorMessage = details.length > 0
+        ? `${baseMessage} (${details.join(', ')})`
+        : baseMessage;
+
       console.error(`❌ [OSABrowserProvider] AppleScript error: ${errorMessage}`);
       throw new Error(`AppleScript execution failed: ${errorMessage}`);
     }
@@ -191,65 +211,6 @@ export class OSABrowserProvider implements IBrowserProvider {
   }
 
   /**
-   * Get Electron window ID for a browser window by bundle ID and title
-   * This resolves the mismatch between AppleScript window IDs and Electron window IDs
-   */
-  private async getElectronWindowId(bundleId: string, titleHint?: string): Promise<string | null> {
-    try {
-      const { enumerateWindows } = await import('./window-enumerator');
-
-      // Pass bundleId as filter to get fresh, filtered results from Swift
-      const windows = await enumerateWindows({ bundleId });
-
-      console.log(
-        `🔍 [OSABrowserProvider] Window enumeration returned ${windows.length} windows for bundleId: ${bundleId}`
-      );
-
-      // Filter by bundle ID (double-check, though Swift should have done this)
-      const matchingWindows = windows.filter(w => w.bundleId === bundleId);
-
-      if (matchingWindows.length === 0) {
-        console.warn(`⚠️ [OSABrowserProvider] No windows found for bundleId: ${bundleId}`);
-        return null;
-      }
-
-      console.log(
-        `🔍 [OSABrowserProvider] Found ${matchingWindows.length} matching windows:`,
-        matchingWindows.map(w => ({
-          id: w.id,
-          title: w.title,
-          bundleId: w.bundleId,
-        }))
-      );
-
-      // If we have a title hint, try to match by title
-      if (titleHint) {
-        const titleMatch = matchingWindows.find(
-          w => w.title && w.title.toLowerCase().includes(titleHint.toLowerCase())
-        );
-        if (titleMatch) {
-          console.log(`✅ [OSABrowserProvider] Matched window by title: ${titleMatch.id}`);
-          return titleMatch.id;
-        }
-      }
-
-      // Otherwise, return the most recent window (highest ID number)
-      // Window IDs are typically sequential, so the newest window has the highest ID
-      const newest = matchingWindows.sort((a, b) => {
-        const aNum = parseInt(a.id.split(':')[1]) || 0;
-        const bNum = parseInt(b.id.split(':')[1]) || 0;
-        return bNum - aNum;
-      })[0];
-
-      console.log(`✅ [OSABrowserProvider] Selected newest window: ${newest.id}`);
-      return newest.id;
-    } catch (error) {
-      console.warn('⚠️ [OSABrowserProvider] Failed to get Electron window ID:', error);
-      return null;
-    }
-  }
-
-  /**
    * Create a new session with a dedicated browser window
    */
   private async createSessionWithWindow(
@@ -277,17 +238,6 @@ export class OSABrowserProvider implements IBrowserProvider {
     // Wait a moment for the window to appear in the system window list
     await new Promise(resolve => setTimeout(resolve, 500));
 
-    // Get the Electron window ID for capture purposes
-    const bundleId = this.getBrowserBundleId(browserType);
-    console.log(
-      `🍎 [OSABrowserProvider] Looking for Electron window ID with bundleId: ${bundleId}`
-    );
-    const electronWindowId = await this.getElectronWindowId(bundleId, url);
-
-    console.log(
-      `🍎 [OSABrowserProvider] Electron window ID for capture: ${electronWindowId || 'not found'}`
-    );
-
     // Create new session
     const session: OSASession = {
       sessionId,
@@ -295,7 +245,6 @@ export class OSABrowserProvider implements IBrowserProvider {
       agentId: 'unknown',
       browserType,
       windowId, // AppleScript ID for control
-      electronWindowId: electronWindowId || undefined, // Electron ID for capture
       jsAccessVerified: false,
       createdAt: new Date(),
       lastActivity: Date.now(),
@@ -305,6 +254,7 @@ export class OSABrowserProvider implements IBrowserProvider {
     };
 
     this.sessions.set(sessionId, session);
+    this.windowRegistry.registerSession(sessionId, browserType);
     console.log(
       `🍎 [OSABrowserProvider] Created session ${sessionId} with window ${windowId} for ${browserType}`
     );
@@ -356,6 +306,7 @@ export class OSABrowserProvider implements IBrowserProvider {
       // Update session
       session.currentUrl = currentUrl;
       session.currentTitle = title;
+      this.windowRegistry.updateTitleHint(session.sessionId, title);
       session.lastActivity = Date.now();
       session.userActions.push({
         timestamp: Date.now(),
@@ -702,52 +653,39 @@ for _ in 1...${clickCount} {
         };
       }
 
-      // Extract CGWindowID from Electron window ID format "window:12345:0"
-      let cgWindowId: string;
-      if (session.electronWindowId) {
-        const parts = session.electronWindowId.split(':');
-        cgWindowId = parts[1]; // The middle number IS the CGWindowID
-        console.log(
-          `🍎 [OSABrowserProvider] Extracted CGWindowID ${cgWindowId} from Electron ID ${session.electronWindowId}`
-        );
-      } else {
-        // Fallback: try to get window ID from Electron enumerator
-        const electronId = await this.getElectronWindowId(session.browserType);
-        if (electronId) {
-          const parts = electronId.split(':');
-          cgWindowId = parts[1];
-          console.log(
-            `🍎 [OSABrowserProvider] Fallback: extracted CGWindowID ${cgWindowId} from ${electronId}`
-          );
-        } else {
-          // Last resort: use AppleScript window ID (may not work with screencapture)
-          if (session.windowId) {
-            cgWindowId = String(session.windowId);
-            console.warn(
-              `⚠️ [OSABrowserProvider] Using AppleScript window ID ${cgWindowId} - may not work with screencapture`
-            );
-          } else {
-            const appName = BROWSER_APP_NAMES[session.browserType];
-            cgWindowId = await this.runAppleScript(
-              `tell application "${appName}" to get id of front window`
-            );
-            console.warn(
-              `⚠️ [OSABrowserProvider] Using front window ID ${cgWindowId} - may not work with screencapture`
-            );
-          }
-        }
+      const captureTarget = await this.resolveCaptureTarget(session);
+      if (!captureTarget) {
+        return {
+          success: false,
+          error: 'Browser window not found. Bring it to the foreground and try again.',
+        };
       }
 
-      // Use screencapture command with CGWindowID
-      const format = options?.format || 'png';
+      const format: 'png' | 'jpeg' | 'jpg' | 'webp' = options?.format || 'png';
+      const normalizedFormat: 'png' | 'jpeg' | 'webp' =
+        format === 'jpg' ? 'jpeg' : format === 'jpeg' ? 'jpeg' : format;
       const actualPath = savePath.endsWith(`.${format}`) ? savePath : `${savePath}.${format}`;
 
       // Ensure directory exists
       const dir = path.dirname(actualPath);
       fs.mkdirSync(dir, { recursive: true });
 
-      console.log(`📸 [OSABrowserProvider] Capturing window ${cgWindowId} to ${actualPath}`);
-      await execAsync(`screencapture -x -l ${cgWindowId} -o "${actualPath}"`);
+      const numericId = this.parseWindowNumericId(captureTarget.id);
+      await this.desktopCapturer.captureWindowScreenshot(
+        {
+          id: captureTarget.id,
+          numericId: numericId ?? undefined,
+          bundleId: captureTarget.bundleId,
+          appName: captureTarget.appName,
+          title: captureTarget.title,
+          bounds: captureTarget.bounds,
+        },
+        actualPath,
+        {
+          format: normalizedFormat,
+          allowFocus: false,
+        }
+      );
 
       session.lastActivity = Date.now();
 
@@ -757,11 +695,34 @@ for _ in 1...${clickCount} {
         format,
       };
     } catch (error) {
+      this.windowRegistry.invalidate(sessionId);
       return {
         success: false,
         error: error instanceof Error ? error.message : String(error),
       };
     }
+  }
+
+  private async resolveCaptureTarget(
+    session: OSASession,
+    forceRefresh = false
+  ): Promise<DesktopCaptureTarget | null> {
+    return await this.windowRegistry.getDesktopCaptureTarget(session.sessionId, {
+      titleHint: session.currentTitle,
+      forceRefresh,
+    });
+  }
+
+  private parseWindowNumericId(id?: string): number | null {
+    if (!id) {
+      return null;
+    }
+    const parts = id.split(':');
+    if (parts.length < 2) {
+      return null;
+    }
+    const numeric = Number.parseInt(parts[1], 10);
+    return Number.isFinite(numeric) ? numeric : null;
   }
 
   async executeJavaScript(
@@ -1137,6 +1098,7 @@ for _ in 1...${clickCount} {
     }
 
     this.sessions.delete(sessionId);
+    this.windowRegistry.clearSession(sessionId);
     console.log(`🍎 [OSABrowserProvider] Closed session ${sessionId}`);
   }
 
@@ -1295,40 +1257,30 @@ for _ in 1...${clickCount} {
       // Silently skip frames if the window cannot be captured (e.g., not visible, minimized)
       // Only bring the browser to focus when a tool is actually used, not during periodic capture
 
-      if (!session.electronWindowId) {
-        // No Electron window ID available - try to get it now
-        const bundleId = this.getBrowserBundleId(session.browserType);
-        const electronWindowId = await this.getElectronWindowId(bundleId, session.currentTitle);
-
-        if (!electronWindowId) {
-          // Still can't find it, silently skip
-          return;
-        }
-
-        session.electronWindowId = electronWindowId;
+      const captureTarget = await this.resolveCaptureTarget(session);
+      if (!captureTarget) {
+        return;
       }
 
-      // Use DesktopCapturerService with the stable Electron window ID
-      // Set allowFocus: false to prevent stealing focus during live stream captures
       try {
-        const { DesktopCapturerService } = await import('./desktop-capturer-service');
-        const desktopCapturer = container.resolve(DesktopCapturerService);
-
-        const bundleId = this.getBrowserBundleId(session.browserType);
-        const windowInfo = {
-          id: session.electronWindowId,
-          bundleId,
-          appName: this.getBrowserAppName(session.browserType),
-        };
-
-        await desktopCapturer.captureWindowScreenshot(windowInfo, framePath, {
-          format: 'jpeg',
-          quality: 85,
-          allowFocus: false, // Don't steal focus during live stream
-        });
+        await this.desktopCapturer.captureWindowScreenshot(
+          {
+            id: captureTarget.id,
+            numericId: this.parseWindowNumericId(captureTarget.id) ?? undefined,
+            bundleId: captureTarget.bundleId,
+            appName: captureTarget.appName,
+            title: captureTarget.title,
+            bounds: captureTarget.bounds,
+          },
+          framePath,
+          {
+            format: 'jpeg',
+            quality: 85,
+            allowFocus: false,
+          }
+        );
       } catch {
-        // Window capture failed (likely not visible, minimized, or on different space)
-        // Silently skip this frame - don't log, don't activate the window
+        this.windowRegistry.invalidate(session.sessionId);
         return;
       }
 
@@ -1343,6 +1295,7 @@ for _ in 1...${clickCount} {
         const commands = BROWSER_COMMANDS[session.browserType];
         session.currentUrl = await this.runAppleScript(commands.getUrl(session.windowId));
         session.currentTitle = await this.runAppleScript(commands.getTitle(session.windowId));
+        this.windowRegistry.updateTitleHint(session.sessionId, session.currentTitle);
       } catch {}
 
       const assetPath = `aglit-ai://session/agents/${session.agentId}/sessions/${session.sessionId}/browsers/browser-${session.browserId}/live-stream/browser/${encodeURIComponent(streamId)}/${filename}`;
@@ -1423,16 +1376,9 @@ for _ in 1...${clickCount} {
         return { error: `Session not found: ${sessionId}` };
       }
 
-      // Ensure we have an Electron window ID
-      if (!session.electronWindowId) {
-        const bundleId = this.getBrowserBundleId(session.browserType);
-        const electronWindowId = await this.getElectronWindowId(bundleId, session.currentTitle);
-
-        if (!electronWindowId) {
-          return { error: 'Window not found for capture' };
-        }
-
-        session.electronWindowId = electronWindowId;
+      const captureTarget = await this.resolveCaptureTarget(session);
+      if (!captureTarget) {
+        return { error: 'Window not found for capture' };
       }
 
       // Create capture directory
@@ -1442,30 +1388,28 @@ for _ in 1...${clickCount} {
       const timestamp = Date.now();
       const capturePath = path.join(captureDir, `capture-${timestamp}.png`);
 
-      // Get desktop capturer service to take a screenshot
-      const { DesktopCapturerService } = await import('./desktop-capturer-service');
-      const desktopCapturer = container.resolve(DesktopCapturerService);
-
-      // Build window capture request using Electron window ID
-      const bundleId = this.getBrowserBundleId(session.browserType);
-      const windowInfo = {
-        id: session.electronWindowId,
-        bundleId,
-        appName: this.getBrowserAppName(session.browserType),
-      };
-
-      // Take a screenshot of the browser window
-      // Don't allow focus - capture should be non-intrusive
-      await desktopCapturer.captureWindowScreenshot(windowInfo, capturePath, {
-        format: 'png',
-        allowFocus: false,
-      });
+      await this.desktopCapturer.captureWindowScreenshot(
+        {
+          id: captureTarget.id,
+          numericId: this.parseWindowNumericId(captureTarget.id) ?? undefined,
+          bundleId: captureTarget.bundleId,
+          appName: captureTarget.appName,
+          title: captureTarget.title,
+          bounds: captureTarget.bounds,
+        },
+        capturePath,
+        {
+          format: 'png',
+          allowFocus: false,
+        }
+      );
 
       console.log(`📸 [OSABrowserProvider] Captured page data: ${capturePath}`);
       return { capturePath };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       console.error('❌ [OSABrowserProvider] Failed to capture page data:', error);
+      this.windowRegistry.invalidate(sessionId);
       return { error: errorMessage };
     }
   }

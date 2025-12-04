@@ -1,83 +1,14 @@
-import { exec } from 'child_process';
-import { promisify } from 'util';
 import { CallToolResult } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { OSABrowserService } from './osa-browser-service';
 import { OSABrowserSession, OSABrowserType } from './types';
 
-const execAsync = promisify(exec);
-
 /**
- * Bundle ID to OSABrowserType mapping
+ * Get the default browser type for OSA automation
  */
-const BUNDLE_ID_TO_BROWSER_TYPE: Record<string, OSABrowserType> = {
-  'com.apple.safari': 'safari',
-  'com.google.chrome': 'chrome',
-  'org.mozilla.firefox': 'firefox',
-  'com.microsoft.edgemac': 'edge',
-};
-
-/**
- * Cached default browser to avoid repeated lookups
- */
-let cachedDefaultBrowser: OSABrowserType | null = null;
-let cacheTimestamp = 0;
-const CACHE_TTL_MS = 60000; // 1 minute cache
-
-/**
- * Detect the user's default browser on macOS
- * Returns the browser type or 'safari' as fallback (Safari is always available on macOS)
- */
-async function detectDefaultBrowser(): Promise<OSABrowserType> {
-  // Return cached value if fresh
-  if (cachedDefaultBrowser && Date.now() - cacheTimestamp < CACHE_TTL_MS) {
-    return cachedDefaultBrowser;
-  }
-
-  if (process.platform !== 'darwin') {
-    return 'chrome'; // Non-macOS fallback
-  }
-
-  try {
-    // Use Swift to get the default browser's bundle ID via NSWorkspace
-    const swiftScript = `
-import Foundation
-import AppKit
-if let url = URL(string: "https://example.com"),
-   let appURL = NSWorkspace.shared.urlForApplication(toOpen: url) {
-    print(Bundle(url: appURL)?.bundleIdentifier ?? "")
-}
-`;
-    const tempFile = `/tmp/detect-default-browser-${Date.now()}.swift`;
-    const fs = await import('fs');
-    fs.writeFileSync(tempFile, swiftScript);
-
-    try {
-      const { stdout } = await execAsync(`swift ${tempFile}`, { timeout: 5000 });
-      const bundleId = stdout.trim().toLowerCase();
-
-      if (bundleId && BUNDLE_ID_TO_BROWSER_TYPE[bundleId]) {
-        cachedDefaultBrowser = BUNDLE_ID_TO_BROWSER_TYPE[bundleId];
-        cacheTimestamp = Date.now();
-        console.log(`🍎 [OSABrowser] Detected default browser: ${cachedDefaultBrowser}`);
-        return cachedDefaultBrowser;
-      }
-    } finally {
-      try {
-        fs.unlinkSync(tempFile);
-      } catch {
-        // Ignore cleanup errors
-      }
-    }
-  } catch (error) {
-    console.warn('⚠️ [OSABrowser] Failed to detect default browser:', error);
-  }
-
-  // Fallback to Safari (always available on macOS)
-  cachedDefaultBrowser = 'safari';
-  cacheTimestamp = Date.now();
-  return cachedDefaultBrowser;
+function getDefaultBrowserType(): OSABrowserType {
+  return 'chrome';
 }
 
 /**
@@ -159,7 +90,7 @@ export abstract class BaseOSABrowserTool extends BaseTool {
   /**
    * Resolve browser type from args, defaulting to user's system default browser
    */
-  protected async resolveBrowserType(args?: Record<string, any>): Promise<OSABrowserType> {
+  protected resolveBrowserType(args?: Record<string, any>): OSABrowserType {
     const browserType = args?.browserType;
     if (
       browserType === 'chrome' ||
@@ -169,8 +100,7 @@ export abstract class BaseOSABrowserTool extends BaseTool {
     ) {
       return browserType;
     }
-    // Use the user's default browser instead of hardcoding Chrome
-    return await detectDefaultBrowser();
+    return getDefaultBrowserType();
   }
 
   /**
@@ -189,7 +119,7 @@ export abstract class BaseOSABrowserTool extends BaseTool {
     const { required = true, createIfMissing = false } = options;
     const agentId = this.resolveAgentId(args, context);
     const browserId = this.getBrowserId(args, context);
-    const browserType = await this.resolveBrowserType(args);
+    const browserType = this.resolveBrowserType(args);
 
     let session = this.getSessionForAgent(agentId, browserId, context);
 

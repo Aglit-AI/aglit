@@ -157,7 +157,7 @@ export interface BrowserProviderScrollOptions {
  * Options for screenshots
  */
 export interface BrowserProviderScreenshotOptions {
-  format?: 'png' | 'jpeg' | 'webp';
+  format?: 'png' | 'jpeg' | 'jpg' | 'webp';
   quality?: number;
   fullPage?: boolean;
 }

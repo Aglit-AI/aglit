@@ -744,6 +744,12 @@ export interface LiveStream {
   appName: string;
 
   /**
+   * App icon as a base64 data URL (e.g., "data:image/png;base64,...")
+   * Used for native macOS apps to display their icon in the stream header.
+   */
+  appIcon?: string | null;
+
+  /**
    * Unique window identifier within the app.
    * - For native apps: window ID (number as string)
    * - For browser: browserId

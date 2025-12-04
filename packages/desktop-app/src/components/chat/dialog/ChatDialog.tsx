@@ -18,7 +18,7 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { normalizeProviderInput, providerDisplayLabel } from '@aglit-ai/types';
-import { Bot, Monitor, Terminal as TerminalIcon } from 'lucide-react';
+import { Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
 import api from '../../../hooks/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
@@ -32,8 +32,10 @@ import { usePerformanceMonitor } from '../../../utils/performanceMonitor';
 import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 import { CopyableCodeSnippet } from '../../CopyableCodeSnippet';
 import { Dialog } from '../../Dialog';
+import { AppPickerDialog, type CapturedScreenshot } from '../AppPickerDialog';
 import { ChatFollowUpPanel } from '../ChatFollowUpPanel';
 import { ChatPublishDialog } from '../ChatPublishDialog';
+import { stripPastedTags } from '../PastedContentInput';
 import { ChatTimeline, type ChatTimelineItem } from '../ChatTimeline';
 import {
   FormattedToolRequestAndResponse,
@@ -99,35 +101,6 @@ const isUserInitiatedTool = (execution: ToolExecutionRecord | undefined | null):
     responseMeta && typeof responseMeta.source === 'string' ? responseMeta.source : undefined;
   return typeof nestedSource === 'string' && nestedSource.toLowerCase() === 'user';
 };
-
-const ThinkingStatusBanner = memo(({ agentName }: { agentName?: string | null }) => {
-  const displayName = agentName && agentName.trim().length > 0 ? agentName.trim() : 'Agent';
-  return (
-    <div className="flex justify-start px-1 sm:px-3">
-      <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-4 shadow-[0_12px_32px_rgba(15,23,42,0.45)]">
-        <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/85">
-          <Bot size={14} className="text-emerald-400" />
-          <span className="text-xs font-semibold uppercase text-emerald-300">{displayName}</span>
-          <span className="text-xs text-emerald-200/80">thinking…</span>
-          <span className="ml-auto flex gap-1">
-            <span
-              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-              style={{ animationDelay: '0ms' }}
-            />
-            <span
-              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-              style={{ animationDelay: '150ms' }}
-            />
-            <span
-              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-              style={{ animationDelay: '300ms' }}
-            />
-          </span>
-        </div>
-      </div>
-    </div>
-  );
-});
 
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 const FINALIZE_TOOL_ID = 'p1_system_finalize_task';
@@ -815,6 +788,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [shareUserActionsWithAgent, setShareUserActionsWithAgent] = useState(true);
   const [approvalDialogDismissed, setApprovalDialogDismissed] = useState(false);
   const [showApproveAllWarning, setShowApproveAllWarning] = useState(false);
+  const [showRejectReasonDialog, setShowRejectReasonDialog] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
   const autoApprovedToolsRef = useRef<Set<string>>(new Set());
   const { error: showError } = useToast();
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -852,7 +827,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   useEffect(() => {
     if (renameDialogOpen) {
-      setRenameValue(sessionTitle);
+      setRenameValue(stripPastedTags(sessionTitle));
     }
   }, [renameDialogOpen, sessionTitle]);
 
@@ -982,6 +957,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevSessionIdRef = useRef<string | null>(null);
   const [pendingAttachment, setPendingAttachment] = useState<PendingAttachmentState | null>(null);
+  const [appPickerDialogOpen, setAppPickerDialogOpen] = useState(false);
   const isPublicLayout = layout === 'public';
   const activeSessionId = sessionId ?? agentId;
   const layoutAgentId = currentSession?.agentId ?? agentId;
@@ -1634,24 +1610,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return pendingMessages.length > 0 || pendingTools.length > 0;
   }, [streamingOutput]);
 
-  const isSessionActiveFlag = useMemo(() => {
-    if (isChatActive) {
-      return true;
-    }
-    if (loading || hasStreamingOutput || pendingToolApproval) {
-      return true;
-    }
-    if (currentSession?.sessionContext?.hasPendingApproval) {
-      return true;
-    }
-    return false;
-  }, [
-    isChatActive,
-    loading,
-    hasStreamingOutput,
-    pendingToolApproval,
-    currentSession?.sessionContext?.hasPendingApproval,
-  ]);
+  // isSessionActiveFlag determines when the session appears "active" for UI elements like
+  // thinking banner, glow effect, and stop button. Includes pending tool approvals since
+  // the session is paused but still technically active when waiting for user input.
+  const isSessionActiveFlag =
+    isChatActive || loading || Boolean(pendingToolApproval) || hasStreamingOutput;
 
   useEffect(() => {
     if (!timelineContainerRef.current) {
@@ -1755,6 +1718,55 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         sessionDebugLog('📎 Selected file (attachment stub):', file.name, file.type, file.size);
       }
       event.target.value = '';
+    },
+    [showError]
+  );
+
+  const handleSelectAppClick = useCallback(() => {
+    setAppPickerDialogOpen(true);
+  }, []);
+
+  const handleScreenshotCaptured = useCallback(
+    (screenshot: CapturedScreenshot) => {
+      // Convert the base64 screenshot to a File object
+      const byteCharacters = atob(screenshot.data);
+      const byteNumbers = new Array(byteCharacters.length);
+      for (let i = 0; i < byteCharacters.length; i++) {
+        byteNumbers[i] = byteCharacters.charCodeAt(i);
+      }
+      const byteArray = new Uint8Array(byteNumbers);
+      const blob = new Blob([byteArray], { type: screenshot.mimeType });
+
+      // Create a filename based on the app name and window title
+      const sanitizedAppName = screenshot.appName.replace(/[^a-zA-Z0-9]/g, '-');
+      const timestamp = Date.now();
+      const filename = `${sanitizedAppName}-screenshot-${timestamp}.png`;
+
+      const file = new File([blob], filename, { type: screenshot.mimeType });
+
+      // Check file size
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        showError(`Screenshot is too large (${formatFileSize(file.size)}). Maximum size is ${formatFileSize(MAX_ATTACHMENT_BYTES)}.`);
+        return;
+      }
+
+      // Set as pending attachment
+      setPendingAttachment(prev => {
+        if (prev?.previewUrl) {
+          URL.revokeObjectURL(prev.previewUrl);
+        }
+        const previewUrl = URL.createObjectURL(file);
+        return { file, previewUrl };
+      });
+
+      if (ENABLE_SESSION_DEBUG_LOGS) {
+        sessionDebugLog(
+          '📸 Captured app screenshot:',
+          screenshot.appName,
+          screenshot.windowTitle,
+          file.size
+        );
+      }
     },
     [showError]
   );
@@ -1951,10 +1963,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const dockStreamsAvailable = visibleStreams.length > 0;
   const hasMinimizedStreams = minimizedStreams.length > 0;
 
-  // Stop button is available when the session is active according to the SSE stream,
-  // OR when we're in a loading state (user just sent a message and waiting for SSE update).
-  // The SSE stream is the source of truth, but loading provides immediate feedback.
-  const stopAvailable = isChatActive || loading;
+  // Stop button uses the same logic as isSessionActiveFlag to keep UI elements in sync
+  const stopAvailable = isSessionActiveFlag;
 
   // Log sidebar visibility changes
   useEffect(() => {
@@ -2226,9 +2236,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               />
             </div>
 
-            {loading && !pendingToolApproval ? (
-              <ThinkingStatusBanner agentName={resolvedAgentName ?? sessionForTimeline.agentName} />
-            ) : null}
           </div>
         </div>
       </div>
@@ -2285,6 +2292,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           fileInputRef={fileInputRef}
           onFileSelect={handleFileSelect}
           onAttachmentClick={handleAttachmentClick}
+          onSelectAppClick={handleSelectAppClick}
           attachedInput={pendingAttachmentSummary}
           onAttachmentRemove={clearPendingAttachment}
           onAbort={stopAvailable ? abortStreaming : undefined}
@@ -2369,6 +2377,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       isOpen={publishDialogOpen}
       agent={publishAgentConfig}
       onClose={() => setPublishDialogOpen(false)}
+    />
+  );
+
+  const appPickerDialog = (
+    <AppPickerDialog
+      isOpen={appPickerDialogOpen}
+      onClose={() => setAppPickerDialogOpen(false)}
+      onScreenshotCaptured={handleScreenshotCaptured}
     />
   );
 
@@ -2577,7 +2593,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     >
       <div className="space-y-4 text-sm text-slate-200">
         <p>
-          Delete <span className="font-semibold text-white">“{sessionTitle}”</span>? This removes
+          Delete <span className="font-semibold text-white">"{stripPastedTags(sessionTitle)}"</span>? This removes
           the transcript, attachments, recordings, and live-stream assets associated with this
           session.
         </p>
@@ -2740,8 +2756,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   if (!pendingToolApproval) {
                     return;
                   }
-                  void handleRejectTool(pendingToolApproval.id);
-                  setApprovalDialogDismissed(true);
+                  setShowRejectReasonDialog(true);
                 }}
                 disabled={!pendingToolApproval}
               >
@@ -2820,6 +2835,58 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </Dialog>
   ) : null;
 
+  const rejectReasonDialog = showRejectReasonDialog && pendingToolApproval ? (
+    <Dialog
+      isOpen
+      onClose={() => {
+        setShowRejectReasonDialog(false);
+        setRejectReason('');
+      }}
+      title="Reject Tool"
+      maxWidth="md"
+      zIndex={100002}
+    >
+      <div className="space-y-4 text-sm text-blue-50/90">
+        <p className="text-slate-300">
+          Provide an optional reason for rejecting this tool. The reason will be shown to the
+          assistant so it can understand why and adjust its approach.
+        </p>
+        <textarea
+          className="w-full rounded-lg border border-slate-600/60 bg-slate-800/60 px-3 py-2 text-sm text-slate-100 placeholder-slate-400 focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500"
+          rows={3}
+          placeholder="e.g., I don't want to modify that file, try a different approach..."
+          value={rejectReason}
+          onChange={e => setRejectReason(e.target.value)}
+          autoFocus
+        />
+        <div className="flex justify-end gap-3 pt-2">
+          <button
+            type="button"
+            className="rounded-lg border border-slate-600/60 px-4 py-2 text-sm text-slate-200 hover:bg-slate-800/60"
+            onClick={() => {
+              setShowRejectReasonDialog(false);
+              setRejectReason('');
+            }}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="rounded-lg border border-red-500/50 bg-red-500/20 px-4 py-2 text-sm font-semibold text-red-100 hover:bg-red-500/30"
+            onClick={() => {
+              void handleRejectTool(pendingToolApproval.id, rejectReason);
+              setShowRejectReasonDialog(false);
+              setApprovalDialogDismissed(true);
+              setRejectReason('');
+            }}
+          >
+            Reject Tool
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  ) : null;
+
   if (isPublicLayout) {
     return (
       <>
@@ -2845,12 +2912,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           </div>
         ) : null}
         {publishDialog}
+        {appPickerDialog}
         {docsDialog}
         {settingsDialog}
         {renameDialog}
         {deleteDialog}
         {approvalDialog}
         {approveAllWarningDialog}
+        {rejectReasonDialog}
         {activeStreamEntry && !isToolDialogOpen ? (
           <Dialog
             isOpen={true}
@@ -2938,12 +3007,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         : null}
 
       {publishDialog}
+      {appPickerDialog}
       {docsDialog}
       {settingsDialog}
       {renameDialog}
       {deleteDialog}
       {approvalDialog}
       {approveAllWarningDialog}
+      {rejectReasonDialog}
       {activeStreamEntry && !isToolDialogOpen ? (
         <Dialog
           isOpen={true}

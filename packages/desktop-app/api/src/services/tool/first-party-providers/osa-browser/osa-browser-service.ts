@@ -3,164 +3,25 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { promisify } from 'util';
-import { singleton } from 'tsyringe';
+import { container, singleton } from 'tsyringe';
 import { PathManager } from '../../../../utils/path-manager';
+import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
+import { DesktopService } from '../../../core/desktop-service';
+import { OsaWindowRegistry } from '../../../core/osa-window-registry';
+import { BROWSER_COMMANDS, getBrowserAppName } from '../../../core/osa-browser-commands';
 import {
   OSABrowserSession,
   OSABrowserTab,
   OSABrowserType,
-  OSABrowserWindow,
   OSAConsoleLogEntry,
   OSAJavaScriptResult,
   OSANavigationResult,
   OSAScreenshotResult,
   OSAUserActionEntry,
-  BrowserAppleScriptCommands,
 } from './types';
+import { ClickActionType } from '../desktop/types';
 
 const execAsync = promisify(exec);
-
-/**
- * Bundle IDs for supported browsers
- */
-const BROWSER_BUNDLE_IDS: Record<OSABrowserType, string> = {
-  chrome: 'com.google.Chrome',
-  safari: 'com.apple.Safari',
-  firefox: 'org.mozilla.firefox',
-  edge: 'com.microsoft.edgemac',
-};
-
-/**
- * AppleScript command generators for each browser
- */
-const BROWSER_COMMANDS: Record<OSABrowserType, BrowserAppleScriptCommands> = {
-  chrome: {
-    navigateTo: (url: string) =>
-      `tell application "Google Chrome" to set URL of active tab of front window to "${url}"`,
-    getUrl: () => `tell application "Google Chrome" to get URL of active tab of front window`,
-    getTitle: () => `tell application "Google Chrome" to get title of active tab of front window`,
-    executeJs: (code: string) =>
-      `tell application "Google Chrome" to execute front window's active tab javascript "${code.replace(/"/g, '\\"')}"`,
-    getTabs: () =>
-      `tell application "Google Chrome"
-        set tabList to {}
-        repeat with w in windows
-          set winId to id of w
-          set tabIndex to 1
-          repeat with t in tabs of w
-            set end of tabList to {windowId:winId, tabIndex:tabIndex, tabUrl:URL of t, tabTitle:title of t}
-            set tabIndex to tabIndex + 1
-          end repeat
-        end repeat
-        return tabList
-      end tell`,
-    newTab: (url?: string) =>
-      url
-        ? `tell application "Google Chrome" to tell front window to make new tab with properties {URL:"${url}"}`
-        : `tell application "Google Chrome" to tell front window to make new tab`,
-    closeTab: () => `tell application "Google Chrome" to close active tab of front window`,
-    switchTab: (index: number) =>
-      `tell application "Google Chrome" to set active tab index of front window to ${index}`,
-    activate: () => `tell application "Google Chrome" to activate`,
-    isLoading: () =>
-      `tell application "Google Chrome" to get loading of active tab of front window`,
-    enableJsAccess: () =>
-      `tell application "System Events"
-        tell process "Google Chrome"
-          click menu item "Developer" of menu "View" of menu bar 1
-          delay 0.3
-          click menu item "Allow JavaScript from Apple Events" of menu "Developer" of menu item "Developer" of menu "View" of menu bar 1
-        end tell
-      end tell`,
-  },
-  safari: {
-    navigateTo: (url: string) =>
-      `tell application "Safari" to set URL of current tab of front window to "${url}"`,
-    getUrl: () => `tell application "Safari" to get URL of current tab of front window`,
-    getTitle: () => `tell application "Safari" to get name of current tab of front window`,
-    executeJs: (code: string) =>
-      `tell application "Safari" to do JavaScript "${code.replace(/"/g, '\\"')}" in current tab of front window`,
-    getTabs: () =>
-      `tell application "Safari"
-        set tabList to {}
-        repeat with w in windows
-          set winId to id of w
-          set tabIndex to 1
-          repeat with t in tabs of w
-            set end of tabList to {windowId:winId, tabIndex:tabIndex, tabUrl:URL of t, tabTitle:name of t}
-            set tabIndex to tabIndex + 1
-          end repeat
-        end repeat
-        return tabList
-      end tell`,
-    newTab: (url?: string) =>
-      url
-        ? `tell application "Safari" to tell front window to set current tab to (make new tab with properties {URL:"${url}"})`
-        : `tell application "Safari" to tell front window to set current tab to (make new tab)`,
-    closeTab: () => `tell application "Safari" to close current tab of front window`,
-    switchTab: (index: number) =>
-      `tell application "Safari" to set current tab of front window to tab ${index} of front window`,
-    activate: () => `tell application "Safari" to activate`,
-    isLoading: () =>
-      // Safari doesn't have a direct loading property, check via JS
-      `tell application "Safari" to do JavaScript "document.readyState !== 'complete'" in current tab of front window`,
-  },
-  firefox: {
-    navigateTo: (url: string) => `tell application "Firefox" to open location "${url}"`,
-    getUrl: () =>
-      // Firefox has limited AppleScript support
-      `tell application "System Events" to tell process "Firefox" to get value of attribute "AXTitle" of front window`,
-    getTitle: () =>
-      `tell application "System Events" to tell process "Firefox" to get value of attribute "AXTitle" of front window`,
-    executeJs: (_code: string) =>
-      // Firefox doesn't support JS execution via AppleScript
-      `return "Firefox does not support JavaScript execution via AppleScript"`,
-    getTabs: () =>
-      // Firefox has very limited AppleScript support
-      `tell application "System Events" to tell process "Firefox" to get name of every window`,
-    newTab: (url?: string) =>
-      url
-        ? `tell application "Firefox" to open location "${url}"`
-        : `tell application "Firefox" to activate`,
-    closeTab: () =>
-      `tell application "System Events" to tell process "Firefox" to keystroke "w" using command down`,
-    switchTab: (index: number) =>
-      `tell application "System Events" to tell process "Firefox" to keystroke "${index}" using command down`,
-    activate: () => `tell application "Firefox" to activate`,
-    isLoading: () => `return false`,
-  },
-  edge: {
-    navigateTo: (url: string) =>
-      `tell application "Microsoft Edge" to set URL of active tab of front window to "${url}"`,
-    getUrl: () => `tell application "Microsoft Edge" to get URL of active tab of front window`,
-    getTitle: () => `tell application "Microsoft Edge" to get title of active tab of front window`,
-    executeJs: (code: string) =>
-      `tell application "Microsoft Edge" to execute front window's active tab javascript "${code.replace(/"/g, '\\"')}"`,
-    getTabs: () =>
-      `tell application "Microsoft Edge"
-        set tabList to {}
-        repeat with w in windows
-          set winId to id of w
-          set tabIndex to 1
-          repeat with t in tabs of w
-            set end of tabList to {windowId:winId, tabIndex:tabIndex, tabUrl:URL of t, tabTitle:title of t}
-            set tabIndex to tabIndex + 1
-          end repeat
-        end repeat
-        return tabList
-      end tell`,
-    newTab: (url?: string) =>
-      url
-        ? `tell application "Microsoft Edge" to tell front window to make new tab with properties {URL:"${url}"}`
-        : `tell application "Microsoft Edge" to tell front window to make new tab`,
-    closeTab: () => `tell application "Microsoft Edge" to close active tab of front window`,
-    switchTab: (index: number) =>
-      `tell application "Microsoft Edge" to set active tab index of front window to ${index}`,
-    activate: () => `tell application "Microsoft Edge" to activate`,
-    isLoading: () =>
-      `tell application "Microsoft Edge" to get loading of active tab of front window`,
-  },
-};
 
 /**
  * OSA Browser Service - Manages browser automation via AppleScript
@@ -172,12 +33,17 @@ const BROWSER_COMMANDS: Record<OSABrowserType, BrowserAppleScriptCommands> = {
 export class OSABrowserService {
   private sessions: Map<string, OSABrowserSession> = new Map();
   private sessionAliases: Map<string, string> = new Map();
+  private windowRegistry: OsaWindowRegistry;
+  private desktopCapturer?: DesktopCapturerService;
+  private desktopService: DesktopService;
 
   static readonly DEFAULT_TIMEOUT_MS = 30000;
   static readonly IDLE_TIMEOUT_MS = 300000; // 5 minutes
 
   constructor() {
     console.log('🍎 [OSABrowserService] Initialized');
+    this.windowRegistry = container.resolve(OsaWindowRegistry);
+    this.desktopService = container.resolve(DesktopService);
   }
 
   /**
@@ -220,10 +86,10 @@ export class OSABrowserService {
    * Check if a browser is running
    */
   async isBrowserRunning(browserType: OSABrowserType): Promise<boolean> {
-    const bundleId = BROWSER_BUNDLE_IDS[browserType];
+    const appName = getBrowserAppName(browserType);
     try {
       const result = await this.runAppleScript(
-        `tell application "System Events" to (name of processes) contains "${this.getBrowserAppName(browserType)}"`
+        `tell application "System Events" to (name of processes) contains "${appName}"`
       );
       return result.toLowerCase() === 'true';
     } catch {
@@ -232,25 +98,12 @@ export class OSABrowserService {
   }
 
   /**
-   * Get browser app name from type
-   */
-  private getBrowserAppName(browserType: OSABrowserType): string {
-    const names: Record<OSABrowserType, string> = {
-      chrome: 'Google Chrome',
-      safari: 'Safari',
-      firefox: 'Firefox',
-      edge: 'Microsoft Edge',
-    };
-    return names[browserType];
-  }
-
-  /**
    * Launch browser if not running
    */
   async ensureBrowserRunning(browserType: OSABrowserType): Promise<void> {
     const isRunning = await this.isBrowserRunning(browserType);
     if (!isRunning) {
-      const appName = this.getBrowserAppName(browserType);
+      const appName = getBrowserAppName(browserType);
       await this.runAppleScript(`tell application "${appName}" to activate`);
       // Wait for browser to start
       await new Promise(resolve => setTimeout(resolve, 2000));
@@ -295,6 +148,7 @@ export class OSABrowserService {
 
     this.sessions.set(sessionId, session);
     this.sessionAliases.set(internalKey, sessionId);
+    this.windowRegistry.registerSession(sessionId, browserType);
 
     console.log(`🍎 [OSABrowserService] Created session ${sessionId} for ${browserType}`);
     return session;
@@ -374,6 +228,7 @@ export class OSABrowserService {
       session.currentUrl = currentUrl;
       session.currentTitle = title;
       session.lastActivity = Date.now();
+      this.windowRegistry.updateTitleHint(sessionId, title);
 
       // Log user action
       session.userActions.push({
@@ -422,6 +277,8 @@ export class OSABrowserService {
       }
       await new Promise(resolve => setTimeout(resolve, 500));
     }
+
+    throw new Error(`Timed out waiting for ${browserType} to finish loading`);
   }
 
   /**
@@ -545,57 +402,28 @@ export class OSABrowserService {
       });
     }
 
-    // Use Swift/CoreGraphics for clicking
-    const clickScript = this.buildClickScript(x, y, clickType);
-    await this.runSwiftScript(clickScript);
+    const mapped: ClickActionType =
+      clickType === 'right' ? 'right' : clickType === 'double' ? 'double' : 'left';
+    await this.desktopService.click(x, y, mapped);
   }
 
-  /**
-   * Build Swift script for mouse click
-   */
-  private buildClickScript(x: number, y: number, clickType: string): string {
-    const buttonType = clickType === 'right' ? '.right' : '.left';
-    const clickCount = clickType === 'double' ? 2 : 1;
-
-    return `
-import Cocoa
-
-let point = CGPoint(x: ${x}, y: ${y})
-
-// Move cursor
-CGWarpMouseCursorPosition(point)
-usleep(50000) // 50ms delay
-
-// Create and post mouse events
-for _ in 1...${clickCount} {
-  if let mouseDown = CGEvent(mouseEventSource: nil, mouseType: ${buttonType === '.right' ? '.rightMouseDown' : '.leftMouseDown'}, mouseCursorPosition: point, mouseButton: ${buttonType}) {
-    mouseDown.post(tap: .cghidEventTap)
-  }
-  usleep(50000)
-  if let mouseUp = CGEvent(mouseEventSource: nil, mouseType: ${buttonType === '.right' ? '.rightMouseUp' : '.leftMouseUp'}, mouseCursorPosition: point, mouseButton: ${buttonType}) {
-    mouseUp.post(tap: .cghidEventTap)
-  }
-  ${clickType === 'double' ? 'usleep(100000)' : ''}
-}
-`;
-  }
-
-  /**
-   * Run Swift script via swift command
-   */
-  private async runSwiftScript(script: string, timeoutMs: number = 5000): Promise<string> {
-    const tempFile = `/tmp/osa-browser-script-${Date.now()}.swift`;
-    try {
-      fs.writeFileSync(tempFile, script);
-      const { stdout } = await execAsync(`swift ${tempFile}`, { timeout: timeoutMs });
-      return stdout.trim();
-    } finally {
-      try {
-        fs.unlinkSync(tempFile);
-      } catch {
-        // Ignore cleanup errors
-      }
+  private getDesktopCapturer(): DesktopCapturerService {
+    if (!this.desktopCapturer) {
+      this.desktopCapturer = container.resolve(DesktopCapturerService);
     }
+    return this.desktopCapturer;
+  }
+
+  private parseWindowNumericId(id?: string): number | null {
+    if (!id) {
+      return null;
+    }
+    const parts = id.split(':');
+    if (parts.length < 2) {
+      return null;
+    }
+    const numeric = Number.parseInt(parts[1], 10);
+    return Number.isFinite(numeric) ? numeric : null;
   }
 
   /**
@@ -612,9 +440,7 @@ for _ in 1...${clickCount} {
       });
     }
 
-    // Use AppleScript for typing
-    const escapedText = text.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-    await this.runAppleScript(`tell application "System Events" to keystroke "${escapedText}"`);
+    await this.desktopService.type(text, delayMs);
   }
 
   /**
@@ -658,25 +484,13 @@ for _ in 1...${clickCount} {
       });
     }
 
-    // Use AppleScript scroll
     if (deltaY !== 0) {
-      const scrollAmount = Math.abs(deltaY);
       const direction = deltaY > 0 ? 'down' : 'up';
-      // Use arrow keys to scroll
-      const keyCode = direction === 'down' ? 125 : 126;
-      const scrollSteps = Math.ceil(scrollAmount / 100);
-      for (let i = 0; i < scrollSteps; i++) {
-        await this.runAppleScript(`tell application "System Events" to key code ${keyCode}`);
-      }
+      await this.desktopService.scroll(Math.abs(deltaY), direction);
     }
     if (deltaX !== 0) {
-      const scrollAmount = Math.abs(deltaX);
       const direction = deltaX > 0 ? 'right' : 'left';
-      const keyCode = direction === 'right' ? 124 : 123;
-      const scrollSteps = Math.ceil(scrollAmount / 100);
-      for (let i = 0; i < scrollSteps; i++) {
-        await this.runAppleScript(`tell application "System Events" to key code ${keyCode}`);
-      }
+      await this.desktopService.scroll(Math.abs(deltaX), direction);
     }
   }
 
@@ -696,7 +510,17 @@ for _ in 1...${clickCount} {
     }
 
     try {
-      const appName = this.getBrowserAppName(browserType);
+      const captureTarget = await this.windowRegistry.getDesktopCaptureTarget(sessionId, {
+        titleHint: session.currentTitle,
+      });
+
+      if (!captureTarget) {
+        return {
+          success: false,
+          error: 'Browser window not found. Bring the window to the foreground and try again.',
+        };
+      }
+
       const timestamp = Date.now();
       const screenshotDir = path.join(
         PathManager.getUserDataPath(),
@@ -710,13 +534,23 @@ for _ in 1...${clickCount} {
       fs.mkdirSync(screenshotDir, { recursive: true });
       const screenshotPath = path.join(screenshotDir, `screenshot-${timestamp}.png`);
 
-      // Get window ID and capture
-      const windowId = await this.runAppleScript(
-        `tell application "${appName}" to get id of front window`
+      const desktopCapturer = this.getDesktopCapturer();
+      const windowNumericId = this.parseWindowNumericId(captureTarget.id);
+      await desktopCapturer.captureWindowScreenshot(
+        {
+          id: captureTarget.id,
+          numericId: windowNumericId ?? undefined,
+          bundleId: captureTarget.bundleId,
+          appName: captureTarget.appName,
+          title: captureTarget.title,
+          bounds: captureTarget.bounds,
+        },
+        screenshotPath,
+        {
+          format: 'png',
+          allowFocus: false,
+        }
       );
-
-      // Use screencapture command
-      await execAsync(`screencapture -l ${windowId} -o "${screenshotPath}"`);
 
       session.lastActivity = Date.now();
 
@@ -726,6 +560,7 @@ for _ in 1...${clickCount} {
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
+      this.windowRegistry.invalidate(sessionId);
       return {
         success: false,
         error: errorMessage,
@@ -742,7 +577,9 @@ for _ in 1...${clickCount} {
   ): Promise<OSABrowserTab[]> {
     try {
       const commands = BROWSER_COMMANDS[browserType];
-      const result = await this.runAppleScript(commands.getTabs());
+      if (commands.getTabs) {
+        await this.runAppleScript(commands.getTabs());
+      }
 
       // Parse the AppleScript result (it returns a list of records)
       // This is a simplified parser - real implementation would need proper parsing
@@ -779,7 +616,11 @@ for _ in 1...${clickCount} {
     browserType: OSABrowserType = 'chrome'
   ): Promise<void> {
     const commands = BROWSER_COMMANDS[browserType];
-    await this.runAppleScript(commands.newTab(url));
+    const newTabCommand = commands.newTab;
+    if (!newTabCommand) {
+      throw new Error(`${browserType} does not support opening new tabs via AppleScript.`);
+    }
+    await this.runAppleScript(newTabCommand(url));
 
     const session = this.sessions.get(sessionId);
     if (session) {
@@ -797,7 +638,11 @@ for _ in 1...${clickCount} {
    */
   async closeTab(sessionId: string, browserType: OSABrowserType = 'chrome'): Promise<void> {
     const commands = BROWSER_COMMANDS[browserType];
-    await this.runAppleScript(commands.closeTab());
+    const closeTabCommand = commands.closeTab;
+    if (!closeTabCommand) {
+      throw new Error(`${browserType} does not support closing tabs via AppleScript.`);
+    }
+    await this.runAppleScript(closeTabCommand());
 
     const session = this.sessions.get(sessionId);
     if (session) {
@@ -818,7 +663,11 @@ for _ in 1...${clickCount} {
     browserType: OSABrowserType = 'chrome'
   ): Promise<void> {
     const commands = BROWSER_COMMANDS[browserType];
-    await this.runAppleScript(commands.switchTab(tabIndex));
+    const switchTabCommand = commands.switchTab;
+    if (!switchTabCommand) {
+      throw new Error(`${browserType} does not support switching tabs via AppleScript.`);
+    }
+    await this.runAppleScript(switchTabCommand(tabIndex));
 
     const session = this.sessions.get(sessionId);
     if (session) {
@@ -859,6 +708,7 @@ for _ in 1...${clickCount} {
       }
     }
 
+    this.windowRegistry.clearSession(sessionId);
     console.log(`🍎 [OSABrowserService] Closed session ${sessionId}`);
   }
 

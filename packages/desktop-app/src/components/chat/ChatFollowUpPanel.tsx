@@ -1,9 +1,18 @@
-import { type ChangeEvent, type KeyboardEvent, type RefObject, memo, useState } from 'react';
+import {
+  type ChangeEvent,
+  type KeyboardEvent,
+  type RefObject,
+  memo,
+  useState,
+  useRef,
+  useEffect,
+} from 'react';
 
 import type { Provider, SessionQueuedMessage } from '@aglit-ai/types';
-import { ListChecks, Loader2, Mic, Paperclip, Send, Square, X } from 'lucide-react';
+import { ListChecks, Loader2, Mic, Paperclip, Send, Square, X, Upload, Monitor } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
+import { PastedContentInput } from './PastedContentInput';
 
 interface ProviderOption {
   value: Provider;
@@ -25,6 +34,7 @@ interface ChatFollowUpPanelProps {
   fileInputRef: RefObject<HTMLInputElement | null>;
   onFileSelect: (event: ChangeEvent<HTMLInputElement>) => void;
   onAttachmentClick: () => void;
+  onSelectAppClick?: () => void;
   attachedInput?: {
     name: string;
     sizeLabel?: string | null;
@@ -59,6 +69,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   fileInputRef,
   onFileSelect,
   onAttachmentClick,
+  onSelectAppClick,
   attachedInput,
   onAttachmentRemove,
   onAbort,
@@ -77,7 +88,44 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   queuedPendingCount = 0,
 }: ChatFollowUpPanelProps) {
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
+  const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
+  const attachmentMenuRef = useRef<HTMLDivElement>(null);
   const hasAttachment = Boolean(attachedInput);
+
+  // Close attachment menu when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (attachmentMenuRef.current && !attachmentMenuRef.current.contains(event.target as Node)) {
+        setAttachmentMenuOpen(false);
+      }
+    };
+
+    if (attachmentMenuOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [attachmentMenuOpen]);
+
+  const handleAttachmentButtonClick = () => {
+    // If onSelectAppClick is available, show the menu; otherwise, directly open file picker
+    if (onSelectAppClick) {
+      setAttachmentMenuOpen(prev => !prev);
+    } else {
+      onAttachmentClick();
+    }
+  };
+
+  const handleUploadFileClick = () => {
+    setAttachmentMenuOpen(false);
+    onAttachmentClick();
+  };
+
+  const handleSelectAppClick = () => {
+    setAttachmentMenuOpen(false);
+    onSelectAppClick?.();
+  };
 
   const textareaBaseClasses =
     'w-full bg-slate-700/40 border border-slate-500/50 rounded-xl text-sm text-slate-50 placeholder-slate-200/80 focus:outline-none focus:border-sky-400/70 focus:ring-2 focus:ring-sky-500/30 resize-none shadow-inner transition-colors pointer-events-auto';
@@ -115,7 +163,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
     }
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // Enter without Shift sends the message
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
@@ -125,7 +173,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
         queueCurrentMessage();
       }
     }
-    // Shift+Enter allows new line (default textarea behavior)
+    // Shift+Enter allows new line (handled by PastedContentInput)
   };
 
   const formatTimestamp = (value: string) => {
@@ -207,9 +255,9 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
           </div>
         )}
         <div className="relative">
-          <textarea
+          <PastedContentInput
             value={followUpMessage}
-            onChange={event => onMessageChange(event.target.value)}
+            onChange={onMessageChange}
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
             className={`${textareaBaseClasses} ${textareaSizeClasses}`}
@@ -226,23 +274,47 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
           <div className="pointer-events-auto absolute bottom-0 left-0 h-16 z-40" />
 
           <div className="pointer-events-none absolute bottom-4 left-3 z-50 flex items-center gap-2">
-            <button
-              onClick={onAttachmentClick}
-              disabled={isSending || isStreaming}
-              className={`pointer-events-auto relative inline-flex h-9 w-9 items-center justify-center rounded-full border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
-                hasAttachment
-                  ? 'border-sky-400/70 bg-sky-500/20 text-sky-100 shadow-[0_0_14px_rgba(56,189,248,0.35)] hover:bg-sky-500/30 hover:text-white'
-                  : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
-              }`}
-              type="button"
-              aria-label="Attach file"
-              title="Attach file"
-            >
-              <Paperclip size={16} />
-              {hasAttachment ? (
-                <span className="absolute -right-1 -top-1 inline-flex h-2.5 w-2.5 rounded-full bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.55)]" />
-              ) : null}
-            </button>
+            <div ref={attachmentMenuRef} className="relative">
+              <button
+                onClick={handleAttachmentButtonClick}
+                disabled={isSending || isStreaming}
+                className={`pointer-events-auto relative inline-flex h-9 w-9 items-center justify-center rounded-full border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+                  hasAttachment || attachmentMenuOpen
+                    ? 'border-sky-400/70 bg-sky-500/20 text-sky-100 shadow-[0_0_14px_rgba(56,189,248,0.35)] hover:bg-sky-500/30 hover:text-white'
+                    : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
+                }`}
+                type="button"
+                aria-label="Attach content"
+                title="Attach content"
+              >
+                <Paperclip size={16} />
+                {hasAttachment ? (
+                  <span className="absolute -right-1 -top-1 inline-flex h-2.5 w-2.5 rounded-full bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.55)]" />
+                ) : null}
+              </button>
+
+              {/* Attachment dropdown menu */}
+              {attachmentMenuOpen && onSelectAppClick && (
+                <div className="pointer-events-auto absolute bottom-full left-0 mb-2 w-48 rounded-lg border border-slate-600/60 bg-slate-800/95 shadow-[0_0_20px_rgba(0,0,0,0.4)] backdrop-blur-sm overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={handleUploadFileClick}
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
+                  >
+                    <Upload size={16} className="text-sky-300" />
+                    Upload File
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSelectAppClick}
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
+                  >
+                    <Monitor size={16} className="text-sky-300" />
+                    Capture App
+                  </button>
+                </div>
+              )}
+            </div>
             {onQueueClick ? (
               <button
                 onClick={handleQueueButton}

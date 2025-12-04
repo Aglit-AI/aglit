@@ -130,6 +130,14 @@ const PROVIDER_ICONS: Record<Provider, ReturnType<typeof require>> = {
   mock: require('./assets/icon.png'),
 };
 
+// Strip <x_aglit_ai_pasted> tags from text (used in chat input for pill rendering)
+const stripPastedTags = (text: string): string => {
+  if (!text) return text;
+  return text
+    .replace(/<x_aglit_ai_pasted>/g, '')
+    .replace(/<\/x_aglit_ai_pasted>/g, '');
+};
+
 // Function to detect if we're on a tablet
 const isTablet = () => {
   const { width, height } = Dimensions.get('window');
@@ -3676,7 +3684,7 @@ true;
                             title: result.title,
                             lastActivity: result.lastActivity,
                             messageCount: 0,
-                            preview: result.snippet.replace(/<\/?mark>/g, ''),
+                            preview: stripPastedTags(result.snippet.replace(/<\/?mark>/g, '')),
                           };
                           openConversationChat(summary);
                           clearSearch();
@@ -3688,7 +3696,7 @@ true;
                         <View style={styles.menuItemContent}>
                           <Text style={styles.menuItemTitle}>{result.title}</Text>
                           <Text style={styles.menuItemSubtitle} numberOfLines={2}>
-                            {result.snippet.replace(/<\/?mark>/g, '')}
+                            {stripPastedTags(result.snippet.replace(/<\/?mark>/g, ''))}
                           </Text>
                           <View style={styles.menuItemMetaRow}>
                             <Text style={styles.menuItemMeta}>
@@ -3758,7 +3766,7 @@ true;
                               {conversation.title || conversation.agentName || 'Untitled chat'}
                             </Text>
                             <Text style={styles.menuItemSubtitle} numberOfLines={2}>
-                              {conversation.preview || 'Continue the conversation from any device.'}
+                              {stripPastedTags(conversation.preview || '') || 'Continue the conversation from any device.'}
                             </Text>
                             <View style={styles.menuItemMetaRow}>
                               <Text style={styles.menuItemMeta}>

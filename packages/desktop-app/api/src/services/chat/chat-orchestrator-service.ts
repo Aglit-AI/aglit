@@ -601,6 +601,22 @@ async function stopLiveStreamsForSession(agentId: string, sessionId: string): Pr
       }
     }
 
+    const desktopCapturerService = container.isRegistered('DesktopCapturerService')
+      ? container.resolve<DesktopCapturerService>('DesktopCapturerService')
+      : container.isRegistered(DesktopCapturerService)
+        ? container.resolve(DesktopCapturerService)
+        : null;
+    if (desktopCapturerService) {
+      try {
+        await desktopCapturerService.stopCapturesForSession(sessionId);
+      } catch (error) {
+        console.warn(
+          `⚠️ [stopLiveStreamsForSession] Failed to stop DesktopCapturer sessions for ${sessionId}:`,
+          error
+        );
+      }
+    }
+
     // Stop browser capture streams
     const browserService = container.isRegistered(BrowserService)
       ? container.resolve(BrowserService)
@@ -624,6 +640,51 @@ async function stopLiveStreamsForSession(agentId: string, sessionId: string): Pr
       `⚠️ [stopLiveStreamsForSession] Error during cleanup for session ${sessionId}:`,
       error
     );
+  }
+}
+
+async function adjustDesktopCapturesForSession(
+  agentId: string,
+  sessionId: string,
+  shouldPause: boolean
+): Promise<void> {
+  // Pause/resume DesktopService-managed capture loops first
+  try {
+    const desktopService = container.isRegistered(DesktopService)
+      ? container.resolve(DesktopService)
+      : null;
+    if (desktopService) {
+      if (shouldPause) {
+        await desktopService.pauseDesktopStreamsForSession(agentId, sessionId);
+      } else {
+        await desktopService.resumeDesktopStreamsForSession(agentId, sessionId);
+      }
+    }
+  } catch (error) {
+    console.warn(
+      `⚠️ [ChatOrchestratorService] Failed to ${shouldPause ? 'pause' : 'resume'} desktop streams for session ${sessionId}:`,
+      error
+    );
+  }
+
+  // Also stop any DesktopCapturerService sessions when pausing to prevent orphaned capture loops
+  if (shouldPause) {
+    try {
+      const desktopCapturerService = container.isRegistered('DesktopCapturerService')
+        ? container.resolve<DesktopCapturerService>('DesktopCapturerService')
+        : container.isRegistered(DesktopCapturerService)
+          ? container.resolve(DesktopCapturerService)
+          : null;
+
+      if (desktopCapturerService) {
+        await desktopCapturerService.stopCapturesForSession(sessionId);
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [ChatOrchestratorService] Failed to stop DesktopCapturer sessions for ${sessionId}:`,
+        error
+      );
+    }
   }
 }
 
@@ -674,7 +735,7 @@ export function getProviderInvocationEntry(
 export function isSessionActive(sessionId: string): boolean {
   for (const entry of activeProviderInvocations.values()) {
     if (entry.sessionId === sessionId) {
-      return entry.status === 'active';
+      return entry.status === 'active' && !entry.hasPendingApproval;
     }
   }
   return false;
@@ -687,12 +748,26 @@ export function isSessionActive(sessionId: string): boolean {
 export function setSessionPendingApproval(sessionId: string, hasPendingApproval: boolean): boolean {
   for (const entry of activeProviderInvocations.values()) {
     if (entry.sessionId === sessionId) {
+      if (entry.hasPendingApproval === hasPendingApproval) {
+        return true;
+      }
       entry.hasPendingApproval = hasPendingApproval;
       // Broadcast the change to SSE clients
       notifyActiveSessionsChanged('session-refresh');
+      if (entry.agentId) {
+        void adjustDesktopCapturesForSession(entry.agentId, sessionId, hasPendingApproval);
+      }
       return true;
     }
   }
+  // Session not found in active registry (may have been closed/restarted).
+  // Still broadcast the change so any UI listeners can update their state.
+  // This is important for approvals that happen after app restart when the
+  // session is no longer in activeProviderInvocations but the approval was persisted.
+  console.log(
+    `ℹ️ [ChatOrchestratorService] setSessionPendingApproval: session ${sessionId} not in active registry, broadcasting anyway`
+  );
+  notifyActiveSessionsChanged('session-refresh');
   return false;
 }
 

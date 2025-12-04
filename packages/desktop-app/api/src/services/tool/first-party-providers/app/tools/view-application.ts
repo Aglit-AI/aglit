@@ -25,12 +25,6 @@ interface AppViewWindow {
   bounds: { x: number; y: number; width: number; height: number };
   screenshotPath: string;
   screenshotUri: string;
-  vision: {
-    indexPath: string;
-    indexUri: string;
-    status: string;
-    elementCount: number;
-  } | null;
 }
 
 export class AppViewTool extends BaseDesktopTool {
@@ -47,11 +41,11 @@ export class AppViewTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Capture screenshots of macOS app windows with visual element detection. Returns structured JSON with window data, screenshot paths, and vision analysis results.\n\nNote: System-level dialogs (file pickers, permission prompts, system preferences) may not be captured by app tools. For these, use desktop tools (p1_desktop_view) which capture the entire screen.';
+    return 'Capture screenshots of macOS app windows and return structured JSON with window data and screenshot paths.\n\nNote: System-level dialogs (file pickers, permission prompts, system preferences) may not be captured by app tools. For these, use desktop tools (p1_desktop_view) which capture the entire screen.';
   }
 
   get shortDescription(): string {
-    return 'Mac app screenshot with element detection';
+    return 'Mac app screenshots with metadata';
   }
 
   get categories(): string[] {
@@ -81,18 +75,6 @@ export class AppViewTool extends BaseDesktopTool {
           description: 'Screenshot format (default: webp).',
           default: 'webp',
         },
-        skipVision: {
-          type: 'boolean',
-          description:
-            'Skip visual element detection (vision/OCR) for faster execution. Default: false.',
-          default: false,
-        },
-        deferVision: {
-          type: 'boolean',
-          description:
-            'Return screenshot immediately and process vision in background. Default: false.',
-          default: false,
-        },
       },
       required: ['bundleId'],
     };
@@ -119,8 +101,6 @@ export class AppViewTool extends BaseDesktopTool {
     }
 
     const bundleId: string = args.bundleId;
-    const skipVision = args.skipVision === true;
-    const deferVision = args.deferVision === true;
 
     let appName: string | null = null;
     let streamErrorMarked = false;
@@ -197,14 +177,10 @@ export class AppViewTool extends BaseDesktopTool {
             recordLatest: index === 0,
             sessionDirs,
             allowFocus: true,
-            generateVision: !skipVision,
-            deferVision,
             dimensions: { width: 1280 },
           });
           console.log(
-            `[Perf] Screenshot capture took ${(performance.now() - screenshotStart).toFixed(2)}ms for window ${window.id} (vision: ${
-              skipVision ? 'skipped' : deferVision ? 'deferred' : 'active'
-            })`
+            `[Perf] Screenshot capture took ${(performance.now() - screenshotStart).toFixed(2)}ms for window ${window.id}`
           );
 
           captures.push({
@@ -271,22 +247,11 @@ export class AppViewTool extends BaseDesktopTool {
           isFrontmost: capture.isFrontmost,
           bounds: capture.bounds,
           screenshotPath: capture.screenshot.screenshotPath,
-          screenshotUri:
-            capture.screenshot.screenshotSessionAssetUri ??
-            this.toSessionAssetUri(capture.screenshot.screenshotPath) ??
-            capture.screenshot.screenshotPath,
-          vision: capture.screenshot.vision
-            ? {
-                indexPath: capture.screenshot.vision.indexPath,
-                indexUri:
-                  capture.screenshot.vision.sessionAssetUri ??
-                  this.toSessionAssetUri(capture.screenshot.vision.indexPath) ??
-                  capture.screenshot.vision.indexPath,
-                status: capture.screenshot.vision.payload.analysisSummary.status,
-                elementCount: capture.screenshot.vision.payload.elements.length,
-              }
-            : null,
-        })),
+        screenshotUri:
+          capture.screenshot.screenshotSessionAssetUri ??
+          this.toSessionAssetUri(capture.screenshot.screenshotPath) ??
+          capture.screenshot.screenshotPath,
+      })),
         failedWindows: failures,
       };
 

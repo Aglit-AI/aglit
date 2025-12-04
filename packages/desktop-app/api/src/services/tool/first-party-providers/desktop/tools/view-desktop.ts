@@ -2,7 +2,6 @@ import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
 import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
-import type { ScreenVisionPayload } from '../../../../vision/screen-vision-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool, extractReasonFromArgs } from '../base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../constants';
@@ -22,11 +21,11 @@ export class DesktopViewTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Capture screenshots of all desktop displays with visual element detection. Returns structured UI data (index.json) without AI analysis. Use this for fast snapshots when you need element coordinates but not LLM interpretation.';
+    return 'Capture screenshots of all desktop displays for quick UI snapshots. Returns structured metadata with screenshot paths for each display.';
   }
 
   get shortDescription(): string {
-    return 'Desktop screenshot with element detection';
+    return 'Desktop screenshots for all displays';
   }
 
   get categories(): string[] {
@@ -227,11 +226,6 @@ export class DesktopViewTool extends BaseDesktopTool {
         screenshotPath: string;
         artifactPath?: string;
         screenshotSessionAssetUri?: string;
-        vision?: {
-          indexPath: string;
-          sessionAssetUri?: string;
-          payload: ScreenVisionPayload;
-        } | null;
       };
     }>;
 
@@ -252,15 +246,6 @@ export class DesktopViewTool extends BaseDesktopTool {
             screenshotPath: capture.screenshotPath,
             artifactPath: capture.artifactPath,
             screenshotSessionAssetUri: capture.screenshotSessionAssetUri,
-            vision: capture.vision
-              ? {
-                  indexPath: capture.vision.indexPath,
-                  sessionAssetUri:
-                    capture.vision.sessionAssetUri ??
-                    this.toSessionAssetUri(capture.vision.indexPath),
-                  payload: capture.vision.payload,
-                }
-              : null,
           },
         });
       } catch (error: any) {
@@ -282,7 +267,6 @@ export class DesktopViewTool extends BaseDesktopTool {
       const bounds = capture.bounds;
       const screenshotRef = capture.screenshot.screenshotPath ?? 'Unavailable';
       const label = capture.primary ? ' (Primary)' : '';
-      const visionIndexPath = capture.screenshot.vision?.indexPath ?? null;
       lines.push(`**Display ${capture.displayId}${label}**`);
       lines.push(
         `- Bounds: x:${bounds.x}, y:${bounds.y}, width:${bounds.width}, height:${bounds.height}`
@@ -290,9 +274,6 @@ export class DesktopViewTool extends BaseDesktopTool {
       if (screenshotRef) {
         lines.push(`- Screenshot: \`${screenshotRef}\``);
         lines.push('  ℹ️ Screenshot stored under session assets for manual review if needed.');
-      }
-      if (visionIndexPath) {
-        lines.push(`- Elements JSON: \`${visionIndexPath}\``);
       }
       lines.push('');
     }

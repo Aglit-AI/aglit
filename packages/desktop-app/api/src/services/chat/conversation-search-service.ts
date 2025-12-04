@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { stripPastedTags } from '../../utils/text-utils';
 
 const VERBOSE_SEARCH_LOGS = process.env.AGLIT_VERBOSE_SEARCH_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_SEARCH_LOGS
@@ -313,12 +314,12 @@ export class ConversationSearchService {
             continue;
           }
 
-          // Extract content from messages
+          // Extract content from messages (strip pasted content tags)
           if (entry.content) {
             if (typeof entry.content === 'string') {
-              textParts.push(entry.content);
+              textParts.push(stripPastedTags(entry.content));
             } else if (typeof entry.content === 'object' && entry.content.content) {
-              textParts.push(String(entry.content.content));
+              textParts.push(stripPastedTags(String(entry.content.content)));
             }
           }
 
@@ -385,7 +386,7 @@ export class ConversationSearchService {
           try {
             const entry = JSON.parse(line);
             if (entry.role === 'user' && entry.content && typeof entry.content === 'string') {
-              const preview = entry.content.trim().split(/\s+/).slice(0, 6).join(' ');
+              const preview = stripPastedTags(entry.content).trim().split(/\s+/).slice(0, 6).join(' ');
               if (preview.length > 0) {
                 title = preview.length > 50 ? preview.substring(0, 50) + '...' : preview;
               }

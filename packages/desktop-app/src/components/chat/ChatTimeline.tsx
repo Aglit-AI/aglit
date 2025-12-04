@@ -45,6 +45,7 @@ import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
 } from './FormattedToolRequestAndResponse';
+import { stripPastedTags } from './PastedContentInput';
 
 const resolveToolExecutionKey = (execution: ToolExecutionRecord, fallback: string): string => {
   if (execution && typeof execution.id === 'string' && execution.id.trim().length > 0) {
@@ -294,7 +295,10 @@ const doesExecutionMatchPendingApproval = (
   return false;
 };
 
-const aggregateToolsForChain = (messages: AssistantChainMessage[]): ToolExecutionRecord[] => {
+/**
+ * Aggregate all tools from chain messages, deduplicating by tool execution key.
+ */
+const aggregateToolsFromChain = (messages: AssistantChainMessage[]): ToolExecutionRecord[] => {
   if (!messages || messages.length === 0) {
     return [];
   }
@@ -376,8 +380,10 @@ const collapseAssistantTimelineItems = (timelineItems: ChatTimelineItem[]): Chat
       ...message,
       tools: Array.isArray(message.tools) ? [...(message.tools as ToolExecutionRecord[])] : [],
     }));
-    const aggregatedTools = aggregateToolsForChain(chainMessages);
     const latestMessage = latestEntry.data as AssistantChainMessage;
+    // Aggregate all tools from the chain to show on the card
+    // This ensures tools don't disappear when new messages stream in
+    const aggregatedTools = aggregateToolsFromChain(chainSnapshots);
     const decoratedMessage: AssistantMessageWithChain = {
       ...latestMessage,
       tools: aggregatedTools,
@@ -944,7 +950,7 @@ const MessageItem = memo(
       isAssistantMessage && isSameAssistantMessage(message, latestAssistantMessage)
     );
     const isCardInteractive = Boolean(isAssistantMessage && onAssistantCardClick);
-    const messageText =
+    const rawMessageText =
       typeof message.content === 'string'
         ? message.content
         : Array.isArray(message.content)
@@ -953,6 +959,8 @@ const MessageItem = memo(
               .map((item: any) => item.text)
               .join('\n')
           : '';
+    // Strip <x_aglit_ai_pasted> tags for display (used in input pills)
+    const messageText = stripPastedTags(rawMessageText);
     const isSyntheticAssistant =
       isAssistantMessage &&
       Boolean(
@@ -3259,13 +3267,45 @@ export const ChatTimeline = memo(function ChatTimeline({
     );
   }
 
+  // Thinking banner shown at bottom of timeline when session is active
+  const thinkingBannerElement = showStreamingBanner ? (
+    <div className="mt-4 flex w-full justify-start px-1 sm:px-3 pb-4">
+      <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+        <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
+          <Bot size={14} className="text-emerald-400" />
+          <span className="text-xs font-semibold uppercase text-emerald-300">
+            {derivedAgentName}
+          </span>
+          <span className="text-xs text-emerald-200/80">thinking…</span>
+          <span className="ml-auto flex gap-1">
+            <span
+              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+              style={{ animationDelay: '0ms' }}
+            />
+            <span
+              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+              style={{ animationDelay: '150ms' }}
+            />
+            <span
+              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+              style={{ animationDelay: '300ms' }}
+            />
+          </span>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <Fragment>
       <div
         ref={attachScrollContainer}
         className="session-timeline-virtuoso h-full w-full overflow-y-auto"
       >
-        <div className="flex flex-col">{renderedItems}</div>
+        <div className="flex flex-col">
+          {renderedItems}
+          {thinkingBannerElement}
+        </div>
       </div>
 
       {/* Assistant Chain Dialog */}
