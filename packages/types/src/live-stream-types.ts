@@ -103,6 +103,15 @@ export type WellKnownAppId = (typeof WELL_KNOWN_APP_IDS)[keyof typeof WELL_KNOWN
 
 const WELL_KNOWN_APP_ID_SET = new Set<string>(Object.values(WELL_KNOWN_APP_IDS));
 
+/**
+ * Minimal window identity information produced by capture/automation services.
+ * Live stream controller hydrates missing app/window names before broadcasting.
+ */
+export type WindowIdentitySeed = Omit<WindowIdentity, 'appName' | 'windowName'> & {
+  appName?: string;
+  windowName?: string;
+};
+
 /** Check if appId is a well-known system type */
 export const isWellKnownAppId = (appId: string): appId is WellKnownAppId =>
   WELL_KNOWN_APP_ID_SET.has(appId);
@@ -910,6 +919,26 @@ export interface LiveStream {
   type?: LiveStreamType | string;
 }
 
+/**
+ * Payload accepted when publishing a live stream event.
+ * Only streamId is required; all other fields are hydrated by the controller.
+ */
+export type LiveStreamPublishPayload = Partial<Omit<LiveStream, 'sessionId' | 'agentId'>> & {
+  streamId: string;
+  sessionId: string;
+  agentId: string;
+};
+
+/**
+ * Payload accepted when persisting live stream snapshots.
+ * Controller fills missing metadata (app/window identity, timestamps) before storage.
+ */
+export type LiveStreamSnapshotPayload = Partial<Omit<LiveStream, 'sessionId' | 'agentId'>> & {
+  streamId: string;
+  sessionId: string;
+  agentId: string;
+};
+
 export interface LiveStreamEventEnvelope {
   sessionId: string;
   agentId: string;
@@ -939,7 +968,7 @@ export interface LiveStreamSnapshotPersistRequest {
   sessionId?: string | null;
   streamId?: string | null;
   streamType: ManagedStreamType;
-  snapshot: LiveStream;
+  snapshot: LiveStreamSnapshotPayload;
 }
 
 /**
@@ -949,7 +978,7 @@ export interface LiveStreamController {
   publishEvent(
     agentId?: string | null,
     sessionId?: string | null,
-    event?: LiveStream
+    event?: LiveStreamPublishPayload
   ): Promise<void>;
   persistStreamSnapshot(params: LiveStreamSnapshotPersistRequest): Promise<void>;
   annotateStreamAction(params: LiveStreamAnnotationRequest): Promise<void>;
