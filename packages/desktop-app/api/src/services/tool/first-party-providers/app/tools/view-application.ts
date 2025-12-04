@@ -2,7 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
 import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
-import { getAppIconBase64 } from '../../../../core/browser/window-management-service';
+import { getAppIconBase64 } from '../../../../core/window';
 import {
   getFullAppScriptingInfo,
   formatScriptingInfoForDisplay,

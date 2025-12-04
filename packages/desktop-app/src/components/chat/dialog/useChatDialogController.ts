@@ -3704,51 +3704,39 @@ export function useChatDialogController({
     void handleStream({ message: initial });
   }, [autoLaunch, handleStream, isOpen]);
 
+  const resolveActivityTimestamp = useCallback((entry: LiveStream): number => {
+    if (entry.annotations && entry.annotations.length > 0) {
+      const latestAnnotation = entry.annotations[entry.annotations.length - 1];
+      if (latestAnnotation && typeof latestAnnotation.timestamp === 'number') {
+        return latestAnnotation.timestamp;
+      }
+    }
+
+    if (entry.frames && entry.frames.length > 0) {
+      const latestFrame = entry.frames[entry.frames.length - 1];
+      if (latestFrame && typeof latestFrame.timestamp === 'number') {
+        return latestFrame.timestamp;
+      }
+    }
+
+    if (typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)) {
+      return entry.updatedAt;
+    }
+
+    return typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)
+      ? entry.createdAt
+      : Date.now();
+  }, []);
+
   const liveStreams = useMemo(() => {
-    // Resolve activity timestamp for sorting streams by recency
-    const resolveActivityTimestamp = (entry: LiveStream): number => {
-      // First, check annotations for the most recent tool interaction
-      if (entry.annotations && entry.annotations.length > 0) {
-        const latestAnnotation = entry.annotations[entry.annotations.length - 1];
-        if (latestAnnotation && typeof latestAnnotation.timestamp === 'number') {
-          return latestAnnotation.timestamp;
-        }
-      }
-
-      // Next, check frames for the most recent frame timestamp
-      if (entry.frames && entry.frames.length > 0) {
-        const latestFrame = entry.frames[entry.frames.length - 1];
-        if (latestFrame && typeof latestFrame.timestamp === 'number') {
-          return latestFrame.timestamp;
-        }
-      }
-
-      // Fall back to updatedAt
-      if (typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)) {
-        return entry.updatedAt;
-      }
-
-      // Finally fall back to createdAt
-      return typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)
-        ? entry.createdAt
-        : Date.now();
-    };
-
-    // Simply use the live stream store as the source of truth
-    // The store is updated via SSE events and handles all merging internally
     const storeEntries = liveStreamMap ? Object.values(liveStreamMap) : [];
-
     if (storeEntries.length === 0) {
       return [];
     }
-
-    // Sort by most recent activity first
-    return [...storeEntries].sort((a, b) => {
-      const aActivity = resolveActivityTimestamp(a);
-      const bActivity = resolveActivityTimestamp(b);
-      return bActivity - aActivity;
-    });
-  }, [liveStreamMap]);
+    return [...storeEntries].sort(
+      (a, b) => resolveActivityTimestamp(b) - resolveActivityTimestamp(a)
+    );
+  }, [liveStreamMap, resolveActivityTimestamp]);
 
   useEffect(() => {
     const targetSessionId = sessionId ?? currentSession?.id ?? null;

@@ -17,7 +17,9 @@ import type {
   SessionMessageAttachment,
   SessionPausedAction,
   ToolExecutionRecord,
+  VisualFrame,
 } from '@aglit-ai/types';
+import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 import {
   AlertCircle,
   AlertTriangle,
@@ -47,12 +49,6 @@ import {
   hasFormattedView,
 } from './FormattedToolRequestAndResponse';
 import { stripPastedTags } from './PastedContentInput';
-import {
-  computeClickOverlay,
-  isClickToolIdentifier,
-  normalizeToolIdentifier,
-  resolveToolPreviewFrame,
-} from './utils/toolPreviewUtils';
 import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
 
 const resolveToolExecutionKey = (execution: ToolExecutionRecord, fallback: string): string => {
@@ -110,6 +106,280 @@ const resolveToolAppIcon = (
       ? extractAppIcon(pendingApproval.tool as Record<string, unknown>)
       : null;
   return pendingIcon;
+};
+
+const clamp = (value: number, min = 0, max = 1): number => Math.min(Math.max(value, min), max);
+
+const toFiniteNumber = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+const toIdentifierString = (value: unknown): string | undefined => {
+  if (typeof value === 'string' && value.trim().length > 0) {
+    return value.trim();
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return undefined;
+};
+
+const normalizeToolIdentifier = (value: unknown): string => {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const trimmed = value.trim().toLowerCase();
+  if (!trimmed) {
+    return '';
+  }
+  const segments = trimmed.split('__').filter(Boolean);
+  return segments.length > 0 ? segments[segments.length - 1] : trimmed;
+};
+
+const getLatestVisualFrameEntry = (stream?: LiveStream | null): VisualFrame | null => {
+  if (!stream?.frames || stream.frames.length === 0) {
+    return null;
+  }
+  for (let i = stream.frames.length - 1; i >= 0; i -= 1) {
+    const frame = stream.frames[i];
+    if (frame && frame.type === 'visual') {
+      return frame as VisualFrame;
+    }
+  }
+  return null;
+};
+
+const findStreamForToolPreview = (
+  normalizedToolId: string,
+  args: Record<string, any>,
+  streams: LiveStream[]
+): LiveStream | null => {
+  if (!streams.length) {
+    return null;
+  }
+
+  const streamIdFromArgs = toIdentifierString(args.streamId);
+  if (streamIdFromArgs) {
+    const direct = streams.find(stream => stream.streamId === streamIdFromArgs);
+    if (direct) {
+      return direct;
+    }
+  }
+
+  const findByAppId = (appId: string, predicate?: (stream: LiveStream) => boolean) => {
+    const normalizedAppId = appId.toLowerCase();
+    return (
+      streams.find(
+        stream =>
+          typeof stream.appId === 'string' &&
+          stream.appId.toLowerCase() === normalizedAppId &&
+          (!predicate || predicate(stream))
+      ) ?? null
+    );
+  };
+
+  const browserMatch = () => {
+    const browserId = toIdentifierString(args.browserId ?? args.windowId);
+    return (
+      findByAppId(WELL_KNOWN_APP_IDS.BROWSER, stream =>
+        browserId ? stream.windowId === browserId : true
+      ) ?? null
+    );
+  };
+
+  const desktopMatch = () => {
+    const displayId = toIdentifierString(args.displayId);
+    if (displayId) {
+      const direct = streams.find(
+        stream =>
+          stream.appId === WELL_KNOWN_APP_IDS.DESKTOP &&
+          (stream.windowId === displayId || stream.windowName?.includes(displayId))
+      );
+      if (direct) {
+        return direct;
+      }
+    }
+    const screenIndex =
+      typeof args.screenIndex === 'number' && Number.isFinite(args.screenIndex)
+        ? String(Math.max(1, Math.floor(args.screenIndex)))
+        : undefined;
+    if (screenIndex) {
+      const byIndex = streams.find(stream => stream.windowName?.includes(screenIndex));
+      if (byIndex) {
+        return byIndex;
+      }
+    }
+    return findByAppId(WELL_KNOWN_APP_IDS.DESKTOP);
+  };
+
+  const appMatch = () => {
+    const bundleId = toIdentifierString(args.bundleId ?? args.appId);
+    const windowId = toIdentifierString(args.windowId);
+    if (bundleId) {
+      const exact = streams.find(
+        stream =>
+          stream.appId?.toLowerCase() === bundleId.toLowerCase() &&
+          (!windowId || stream.windowId === windowId)
+      );
+      if (exact) {
+        return exact;
+      }
+      return streams.find(stream => stream.appId?.toLowerCase() === bundleId.toLowerCase()) ?? null;
+    }
+    return null;
+  };
+
+  if (normalizedToolId.startsWith('p1_browser_')) {
+    const target = browserMatch();
+    if (target) return target;
+  }
+
+  if (normalizedToolId.startsWith('p1_desktop_')) {
+    const target = desktopMatch();
+    if (target) return target;
+  }
+
+  if (normalizedToolId.startsWith('p1_app_')) {
+    const target = appMatch();
+    if (target) return target;
+  }
+
+  if (normalizedToolId.startsWith('p1_terminal_')) {
+    const target = findByAppId(WELL_KNOWN_APP_IDS.TERMINAL);
+    if (target) return target;
+  }
+
+  const withRecentFrame = streams.find(stream => getLatestVisualFrameEntry(stream));
+  if (withRecentFrame) {
+    return withRecentFrame;
+  }
+
+  return streams[0] ?? null;
+};
+
+const isClickToolIdentifier = (normalizedToolId: string): boolean => {
+  if (!normalizedToolId) {
+    return false;
+  }
+  return (
+    normalizedToolId.includes('_click') ||
+    normalizedToolId.endsWith('click') ||
+    normalizedToolId.includes('pointer')
+  );
+};
+
+const computeClickOverlay = (
+  normalizedToolId: string,
+  args: Record<string, any>,
+  frame: VisualFrame
+): { xPercent: number; yPercent: number } | null => {
+  const baseWidth =
+    frame.viewportWidth ?? frame.captureWidth ?? frame.displayBounds?.width ?? undefined;
+  const baseHeight =
+    frame.viewportHeight ?? frame.captureHeight ?? frame.displayBounds?.height ?? undefined;
+  if (!baseWidth || !baseHeight) {
+    return null;
+  }
+
+  const rawX =
+    toFiniteNumber(args.x) ??
+    toFiniteNumber(args.screenX) ??
+    toFiniteNumber(args.clientX) ??
+    toFiniteNumber(args.point?.x);
+  const rawY =
+    toFiniteNumber(args.y) ??
+    toFiniteNumber(args.screenY) ??
+    toFiniteNumber(args.clientY) ??
+    toFiniteNumber(args.point?.y);
+
+  if (rawX == null || rawY == null) {
+    return null;
+  }
+
+  let adjustedX = rawX;
+  let adjustedY = rawY;
+
+  let coordinateSystem =
+    typeof args.coordinateSystem === 'string'
+      ? args.coordinateSystem.toLowerCase()
+      : undefined;
+  if (!coordinateSystem) {
+    if (normalizedToolId.startsWith('p1_browser_')) {
+      coordinateSystem = 'viewport';
+    } else if (normalizedToolId.startsWith('p1_app_')) {
+      coordinateSystem = 'window';
+    } else {
+      coordinateSystem = 'screen';
+    }
+  }
+
+  if (coordinateSystem === 'screen' && frame.displayBounds) {
+    if (frame.displayBounds.x !== undefined) {
+      adjustedX -= frame.displayBounds.x;
+    }
+    if (frame.displayBounds.y !== undefined) {
+      adjustedY -= frame.displayBounds.y;
+    }
+  }
+
+  if (
+    coordinateSystem === 'viewport' &&
+    (frame.scrollX !== undefined || frame.scrollY !== undefined)
+  ) {
+    adjustedX += frame.scrollX ?? 0;
+    adjustedY += frame.scrollY ?? 0;
+  }
+
+  if (
+    coordinateSystem === 'window' &&
+    (frame.offsetX !== undefined || frame.offsetY !== undefined)
+  ) {
+    adjustedX += frame.offsetX ?? 0;
+    adjustedY += frame.offsetY ?? 0;
+  }
+
+  const xPercent = clamp(adjustedX / baseWidth);
+  const yPercent = clamp(adjustedY / baseHeight);
+  return { xPercent, yPercent };
+};
+
+type ToolPreviewResolution = {
+  stream: LiveStream | null;
+  frame: VisualFrame | null;
+  streamId: string | null;
+};
+
+const resolveToolPreviewFrame = ({
+  normalizedToolId,
+  args,
+  streams,
+  resolveStreamById,
+}: {
+  normalizedToolId: string;
+  args: Record<string, any>;
+  streams: LiveStream[];
+  resolveStreamById?: (streamId: string) => LiveStream | null;
+}): ToolPreviewResolution => {
+  if (!normalizedToolId) {
+    return { stream: null, frame: null, streamId: null };
+  }
+
+  const streamIdFromArgs = toIdentifierString(args.streamId);
+  let stream: LiveStream | null = null;
+
+  if (streamIdFromArgs && resolveStreamById) {
+    stream = resolveStreamById(streamIdFromArgs);
+  }
+
+  if (!stream) {
+    stream = findStreamForToolPreview(normalizedToolId, args, streams);
+  }
+
+  const frame = stream ? getLatestVisualFrameEntry(stream) : null;
+  return {
+    stream,
+    frame,
+    streamId: stream?.streamId ?? streamIdFromArgs ?? null,
+  };
 };
 
 const hasRenderableContent = (content: unknown): boolean => {
@@ -1081,6 +1351,8 @@ const MessageItem = memo(
     isSessionActive,
     wasSessionManuallyStopped,
     truncateToOneLine = false,
+    liveStreams,
+    resolveStreamById,
   }: {
     item: ChatTimelineItem;
     index: number;
@@ -1092,10 +1364,12 @@ const MessageItem = memo(
     onToolBadgeClick?: (tool: ToolExecutionRecord) => void;
     pendingToolApproval?: SessionPausedAction | null;
     onOpenApprovalDialog?: () => void;
-    onAssistantCardClick?: (message: AssistantChainMessage) => void;
+    onAssistantCardClick?: (messageKey: string, message: AssistantChainMessage) => void;
     isSessionActive: boolean;
     wasSessionManuallyStopped: boolean;
     truncateToOneLine?: boolean;
+    liveStreams: LiveStream[];
+    resolveStreamById?: (streamId: string) => LiveStream | null;
   }) => {
     const message = item.data;
     const tools = (message.tools || []) as ToolExecutionRecord[];
@@ -1106,6 +1380,12 @@ const MessageItem = memo(
       isAssistantMessage && isSameAssistantMessage(message, latestAssistantMessage)
     );
     const isCardInteractive = Boolean(isAssistantMessage && onAssistantCardClick);
+    const assistantMessageKey = useMemo(() => {
+      if (!isAssistantMessage) {
+        return null;
+      }
+      return buildAssistantMessageKey(message as AssistantChainMessage);
+    }, [isAssistantMessage, message]);
     const rawMessageText =
       typeof message.content === 'string'
         ? message.content
@@ -1227,10 +1507,10 @@ const MessageItem = memo(
       .join(' ');
 
     const handleAssistantClick = () => {
-      if (!isCardInteractive || !onAssistantCardClick) {
+      if (!isCardInteractive || !onAssistantCardClick || !assistantMessageKey) {
         return;
       }
-      onAssistantCardClick(message as AssistantChainMessage);
+      onAssistantCardClick(assistantMessageKey, message as AssistantChainMessage);
     };
 
     const handleAssistantKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -1416,19 +1696,29 @@ const MessageItem = memo(
                       `${item.timestamp instanceof Date ? item.timestamp.getTime() : 'tool'}-${toolIdx}`
                     );
                     const metadata = (tool.metadata ?? {}) as Record<string, unknown>;
-                    const metadataDisplayName =
-                      typeof metadata.displayName === 'string' ? metadata.displayName : null;
-                    // Check if this tool matches the pending approval to get displayName from there
-                    const matchesForDisplayName = doesExecutionMatchPendingApproval(
+                    const matchesPendingApproval = doesExecutionMatchPendingApproval(
                       tool,
                       pendingToolApproval
                     );
-                    const pendingDisplayName = matchesForDisplayName
-                      ? pendingToolApproval?.tool?.displayName
+                    const normalizedToolId = normalizeToolIdentifier(
+                      (metadata?.resolvedToolId as string) ?? tool.toolName
+                    );
+                    const args =
+                      tool.arguments && typeof tool.arguments === 'object'
+                        ? (tool.arguments as Record<string, any>)
+                        : {};
+                    const { stream: matchedStream } = resolveToolPreviewFrame({
+                      normalizedToolId,
+                      args,
+                      streams: liveStreams,
+                      resolveStreamById,
+                    });
+                    const streamTitle = matchedStream
+                      ? deriveStreamTitle(matchedStream.appName, matchedStream.windowName)
                       : null;
-                    const displayName = pendingDisplayName || metadataDisplayName;
-                    const formattedName = displayName || formatToolName(tool.toolName || 'Tool');
-                    const toolAppIcon = resolveToolAppIcon(tool, pendingToolApproval);
+                    const formattedName = streamTitle || formatToolName(tool.toolName || 'Tool');
+                    const toolAppIcon =
+                      matchedStream?.appIcon ?? resolveToolAppIcon(tool, pendingToolApproval);
                     const approvalStatus = (tool.approvalStatus ?? null) as
                       | 'pending'
                       | 'approved'
@@ -1442,9 +1732,6 @@ const MessageItem = memo(
                         approvalStatus !== 'approved' &&
                         approvalStatus !== 'rejected') ||
                       metadataStatus === 'pending';
-
-                    // Reuse the match check from displayName computation
-                    const matchesPendingApproval = matchesForDisplayName;
 
                     const isExecuting =
                       metadata?.isExecuting === true ||
@@ -1808,16 +2095,28 @@ export const ChatTimeline = memo(function ChatTimeline({
     });
   }, [examplePhraseCount, maxExampleOffset, visibleExampleCount]);
 
-  const handleAssistantCardClick = useCallback((message: AssistantChainMessage) => {
-    if (!message) {
-      return;
-    }
-    const dialogChain = buildAssistantDialogChain(message);
-    setAssistantDialogTargetKey(buildAssistantMessageKey(message));
-    setAssistantDialogPayload({
-      messages: dialogChain,
-    });
-  }, []);
+  const handleAssistantCardClick = useCallback(
+    (messageKey: string, fallbackMessage: AssistantChainMessage) => {
+      if (!messageKey) {
+        return;
+      }
+      setAssistantDialogTargetKey(messageKey);
+      const targetEntry = displayItems.find(
+        entry =>
+          entry.type === 'message' &&
+          entry.data?.role === 'assistant' &&
+          buildAssistantMessageKey(entry.data as AssistantChainMessage) === messageKey
+      );
+      if (targetEntry) {
+        const dialogChain = buildAssistantDialogChain(targetEntry.data as AssistantChainMessage);
+        setAssistantDialogPayload({ messages: dialogChain });
+        return;
+      }
+      const fallbackChain = buildAssistantDialogChain(fallbackMessage);
+      setAssistantDialogPayload({ messages: fallbackChain });
+    },
+    [displayItems]
+  );
 
   useEffect(() => {
     if (!assistantDialogTargetKey) {
@@ -2535,6 +2834,8 @@ export const ChatTimeline = memo(function ChatTimeline({
           isSessionActive={isSessionActive}
           wasSessionManuallyStopped={wasSessionManuallyStopped}
           truncateToOneLine={shouldTruncate}
+          liveStreams={liveStreams}
+          resolveStreamById={resolveStreamById}
         />
       );
     }
@@ -3578,11 +3879,13 @@ export const ChatTimeline = memo(function ChatTimeline({
                     onToolBadgeClick={setSelectedTool}
                     pendingToolApproval={pendingToolApproval}
                     onOpenApprovalDialog={onOpenApprovalDialog}
-                    onAssistantCardClick={undefined}
-                    isSessionActive={isSessionActive}
-                    wasSessionManuallyStopped={wasSessionManuallyStopped}
-                    truncateToOneLine={false}
-                  />
+                  onAssistantCardClick={undefined}
+                  isSessionActive={isSessionActive}
+                  wasSessionManuallyStopped={wasSessionManuallyStopped}
+                  truncateToOneLine={false}
+                  liveStreams={liveStreams}
+                  resolveStreamById={resolveStreamById}
+                />
                 </div>
               );
             })}

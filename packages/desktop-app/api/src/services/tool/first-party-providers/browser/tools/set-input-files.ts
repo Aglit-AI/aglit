@@ -2,7 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
-import { BrowserService } from '../../../../core/browser-automation-service';
+import { BrowserService } from '../../../../core/browser/browser-automation-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { deriveBrowserStreamId } from '../../../../provider/support/tool-event-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';

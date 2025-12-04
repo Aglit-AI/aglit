@@ -3,8 +3,8 @@ import { container } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../../desktop/constants';
-import { enumerateWindows, getAppIconBase64 } from '../../../../core/browser/window-management-service';
-import { BrowserService } from '../../../../core/browser-automation-service';
+import { enumerateWindows, getAppIconBase64 } from '../../../../core/window';
+import { BrowserService } from '../../../../core/browser/browser-automation-service';
 
 /**
  * Browser types we support

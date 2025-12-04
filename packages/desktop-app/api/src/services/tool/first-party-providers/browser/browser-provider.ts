@@ -10,7 +10,7 @@ import { container, inject, singleton } from 'tsyringe';
 import { updateSessionProfiles } from '../../../chat/chat-history-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { BackgroundExecutionManager } from '../../../core/background-execution-manager';
-import { BrowserService } from '../../../core/browser-automation-service';
+import { BrowserService } from '../../../core/browser/browser-automation-service';
 import { SessionManager } from '../../../core/session-manager';
 import { BrowserProfileService } from '../../../profile/browser-profile-service';
 import {

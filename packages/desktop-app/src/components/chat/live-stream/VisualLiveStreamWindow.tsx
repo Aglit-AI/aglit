@@ -87,6 +87,44 @@ function hasClickCoordinates(
 }
 
 /**
+ * Normalized coordinate set describing the same point across the different spaces
+ * we render/automate:
+ * - viewport: CSS pixels inside a browser page
+ * - window: app-window-relative coordinates (native macOS bundle windows)
+ * - display: coordinates relative to a specific monitor (desktop capture target)
+ * - screen: absolute macOS/global coordinates spanning all displays
+ *
+ * Every frame we capture can fill out some subset of these values based on the
+ * metadata available in the VisualFrame. By computing them up-front we avoid
+ * guessing later when a user clicks and we need to know which tool coordinate
+ * system to use.
+ */
+type InteractionCoordinateSet = {
+  viewport?: { x: number; y: number };
+  window?: { x: number; y: number };
+  display?: { x: number; y: number };
+  screen?: { x: number; y: number };
+};
+
+/**
+ * Result of resolving a coordinate set for the next user interaction. We return:
+ * - target: the coordinate pair (in whichever system makes sense) that we will
+ *   send to the backend tool (browser/app/desktop)
+ * - screen: best-effort absolute coordinates for logging/annotation overlays
+ * - coordinateSystem: which system the target belongs to so the tool can
+ *   interpret x/y correctly
+ *
+ * This doc block exists because mapping between viewport/window/display/screen
+ * is easy to get wrong, and reviewers asked for clarity on why we keep more
+ * than just screen coordinates.
+ */
+type ResolvedInteractionTarget = {
+  target: { x: number; y: number } | null;
+  screen: { x: number; y: number } | null;
+  coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+};
+
+/**
  * VisualLiveStreamWindow - Renders visual streams (browser, desktop, app).
  *
  * Uses:
@@ -155,6 +193,14 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     return undefined;
   }, [streamType, windowId]);
 
+  const desktopDisplayId = useMemo(() => {
+    if (streamType !== 'desktop' || !windowId) {
+      return undefined;
+    }
+    const parsed = parseInt(windowId, 10);
+    return Number.isNaN(parsed) ? undefined : parsed;
+  }, [streamType, windowId]);
+
   // Check if we have the required context for interactive mode
   // Allow interaction as long as we have the required identifiers - the resource may still be alive
   // even if the session has stopped. The backend will return an error if the resource is gone.
@@ -188,13 +234,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     browserId: streamType === 'browser' ? windowId : undefined,
     bundleId: streamType === 'app' ? appId : undefined,
     windowId: windowIdNum,
-    displayId:
-      streamType === 'desktop' && windowId
-        ? (() => {
-            const parsed = parseInt(windowId, 10);
-            return Number.isFinite(parsed) ? parsed : undefined;
-          })()
-        : undefined,
+    displayId: desktopDisplayId,
     enabled: isInteractive && hasInteractionContext,
     hideUserActionsFromAgent,
   });
@@ -443,8 +483,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
    * Uses VisualFrame metadata (viewport/capture dimensions, offsets, and device pixel ratio)
    * so interactions line up even when the image is scaled down.
    */
-  const convertToImageCoordinates = useCallback(
-    (clientX: number, clientY: number): { x: number; y: number } | null => {
+const convertToImageCoordinates = useCallback(
+    (clientX: number, clientY: number): InteractionCoordinateSet | null => {
       const frame = currentFrame;
       const image = mediaElementRef.current;
       if (!frame || !image) {
@@ -485,44 +525,123 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       const captureX = Math.min(Math.max(normalizedX * captureWidth, 0), captureWidth);
       const captureY = Math.min(Math.max(normalizedY * captureHeight, 0), captureHeight);
 
-      if (streamType === 'browser') {
-        const devicePixelRatio =
-          typeof frame.devicePixelRatio === 'number' && frame.devicePixelRatio > 0
-            ? frame.devicePixelRatio
-            : 1;
-        const viewportWidth = resolveDimension(frame.viewportWidth, captureWidth / devicePixelRatio);
-        const viewportHeight = resolveDimension(
-          frame.viewportHeight,
-          captureHeight / devicePixelRatio
-        );
-        if (!viewportWidth || !viewportHeight) {
-          return null;
+      const clampValue = (value: number, max: number) => Math.min(Math.max(value, 0), max);
+
+      const coords: InteractionCoordinateSet = {};
+
+      const devicePixelRatio =
+        typeof frame.devicePixelRatio === 'number' && frame.devicePixelRatio > 0
+          ? frame.devicePixelRatio
+          : 1;
+      const viewportWidth = resolveDimension(frame.viewportWidth, captureWidth / devicePixelRatio);
+      const viewportHeight = resolveDimension(
+        frame.viewportHeight,
+        captureHeight / devicePixelRatio
+      );
+      if (viewportWidth && viewportHeight) {
+        const cssX = clampValue(captureX / devicePixelRatio, viewportWidth);
+        const cssY = clampValue(captureY / devicePixelRatio, viewportHeight);
+        coords.viewport = { x: Math.round(cssX), y: Math.round(cssY) };
+      }
+
+      const surfaceWidth = resolveDimension(
+        frame.displayBounds?.width,
+        frame.viewportWidth ?? captureWidth
+      );
+      const surfaceHeight = resolveDimension(
+        frame.displayBounds?.height,
+        frame.viewportHeight ?? captureHeight
+      );
+      if (surfaceWidth && surfaceHeight) {
+        const relativeX = clampValue((captureX / captureWidth) * surfaceWidth, surfaceWidth);
+        const relativeY = clampValue((captureY / captureHeight) * surfaceHeight, surfaceHeight);
+        const rounded = { x: Math.round(relativeX), y: Math.round(relativeY) };
+
+        if (streamType === 'desktop') {
+          coords.display = rounded;
+        } else if (streamType === 'app') {
+          coords.window = rounded;
         }
-        const cssX = Math.min(Math.max(captureX / devicePixelRatio, 0), viewportWidth);
-        const cssY = Math.min(Math.max(captureY / devicePixelRatio, 0), viewportHeight);
-        return { x: Math.round(cssX), y: Math.round(cssY) };
+
+        const offsetX =
+          typeof frame.displayBounds?.x === 'number' && Number.isFinite(frame.displayBounds.x)
+            ? frame.displayBounds.x
+            : typeof frame.offsetX === 'number'
+              ? frame.offsetX
+              : undefined;
+        const offsetY =
+          typeof frame.displayBounds?.y === 'number' && Number.isFinite(frame.displayBounds.y)
+            ? frame.displayBounds.y
+            : typeof frame.offsetY === 'number'
+              ? frame.offsetY
+              : undefined;
+        if (offsetX !== undefined || offsetY !== undefined) {
+          coords.screen = {
+            x: Math.round(rounded.x + (offsetX ?? 0)),
+            y: Math.round(rounded.y + (offsetY ?? 0)),
+          };
+        }
       }
 
-      const displayWidth = resolveDimension(
-        frame.displayBounds?.width ?? frame.viewportWidth,
-        captureWidth
-      );
-      const displayHeight = resolveDimension(
-        frame.displayBounds?.height ?? frame.viewportHeight,
-        captureHeight
-      );
-      if (!displayWidth || !displayHeight) {
-        return null;
+      if (coords.viewport || coords.window || coords.display || coords.screen) {
+        return coords;
       }
-
-      const scaledX = (captureX / captureWidth) * displayWidth;
-      const scaledY = (captureY / captureHeight) * displayHeight;
-      return {
-        x: Math.round(Math.min(Math.max(scaledX, 0), displayWidth)),
-        y: Math.round(Math.min(Math.max(scaledY, 0), displayHeight)),
-      };
+      return null;
     },
     [currentFrame, frameImageNaturalSize, streamType]
+  );
+
+  const resolveInteractionPoints = useCallback(
+    (coordSet: InteractionCoordinateSet | null): ResolvedInteractionTarget => {
+      if (!coordSet) {
+        return { target: null, screen: null, coordinateSystem: 'screen' };
+      }
+
+      const screenPoint =
+        coordSet.screen ??
+        coordSet.display ??
+        coordSet.window ??
+        coordSet.viewport ??
+        null;
+
+      if (streamType === 'browser') {
+        return {
+          target: coordSet.viewport ?? screenPoint,
+          screen: screenPoint,
+          coordinateSystem: 'viewport',
+        };
+      }
+
+      if (streamType === 'desktop') {
+        if (desktopDisplayId != null && coordSet.display) {
+          return {
+            target: coordSet.display,
+            screen: screenPoint,
+            coordinateSystem: 'display',
+          };
+        }
+        return {
+          target: screenPoint,
+          screen: screenPoint,
+          coordinateSystem: 'screen',
+        };
+      }
+
+      if (coordSet.window) {
+        return {
+          target: coordSet.window,
+          screen: screenPoint,
+          coordinateSystem: 'window',
+        };
+      }
+
+      return {
+        target: screenPoint,
+        screen: screenPoint,
+        coordinateSystem: 'screen',
+      };
+    },
+    [desktopDisplayId, streamType]
   );
 
   // Handle click on the visual stream
@@ -531,27 +650,29 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       if (!isInteractive || !interaction.isReady) return;
 
       const coords = convertToImageCoordinates(e.clientX, e.clientY);
-      if (!coords) return;
+      const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
+      if (!target) return;
 
       // Determine click type
       const clickType = e.button === 2 ? 'right' : 'left';
 
       void interaction.click({
-        x: coords.x,
-        y: coords.y,
+        x: target.x,
+        y: target.y,
         clickType,
         reason: 'User click',
+        coordinateSystem,
       });
 
       // Also call prop callback if provided
       onMouseEvent?.({
-        x: coords.x,
-        y: coords.y,
+        x: screen?.x ?? target.x,
+        y: screen?.y ?? target.y,
         button: e.button,
         type: 'click',
       });
     },
-    [isInteractive, interaction, convertToImageCoordinates, onMouseEvent]
+    [isInteractive, interaction, convertToImageCoordinates, resolveInteractionPoints, onMouseEvent]
   );
 
   // Handle double-click on the visual stream
@@ -560,23 +681,25 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       if (!isInteractive || !interaction.isReady) return;
 
       const coords = convertToImageCoordinates(e.clientX, e.clientY);
-      if (!coords) return;
+      const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
+      if (!target) return;
 
       void interaction.click({
-        x: coords.x,
-        y: coords.y,
+        x: target.x,
+        y: target.y,
         clickType: 'double',
         reason: 'User double-click',
+        coordinateSystem,
       });
 
       onMouseEvent?.({
-        x: coords.x,
-        y: coords.y,
+        x: screen?.x ?? target.x,
+        y: screen?.y ?? target.y,
         button: e.button,
         type: 'double_click',
       });
     },
-    [isInteractive, interaction, convertToImageCoordinates, onMouseEvent]
+    [isInteractive, interaction, convertToImageCoordinates, resolveInteractionPoints, onMouseEvent]
   );
 
   // Handle right-click (context menu)
@@ -587,23 +710,25 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       e.preventDefault(); // Prevent browser context menu
 
       const coords = convertToImageCoordinates(e.clientX, e.clientY);
-      if (!coords) return;
+      const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
+      if (!target) return;
 
       void interaction.click({
-        x: coords.x,
-        y: coords.y,
+        x: target.x,
+        y: target.y,
         clickType: 'right',
         reason: 'User right-click',
+        coordinateSystem,
       });
 
       onMouseEvent?.({
-        x: coords.x,
-        y: coords.y,
+        x: screen?.x ?? target.x,
+        y: screen?.y ?? target.y,
         button: 2,
         type: 'right_click',
       });
     },
-    [isInteractive, interaction, convertToImageCoordinates, onMouseEvent]
+    [isInteractive, interaction, convertToImageCoordinates, resolveInteractionPoints, onMouseEvent]
   );
 
   // Handle scroll/wheel events
@@ -614,22 +739,23 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       e.preventDefault(); // Prevent page scroll
 
       const coords = convertToImageCoordinates(e.clientX, e.clientY);
+      const { screen } = resolveInteractionPoints(coords);
 
       void interaction.scroll({
         deltaX: e.deltaX,
         deltaY: e.deltaY,
-        x: coords?.x,
-        y: coords?.y,
+        x: screen?.x,
+        y: screen?.y,
       });
 
       onScrollEvent?.({
         deltaX: e.deltaX,
         deltaY: e.deltaY,
-        x: coords?.x ?? 0,
-        y: coords?.y ?? 0,
+        x: screen?.x ?? 0,
+        y: screen?.y ?? 0,
       });
     },
-    [isInteractive, interaction, convertToImageCoordinates, onScrollEvent]
+    [isInteractive, interaction, convertToImageCoordinates, resolveInteractionPoints, onScrollEvent]
   );
 
   // Handle keyboard events for typing

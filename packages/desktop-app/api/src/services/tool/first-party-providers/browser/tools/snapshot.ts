@@ -2,7 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
-import { BrowserService } from '../../../../core/browser-automation-service';
+import { BrowserService } from '../../../../core/browser/browser-automation-service';
 
 /**
  * Snapshot tool - captures complete browser state for user flow recreation

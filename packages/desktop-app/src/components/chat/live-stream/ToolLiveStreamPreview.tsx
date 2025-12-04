@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import type { ClickOverlay } from '../utils/toolPreviewUtils';
+export type ClickOverlay = { xPercent: number; yPercent: number };
 
 interface ToolLiveStreamPreviewProps {
   title?: string;

@@ -413,17 +413,20 @@ export async function getWindowIdentity(windowId: string | number): Promise<Wind
   if (!windowInfo) {
     return null;
   }
-  const bundleId = windowInfo.bundleId || `app:${windowInfo.ownerName || 'unknown'}`;
-  const appName = windowInfo.appName || windowInfo.ownerName || bundleId;
+  // appId = macOS bundle ID (e.g., "com.apple.finder", "com.google.Chrome")
+  const appId = windowInfo.bundleId || '';
+  // appName comes from kCGWindowOwnerName
+  const appName = windowInfo.appName;
+  // windowId = CGWindowNumber-based identifier (e.g., "window:1234:0")
+  const windowIdStr = String(windowInfo.id);
   const windowName = windowInfo.title || appName;
-  const appIcon = await getAppIconBase64(bundleId).catch(() => null);
+  const appIcon = appId ? await getAppIconBase64(appId).catch(() => null) : null;
   return {
-    windowId: String(windowInfo.id),
-    appId: bundleId,
+    appId,
     appName,
+    windowId: windowIdStr,
     windowName,
     appIcon,
-    bundleId,
   };
 }
 

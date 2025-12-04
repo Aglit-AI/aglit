@@ -1,17 +1,48 @@
+/**
+ * Window Registry
+ *
+ * Tracks window sessions and provides desktop capture targets.
+ * Uses the window management service for window enumeration.
+ */
+
 import { singleton } from 'tsyringe';
 import {
   EnumeratedWindow,
   enumerateWindows,
+  DesktopCaptureTarget,
 } from './window-management-service';
-import {
-  OSABrowserType,
-  getBrowserAppName,
-  getBrowserBundleId,
-} from './desktop-automation-browser-provider';
+
+type BrowserType = 'chrome' | 'safari' | 'firefox' | 'edge' | 'arc' | 'brave';
+
+const BROWSER_BUNDLE_IDS: Record<BrowserType, string> = {
+  chrome: 'com.google.Chrome',
+  safari: 'com.apple.Safari',
+  firefox: 'org.mozilla.firefox',
+  edge: 'com.microsoft.edgemac',
+  arc: 'company.thebrowser.Browser',
+  brave: 'com.brave.Browser',
+};
+
+const BROWSER_APP_NAMES: Record<BrowserType, string> = {
+  chrome: 'Google Chrome',
+  safari: 'Safari',
+  firefox: 'Firefox',
+  edge: 'Microsoft Edge',
+  arc: 'Arc',
+  brave: 'Brave Browser',
+};
+
+function getBrowserBundleId(browserType: BrowserType): string {
+  return BROWSER_BUNDLE_IDS[browserType] || BROWSER_BUNDLE_IDS.chrome;
+}
+
+function getBrowserAppName(browserType: BrowserType): string {
+  return BROWSER_APP_NAMES[browserType] || BROWSER_APP_NAMES.chrome;
+}
 
 interface WindowBinding {
   sessionId: string;
-  browserType: OSABrowserType;
+  browserType: BrowserType;
   bundleId: string;
   appName: string;
   windowId?: string;
@@ -19,29 +50,17 @@ interface WindowBinding {
   lastKnownTitle?: string;
 }
 
-export interface DesktopCaptureTarget {
-  id: string;
-  bundleId: string;
-  appName: string;
-  title?: string;
-  bounds?: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  };
-  isFrontmost?: boolean;
-}
-
 /**
- * Tracks browser windows and provides a single, canonical identifier (CGWindowID)
- * that other subsystems (desktop capturer, AppleScript, etc.) can derive handles from.
+ * WindowRegistry - Tracks browser windows and provides desktop capture targets.
+ *
+ * Uses the OS window ID (CGWindowNumber on macOS) as the canonical identifier
+ * that other subsystems (desktop capturer, JXA, etc.) can derive handles from.
  */
 @singleton()
-export class OsaWindowRegistry {
+export class WindowRegistry {
   private bindings = new Map<string, WindowBinding>();
 
-  registerSession(sessionId: string, browserType: OSABrowserType): void {
+  registerSession(sessionId: string, browserType: BrowserType | string): void {
     if (!sessionId) {
       return;
     }
@@ -49,11 +68,12 @@ export class OsaWindowRegistry {
     if (!normalizedSessionId) {
       return;
     }
+    const type = browserType as BrowserType;
     const binding: WindowBinding = {
       sessionId: normalizedSessionId,
-      browserType,
-      bundleId: getBrowserBundleId(browserType),
-      appName: getBrowserAppName(browserType),
+      browserType: type,
+      bundleId: getBrowserBundleId(type),
+      appName: getBrowserAppName(type),
     };
     this.bindings.set(normalizedSessionId, binding);
   }
@@ -83,34 +103,31 @@ export class OsaWindowRegistry {
 
     const needsRefresh = options?.forceRefresh || !binding.windowId;
 
-    if (!needsRefresh) {
+    if (!needsRefresh && binding.windowId) {
       return {
-        id: binding.windowId!,
-        bundleId: binding.bundleId,
+        appId: binding.bundleId,
         appName: binding.appName,
-        title: binding.lastKnownTitle,
+        windowId: binding.windowId,
+        windowName: binding.lastKnownTitle || binding.appName,
       };
     }
 
-    const refreshedWindow = await this.refreshBinding(binding, options);
+    const refreshedWindow = await this.refreshBinding(binding);
     if (!refreshedWindow || !binding.windowId) {
       return null;
     }
 
     return {
-      id: binding.windowId,
-      bundleId: binding.bundleId,
+      appId: binding.bundleId,
       appName: binding.appName,
-      title: refreshedWindow.title,
+      windowId: binding.windowId,
+      windowName: refreshedWindow.title || binding.appName,
       bounds: refreshedWindow.bounds,
       isFrontmost: refreshedWindow.isFrontmost,
     };
   }
 
-  private async refreshBinding(
-    binding: WindowBinding,
-    _options?: { forceRefresh?: boolean }
-  ): Promise<EnumeratedWindow | null> {
+  private async refreshBinding(binding: WindowBinding): Promise<EnumeratedWindow | null> {
     try {
       const windows = await enumerateWindows({ bundleId: binding.bundleId });
       if (!windows || windows.length === 0) {
@@ -127,7 +144,7 @@ export class OsaWindowRegistry {
       binding.lastKnownTitle = matchedWindow.title;
       return matchedWindow;
     } catch (error) {
-      console.warn('[OsaWindowRegistry] Failed to enumerate windows:', error);
+      console.warn('[WindowRegistry] Failed to enumerate windows:', error);
       return null;
     }
   }
@@ -150,5 +167,4 @@ export class OsaWindowRegistry {
 
     return windows[0];
   }
-
 }

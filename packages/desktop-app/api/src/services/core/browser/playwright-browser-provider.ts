@@ -26,20 +26,15 @@ import type {
 } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import { promisify } from 'util';
-import { PathManager } from '../../utils/path-manager';
+import { PathManager } from '../../../utils/path-manager';
 import { AgentManagementService } from '../../agent/agent-management-service';
 import { StreamStateRepository } from '../../live-stream/stream-state-repository';
 import { sanitizeStreamId } from '../../live-stream/stream-snapshot-service';
 import { BrowserProfileService, type BrowserProfile } from '../../profile/browser-profile-service';
-import { deriveBrowserStreamId } from '../provider/support/tool-event-service';
+import { deriveBrowserStreamId } from '../../provider/support/tool-event-service';
 import { FileStorageManager } from '../file-storage-manager';
-import { DesktopAutomationBrowserProvider } from './desktop-automation-browser-provider';
 import { SessionManager } from '../session-manager';
-import { selectBrowserProvider } from './browser-provider-interface';
-import { DesktopCapturerService, CaptureFrame } from './desktop-capturer-service';
-import { OsaWindowRegistry } from './osa-window-registry';
-import { enumerateWindows, getWindowIdentity } from './window-management-service';
-import { WindowStreamRegistry } from './window-stream-registry';
+import { WindowManagementService } from '../window';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -480,23 +475,23 @@ interface SessionStreamIdentifiers {
   windowId?: string;
 }
 
-async function ensureWindowRegistryLoaded(
-  registry: WindowStreamRegistry,
+async function ensureWindowStreamsLoaded(
+  windowManager: WindowManagementService,
   agentId: string,
   sessionId: string
 ): Promise<void> {
   try {
-    await registry.ensureSessionLoaded(agentId, sessionId);
+    await windowManager.ensureWindowStreamSession(agentId, sessionId);
   } catch (error) {
-    console.warn('⚠️ [BrowserService] Failed to load window stream registry:', error);
+    console.warn('⚠️ [BrowserService] Failed to load window streams:', error);
   }
 }
 
 function deriveSessionStreamIdentifiers(
-  registry: WindowStreamRegistry,
+  windowManager: WindowManagementService,
   session: BrowserSession
 ): SessionStreamIdentifiers {
-  const stored = registry.getWindowIdForBrowser(
+  const stored = windowManager.getWindowIdForBrowser(
     session.agentId,
     session.sessionId,
     session.browserId
@@ -509,20 +504,20 @@ function deriveSessionStreamIdentifiers(
 }
 
 function deriveStreamId(
-  registry: WindowStreamRegistry,
+  windowManager: WindowManagementService,
   agentId: string | undefined,
   sessionId: string,
   browserId: string
 ): string {
   const windowId =
     agentId !== undefined
-      ? registry.getWindowIdForBrowser(agentId, sessionId, browserId)
+      ? windowManager.getWindowIdForBrowser(agentId, sessionId, browserId)
       : undefined;
   return deriveStreamIdFromWindow(sessionId, windowId, browserId);
 }
 
 async function trackWindowStreamIdentity(
-  registry: WindowStreamRegistry,
+  windowManager: WindowManagementService,
   session: BrowserSession,
   identity: { windowId?: string; appId?: string; appName?: string; windowName?: string }
 ): Promise<void> {
@@ -533,7 +528,7 @@ async function trackWindowStreamIdentity(
 
   session.lastKnownWindowId = windowId;
   try {
-    await registry.registerStream({
+    await windowManager.registerWindowStream({
       agentId: session.agentId,
       sessionId: session.sessionId,
       browserId: session.browserId,
@@ -549,7 +544,7 @@ async function trackWindowStreamIdentity(
 }
 
 @singleton()
-export class BrowserService {
+export class PlaywrightBrowserProvider {
   private static readonly DEFAULT_WINDOW_BOUNDS = Object.freeze({
     width: 1400,
     height: 900,
@@ -581,7 +576,7 @@ export class BrowserService {
   // Remote debugging configuration (avoid Electron default debugging port 9222)
   private static readonly REMOTE_DEBUG_PORT = 9422;
   private static readonly MAX_DEBUG_PORT = 65535;
-  private static nextAvailablePort = BrowserService.REMOTE_DEBUG_PORT;
+  private static nextAvailablePort = PlaywrightBrowserProvider.REMOTE_DEBUG_PORT;
   private static readonly activeDebuggingPorts: Set<number> = new Set();
   private static portLock: Promise<void> = Promise.resolve();
   private static readonly IDLE_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
@@ -608,29 +603,6 @@ export class BrowserService {
   > = new Map();
   private chromeExecutablePath: string | null = null;
 
-  // OSA Browser Provider for no-sandbox mode on macOS
-  private osaBrowserProvider: DesktopAutomationBrowserProvider | null = null;
-  private osaWindowRegistry: OsaWindowRegistry | null = null;
-  // Track which sessions use OSA vs Playwright
-  private osaSessionIds: Set<string> = new Set();
-  // Track OSA live streams (key: internalSessionId, value: { streamId, unsubscribe, windowId })
-  private osaLiveStreams: Map<
-    string,
-    {
-      streamId: string;
-      unsubscribe: () => Promise<void>;
-      chromeWindowId?: number; // Chrome AppleScript window ID
-      desktopWindowId?: string; // Desktop capturer window ID (e.g., "window:123:0")
-      agentId: string;
-      sessionId: string;
-      browserId: string;
-      appId: string;
-      appName: string;
-      windowId: string;
-      windowName: string;
-    }
-  > = new Map();
-
   // Track CDP debugger sessions (key: internalSessionId)
   private debuggerSessions: Map<string, DebuggerSessionState> = new Map();
 
@@ -640,250 +612,19 @@ export class BrowserService {
     @inject('SessionManager') private sessionManager: SessionManager,
     @inject('LiveStreamControllerService')
     private readonly liveStreamControllerService: LiveStreamController,
-    @inject(WindowStreamRegistry) private readonly windowStreamRegistry: WindowStreamRegistry
+    @inject(WindowManagementService) private readonly windowManagementService: WindowManagementService
   ) {
     this.storageManager = storageManager;
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
     this.idleCheckInterval = setInterval(() => this.checkIdleSessions(), 60_000);
     this.idleCheckInterval.unref();
 
-    // Initialize OSA provider on macOS
-    if (process.platform === 'darwin') {
-      this.osaBrowserProvider = new DesktopAutomationBrowserProvider();
-    }
-  }
-
-  /**
-   * Determine if OSA browser should be used based on profile settings.
-   * OSA is used for "no-sandbox" profiles on macOS (profiles with no allowedOrigins).
-   */
-  private shouldUseOSABrowser(
-    allowedOrigins: string[] | undefined,
-    browserProfileId?: string
-  ): boolean {
-    // Only available on macOS
-    if (process.platform !== 'darwin') {
-      return false;
-    }
-
-    // If no OSA provider initialized, can't use it
-    if (!this.osaBrowserProvider) {
-      return false;
-    }
-
-    // Use OSA if:
-    // 1. Profile has no allowedOrigins (empty array or undefined) = no-sandbox
-    // 2. OR profile ID explicitly indicates no-sandbox
-    const hasNoRestrictions = !allowedOrigins || allowedOrigins.length === 0;
-    const isNoSandboxProfile = browserProfileId?.includes('no-sandbox');
-
-    return hasNoRestrictions || !!isNoSandboxProfile;
-  }
-
-  /**
-   * Get the OSA browser provider (lazy init on macOS)
-   */
-  private getOSAProvider(): DesktopAutomationBrowserProvider | null {
-    if (process.platform !== 'darwin') {
-      return null;
-    }
-    if (!this.osaBrowserProvider) {
-      this.osaBrowserProvider = new DesktopAutomationBrowserProvider();
-    }
-    return this.osaBrowserProvider;
-  }
-
-  private defaultOSAAppId(): string {
-    return 'com.google.Chrome';
-  }
-
-  private defaultOSAAppName(): string {
-    return 'Google Chrome';
-  }
-
-  private fallbackOSAWindowName(preferredName?: string | null): string {
-    if (typeof preferredName === 'string' && preferredName.trim().length > 0) {
-      return preferredName.trim();
-    }
-    return 'Browser';
-  }
-
-  private getOSAWindowRegistry(): OsaWindowRegistry | null {
-    if (process.platform !== 'darwin') {
-      return null;
-    }
-    if (!this.osaWindowRegistry) {
-      try {
-        this.osaWindowRegistry = container.resolve(OsaWindowRegistry);
-      } catch (error) {
-        console.warn('⚠️ [BrowserService] Failed to resolve OSA window registry:', error);
-        this.osaWindowRegistry = null;
-      }
-    }
-    return this.osaWindowRegistry;
-  }
-
-  private async resolveSessionStreamIdentifiers(
-    session: BrowserSession,
-    identity?: { desktopWindowId?: string; appId?: string; appName?: string; windowName?: string }
-  ): Promise<SessionStreamIdentifiers> {
-    await ensureWindowRegistryLoaded(this.windowStreamRegistry, session.agentId, session.sessionId);
-    if (identity) {
-      await trackWindowStreamIdentity(this.windowStreamRegistry, session, {
-        windowId: identity.desktopWindowId,
-        appId: identity.appId,
-        appName: identity.appName,
-        windowName: identity.windowName,
-      });
-    }
-    return deriveSessionStreamIdentifiers(this.windowStreamRegistry, session);
-  }
-
-  private async resolveOSAWindowIdentity(
-    sessionId: string,
-    options?: { desktopWindowId?: string; fallbackWindowName?: string | null }
-  ): Promise<{ desktopWindowId?: string; appId: string; appName: string; windowName: string }> {
-    const fallbackWindowName = this.fallbackOSAWindowName(options?.fallbackWindowName);
-    const fallbackIdentity = {
-      desktopWindowId: options?.desktopWindowId,
-      appId: this.defaultOSAAppId(),
-      appName: this.defaultOSAAppName(),
-      windowName: fallbackWindowName,
-    };
-
-    const resolveById = async (desktopWindowId: string): Promise<{
-      desktopWindowId: string;
-      appId: string;
-      appName: string;
-      windowName: string;
-    } | null> => {
-      try {
-        const identity = await getWindowIdentity(desktopWindowId);
-        if (identity) {
-          return {
-            desktopWindowId,
-            appId: identity.appId,
-            appName: identity.appName,
-            windowName: identity.windowName,
-          };
-        }
-      } catch (error) {
-        console.warn(
-          '⚠️ [BrowserService] Failed to resolve window identity via WindowManagementService:',
-          error
-        );
-      }
-      return null;
-    };
-
-    if (options?.desktopWindowId) {
-      const identity = await resolveById(options.desktopWindowId);
-      if (identity) {
-        return identity;
-      }
-    }
-
-    const registry = this.getOSAWindowRegistry();
-    if (registry) {
-      try {
-        const target = await registry.getDesktopCaptureTarget(sessionId, {
-          forceRefresh: !options?.desktopWindowId,
-        });
-        if (target?.id) {
-          const identity = await resolveById(target.id);
-          if (identity) {
-            return identity;
-          }
-          const inferredAppId =
-            typeof target.bundleId === 'string' && target.bundleId.trim().length > 0
-              ? target.bundleId
-              : this.defaultOSAAppId();
-          const inferredAppName =
-            typeof target.appName === 'string' && target.appName.trim().length > 0
-              ? target.appName
-              : this.defaultOSAAppName();
-          const inferredWindowName =
-            typeof target.title === 'string' && target.title.trim().length > 0
-              ? target.title
-              : fallbackWindowName;
-          return {
-            desktopWindowId: target.id,
-            appId: inferredAppId,
-            appName: inferredAppName,
-            windowName: inferredWindowName,
-          };
-        }
-      } catch (error) {
-        console.warn('⚠️ [BrowserService] Failed to resolve OSA window via registry:', error);
-      }
-    }
-
-    return fallbackIdentity;
-  }
-
-  private async resolveChromiumWindowIdentity(
-    session: BrowserSession,
-    options?: { fallbackWindowName?: string | null }
-  ): Promise<{ desktopWindowId?: string; appId: string; appName: string; windowName: string }> {
-    const fallbackWindowName = this.fallbackOSAWindowName(options?.fallbackWindowName);
-    const fallbackIdentity = {
-      desktopWindowId: undefined,
-      appId: 'browser',
-      appName: 'Browser',
-      windowName: fallbackWindowName,
-    };
-
-    if (!session.browserPid) {
-      return fallbackIdentity;
-    }
-
-    try {
-      const windows = await enumerateWindows();
-      const matches = windows.filter(window => window.pid === session.browserPid);
-      if (matches.length === 0) {
-        return fallbackIdentity;
-      }
-      const preferred =
-        matches.find(window => window.isOnScreen) ??
-        matches.find(window => typeof window.windowNumber === 'number') ??
-        matches[0];
-      if (!preferred) {
-        return fallbackIdentity;
-      }
-
-      try {
-        const identity = await getWindowIdentity(preferred.id);
-        if (identity) {
-          return {
-            desktopWindowId: identity.windowId,
-            appId: identity.appId,
-            appName: identity.appName,
-            windowName: identity.windowName ?? fallbackWindowName,
-          };
-        }
-      } catch (error) {
-        console.warn(
-          '⚠️ [BrowserService] Failed to resolve Playwright window via WindowManagementService:',
-          error
-        );
-      }
-
-      return {
-        desktopWindowId: preferred.id,
-        appId: preferred.bundleId || fallbackIdentity.appId,
-        appName: preferred.appName || preferred.ownerName || fallbackIdentity.appName,
-        windowName: preferred.title || fallbackWindowName,
-      };
-    } catch (error) {
-      console.warn('⚠️ [BrowserService] Failed to enumerate windows for Playwright session:', error);
-      return fallbackIdentity;
-    }
   }
 
   private checkIdleSessions(): void {
     const now = Date.now();
     for (const session of this.sessions.values()) {
-      if (now - session.lastActivity > BrowserService.IDLE_TIMEOUT_MS) {
+      if (now - session.lastActivity > PlaywrightBrowserProvider.IDLE_TIMEOUT_MS) {
         this.suspendSession(session);
       }
     }
@@ -894,19 +635,15 @@ export class BrowserService {
       console.log(
         `zzz [BrowserService] Suspending idle session ${session.sessionId} (stopping live stream)`
       );
-      // Don't await - this is a background check
-      this.stopLiveStream(session, 'Session suspended due to inactivity').catch(console.warn);
+      void this.stopLiveStream(session, 'Session suspended due to inactivity').catch(console.warn);
     }
 
     if (session.recording) {
       console.log(
         `zzz [BrowserService] Suspending idle session ${session.sessionId} (stopping recording)`
       );
-      this.stopScreenRecording(session.sessionId, session.agentId).catch(console.warn);
+      void this.stopScreenRecording(session.sessionId, session.agentId).catch(console.warn);
     }
-
-    // If tracing is active, we could stop it too, but tracing is usually per-action or short-lived.
-    // If we implemented continuous tracing, we should stop it here.
   }
 
   private normalizeBrowserId(browserId: string | undefined): string {
@@ -929,7 +666,7 @@ export class BrowserService {
     if (!trimmed) {
       return browserId;
     }
-    const record = this.windowStreamRegistry.getRecordForWindow(agentId, sessionId, trimmed);
+    const record = this.windowManagementService.getWindowStreamRecord(agentId, sessionId, trimmed);
     return record?.browserId ?? browserId;
   }
 
@@ -952,9 +689,9 @@ export class BrowserService {
       record.browserId = normalizedBrowserId;
     }
 
-    if (!record.streamId && normalizedBrowserId) {
+    if (!record.streamId && normalizedBrowserId && record.agentId && record.sessionId) {
       record.streamId = deriveStreamId(
-        this.windowStreamRegistry,
+        this.windowManagementService,
         record.agentId,
         record.sessionId,
         normalizedBrowserId
@@ -1075,7 +812,6 @@ export class BrowserService {
       return aliasSet.values().next().value;
     }
 
-    // Filter sessions that match the requested browserId if provided
     const matchingKeys: string[] = [];
     for (const key of aliasSet) {
       const session = this.sessions.get(key);
@@ -1109,7 +845,6 @@ export class BrowserService {
       return latestKey;
     }
 
-    // If no matching browserId found, fall back to original logic
     let latestKey: string | undefined;
     let latestCreatedAt = -Infinity;
     for (const key of aliasSet) {
@@ -1134,8 +869,6 @@ export class BrowserService {
     if (this.screencastSessions.has(sessionId)) {
       return sessionId;
     }
-    // Keys are in format: agentId::sessionId::browserId
-    // Search for keys containing ::sessionId::
     for (const key of this.screencastSessions.keys()) {
       if (key.includes(`::${sessionId}::`)) {
         return key;
@@ -1193,6 +926,189 @@ export class BrowserService {
     }
 
     return null;
+  }
+
+  private getOSAProvider(): DesktopAutomationBrowserProvider | null {
+    if (!this.osaBrowserProvider && process.platform === 'darwin') {
+      try {
+        this.osaBrowserProvider = container.resolve(DesktopAutomationBrowserProvider);
+      } catch {
+        this.osaBrowserProvider = new DesktopAutomationBrowserProvider();
+      }
+    }
+    return this.osaBrowserProvider;
+  }
+
+  private defaultOSAAppId(): string {
+    return 'com.google.Chrome';
+  }
+
+  private defaultOSAAppName(): string {
+    return 'Google Chrome';
+  }
+
+  private fallbackOSAWindowName(preferredName?: string | null): string {
+    const normalizedName = preferredName?.trim();
+    return normalizedName && normalizedName.length > 0 ? normalizedName : 'Browser';
+  }
+
+  private async resolveOSAWindowIdentity(
+    sessionId: string,
+    options?: {
+      desktopWindowId?: string | number;
+      fallbackWindowName?: string | null;
+    }
+  ): Promise<{
+    desktopWindowId?: string;
+    appId?: string;
+    appName?: string;
+    windowName?: string;
+  }> {
+    const fallbackWindowName = this.fallbackOSAWindowName(options?.fallbackWindowName);
+    const fallbackIdentity = {
+      desktopWindowId: options?.desktopWindowId ? String(options.desktopWindowId) : sessionId,
+      appId: this.defaultOSAAppId(),
+      appName: this.defaultOSAAppName(),
+      windowName: fallbackWindowName,
+    };
+
+    const resolveById = async (windowId: string | number) => {
+      try {
+        const identity = await this.windowManagementService.getWindowIdentity(windowId);
+        if (identity) {
+          return {
+            desktopWindowId: identity.windowId,
+            appId: identity.appId ?? this.defaultOSAAppId(),
+            appName: identity.appName ?? this.defaultOSAAppName(),
+            windowName: identity.windowName ?? fallbackWindowName,
+          };
+        }
+      } catch (error) {
+        console.warn('⚠️ [BrowserService] Failed to resolve desktop window identity:', error);
+      }
+      return null;
+    };
+
+    if (options?.desktopWindowId) {
+      const resolved = await resolveById(options.desktopWindowId);
+      if (resolved) {
+        return resolved;
+      }
+    }
+
+    try {
+      const target = await this.windowManagementService.getDesktopCaptureTargetForSession(sessionId);
+      if (target?.windowId) {
+        const identity = await resolveById(target.windowId);
+        if (identity) {
+          return identity;
+        }
+        return {
+          desktopWindowId: target.windowId,
+          appId: target.appId ?? this.defaultOSAAppId(),
+          appName: target.appName ?? this.defaultOSAAppName(),
+          windowName: target.windowName ?? fallbackWindowName,
+        };
+      }
+    } catch (error) {
+      console.warn('⚠️ [BrowserService] Failed to resolve OSA window identity:', error);
+    }
+
+    return fallbackIdentity;
+  }
+
+  private async resolveChromiumWindowIdentity(
+    session: BrowserSession,
+    options?: { fallbackWindowName?: string | null }
+  ): Promise<{ desktopWindowId?: string; appId: string; appName: string; windowName: string }> {
+    const fallbackWindowName = this.fallbackOSAWindowName(options?.fallbackWindowName);
+    const fallbackIdentity = {
+      desktopWindowId: undefined,
+      appId: 'browser',
+      appName: 'Browser',
+      windowName: fallbackWindowName,
+    };
+
+    if (!session.browserPid) {
+      return fallbackIdentity;
+    }
+
+    try {
+      const windows = await this.windowManagementService.enumerateWindows();
+      const matches = windows.filter(window => window.pid === session.browserPid);
+      if (matches.length === 0) {
+        return fallbackIdentity;
+      }
+      const preferred =
+        matches.find(window => window.isOnScreen) ??
+        matches.find(window => typeof window.windowNumber === 'number') ??
+        matches[0];
+      if (!preferred) {
+        return fallbackIdentity;
+      }
+
+      try {
+        const identity = await this.windowManagementService.getWindowIdentity(preferred.id);
+        if (identity) {
+          return {
+            desktopWindowId: identity.windowId,
+            appId: identity.appId,
+            appName: identity.appName,
+            windowName: identity.windowName ?? fallbackWindowName,
+          };
+        }
+      } catch (error) {
+        console.warn(
+          '⚠️ [BrowserService] Failed to resolve Playwright window via WindowManagementService:',
+          error
+        );
+      }
+
+      return {
+        desktopWindowId: preferred.id,
+        appId: preferred.bundleId || fallbackIdentity.appId,
+        appName: preferred.appName || preferred.ownerName || fallbackIdentity.appName,
+        windowName: preferred.title || fallbackWindowName,
+      };
+    } catch (error) {
+      console.warn('⚠️ [BrowserService] Failed to enumerate windows for Playwright session:', error);
+      return fallbackIdentity;
+    }
+  }
+
+  private shouldUseOSABrowser(
+    allowedOrigins: string[] | undefined,
+    browserProfileId?: string
+  ): boolean {
+    if (process.platform !== 'darwin') {
+      return false;
+    }
+    if (!this.osaBrowserProvider) {
+      return false;
+    }
+    const hasNoRestrictions = !allowedOrigins || allowedOrigins.length === 0;
+    const isNoSandboxProfile = browserProfileId?.includes('no-sandbox');
+    return hasNoRestrictions || !!isNoSandboxProfile;
+  }
+
+  private async resolveSessionStreamIdentifiers(
+    session: BrowserSession,
+    identity?: { desktopWindowId?: string; appId?: string; appName?: string; windowName?: string }
+  ): Promise<SessionStreamIdentifiers> {
+    await ensureWindowStreamsLoaded(
+      this.windowManagementService,
+      session.agentId,
+      session.sessionId
+    );
+    if (identity) {
+      await trackWindowStreamIdentity(this.windowManagementService, session, {
+        windowId: identity.desktopWindowId,
+        appId: identity.appId,
+        appName: identity.appName,
+        windowName: identity.windowName,
+      });
+    }
+    return deriveSessionStreamIdentifiers(this.windowManagementService, session);
   }
 
   private findSession(
@@ -1297,7 +1213,7 @@ export class BrowserService {
       currentUrl = undefined;
     }
     const normalizedBrowserId = this.normalizeBrowserId(session.browserId);
-    const streamInfo = deriveSessionStreamIdentifiers(this.windowStreamRegistry, session);
+    const streamInfo = deriveSessionStreamIdentifiers(this.windowManagementService, session);
 
     return {
       sessionId: session.sessionId,
@@ -1975,16 +1891,16 @@ export class BrowserService {
    * Acquire a debugging port for a session, ensuring uniqueness across processes.
    */
   private async acquireDebuggingPort(internalSessionId: string): Promise<number> {
-    return BrowserService.runWithPortLock(async () => {
-      let port = BrowserService.nextAvailablePort;
-      const maxAttempts = BrowserService.MAX_DEBUG_PORT - BrowserService.REMOTE_DEBUG_PORT + 1;
+    return PlaywrightBrowserProvider.runWithPortLock(async () => {
+      let port = PlaywrightBrowserProvider.nextAvailablePort;
+      const maxAttempts = PlaywrightBrowserProvider.MAX_DEBUG_PORT - PlaywrightBrowserProvider.REMOTE_DEBUG_PORT + 1;
 
       for (let attempts = 0; attempts < maxAttempts; attempts++) {
-        if (port > BrowserService.MAX_DEBUG_PORT) {
-          port = BrowserService.REMOTE_DEBUG_PORT;
+        if (port > PlaywrightBrowserProvider.MAX_DEBUG_PORT) {
+          port = PlaywrightBrowserProvider.REMOTE_DEBUG_PORT;
         }
 
-        if (BrowserService.activeDebuggingPorts.has(port)) {
+        if (PlaywrightBrowserProvider.activeDebuggingPorts.has(port)) {
           port++;
           continue;
         }
@@ -1994,8 +1910,8 @@ export class BrowserService {
           continue;
         }
 
-        BrowserService.activeDebuggingPorts.add(port);
-        BrowserService.nextAvailablePort = port + 1;
+        PlaywrightBrowserProvider.activeDebuggingPorts.add(port);
+        PlaywrightBrowserProvider.nextAvailablePort = port + 1;
         this.sessionPorts.set(internalSessionId, port);
         return port;
       }
@@ -2009,8 +1925,8 @@ export class BrowserService {
     const waitForRelease = new Promise<void>(resolve => {
       release = resolve;
     });
-    const previousLock = BrowserService.portLock;
-    BrowserService.portLock = previousLock.then(() => waitForRelease);
+    const previousLock = PlaywrightBrowserProvider.portLock;
+    PlaywrightBrowserProvider.portLock = previousLock.then(() => waitForRelease);
     await previousLock;
     try {
       return await fn();
@@ -2037,11 +1953,11 @@ export class BrowserService {
       return;
     }
 
-    BrowserService.activeDebuggingPorts.delete(port);
+    PlaywrightBrowserProvider.activeDebuggingPorts.delete(port);
     this.sessionPorts.delete(internalSessionId);
 
-    if (port < BrowserService.nextAvailablePort) {
-      BrowserService.nextAvailablePort = Math.max(port, BrowserService.REMOTE_DEBUG_PORT);
+    if (port < PlaywrightBrowserProvider.nextAvailablePort) {
+      PlaywrightBrowserProvider.nextAvailablePort = Math.max(port, PlaywrightBrowserProvider.REMOTE_DEBUG_PORT);
     }
   }
 
@@ -2061,8 +1977,8 @@ export class BrowserService {
 
   private getRandomizedViewportSize(): { width: number; height: number } {
     const jitter = (range: number) => Math.round((Math.random() - 0.5) * range);
-    const width = Math.max(1024, BrowserService.DEFAULT_WINDOW_BOUNDS.width + jitter(180));
-    const height = Math.max(720, BrowserService.DEFAULT_WINDOW_BOUNDS.height + jitter(160));
+    const width = Math.max(1024, PlaywrightBrowserProvider.DEFAULT_WINDOW_BOUNDS.width + jitter(180));
+    const height = Math.max(720, PlaywrightBrowserProvider.DEFAULT_WINDOW_BOUNDS.height + jitter(160));
     return { width, height };
   }
 
@@ -2242,7 +2158,7 @@ export class BrowserService {
       throw new Error('Agent ID is required for browser session management');
     }
 
-    await ensureWindowRegistryLoaded(this.windowStreamRegistry, agentId, sessionId);
+    await ensureWindowStreamsLoaded(this.windowManagementService, agentId, sessionId);
 
     const normalizedBrowserId = this.normalizeBrowserId(browserId);
     const internalSessionId = this.buildInternalSessionId(sessionId, agentId, normalizedBrowserId);
@@ -2338,7 +2254,7 @@ export class BrowserService {
 
     let forkProfile = typeof forkProfileOption === 'boolean' ? forkProfileOption : undefined;
 
-    const toolTimeout = Math.min(timeoutMs, BrowserService.TOOL_TIMEOUT_MS);
+    const toolTimeout = Math.min(timeoutMs, PlaywrightBrowserProvider.TOOL_TIMEOUT_MS);
 
     let allowedOrigins = optionsAllowedOrigins;
     let loadedBrowserProfile: BrowserProfile | null = null;
@@ -2538,7 +2454,7 @@ export class BrowserService {
         await this.applyInitialCookies(context, combinedInitialCookies);
       }
 
-      const perOperationTimeout = Math.min(timeoutMs, BrowserService.TOOL_TIMEOUT_MS);
+      const perOperationTimeout = Math.min(timeoutMs, PlaywrightBrowserProvider.TOOL_TIMEOUT_MS);
       context.setDefaultTimeout(perOperationTimeout);
       context.setDefaultNavigationTimeout(perOperationTimeout);
       page.setDefaultTimeout(perOperationTimeout);
@@ -2956,8 +2872,8 @@ const startUrl = process.env.PLAYWRIGHT_ELECTRON_START_URL || 'about:blank';
 
 function createWindow() {
   const win = new BrowserWindow({
-    width: ${BrowserService.DEFAULT_WINDOW_BOUNDS.width},
-    height: ${BrowserService.DEFAULT_WINDOW_BOUNDS.height},
+    width: ${PlaywrightBrowserProvider.DEFAULT_WINDOW_BOUNDS.width},
+    height: ${PlaywrightBrowserProvider.DEFAULT_WINDOW_BOUNDS.height},
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -3153,7 +3069,7 @@ app.on('window-all-closed', () => {
       return;
     }
 
-    const focusDuration = Math.max(0, BrowserService.WARMUP_FOCUS_DURATION_MS);
+    const focusDuration = Math.max(0, PlaywrightBrowserProvider.WARMUP_FOCUS_DURATION_MS);
 
     // Make warmup focus blocking to ensure browser stays in focus during recording/streaming setup
     console.log(
@@ -3223,8 +3139,8 @@ app.on('window-all-closed', () => {
       const navigationTimeout = Math.min(
         typeof options.timeoutMs === 'number'
           ? options.timeoutMs
-          : BrowserService.DEFAULT_NAVIGATION_TIMEOUT_MS,
-        BrowserService.TOOL_TIMEOUT_MS
+          : PlaywrightBrowserProvider.DEFAULT_NAVIGATION_TIMEOUT_MS,
+        PlaywrightBrowserProvider.TOOL_TIMEOUT_MS
       );
 
       const previousUrl = (() => {
@@ -3261,7 +3177,7 @@ app.on('window-all-closed', () => {
       }
 
       // Add post-navigation delay to ensure browser stays in focus for rendering/recording
-      const postNavDelay = BrowserService.POST_NAVIGATION_FOCUS_DELAY_MS;
+      const postNavDelay = PlaywrightBrowserProvider.POST_NAVIGATION_FOCUS_DELAY_MS;
       if (postNavDelay > 0) {
         console.log(
           `🎯 [BrowserService] Waiting ${postNavDelay}ms post-navigation for rendering stability`
@@ -3956,10 +3872,10 @@ app.on('window-all-closed', () => {
     try {
       // Clean up old ZIP files
       const zipFiles = await this.getFilesByPattern(targetDir, /\.(zip)$/);
-      if (zipFiles.length > BrowserService.MAX_TRACE_FILES) {
+      if (zipFiles.length > PlaywrightBrowserProvider.MAX_TRACE_FILES) {
         const filesToDelete = zipFiles
           .sort((a, b) => a.mtime.getTime() - b.mtime.getTime())
-          .slice(0, zipFiles.length - BrowserService.MAX_TRACE_FILES);
+          .slice(0, zipFiles.length - PlaywrightBrowserProvider.MAX_TRACE_FILES);
 
         for (const file of filesToDelete) {
           await fs.promises.unlink(file.path);
@@ -3971,10 +3887,10 @@ app.on('window-all-closed', () => {
       const screenshotsDir = path.join(targetDir, 'screenshots');
       if (await this.fileExists(screenshotsDir)) {
         const screenshots = await this.getFilesByPattern(screenshotsDir, /\.(png|jpg|jpeg)$/);
-        if (screenshots.length > BrowserService.MAX_SCREENSHOT_FILES) {
+        if (screenshots.length > PlaywrightBrowserProvider.MAX_SCREENSHOT_FILES) {
           const filesToDelete = screenshots
             .sort((a, b) => a.mtime.getTime() - b.mtime.getTime())
-            .slice(0, screenshots.length - BrowserService.MAX_SCREENSHOT_FILES);
+            .slice(0, screenshots.length - PlaywrightBrowserProvider.MAX_SCREENSHOT_FILES);
 
           for (const file of filesToDelete) {
             await fs.promises.unlink(file.path);
@@ -3989,10 +3905,10 @@ app.on('window-all-closed', () => {
       const actionsDir = path.join(targetDir, 'actions');
       if (await this.fileExists(actionsDir)) {
         const actionFiles = await this.getFilesByPattern(actionsDir, /\.json$/);
-        if (actionFiles.length > BrowserService.MAX_ACTION_FILES) {
+        if (actionFiles.length > PlaywrightBrowserProvider.MAX_ACTION_FILES) {
           const filesToDelete = actionFiles
             .sort((a, b) => a.mtime.getTime() - b.mtime.getTime())
-            .slice(0, actionFiles.length - BrowserService.MAX_ACTION_FILES);
+            .slice(0, actionFiles.length - PlaywrightBrowserProvider.MAX_ACTION_FILES);
 
           for (const file of filesToDelete) {
             await fs.promises.unlink(file.path);
@@ -4007,10 +3923,10 @@ app.on('window-all-closed', () => {
       const networkDir = path.join(targetDir, 'network');
       if (await this.fileExists(networkDir)) {
         const networkFiles = await this.getFilesByPattern(networkDir, /\.json$/);
-        if (networkFiles.length > BrowserService.MAX_NETWORK_FILES) {
+        if (networkFiles.length > PlaywrightBrowserProvider.MAX_NETWORK_FILES) {
           const filesToDelete = networkFiles
             .sort((a, b) => a.mtime.getTime() - b.mtime.getTime())
-            .slice(0, networkFiles.length - BrowserService.MAX_NETWORK_FILES);
+            .slice(0, networkFiles.length - PlaywrightBrowserProvider.MAX_NETWORK_FILES);
 
           for (const file of filesToDelete) {
             await fs.promises.unlink(file.path);
@@ -4694,7 +4610,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       session.consoleLogs.push(logEntry);
 
       // Maintain circular buffer
-      if (session.consoleLogs.length > BrowserService.MAX_CONSOLE_LOGS) {
+      if (session.consoleLogs.length > PlaywrightBrowserProvider.MAX_CONSOLE_LOGS) {
         session.consoleLogs.shift();
       }
     });
@@ -4774,7 +4690,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         session.networkLogs.push(logEntry);
 
         // Maintain circular buffer
-        if (session.networkLogs.length > BrowserService.MAX_NETWORK_LOGS) {
+        if (session.networkLogs.length > PlaywrightBrowserProvider.MAX_NETWORK_LOGS) {
           session.networkLogs.shift();
         }
       } catch (error) {
@@ -4795,7 +4711,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
       session.networkLogs.push(logEntry);
 
-      if (session.networkLogs.length > BrowserService.MAX_NETWORK_LOGS) {
+      if (session.networkLogs.length > PlaywrightBrowserProvider.MAX_NETWORK_LOGS) {
         session.networkLogs.shift();
       }
     });
@@ -4831,7 +4747,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         text,
       });
 
-      const overflow = session.electronLogs!.length - BrowserService.MAX_CONSOLE_LOGS;
+      const overflow = session.electronLogs!.length - PlaywrightBrowserProvider.MAX_CONSOLE_LOGS;
       if (overflow > 0) {
         session.electronLogs!.splice(0, overflow);
       }
@@ -5717,7 +5633,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     const screenshotTimeout =
-      BrowserService.SCREENSHOT_TIMEOUT_MS > 0 ? BrowserService.SCREENSHOT_TIMEOUT_MS : undefined;
+      PlaywrightBrowserProvider.SCREENSHOT_TIMEOUT_MS > 0 ? PlaywrightBrowserProvider.SCREENSHOT_TIMEOUT_MS : undefined;
 
     // Playwright doesn't support webp natively, use jpeg and we'll convert to webp manually
     const screenshotOptions: Parameters<Page['screenshot']>[0] = {
@@ -6529,7 +6445,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       if (session.agentId) {
         this.refreshAgentActiveSession(session.agentId);
       }
-      this.windowStreamRegistry.clearSession(session.agentId, session.sessionId);
+      this.windowManagementService.clearWindowStreamSession(session.agentId, session.sessionId);
 
       if (session.browserProfileId) {
         const profileId = session.browserProfileId;
@@ -6570,9 +6486,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
     );
 
     // Reset port counter
-    BrowserService.activeDebuggingPorts.clear();
+    PlaywrightBrowserProvider.activeDebuggingPorts.clear();
     this.sessionPorts.clear();
-    BrowserService.nextAvailablePort = BrowserService.REMOTE_DEBUG_PORT;
+    PlaywrightBrowserProvider.nextAvailablePort = PlaywrightBrowserProvider.REMOTE_DEBUG_PORT;
     this.agentActiveSessions.clear();
     console.log(`🔄 [BrowserService] All sessions closed, port counter reset`);
 
@@ -8424,7 +8340,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       };
 
       session.consoleLogs.push(logEntry);
-      if (session.consoleLogs.length > BrowserService.MAX_CONSOLE_LOGS) {
+      if (session.consoleLogs.length > PlaywrightBrowserProvider.MAX_CONSOLE_LOGS) {
         session.consoleLogs.shift();
       }
     });
@@ -9545,595 +9461,5 @@ Remember: This data persists until the browser session is closed. Use it to unde
         `Failed to clear session data: ${error instanceof Error ? error.message : error}`
       );
     }
-  }
-
-  // ============================================================================
-  // OSA Browser Methods (AppleScript-based automation for no-sandbox on macOS)
-  // ============================================================================
-
-  /**
-   * Navigate using OSA browser (AppleScript-based, for no-sandbox profiles on macOS)
-   */
-  private async navigateWithOSA(
-    sessionId: string,
-    browserId: string,
-    url: string,
-    options: BrowserSecurityOptions,
-    agentId: string
-  ): Promise<BrowserNavigationResult> {
-    const osaProvider = this.getOSAProvider();
-    if (!osaProvider) {
-      return {
-        sessionId,
-        url,
-        title: '',
-        success: false,
-        error: 'OSA browser is only available on macOS',
-      };
-    }
-
-    console.log(`🍎 [BrowserService] Using OSA browser (Chrome) for no-sandbox navigation: ${url}`);
-
-    // Track this session as OSA-based
-    const internalSessionId = this.buildInternalSessionId(sessionId, agentId, browserId);
-    this.osaSessionIds.add(internalSessionId);
-
-    try {
-      const result = await osaProvider.navigate(sessionId, url, {
-        displayNumber: options.displayNumber,
-        timeoutMs: options.timeoutMs,
-        browserType: 'chrome',
-        agentId, // Pass agentId for live streaming
-        enableLiveStream: false,
-      });
-
-      if (result.success) {
-        // Create session folder for consistency
-        const sessionPath = this.getSessionFolderPath(sessionId, agentId, browserId);
-        await fs.promises.mkdir(sessionPath, { recursive: true });
-
-        // Start live stream for OSA browser using desktop capturer
-        void this.startOSALiveStream(
-          sessionId,
-          agentId,
-          browserId,
-          result.windowId,
-          result.title,
-          result.url
-        ).catch(error => {
-          console.warn(
-            `⚠️ [BrowserService] Failed to start OSA live stream for session ${sessionId}:`,
-            error
-          );
-        });
-
-        return {
-          sessionId,
-          url: result.url,
-          title: result.title,
-          success: true,
-          sessionPath,
-        };
-      } else {
-        return {
-          sessionId,
-          url,
-          title: '',
-          success: false,
-          error: result.error || 'OSA navigation failed',
-        };
-      }
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      console.error(`❌ [BrowserService] OSA navigation failed: ${errorMessage}`);
-      return {
-        sessionId,
-        url,
-        title: '',
-        success: false,
-        error: errorMessage,
-      };
-    }
-  }
-
-  /**
-   * Navigate using OSA browser with network logging enabled.
-   *
-   * This method will QUIT Chrome entirely and relaunch it with --log-net-log
-   * to capture all network traffic. Use this only when network logging is required
-   * and the user has approved closing their existing Chrome session.
-   */
-  async navigateWithOSANetworkLogs(
-    sessionId: string,
-    browserId: string,
-    url: string,
-    agentId: string
-  ): Promise<BrowserNavigationResult> {
-    const osaProvider = this.getOSAProvider();
-    if (!osaProvider) {
-      return {
-        sessionId,
-        url,
-        title: '',
-        success: false,
-        error: 'OSA browser is only available on macOS',
-      };
-    }
-
-    console.log(`📡 [BrowserService] Using OSA browser with network logging for: ${url}`);
-
-    // Track this session as OSA-based
-    const normalizedBrowserId = this.normalizeBrowserId(browserId);
-    const internalSessionId = this.buildInternalSessionId(sessionId, agentId, normalizedBrowserId);
-    this.osaSessionIds.add(internalSessionId);
-
-    try {
-      // Use the OSA provider's network-logging enabled navigation
-      const result = await osaProvider.navigateWithNetworkLogs(sessionId, url, {
-        enableLiveStream: false,
-        agentId,
-      });
-
-      if (result.success) {
-        // Create session folder for consistency
-        const sessionPath = this.getSessionFolderPath(sessionId, agentId, normalizedBrowserId);
-        await fs.promises.mkdir(sessionPath, { recursive: true });
-
-        // Start live stream for OSA browser using desktop capturer
-        void this.startOSALiveStream(
-          sessionId,
-          agentId,
-          normalizedBrowserId,
-          result.windowId,
-          result.title,
-          result.url
-        ).catch(error => {
-          console.warn(
-            `⚠️ [BrowserService] Failed to start OSA live stream for session ${sessionId}:`,
-            error
-          );
-        });
-
-        return {
-          sessionId,
-          url: result.url,
-          title: result.title,
-          success: true,
-          sessionPath,
-          netLogPath: result.netLogPath,
-        };
-      } else {
-        return {
-          sessionId,
-          url,
-          title: '',
-          success: false,
-          error: result.error || 'OSA navigation with network logging failed',
-        };
-      }
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      console.error(
-        `❌ [BrowserService] OSA navigation with network logging failed: ${errorMessage}`
-      );
-      return {
-        sessionId,
-        url,
-        title: '',
-        success: false,
-        error: errorMessage,
-      };
-    }
-  }
-
-  /**
-   * Check if a session is using OSA browser
-   */
-  isOSASession(sessionId: string, agentId: string, browserId?: string): boolean {
-    const normalizedBrowserId = this.normalizeBrowserId(browserId);
-    const internalSessionId = this.buildInternalSessionId(sessionId, agentId, normalizedBrowserId);
-    return this.osaSessionIds.has(internalSessionId);
-  }
-
-  /**
-   * Click at coordinates using OSA browser
-   */
-  async clickWithOSA(
-    sessionId: string,
-    x: number,
-    y: number,
-    options?: { clickType?: 'left' | 'right' | 'double' }
-  ): Promise<{ success: boolean; error?: string }> {
-    const osaProvider = this.getOSAProvider();
-    if (!osaProvider) {
-      return { success: false, error: 'OSA browser not available' };
-    }
-    return osaProvider.click(sessionId, x, y, options);
-  }
-
-  /**
-   * Type text using OSA browser
-   */
-  async typeWithOSA(
-    sessionId: string,
-    text: string,
-    options?: { delay?: number; clearBeforeType?: boolean; pressEnter?: boolean }
-  ): Promise<{ success: boolean; error?: string }> {
-    const osaProvider = this.getOSAProvider();
-    if (!osaProvider) {
-      return { success: false, error: 'OSA browser not available' };
-    }
-    return osaProvider.type(sessionId, text, options);
-  }
-
-  /**
-   * Scroll using OSA browser
-   */
-  async scrollWithOSA(
-    sessionId: string,
-    deltaX: number,
-    deltaY: number
-  ): Promise<{ success: boolean; error?: string }> {
-    const osaProvider = this.getOSAProvider();
-    if (!osaProvider) {
-      return { success: false, error: 'OSA browser not available' };
-    }
-    return osaProvider.scroll(sessionId, deltaX, deltaY);
-  }
-
-  /**
-   * Take screenshot using OSA browser
-   */
-  async screenshotWithOSA(
-    sessionId: string,
-    savePath: string,
-    options?: { format?: 'png' | 'jpeg' | 'webp' }
-  ): Promise<{ success: boolean; screenshotPath?: string; error?: string }> {
-    const osaProvider = this.getOSAProvider();
-    if (!osaProvider) {
-      return { success: false, error: 'OSA browser not available' };
-    }
-    return osaProvider.screenshot(sessionId, savePath, options);
-  }
-
-  /**
-   * Execute JavaScript using OSA browser
-   */
-  async executeJavaScriptWithOSA(
-    sessionId: string,
-    code: string
-  ): Promise<{ success: boolean; returnValue?: any; error?: string }> {
-    const osaProvider = this.getOSAProvider();
-    if (!osaProvider) {
-      return { success: false, error: 'OSA browser not available' };
-    }
-    return osaProvider.executeJavaScript(sessionId, code);
-  }
-
-  /**
-   * Get page info using OSA browser
-   */
-  async getPageInfoWithOSA(sessionId: string): Promise<{ url: string; title: string }> {
-    const osaProvider = this.getOSAProvider();
-    if (!osaProvider) {
-      return { url: '', title: '' };
-    }
-    return osaProvider.getPageInfo(sessionId);
-  }
-
-  /**
-   * Close OSA session
-   */
-  async closeOSASession(sessionId: string, agentId: string, browserId?: string): Promise<void> {
-    const normalizedBrowserId = this.normalizeBrowserId(browserId);
-    const internalSessionId = this.buildInternalSessionId(sessionId, agentId, normalizedBrowserId);
-    this.osaSessionIds.delete(internalSessionId);
-
-    // Stop OSA live stream if active
-    await this.stopOSALiveStream(internalSessionId);
-
-    const osaProvider = this.getOSAProvider();
-    if (osaProvider) {
-      await osaProvider.closeSession(sessionId);
-    }
-  }
-
-  /**
-   * Start a live stream for an OSA browser session using the desktop capturer
-   */
-  private async startOSALiveStream(
-    sessionId: string,
-    agentId: string,
-    browserId: string,
-    chromeWindowId: number | undefined,
-    pageTitle: string,
-    pageUrl: string
-  ): Promise<void> {
-    const internalSessionId = this.buildInternalSessionId(sessionId, agentId, browserId);
-
-    // Check if already streaming
-    if (this.osaLiveStreams.has(internalSessionId)) {
-      console.log(`🎥 [BrowserService] OSA live stream already active for ${internalSessionId}`);
-      return;
-    }
-
-    const windowIdentity = await this.resolveOSAWindowIdentity(sessionId, {
-      fallbackWindowName: pageTitle,
-    });
-    const { desktopWindowId, appId, appName, windowName } = windowIdentity;
-    if (!desktopWindowId) {
-      console.warn('⚠️ [BrowserService] Unable to resolve desktop window ID for OSA live stream');
-      return;
-    }
-    const streamWindowId = desktopWindowId;
-    const streamId = deriveStreamIdFromWindow(sessionId, streamWindowId, browserId);
-
-    await ensureWindowRegistryLoaded(this.windowStreamRegistry, agentId, sessionId);
-    try {
-      await this.windowStreamRegistry.registerStream({
-        agentId,
-        sessionId,
-        browserId,
-        windowId: streamWindowId,
-        streamId,
-        appId,
-        appName,
-        windowName,
-      });
-    } catch (error) {
-      console.warn('⚠️ [BrowserService] Failed to register OSA window stream identity:', error);
-    }
-
-    try {
-      console.log(
-        `🎥 [BrowserService] Starting OSA live stream for window ${desktopWindowId ?? 'unknown'} (${appName} – ${windowName})`
-      );
-
-      // Publish initial stream event
-      const now = Date.now();
-      await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
-        streamId,
-        sessionId,
-        agentId,
-        appId,
-        appName,
-        windowId: streamWindowId,
-        windowName,
-        timestamp: now,
-        status: 'running',
-      });
-
-      // Persist initial stream state
-      await this.liveStreamControllerService.persistStreamSnapshot({
-        agentId,
-        sessionId,
-        streamId,
-        streamType: 'browser',
-        snapshot: {
-          streamId,
-          sessionId,
-          agentId,
-          appId,
-          appName,
-          windowId: streamWindowId,
-          windowName,
-          timestamp: now,
-          updatedAt: now,
-          status: 'running',
-          frames: [],
-        },
-      });
-
-      // Start capturing frames using the desktop capturer
-      const desktopCapturer = container.resolve(DesktopCapturerService);
-      const unsubscribe = await desktopCapturer.startWindowCapture(
-        desktopWindowId,
-        (frame: CaptureFrame) => {
-          void this.handleOSALiveFrame(agentId, sessionId, browserId, streamId, frame).catch(
-            error => {
-              console.warn('⚠️ [BrowserService] Failed to process OSA live stream frame:', error);
-            }
-          );
-        },
-        {
-          format: 'webp',
-          quality: 70,
-          width: 1280,
-          height: 720,
-        }
-      );
-
-      // Store the stream info
-      this.osaLiveStreams.set(internalSessionId, {
-        streamId,
-        unsubscribe,
-        chromeWindowId,
-        desktopWindowId,
-        agentId,
-        sessionId,
-        browserId,
-        appId,
-        appName,
-        windowId: streamWindowId,
-        windowName,
-      });
-
-      console.log(`🎥 [BrowserService] OSA live stream started for session ${sessionId}`);
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Failed to start OSA live stream: ${error}`);
-    }
-  }
-
-  /**
-   * Stop an OSA live stream
-   */
-  private async stopOSALiveStream(internalSessionId: string): Promise<void> {
-    const streamInfo = this.osaLiveStreams.get(internalSessionId);
-    if (!streamInfo) {
-      return;
-    }
-
-    const { streamId, unsubscribe, agentId, sessionId, browserId } = streamInfo;
-    this.osaLiveStreams.delete(internalSessionId);
-
-    try {
-      await unsubscribe();
-    } catch (error) {
-      console.warn(
-        `⚠️ [BrowserService] Failed to unsubscribe OSA live stream for ${internalSessionId}:`,
-        error
-      );
-    }
-
-    // Publish stream ended event
-    const timestamp = Date.now();
-    const refreshedIdentity =
-      (await this.resolveOSAWindowIdentity(sessionId, {
-        desktopWindowId: streamInfo.desktopWindowId,
-      })) ?? null;
-    const appId = refreshedIdentity?.appId ?? streamInfo.appId ?? this.defaultOSAAppId();
-    const appName = refreshedIdentity?.appName ?? streamInfo.appName ?? this.defaultOSAAppName();
-    const windowName =
-      refreshedIdentity?.windowName ?? streamInfo.windowName ?? this.fallbackOSAWindowName();
-    const streamWindowId =
-      refreshedIdentity?.desktopWindowId ?? streamInfo.windowId ?? browserId;
-    await ensureWindowRegistryLoaded(this.windowStreamRegistry, agentId, sessionId);
-    try {
-      await this.windowStreamRegistry.registerStream({
-        agentId,
-        sessionId,
-        browserId,
-        windowId: streamWindowId,
-        streamId,
-        appId,
-        appName,
-        windowName,
-      });
-    } catch (error) {
-      console.warn('⚠️ [BrowserService] Failed to refresh OSA window stream identity:', error);
-    }
-
-    await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
-      streamId,
-      sessionId,
-      agentId,
-      appId,
-      appName,
-      windowId: streamWindowId,
-      windowName,
-      timestamp,
-      status: 'ended',
-    });
-
-    await this.liveStreamControllerService.persistStreamSnapshot({
-      agentId,
-      sessionId,
-      streamId,
-      streamType: 'browser',
-      snapshot: {
-        streamId,
-        sessionId,
-        agentId,
-        appId,
-        appName,
-        windowId: streamWindowId,
-        windowName,
-        timestamp,
-        updatedAt: timestamp,
-        status: 'ended',
-      },
-    });
-
-    console.log(`🎥 [BrowserService] OSA live stream stopped for session ${sessionId}`);
-  }
-
-  /**
-   * Handle a frame from the OSA live stream
-   */
-  private async handleOSALiveFrame(
-    agentId: string,
-    sessionId: string,
-    browserId: string,
-    streamId: string,
-    frame: CaptureFrame
-  ): Promise<void> {
-    if (!frame.data) {
-      return;
-    }
-
-    const internalSessionId = this.buildInternalSessionId(sessionId, agentId, browserId);
-    const streamInfo = this.osaLiveStreams.get(internalSessionId);
-
-    const timestamp = frame.metadata?.timestamp ?? Date.now();
-    const mimeType = frame.format === 'png' ? 'image/png' : 'image/webp';
-
-    // Get session folder path for saving frames
-    const sessionPath = this.getSessionFolderPath(sessionId, agentId, browserId);
-    await fs.promises.mkdir(sessionPath, { recursive: true });
-
-    // Save the frame to disk
-    const frameFilename = `osa-stream-${Date.now()}.${frame.format}`;
-    const framePath = path.join(sessionPath, frameFilename);
-    const frameBuffer = Buffer.from(frame.data, 'base64');
-    await fs.promises.writeFile(framePath, frameBuffer);
-
-    // Convert to session asset URI
-    const assetPath = this.toSessionAssetUri(framePath);
-    const frameEntry: VisualFrame = {
-      type: 'visual',
-      path: assetPath || framePath,
-      timestamp,
-    };
-
-    const refreshedIdentity =
-      (await this.resolveOSAWindowIdentity(sessionId, {
-        desktopWindowId: streamInfo?.desktopWindowId,
-        fallbackWindowName: frame.metadata?.windowName,
-      })) ?? null;
-    const appId = refreshedIdentity?.appId ?? streamInfo?.appId ?? this.defaultOSAAppId();
-    const appName = refreshedIdentity?.appName ?? streamInfo?.appName ?? this.defaultOSAAppName();
-    const windowName =
-      refreshedIdentity?.windowName ??
-      streamInfo?.windowName ??
-      this.fallbackOSAWindowName(frame.metadata?.windowName);
-    const streamWindowId = streamInfo?.windowId ?? browserId;
-
-    if (streamInfo) {
-      streamInfo.appId = appId;
-      streamInfo.appName = appName;
-      streamInfo.windowName = windowName;
-      if (refreshedIdentity?.desktopWindowId) {
-        streamInfo.desktopWindowId = refreshedIdentity.desktopWindowId;
-        streamInfo.windowId = refreshedIdentity.desktopWindowId;
-      }
-    }
-
-    // Update stream state
-    const streamStateRepository = container.resolve<StreamStateRepository>(StreamStateRepository);
-    streamStateRepository.updateStream(agentId, sessionId, streamId, {
-      updatedAt: timestamp,
-      appId,
-      appName,
-      windowId: streamWindowId,
-      windowName,
-      frames: [frameEntry],
-    });
-
-    // Publish live event
-    const state = streamStateRepository.loadState(agentId, sessionId);
-    const currentStream = state[streamId];
-
-    await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
-      streamId,
-      sessionId,
-      agentId,
-      appId,
-      appName,
-      windowId: streamWindowId,
-      windowName,
-      timestamp,
-      status: (currentStream?.status as 'running' | 'ended' | 'error') ?? 'running',
-      frames: [frameEntry],
-    });
   }
 }

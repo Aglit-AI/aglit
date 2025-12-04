@@ -22,21 +22,11 @@ import { ContainerBackendManager, ContainerRuntime, ContainerSession } from '../
 import { FileStorageManager } from '../file-storage-manager';
 import { SessionManager } from '../session-manager';
 import { WarmSessionManager } from '../warm-session-manager';
-import { getAppIconBase64 } from '../browser/window-management-service';
 import { TerminalSecurityService } from './terminal-security-service';
 import { TerminalBacklogService } from './terminal-backlog-service';
 import type { DesktopAutomationTerminalProvider } from './desktop-automation-terminal-provider';
 import type { ExternalTerminalWindow, TerminalReadResult, TerminalTypeResult, TerminalSessionInfo } from './terminal-provider-interface';
 
-// Cached Terminal app icon (fetched once on first use)
-let cachedTerminalIcon: string | null | undefined = undefined;
-async function getTerminalIcon(): Promise<string | null> {
-  if (cachedTerminalIcon !== undefined) {
-    return cachedTerminalIcon;
-  }
-  cachedTerminalIcon = await getAppIconBase64('com.apple.Terminal').catch(() => null);
-  return cachedTerminalIcon;
-}
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -1988,7 +1978,6 @@ This README is generated once per session and provides guidance for analyzing te
           agentId: streamContext.agentId,
           appId: 'terminal',
           appName: 'Terminal',
-          appIcon: await getTerminalIcon(),
           windowId: session.terminalId,
           windowName,
           timestamp: now,
@@ -3252,7 +3241,6 @@ This README is generated once per session and provides guidance for analyzing te
       agentId: context.agentId,
       appId: 'terminal',
       appName: 'Terminal',
-      appIcon: await getTerminalIcon(),
       windowId: session.terminalId || context.streamId,
       windowName,
       frame: event.frame,
@@ -3306,7 +3294,6 @@ This README is generated once per session and provides guidance for analyzing te
           agentId: context.agentId,
           appId: 'terminal',
           appName: 'Terminal',
-          appIcon: await getTerminalIcon(),
           windowId: session.terminalId,
           windowName,
           timestamp: now,
@@ -3431,7 +3418,6 @@ This README is generated once per session and provides guidance for analyzing te
         agentId: context.agentId,
         appId: 'terminal',
         appName: 'Terminal',
-        appIcon: await getTerminalIcon(),
         windowId: session.terminalId,
         windowName,
         timestamp: now,

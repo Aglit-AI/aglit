@@ -24,8 +24,8 @@ import {
 import { PathManager } from '../../utils/path-manager';
 import { appendSessionContext, readSessionConfig } from './chat-history-service';
 
-import { BrowserService } from '../core/browser-automation-service';
-import { DesktopCapturerService } from '../core/browser/desktop-capturer-service';
+import { BrowserService } from '../core/browser/browser-automation-service';
+import { DesktopCapturerService } from '../core/window/desktop-capturer-service';
 import { DesktopService } from '../core/desktop-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { TerminalService } from '../core/terminal/terminal-automation-service';
@@ -218,6 +218,62 @@ const notifySessionEnd = (entry?: ProviderInvocationRegistryEntry) => {
   const agentName = getAgentDisplayName(entry, 'Aglit AI');
   const title = agentName === 'Aglit AI' ? 'Agent finished' : `${agentName} finished`;
   showSessionNotification(title, buildCompletionBody(entry), true);
+};
+
+// ---------------------------------------------------------------------------
+// Desktop stream activity helpers
+// ---------------------------------------------------------------------------
+
+let cachedDesktopServiceForActivity: DesktopService | null = null;
+let desktopActivityResolutionFailed = false;
+
+const getDesktopServiceForActivity = (): DesktopService | null => {
+  if (cachedDesktopServiceForActivity) {
+    return cachedDesktopServiceForActivity;
+  }
+  if (desktopActivityResolutionFailed) {
+    return null;
+  }
+  try {
+    cachedDesktopServiceForActivity = container.resolve(DesktopService);
+    return cachedDesktopServiceForActivity;
+  } catch (error) {
+    desktopActivityResolutionFailed = true;
+    console.warn(
+      '⚠️ [ChatOrchestratorService] DesktopService unavailable for stream activity tracking:',
+      error
+    );
+    return null;
+  }
+};
+
+const DESKTOP_ACTIVITY_IGNORE_EVENTS = new Set(['session_stop', 'session_error']);
+
+const shouldTrackDesktopActivity = (event: Record<string, unknown>): boolean => {
+  const typeValue = typeof event?.type === 'string' ? event.type.toLowerCase() : '';
+  if (!typeValue) {
+    return true;
+  }
+  return !DESKTOP_ACTIVITY_IGNORE_EVENTS.has(typeValue);
+};
+
+const recordDesktopActivityForSession = (
+  agentId: string | undefined,
+  sessionId: string | undefined,
+  eventType?: string
+): void => {
+  if (!agentId || !sessionId) {
+    return;
+  }
+  const desktopService = getDesktopServiceForActivity();
+  if (!desktopService) {
+    return;
+  }
+  try {
+    desktopService.markSessionActivity(agentId, sessionId, eventType);
+  } catch (error) {
+    console.warn('⚠️ [ChatOrchestratorService] Failed to record desktop stream activity:', error);
+  }
 };
 
 export function setActiveSessionsChangeCallback(
@@ -928,6 +984,11 @@ export function emitEventToProcess(streamId: string, event: Record<string, unkno
 
   if (!entry) {
     return false;
+  }
+
+  const eventType = typeof event?.type === 'string' ? event.type : undefined;
+  if (shouldTrackDesktopActivity(event) && entry.agentId && entry.sessionId) {
+    recordDesktopActivityForSession(entry.agentId, entry.sessionId, eventType);
   }
 
   let emitted = false;
