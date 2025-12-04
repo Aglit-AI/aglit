@@ -87,17 +87,6 @@ export function createSessionLiveStreamRouter(
       return;
     }
 
-    // Debug: Log annotations for app streams
-    if (snapshots) {
-      Object.entries(snapshots).forEach(([streamId, snapshot]: [string, any]) => {
-        if (Array.isArray(snapshot?.annotations) && snapshot.annotations.length > 0) {
-          console.log(
-            `[SessionLiveStreamRouter] Stream ${streamId} has ${snapshot.annotations.length} annotation(s)`
-          );
-        }
-      });
-    }
-
     res.json({
       success: true,
       agentId,

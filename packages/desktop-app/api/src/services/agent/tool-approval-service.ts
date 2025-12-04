@@ -16,6 +16,12 @@ export interface PendingApprovalEntry {
   status: 'pending' | 'approved' | 'rejected';
   resolvedAt?: string;
   message?: string;
+  streamId?: string;
+  appId?: string;
+  appName?: string;
+  windowId?: string;
+  windowName?: string;
+  appIcon?: string | null;
 }
 
 const STORAGE_NAMESPACE = 'tool-approvals';
@@ -285,6 +291,12 @@ export function toSessionPausedAction(entry: PendingApprovalEntry): SessionPause
       resolvedId: entry.resolvedToolId,
       arguments: entry.arguments,
     },
+    streamId: entry.streamId,
+    appId: entry.appId,
+    appName: entry.appName,
+    windowId: entry.windowId,
+    windowName: entry.windowName,
+    appIcon: entry.appIcon,
     message: entry.message,
   };
 }

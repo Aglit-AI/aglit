@@ -636,10 +636,31 @@ type AssistantMessageWithChain = AssistantChainMessage & {
   __assistantChain?: AssistantChainMessage[];
 };
 
+const normalizeToolTimestamp = (tool: ToolExecutionRecord | undefined): number => {
+  if (!tool) {
+    return 0;
+  }
+  const { timestamp } = tool;
+  if (timestamp instanceof Date) {
+    return timestamp.getTime();
+  }
+  if (typeof timestamp === 'string' || typeof timestamp === 'number') {
+    const parsed = new Date(timestamp);
+    const value = parsed.getTime();
+    return Number.isFinite(value) ? value : 0;
+  }
+  return 0;
+};
+
 const cloneAssistantMessageForChain = (message: AssistantChainMessage): AssistantChainMessage => {
+  const clonedTools = Array.isArray(message.tools)
+    ? [...(message.tools as ToolExecutionRecord[])].sort(
+        (a, b) => normalizeToolTimestamp(a) - normalizeToolTimestamp(b)
+      )
+    : [];
   return {
     ...message,
-    tools: Array.isArray(message.tools) ? [...(message.tools as ToolExecutionRecord[])] : [],
+    tools: clonedTools,
   };
 };
 
@@ -795,10 +816,50 @@ const doesExecutionMatchPendingApproval = (
   return false;
 };
 
+const sanitizeAssistantToolAssignments = (timelineItems: ChatTimelineItem[]): void => {
+  const assistantEntries: Array<{ message: AssistantChainMessage; timestamp: number }> = [];
+  timelineItems.forEach(item => {
+    if (item.type === 'message' && item.data?.role === 'assistant') {
+      const timestamp = toTimestampValue(item.timestamp) ?? Number.NEGATIVE_INFINITY;
+      assistantEntries.push({
+        message: item.data as AssistantChainMessage,
+        timestamp,
+      });
+    }
+  });
+  assistantEntries.forEach((entry, index) => {
+    const nextEntry = assistantEntries[index + 1];
+    const startTime = entry.timestamp;
+    const endTime = nextEntry ? nextEntry.timestamp : Number.POSITIVE_INFINITY;
+    const rawTools = Array.isArray(entry.message.tools)
+      ? (entry.message.tools as ToolExecutionRecord[])
+      : [];
+    if (rawTools.length === 0) {
+      entry.message.tools = [];
+      return;
+    }
+    const filtered = rawTools
+      .filter(tool => {
+        const toolTime = normalizeToolTimestamp(tool);
+        if (Number.isFinite(startTime) && toolTime < startTime) {
+          return false;
+        }
+        if (Number.isFinite(endTime) && toolTime >= endTime) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => normalizeToolTimestamp(a) - normalizeToolTimestamp(b));
+    entry.message.tools = filtered;
+  });
+};
+
 const collapseAssistantTimelineItems = (timelineItems: ChatTimelineItem[]): ChatTimelineItem[] => {
   if (!timelineItems || timelineItems.length === 0) {
     return timelineItems;
   }
+
+  sanitizeAssistantToolAssignments(timelineItems);
 
   const collapsed: ChatTimelineItem[] = [];
   let activeAssistant: {
@@ -827,47 +888,39 @@ const collapseAssistantTimelineItems = (timelineItems: ChatTimelineItem[]): Chat
       if (idx < activeAssistant!.rawMessages.length) {
         const entryData = entry.data as AssistantChainMessage;
         const existingRaw = activeAssistant!.rawMessages[idx];
-        const existingTools = Array.isArray(existingRaw.tools)
-          ? ([...(existingRaw.tools as ToolExecutionRecord[])] as ToolExecutionRecord[])
+        const timestampValue =
+          entryData.timestamp instanceof Date
+            ? entryData.timestamp.getTime()
+            : typeof entryData.timestamp === 'number'
+              ? entryData.timestamp
+              : Date.now();
+        const normalizedTools = Array.isArray(entryData.tools)
+          ? (entryData.tools as ToolExecutionRecord[])
+              .filter((tool): tool is ToolExecutionRecord => Boolean(tool))
+              .map(tool => tool)
           : [];
-        const incomingTools = Array.isArray(entryData.tools)
-          ? ([...(entryData.tools as ToolExecutionRecord[])] as ToolExecutionRecord[])
-          : [];
-        const mergedTools = (() => {
-          if (incomingTools.length === 0) {
-            return existingTools;
+        const sortedTools = normalizedTools
+          .slice()
+          .sort((a, b) => normalizeToolTimestamp(a) - normalizeToolTimestamp(b));
+        const seen = new Set<string>();
+        const dedupedTools = sortedTools.filter((tool, toolIndex) => {
+          const key = resolveToolExecutionKey(
+            tool,
+            `assistant-chain-${idx}-${timestampValue}-${toolIndex}`
+          );
+          if (seen.has(key)) {
+            return false;
           }
-          const seen = new Set<string>();
-          const merged: ToolExecutionRecord[] = [];
-          const timestampValue =
-            entryData.timestamp instanceof Date
-              ? entryData.timestamp.getTime()
-              : typeof entryData.timestamp === 'number'
-                ? entryData.timestamp
-                : Date.now();
-          [...existingTools, ...incomingTools].forEach((tool, toolIndex) => {
-            if (!tool) {
-              return;
-            }
-            const key = resolveToolExecutionKey(
-              tool,
-              `assistant-chain-${idx}-${timestampValue}-${toolIndex}`
-            );
-            if (seen.has(key)) {
-              return;
-            }
-            seen.add(key);
-            merged.push(tool);
-          });
-          return merged;
-        })();
+          seen.add(key);
+          return true;
+        });
 
         activeAssistant!.rawMessages[idx] = {
           ...existingRaw,
           content: entryData.content,
           attachments: entryData.attachments,
           timestamp: entryData.timestamp,
-          tools: mergedTools,
+          tools: dedupedTools,
         };
       }
     });

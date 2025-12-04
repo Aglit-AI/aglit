@@ -147,13 +147,6 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   // even if the session has stopped. The backend will return an error if the resource is gone.
   const hasInteractionContext = Boolean(sessionId && agentId && windowId);
 
-  // Reset mode to replay when interaction is no longer supported (e.g., PTY closed)
-  useEffect(() => {
-    if (!hasInteractionContext && mode === 'interact') {
-      setMode('replay');
-    }
-  }, [hasInteractionContext, mode]);
-
   // Use terminal stream hook for interactive mode
   // Only enable when we have all required context
   // The hook connects to the live PTY regardless of session status
@@ -332,8 +325,16 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
         stream={event}
         mode={mode}
         onModeChange={setMode}
-        supportsInteract={hasInteractionContext}
+        supportsInteract
       />
+      {mode === 'interact' && !hasInteractionContext && !isPreview && (
+        <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] uppercase tracking-[0.12em] text-amber-200">
+          <span className="font-semibold">Interact unavailable</span>
+          <span className="ml-2 normal-case tracking-normal text-amber-100/80">
+            Waiting for terminal session context.
+          </span>
+        </div>
+      )}
 
       {/* Terminal body */}
       <div

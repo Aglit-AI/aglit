@@ -2673,7 +2673,24 @@ export function useChatDialogController({
         const autoContinue = (event as any)?.autoContinue === true;
         const autoContinueReason = (event as any)?.autoContinueReason;
 
+        const sessionHasPendingApproval = Boolean(
+          pendingToolApproval ?? storeActiveSession?.hasPendingApproval
+        );
+        const conversationPausedForApproval = Boolean(
+          currentSession?.pausedAction && currentSession.pausedAction.status === 'pending'
+        );
+        const shouldDeferAutoContinue = sessionHasPendingApproval || conversationPausedForApproval;
+
+        setPendingToolApproval(null);
+        setApprovingToolId(null);
+
         if (autoContinue) {
+          if (shouldDeferAutoContinue) {
+            console.log(
+              '⏸️ [ChatDialogController] Skipping auto-continue because a tool approval is still pending'
+            );
+            return;
+          }
           console.log(
             `🔄 [ChatDialogController] Auto-continue triggered: ${autoContinueReason || 'Session ended without finalization'}`
           );
@@ -3288,6 +3305,9 @@ export function useChatDialogController({
       markSessionEnded,
       rebuildConversationFromEvents,
       refreshQueuedMessages,
+      pendingToolApproval,
+      storeActiveSession?.hasPendingApproval,
+      currentSession?.pausedAction?.status,
     ]
   );
 
@@ -3909,6 +3929,8 @@ export function useChatDialogController({
       // CRITICAL: Call store's markSessionStoppedLocally FIRST for persistent SSE override
       // This prevents stale "active" SSE events from reviving the session
       storeMarkSessionStoppedLocally(targetSessionId);
+      setPendingToolApproval(null);
+      setApprovingToolId(null);
 
       const liveStreamStoreState = useLiveStreamStore.getState();
       const existingStreams = liveStreamStoreState.streams[targetSessionId];
@@ -3938,7 +3960,13 @@ export function useChatDialogController({
           : prevState
       );
     },
-    [markSessionEnded, setCurrentSession, storeMarkSessionStoppedLocally]
+    [
+      markSessionEnded,
+      setApprovingToolId,
+      setCurrentSession,
+      setPendingToolApproval,
+      storeMarkSessionStoppedLocally,
+    ]
   );
 
   const abortStreaming = useCallback(async () => {

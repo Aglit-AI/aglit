@@ -28,10 +28,14 @@ export interface ActiveSessionSnapshot {
   hasErrors?: boolean;
 }
 
+type AttachmentIdentity = Partial<
+  Pick<WindowIdentity, 'appId' | 'appName' | 'windowId' | 'windowName' | 'appIcon'>
+>;
+
 /**
  * Represents a pending or recently resolved action that paused the session flow
  */
-export interface SessionPausedAction {
+export interface SessionPausedAction extends AttachmentIdentity {
   id: string; // Unique identifier for the paused action (tool execution id or permission request id)
   type: 'tool' | 'permission'; // Kind of action that is paused
   status: 'pending' | 'approved' | 'rejected'; // Current status for the paused action lifecycle
@@ -45,6 +49,7 @@ export interface SessionPausedAction {
     resolvedId?: string | null; // Canonical tool identifier once resolved
     arguments: Record<string, any>; // Tool arguments payload captured when paused
   };
+  streamId?: string; // Optional stream identifier associated with the pending action
   permission?: {
     permissionType: 'accessibility' | 'screen_recording' | 'microphone' | 'camera' | 'location';
     title: string; // Title for the permission dialog
@@ -109,10 +114,6 @@ export interface SessionConversation {
 /**
  * Individual message in a session conversation
  */
-type AttachmentIdentity = Partial<
-  Pick<WindowIdentity, 'appId' | 'appName' | 'windowId' | 'windowName' | 'appIcon'>
->;
-
 export interface SessionMessageAttachment extends AttachmentIdentity {
   name: string;
   mimeType?: string;

@@ -214,8 +214,16 @@ const formatToolReasonText = (value?: string | null): string | null => {
 
 const clamp = (value: number, min = 0, max = 1): number => Math.min(Math.max(value, min), max);
 
-const toFiniteNumber = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isFinite(value) ? value : null;
+const toFiniteNumber = (value: unknown): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const parsed = Number(value.trim());
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+};
 
 const toIdentifierString = (value: unknown): string | undefined => {
   if (typeof value === 'string' && value.trim().length > 0) {
@@ -3072,12 +3080,41 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       pendingToolApproval.sessionId && pendingToolApproval.sessionId !== sessionIdForStreams
         ? getSessionStreamsFromStore(pendingToolApproval.sessionId)
         : liveStreams;
+
+    const pausedStreamId = toIdentifierString(pendingToolApproval.streamId);
+    const pausedWindowId = toIdentifierString(pendingToolApproval.windowId);
+    const pausedAppId =
+      typeof pendingToolApproval.appId === 'string'
+        ? pendingToolApproval.appId.trim().toLowerCase()
+        : null;
+    const pausedWindowName =
+      typeof pendingToolApproval.windowName === 'string'
+        ? pendingToolApproval.windowName.trim()
+        : null;
+
+    let stream: LiveStream | null = null;
+    if (pausedStreamId) {
+      stream = getStreamFromStore(targetSessionId, pausedStreamId);
+    }
+    if (!stream && pausedWindowId) {
+      stream = candidateStreams.find(entry => entry.windowId === pausedWindowId) ?? null;
+    }
+    if (!stream && pausedAppId) {
+      stream =
+        candidateStreams.find(
+          entry => typeof entry.appId === 'string' && entry.appId.toLowerCase() === pausedAppId
+        ) ?? null;
+    }
+    if (!stream && pausedWindowName) {
+      stream =
+        candidateStreams.find(entry => entry.windowName?.trim() === pausedWindowName) ?? null;
+    }
+
     const streamIdFromArgs =
       typeof (args.streamId ?? args.streamID) === 'string'
         ? ((args.streamId ?? args.streamID) as string)
         : undefined;
-    let stream: LiveStream | null = null;
-    if (streamIdFromArgs) {
+    if (!stream && streamIdFromArgs) {
       stream = getStreamFromStore(targetSessionId, streamIdFromArgs);
     }
     if (!stream) {

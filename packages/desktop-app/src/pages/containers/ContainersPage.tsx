@@ -1704,21 +1704,11 @@ export function ContainersPage() {
     ? [
         {
           id: 'launch',
-          label:
-            launchingProfiles.has(selectedProfile.id) &&
-            terminalDialogProfileId === selectedProfile.id
-              ? 'Opening…'
-              : launchingProfiles.has(selectedProfile.id)
-                ? 'Launching…'
-                : 'Launch',
+          label: launchingProfiles.has(selectedProfile.id) ? 'Launching…' : 'Launch',
           variant: 'primary',
           icon: <Terminal size={16} />,
           loading: launchingProfiles.has(selectedProfile.id),
-          onClick: () =>
-            handleLaunchProfile(selectedProfile.id, {
-              interactive: true,
-              suppressToast: true,
-            }),
+          onClick: () => handleLaunchProfile(selectedProfile.id),
         },
         createBuildAction({
           label: 'Build',
