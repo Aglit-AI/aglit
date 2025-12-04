@@ -72,8 +72,12 @@ export abstract class BaseBrowserTool extends BaseTool {
   }
 
   protected normalizeBrowserId(value?: string): string {
-    const trimmed = typeof value === 'string' ? value.trim() : '';
-    return trimmed.length > 0 ? trimmed : 'default';
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value.trim();
+    }
+    throw new Error(
+      'Browser ID is required. Run the navigate tool first to create a browser session.'
+    );
   }
 
   protected getBrowserId(args?: Record<string, any>, context?: ToolExecutionContext): string {
@@ -83,12 +87,9 @@ export abstract class BaseBrowserTool extends BaseTool {
     if (context && typeof context.browserId === 'string' && context.browserId.trim().length > 0) {
       return context.browserId.trim();
     }
-    // Generate a deterministic browser ID based on the session ID
-    // This ensures the same session always uses the same browser instance for continuity
-    // but different sessions use different browser instances
-    const sessionId = context?.sessionId || `session-${Date.now()}`;
-    // Create a consistent identifier based on session ID
-    return `browser-${sessionId.replace(/[^a-zA-Z0-9]/g, '')}`;
+    throw new Error(
+      'Browser ID is required. Run the navigate tool first to create a browser session.'
+    );
   }
 
   protected getSessionForAgent(

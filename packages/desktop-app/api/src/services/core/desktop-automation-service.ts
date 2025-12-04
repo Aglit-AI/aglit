@@ -60,6 +60,13 @@ const normalizeDisplayBounds = (
   };
 };
 
+const automationHasMethod = <K extends keyof IDesktopAutomation>(
+  automation: IDesktopAutomation,
+  method: K
+): automation is IDesktopAutomation & Required<Pick<IDesktopAutomation, K>> => {
+  return typeof automation[method] === 'function';
+};
+
 type DesktopStreamCaptureTarget =
   | { type: 'display'; displayId: number | string }
   | {
@@ -1914,25 +1921,22 @@ export class DesktopService {
   async openApplicationWithAutomation(
     options: DesktopApplicationLaunchOptions
   ): Promise<DesktopApplicationLaunchResult | null> {
-    const macAutomation = this.getMacAutomation();
-    if (macAutomation && typeof macAutomation.openApplication === 'function') {
-      return await macAutomation.openApplication(options);
+    if (automationHasMethod(this.automation, 'openApplication')) {
+      return await this.automation.openApplication(options);
     }
     return null;
   }
 
   async closeApplication(bundleId: string, force?: boolean): Promise<void> {
-    const macAutomation = this.getMacAutomation();
-    if (macAutomation && typeof macAutomation.closeApplication === 'function') {
-      return await macAutomation.closeApplication(bundleId, force);
+    if (automationHasMethod(this.automation, 'closeApplication')) {
+      return await this.automation.closeApplication(bundleId, force);
     }
-    throw new Error('closeApplication is only supported on macOS');
+    throw new Error('closeApplication is not supported on this platform');
   }
 
   async listRunningApplications(): Promise<RunningApplicationInfo[] | null> {
-    const macAutomation = this.getMacAutomation();
-    if (macAutomation && typeof macAutomation.listRunningApplications === 'function') {
-      return await macAutomation.listRunningApplications();
+    if (automationHasMethod(this.automation, 'listRunningApplications')) {
+      return await this.automation.listRunningApplications();
     }
     return null;
   }
@@ -1940,9 +1944,8 @@ export class DesktopService {
   async getAccessibilityTree(
     request: AccessibilityTreeRequest
   ): Promise<AccessibilityTreeResponse | null> {
-    const macAutomation = this.getMacAutomation();
-    if (macAutomation && typeof macAutomation.getAccessibilityTree === 'function') {
-      return await macAutomation.getAccessibilityTree(request);
+    if (automationHasMethod(this.automation, 'getAccessibilityTree')) {
+      return await this.automation.getAccessibilityTree(request);
     }
     return null;
   }

@@ -12,11 +12,13 @@
  * Result of a navigation operation
  */
 export interface BrowserProviderNavigationResult {
+  sessionId: string;
   success: boolean;
   url: string;
   title: string;
   error?: string;
-  windowId?: number; // Chrome window ID (OSA provider only)
+  sessionPath?: string;
+  windowId?: string; // Window identity (e.g., window:1234:0) for desktop provider
   netLogPath?: string; // Path to Chrome network log file (OSA with net-log only)
 }
 
@@ -110,6 +112,7 @@ export interface BrowserProviderNetworkLogEntry {
  */
 export interface BrowserProviderSessionInfo {
   sessionId: string;
+  agentId: string;
   browserId: string;
   isActive: boolean;
   url?: string;

@@ -474,7 +474,7 @@ export class BrowserViewTool extends BaseBrowserTool {
       }
 
       // Get page info from OSA browser
-      const pageInfo = await this.browserService.getPageInfoWithOSA(params.sessionId);
+      const pageInfo = await this.browserService.getPageInfo(params.sessionId);
 
       const summaryLines = [
         `📸 Browser stream frame reused (OSA)`,
@@ -581,7 +581,7 @@ export class BrowserViewTool extends BaseBrowserTool {
     await fs.mkdir(tempDir, { recursive: true });
     const screenshotPath = path.join(tempDir, `osa-screenshot-${Date.now()}.png`);
 
-    const screenshotResult = await this.browserService.screenshotWithOSA(sessionId, screenshotPath);
+    const screenshotResult = await this.browserService.screenshot(sessionId, screenshotPath);
 
     if (!screenshotResult.success) {
       const result: CallToolResult = {
@@ -603,7 +603,7 @@ export class BrowserViewTool extends BaseBrowserTool {
     }
 
     // Get page info
-    const pageInfo = await this.browserService.getPageInfoWithOSA(sessionId);
+    const pageInfo = await this.browserService.getPageInfo(sessionId);
 
     let fileSizeLabel = 'unknown size';
     try {

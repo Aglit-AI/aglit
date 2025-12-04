@@ -193,10 +193,12 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
                   </>
                 )}
                 <span className="truncate-start min-w-0">{parsedWindowTitle}</span>
+                {!isPreview && stream && (
+                  <span className="ml-1 shrink-0">
+                    <LiveStreamDebugButton stream={stream} browserProfileId={browserProfileId} />
+                  </span>
+                )}
               </p>
-              {!isPreview && stream && (
-                <LiveStreamDebugButton stream={stream} browserProfileId={browserProfileId} />
-              )}
             </div>
             {displaySubtitle && (
               <p className="text-[10px] uppercase tracking-[0.14em] text-slate-400">

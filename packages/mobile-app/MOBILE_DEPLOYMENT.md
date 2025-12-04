@@ -135,6 +135,11 @@ ASC_APP_ID=1234567890  # Get from App Store Connect
 # Google Play Configuration
 GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH=./google-play-key.json
 
+# Google OAuth Clients
+GOOGLE_WEB_CLIENT_ID=457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com
+GOOGLE_IOS_CLIENT_ID=457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googleusercontent.com
+GOOGLE_ANDROID_CLIENT_ID=457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com
+
 # Expo Account
 EXPO_TOKEN=your-expo-token-here
 ```

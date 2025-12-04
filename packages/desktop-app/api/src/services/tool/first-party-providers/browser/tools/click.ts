@@ -115,13 +115,16 @@ export class ClickTool extends BaseBrowserTool {
       const browserId = this.getBrowserId(args, context);
       const contextSessionId = context?.sessionId || 'default';
 
-      // Check if this is an OSA session (no-sandbox on macOS)
-      if (this.isOSASession(agentId, contextSessionId, browserId)) {
-        return this.executeClickWithOSA(args, context, agentId, browserId, contextSessionId);
-      }
-
       const session = this.getSessionForAgent(agentId, browserId, context);
-      if (!session) {
+      const usesDesktopAutomation = this.isOSASession(
+        agentId,
+        session?.sessionId ?? contextSessionId,
+        browserId
+      );
+
+      let playwrightSession: typeof session | null = session ?? null;
+
+      if (!usesDesktopAutomation && !playwrightSession) {
         const missingIdText = `No active browser session found for this agent with browserId "${browserId}". Run the navigate tool first to create one.`;
         const result: CallToolResult = {
           content: [
@@ -135,7 +138,7 @@ export class ClickTool extends BaseBrowserTool {
         return { result, skipAutomaticCapture: true };
       }
 
-      sessionId = session.sessionId;
+      sessionId = session?.sessionId ?? contextSessionId;
 
       console.log(
         `🖱️ [Click] Clicking at coordinates (${args.x}, ${args.y}) (session: ${sessionId}, browserId: ${browserId})`
@@ -148,21 +151,71 @@ export class ClickTool extends BaseBrowserTool {
       });
 
       // Only wait if specified (default to 300ms to allow page changes)
-      await session.page.waitForTimeout(waitTime);
+      if (usesDesktopAutomation) {
+        if (waitTime > 0) {
+          await new Promise(resolve => setTimeout(resolve, waitTime));
+        }
+      } else if (playwrightSession) {
+        await playwrightSession.page.waitForTimeout(waitTime);
+      }
 
       console.log(`✅ [Click] Click completed at coordinates (${args.x}, ${args.y})`);
 
       // Get page state after click
-      const title = await session.page.title();
-      const currentUrl = session.page.url();
+      let title = '';
+      let currentUrl = '';
+      if (usesDesktopAutomation) {
+        const pageInfo = await this.browserService.getPageInfo(sessionId);
+        title = pageInfo.title ?? 'Browser';
+        currentUrl = pageInfo.url ?? '';
+      } else if (playwrightSession) {
+        title = await playwrightSession.page.title();
+        currentUrl = playwrightSession.page.url();
+      }
 
       console.log(`✅ [Click] Click completed at (${args.x}, ${args.y})`);
+
+      if (usesDesktopAutomation) {
+        const result: CallToolResult = {
+          content: [
+            {
+              type: 'text',
+              text: `Click successful at coordinates (${args.x}, ${args.y})
+
+Title: ${title}
+URL: ${currentUrl}
+Browser ID: ${browserId}
+Mode: Desktop automation
+
+Session: ${sessionId}`,
+            },
+          ],
+          isError: false,
+          _meta: {
+            action: 'click',
+            browserId,
+            agentId,
+            x: args.x,
+            y: args.y,
+            url: currentUrl,
+            title,
+            mode: 'desktop_automation',
+          },
+        };
+        return {
+          result,
+          sessionId,
+          skipAutomaticCapture: true,
+          captureUrl: currentUrl,
+        };
+      }
 
       // Background capture is automatically triggered by browser provider after tool execution
 
       // Generate minimal metadata without waiting for full capture
       const stats = this.browserService.getSessionStats(sessionId);
-      const consoleErrorCount = session.consoleLogs.filter(log => log.type === 'error').length;
+      const consoleErrorCount =
+        playwrightSession?.consoleLogs.filter(log => log.type === 'error').length ?? 0;
       const { metadata, preview: metadataPreview } =
         await this.browserService.getLightweightMetadata(sessionId, {
           url: currentUrl,
@@ -327,77 +380,4 @@ Session: ${metadata.sessionId}`;
       : null;
   }
 
-  /**
-   * Execute click using OSA (AppleScript) browser for no-sandbox sessions on macOS
-   */
-  private async executeClickWithOSA(
-    args: any,
-    context: ToolExecutionContext | undefined,
-    agentId: string,
-    browserId: string,
-    sessionId: string
-  ): Promise<BrowserToolRunResult> {
-    console.log(
-      `🍎 [Click] Using OSA browser for click at (${args.x}, ${args.y}) (session: ${sessionId})`
-    );
-
-    const clickResult = await this.browserService.clickWithOSA(sessionId, args.x, args.y, {
-      clickType: 'left',
-    });
-
-    if (!clickResult.success) {
-      const result: CallToolResult = {
-        content: [
-          {
-            type: 'text',
-            text: `OSA click failed: ${clickResult.error || 'Unknown error'}`,
-          },
-        ],
-        isError: true,
-      };
-      return { result, skipAutomaticCapture: true };
-    }
-
-    // Wait after click if specified
-    const waitTime = args.waitAfter !== undefined ? args.waitAfter : 300;
-    if (waitTime > 0) {
-      await new Promise(resolve => setTimeout(resolve, waitTime));
-    }
-
-    // Get page info after click
-    const pageInfo = await this.browserService.getPageInfoWithOSA(sessionId);
-
-    const result: CallToolResult = {
-      content: [
-        {
-          type: 'text',
-          text: `Click successful at coordinates (${args.x}, ${args.y})
-
-Title: ${pageInfo.title}
-URL: ${pageInfo.url}
-Browser ID: ${browserId}
-Mode: OSA (AppleScript)
-
-Session: ${sessionId}`,
-        },
-      ],
-      isError: false,
-      _meta: {
-        action: 'click',
-        browserId,
-        agentId,
-        x: args.x,
-        y: args.y,
-        url: pageInfo.url,
-        title: pageInfo.title,
-        mode: 'osa',
-      },
-    };
-
-    return {
-      result,
-      sessionId,
-      skipAutomaticCapture: true, // OSA doesn't have automatic capture
-    };
-  }
 }

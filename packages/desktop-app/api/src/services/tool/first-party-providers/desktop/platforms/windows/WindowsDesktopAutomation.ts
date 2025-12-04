@@ -1,3 +1,5 @@
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { IDesktopAutomation } from '../IDesktopAutomation';
 import {
   DesktopWindow,
@@ -6,8 +8,302 @@ import {
   MenuSelectionRequest,
   MenuStructureRequest,
   MenuItemNode,
+  DesktopApplicationLaunchOptions,
+  DesktopApplicationLaunchResult,
+  RunningApplicationInfo,
 } from '../../types';
 import { enumerateWindows } from '../../../../../core/window';
+
+const execFileAsync = promisify(execFile);
+const POWERSHELL_TIMEOUT_MS = 5000;
+const POWERSHELL_EXECUTABLE = process.platform === 'win32' ? 'powershell.exe' : 'powershell';
+const USER32_PRIMER = String.raw`
+if (-not ([Type]::GetType('NativeAutomation.User32'))) {
+Add-Type -Namespace NativeAutomation -Name User32 -MemberDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class User32 {
+  [DllImport("user32.dll")]
+  public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+  [DllImport("user32.dll")]
+  public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+  [DllImport("user32.dll")]
+  public static extern bool IsIconic(IntPtr hWnd);
+
+  [DllImport("user32.dll")]
+  public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+
+  [DllImport("user32.dll")]
+  public static extern IntPtr GetForegroundWindow();
+
+  [DllImport("user32.dll")]
+  public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out int lpdwProcessId);
+}
+'@ | Out-Null;
+}
+`;
+const POWERSHELL_HELPERS = String.raw`
+function Get-DesktopAutomationTargetInfo {
+  param([string]$value)
+  if ([string]::IsNullOrWhiteSpace($value)) {
+    return @{
+      Original = ''
+      Path = $null
+      ProcessName = $null
+    }
+  }
+  if (Test-Path -LiteralPath $value) {
+    try {
+      $resolved = (Resolve-Path -LiteralPath $value -ErrorAction Stop).Path
+    } catch {
+      $resolved = $value
+    }
+    return @{
+      Original = $value
+      Path = $resolved
+      ProcessName = [System.IO.Path]::GetFileNameWithoutExtension($resolved)
+    }
+  }
+  return @{
+    Original = $value
+    Path = $null
+    ProcessName = [System.IO.Path]::GetFileNameWithoutExtension($value)
+  }
+}
+
+function Get-DesktopProcessPath {
+  param($process)
+  if (-not $process) { return $null }
+  try {
+    if ($process.Path) { return $process.Path }
+  } catch { }
+  try {
+    if ($process.MainModule -and $process.MainModule.FileName) {
+      return $process.MainModule.FileName
+    }
+  } catch { }
+  return $null
+}
+
+function Find-DesktopAutomationProcesses {
+  param($targetInfo)
+  $matches = @()
+  foreach ($proc in Get-Process) {
+    $procPath = Get-DesktopProcessPath $proc
+    if ($targetInfo.Path -and $procPath -and $procPath -ieq $targetInfo.Path) {
+      $matches += $proc
+      continue
+    }
+    if ($targetInfo.ProcessName -and $proc.ProcessName -ieq $targetInfo.ProcessName) {
+      $matches += $proc
+    }
+  }
+  return $matches
+}
+`;
+const UI_AUTOMATION_HELPERS = String.raw`
+Add-Type -AssemblyName UIAutomationClient
+
+$MenuItemCondition = New-Object System.Windows.Automation.PropertyCondition(
+  [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+  [System.Windows.Automation.ControlType]::MenuItem
+);
+$MenuBarCondition = New-Object System.Windows.Automation.OrCondition(
+  (New-Object System.Windows.Automation.PropertyCondition(
+      [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+      [System.Windows.Automation.ControlType]::MenuBar
+  )),
+  (New-Object System.Windows.Automation.PropertyCondition(
+      [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+      [System.Windows.Automation.ControlType]::Menu
+  ))
+);
+
+function Get-AutomationElementFromHandle {
+  param([IntPtr]$handle)
+  if (-not $handle -or $handle -eq [IntPtr]::Zero) { return $null }
+  try {
+    return [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+  } catch {
+    return $null
+  }
+}
+
+function Find-MenuRoot {
+  param($root)
+  if (-not $root) { return $null }
+  try {
+    return $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $MenuBarCondition)
+  } catch {
+    return $null
+  }
+}
+
+function Get-MenuItemChildrenCollection {
+  param($element)
+  if (-not $element) { return $null }
+  try {
+    return $element.FindAll([System.Windows.Automation.TreeScope]::Children, $MenuItemCondition)
+  } catch {
+    return $null
+  }
+}
+
+function Convert-AutomationCollectionToList {
+  param($collection)
+  $results = @()
+  if (-not $collection) { return $results }
+  for ($i = 0; $i -lt $collection.Count; $i++) {
+    $results += $collection.Item($i)
+  }
+  return $results
+}
+
+function Expand-MenuItem {
+  param($element)
+  if (-not $element) { return $false }
+  try {
+    $pattern = $element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePatternIdentifiers]::Pattern)
+    if ($pattern) {
+      if ($pattern.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Collapsed) {
+        $pattern.Expand()
+        Start-Sleep -Milliseconds 80
+      }
+      return $true
+    }
+  } catch { }
+  return $false
+}
+
+function Invoke-MenuItem {
+  param($element)
+  if (-not $element) { return $false }
+  try {
+    $pattern = $element.GetCurrentPattern([System.Windows.Automation.InvokePatternIdentifiers]::Pattern)
+    if ($pattern) {
+      $pattern.Invoke()
+      return $true
+    }
+  } catch { }
+  return $false
+}
+
+function Get-MenuItemName {
+  param($element)
+  if (-not $element) { return '' }
+  try {
+    $name = ($element.Current.Name | ForEach-Object { $_ }) -join ''
+    if ($name) { return $name.Trim() }
+  } catch { }
+  return ''
+}
+
+function Get-MenuItemVisible {
+  param($element)
+  if (-not $element) { return $false }
+  try {
+    return -not $element.Current.IsOffscreen
+  } catch {
+    return $true
+  }
+}
+
+function Find-MenuItemChild {
+  param(
+    $parent,
+    [string]$name,
+    [bool]$exactMatch,
+    [bool]$includeHidden
+  )
+  if (-not $parent) { return $null }
+  $children = Convert-AutomationCollectionToList (Get-MenuItemChildrenCollection $parent)
+  if (-not $children -or $children.Count -eq 0) { return $null }
+  $needle = if ($name) { $name.Trim() } else { '' }
+  $needleLower = $needle.ToLowerInvariant()
+  foreach ($child in $children) {
+    if (-not $child) { continue }
+    $childName = Get-MenuItemName $child
+    if (-not $childName) { continue }
+    if (-not $includeHidden -and -not (Get-MenuItemVisible $child)) {
+      continue
+    }
+    if ($exactMatch) {
+      if ($childName -eq $needle) {
+        return $child
+      }
+    } else {
+      if ($childName.ToLowerInvariant().Contains($needleLower)) {
+        return $child
+      }
+    }
+  }
+  return $null
+}
+
+function Get-MenuStructureNodes {
+  param(
+    $parent,
+    [int]$depth,
+    [int]$maxDepth,
+    $path,
+    [bool]$includeDisabled,
+    [bool]$includeHidden
+  )
+  $results = @()
+  if (-not $parent) { return $results }
+  $children = Convert-AutomationCollectionToList (Get-MenuItemChildrenCollection $parent)
+  if (-not $children -or $children.Count -eq 0) { return $results }
+  foreach ($child in $children) {
+    if (-not $child) { continue }
+    $title = Get-MenuItemName $child
+    if (-not $title) {
+      $title = '[untitled]'
+    }
+    $visible = Get-MenuItemVisible $child
+    if (-not $includeHidden -and -not $visible) {
+      continue
+    }
+    $enabled = $true
+    try { $enabled = $child.Current.IsEnabled } catch { }
+    if (-not $includeDisabled -and -not $enabled) {
+      continue
+    }
+    $shortcut = ''
+    try {
+      if ($child.Current.AcceleratorKey) {
+        $shortcut = $child.Current.AcceleratorKey
+      } elseif ($child.Current.AccessKey) {
+        $shortcut = $child.Current.AccessKey
+      }
+    } catch { }
+    $currentPath = @()
+    if ($path) { $currentPath += $path }
+    $currentPath += $title
+    $node = [PSCustomObject]@{
+      title = $title
+      enabled = $enabled
+      visible = $visible
+      shortcut = $shortcut
+      path = $currentPath
+      metadata = @{
+        accelerator = (try { $child.Current.AcceleratorKey } catch { $null })
+        accessKey = (try { $child.Current.AccessKey } catch { $null })
+        automationId = (try { $child.Current.AutomationId } catch { $null })
+        controlType = (try { $child.Current.ControlType.ProgrammaticName } catch { $null })
+      }
+      children = @()
+    }
+    if ($depth -lt $maxDepth) {
+      Expand-MenuItem $child | Out-Null
+      $node.children = Get-MenuStructureNodes $child ($depth + 1) $maxDepth $currentPath $includeDisabled $includeHidden
+    }
+    $results += $node
+  }
+  return $results
+}
+`;
 
 /**
  * Windows-specific desktop automation implementation
@@ -41,7 +337,6 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
       // Dynamic import to avoid loading on other platforms
       this.robot = require('@hurdlegroup/robotjs');
       this.robotAvailable = true;
-      console.log('✅ [WindowsAutomation] RobotJS loaded successfully');
       return this.robot;
     } catch (error) {
       this.robotAvailable = false;
@@ -170,33 +465,174 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
     _appIdentifier: string,
     _processName?: string
   ): Promise<boolean> {
-    // Windows doesn't have a direct way to focus by window ID via RobotJS
-    // We would need Win32 API bindings for this
-    // For now, return false indicating focusing is not supported
-    console.warn(
-      `⚠️ [WindowsAutomation] Window focusing by ID not yet implemented. ` +
-        `Consider using Win32 API bindings or AutoHotkey.`
-    );
-    return false;
+    if (process.platform !== 'win32') {
+      return false;
+    }
+
+    const handle = await this.resolveWindowHandle(_windowId, _appIdentifier, _processName);
+    if (handle === null) {
+      console.warn('⚠️ [WindowsAutomation] No matching window handle found to focus');
+      return false;
+    }
+
+    return this.runPowerShellUser32Script(String.raw`
+$handle = [System.IntPtr]::new([Int64]${handle});
+if ($handle -eq [System.IntPtr]::Zero) { exit 1 }
+if ([NativeAutomation.User32]::IsIconic($handle)) {
+  [NativeAutomation.User32]::ShowWindow($handle, 9) | Out-Null
+}
+if (-not [NativeAutomation.User32]::SetForegroundWindow($handle)) {
+  exit 1
+}
+`);
   }
 
   async setWindowBounds(
-    _windowId: number,
-    _bundleId: string,
-    _bounds: { x: number; y: number; width: number; height: number }
+    windowId: number,
+    bundleId: string,
+    bounds: { x: number; y: number; width: number; height: number }
   ): Promise<boolean> {
-    console.warn('⚠️ [WindowsAutomation] Window bounds setting not yet implemented on Windows');
-    return false;
+    if (process.platform !== 'win32') {
+      return false;
+    }
+
+    const handle = await this.resolveWindowHandle(windowId, bundleId);
+    if (handle === null) {
+      console.warn('⚠️ [WindowsAutomation] No matching window handle found to update bounds');
+      return false;
+    }
+
+    return this.runPowerShellUser32Script(String.raw`
+$handle = [System.IntPtr]::new([Int64]${handle});
+if ($handle -eq [System.IntPtr]::Zero) { exit 1 }
+$result = [NativeAutomation.User32]::MoveWindow(
+  $handle,
+  [Int32]${bounds.x},
+  [Int32]${bounds.y},
+  [Int32]${bounds.width},
+  [Int32]${bounds.height},
+  $true
+);
+if (-not $result) { exit 1 }
+`);
   }
 
-  async selectMenuItem(_request: MenuSelectionRequest): Promise<boolean> {
-    console.warn('⚠️ [WindowsAutomation] Menu selection not yet implemented on Windows');
-    return false;
+  async selectMenuItem(request: MenuSelectionRequest): Promise<boolean> {
+    if (process.platform !== 'win32') {
+      return false;
+    }
+    if (!request.menuPath || request.menuPath.length === 0) {
+      throw new Error('Menu selection requires a non-empty menuPath on Windows');
+    }
+
+    const handle = await this.resolveWindowHandle(
+      request.focusWindowId,
+      request.bundleId ?? request.processName,
+      request.processName
+    );
+    if (handle === null) {
+      console.warn('⚠️ [WindowsAutomation] Unable to resolve window handle for menu selection');
+      return false;
+    }
+
+    const menuPathJson = JSON.stringify(request.menuPath);
+    const sanitizedPath = this.escapeForPowerShellLiteral(menuPathJson);
+    const script = String.raw`
+$Result = @{ success = $false; error = $null }
+try {
+  $handle = [IntPtr]${handle};
+  if ($handle -eq [IntPtr]::Zero) { throw "Invalid window handle" }
+  [NativeAutomation.User32]::SetForegroundWindow($handle) | Out-Null
+  $root = Get-AutomationElementFromHandle $handle
+  if (-not $root) { throw "Failed to resolve automation root" }
+  $menuRoot = Find-MenuRoot $root
+  if (-not $menuRoot) { throw "Menu bar not found" }
+  $rawPath = ConvertFrom-Json '${sanitizedPath}';
+  if (-not $rawPath) { throw "Menu path empty" }
+  $segments = @()
+  foreach ($item in $rawPath) {
+    if (-not $item) { continue }
+    $segments += [string]$item
+  }
+  if ($segments.Count -eq 0) { throw "Menu path empty" }
+  $includeHidden = ${request.includeHidden ? '$true' : '$false'};
+  $exactMatch = ${request.exactMatch === false ? '$false' : '$true'};
+  $current = $menuRoot
+  for ($i = 0; $i -lt $segments.Count; $i++) {
+    $segment = $segments[$i];
+    $match = Find-MenuItemChild $current $segment $exactMatch $includeHidden
+    if (-not $match) {
+      throw "Menu segment '$segment' not found"
+    }
+    $isLast = ($i -eq $segments.Count - 1)
+    if (-not $isLast) {
+      Expand-MenuItem $match | Out-Null
+    }
+    $current = $match
+  }
+  if (-not (Invoke-MenuItem $current)) {
+    throw "Menu item does not support invoke"
+  }
+  $Result.success = $true
+} catch {
+  $Result.error = $_.Exception.Message
+}
+$Result | ConvertTo-Json -Compress
+`;
+    const response = await this.runUiAutomationJson<{ success: boolean; error?: string }>(script, 8000);
+    if (!response?.success) {
+      if (response?.error) {
+        console.warn('⚠️ [WindowsAutomation] Menu selection failed:', response.error);
+      }
+      return false;
+    }
+    return true;
   }
 
-  async getMenuStructure(_request: MenuStructureRequest): Promise<MenuItemNode[]> {
-    console.warn('⚠️ [WindowsAutomation] Menu inspection not yet implemented on Windows');
-    return [];
+  async getMenuStructure(request: MenuStructureRequest): Promise<MenuItemNode[]> {
+    if (process.platform !== 'win32') {
+      return [];
+    }
+
+    const handle = await this.resolveWindowHandle(
+      undefined,
+      request.bundleId ?? request.processName,
+      request.processName
+    );
+    if (handle === null) {
+      console.warn('⚠️ [WindowsAutomation] Unable to resolve window handle for menu inspection');
+      return [];
+    }
+
+    const maxDepth = Math.max(1, Math.min(request.maxDepth ?? 3, 6));
+    const includeDisabled = request.includeDisabled ? '$true' : '$false';
+    const includeHidden = request.includeHidden ? '$true' : '$false';
+    const script = String.raw`
+$Result = @{ success = $false; error = $null; items = @() }
+try {
+  $handle = [IntPtr]${handle};
+  if ($handle -eq [IntPtr]::Zero) { throw "Invalid window handle" }
+  [NativeAutomation.User32]::SetForegroundWindow($handle) | Out-Null
+  $root = Get-AutomationElementFromHandle $handle
+  if (-not $root) { throw "Failed to resolve automation root" }
+  $menuRoot = Find-MenuRoot $root
+  if (-not $menuRoot) { throw "Menu bar not found" }
+  $Result.items = Get-MenuStructureNodes $menuRoot 0 ${maxDepth} @() ${includeDisabled} ${includeHidden}
+  $Result.success = $true
+} catch {
+  $Result.error = $_.Exception.Message
+}
+$Result | ConvertTo-Json -Compress
+`;
+    type MenuStructureResult = { success: boolean; items?: MenuItemNode[]; error?: string };
+    const response = await this.runUiAutomationJson<MenuStructureResult>(script, 8000);
+    if (!response?.success) {
+      if (response?.error) {
+        console.warn('⚠️ [WindowsAutomation] Menu inspection failed:', response.error);
+      }
+      return [];
+    }
+    return response.items ?? [];
   }
 
   async getDisplays(): Promise<DisplayInfo[]> {
@@ -239,6 +675,191 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
     return { x: pos.x, y: pos.y };
   }
 
+  async openApplication(
+    options: DesktopApplicationLaunchOptions
+  ): Promise<DesktopApplicationLaunchResult | null> {
+    if (process.platform !== 'win32') {
+      return null;
+    }
+
+    const identifier = (options.bundleId ?? options.appName ?? '').trim();
+    if (!identifier.length) {
+      return {
+        success: false,
+        message: 'Application identifier (bundleId or appName) is required on Windows',
+        error: 'missing_identifier',
+      };
+    }
+
+    const waitForLaunch = options.waitForLaunch !== false;
+    const activate = options.activate !== false;
+    const launchTimeout = Math.max(1000, Math.min(options.timeoutMs ?? 10000, 60000));
+    type LaunchResult = {
+      pid?: number;
+      processName?: string;
+      bundleId?: string;
+      alreadyRunning?: boolean;
+      launchConfirmed?: boolean;
+    };
+
+    const sanitized = this.escapeForPowerShellLiteral(identifier);
+    const script = String.raw`
+$ErrorActionPreference = 'Stop';
+$targetInfo = Get-DesktopAutomationTargetInfo '${sanitized}';
+if (-not $targetInfo.Path -and -not $targetInfo.ProcessName) {
+  throw "Unable to resolve application identifier: ${sanitized}"
+}
+$existing = Find-DesktopAutomationProcesses $targetInfo;
+$process = $null;
+$alreadyRunning = $false;
+if ($existing -and $existing.Length -gt 0) {
+  $process = $existing[0];
+  $alreadyRunning = $true;
+} else {
+  $filePath = if ($targetInfo.Path) { $targetInfo.Path } else { $targetInfo.Original };
+  $process = Start-Process -FilePath $filePath -PassThru -WindowStyle Normal;
+}
+$launchConfirmed = $false;
+if ($process -ne $null -and ${waitForLaunch ? '$true' : '$false'}) {
+  $deadline = [DateTime]::UtcNow.AddMilliseconds(${launchTimeout});
+  while ([DateTime]::UtcNow -lt $deadline) {
+    try {
+      $process.Refresh();
+      if ($process.MainWindowHandle -ne 0) {
+        $launchConfirmed = $true;
+        break;
+      }
+    } catch { }
+    Start-Sleep -Milliseconds 200;
+  }
+}
+if (${activate ? '$true' : '$false'} -and $process -ne $null) {
+  try {
+    $process.Refresh();
+    $handle = $process.MainWindowHandle;
+    if ($handle -and $handle -ne 0) {
+      [NativeAutomation.User32]::ShowWindow([IntPtr]$handle, 9) | Out-Null;
+      [NativeAutomation.User32]::SetForegroundWindow([IntPtr]$handle) | Out-Null;
+    }
+  } catch { }
+}
+$processPath = if ($process -ne $null) { Get-DesktopProcessPath $process } else { $null };
+$result = [PSCustomObject]@{
+  pid = if ($process -ne $null) { $process.Id } else { $null }
+  processName = if ($process -ne $null -and $process.ProcessName) { $process.ProcessName } else { $targetInfo.ProcessName }
+  bundleId = if ($processPath) { $processPath } elseif ($targetInfo.Path) { $targetInfo.Path } else { $targetInfo.Original }
+  alreadyRunning = $alreadyRunning
+  launchConfirmed = $launchConfirmed
+}
+$result | ConvertTo-Json -Compress
+`;
+
+    const response = await this.runPowerShellJson<LaunchResult>(script, launchTimeout + 4000);
+    if (!response) {
+      return {
+        success: false,
+        bundleId: identifier,
+        appName: identifier,
+        error: 'launch_failed',
+        message: 'Windows automation could not confirm launch',
+      };
+    }
+
+    return {
+      success: true,
+      bundleId: response.bundleId ?? identifier,
+      appName: response.processName ?? identifier,
+      message: response.alreadyRunning ? 'Application already running' : 'Application launched',
+      alreadyRunning: response.alreadyRunning,
+      launchConfirmed: response.launchConfirmed ?? false,
+      frontmost: activate ? true : null,
+    };
+  }
+
+  async closeApplication(bundleId: string, force?: boolean): Promise<void> {
+    if (process.platform !== 'win32') {
+      return;
+    }
+
+    const identifier = bundleId?.trim();
+    if (!identifier) {
+      throw new Error('Application identifier is required to close processes on Windows');
+    }
+
+    const sanitized = this.escapeForPowerShellLiteral(identifier);
+    const script = String.raw`
+$ErrorActionPreference = 'Stop';
+$targetInfo = Get-DesktopAutomationTargetInfo '${sanitized}';
+$processes = Find-DesktopAutomationProcesses $targetInfo;
+$count = if ($processes) { $processes.Length } else { 0 };
+if ($count -eq 0) { return }
+$forceClose = ${force ? '$true' : '$false'};
+foreach ($proc in $processes) {
+  if ($forceClose) {
+    try { $proc.Kill() } catch { }
+    continue
+  }
+  $closed = $false;
+  try {
+    $closed = $proc.CloseMainWindow();
+  } catch { }
+  if (-not $closed) {
+    try { $proc.Kill() } catch { }
+  }
+}
+`;
+    await this.runPowerShellUser32Script(script);
+  }
+
+  async listRunningApplications(): Promise<RunningApplicationInfo[]> {
+    if (process.platform !== 'win32') {
+      return [];
+    }
+
+    type ProcessInfo = { name?: string; bundleId?: string; frontmost?: boolean; hidden?: boolean };
+    const script = String.raw`
+$ErrorActionPreference = 'Stop';
+$foreground = [IntPtr]::Zero;
+$foregroundPid = 0;
+try {
+  $foreground = [NativeAutomation.User32]::GetForegroundWindow();
+  if ($foreground -ne [IntPtr]::Zero) {
+    $pidRef = 0;
+    [NativeAutomation.User32]::GetWindowThreadProcessId($foreground, [ref]$pidRef) | Out-Null;
+    $foregroundPid = $pidRef;
+  }
+} catch { }
+$result = @();
+foreach ($proc in Get-Process) {
+  try {
+    $proc.Refresh();
+  } catch { }
+  if ($proc.MainWindowHandle -eq 0) { continue }
+  $path = Get-DesktopProcessPath $proc;
+  $result += [PSCustomObject]@{
+    name = $proc.ProcessName
+    bundleId = if ($path) { $path } else { $proc.ProcessName }
+    frontmost = ($proc.Id -eq $foregroundPid)
+    hidden = [string]::IsNullOrWhiteSpace($proc.MainWindowTitle)
+  }
+}
+$result | ConvertTo-Json -Compress
+`;
+
+    const response = await this.runPowerShellJson<ProcessInfo[]>(script);
+    if (!response) {
+      return [];
+    }
+    return response
+      .filter(proc => !!proc.name)
+      .map(proc => ({
+        name: proc.name ?? 'unknown',
+        bundleId: proc.bundleId,
+        frontmost: proc.frontmost ?? false,
+        hidden: proc.hidden ?? false,
+      }));
+  }
+
   async isAvailable(): Promise<boolean> {
     if (process.platform !== 'win32') {
       return false;
@@ -260,5 +881,124 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
   getAppIdentifierFromWindow(window: DesktopWindow): string {
     // Windows uses process names or executable paths
     return window.ownerName || window.ownerPath || '';
+  }
+
+  private buildUser32Script(body: string): string {
+    return `${USER32_PRIMER}\n${POWERSHELL_HELPERS}\n${body}`;
+  }
+
+  private buildUiAutomationScript(body: string): string {
+    return `${USER32_PRIMER}\n${POWERSHELL_HELPERS}\n${UI_AUTOMATION_HELPERS}\n${body}`;
+  }
+
+  private escapeForPowerShellLiteral(value: string): string {
+    return value.replace(/'/g, "''");
+  }
+
+  private async execPowerShell(script: string, timeoutMs: number = POWERSHELL_TIMEOUT_MS) {
+    return await execFileAsync(
+      POWERSHELL_EXECUTABLE,
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      {
+        timeout: timeoutMs,
+        windowsHide: true,
+        maxBuffer: 10 * 1024 * 1024,
+      }
+    );
+  }
+
+  private async runPowerShell(script: string, timeoutMs?: number): Promise<boolean> {
+    try {
+      await this.execPowerShell(script, timeoutMs);
+      return true;
+    } catch (error) {
+      console.error('❌ [WindowsAutomation] PowerShell automation failed:', error);
+      return false;
+    }
+  }
+
+  private runPowerShellUser32Script(body: string, timeoutMs?: number): Promise<boolean> {
+    return this.runPowerShell(this.buildUser32Script(body), timeoutMs);
+  }
+
+  private async runPowerShellJsonWithBuilder<T>(
+    script: string,
+    timeoutMs?: number
+  ): Promise<T | null> {
+    try {
+      const { stdout } = await this.execPowerShell(script, timeoutMs);
+      const trimmed = stdout.trim();
+      if (!trimmed) {
+        return null;
+      }
+      return JSON.parse(trimmed) as T;
+    } catch (error) {
+      console.error('❌ [WindowsAutomation] PowerShell JSON automation failed:', error);
+      return null;
+    }
+  }
+
+  private runPowerShellJson<T>(body: string, timeoutMs?: number): Promise<T | null> {
+    return this.runPowerShellJsonWithBuilder(this.buildUser32Script(body), timeoutMs);
+  }
+
+  private runUiAutomationJson<T>(body: string, timeoutMs?: number): Promise<T | null> {
+    return this.runPowerShellJsonWithBuilder(this.buildUiAutomationScript(body), timeoutMs);
+  }
+
+  private async resolveWindowHandle(
+    windowId?: number,
+    appIdentifier?: string,
+    processName?: string
+  ): Promise<number | null> {
+    if (typeof windowId === 'number' && Number.isFinite(windowId) && windowId > 0) {
+      return windowId;
+    }
+
+    const identifier = (appIdentifier || processName || '').trim();
+    if (!identifier.length) {
+      return null;
+    }
+
+    try {
+      const normalized = identifier.toLowerCase();
+      const windows = await enumerateWindows({
+        bundleId: identifier,
+        appName: identifier,
+      });
+
+      for (const window of windows) {
+        const bundleMatch = (window.bundleId || '').toLowerCase().includes(normalized);
+        const nameMatch = (window.appName || '').toLowerCase().includes(normalized);
+        if (bundleMatch || nameMatch) {
+          const parsed = this.parseWindowId(window.id);
+          if (parsed !== null) {
+            return parsed;
+          }
+        }
+      }
+    } catch (error) {
+      console.error('❌ [WindowsAutomation] Failed to resolve window handle:', error);
+    }
+
+    return null;
+  }
+
+  private parseWindowId(id: string | number | undefined): number | null {
+    if (typeof id === 'number') {
+      return Number.isFinite(id) ? id : null;
+    }
+
+    if (!id) {
+      return null;
+    }
+
+    const numericIdMatch = id.match(/(\d+)/);
+    if (!numericIdMatch) {
+      return null;
+    }
+
+    const parsed = Number(numericIdMatch[1]);
+    return Number.isNaN(parsed) ? null : parsed;
   }
 }

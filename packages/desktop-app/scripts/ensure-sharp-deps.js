@@ -21,36 +21,60 @@ const sharpDeps = {
 };
 
 // Dependencies that should be added
-const requiredDeps = ['semver', 'detect-libc', '@img/colour'];
 const platform = process.platform;
 const arch = process.arch;
 
-// Add platform-specific deps
-if (platform === 'darwin' && arch === 'arm64') {
-  requiredDeps.push('@img/sharp-darwin-arm64');
-  requiredDeps.push('@img/sharp-libvips-darwin-arm64');
-} else if (platform === 'darwin' && arch === 'x64') {
-  requiredDeps.push('@img/sharp-darwin-x64');
-  requiredDeps.push('@img/sharp-libvips-darwin-x64');
+const ensureDep = (section, dep, added) => {
+  if (!dep) return false;
+  packageJson[section] = packageJson[section] || {};
+  if (!packageJson[section][dep]) {
+    const version = sharpDeps[dep];
+    if (!version) {
+      console.warn(`⚠️  Missing version metadata for ${dep} in sharp package.json`);
+      return;
+    }
+    packageJson[section][dep] = version;
+    added.push(`${dep}@${version} (${section})`);
+    return true;
+  }
+  return false;
+};
+
+const generalDeps = ['semver', 'detect-libc', '@img/colour'];
+
+const platformDeps = [];
+if (platform === 'darwin') {
+  if (arch === 'arm64') {
+    platformDeps.push('@img/sharp-darwin-arm64', '@img/sharp-libvips-darwin-arm64');
+  } else {
+    platformDeps.push('@img/sharp-darwin-x64', '@img/sharp-libvips-darwin-x64');
+  }
+} else if (platform === 'linux') {
+  if (arch === 'arm64') {
+    platformDeps.push('@img/sharp-linux-arm64', '@img/sharp-libvips-linux-arm64');
+  } else {
+    platformDeps.push('@img/sharp-linux-x64', '@img/sharp-libvips-linux-x64');
+  }
 }
 
 let modified = false;
-const missing = [];
+const added = [];
 
-for (const dep of requiredDeps) {
-  if (!packageJson.dependencies[dep]) {
-    const version = sharpDeps[dep];
-    if (version) {
-      missing.push(`${dep}@${version}`);
-      packageJson.dependencies[dep] = version;
-      modified = true;
-    }
+for (const dep of generalDeps) {
+  if (ensureDep('dependencies', dep, added)) {
+    modified = true;
+  }
+}
+
+for (const dep of platformDeps) {
+  if (ensureDep('optionalDependencies', dep, added)) {
+    modified = true;
   }
 }
 
 if (modified) {
   fs.writeFileSync(packageJsonPath, JSON.stringify(packageJson, null, 2) + '\n');
-  console.log('✅ Added missing sharp dependencies:', missing.join(', '));
+  console.log('✅ Added missing sharp dependencies:', added.join(', '));
   console.log('   Run: pnpm install');
 } else {
   console.log('✅ All sharp dependencies present');

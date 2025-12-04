@@ -93,6 +93,24 @@ const deriveChannelFromContext = (contextText?: string | null): 'task' | undefin
   return undefined;
 };
 
+const normalizeDisplayName = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const resolveDisplayName = (...candidates: Array<unknown>): string | null => {
+  for (const candidate of candidates) {
+    const normalized = normalizeDisplayName(candidate);
+    if (normalized) {
+      return normalized;
+    }
+  }
+  return null;
+};
+
 /**
  * Service for scanning filesystem session directories and reconstructing
  * conversation history from tool execution logs and conversation.jsonl files.
@@ -378,36 +396,45 @@ export class ChatHistoryService {
     // Always check allToolExecutions for paused action, even when not including full tool data
     // This ensures status is accurate for summary views that don't need full tool execution details
     let pausedAction: SessionPausedAction | null = null;
-    if (allToolExecutions.length > 0) {
-      for (let index = allToolExecutions.length - 1; index >= 0; index -= 1) {
-        const execution = allToolExecutions[index];
-        if (execution.approvalStatus === 'pending') {
-          const executionResult = typeof execution.result === 'string' ? execution.result : '';
-          if (executionResult === 'PENDING_APPROVAL' || executionResult === '') {
-            const metadata = execution.metadata as Record<string, any> | undefined;
-            const resolvedId =
-              metadata && typeof metadata.resolvedToolId === 'string'
-                ? metadata.resolvedToolId
-                : undefined;
-            const message =
-              metadata && typeof metadata.message === 'string' ? metadata.message : undefined;
-            pausedAction = {
-              id: execution.id,
-              type: 'tool',
-              status: 'pending',
-              createdAt: execution.timestamp,
-              agentId,
-              sessionId,
-              tool: {
-                name: execution.toolName,
-                resolvedId,
-                arguments: execution.arguments || {},
-              },
-              message,
-            };
-            break;
-          }
-        }
+            if (allToolExecutions.length > 0) {
+              for (let index = allToolExecutions.length - 1; index >= 0; index -= 1) {
+                const execution = allToolExecutions[index];
+                if (execution.approvalStatus === 'pending') {
+                  const executionResult = typeof execution.result === 'string' ? execution.result : '';
+                  if (executionResult === 'PENDING_APPROVAL' || executionResult === '') {
+                    const metadata = execution.metadata as Record<string, any> | undefined;
+                    const resolvedId =
+                      metadata && typeof metadata.resolvedToolId === 'string'
+                        ? metadata.resolvedToolId
+                        : undefined;
+                    const message =
+                      metadata && typeof metadata.message === 'string' ? metadata.message : undefined;
+                    const displayName = resolveDisplayName(
+                      execution.displayName,
+                      metadata?.toolDisplayName,
+                      metadata?.displayName
+                    );
+                    const pausedTool: SessionPausedAction['tool'] = {
+                      name: execution.toolName,
+                      resolvedId,
+                      arguments: execution.arguments || {},
+                    };
+                    if (displayName) {
+                      pausedTool.displayName = displayName;
+                    }
+                    pausedAction = {
+                      id: execution.id,
+                      type: 'tool',
+                      status: 'pending',
+                      createdAt: execution.timestamp,
+                      agentId,
+                      sessionId,
+                      tool: pausedTool,
+                      message,
+                    };
+                    break;
+                  }
+                }
       }
     }
 
@@ -579,7 +606,10 @@ ${toolsList}
               continue;
             }
 
-            const entryMetadata = entry.metadata as Record<string, any> | undefined;
+            const entryMetadata =
+              entry.metadata && typeof entry.metadata === 'object'
+                ? ({ ...(entry.metadata as Record<string, any>) } as Record<string, any>)
+                : undefined;
             const approvalStatus = entryMetadata?.approvalStatus as
               | 'pending'
               | 'approved'
@@ -594,7 +624,7 @@ ${toolsList}
               isError: entry.is_error || false,
               timestamp: new Date(entry.timestamp),
               filePath: conversationLogPath,
-              metadata: entry.metadata,
+              metadata: entryMetadata,
               provider,
               approvalStatus:
                 approvalStatus || (entry.content === 'PENDING_APPROVAL' ? 'pending' : undefined),
@@ -665,6 +695,28 @@ ${toolsList}
                   toolDataError
                 );
               }
+            }
+
+            const metadataRecord = toolRecord.metadata as Record<string, any> | undefined;
+            const toolMeta = (toolRecord as ToolExecutionRecord & { _meta?: Record<string, any> })
+              ._meta;
+            const resolvedDisplayName = resolveDisplayName(
+              metadataRecord?.toolDisplayName,
+              metadataRecord?.displayName,
+              toolMeta?.toolDisplayName,
+              toolMeta?.displayName
+            );
+            if (resolvedDisplayName) {
+              const existingToolDisplayName = normalizeDisplayName(
+                metadataRecord?.toolDisplayName
+              );
+              const existingDisplayName = normalizeDisplayName(metadataRecord?.displayName);
+              toolRecord.displayName = resolvedDisplayName;
+              toolRecord.metadata = {
+                ...(metadataRecord ?? {}),
+                toolDisplayName: existingToolDisplayName ?? resolvedDisplayName,
+                displayName: existingDisplayName ?? resolvedDisplayName,
+              };
             }
 
             const executionId = toolRecord.id;

@@ -98,6 +98,78 @@ class PodmanInstaller {
     const result = await this.runCommand(check, { quiet: true, allowFail: true });
     return result.code === 0;
   }
+
+  detectLinuxDistro() {
+    if (this.platform !== 'linux') {
+      return null;
+    }
+
+    try {
+      const osRelease = fs.readFileSync('/etc/os-release', 'utf8').toLowerCase();
+      const matchId = osRelease.match(/^id=(.+)$/m);
+      const idValue = matchId ? matchId[1].replace(/"/g, '') : '';
+      const haystack = `${osRelease} ${idValue}`;
+      if (/ubuntu|debian/.test(haystack)) return 'debian';
+      if (/fedora/.test(haystack)) return 'fedora';
+      if (/centos|rhel/.test(haystack)) return 'centos';
+      if (/arch/.test(haystack)) return 'arch';
+      if (/opensuse/.test(haystack)) return 'opensuse';
+    } catch (error) {
+      this.warn(`Unable to detect Linux distribution: ${error.message}`);
+    }
+
+    return null;
+  }
+
+  getLinuxInstallPlan() {
+    const distro = this.detectLinuxDistro();
+    switch (distro) {
+      case 'debian':
+        return {
+          manager: 'apt',
+          binary: 'apt-get',
+          command: 'apt-get update && apt-get install -y podman',
+        };
+      case 'fedora':
+      case 'centos':
+        return {
+          manager: 'dnf',
+          binary: 'dnf',
+          command: 'dnf install -y podman',
+        };
+      case 'arch':
+        return {
+          manager: 'pacman',
+          binary: 'pacman',
+          command: 'pacman -Sy --noconfirm podman',
+        };
+      case 'opensuse':
+        return {
+          manager: 'zypper',
+          binary: 'zypper',
+          command: 'zypper install -y podman',
+        };
+      default:
+        // Fall back to trying apt if present
+        return null;
+    }
+  }
+
+  async runWithPrivileges(command) {
+    if (await this.commandExists('pkexec')) {
+      const pkexecCommand = `pkexec bash -lc ${JSON.stringify(command)}`;
+      const result = await this.runCommand(pkexecCommand, { allowFail: true });
+      if (result.code === 0) {
+        return true;
+      }
+      this.warn('pkexec attempt failed, falling back to sudo.');
+    }
+
+    const sudoCommand = `sudo bash -lc ${JSON.stringify(command)}`;
+    const sudoResult = await this.runCommand(sudoCommand, { allowFail: true });
+    return sudoResult.code === 0;
+  }
+
   async isPodmanAvailable() {
     const result = await this.runCommand('podman info --format json', {
       quiet: true,
@@ -263,11 +335,46 @@ class PodmanInstaller {
   }
 
   async installOnLinux() {
-    this.warn('Automatic Podman installation on Linux is not supported by this script.');
-    this.warn(
-      'Use your distribution package manager (apt, dnf, pacman, etc.) following https://podman.io/docs/installation'
-    );
-    return false;
+    let plan = this.getLinuxInstallPlan();
+
+    if (plan && !(await this.commandExists(plan.binary || plan.manager))) {
+      plan = null;
+    }
+
+    if (!plan) {
+      const fallbacks = [
+        { manager: 'apt', binary: 'apt-get', command: 'apt-get update && apt-get install -y podman' },
+        { manager: 'dnf', binary: 'dnf', command: 'dnf install -y podman' },
+        { manager: 'pacman', binary: 'pacman', command: 'pacman -Sy --noconfirm podman' },
+        { manager: 'zypper', binary: 'zypper', command: 'zypper install -y podman' },
+      ];
+
+      for (const candidate of fallbacks) {
+        if (await this.commandExists(candidate.binary)) {
+          plan = candidate;
+          break;
+        }
+      }
+    }
+
+    if (!plan) {
+      this.warn('Automatic Podman installation is not configured for this Linux distribution.');
+      this.warn('Follow https://podman.io/docs/installation for manual steps.');
+      return false;
+    }
+
+    this.log(`Attempting to install Podman using ${plan.manager}...`);
+    const success = await this.runWithPrivileges(plan.command);
+
+    if (!success) {
+      this.warn(
+        `Failed to install Podman via ${plan.manager}. Install manually: https://podman.io/docs/installation`
+      );
+      return false;
+    }
+
+    this.log('Podman installation completed.');
+    return true;
   }
 
   parseMachineList(raw) {

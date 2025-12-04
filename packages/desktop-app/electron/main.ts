@@ -2480,18 +2480,25 @@ async function initializeServices() {
       };
 
       // Emergency kill switch
+      const killCloudflaredProcesses = () => {
+        try {
+          const { execSync } = require('child_process');
+          if (process.platform === 'win32') {
+            execSync('taskkill /F /IM cloudflared.exe /T', { stdio: 'ignore' });
+          } else {
+            execSync('pkill -f "cloudflared"', { stdio: 'ignore' });
+          }
+        } catch {
+          // Ignore errors - process might not exist
+        }
+      };
+
       const emergencyKillRemoteMCP = async () => {
         console.log('🚨 EMERGENCY: Terminating all remote MCP access');
         const result = await disableRemoteMCP();
 
         // Additional emergency measures
-        try {
-          // Kill any lingering cloudflared processes
-          const { execSync } = require('child_process');
-          execSync('pkill -f "cloudflared"', { stdio: 'ignore' });
-        } catch (killError) {
-          // Ignore errors - process might not exist
-        }
+        killCloudflaredProcesses();
 
         return { ...result, emergency: true };
       };

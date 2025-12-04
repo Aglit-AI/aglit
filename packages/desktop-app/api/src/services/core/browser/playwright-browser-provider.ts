@@ -25,6 +25,13 @@ import type {
   LiveStreamController,
 } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
+import type {
+  BrowserProviderSessionInfo,
+  BrowserProviderPageInfo,
+  BrowserProviderJavaScriptResult,
+  BrowserProviderScreenshotOptions,
+  BrowserProviderScreenshotResult,
+} from './browser-provider-interface';
 import { promisify } from 'util';
 import { PathManager } from '../../../utils/path-manager';
 import { AgentManagementService } from '../../agent/agent-management-service';
@@ -205,6 +212,8 @@ export interface BrowserSession {
   page: Page;
   sessionId: string;
   browserId: string;
+  currentUrl?: string;
+  currentTitle?: string;
   lastKnownWindowId?: string;
   internalSessionId: string;
   browserProfileId?: string;
@@ -372,6 +381,7 @@ export interface BrowserNavigationResult {
   title: string;
   success: boolean;
   error?: string;
+  windowId?: string;
   sessionPath?: string;
   netLogPath?: string; // Path to Chrome network log file (OSA browser with net-log only)
 }
@@ -928,100 +938,11 @@ export class PlaywrightBrowserProvider {
     return null;
   }
 
-  private getOSAProvider(): DesktopAutomationBrowserProvider | null {
-    if (!this.osaBrowserProvider && process.platform === 'darwin') {
-      try {
-        this.osaBrowserProvider = container.resolve(DesktopAutomationBrowserProvider);
-      } catch {
-        this.osaBrowserProvider = new DesktopAutomationBrowserProvider();
-      }
-    }
-    return this.osaBrowserProvider;
-  }
-
-  private defaultOSAAppId(): string {
-    return 'com.google.Chrome';
-  }
-
-  private defaultOSAAppName(): string {
-    return 'Google Chrome';
-  }
-
-  private fallbackOSAWindowName(preferredName?: string | null): string {
-    const normalizedName = preferredName?.trim();
-    return normalizedName && normalizedName.length > 0 ? normalizedName : 'Browser';
-  }
-
-  private async resolveOSAWindowIdentity(
-    sessionId: string,
-    options?: {
-      desktopWindowId?: string | number;
-      fallbackWindowName?: string | null;
-    }
-  ): Promise<{
-    desktopWindowId?: string;
-    appId?: string;
-    appName?: string;
-    windowName?: string;
-  }> {
-    const fallbackWindowName = this.fallbackOSAWindowName(options?.fallbackWindowName);
-    const fallbackIdentity = {
-      desktopWindowId: options?.desktopWindowId ? String(options.desktopWindowId) : sessionId,
-      appId: this.defaultOSAAppId(),
-      appName: this.defaultOSAAppName(),
-      windowName: fallbackWindowName,
-    };
-
-    const resolveById = async (windowId: string | number) => {
-      try {
-        const identity = await this.windowManagementService.getWindowIdentity(windowId);
-        if (identity) {
-          return {
-            desktopWindowId: identity.windowId,
-            appId: identity.appId ?? this.defaultOSAAppId(),
-            appName: identity.appName ?? this.defaultOSAAppName(),
-            windowName: identity.windowName ?? fallbackWindowName,
-          };
-        }
-      } catch (error) {
-        console.warn('⚠️ [BrowserService] Failed to resolve desktop window identity:', error);
-      }
-      return null;
-    };
-
-    if (options?.desktopWindowId) {
-      const resolved = await resolveById(options.desktopWindowId);
-      if (resolved) {
-        return resolved;
-      }
-    }
-
-    try {
-      const target = await this.windowManagementService.getDesktopCaptureTargetForSession(sessionId);
-      if (target?.windowId) {
-        const identity = await resolveById(target.windowId);
-        if (identity) {
-          return identity;
-        }
-        return {
-          desktopWindowId: target.windowId,
-          appId: target.appId ?? this.defaultOSAAppId(),
-          appName: target.appName ?? this.defaultOSAAppName(),
-          windowName: target.windowName ?? fallbackWindowName,
-        };
-      }
-    } catch (error) {
-      console.warn('⚠️ [BrowserService] Failed to resolve OSA window identity:', error);
-    }
-
-    return fallbackIdentity;
-  }
-
   private async resolveChromiumWindowIdentity(
     session: BrowserSession,
     options?: { fallbackWindowName?: string | null }
   ): Promise<{ desktopWindowId?: string; appId: string; appName: string; windowName: string }> {
-    const fallbackWindowName = this.fallbackOSAWindowName(options?.fallbackWindowName);
+    const fallbackWindowName = this.fallbackWindowName(options?.fallbackWindowName);
     const fallbackIdentity = {
       desktopWindowId: undefined,
       appId: 'browser',
@@ -1076,19 +997,9 @@ export class PlaywrightBrowserProvider {
     }
   }
 
-  private shouldUseOSABrowser(
-    allowedOrigins: string[] | undefined,
-    browserProfileId?: string
-  ): boolean {
-    if (process.platform !== 'darwin') {
-      return false;
-    }
-    if (!this.osaBrowserProvider) {
-      return false;
-    }
-    const hasNoRestrictions = !allowedOrigins || allowedOrigins.length === 0;
-    const isNoSandboxProfile = browserProfileId?.includes('no-sandbox');
-    return hasNoRestrictions || !!isNoSandboxProfile;
+  private fallbackWindowName(preferredName?: string | null): string {
+    const normalizedName = preferredName?.trim();
+    return normalizedName && normalizedName.length > 0 ? normalizedName : 'Browser';
   }
 
   private async resolveSessionStreamIdentifiers(
@@ -1120,18 +1031,111 @@ export class PlaywrightBrowserProvider {
     return key ? this.sessions.get(key) : undefined;
   }
 
-  getSessionInfo(
-    sessionId: string
-  ): { sessionId: string; agentId: string; browserId: string } | null {
+  getSessionInfo(sessionId: string): BrowserProviderSessionInfo | null {
     const session = this.findSession(sessionId);
     if (!session) {
       return null;
     }
+
     return {
       sessionId: session.sessionId,
       agentId: session.agentId,
       browserId: session.browserId,
+      isActive: true,
+      url: safePageUrl(session.page),
+      title: undefined,
+      browserType: session.runtime,
+      createdAt: session.createdAt,
     };
+  }
+
+  async getPageInfo(sessionId: string): Promise<BrowserProviderPageInfo> {
+    const session = this.requireSession(sessionId);
+    const page = session.page;
+    const url = safePageUrl(page) ?? session.currentUrl ?? '';
+    let title: string;
+    try {
+      title = (await page.title()) ?? session.currentTitle ?? '';
+    } catch {
+      title = session.currentTitle ?? '';
+    }
+
+    let viewport: { width: number; height: number } | undefined;
+    try {
+      const viewportSize = page.viewportSize?.();
+      if (viewportSize?.width && viewportSize?.height) {
+        viewport = { width: viewportSize.width, height: viewportSize.height };
+      }
+    } catch {
+      // Ignore viewport errors
+    }
+
+    return {
+      url,
+      title,
+      viewport,
+    };
+  }
+
+  async executeJavaScript(
+    sessionId: string,
+    code: string
+  ): Promise<BrowserProviderJavaScriptResult> {
+    const session = this.requireSession(sessionId);
+    try {
+      const returnValue = await session.page.evaluate(userCode => {
+        // eslint-disable-next-line no-new-func
+        const executor = new Function(`return (async () => { ${userCode} })();`);
+        return executor();
+      }, code);
+
+      return {
+        success: true,
+        returnValue,
+        consoleLogs: session.consoleLogs.slice(-20).map(log => ({
+          type: log.type,
+          text: log.text,
+        })),
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        success: false,
+        error: message,
+        consoleLogs: session.consoleLogs.slice(-20).map(log => ({
+          type: log.type,
+          text: log.text,
+        })),
+      };
+    }
+  }
+
+  async screenshot(
+    sessionId: string,
+    savePath: string,
+    options?: BrowserProviderScreenshotOptions
+  ): Promise<BrowserProviderScreenshotResult> {
+    const session = this.requireSession(sessionId);
+    try {
+      const buffer = await this.captureScreenshotBuffer(session, {
+        fullPage: options?.fullPage,
+      });
+      if (!buffer) {
+        return { success: false, error: 'Failed to capture screenshot' };
+      }
+      await fs.promises.mkdir(path.dirname(savePath), { recursive: true });
+      await fs.promises.writeFile(savePath, buffer);
+      return {
+        success: true,
+        screenshotPath: savePath,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        success: false,
+        error: message,
+      };
+    }
   }
 
   private requireSession(sessionId: string, agentId?: string, browserId?: string): BrowserSession {
@@ -1870,17 +1874,6 @@ export class PlaywrightBrowserProvider {
         } catch {
           // Skip sessions that fail to read
         }
-      }
-    }
-
-    // Get OSA sessions
-    const osaProvider = this.getOSAProvider();
-    if (osaProvider) {
-      try {
-        const osaSessions = await osaProvider.listSessionsForAgent(agentId);
-        browsers.push(...osaSessions);
-      } catch (error) {
-        console.warn('⚠️ [BrowserService] Failed to list OSA sessions:', error);
       }
     }
 
@@ -3098,27 +3091,6 @@ app.on('window-all-closed', () => {
     const normalizedBrowserId = this.normalizeBrowserId(browserId);
     let lastKnownAgentId: string | undefined = agentId;
 
-    // Check if we should use OSA browser (no-sandbox on macOS)
-    const browserProfileId = options.browserProfileId;
-    let resolvedAllowedOrigins: string[] | undefined = options.allowedOrigins;
-
-    // Load profile to check security settings
-    if (browserProfileId) {
-      try {
-        const profile = await this.browserProfileService.getProfile(browserProfileId);
-        if (profile) {
-          resolvedAllowedOrigins = profile.settings.securitySettings?.allowedOrigins;
-        }
-      } catch (e) {
-        // Ignore profile loading errors, fall back to Playwright
-      }
-    }
-
-    // Use OSA browser for no-sandbox profiles on macOS
-    if (this.shouldUseOSABrowser(resolvedAllowedOrigins, browserProfileId)) {
-      return this.navigateWithOSA(sessionId, normalizedBrowserId, url, options, agentId);
-    }
-
     const attemptNavigation = async () => {
       const session = await this.getOrCreateSession(
         sessionId,
@@ -3395,12 +3367,6 @@ app.on('window-all-closed', () => {
       try {
         const logPrefix = toolName ? `[${toolName}]` : '[BackgroundCapture]';
         console.log(`📄 ${logPrefix} Starting background capture for session: ${sessionId}`);
-
-        // For OSA sessions, skip background capture (not yet implemented for OSA)
-        if (agentId && this.isOSASession(sessionId, agentId, browserId)) {
-          console.log(`⏭️ ${logPrefix} Skipping background capture for OSA session: ${sessionId}`);
-          return;
-        }
 
         const session = this.requireSession(sessionId);
         const sessionPath = this.getSessionFolderPath(
@@ -4888,12 +4854,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
       return null;
     }
 
-    // Don't create debugger sessions for OSA-only sessions (they use their own CDP)
-    if (this.osaSessionIds.has(internalSessionId) && !session.page) {
-      console.warn(`⚠️ [BrowserService] OSA sessions require Playwright for debugging`);
-      return null;
-    }
-
     try {
       // Create a new CDP session for debugging
       const cdpSession = await session.context.newCDPSession(session.page);
@@ -5760,6 +5720,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
    */
   getSession(sessionId: string): BrowserSession | undefined {
     return this.findSession(sessionId);
+  }
+
+  hasSession(sessionId: string): boolean {
+    return Boolean(this.findSession(sessionId));
   }
 
   /**
@@ -7731,77 +7695,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
       browserId?: string;
     }
   ): Promise<BrowserToolMetadata> {
-    // Check if this is an OSA session
-    const isOSA =
-      options?.agentId && this.isOSASession(sessionId, options.agentId, options.browserId);
-
-    if (isOSA) {
-      // For OSA sessions, we don't have a Playwright session object
-      // Build minimal metadata from the provided options
-      const timestamp = new Date().toISOString();
-      const currentUrl = options?.url || '';
-      const title = options?.title || '';
-      const normalizedBrowserId = this.normalizeBrowserId(options.browserId);
-
-      const sessionPath = this.getSessionFolderPath(
-        sessionId,
-        options.agentId!,
-        normalizedBrowserId
-      );
-      const sessionPaths = this.buildSessionPathDetails(sessionPath, undefined);
-      const sanitizedSessionPaths = this.sanitizePathDetails(sessionPaths)!;
-
-      const capturePaths = this.buildCapturePathDetails(
-        options?.capturePath,
-        options?.traceZipPath
-      );
-      const sanitizedCapturePaths = this.sanitizePathDetails(capturePaths);
-
-      // Build minimal session stats for OSA sessions
-      const sessionStats = {
-        sessionId,
-        agentId: options.agentId!,
-        browserProfileId: undefined,
-        createdAt: new Date().toISOString(),
-        networkRequests: 'captured_via_tracing',
-        consoleLogs: 0,
-        currentUrl,
-      };
-
-      const metadata: BrowserToolMetadata = {
-        sessionId,
-        agentId: options.agentId!,
-        url: currentUrl,
-        title,
-        timestamp,
-        pageOverview: null,
-        humanReadableContent: undefined,
-        sessionStats,
-        pageMetadata: {
-          title,
-          url: currentUrl,
-          timestamp,
-          viewport: null,
-          sessionId,
-          agentId: options.agentId!,
-        },
-        paths: {
-          session: sanitizedSessionPaths,
-          capture: sanitizedCapturePaths,
-        },
-        capturePath: sanitizedCapturePaths?.capturePath,
-        screenshotPath: sanitizedSessionPaths.screenshotPath,
-        indexHtmlPath: sanitizedCapturePaths?.indexHtmlPath,
-        networkRequestsPath:
-          sanitizedCapturePaths?.networkRequestsPath ?? sanitizedSessionPaths.networkRequestsPath,
-        consoleLogsPath:
-          sanitizedCapturePaths?.consoleLogsPath ?? sanitizedSessionPaths.consoleLogsPath,
-        traceZipPath: sanitizedCapturePaths?.traceZipPath,
-      };
-
-      return metadata;
-    }
-
     const session = this.requireSession(sessionId);
 
     const timestamp = new Date().toISOString();

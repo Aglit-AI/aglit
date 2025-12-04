@@ -87,8 +87,6 @@
     "@google/gemini-cli-core": "^0.18.4",
     "@headlessui/react": "^2.2.9",
     "@img/colour": "^1.0.0",
-    "@img/sharp-darwin-arm64": "^0.34.5",
-    "@img/sharp-libvips-darwin-arm64": "^1.2.4",
     "@modelcontextprotocol/sdk": "^1.22.0",
     "@openai/codex": "^0.63.0",
     "@qwen-code/qwen-code": "^0.3.0",
@@ -145,6 +143,17 @@
     "strip-json-comments": "^5.0.3",
     "tsyringe": "^4.10.0",
     "zustand": "^5.0.8"
+  },
+  "optionalDependencies": {
+    "@hurdlegroup/robotjs": "^0.8.2",
+    "@img/sharp-darwin-arm64": "^0.34.5",
+    "@img/sharp-darwin-x64": "^0.34.5",
+    "@img/sharp-libvips-darwin-arm64": "^1.2.4",
+    "@img/sharp-libvips-darwin-x64": "^1.2.4",
+    "@img/sharp-linux-arm64": "^0.34.5",
+    "@img/sharp-linux-x64": "^0.34.5",
+    "@img/sharp-libvips-linux-arm64": "^1.2.4",
+    "@img/sharp-libvips-linux-x64": "^1.2.4"
   },
   "devDependencies": {
     "7zip-bin": "^5.2.0",
@@ -233,13 +242,9 @@
       "package.json",
       "node_modules/**",
       "node_modules/.pnpm/**",
-      "!node_modules/**/vendor/*-linux-*/**",
       "!node_modules/**/vendor/*-win32-*/**",
-      "!node_modules/**/vendor/x86_64-unknown-linux-musl/**",
-      "!node_modules/**/vendor/aarch64-unknown-linux-musl/**",
       "!node_modules/**/vendor/x86_64-pc-windows-msvc/**",
       "!node_modules/**/vendor/aarch64-pc-windows-msvc/**",
-      "!node_modules/**/vendor/ripgrep/*-linux/**",
       "!node_modules/**/vendor/ripgrep/*-win32/**",
       "!node_modules/**/vendor/claude-code-jetbrains-plugin/**"
     ],

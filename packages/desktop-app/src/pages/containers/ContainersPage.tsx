@@ -2,11 +2,7 @@ import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type {
-  AgentExamplePhrase,
-  SessionConversation,
-  Provider as SessionProvider,
-} from '@aglit-ai/types';
+import type { AgentExamplePhrase, SessionConversation, Provider as SessionProvider } from '@aglit-ai/types';
 import {
   BUILDER_SHORTCUT_COPY,
   TerminalSecuritySettings as ContainerSecuritySettings,
@@ -22,6 +18,7 @@ import {
   Settings,
   Shield,
   Sparkles,
+  Terminal,
   Trash2,
 } from 'lucide-react';
 
@@ -30,6 +27,11 @@ import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
 import { Step, Stepper } from '../../components/Stepper';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
+import {
+  InteractiveTerminal,
+  type TerminalSessionDescriptor,
+  type TerminalStreamStatus,
+} from '../../components/terminal/InteractiveTerminal';
 import {
   ActionConfig,
   BaseListItem,
@@ -323,6 +325,25 @@ export function ContainersPage() {
   const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
   const [showContainerDocs, setShowContainerDocs] = useState(false);
   const [containerDocsTab, setContainerDocsTab] = useState<'overview' | 'apis'>('overview');
+  const [showTerminalDialog, setShowTerminalDialog] = useState(false);
+  const [terminalDialogProfileId, setTerminalDialogProfileId] = useState<string | null>(null);
+  const [terminalDialogKey, setTerminalDialogKey] = useState(0);
+  const [terminalStatus, setTerminalStatus] = useState<TerminalStreamStatus | null>(null);
+  const terminalSessionRef = useRef<TerminalSessionDescriptor | null>(null);
+  const markProfileLaunching = useCallback((profileId: string | null, launching: boolean) => {
+    if (!profileId) {
+      return;
+    }
+    setLaunchingProfiles(prev => {
+      const next = new Set(prev);
+      if (launching) {
+        next.add(profileId);
+      } else {
+        next.delete(profileId);
+      }
+      return next;
+    });
+  }, []);
   const serverPortHint = useMemo(() => {
     if (typeof window !== 'undefined' && typeof (window as any) === 'object') {
       const fromWindow = (window as any).AGLIT_SERVER_PORT;
@@ -981,7 +1002,8 @@ export function ContainersPage() {
     consumeProfileNavigation();
   }, [consumeProfileNavigation, loading, pendingProfileNavigation, profiles]);
 
-  const handleLaunchProfile = async (profileId: string) => {
+  const handleLaunchProfile = useCallback(
+    async (profileId: string, opts?: { interactive?: boolean; suppressToast?: boolean }) => {
     const profileForLaunch = profiles.find(profile => profile.id === profileId) || null;
     if (!profileForLaunch) {
       toast.error('Selected profile not found.');
@@ -995,7 +1017,7 @@ export function ContainersPage() {
       console.log('Launching container profile:', profileId);
 
       // Set loading state for this profile
-      setLaunchingProfiles(prev => new Set(prev).add(profileId));
+      markProfileLaunching(profileId, true);
 
       // Use the dedicated container profile launch API
       const response = await api.call({
@@ -1014,11 +1036,13 @@ export function ContainersPage() {
         console.log('Session ID:', response.session?.sessionId);
         // Refresh profiles to get updated lastUsed time
         await loadProfiles();
-        toast.success(
-          requiresContainerForLaunch
-            ? `Container environment launched inside ${runtimeForLaunch === 'docker' ? 'Docker' : 'Podman'} container.`
-            : 'Container environment launched successfully.'
-        );
+        if (!opts?.suppressToast) {
+          toast.success(
+            requiresContainerForLaunch
+              ? `Container environment launched inside ${runtimeForLaunch === 'docker' ? 'Docker' : 'Podman'} container.`
+              : 'Container environment launched successfully.'
+          );
+        }
 
         const sessionInfo = response.session as
           | { sessionId?: string; terminalId?: string }
@@ -1026,36 +1050,49 @@ export function ContainersPage() {
         const streamInfo = response.stream as
           | { sessionId?: string; streamId?: string; terminalId?: string }
           | undefined;
-        const sessionIdValue =
-          typeof sessionInfo?.sessionId === 'string'
-            ? sessionInfo.sessionId
-            : typeof streamInfo?.sessionId === 'string'
-              ? streamInfo.sessionId
-              : undefined;
-        const terminalId =
-          (sessionInfo && typeof sessionInfo.terminalId === 'string'
-            ? sessionInfo.terminalId
-            : undefined) ??
-          (streamInfo && typeof streamInfo.terminalId === 'string'
-            ? streamInfo.terminalId
-            : undefined) ??
-          sessionIdValue;
+        if (opts?.interactive && response.session?.terminalId && response.session?.streamId) {
+          terminalSessionRef.current = {
+            sessionId: response.session.sessionId ?? response.session.terminalId,
+            streamId: response.session.streamId,
+            terminalSessionId: response.session.terminalId,
+            agentId: response.session.agentId ?? 'terminal-profile',
+          };
+          setTerminalDialogProfileId(profileId);
+          setTerminalDialogKey(key => key + 1);
+          setShowTerminalDialog(true);
+          setTerminalStatus(null);
+        } else {
+          const sessionIdValue =
+            typeof sessionInfo?.sessionId === 'string'
+              ? sessionInfo.sessionId
+              : typeof streamInfo?.sessionId === 'string'
+                ? streamInfo.sessionId
+                : undefined;
+          const terminalId =
+            (sessionInfo && typeof sessionInfo.terminalId === 'string'
+              ? sessionInfo.terminalId
+              : undefined) ??
+            (streamInfo && typeof streamInfo.terminalId === 'string'
+              ? streamInfo.terminalId
+              : undefined) ??
+            sessionIdValue;
 
-        if (terminalId) {
-          try {
-            await api.call({
-              method: 'POST',
-              path: '/terminal/sessions/:sessionId/open-window',
-              params: { sessionId: terminalId },
-              body: {
-                displayName: profileForLaunch.name,
-              },
-            });
-          } catch (openError) {
-            console.error('Failed to open native terminal window:', openError);
-            toast.error(
-              'Container launched, but the terminal window could not be opened automatically.'
-            );
+          if (terminalId) {
+            try {
+              await api.call({
+                method: 'POST',
+                path: '/terminal/sessions/:sessionId/open-window',
+                params: { sessionId: terminalId },
+                body: {
+                  displayName: profileForLaunch.name,
+                },
+              });
+            } catch (openError) {
+              console.error('Failed to open native terminal window:', openError);
+              toast.error(
+                'Container launched, but the terminal window could not be opened automatically.'
+              );
+            }
           }
         }
       } else {
@@ -1080,14 +1117,33 @@ export function ContainersPage() {
         toast.error('Failed to launch container profile. Please try again.');
       }
     } finally {
-      // Remove loading state for this profile
-      setLaunchingProfiles(prev => {
-        const newSet = new Set(prev);
-        newSet.delete(profileId);
-        return newSet;
-      });
+      markProfileLaunching(profileId, false);
     }
-  };
+    },
+    [executionMode, loadProfiles, markProfileLaunching, profiles, toast]
+  );
+
+  const launchInteractiveTerminal = useCallback(async () => {
+    const descriptor = terminalSessionRef.current;
+    if (descriptor) {
+      return descriptor;
+    }
+    throw new Error('Terminal session not ready.');
+  }, []);
+
+  const handleTerminalStatusChange = useCallback((status: TerminalStreamStatus) => {
+    setTerminalStatus(status);
+    if (status === 'ended' || status === 'completed' || status === 'error') {
+      terminalSessionRef.current = null;
+    }
+  }, []);
+
+  const closeTerminalDialog = useCallback(() => {
+    setShowTerminalDialog(false);
+    setTerminalDialogProfileId(null);
+    setTerminalStatus(null);
+    terminalSessionRef.current = null;
+  }, []);
 
   const handleDeleteProfile = async (profileId: string) => {
     const profile = profiles.find(p => p.id === profileId);
@@ -1649,11 +1705,28 @@ export function ContainersPage() {
     ? [
         {
           id: 'launch',
-          label: launchingProfiles.has(selectedProfile.id) ? 'Launching...' : 'Launch',
+          label: launchingProfiles.has(selectedProfile.id) ? 'Launching…' : 'Launch',
           variant: 'primary',
           icon: <ContainerIcon size={16} />,
           loading: launchingProfiles.has(selectedProfile.id),
           onClick: () => handleLaunchProfile(selectedProfile.id),
+        },
+        {
+          id: 'interactive-terminal',
+          label:
+            launchingProfiles.has(selectedProfile.id) &&
+            terminalDialogProfileId === selectedProfile.id
+              ? 'Opening…'
+              : 'Open Terminal',
+          variant: 'secondary',
+          icon: <Terminal size={16} />,
+          loading:
+            launchingProfiles.has(selectedProfile.id) &&
+            terminalDialogProfileId === selectedProfile.id,
+          onClick: () => handleLaunchProfile(selectedProfile.id, {
+            interactive: true,
+            suppressToast: true,
+          }),
         },
         createBuildAction({
           label: 'Build',
@@ -2002,11 +2075,11 @@ export function ContainersPage() {
               </GradientButton>
             </div>
           </div>
-        </Dialog>
+      </Dialog>
 
-        <Dialog
-          isOpen={showSettingsModal}
-          onClose={() => setShowSettingsModal(false)}
+      <Dialog
+        isOpen={showSettingsModal}
+        onClose={() => setShowSettingsModal(false)}
           title="Container Settings"
           maxWidth="sm"
         >
@@ -2043,6 +2116,34 @@ export function ContainersPage() {
           </div>
         </Dialog>
       </div>
+
+      {showTerminalDialog && terminalSessionRef.current && terminalDialogProfileId && (
+        <Dialog
+          isOpen={showTerminalDialog}
+          onClose={closeTerminalDialog}
+          title={`Terminal – ${
+            profiles.find(profile => profile.id === terminalDialogProfileId)?.name ||
+            'Container profile'
+          }`}
+          maxWidth="5xl"
+        >
+          <div className="flex flex-col gap-4">
+            <InteractiveTerminal
+              key={`container-terminal-${terminalDialogKey}`}
+              launchTerminal={launchInteractiveTerminal}
+              autoLaunch
+              title="Container Terminal"
+              onStatusChange={handleTerminalStatusChange}
+              metadata={{ privacyMode: 'private', surface: 'container-manager' }}
+            />
+            {terminalStatus === 'error' && (
+              <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-100/90">
+                Terminal session encountered an error. Close and reopen to retry.
+              </div>
+            )}
+          </div>
+        </Dialog>
+      )}
     </>
   );
 }

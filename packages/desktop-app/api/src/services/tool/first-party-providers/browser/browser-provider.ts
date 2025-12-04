@@ -278,36 +278,7 @@ export class BrowserProvider {
       delete toolArgs.timeout_ms;
       delete toolArgs.process_id;
 
-      const trimmedInput =
-        typeof toolArgs.browserId === 'string' && toolArgs.browserId.trim().length > 0
-          ? toolArgs.browserId.trim()
-          : undefined;
-      const suppliedBrowserId =
-        trimmedInput && trimmedInput.toLowerCase() !== 'default' ? trimmedInput : undefined;
-      const conversationKey = this.getConversationKey(context);
-
-      let resolvedBrowserId: string;
-      if (suppliedBrowserId) {
-        resolvedBrowserId = suppliedBrowserId;
-        if (conversationKey) {
-          this.defaultBrowserIds.set(conversationKey, resolvedBrowserId);
-        }
-      } else if (conversationKey) {
-        const existing = this.defaultBrowserIds.get(conversationKey);
-        if (existing) {
-          resolvedBrowserId = existing;
-        } else {
-          resolvedBrowserId = this.browserService.generateBrowserId();
-          this.defaultBrowserIds.set(conversationKey, resolvedBrowserId);
-        }
-      } else {
-        resolvedBrowserId = this.browserService.generateBrowserId();
-      }
-
-      // Propagate normalized browserId back into args for tool execution
-      toolArgs.browserId = resolvedBrowserId;
-
-      // Get the tool
+      // Resolve tool class
       const tool = this.tools.get(toolName);
       if (!tool) {
         throw new Error(`Unknown tool: ${toolName}`);
@@ -321,7 +292,7 @@ export class BrowserProvider {
       // Validate arguments using tool's validation method
       tool.validateArgs?.(toolArgs);
 
-      // Get browser profile from agent configuration
+      // Determine browser profile before picking browserId so we know whether desktop automation is preferred
       const browserProfileId = await this.getBrowserProfileFromAgent(
         context,
         toolArgs.browserProfileId
@@ -330,6 +301,56 @@ export class BrowserProvider {
       if (browserProfileId && context.sessionId) {
         const sessionPath = this.sessionManager.getSessionPath(context.agentId, context.sessionId);
         await updateSessionProfiles(sessionPath, { browserProfileId });
+      }
+
+      const prefersDesktop =
+        browserProfileId !== undefined
+          ? await this.browserProfileService
+              .getProfile(browserProfileId)
+              .then(profile => {
+                const allowedOrigins = profile?.settings?.securitySettings?.allowedOrigins;
+                return !allowedOrigins || allowedOrigins.length === 0;
+              })
+              .catch(() => false)
+          : false;
+      const desktopToolAllowsImplicitBrowserId =
+        toolName === 'p1_browser_navigate' || toolName === 'p1_browser_navigate_with_network_logs';
+
+      const trimmedInput =
+        typeof toolArgs.browserId === 'string' && toolArgs.browserId.trim().length > 0
+          ? toolArgs.browserId.trim()
+          : undefined;
+      const suppliedBrowserId =
+        trimmedInput && trimmedInput.toLowerCase() !== 'default' ? trimmedInput : undefined;
+      const conversationKey = this.getConversationKey(context);
+
+      let resolvedBrowserId: string | undefined;
+      if (suppliedBrowserId) {
+        const canonicalId = suppliedBrowserId;
+        resolvedBrowserId = canonicalId;
+        if (conversationKey) {
+          this.defaultBrowserIds.set(conversationKey, canonicalId);
+        }
+      } else if (prefersDesktop && desktopToolAllowsImplicitBrowserId) {
+        // Defer assigning a browserId until the desktop provider returns the real window identity
+        resolvedBrowserId = undefined;
+      } else if (conversationKey) {
+        const existing = this.defaultBrowserIds.get(conversationKey);
+        if (existing) {
+          resolvedBrowserId = existing;
+        } else {
+          const generated = this.browserService.generateBrowserId();
+          resolvedBrowserId = generated;
+          this.defaultBrowserIds.set(conversationKey, generated);
+        }
+      } else {
+        resolvedBrowserId = this.browserService.generateBrowserId();
+      }
+
+      if (resolvedBrowserId) {
+        toolArgs.browserId = resolvedBrowserId;
+      } else {
+        delete toolArgs.browserId;
       }
 
       // Add agent context, session ID, and browser profile to args
@@ -353,7 +374,9 @@ export class BrowserProvider {
       };
 
       if (context) {
-        (context as ToolExecutionContext).browserId = resolvedBrowserId;
+        if (resolvedBrowserId) {
+          (context as ToolExecutionContext).browserId = resolvedBrowserId;
+        }
         if (resolvedSessionId) {
           (context as ToolExecutionContext).sessionId = resolvedSessionId;
         }

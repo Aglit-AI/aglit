@@ -43,7 +43,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
   }
 
   get autoExecute(): boolean {
-    return true; // Safe operation - just opens an app
+    return false; // Require explicit confirmation before launching apps
   }
 
   get inputSchema() {

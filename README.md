@@ -74,6 +74,23 @@ Windows builds need to run inside WSL so native Node modules can compile:
 
 With those prerequisites in place the standard dependency/install steps work the same as on macOS/Linux.
 
+### Linux prerequisites
+
+Desktop automation and native modules rely on a few system packages:
+
+1. Install build tools so `better-sqlite3`, `node-pty`, and RobotJS can compile:
+   ```bash
+   sudo apt update && sudo apt install -y build-essential python3 make g++ pkg-config
+   # or the equivalent groupinstall on Fedora (`dnf groupinstall "Development Tools"`)
+   ```
+2. Add the RobotJS runtime dependencies plus window-control utilities (RobotJS is an optional dependency that pnpm installs automatically once these libs are available):
+   ```bash
+   sudo apt install -y libxtst-dev libpng++-dev wmctrl x11-xserver-utils
+   # Fedora: sudo dnf install -y libXtst-devel libpng-devel wmctrl xrandr
+   ```
+   `wmctrl` enables window focusing/bounds control, and `xrandr` provides multi-display metadata.
+3. Ensure Podman (or your chosen container backend) is installed; `pnpm run predev` now attempts to install Podman automatically via `apt`, `dnf`, `pacman`, or `zypper`, but you may install it manually if you prefer.
+
 ## 🔄 Development & Hot Module Replacement (HMR)
 
 The app supports Hot Module Replacement for both the React frontend and Electron main process:

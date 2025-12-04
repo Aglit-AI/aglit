@@ -36,6 +36,8 @@ You can also override specific variables inline:
 EXPO_PUBLIC_API_BASE_URL="https://staging.aglit.ai/api" pnpm run dev
 ```
 
+- `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID` is optional and falls back to the Web client ID. Set it when you have a dedicated Android OAuth client so `expo run:android` and Google sign-in on physical devices use the correct package fingerprint.
+
 ### Notes
 
 - `pnpm run dev` automatically installs Expo Go into the running iOS simulator on macOS. Set `EXPO_SKIP_IOS_CLIENT=1` if you want to skip that bootstrap step.

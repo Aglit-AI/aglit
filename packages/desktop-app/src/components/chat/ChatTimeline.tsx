@@ -108,6 +108,76 @@ const resolveToolAppIcon = (
   return pendingIcon;
 };
 
+const TOOL_PREVIEW_BLACKLIST = new Set<string>([
+  'p1_app_list_terminals',
+  'p1_app_open',
+  'p1_browser_navigate',
+  'p1_browser_navigate_with_debugger',
+  'p1_browser_navigate_with_network_logs',
+  'p1_terminal_open_terminal',
+]);
+
+const shouldSuppressToolPreview = (normalizedToolId?: string | null): boolean => {
+  if (typeof normalizedToolId !== 'string' || normalizedToolId.length === 0) {
+    return false;
+  }
+  return TOOL_PREVIEW_BLACKLIST.has(normalizedToolId);
+};
+
+const formatToolReasonText = (value?: string | null): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  return `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)}`;
+};
+
+type ToolPreviewData = {
+  frameSrc: string | null;
+  overlay: { xPercent: number; yPercent: number } | null;
+  streamLabel: string | null;
+  streamIcon: string | null;
+  suppressed: boolean;
+};
+
+const resolveToolDisplayName = (
+  execution: ToolExecutionRecord,
+  pendingApproval?: SessionPausedAction | null
+): string | null => {
+  const metadata = execution.metadata as Record<string, unknown> | undefined;
+  const metadataDisplayName =
+    typeof metadata?.toolDisplayName === 'string' && metadata.toolDisplayName.trim().length > 0
+      ? metadata.toolDisplayName.trim()
+      : null;
+  if (metadataDisplayName) {
+    return metadataDisplayName;
+  }
+  const executionDisplayName = (() => {
+    const raw = (execution as { displayName?: unknown } | null)?.displayName;
+    if (typeof raw === 'string' && raw.trim().length > 0) {
+      return raw.trim();
+    }
+    return null;
+  })();
+  if (executionDisplayName) {
+    return executionDisplayName;
+  }
+  const pendingDisplayName =
+    typeof pendingApproval?.tool?.displayName === 'string' &&
+    pendingApproval.tool.displayName.trim().length > 0
+      ? pendingApproval.tool.displayName.trim()
+      : typeof pendingApproval?.tool?.name === 'string' && pendingApproval.tool.name.trim().length > 0
+        ? pendingApproval.tool.name.trim()
+        : null;
+  if (pendingDisplayName) {
+    return pendingDisplayName;
+  }
+  return null;
+};
+
 const clamp = (value: number, min = 0, max = 1): number => Math.min(Math.max(value, min), max);
 
 const toFiniteNumber = (value: unknown): number | null =>
@@ -346,6 +416,7 @@ type ToolPreviewResolution = {
   stream: LiveStream | null;
   frame: VisualFrame | null;
   streamId: string | null;
+  streamIcon: string | null;
 };
 
 const resolveToolPreviewFrame = ({
@@ -360,7 +431,7 @@ const resolveToolPreviewFrame = ({
   resolveStreamById?: (streamId: string) => LiveStream | null;
 }): ToolPreviewResolution => {
   if (!normalizedToolId) {
-    return { stream: null, frame: null, streamId: null };
+    return { stream: null, frame: null, streamId: null, streamIcon: null };
   }
 
   const streamIdFromArgs = toIdentifierString(args.streamId);
@@ -379,6 +450,7 @@ const resolveToolPreviewFrame = ({
     stream,
     frame,
     streamId: stream?.streamId ?? streamIdFromArgs ?? null,
+    streamIcon: stream?.appIcon ?? null,
   };
 };
 
@@ -510,6 +582,7 @@ interface ChatTimelineProps {
   exampleCarouselVariant?: 'default' | 'compact';
   isDialogOpen?: boolean;
   onOpenApprovalDialog?: () => void;
+  onAssistantDialogOpen?: () => void;
   isSessionActive: boolean;
   wasSessionManuallyStopped: boolean;
   liveStreams: LiveStream[];
@@ -1716,7 +1789,12 @@ const MessageItem = memo(
                     const streamTitle = matchedStream
                       ? deriveStreamTitle(matchedStream.appName, matchedStream.windowName)
                       : null;
-                    const formattedName = streamTitle || formatToolName(tool.toolName || 'Tool');
+                    const displayName =
+                      resolveToolDisplayName(tool, pendingToolApproval) ||
+                      formatToolName(tool.toolName || 'Tool');
+                    const pillTitle = matchesPendingApproval
+                      ? 'Approval Required - Click to review'
+                      : streamTitle || displayName;
                     const toolAppIcon =
                       matchedStream?.appIcon ?? resolveToolAppIcon(tool, pendingToolApproval);
                     const approvalStatus = (tool.approvalStatus ?? null) as
@@ -1790,17 +1868,11 @@ const MessageItem = memo(
                         key={executionKey}
                         onClick={handleToolClick}
                         className={pillClass}
-                        title={
-                          matchesPendingApproval
-                            ? 'Approval Required - Click to review'
-                            : formattedName
-                        }
+                        title={pillTitle}
                       >
                         {leadingIcon}
                         <span className="font-medium">
-                          {formattedName.length > 20
-                            ? `${formattedName.slice(0, 20)}…`
-                            : formattedName}
+                          {displayName.length > 20 ? `${displayName.slice(0, 20)}…` : displayName}
                         </span>
                         {statusIcon ? (
                           <span className="ml-1 flex items-center">{statusIcon}</span>
@@ -1865,6 +1937,7 @@ export const ChatTimeline = memo(function ChatTimeline({
   exampleCarouselVariant = 'default',
   isDialogOpen,
   onOpenApprovalDialog,
+  onAssistantDialogOpen,
   isSessionActive,
   wasSessionManuallyStopped,
   liveStreams,
@@ -1882,11 +1955,19 @@ export const ChatTimeline = memo(function ChatTimeline({
   const [assistantDialogTargetKey, setAssistantDialogTargetKey] = useState<string | null>(null);
   const [showRawResponse, setShowRawResponse] = useState(false);
   const [toolDialogTab, setToolDialogTab] = useState<'formatted' | 'json'>('formatted');
+  const assistantDialogOpenRef = useRef(false);
+  useEffect(() => {
+    const isOpen = Boolean(assistantDialogPayload);
+    if (isOpen && !assistantDialogOpenRef.current) {
+      onAssistantDialogOpen?.();
+    }
+    assistantDialogOpenRef.current = isOpen;
+  }, [assistantDialogPayload, onAssistantDialogOpen]);
   const previousStreamingRef = useRef<boolean>(false);
   const emptyCollapsedMessagesRef = useRef<Record<string, boolean>>({});
   const noopToggleCollapsed = useCallback(() => {}, []);
 
-  const selectedToolPreview = useMemo(() => {
+  const selectedToolPreview = useMemo<ToolPreviewData | null>(() => {
     if (!selectedTool) {
       return null;
     }
@@ -1897,28 +1978,40 @@ export const ChatTimeline = memo(function ChatTimeline({
     if (!normalizedToolId) {
       return null;
     }
-    const args =
+    const previewArgs =
       selectedTool.arguments && typeof selectedTool.arguments === 'object'
         ? (selectedTool.arguments as Record<string, any>)
         : {};
-    const { stream, frame } = resolveToolPreviewFrame({
+    const { stream, frame, streamIcon } = resolveToolPreviewFrame({
       normalizedToolId,
-      args,
+      args: previewArgs,
       streams: liveStreams,
       resolveStreamById,
     });
-    if (!stream) {
-      return { frameSrc: null, overlay: null, streamLabel: null };
+    const streamLabel = stream
+      ? deriveStreamTitle(stream.appName, stream.windowName)
+      : null;
+    const suppressed = shouldSuppressToolPreview(normalizedToolId);
+    if (!stream || suppressed || !frame) {
+      return {
+        frameSrc: null,
+        overlay: null,
+        streamLabel,
+        streamIcon,
+        suppressed,
+      };
     }
-    const frameSrc = frame ? resolveSessionAssetSrc([frame.path]) ?? frame.path : null;
+    const frameSrc = resolveSessionAssetSrc([frame.path]) ?? frame.path;
     const overlay =
       frame && isClickToolIdentifier(normalizedToolId)
-        ? computeClickOverlay(normalizedToolId, args, frame)
+        ? computeClickOverlay(normalizedToolId, previewArgs, frame)
         : null;
     return {
       frameSrc,
       overlay,
-      streamLabel: stream.windowName || stream.appName || stream.appId || 'Live Stream',
+      streamLabel,
+      streamIcon,
+      suppressed: false,
     };
   }, [liveStreams, resolveStreamById, selectedTool]);
 
@@ -2469,6 +2562,7 @@ export const ChatTimeline = memo(function ChatTimeline({
 
       return null;
     })();
+    const formattedToolReason = formatToolReasonText(toolReason);
     const executionMetadata = (execution as any).metadata as Record<string, unknown> | undefined;
     const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
     const toolId = resolveToolId(execution);
@@ -2712,13 +2806,13 @@ export const ChatTimeline = memo(function ChatTimeline({
           )}
         </div>
 
-        {toolReason && (
+        {formattedToolReason && (
           <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-200">
               Reason (required)
             </div>
             <p className="mt-1 whitespace-pre-wrap text-xs text-amber-700 dark:text-amber-100">
-              {toolReason}
+              {formattedToolReason}
             </p>
           </div>
         )}
@@ -3939,13 +4033,18 @@ export const ChatTimeline = memo(function ChatTimeline({
                     </button>
                   </div>
                 )}
-                <ToolLiveStreamPreview
-                  className="mb-4"
-                  frameSrc={selectedToolPreview?.frameSrc ?? null}
-                  overlay={selectedToolPreview?.overlay ?? null}
-                  streamLabel={selectedToolPreview?.streamLabel ?? undefined}
-                  emptyLabel="Waiting for the latest stream frame…"
-                />
+                {selectedToolPreview &&
+                !selectedToolPreview.suppressed &&
+                (selectedToolPreview.frameSrc || selectedToolPreview.streamLabel) ? (
+                  <ToolLiveStreamPreview
+                    className="mb-4"
+                    frameSrc={selectedToolPreview.frameSrc}
+                    overlay={selectedToolPreview.overlay}
+                    streamLabel={selectedToolPreview.streamLabel ?? undefined}
+                    streamIcon={selectedToolPreview.streamIcon ?? undefined}
+                    emptyLabel="Waiting for the latest stream frame…"
+                  />
+                ) : null}
 
                 {/* Tab Content */}
                 <div className="flex-1 min-h-0 overflow-y-auto">

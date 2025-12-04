@@ -144,6 +144,58 @@ export interface CloseTerminalSessionResponse {
   message: string;
 }
 
+export interface TerminalProfileLaunchStreamInfo {
+  sessionId?: string;
+  streamId?: string;
+  terminalId?: string;
+}
+
+export interface TerminalProfileLaunchSession extends TerminalProfileLaunchStreamInfo {
+  agentId?: string;
+  createdAt?: string;
+  workingDirectory?: string;
+  shell?: string;
+}
+
+export interface TerminalProfileLaunchStats {
+  sessionId?: string;
+  terminalId?: string;
+  agentId?: string;
+  executionMode?: 'container' | 'unrestricted';
+  createdAt?: string | Date;
+  lastActivity?: string | Date;
+  isActive?: boolean;
+  workingDirectory?: string;
+  shell?: string;
+  commandCount?: number;
+  successfulCommands?: number;
+  failedCommands?: number;
+  hasContainer?: boolean;
+}
+
+export interface TerminalProfileLaunchResponse {
+  success: boolean;
+  profile?: Pick<TerminalProfile, 'id' | 'name' | 'description'>;
+  session?: TerminalProfileLaunchSession;
+  securitySettings?: {
+    executionMode?: 'container' | 'unrestricted';
+    allowedCommands?: string[] | null;
+    allowedReadDirectories?: string[] | null;
+    allowedWriteDirectories?: string[] | null;
+    environmentVariables?: Record<string, string>;
+    hasRestrictions?: boolean;
+  };
+  execution?: {
+    command?: string;
+    scheduled?: boolean;
+    mode?: 'container' | 'unrestricted';
+  };
+  stats?: TerminalProfileLaunchStats | null;
+  stream?: TerminalProfileLaunchStreamInfo;
+  message?: string;
+  error?: string;
+}
+
 // Security preset configurations
 export interface TerminalSecurityPreset {
   name: string;

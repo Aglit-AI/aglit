@@ -610,6 +610,41 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
     }
   }
 
+  private async deriveWindowIdentity(
+    sessionId: string,
+    windowId?: number | string
+  ): Promise<string> {
+    if (typeof windowId !== 'undefined' && windowId !== null) {
+      try {
+        const windowInfo = await this.windowManager.getWindowById(windowId);
+        if (windowInfo?.id && typeof windowInfo.id === 'string') {
+          const trimmed = windowInfo.id.trim();
+          if (trimmed.length > 0) {
+            return trimmed;
+          }
+        }
+      } catch (error) {
+        console.warn(
+          `⚠️ [DesktopAutomationBrowserProvider] Failed to resolve window identity via WindowManagementService:`,
+          error
+        );
+      }
+
+      if (typeof windowId === 'string') {
+        const trimmed = windowId.trim();
+        if (trimmed.length > 0) {
+          return trimmed.startsWith('window:') ? trimmed : `window:${trimmed}`;
+        }
+      }
+
+      if (typeof windowId === 'number' && Number.isFinite(windowId)) {
+        return `window:${windowId}:0`;
+      }
+    }
+
+    return `window:${sessionId}`;
+  }
+
   /**
    * Get or create a session (without window - use navigate to create with window)
    */
@@ -650,9 +685,11 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
     await new Promise(resolve => setTimeout(resolve, 500));
 
     // Create new session
+    const browserIdentity = await this.deriveWindowIdentity(sessionId, windowId);
+
     const session: DesktopAutomationBrowserSession = {
       sessionId,
-      browserId: `osa-${Date.now()}`,
+      browserId: browserIdentity,
       agentId: 'unknown',
       browserType,
       windowId, // AppleScript ID for control
@@ -742,15 +779,17 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
       }
 
       return {
+        sessionId,
         success: true,
         url: currentUrl,
         title,
-        windowId,
+        windowId: session.browserId,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       console.error(`❌ [DesktopAutomationBrowserProvider] Navigate failed: ${errorMessage}`);
       return {
+        sessionId,
         success: false,
         url,
         title: '',
@@ -787,6 +826,7 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
       const errorMessage = `Failed to create net-log directory: ${err}`;
       console.error(`❌ [DesktopAutomationBrowserProvider] ${errorMessage}`);
       return {
+        sessionId,
         success: false,
         url,
         title: '',
@@ -826,6 +866,7 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
         const errorMessage = `Failed to get Chrome window ID: ${err}`;
         console.error(`❌ [DesktopAutomationBrowserProvider] ${errorMessage}`);
         return {
+          sessionId,
           success: false,
           url,
           title: '',
@@ -843,10 +884,12 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
       const currentUrl = await this.runAppleScript(commands.getUrl(windowId));
       const title = await this.runAppleScript(commands.getTitle(windowId));
 
+      const browserIdentity = await this.deriveWindowIdentity(sessionId, windowId);
+
       // Step 6: Create session
       const session: DesktopAutomationBrowserSession = {
         sessionId,
-        browserId: `osa-netlog-${Date.now()}`,
+        browserId: browserIdentity,
         agentId: options?.agentId ?? 'unknown',
         browserType,
         windowId,
@@ -872,10 +915,11 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
       );
 
       const result: BrowserProviderNavigationResult = {
+        sessionId,
         success: true,
         url: currentUrl,
         title,
-        windowId,
+        windowId: browserIdentity,
         netLogPath,
       };
       if (
@@ -893,6 +937,7 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
       const errorMessage = error instanceof Error ? error.message : String(error);
       console.error(`❌ [DesktopAutomationBrowserProvider] Navigate with network logs failed: ${errorMessage}`);
       return {
+        sessionId,
         success: false,
         url,
         title: '',
@@ -1470,6 +1515,7 @@ for _ in 1...${clickCount} {
 
     return {
       sessionId: session.sessionId,
+      agentId: session.agentId || 'unknown',
       browserId: session.browserId,
       isActive: true,
       url: session.currentUrl,

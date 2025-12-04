@@ -172,14 +172,15 @@ export interface ToolExecutionRecord {
   filePath: string; // Path to the JSON file
   duration?: number; // Execution time in milliseconds (if available)
   toolExecutionContext?: ToolExecutionContext; // Execution state context
-  /** @deprecated Use toolExecutionContext instead */
-  metadata?: Record<string, any>; // Metadata captured alongside the tool execution
+  displayName?: string; // Human-friendly tool name if available
+  metadata?: Record<string, any>; // Additional metadata captured during execution
   fullToolData?: any; // Original tool-use payload for debugging/JSON view
   requiresApproval?: boolean; // Whether this tool requires user approval before execution
   approvalStatus?: 'pending' | 'approved' | 'rejected'; // Approval state
   provider?: string; // Provider that emitted this tool execution (claude, mcp, etc.)
   hiddenFromConversation?: boolean; // Whether this execution should be hidden from conversation prefills
   source?: 'user' | 'automation'; // Origin of the tool execution (user = interact mode, automation = agent)
+  [key: string]: unknown;
 }
 
 /**

@@ -67,21 +67,44 @@ function normalizeBaseUrl(url: string): string {
   return trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed;
 }
 
+const CLOUDFLARED_BINARY_NAMES = process.platform === 'win32'
+  ? ['cloudflared.exe', 'cloudflared']
+  : ['cloudflared'];
+
 function resolveTunnelBinaryCandidates(): string[] {
-  const candidates: string[] = [];
+  const candidates = new Set<string>();
+
+  const pushCandidate = (basePath: string | undefined | null) => {
+    if (!basePath) {
+      return;
+    }
+    for (const binary of CLOUDFLARED_BINARY_NAMES) {
+      candidates.add(path.join(basePath, binary));
+    }
+  };
 
   if (process.resourcesPath) {
-    candidates.push(path.join(process.resourcesPath, 'bin', 'cloudflared'));
+    pushCandidate(path.join(process.resourcesPath, 'bin'));
   }
 
   const home = process.env.HOME || process.env.USERPROFILE;
   if (home) {
-    candidates.push(path.join(home, '.aglit-ai', 'bin', 'cloudflared'));
+    pushCandidate(path.join(home, '.aglit-ai', 'bin'));
   }
 
-  candidates.push('cloudflared');
+  if (process.platform === 'win32') {
+    pushCandidate(process.env.PROGRAMFILES && path.join(process.env.PROGRAMFILES, 'Cloudflared'));
+    pushCandidate(
+      process.env['PROGRAMFILES(X86)'] &&
+        path.join(process.env['PROGRAMFILES(X86)'] as string, 'Cloudflared')
+    );
+  }
 
-  return candidates;
+  for (const binary of CLOUDFLARED_BINARY_NAMES) {
+    candidates.add(binary);
+  }
+
+  return Array.from(candidates);
 }
 
 /**
@@ -156,7 +179,7 @@ export function getRemoteInfraConfig(): RemoteInfraConfig {
     appHostname,
     managementApiUrl,
     publicApiUrl,
-    tunnelBinaryName: process.env.AGLIT_TUNNEL_BINARY || 'cloudflared',
+    tunnelBinaryName: process.env.AGLIT_TUNNEL_BINARY || CLOUDFLARED_BINARY_NAMES[0],
     tunnelBinaryPathCandidates: resolveTunnelBinaryCandidates(),
     features: Object.freeze({
       remoteAccessEnabled: masterSwitch,

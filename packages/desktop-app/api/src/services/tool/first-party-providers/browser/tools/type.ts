@@ -133,7 +133,7 @@ Examples:
 
       // Check if this is an OSA session (no-sandbox on macOS)
       if (this.isOSASession(agentId, contextSessionId, browserId)) {
-        return this.executeTypeWithOSA(args, context, agentId, browserId, contextSessionId);
+        return this.executeDesktopAutomationType(args, context, agentId, browserId, contextSessionId);
       }
 
       const session = this.getSessionForAgent(agentId, browserId, context);
@@ -327,20 +327,24 @@ Session: ${metadata.sessionId}`;
   }
 
   /**
-   * Execute type using OSA (AppleScript) browser for no-sandbox sessions on macOS
+   * Execute type using desktop automation browser for no-sandbox sessions on macOS
    */
-  private async executeTypeWithOSA(
+  private async executeDesktopAutomationType(
     args: any,
     context: ToolExecutionContext | undefined,
     agentId: string,
     browserId: string,
     sessionId: string
   ): Promise<BrowserToolRunResult> {
-    console.log(`🍎 [Type] Using OSA browser for typing "${args.text}" (session: ${sessionId})`);
+    console.log(
+      `🍎 [Type] Using desktop automation browser for typing \"${args.text}\" (session: ${sessionId})`
+    );
 
-    const typeResult = await this.browserService.typeWithOSA(sessionId, args.text, {
+    const clearBeforeType =
+      args.clearBeforeType !== undefined ? Boolean(args.clearBeforeType) : true;
+    const typeResult = await this.browserService.typeWithSpecialKeys(sessionId, args.text, {
       pressEnter: args.pressEnter || false,
-      clearBeforeType: args.clearBeforeType !== undefined ? Boolean(args.clearBeforeType) : true,
+      clearBehavior: clearBeforeType ? 'selectAllDelete' : 'none',
     });
 
     if (!typeResult.success) {
@@ -348,7 +352,7 @@ Session: ${metadata.sessionId}`;
         content: [
           {
             type: 'text',
-            text: `OSA type failed: ${typeResult.error || 'Unknown error'}`,
+            text: `Desktop automation type failed: ${typeResult.error || 'Unknown error'}`,
           },
         ],
         isError: true,
@@ -363,7 +367,7 @@ Session: ${metadata.sessionId}`;
     }
 
     // Get page info after typing
-    const pageInfo = await this.browserService.getPageInfoWithOSA(sessionId);
+    const pageInfo = await this.browserService.getPageInfo(sessionId);
 
     const previewText =
       typeof args.text === 'string'
@@ -381,7 +385,7 @@ Session: ${metadata.sessionId}`;
 Title: ${pageInfo.title}
 URL: ${pageInfo.url}
 Browser ID: ${browserId}
-Mode: OSA (AppleScript)
+Mode: Desktop automation
 
 Session: ${sessionId}`,
         },
@@ -401,7 +405,7 @@ Session: ${sessionId}`,
     return {
       result,
       sessionId,
-      skipAutomaticCapture: true, // OSA doesn't have automatic capture
+      skipAutomaticCapture: true, // desktop automation doesn't have automatic capture
     };
   }
 }

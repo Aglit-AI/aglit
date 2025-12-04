@@ -34,6 +34,8 @@ export interface CapturedScreenshot {
   bundleId: string;
   windowId: string;
   appId?: string;
+  windowName?: string | null;
+  appIcon?: string | null;
 }
 
 interface AppPickerDialogProps {
