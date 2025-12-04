@@ -173,14 +173,15 @@ export class ScrollTool extends BaseBrowserTool {
       `🍎 [Scroll] Using OSA browser for scroll (Δx=${deltaX}, Δy=${deltaY}) (session: ${sessionId})`
     );
 
-    const scrollResult = await this.browserService.scrollWithOSA(sessionId, deltaX, deltaY);
-
-    if (!scrollResult.success) {
+    try {
+      await this.browserService.scrollBy(sessionId, { deltaX, deltaY });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       const result: CallToolResult = {
         content: [
           {
             type: 'text',
-            text: `OSA scroll failed: ${scrollResult.error || 'Unknown error'}`,
+            text: `OSA scroll failed: ${message}`,
           },
         ],
         isError: true,

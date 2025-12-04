@@ -1,3 +1,5 @@
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { IDesktopAutomation } from '../IDesktopAutomation';
 import {
   DesktopWindow,
@@ -8,6 +10,8 @@ import {
   MenuItemNode,
 } from '../../types';
 import { enumerateWindows } from '../../../../../core/window';
+
+const execFileAsync = promisify(execFile);
 
 /**
  * Linux-specific desktop automation implementation
@@ -22,6 +26,66 @@ import { enumerateWindows } from '../../../../../core/window';
 export class LinuxDesktopAutomation implements IDesktopAutomation {
   private robot: any = null;
   private robotAvailable: boolean | null = null;
+
+  private async hasBinary(command: string): Promise<boolean> {
+    try {
+      await execFileAsync('which', [command], { timeout: 1500 });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private normalizeWindowId(rawId: string | number): string | null {
+    if (rawId === undefined || rawId === null) {
+      return null;
+    }
+    const numeric = Number(rawId);
+    if (!Number.isNaN(numeric)) {
+      return `0x${numeric.toString(16)}`;
+    }
+    const str = String(rawId).trim();
+    if (!str) return null;
+    if (str.startsWith('0x')) {
+      return str;
+    }
+    const fallbackNumeric = Number(str);
+    if (!Number.isNaN(fallbackNumeric)) {
+      return `0x${fallbackNumeric.toString(16)}`;
+    }
+    return null;
+  }
+
+  private async resolveWindowId(
+    windowId?: number,
+    appIdentifier?: string,
+    processName?: string
+  ): Promise<string | null> {
+    const filterValue = appIdentifier || processName || '';
+    const normalizedFilter = filterValue.toLowerCase().trim();
+    const windows = await enumerateWindows({
+      bundleId: filterValue || undefined,
+      appName: filterValue || undefined,
+    });
+
+    if (typeof windowId === 'number') {
+      for (const window of windows) {
+        const numeric = Number(window.id);
+        if (!Number.isNaN(numeric) && numeric === windowId) {
+          return this.normalizeWindowId(window.id);
+        }
+      }
+    }
+
+    if (normalizedFilter) {
+      const match = windows.find(win => (win.bundleId || '').toLowerCase().includes(normalizedFilter));
+      if (match) {
+        return this.normalizeWindowId(match.id);
+      }
+    }
+
+    return null;
+  }
 
   /**
    * Lazy-load RobotJS only on Linux
@@ -43,7 +107,6 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
       // Dynamic import to avoid loading on other platforms
       this.robot = require('@hurdlegroup/robotjs');
       this.robotAvailable = true;
-      console.log('✅ [LinuxAutomation] RobotJS loaded successfully');
       return this.robot;
     } catch (error) {
       this.robotAvailable = false;
@@ -171,26 +234,62 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
   }
 
   async focusWindow(
-    _windowId: number,
-    _appIdentifier: string,
-    _processName?: string
+    windowId: number,
+    appIdentifier: string,
+    processName?: string
   ): Promise<boolean> {
-    // Linux window focusing would require wmctrl or xdotool
-    // RobotJS doesn't provide window focusing capabilities
-    console.warn(
-      `⚠️ [LinuxAutomation] Window focusing by ID not yet implemented. ` +
-        `Consider using wmctrl or xdotool via child_process.`
-    );
-    return false;
+    if (process.platform !== 'linux') {
+      return false;
+    }
+
+    if (!(await this.hasBinary('wmctrl'))) {
+      console.warn('⚠️ [LinuxAutomation] wmctrl not available; cannot focus windows on Linux.');
+      return false;
+    }
+
+    const resolvedId = await this.resolveWindowId(windowId, appIdentifier, processName);
+    if (!resolvedId) {
+      console.warn('⚠️ [LinuxAutomation] Unable to resolve window ID for focus request.');
+      return false;
+    }
+
+    try {
+      await execFileAsync('wmctrl', ['-i', '-R', resolvedId], { timeout: 2000 });
+      return true;
+    } catch (error) {
+      console.warn('⚠️ [LinuxAutomation] wmctrl failed to focus window:', (error as Error).message);
+      return false;
+    }
   }
 
   async setWindowBounds(
-    _windowId: number,
-    _bundleId: string,
-    _bounds: { x: number; y: number; width: number; height: number }
+    windowId: number,
+    bundleId: string,
+    bounds: { x: number; y: number; width: number; height: number }
   ): Promise<boolean> {
-    console.warn('⚠️ [LinuxAutomation] Window bounds setting not yet implemented on Linux');
-    return false;
+    if (process.platform !== 'linux') {
+      return false;
+    }
+
+    if (!(await this.hasBinary('wmctrl'))) {
+      console.warn('⚠️ [LinuxAutomation] wmctrl not available; cannot resize/move windows.');
+      return false;
+    }
+
+    const resolvedId = await this.resolveWindowId(windowId, bundleId);
+    if (!resolvedId) {
+      console.warn('⚠️ [LinuxAutomation] Unable to resolve window ID for bounds update.');
+      return false;
+    }
+
+    const geometry = `0,${bounds.x},${bounds.y},${bounds.width},${bounds.height}`;
+    try {
+      await execFileAsync('wmctrl', ['-i', '-r', resolvedId, '-e', geometry], { timeout: 2000 });
+      return true;
+    } catch (error) {
+      console.warn('⚠️ [LinuxAutomation] wmctrl failed to set window bounds:', (error as Error).message);
+      return false;
+    }
   }
 
   async selectMenuItem(_request: MenuSelectionRequest): Promise<boolean> {
@@ -204,15 +303,17 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
   }
 
   async getDisplays(): Promise<DisplayInfo[]> {
+    const xrandrDisplays = await this.getXrandrDisplays();
+    if (xrandrDisplays && xrandrDisplays.length > 0) {
+      return xrandrDisplays;
+    }
+
     try {
       const robot = await this.getRobot();
       const screenSize = robot.getScreenSize();
-
-      // RobotJS only returns primary screen size
-      // For multi-monitor support, would need to parse xrandr output
       return [
         {
-          id: '1',
+          id: 'primary',
           resolution: `${screenSize.width}x${screenSize.height}`,
           primary: true,
           bounds: {
@@ -225,10 +326,9 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
       ];
     } catch (error) {
       console.error('❌ [LinuxAutomation] Failed to get display information:', error);
-      // Return default display on error
       return [
         {
-          id: '1',
+          id: 'fallback',
           resolution: '1920x1080',
           primary: true,
           bounds: { x: 0, y: 0, width: 1920, height: 1080 },
@@ -241,6 +341,52 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
     const robot = await this.getRobot();
     const pos = robot.getMousePos();
     return { x: pos.x, y: pos.y };
+  }
+
+  private async getXrandrDisplays(): Promise<DisplayInfo[] | null> {
+    if (!(await this.hasBinary('xrandr'))) {
+      return null;
+    }
+
+    try {
+      const { stdout } = await execFileAsync('xrandr', ['--current'], { timeout: 2000 });
+      const displays: DisplayInfo[] = [];
+      const lines = stdout.split('\n');
+      for (const line of lines) {
+        if (!line.includes(' connected')) continue;
+        const match = line.match(
+          /^(\S+)\s+connected\s+(primary\s+)?(\d+)x(\d+)\+(-?\d+)\+(-?\d+)/
+        );
+        if (!match) continue;
+        const [, name, primaryFlag, widthStr, heightStr, xStr, yStr] = match;
+        const width = Number(widthStr);
+        const height = Number(heightStr);
+        const x = Number(xStr);
+        const y = Number(yStr);
+        if ([width, height, x, y].some(val => Number.isNaN(val))) {
+          continue;
+        }
+
+        displays.push({
+          id: name,
+          resolution: `${width}x${height}`,
+          primary: Boolean(primaryFlag),
+          bounds: { x, y, width, height },
+        });
+      }
+
+      if (displays.length > 0) {
+        // Ensure exactly one display marked primary
+        if (!displays.some(display => display.primary)) {
+          displays[0].primary = true;
+        }
+        return displays;
+      }
+      return null;
+    } catch (error) {
+      console.warn('⚠️ [LinuxAutomation] Failed to parse xrandr output:', (error as Error).message);
+      return null;
+    }
   }
 
   async isAvailable(): Promise<boolean> {

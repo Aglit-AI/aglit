@@ -143,8 +143,12 @@ export class NavigateTool extends BaseBrowserTool {
       return { result, skipAutomaticCapture: true };
     }
 
-    // Use deterministic browser ID to ensure consistency with view/execute tools
-    const browserId = this.getBrowserId(args, context);
+    const browserId =
+      typeof args.browserId === 'string' && args.browserId.trim().length > 0
+        ? args.browserId.trim()
+        : context?.browserId && context.browserId.trim().length > 0
+          ? context.browserId.trim()
+          : undefined;
     const contextSessionId = context?.sessionId;
     let sessionId = this.browserService.resolveSessionIdForAgent(
       agentId,
@@ -203,16 +207,25 @@ export class NavigateTool extends BaseBrowserTool {
       }
 
       const resolvedSessionId = navigationResult.sessionId || sessionId;
+      const resolvedBrowserId =
+        typeof navigationResult.windowId === 'string' && navigationResult.windowId.trim().length > 0
+          ? navigationResult.windowId.trim()
+          : browserId;
+      if (context && resolvedBrowserId) {
+        (context as ToolExecutionContext).browserId = resolvedBrowserId;
+      }
       const { metadata, preview: metadataPreview } =
         await this.browserService.getLightweightMetadata(resolvedSessionId, {
           url: navigationResult.url,
           title: navigationResult.title,
           agentId,
-          browserId,
+          browserId: resolvedBrowserId,
         });
 
       const metadataRecord = metadata as unknown as Record<string, unknown>;
-      metadataRecord.browserId = browserId;
+      if (resolvedBrowserId) {
+        metadataRecord.browserId = resolvedBrowserId;
+      }
 
       const stats = metadata.sessionStats;
       const consoleErrorCount =
@@ -235,7 +248,7 @@ export class NavigateTool extends BaseBrowserTool {
 
       const summary = this.buildBrowserActionSummary({
         actionLabel: 'Navigate',
-        browserId,
+        browserId: resolvedBrowserId,
         metadata,
         url: navigationResult.url,
         title: navigationResult.title,
@@ -279,7 +292,7 @@ export class NavigateTool extends BaseBrowserTool {
         isError: false,
         _meta: {
           action: 'navigate',
-          browserId,
+          browserId: resolvedBrowserId,
           url: navigationResult.url,
           title: navigationResult.title,
           toolReason,
@@ -287,7 +300,7 @@ export class NavigateTool extends BaseBrowserTool {
           resources: summary.resources,
         },
         metadata: {
-          browserId,
+          browserId: resolvedBrowserId,
           url: navigationResult.url,
           title: navigationResult.title,
           toolReason,

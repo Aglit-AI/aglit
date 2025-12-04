@@ -185,6 +185,33 @@ type StoredStreamLayoutState = {
   expanded?: string | null;
 };
 
+const TOOL_PREVIEW_BLACKLIST = new Set<string>([
+  'p1_app_list_terminals',
+  'p1_app_open',
+  'p1_browser_navigate',
+  'p1_browser_navigate_with_debugger',
+  'p1_browser_navigate_with_network_logs',
+  'p1_terminal_open_terminal',
+]);
+
+const shouldSuppressToolPreview = (normalizedToolId?: string | null): boolean => {
+  if (typeof normalizedToolId !== 'string' || normalizedToolId.length === 0) {
+    return false;
+  }
+  return TOOL_PREVIEW_BLACKLIST.has(normalizedToolId);
+};
+
+const formatToolReasonText = (value?: string | null): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  return `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)}`;
+};
+
 const clamp = (value: number, min = 0, max = 1): number => Math.min(Math.max(value, min), max);
 
 const toFiniteNumber = (value: unknown): number | null =>
@@ -1068,6 +1095,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     return (streamId: string) => getStreamFromStore(sessionIdForStreams, streamId);
   }, [getStreamFromStore, sessionIdForStreams]);
+
 
   const toolSummary = useMemo(() => {
     const executions = currentSession?.toolExecutions ?? [];
@@ -2005,9 +2033,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       // Create a filename based on the app name and window title
       const timestamp = Date.now();
-      const baseAppName = typeof screenshot.appName === 'string' && screenshot.appName.trim()
-        ? screenshot.appName.trim()
-        : 'App';
+      const baseAppName =
+        typeof screenshot.appName === 'string' && screenshot.appName.trim()
+          ? screenshot.appName.trim()
+          : 'App';
       const sanitizedAppName = baseAppName.replace(/[^a-zA-Z0-9]/g, '-');
       const filename = `${sanitizedAppName}-screenshot-${timestamp}.png`;
 
@@ -2025,19 +2054,57 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           URL.revokeObjectURL(prev.previewUrl);
         }
         const previewUrl = URL.createObjectURL(file);
-        const sanitizedAppName = screenshot.appName.replace(/[^a-zA-Z0-9]/g, '-');
-        return {
+        const normalizedAppId =
+          typeof screenshot.appId === 'string' && screenshot.appId.trim().length > 0
+            ? screenshot.appId.trim()
+            : undefined;
+        const normalizedAppName =
+          typeof screenshot.appName === 'string' && screenshot.appName.trim().length > 0
+            ? screenshot.appName.trim()
+            : undefined;
+        const normalizedWindowId =
+          typeof screenshot.windowId === 'string' && screenshot.windowId.trim().length > 0
+            ? screenshot.windowId.trim()
+            : undefined;
+        const normalizedWindowName = (() => {
+          if (typeof screenshot.windowName === 'string' && screenshot.windowName.trim().length > 0) {
+            return screenshot.windowName.trim();
+          }
+          if (typeof screenshot.windowTitle === 'string' && screenshot.windowTitle.trim().length > 0) {
+            return screenshot.windowTitle.trim();
+          }
+          return undefined;
+        })();
+        const normalizedAppIcon =
+          typeof screenshot.appIcon === 'string' && screenshot.appIcon.trim().length > 0
+            ? screenshot.appIcon
+            : undefined;
+
+        const attachment: PendingAttachmentState = {
           file,
           previewUrl,
           name: filename,
           mimeType: screenshot.mimeType,
           size: file.size,
-          appId: screenshot.appId ?? null,
-          appName: screenshot.appName ?? null,
-          windowId: screenshot.windowId ?? null,
-          windowName: screenshot.windowName ?? screenshot.windowTitle ?? null,
-          appIcon: screenshot.appIcon ?? null,
         };
+
+        if (normalizedAppId) {
+          attachment.appId = normalizedAppId;
+        }
+        if (normalizedAppName) {
+          attachment.appName = normalizedAppName;
+        }
+        if (normalizedWindowId) {
+          attachment.windowId = normalizedWindowId;
+        }
+        if (normalizedWindowName) {
+          attachment.windowName = normalizedWindowName;
+        }
+        if (normalizedAppIcon) {
+          attachment.appIcon = normalizedAppIcon;
+        }
+
+        return attachment;
       });
 
       if (ENABLE_SESSION_DEBUG_LOGS) {
@@ -2164,7 +2231,39 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
     }
 
-    const sorted = filtered.sort((a, b) => {
+    const normalizedStreams: typeof liveStreams = [];
+    const windowKeyIndex = new Map<string, number>();
+    filtered.forEach(stream => {
+      const rawWindowId =
+        typeof stream.windowId === 'string'
+          ? stream.windowId.trim()
+          : typeof stream.windowId === 'number'
+            ? String(stream.windowId)
+            : '';
+      const appKey =
+        typeof stream.appId === 'string' && stream.appId.trim().length > 0
+          ? stream.appId.trim()
+          : 'unknown';
+      const windowKey = rawWindowId ? `${appKey}::${rawWindowId}` : null;
+      if (!windowKey) {
+        normalizedStreams.push(stream);
+        return;
+      }
+      const existingIndex = windowKeyIndex.get(windowKey);
+      if (existingIndex === undefined) {
+        windowKeyIndex.set(windowKey, normalizedStreams.length);
+        normalizedStreams.push(stream);
+        return;
+      }
+      const existingStream = normalizedStreams[existingIndex];
+      const existingRecency = resolveStreamEntryRecency(existingStream);
+      const candidateRecency = resolveStreamEntryRecency(stream);
+      if (candidateRecency > existingRecency) {
+        normalizedStreams[existingIndex] = stream;
+      }
+    });
+
+    const sorted = normalizedStreams.sort((a, b) => {
       const aTime = resolveStreamEntryRecency(a);
       const bTime = resolveStreamEntryRecency(b);
       return bTime - aTime;
@@ -2513,10 +2612,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   setApprovalDialogDismissed(false);
                 }}
                 isSessionActive={isSessionActiveFlag}
-                wasSessionManuallyStopped={Boolean(wasManuallyStoppedSession)}
-                liveStreams={liveStreams}
-                resolveStreamById={timelineStreamResolver ?? undefined}
-              />
+              wasSessionManuallyStopped={Boolean(wasManuallyStoppedSession)}
+              liveStreams={liveStreams}
+              resolveStreamById={timelineStreamResolver ?? undefined}
+                onAssistantDialogOpen={
+                  sessionIdForStreams ? () => void reconnectSession() : undefined
+                }
+            />
             </div>
 
           </div>
@@ -2942,7 +3044,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     shouldShowApprovalDialog,
   });
 
-  const approvalPreview = useMemo(() => {
+  const approvalPreview = useMemo<{
+    frameSrc: string | null;
+    overlay: { xPercent: number; yPercent: number } | null;
+    streamLabel: string | null;
+    streamIcon: string | null;
+    suppressed: boolean;
+  } | null>(() => {
     if (!pendingToolApproval || !shouldShowApprovalDialog) {
       return null;
     }
@@ -2975,19 +3083,33 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!stream) {
       stream = findStreamForToolPreview(normalizedToolId, args, candidateStreams);
     }
-    if (!stream) {
-      return { frameSrc: null, overlay: null, streamLabel: null };
+    const streamLabel = stream ? getStreamTitle(stream) : null;
+    const streamIcon = stream?.appIcon ?? null;
+    const suppressed = shouldSuppressToolPreview(normalizedToolId);
+    if (!stream || suppressed) {
+      return {
+        frameSrc: null,
+        overlay: null,
+        streamLabel,
+        streamIcon,
+        suppressed,
+      };
     }
     const frame = getLatestVisualFrameEntry(stream);
-    const streamLabel = getStreamTitle(stream);
     if (!frame) {
-      return { frameSrc: null, overlay: null, streamLabel };
+      return {
+        frameSrc: null,
+        overlay: null,
+        streamLabel,
+        streamIcon,
+        suppressed,
+      };
     }
     const frameSrc = resolveSessionAssetSrc([frame.path]) ?? frame.path;
     const overlay = isClickToolIdentifier(normalizedToolId)
       ? computeClickOverlay(normalizedToolId, args, frame)
       : null;
-    return { frameSrc, overlay, streamLabel };
+    return { frameSrc, overlay, streamLabel, streamIcon, suppressed };
   }, [
     getSessionStreamsFromStore,
     getStreamFromStore,
@@ -3010,6 +3132,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     return null;
   })();
+  const formattedApprovalReason = formatToolReasonText(approvalToolReason);
 
   const approvalDialog =
     pendingToolApproval && shouldShowApprovalDialog ? (
@@ -3020,7 +3143,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         headerContent={
           <div className="px-4 sm:px-8 py-4 sm:py-5 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
             <h2 className="text-base sm:text-lg font-semibold text-slate-100">
-              {approvalToolReason || 'Tool Approval Required'}
+              {formattedApprovalReason || 'Tool Approval Required'}
             </h2>
           </div>
         }
@@ -3042,12 +3165,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 Session {pendingToolApproval.sessionId ?? currentSession?.id ?? '—'}
               </p>
             </div>
-            <ToolLiveStreamPreview
-              frameSrc={approvalPreview?.frameSrc ?? null}
-              overlay={approvalPreview?.overlay ?? null}
-              streamLabel={approvalPreview?.streamLabel ?? undefined}
-              emptyLabel="Waiting for live stream frame…"
-            />
+            {approvalPreview &&
+            !approvalPreview.suppressed &&
+            (approvalPreview.frameSrc || approvalPreview.streamLabel) ? (
+              <ToolLiveStreamPreview
+                frameSrc={approvalPreview.frameSrc}
+                overlay={approvalPreview.overlay}
+                streamLabel={approvalPreview.streamLabel ?? undefined}
+                streamIcon={approvalPreview.streamIcon ?? undefined}
+                emptyLabel="Waiting for live stream frame…"
+              />
+            ) : null}
             {pendingToolApproval.tool?.arguments
               ? (() => {
                   // Create a mock ToolExecutionRecord to reuse the formatted preview

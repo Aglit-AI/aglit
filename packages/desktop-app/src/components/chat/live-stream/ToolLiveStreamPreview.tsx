@@ -7,6 +7,7 @@ interface ToolLiveStreamPreviewProps {
   frameSrc?: string | null;
   overlay?: ClickOverlay | null;
   streamLabel?: string | null;
+  streamIcon?: string | null;
   emptyLabel?: string;
   className?: string;
   footer?: ReactNode;
@@ -17,6 +18,7 @@ export const ToolLiveStreamPreview = ({
   frameSrc,
   overlay,
   streamLabel,
+  streamIcon,
   emptyLabel = 'No frame available yet',
   className = '',
   footer,
@@ -26,8 +28,11 @@ export const ToolLiveStreamPreview = ({
       <div className="flex items-center justify-between border-b border-slate-700/60 px-4 py-2 text-[11px] uppercase tracking-wide text-blue-200/70">
         <span>{title}</span>
         {streamLabel ? (
-          <span className="text-[11px] normal-case tracking-normal text-slate-300/80">
-            {streamLabel}
+          <span className="flex items-center gap-1 text-[11px] normal-case tracking-normal text-slate-300/80 max-w-[60%] truncate">
+            {streamIcon ? (
+              <img src={streamIcon} alt="" className="h-3.5 w-3.5 shrink-0 object-contain" />
+            ) : null}
+            <span className="truncate">{streamLabel}</span>
           </span>
         ) : null}
       </div>

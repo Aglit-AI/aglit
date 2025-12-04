@@ -149,11 +149,12 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
       return { result, skipAutomaticCapture: true };
     }
 
-    let browserId = args.browserId ?? context?.browserId;
-    if (!browserId) {
-      browserId = `browser-debug-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-    }
-    browserId = this.normalizeBrowserId(browserId);
+    const browserId =
+      typeof args?.browserId === 'string' && args.browserId.trim().length > 0
+        ? args.browserId.trim()
+        : context?.browserId && context.browserId.trim().length > 0
+          ? context.browserId.trim()
+          : undefined;
     const contextSessionId = context?.sessionId;
     let sessionId = this.browserService.resolveSessionIdForAgent(
       agentId,

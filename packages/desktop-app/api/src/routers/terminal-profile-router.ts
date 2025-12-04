@@ -5,6 +5,7 @@ import { ContainerRuntime } from '../services/core/container-service';
 import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal/terminal-automation-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { StreamSnapshotService } from '../services/live-stream/stream-snapshot-service';
+import type { TerminalProfileLaunchResponse } from '@aglit-ai/types';
 
 export interface TerminalProfileRouterDependencies {
   terminalProfileService: TerminalProfileService;
@@ -533,7 +534,7 @@ export function createTerminalProfileRouter(
 
       const streamId = StreamSnapshotService.sanitizeStreamId(session.terminalId);
 
-      res.json({
+      const responsePayload: TerminalProfileLaunchResponse = {
         success: true,
         profile: {
           id: profile.id,
@@ -543,7 +544,7 @@ export function createTerminalProfileRouter(
         session: {
           sessionId: session.sessionId,
           agentId: session.agentId,
-          createdAt: session.createdAt,
+          createdAt: session.createdAt?.toISOString?.() ?? session.createdAt,
           workingDirectory: session.workingDirectory,
           shell: session.shell,
           terminalId: session.terminalId,
@@ -568,13 +569,15 @@ export function createTerminalProfileRouter(
               mode: selectedExecutionMode,
             }
           : undefined,
-        stats: sessionStats,
+        stats: sessionStats ?? undefined,
         stream: {
           sessionId: session.sessionId,
           streamId,
           terminalId: session.terminalId,
         },
-      });
+      };
+
+      res.json(responsePayload);
       logCheckpoint('response-sent');
     } catch (error) {
       console.error('Launch terminal profile error:', error);

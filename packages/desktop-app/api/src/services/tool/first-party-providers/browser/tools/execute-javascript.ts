@@ -104,7 +104,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
 
       // Check if this is an OSA session (no-sandbox on macOS)
       if (this.isOSASession(agentId, contextSessionId, browserId)) {
-        return this.executeJavaScriptWithOSA(args, context, agentId, browserId, contextSessionId);
+        return this.executeDesktopAutomationJavaScript(args, context, agentId, browserId, contextSessionId);
       }
 
       const session = this.getSessionForAgent(agentId, browserId, context);
@@ -548,9 +548,9 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
   }
 
   /**
-   * Execute JavaScript using OSA (AppleScript) browser for no-sandbox sessions on macOS
+   * Execute JavaScript using desktop automation browser for no-sandbox sessions on macOS
    */
-  private async executeJavaScriptWithOSA(
+  private async executeDesktopAutomationJavaScript(
     args: any,
     context: ToolExecutionContext | undefined,
     agentId: string,
@@ -561,10 +561,10 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     const startTime = Date.now();
 
     console.log(
-      `🍎 [ExecuteJavaScript] Using OSA browser for JavaScript execution (session: ${sessionId})`
+      `🍎 [ExecuteJavaScript] Using desktop automation browser for JavaScript execution (session: ${sessionId})`
     );
 
-    const jsResult = await this.browserService.executeJavaScriptWithOSA(sessionId, code);
+    const jsResult = await this.browserService.executeJavaScript(sessionId, code);
 
     const executionTime = Date.now() - startTime;
 
@@ -573,7 +573,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         content: [
           {
             type: 'text',
-            text: `OSA JavaScript execution failed: ${jsResult.error || 'Unknown error'}`,
+            text: `Desktop automation JavaScript execution failed: ${jsResult.error || 'Unknown error'}`,
           },
         ],
         isError: true,
@@ -581,14 +581,14 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           action: 'execute_javascript',
           browserId,
           agentId,
-          mode: 'osa',
+          mode: 'desktop_automation',
         },
       };
       return { result, skipAutomaticCapture: true };
     }
 
     // Get page info after execution
-    const pageInfo = await this.browserService.getPageInfoWithOSA(sessionId);
+    const pageInfo = await this.browserService.getPageInfo(sessionId);
 
     const scriptPreviewLine = (() => {
       if (typeof code !== 'string' || code.trim().length === 0) {

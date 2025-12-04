@@ -48,6 +48,7 @@ import {
 } from '@aglit-ai/types';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import * as AppleAuthentication from 'expo-apple-authentication';
+import Constants from 'expo-constants';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
@@ -102,6 +103,13 @@ const GOOGLE_WEB_CLIENT_ID =
 const GOOGLE_IOS_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ||
   '457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googleusercontent.com';
+const GOOGLE_ANDROID_CLIENT_ID =
+  process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || GOOGLE_WEB_CLIENT_ID;
+const APP_VERSION =
+  Constants.expoConfig?.version ||
+  ((Constants.manifest2?.extra as { expoClient?: { version?: string } } | undefined)?.expoClient
+    ?.version ??
+    '0.1.0');
 
 const AGLIT_LOGO_URI = process.env.EXPO_PUBLIC_LOGO_URI || 'https://aglit.ai/logo.png';
 const GOOGLE_OAUTH_REDIRECT_URI =
@@ -130,6 +138,12 @@ const PROVIDER_ICONS: Record<Provider, ReturnType<typeof require>> = {
   mock: require('./assets/icon.png'),
 };
 
+type PushRegistration = {
+  token: string;
+  platform: 'ios' | 'android';
+  service: 'apns' | 'fcm';
+};
+
 // Strip <x_aglit_ai_pasted> tags from text (used in chat input for pill rendering)
 const stripPastedTags = (text: string): string => {
   if (!text) return text;
@@ -146,21 +160,24 @@ const isTablet = () => {
   return screenDiagonalInches >= 7; // Consider devices with >= 7" diagonal as tablets
 };
 
-// Push notification registration helpers (iOS only - uses native APNs)
-async function registerForPushNotificationsAsync(): Promise<string | null> {
-  // Only support iOS for native APNs
-  if (Platform.OS !== 'ios') {
-    console.log('[PushNotifications] Only iOS is supported for native APNs');
+// Push notification registration helpers (iOS + Android)
+async function registerForPushNotificationsAsync(): Promise<PushRegistration | null> {
+  if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
+    console.log(
+      `[PushNotifications] Platform ${Platform.OS} does not support native tokens in this build`
+    );
     return null;
   }
 
   try {
-    const { status: existingStatus } = await Notifications.getPermissionsAsync();
+    const { status: existingStatus, canAskAgain } = await Notifications.getPermissionsAsync();
     let finalStatus = existingStatus;
 
     if (existingStatus !== 'granted') {
-      const { status } = await Notifications.requestPermissionsAsync();
-      finalStatus = status;
+      if (canAskAgain !== false) {
+        const { status } = await Notifications.requestPermissionsAsync();
+        finalStatus = status;
+      }
     }
 
     if (finalStatus !== 'granted') {
@@ -168,11 +185,19 @@ async function registerForPushNotificationsAsync(): Promise<string | null> {
       return null;
     }
 
-    // Get the native device push token (APNs token for iOS)
     const tokenData = await Notifications.getDevicePushTokenAsync();
+    const token = typeof tokenData?.data === 'string' ? tokenData.data : null;
 
-    console.log('[PushNotifications] Got native APNs token:', tokenData.data);
-    return tokenData.data as string;
+    if (!token) {
+      console.warn('[PushNotifications] Native push API returned an empty token');
+      return null;
+    }
+
+    const platform = Platform.OS === 'ios' ? 'ios' : 'android';
+    const service: PushRegistration['service'] = platform === 'ios' ? 'apns' : 'fcm';
+
+    console.log('[PushNotifications] Got native push token:', token);
+    return { token, platform, service };
   } catch (error) {
     console.error('[PushNotifications] Failed to get push token:', error);
     return null;
@@ -180,12 +205,13 @@ async function registerForPushNotificationsAsync(): Promise<string | null> {
 }
 
 async function registerDeviceWithBackend(
-  pushToken: string,
+  registration: PushRegistration,
   accessToken: string,
   userEmail: string
 ): Promise<boolean> {
   try {
-    const deviceLabel = 'iPhone - Aglit Mobile';
+    const deviceLabel =
+      registration.platform === 'android' ? 'Android - Aglit Mobile' : 'iPhone - Aglit Mobile';
 
     const response = await fetch(`${API_BASE_URL}/users/me/push/devices`, {
       method: 'POST',
@@ -195,11 +221,11 @@ async function registerDeviceWithBackend(
         Authorization: accessToken.startsWith('Bearer ') ? accessToken : `Bearer ${accessToken}`,
       },
       body: JSON.stringify({
-        pushToken,
-        platform: 'ios',
-        service: 'apns',
+        pushToken: registration.token,
+        platform: registration.platform,
+        service: registration.service,
         deviceLabel,
-        appVersion: '0.1.0',
+        appVersion: APP_VERSION,
         osVersion: Platform.Version?.toString() ?? 'unknown',
       }),
     });
@@ -948,6 +974,35 @@ export default function App(): JSX.Element {
       try {
         // Check if we already have a stored push token
         const storedToken = await SecureStore.getItemAsync(PUSH_TOKEN_STORAGE_KEY);
+        let storedRegistration: PushRegistration | null = null;
+        if (storedToken) {
+          try {
+            const parsed = JSON.parse(storedToken) as Partial<PushRegistration>;
+            if (
+              typeof parsed?.token === 'string' &&
+              (parsed.platform === 'ios' || parsed.platform === 'android')
+            ) {
+              storedRegistration = {
+                token: parsed.token,
+                platform: parsed.platform,
+                service:
+                  parsed.service === 'fcm' && parsed.platform === 'android' ? 'fcm' : 'apns',
+              };
+            } else {
+              storedRegistration = {
+                token: storedToken,
+                platform: 'ios',
+                service: 'apns',
+              };
+            }
+          } catch {
+            storedRegistration = {
+              token: storedToken,
+              platform: 'ios',
+              service: 'apns',
+            };
+          }
+        }
         const accessToken = accessTokenRef.current;
 
         if (!accessToken) {
@@ -956,18 +1011,26 @@ export default function App(): JSX.Element {
         }
 
         // Get push notification permission and token
-        const pushToken = await registerForPushNotificationsAsync();
-        if (!pushToken) {
+        const registration = await registerForPushNotificationsAsync();
+        if (!registration) {
           console.log('[PushNotifications] Could not get push token');
           setNotificationsEnabled(false);
           return;
         }
 
         // Register with backend if token is new or changed
-        if (storedToken !== pushToken) {
-          const success = await registerDeviceWithBackend(pushToken, accessToken, userEmail);
+        const hasChanged =
+          !storedRegistration ||
+          storedRegistration.token !== registration.token ||
+          storedRegistration.platform !== registration.platform;
+
+        if (hasChanged) {
+          const success = await registerDeviceWithBackend(registration, accessToken, userEmail);
           if (success) {
-            await SecureStore.setItemAsync(PUSH_TOKEN_STORAGE_KEY, pushToken);
+            await SecureStore.setItemAsync(
+              PUSH_TOKEN_STORAGE_KEY,
+              JSON.stringify(registration)
+            );
             setNotificationsEnabled(true);
             console.log('[PushNotifications] Successfully registered device');
           }
@@ -2176,13 +2239,21 @@ true;
   useEffect(() => {
     console.log('[auth] GoogleSignin module', GoogleSignin ? Object.keys(GoogleSignin) : null);
     try {
-      GoogleSignin.configure({
+      const googleSignInConfig: Parameters<typeof GoogleSignin.configure>[0] = {
         iosClientId: GOOGLE_IOS_CLIENT_ID,
         webClientId: GOOGLE_WEB_CLIENT_ID,
         scopes: ['openid', 'email', 'profile'],
         offlineAccess: true,
         forceCodeForRefreshToken: true,
-      });
+      };
+      if (GOOGLE_ANDROID_CLIENT_ID) {
+        googleSignInConfig.androidClientId = GOOGLE_ANDROID_CLIENT_ID;
+      } else if (Platform.OS === 'android') {
+        console.warn(
+          '[auth] EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID is not set; falling back to web client ID'
+        );
+      }
+      GoogleSignin.configure(googleSignInConfig);
     } catch (error) {
       console.error('[auth] GoogleSignin configure failed', error);
     }

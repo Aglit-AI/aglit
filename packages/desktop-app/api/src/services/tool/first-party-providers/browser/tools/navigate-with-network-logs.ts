@@ -136,11 +136,12 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
       return { result, skipAutomaticCapture: true };
     }
 
-    let browserId = args.browserId ?? context?.browserId;
-    if (!browserId) {
-      browserId = `browser-netlog-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-    }
-    browserId = this.normalizeBrowserId(browserId);
+    const browserId =
+      typeof args?.browserId === 'string' && args.browserId.trim().length > 0
+        ? args.browserId.trim()
+        : context?.browserId && context.browserId.trim().length > 0
+          ? context.browserId.trim()
+          : undefined;
     const contextSessionId = context?.sessionId;
     let sessionId = this.browserService.resolveSessionIdForAgent(
       agentId,
@@ -153,7 +154,7 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
 
     try {
       // Use the OSA browser with network logging enabled
-      const navigationResult = await this.browserService.navigateWithOSANetworkLogs(
+      const navigationResult = await this.browserService.navigateWithDesktopAutomationNetworkLogs(
         sessionId,
         browserId,
         args.url,
@@ -183,6 +184,14 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
         return { result, sessionId, captureUrl: args.url, skipAutomaticCapture: true };
       }
 
+      const resolvedBrowserId =
+        typeof navigationResult.windowId === 'string' && navigationResult.windowId.trim().length > 0
+          ? navigationResult.windowId.trim()
+          : browserId;
+      if (context && resolvedBrowserId) {
+        (context as ToolExecutionContext).browserId = resolvedBrowserId;
+      }
+
       const reasonText = extractReasonFromArgs(args, '') || null;
       const toolReason = reasonText
         ? reasonText
@@ -194,7 +203,7 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
         `✅ Navigated to ${navigationResult.url || args.url}`,
         '',
         `Title: ${navigationResult.title || '(loading...)'}`,
-        `Browser ID: ${browserId}`,
+        `Browser ID: ${resolvedBrowserId ?? '(pending)'}`,
         `Session: ${sessionId}`,
         '',
         '📡 Network logging is ACTIVE for this session.',
@@ -214,7 +223,7 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
         isError: false,
         _meta: {
           action: 'navigate_with_network_logs',
-          browserId,
+          browserId: resolvedBrowserId,
           url: navigationResult.url,
           title: navigationResult.title,
           toolReason,
@@ -222,7 +231,7 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
           networkLoggingActive: true,
         },
         metadata: {
-          browserId,
+          browserId: resolvedBrowserId,
           url: navigationResult.url,
           title: navigationResult.title,
           toolReason,

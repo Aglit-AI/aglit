@@ -1,4 +1,4 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { CallToolResult, DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 import type { CommandHistoryEntry, TerminalSession } from '../../../../core/terminal/terminal-automation-service';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import type { DesktopAutomationTerminalProvider } from '../../../../core/terminal/desktop-automation-terminal-provider';
@@ -101,6 +101,11 @@ export class ViewTerminalTool {
           description:
             'Optional terminal ID to inspect. Defaults to the most recently used terminal for this session context.',
         },
+        terminalProfileId: {
+          type: 'string',
+          description:
+            'Terminal profile ID used for this session. Required for external (OSA) terminal operations.',
+        },
       },
       required: [],
     };
@@ -118,6 +123,12 @@ export class ViewTerminalTool {
     }
     if (args?.listSessions !== undefined && typeof args.listSessions !== 'boolean') {
       throw new Error('listSessions must be a boolean when provided.');
+    }
+    if (
+      args?.terminalProfileId !== undefined &&
+      (typeof args.terminalProfileId !== 'string' || !args.terminalProfileId.trim())
+    ) {
+      throw new Error('terminalProfileId must be a non-empty string when provided.');
     }
   }
 
@@ -153,6 +164,13 @@ export class ViewTerminalTool {
         terminalId = terminalService.getLatestTerminalId(conversationSessionId);
       }
 
+      const terminalProfileId =
+        typeof args?.terminalProfileId === 'string' && args.terminalProfileId.trim().length > 0
+          ? args.terminalProfileId.trim()
+          : undefined;
+      const allowExternalTerminalListing =
+        terminalProfileId === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX;
+
       if (!terminalId) {
         const missingTerminalResult: CallToolResult = {
           content: [
@@ -181,7 +199,13 @@ export class ViewTerminalTool {
         terminalId.startsWith('external-');
 
       if (isOsaTerminal && extContext?.osaTerminalProvider) {
-        return this.viewOsaTerminal(extContext.osaTerminalProvider, terminalId, reason, context);
+        return this.viewOsaTerminal(
+          extContext.osaTerminalProvider,
+          terminalId,
+          reason,
+          allowExternalTerminalListing,
+          context
+        );
       }
 
       const resolvedSessionId = conversationSessionId ?? terminalId;
@@ -698,6 +722,7 @@ ${terminalBuffer || '(terminal is empty)'}
     osaProvider: DesktopAutomationTerminalProvider,
     terminalIdOrSessionId: string,
     reason: string,
+    allowExternalTerminalListing: boolean,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     // Find the session - could be sessionId or terminalId
@@ -711,19 +736,25 @@ ${terminalBuffer || '(terminal is empty)'}
 
     if (!sessionInfo) {
       // Terminal not found - list available OSA terminals
-      const openTerminals = await osaProvider.listOpenTerminals();
-      const osaSessions = osaProvider.listSessions();
-
       let availableText = '';
-      if (osaSessions.length > 0) {
-        availableText = `\n\n**Attached OSA Sessions:**\n${osaSessions
-          .map(s => `- \`${s.sessionId}\` (${s.terminalApp}: ${s.title || 'Untitled'})`)
-          .join('\n')}`;
-      }
-      if (openTerminals.length > 0) {
-        availableText += `\n\n**Open Terminal Windows (not attached):**\n${openTerminals
-          .map(t => `- ${t.appName}: ${t.title || 'Untitled'} (window ${t.windowId})`)
-          .join('\n')}`;
+
+      if (allowExternalTerminalListing) {
+        const openTerminals = await osaProvider.listOpenTerminals();
+        const osaSessions = osaProvider.listSessions();
+
+        if (osaSessions.length > 0) {
+          availableText = `\n\n**Attached OSA Sessions:**\n${osaSessions
+            .map(s => `- \`${s.sessionId}\` (${s.terminalApp}: ${s.title || 'Untitled'})`)
+            .join('\n')}`;
+        }
+        if (openTerminals.length > 0) {
+          availableText += `\n\n**Open Terminal Windows (not attached):**\n${openTerminals
+            .map(t => `- ${t.appName}: ${t.title || 'Untitled'} (window ${t.windowId})`)
+            .join('\n')}`;
+        }
+      } else if (process.platform === 'darwin') {
+        availableText =
+          '\n\nExternal terminal listings are only available when the agent uses the **No Sandbox** terminal profile.';
       }
 
       const result: CallToolResult = {

@@ -2964,7 +2964,12 @@ export class AgentManagementService {
         isExecuting: false,
         ...(options?.approvalStatus ? { approvalStatus: options.approvalStatus } : {}),
         ...(options?.message ? { message: options.message } : {}),
-        ...(options?.displayName ? { displayName: options.displayName } : {}),
+        ...(options?.displayName
+          ? {
+              toolDisplayName: options.displayName,
+              displayName: options.displayName,
+            }
+          : {}),
         toolUseFileName: toolFileName,
         toolUseFilePath: toolFilePath,
         ...(hiddenFromConversation ? { hidden_from_conversation: true } : {}),
@@ -3041,6 +3046,15 @@ export class AgentManagementService {
           agentId,
           mode: 'one-shot',
           approvalStatus: pendingEntry.status,
+          ...(pendingEntry.toolDisplayName
+            ? {
+                toolDisplayName: pendingEntry.toolDisplayName,
+                displayName: pendingEntry.toolDisplayName,
+              }
+            : {}),
+          ...(pendingEntry.resolvedToolId
+            ? { resolvedToolId: pendingEntry.resolvedToolId }
+            : {}),
         },
       };
 
@@ -3576,6 +3590,8 @@ export class AgentManagementService {
           rejectedAt: new Date().toISOString(),
           requestedAt,
           reason,
+          toolDisplayName: entry.toolDisplayName,
+          resolvedToolId,
         },
         sessionPath
       );
@@ -3638,6 +3654,8 @@ export class AgentManagementService {
       rejectedAt: string;
       requestedAt: string;
       reason?: string;
+      toolDisplayName?: string;
+      resolvedToolId?: string | null;
     },
     sessionPath: string
   ): Promise<void> {
@@ -3660,6 +3678,13 @@ export class AgentManagementService {
           mode: 'one-shot',
           approvalStatus: 'rejected',
           reason: rejection.reason,
+          ...(rejection.toolDisplayName
+            ? {
+                toolDisplayName: rejection.toolDisplayName,
+                displayName: rejection.toolDisplayName,
+              }
+            : {}),
+          ...(rejection.resolvedToolId ? { resolvedToolId: rejection.resolvedToolId } : {}),
         },
       };
 
