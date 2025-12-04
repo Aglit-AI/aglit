@@ -14,7 +14,7 @@ const CLICK_TYPE_VALUES: ClickActionType[] = ['left', 'right', 'double', 'touchp
 /**
  * Click tool - clicks at specific coordinates within a macOS application window
  */
-export class AppClickTool extends BaseDesktopTool {
+export class DesktopClickTool extends BaseDesktopTool {
   private appService: AppService;
 
   constructor(desktopService: DesktopService) {
@@ -23,19 +23,19 @@ export class AppClickTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return 'p1_app_click';
+    return 'p1_desktop_click';
   }
 
   get name(): string {
-    return 'p1_app_click';
+    return 'p1_desktop_click';
   }
 
   get displayName(): string {
-    return 'Click in Application';
+    return 'Click on Desktop Surface';
   }
 
   get description(): string {
-    return 'Click at specific coordinates within a macOS application window. Requires bundleId to scope clicks to a particular app.';
+    return 'Click at specific coordinates within a macOS application window without stealing focus. Provide the app bundleId to scope clicks to that window, or pass `"desktop"` as the bundleId to perform a raw desktop/screen click.';
   }
 
   get shortDescription(): string {
@@ -61,7 +61,7 @@ export class AppClickTool extends BaseDesktopTool {
         bundleId: {
           type: 'string',
           description:
-            'Bundle ID of the application to click in (e.g., "com.apple.reminders", "com.apple.mail"). Required to scope click to specific app.',
+            'Bundle ID of the application to click in (e.g., "com.apple.reminders"). Set this to "desktop" to click directly on the macOS desktop or dialogs without targeting a specific app.',
         },
         x: {
           type: 'number',
@@ -93,7 +93,7 @@ export class AppClickTool extends BaseDesktopTool {
           default: 'screen',
         },
       },
-      required: ['bundleId', 'windowId', 'x', 'y'],
+      required: ['bundleId', 'x', 'y'],
     };
   }
 
@@ -101,6 +101,8 @@ export class AppClickTool extends BaseDesktopTool {
     if (!args.bundleId || typeof args.bundleId !== 'string') {
       throw new Error('bundleId is required and must be a string');
     }
+    const normalizedBundle = args.bundleId.trim().toLowerCase();
+    const isDesktopTarget = normalizedBundle === 'desktop';
 
     if (typeof args.x !== 'number' || typeof args.y !== 'number') {
       throw new Error('x and y must be numbers');
@@ -115,7 +117,7 @@ export class AppClickTool extends BaseDesktopTool {
     }
 
     const normalizedWindow = this.normalizeWindowId(args.windowId);
-    if (normalizedWindow === undefined) {
+    if (!isDesktopTarget && normalizedWindow === undefined) {
       throw new Error('windowId is required and must be a valid window identifier');
     }
 
@@ -123,7 +125,11 @@ export class AppClickTool extends BaseDesktopTool {
       throw new Error('coordinateSystem must be either "screen" or "window"');
     }
 
-    if (args.coordinateSystem === 'window' && args.windowId === undefined) {
+    if (isDesktopTarget && args.coordinateSystem === 'window') {
+      throw new Error('Desktop clicks must use screen coordinates');
+    }
+
+    if (!isDesktopTarget && args.coordinateSystem === 'window' && args.windowId === undefined) {
       throw new Error('coordinateSystem "window" requires a windowId');
     }
   }
@@ -145,7 +151,19 @@ export class AppClickTool extends BaseDesktopTool {
       }
 
       const bundleId: string = args.bundleId;
+      const normalizedBundleId = bundleId.trim().toLowerCase();
+      const isDesktopTarget = normalizedBundleId === 'desktop';
       const originalWindowId = args.windowId;
+      if (isDesktopTarget) {
+        return this.executeDesktopSurfaceClick({
+          x: args.x,
+          y: args.y,
+          clickType,
+          context,
+          agentId: context.agentId,
+          sessionId: context.sessionId,
+        });
+      }
       const windowId = this.normalizeWindowId(originalWindowId)!;
       let coordinateSystem: 'screen' | 'window' =
         (args.coordinateSystem as 'screen' | 'window' | undefined) ??
@@ -270,75 +288,50 @@ export class AppClickTool extends BaseDesktopTool {
       let coordinateSummary = buildCoordinateSummary();
 
       console.log(
-        `🖱️  [AppClick] ${appName}${
+        `🖱️  [DesktopClick] ${appName}${
           originalWindowId ? ` window ${originalWindowId}` : windowId ? ` window ${windowId}` : ''
         } at ${coordinateSummary} - type: ${clickType}`
       );
 
-      // Focus window and perform click WITHOUT focus preservation
-      // (focus preservation was causing immediate screen switches that broke live stream capture)
-      let windowFocused = false;
-      if (targetWindow) {
-        windowFocused = await this.desktopService.focusWindow(
-          bundleId,
-          targetWindow.id,
-          targetWindow.ownerName || appName
-        );
+      let method: string | undefined;
+      let inputMode: 'background' | 'global_event' = 'global_event';
+      const backgroundPid =
+        typeof targetWindow?.ownerProcessId === 'number' ? targetWindow.ownerProcessId : null;
+      const supportsBackgroundClick =
+        process.platform === 'darwin' &&
+        backgroundPid !== null &&
+        clickType !== 'touchpad_expand';
 
-        if (!windowFocused) {
-          console.warn(
-            `⚠️  [AppClick] Unable to focus window ${targetWindow.id} for ${appName}. Proceeding with best-effort click.`
-          );
+      if (supportsBackgroundClick) {
+        const result = await this.desktopService.clickInProcess(
+          backgroundPid!,
+          screenX,
+          screenY,
+          clickType === 'double' || clickType === 'right' || clickType === 'left'
+            ? clickType
+            : 'left'
+        );
+        if (result.success) {
+          method = 'background_process';
+          inputMode = 'background';
+          console.log('✅ [DesktopClick] Background click performed via CGEventPostToPid');
         } else {
-          const refreshed = await this.desktopService.getWindowById(targetWindow.id, bundleId);
-          if (refreshed) {
-            targetWindow = refreshed;
-            windowBounds = refreshed.bounds;
-            if (coordinateSystem === 'window') {
-              screenX = windowBounds.x + inputX;
-              screenY = windowBounds.y + inputY;
-              windowCoordinates = { x: inputX, y: inputY };
-              coordinateSummary = buildCoordinateSummary();
-              const revalidation = await this.desktopService.validateCoordinates(screenX, screenY);
-              if (!revalidation.valid) {
-                let errorMsg = revalidation.reason || ERROR_MESSAGES.INVALID_COORDINATES;
-                if (revalidation.suggestedBounds) {
-                  const bounds = revalidation.suggestedBounds;
-                  errorMsg +=
-                    `\n\nValid coordinate range:\n` +
-                    `X: ${bounds.minX} to ${bounds.maxX}\n` +
-                    `Y: ${bounds.minY} to ${bounds.maxY}`;
-                }
-                throw new Error(errorMsg);
-              }
-            } else if (windowBounds) {
-              const relativeX = screenX - windowBounds.x;
-              const relativeY = screenY - windowBounds.y;
-              if (
-                relativeX >= 0 &&
-                relativeY >= 0 &&
-                relativeX < windowBounds.width &&
-                relativeY < windowBounds.height
-              ) {
-                windowCoordinates = { x: relativeX, y: relativeY };
-              } else {
-                windowCoordinates = undefined;
-              }
-              coordinateSummary = buildCoordinateSummary();
-            }
-          }
+          console.warn(
+            `⚠️  [DesktopClick] Background click failed (${result.error || 'unknown error'}). Falling back to global event.`
+          );
         }
       }
 
-      let method: string;
-      if (clickType === 'touchpad_expand') {
-        await this.desktopService.touchpadExpand(screenX, screenY);
-        method = 'touchpad_expand';
-        console.log('✅ [AppClick] Touchpad expand gesture performed');
-      } else {
-        await this.desktopService.click(screenX, screenY, clickType);
-        method = this.desktopService.getAutomationMethod();
-        console.log(`✅ [AppClick] Click performed using ${method}`);
+      if (!method) {
+        if (clickType === 'touchpad_expand') {
+          await this.desktopService.touchpadExpand(screenX, screenY);
+          method = 'touchpad_expand';
+          console.log('✅ [DesktopClick] Touchpad expand gesture performed');
+        } else {
+          await this.desktopService.click(screenX, screenY, clickType);
+          method = this.desktopService.getAutomationMethod();
+          console.log(`✅ [DesktopClick] Click performed using ${method}`);
+        }
       }
 
       // Capture app frame after click
@@ -377,15 +370,14 @@ export class AppClickTool extends BaseDesktopTool {
           (windowId ? `**Window ID:** ${windowId}\n` : '') +
           `**Type:** ${clickType}\n` +
           `**Method:** ${method}\n` +
+          `**Input Mode:** ${inputMode === 'background' ? 'Background (no focus change)' : 'Global event'}\n` +
           `**Coordinate System:** ${coordinateSystem}${
             coordinateReinterpreted ? ' (interpreted from provided coordinates)' : ''
           }\n` +
           `**Coordinates:** ${coordinateSummary}\n` +
-          (windowFocused ? `**Window Focused:** Yes\n` : '') +
           (windowBounds
             ? `**Window Bounds:** x=${windowBounds.x}, y=${windowBounds.y}, width=${windowBounds.width}, height=${windowBounds.height}\n`
             : '') +
-          (windowFocused ? `\n🔍 Target window was brought to front for clicking` : '') +
           {
             bundleId,
             appBundleId: bundleId,
@@ -394,13 +386,13 @@ export class AppClickTool extends BaseDesktopTool {
             y: screenY,
             clickType,
             method,
+            inputMode,
             coordinateSystem,
             coordinateSummary,
             screenCoordinates: { x: screenX, y: screenY },
             windowCoordinates,
             windowId: originalWindowId ?? windowId,
             windowTitle: targetWindow?.title,
-            windowFocused,
             windowBounds,
             timestamp: new Date().toISOString(),
             desktopAppleBundleId: bundleId,
@@ -488,16 +480,16 @@ export class AppClickTool extends BaseDesktopTool {
               });
             }
           } catch (error) {
-            console.warn('⚠️  [AppClick] Failed to annotate desktop stream:', error);
+            console.warn('⚠️  [DesktopClick] Failed to annotate desktop stream:', error);
           }
         } catch (error) {
-          console.warn('⚠️  [AppClick] Failed to annotate live stream:', error);
+          console.warn('⚠️  [DesktopClick] Failed to annotate live stream:', error);
         }
       }
 
       return finalResult;
     } catch (error: any) {
-      console.error(`❌ [AppClick] Error:`, error);
+      console.error(`❌ [DesktopClick] Error:`, error);
 
       let errorMessage = error.message || ERROR_MESSAGES.CLICK_FAILED;
 
@@ -577,9 +569,89 @@ export class AppClickTool extends BaseDesktopTool {
         }) ?? null
       );
     } catch (error) {
-      console.warn('⚠️  [AppClick] Unable to compute display annotation coordinates:', error);
+      console.warn('⚠️  [DesktopClick] Unable to compute display annotation coordinates:', error);
       return null;
     }
+  }
+
+  private async executeDesktopSurfaceClick(params: {
+    x: number;
+    y: number;
+    clickType: ClickActionType;
+    context?: ToolExecutionContext;
+    agentId: string;
+    sessionId: string;
+  }): Promise<CallToolResult> {
+    const { x, y, clickType, context, agentId, sessionId } = params;
+
+    const validation = await this.desktopService.validateCoordinates(x, y);
+    if (!validation.valid) {
+      return this.formatErrorResult(
+        validation.reason || ERROR_MESSAGES.INVALID_COORDINATES,
+        validation
+      );
+    }
+
+    let method: string | undefined;
+    if (clickType === 'touchpad_expand') {
+      await this.desktopService.touchpadExpand(x, y);
+      method = 'touchpad_expand';
+    } else {
+      await this.desktopService.click(x, y, clickType);
+      method = this.desktopService.getAutomationMethod();
+    }
+
+    const summary = `Click performed on desktop at screen (${x}, ${y})\n\n` +
+      `**Type:** ${clickType}\n` +
+      `**Method:** ${method}\n`;
+
+    const metadata = {
+      action: 'click',
+      bundleId: 'desktop',
+      desktopAppleBundleId: 'desktop',
+      screenCoordinates: { x, y },
+      clickType,
+      visualTarget: 'desktop',
+      method,
+    };
+
+    const result = this.formatSuccessResult(summary, metadata, metadata);
+
+    if (agentId && sessionId) {
+      try {
+        const display = await this.appService.findDisplayForCoordinate(x, y);
+        if (display) {
+          const streamId = await this.appService.ensureDesktopStreamStarted({
+            agentId,
+            sessionId,
+            displayId: display.id,
+            displayName: `Display ${display.id}`,
+          });
+          await this.appService.annotateDesktopStream({
+            agentId,
+            sessionId,
+            streamId,
+            toolResult: {
+              ...result,
+              _meta: {
+                ...(result._meta ?? {}),
+                toolReason: `Desktop click at (${x}, ${y})`,
+              },
+            },
+          });
+        }
+      } catch (error) {
+        console.warn('⚠️  [DesktopClick] Failed to annotate desktop stream:', error);
+      }
+    }
+
+    return {
+      ...result,
+      _meta: {
+        ...(result._meta ?? {}),
+        toolReason: `Desktop click at (${x}, ${y})`,
+      },
+    };
   }
 
   private findDisplayForPoint(displays: DisplayInfo[], x: number, y: number): DisplayInfo | null {

@@ -11,18 +11,32 @@ import { DesktopTool } from './types';
 import { deriveDesktopStreamId } from '../../../provider/support/tool-event-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { buildDefaultToolReason } from '../../tool-reason';
-
 // Import desktop-level tools (not app-specific)
-import { DesktopClickTool } from './tools/desktop-click';
 import { DragTool } from './tools/drag';
 import { GetCursorPositionTool } from './tools/get-cursor-position';
 import { GetDisplaysTool } from './tools/get-displays';
 import { ListOpenApplicationsTool } from './tools/list-open-applications';
 import { MoveCursorTool } from './tools/move-cursor';
-import { DesktopScrollTool } from './tools/scroll';
 import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
-import { DesktopViewTool } from './tools/view-desktop';
+import { DesktopSelectFileTool } from './tools/select-file';
+// Import unified desktop tools (formerly app-specific)
+import { DesktopClickTool } from '../app/tools/click';
+import { DesktopTypeTool } from '../app/tools/type';
+import { DesktopEnterStringTool } from '../app/tools/enter-string';
+import { DesktopScrollTool } from '../app/tools/scroll';
+import { DesktopViewTool } from '../app/tools/view-application';
+import { DesktopScreenshotTool } from '../app/tools/screenshot';
+import { DesktopSelectMenuItemTool } from '../app/tools/select-menu-item';
+import { DesktopMenuStructureTool } from '../app/tools/get-menu-structure';
+import { DesktopSetBoundsTool } from '../app/tools/set-window-bounds';
+import { DesktopCloseTool } from '../app/tools/close';
+import { DesktopOpenApplicationTool } from '../app/tools/open-application';
+import { DesktopFocusWindowTool } from '../app/tools/focus-window';
+import { DesktopStartRecordingTool } from '../app/tools/start-recording';
+import { DesktopStopRecordingTool } from '../app/tools/stop-recording';
+import { DesktopListTerminalsTool } from '../app/tools/list-open-terminals';
+import { DesktopListBrowsersTool } from '../app/tools/list-open-browsers';
 
 /**
  * Desktop Provider - Provides desktop automation tools
@@ -109,18 +123,32 @@ export class DesktopProvider {
     // Use the singleton DesktopService from the container
     this.desktopService = desktopService;
 
-    // Register desktop-level tools (app-specific tools moved to AppProvider)
+    // Register desktop + app-level tools (single provider handles both)
     this.registerTools([
-      StartRecordingTool,
-      StopRecordingTool,
       DragTool,
-      DesktopClickTool,
-      DesktopScrollTool,
-      DesktopViewTool,
       MoveCursorTool,
       GetDisplaysTool,
       GetCursorPositionTool,
       ListOpenApplicationsTool,
+      DesktopSelectFileTool,
+      StartRecordingTool,
+      StopRecordingTool,
+      DesktopClickTool,
+      DesktopTypeTool,
+      DesktopEnterStringTool,
+      DesktopScrollTool,
+      DesktopViewTool,
+      DesktopScreenshotTool,
+      DesktopSelectMenuItemTool,
+      DesktopMenuStructureTool,
+      DesktopSetBoundsTool,
+      DesktopCloseTool,
+      DesktopOpenApplicationTool,
+      DesktopFocusWindowTool,
+      DesktopStartRecordingTool,
+      DesktopStopRecordingTool,
+      DesktopListTerminalsTool,
+      DesktopListBrowsersTool,
     ]);
 
     logger.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);
@@ -245,8 +273,10 @@ export class DesktopProvider {
         }
       }
 
-      // Auto-start desktop stream for any tool execution if we have context
-      if (context?.agentId && context?.sessionId) {
+      const isAppTool = toolName.startsWith('p1_app_');
+
+      // Auto-start desktop stream for desktop-scoped tools
+      if (!isAppTool && context?.agentId && context?.sessionId) {
         await this.ensureDesktopStreamStarted(context);
       }
 
@@ -402,6 +432,8 @@ export class DesktopProvider {
       if (!metadata.action) {
         metadata.action = toolId;
       }
+      const isAppTool = toolId.startsWith('p1_app_');
+
       const bundleId =
         (typeof metadata.bundleId === 'string' ? metadata.bundleId : undefined) ??
         (typeof metadata.desktopAppleBundleId === 'string'
@@ -413,6 +445,11 @@ export class DesktopProvider {
         if (!metadata.desktopAppleBundleId) {
           metadata.desktopAppleBundleId = bundleId;
         }
+      }
+
+      if (isAppTool) {
+        await this.annotateAppToolAction(toolId, metadata, result, args, context);
+        return;
       }
 
       const streamId = deriveDesktopStreamId(sessionId, {

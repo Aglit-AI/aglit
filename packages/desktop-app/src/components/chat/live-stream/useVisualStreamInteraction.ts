@@ -107,9 +107,9 @@ const TOOL_IDS = {
     type: 'p1_desktop_type', // Note: Desktop may use AppleScript directly
   },
   app: {
-    click: 'p1_app_click',
-    scroll: 'p1_app_scroll',
-    type: 'p1_app_type',
+    click: 'p1_desktop_click',
+    scroll: 'p1_desktop_scroll',
+    type: 'p1_desktop_type',
   },
 } as const;
 

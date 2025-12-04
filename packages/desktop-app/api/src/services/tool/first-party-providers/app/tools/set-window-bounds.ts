@@ -7,17 +7,17 @@ import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 /**
  * SetWindowBoundsTool - moves and/or resizes a window
  */
-export class SetWindowBoundsTool extends BaseDesktopTool {
+export class DesktopSetBoundsTool extends BaseDesktopTool {
   constructor(desktopService: DesktopService) {
     super(desktopService);
   }
 
   get id(): string {
-    return 'p1_app_set_bounds';
+    return 'p1_desktop_set_bounds';
   }
 
   get name(): string {
-    return 'p1_app_set_bounds';
+    return 'p1_desktop_set_bounds';
   }
 
   get displayName(): string {

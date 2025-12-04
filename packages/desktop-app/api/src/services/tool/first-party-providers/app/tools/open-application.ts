@@ -17,13 +17,13 @@ const escapeDoubleQuotes = (value: string): string => value.replace(/"/g, '\\"')
  * Tool for opening macOS applications by bundle ID or app name.
  * Once the app launches, the tool enables the app live stream so the UI can display it.
  */
-export class AppOpenApplicationTool extends BaseDesktopTool {
+export class DesktopOpenApplicationTool extends BaseDesktopTool {
   get id(): string {
-    return 'p1_app_open';
+    return 'p1_desktop_open';
   }
 
   get name(): string {
-    return 'p1_app_open';
+    return 'p1_desktop_open';
   }
 
   get displayName(): string {
@@ -132,7 +132,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
         });
         console.log(`[PERF] open_app: Automation completed in ${Date.now() - automationStart}ms`);
       } catch (automationError) {
-        console.warn('[AppOpenApplicationTool] Automation launch attempt failed:', automationError);
+        console.warn('[DesktopOpenApplicationTool] Automation launch attempt failed:', automationError);
       }
 
       if (automationResult?.success) {
@@ -265,7 +265,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
           cachedWindows[0].ownerName || resolvedAppName || identifier
         );
       } catch (error) {
-        console.warn('[AppOpenApplicationTool] Focus attempt failed:', error);
+        console.warn('[DesktopOpenApplicationTool] Focus attempt failed:', error);
       }
     }
 
@@ -349,7 +349,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
 
         const annotationTasks = windows.map(async window => {
           if (!window.id) {
-            console.warn(`⚠️ [AppOpenApplication] Skipping window with no ID`);
+            console.warn(`⚠️ [DesktopOpenApplication] Skipping window with no ID`);
             return;
           }
 
@@ -371,7 +371,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
             })
             .catch(captureError => {
               console.warn(
-                '⚠️ [AppOpenApplication] Failed to capture initial frame for app stream:',
+                '⚠️ [DesktopOpenApplication] Failed to capture initial frame for app stream:',
                 captureError
               );
             });
@@ -397,7 +397,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
         );
       } catch (error: any) {
         console.warn(
-          `⚠️ [AppOpenApplication] Failed to annotate live stream:`,
+          `⚠️ [DesktopOpenApplication] Failed to annotate live stream:`,
           error?.message || error
         );
       }
@@ -434,7 +434,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
           `[PERF] open_app: Screenshot capture completed in ${Date.now() - screenshotStart}ms`
         );
       } catch (error) {
-        console.warn('[AppOpenApplicationTool] Screenshot capture failed:', error);
+        console.warn('[DesktopOpenApplicationTool] Screenshot capture failed:', error);
       }
     }
 
@@ -596,7 +596,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
         return { windows: matches, resolvedBundleId, resolvedAppName };
       }
     } catch (error) {
-      console.warn('[AppOpenApplicationTool] Failed to enumerate windows:', error);
+      console.warn('[DesktopOpenApplicationTool] Failed to enumerate windows:', error);
     }
 
     return {
@@ -633,7 +633,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
 
       return null;
     } catch (error) {
-      console.warn('[AppOpenApplicationTool] Frontmost process check failed:', error);
+      console.warn('[DesktopOpenApplicationTool] Frontmost process check failed:', error);
       return null;
     }
   }

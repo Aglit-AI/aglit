@@ -9,7 +9,7 @@ const payload = {
   id: 1,
   method: 'tools/execute',
   params: {
-    name: 'p1_app_view',
+    name: 'p1_desktop_view',
     arguments: {
       bundleId: 'org.blenderfoundation.blender',
       x_aglit_ai_tool_reason: 'Performance verification test'
@@ -38,7 +38,7 @@ const options = {
   }
 };
 
-console.log(`Testing p1_app_view on Blender (Session: ${SESSION_ID})...`);
+console.log(`Testing p1_desktop_view on Blender (Session: ${SESSION_ID})...`);
 const start = performance.now();
 
 const req = http.request(options, (res) => {

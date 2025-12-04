@@ -30,7 +30,7 @@ const toolIdMapping = {
   'start_recording': 'p1_browser_start_recording',
   'stop_recording': 'p1_browser_stop_recording',
   'open_electron': 'p1_browser_open_electron',
-  'focus_browser': 'p1_browser_focus_browser',
+  'focus_browser': 'p1_desktop_focus_window',
 
   // Terminal tools
   'open_terminal': 'p1_terminal_open_terminal',
@@ -80,7 +80,7 @@ const toolIdMapping = {
   'send_email': 'p1_app_send_email',
   'send_message': 'p1_app_send_message',
   'execute_applescript': 'p1_app_execute_applescript',
-  'open_location': 'p1_app_open_location',
+  'open_location': 'p1_desktop_open_location',
   'make_call': 'p1_app_make_call',
 
 };

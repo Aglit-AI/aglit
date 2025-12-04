@@ -5,19 +5,19 @@ import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 
 /**
- * Scroll tool - performs scroll operations in the active window or at specific coordinates
+ * Scroll tool - performs scroll operations in the target window without stealing focus
  */
-export class AppScrollTool extends BaseDesktopTool {
+export class DesktopScrollTool extends BaseDesktopTool {
   constructor(desktopService: DesktopService) {
     super(desktopService);
   }
 
   get id(): string {
-    return 'p1_app_scroll';
+    return 'p1_desktop_scroll';
   }
 
   get name(): string {
-    return 'p1_app_scroll';
+    return 'p1_desktop_scroll';
   }
 
   get displayName(): string {
@@ -25,7 +25,7 @@ export class AppScrollTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Scroll in the currently focused application window or at specific coordinates. Useful for navigating long lists, documents, or web pages. Supports vertical and horizontal scrolling.';
+    return 'Scroll within the specified application window (no focus change required). Supports precise vertical and horizontal scrolling with optional coordinates.';
   }
 
   get shortDescription(): string {
@@ -153,20 +153,46 @@ export class AppScrollTool extends BaseDesktopTool {
           : targetWindow && targetWindow.bounds
             ? `within window ${windowId}`
             : 'at current cursor position';
-      console.log(`🖱️  [AppScroll] Scrolling ${direction} by ${amount}px ${locationStr}`);
+      console.log(`🖱️  [DesktopScroll] Scrolling ${direction} by ${amount}px ${locationStr}`);
 
-      // Move cursor to position if coordinates provided
-      if (x !== undefined && y !== undefined) {
-        await this.desktopService.moveCursor(x, y);
-        // Small delay to ensure cursor is at position
-        await new Promise(resolve => setTimeout(resolve, 50));
+      const targetPid =
+        typeof targetWindow.ownerProcessId === 'number' ? targetWindow.ownerProcessId : null;
+      const canUseBackgroundScroll =
+        process.platform === 'darwin' && targetPid !== null && targetPid > 0;
+      let method: string | undefined;
+      let inputMode: 'background' | 'global_event' = 'global_event';
+
+      if (canUseBackgroundScroll) {
+        const result = await this.desktopService.scrollInProcess(targetPid!, amount, direction);
+        if (result.success) {
+          method = 'background_process';
+          inputMode = 'background';
+          console.log('✅ [DesktopScroll] Background scroll performed via CGEventPostToPid');
+        } else {
+          console.warn(
+            `⚠️  [DesktopScroll] Background scroll failed (${result.error || 'unknown error'}). Fallback to global event.`
+          );
+        }
       }
 
-      // Delegate to platform-specific automation implementation
-      await this.desktopService.scroll(amount, direction);
+      if (!method) {
+        // Move cursor to position if coordinates provided
+        if (x !== undefined && y !== undefined) {
+          await this.desktopService.moveCursor(x, y);
+          // Small delay to ensure cursor is at position
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
 
-      const method = this.desktopService.getAutomationMethod();
-      console.log(`✅ [AppScroll] Scroll performed using ${method}`);
+        // Delegate to platform-specific automation implementation
+        await this.desktopService.scroll(amount, direction);
+
+        method = this.desktopService.getAutomationMethod();
+        console.log(`✅ [DesktopScroll] Scroll performed using ${method}`);
+      }
+
+      if (!method) {
+        throw new Error('Scroll execution did not resolve an automation method');
+      }
 
       // Capture app frame after scroll
       const appName = await this.getAppNameFromBundleId(bundleId);
@@ -184,13 +210,15 @@ export class AppScrollTool extends BaseDesktopTool {
           `**Direction:** ${direction}\n` +
           `**Amount:** ${amount}px\n` +
           `**Location:** ${locationStr}\n` +
-          `**Method:** ${method}`,
+          `**Method:** ${method}\n` +
+          `**Input Mode:** ${inputMode === 'background' ? 'Background (no focus change)' : 'Global event stream'}`,
         {
           direction,
           amount,
           x,
           y,
           method,
+          inputMode,
           timestamp: new Date().toISOString(),
         },
         {
@@ -198,10 +226,11 @@ export class AppScrollTool extends BaseDesktopTool {
           source,
           bundleId,
           windowId,
+          inputMode,
         }
       );
     } catch (error: any) {
-      console.error(`❌ [AppScroll] Error:`, error);
+      console.error(`❌ [DesktopScroll] Error:`, error);
       return this.formatErrorResult(error.message || 'Scroll operation failed', {
         direction: args.direction,
         amount: args.amount,

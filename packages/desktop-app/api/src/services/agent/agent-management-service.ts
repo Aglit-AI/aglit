@@ -2140,7 +2140,6 @@ export class AgentManagementService {
         toolExecutionId,
         isExecuting: true,
         hiddenFromConversation: hideToolExecutionFromConversation,
-        hidden_from_conversation: hideToolExecutionFromConversation,
         source: toolSource,
         displayName: tool.displayName,
         resolvedToolId: tool.id,
@@ -2978,6 +2977,7 @@ export class AgentManagementService {
         toolFilePath = path.join(toolUseDir, toolFileName);
       }
 
+      const hiddenFlags = this.buildHiddenConversationFlags(hiddenFromConversation);
       const metadata = {
         provider: 'mcp',
         agentId: agentId,
@@ -2993,7 +2993,7 @@ export class AgentManagementService {
           : {}),
         toolUseFileName: toolFileName,
         toolUseFilePath: toolFilePath,
-        ...(hiddenFromConversation ? { hidden_from_conversation: true } : {}),
+        ...hiddenFlags,
       };
 
       const toolLogEntry = {
@@ -3005,7 +3005,7 @@ export class AgentManagementService {
         is_error: result?.isError || false,
         timestamp: timestampIso,
         metadata,
-        hidden_from_conversation: hiddenFromConversation ? true : undefined,
+        ...hiddenFlags,
       };
 
       // Append to conversation.jsonl
@@ -3017,7 +3017,7 @@ export class AgentManagementService {
         ...toolLogEntry.metadata,
         isExecuting: false,
         completedAt: timestampIso,
-        ...(hiddenFromConversation ? { hidden_from_conversation: true } : {}),
+        ...hiddenFlags,
       };
 
       const toolFileData = {
@@ -3730,6 +3730,7 @@ export class AgentManagementService {
 
       const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
 
+      const hiddenFlags = this.buildHiddenConversationFlags(rejection.hiddenFromConversation);
       const toolLogEntry = {
         role: 'tool',
         tool_name: toolName,
@@ -3751,9 +3752,9 @@ export class AgentManagementService {
               }
             : {}),
           ...(rejection.resolvedToolId ? { resolvedToolId: rejection.resolvedToolId } : {}),
-          ...(rejection.hiddenFromConversation ? { hidden_from_conversation: true } : {}),
+          ...hiddenFlags,
         },
-        ...(rejection.hiddenFromConversation ? { hidden_from_conversation: true } : {}),
+        ...hiddenFlags,
       };
 
       fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
@@ -3768,9 +3769,9 @@ export class AgentManagementService {
             source: 'tool_rejection_reason',
             toolExecutionId: rejection.toolExecutionId,
             toolName,
-            ...(rejection.hiddenFromConversation ? { hidden_from_conversation: true } : {}),
+            ...hiddenFlags,
           },
-          ...(rejection.hiddenFromConversation ? { hidden_from_conversation: true } : {}),
+          ...hiddenFlags,
         };
         fs.appendFileSync(conversationLogPath, JSON.stringify(userMessage) + '\n', 'utf-8');
       }
@@ -3799,7 +3800,7 @@ export class AgentManagementService {
           agentId,
           rejectedAt: rejection.rejectedAt,
           requestedAt: rejection.requestedAt,
-          ...(rejection.hiddenFromConversation ? { hidden_from_conversation: true } : {}),
+          ...hiddenFlags,
         },
       };
 
@@ -4115,6 +4116,15 @@ export class AgentManagementService {
 
   private shouldHideToolExecutionFromConversation(meta: AglitToolRequestMeta): boolean {
     return meta?.hiddenFromConversation === true && meta?.source === 'user';
+  }
+
+  private buildHiddenConversationFlags(hidden?: boolean): Record<string, true> {
+    if (!hidden) {
+      return {};
+    }
+    return {
+      hiddenFromConversation: true,
+    };
   }
 
   private getStreamStateRepository(): StreamStateRepository | null {

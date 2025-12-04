@@ -33,13 +33,13 @@ const BROWSER_REGISTRY: BrowserInfo[] = [
  * Lists all open browser windows on the system (Chrome, Safari, Firefox, etc.)
  * allowing the agent to discover and work with existing browser windows.
  */
-export class ListOpenBrowsersTool extends BaseDesktopTool {
+export class DesktopListBrowsersTool extends BaseDesktopTool {
   get id(): string {
-    return 'p1_app_list_browsers';
+    return 'p1_desktop_list_browsers';
   }
 
   get name(): string {
-    return 'p1_app_list_browsers';
+    return 'p1_desktop_list_browsers';
   }
 
   get displayName(): string {
@@ -163,7 +163,7 @@ Use this tool to discover existing browser windows before navigating or interact
           }
         }
       } catch (err) {
-        console.warn('⚠️ [ListOpenBrowsers] Could not get Playwright sessions:', err);
+        console.warn('⚠️ [DesktopListBrowsers] Could not get Playwright sessions:', err);
       }
 
       // 2. Get open browser windows (macOS only for now)
@@ -258,7 +258,7 @@ Use this tool to discover existing browser windows before navigating or interact
         '',
         '**Usage:**',
         '- Playwright sessions: Use `browser_id` or `session_id` with browser tools',
-        '- Open windows: Use window ID with browser automation tools',
+        '- Open windows: Use window ID with desktop app tools (e.g., `p1_desktop_focus_window`, `p1_desktop_set_bounds`)',
         '',
         '**Supported browsers:** Chrome, Safari, Firefox, Edge, Arc, Brave, Opera',
       ].join('\n');
@@ -270,7 +270,7 @@ Use this tool to discover existing browser windows before navigating or interact
         openWindows: openWindows.length,
       });
     } catch (error: any) {
-      console.error(`❌ [ListOpenBrowsers] Error:`, error);
+      console.error(`❌ [DesktopListBrowsers] Error:`, error);
       return this.formatErrorResult(
         error?.message || 'Failed to list browsers',
         { error: error?.message }

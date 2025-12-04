@@ -8,17 +8,17 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 /**
  * GetMenuStructureTool - returns the menu hierarchy for grounding
  */
-export class GetMenuStructureTool extends BaseDesktopTool {
+export class DesktopMenuStructureTool extends BaseDesktopTool {
   constructor(desktopService: DesktopService) {
     super(desktopService);
   }
 
   get id(): string {
-    return 'p1_app_menu_structure';
+    return 'p1_desktop_menu_structure';
   }
 
   get name(): string {
-    return 'p1_app_menu_structure';
+    return 'p1_desktop_menu_structure';
   }
 
   get displayName(): string {
@@ -224,7 +224,7 @@ export class GetMenuStructureTool extends BaseDesktopTool {
 
       return result;
     } catch (error: any) {
-      console.error('❌ [MenuStructure] Error inspecting menu:', error);
+      console.error('❌ [DesktopMenuStructure] Error inspecting menu:', error);
       return this.formatErrorResult(error?.message || 'Failed to inspect menu structure', {
         bundleId: args?.bundleId,
         processName: args?.processName,

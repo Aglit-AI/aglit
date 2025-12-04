@@ -8,17 +8,17 @@ import { MenuBarTarget, MenuSelectionRequest } from '../../desktop/types';
 /**
  * SelectMenuItemTool - invokes a menu item on the macOS menu bar
  */
-export class AppSelectMenuItemTool extends BaseDesktopTool {
+export class DesktopSelectMenuItemTool extends BaseDesktopTool {
   constructor(desktopService: DesktopService) {
     super(desktopService);
   }
 
   get id(): string {
-    return 'p1_app_select_menu';
+    return 'p1_desktop_select_menu';
   }
 
   get name(): string {
-    return 'p1_app_select_menu';
+    return 'p1_desktop_select_menu';
   }
 
   get displayName(): string {

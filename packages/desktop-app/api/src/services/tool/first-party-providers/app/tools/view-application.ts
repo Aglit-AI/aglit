@@ -15,7 +15,7 @@ import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 
 type WindowScreenshotCapture = Awaited<ReturnType<BaseDesktopTool['captureWindowScreenshot']>>;
 
-/** Structured result returned by p1_app_view */
+/** Structured result returned by p1_desktop_view */
 interface AppViewResult {
   appName: string;
   bundleId: string;
@@ -37,13 +37,13 @@ interface AppViewWindow {
   screenshotUri: string;
 }
 
-export class AppViewTool extends BaseDesktopTool {
+export class DesktopViewTool extends BaseDesktopTool {
   get id(): string {
-    return 'p1_app_view';
+    return 'p1_desktop_view';
   }
 
   get name(): string {
-    return 'p1_app_view';
+    return 'p1_desktop_view';
   }
 
   get displayName(): string {
@@ -174,7 +174,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
               );
             } catch (focusError) {
               console.warn(
-                `⚠️ [AppView] focusWindow failed for ${appName} (${bundleId}), window ${window.id}:`,
+                `⚠️ [DesktopView] focusWindow failed for ${appName} (${bundleId}), window ${window.id}:`,
                 focusError
               );
             }
@@ -226,7 +226,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
           break; // Only capture top window
         } catch (error: any) {
           console.warn(
-            `⚠️ [AppView] Failed to capture window ${window.id} for ${appName}:`,
+            `⚠️ [DesktopView] Failed to capture window ${window.id} for ${appName}:`,
             error?.message || error
           );
           failures.push({
@@ -264,11 +264,11 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
             includeAttributes: true,
           })
           .catch(err => {
-            console.warn(`⚠️ [AppView] Failed to get accessibility tree:`, err?.message || err);
+            console.warn(`⚠️ [DesktopView] Failed to get accessibility tree:`, err?.message || err);
             return null;
           }),
         getFullAppScriptingInfo(bundleId).catch(err => {
-          console.warn(`⚠️ [AppView] Failed to get scripting info:`, err?.message || err);
+          console.warn(`⚠️ [DesktopView] Failed to get scripting info:`, err?.message || err);
           return null;
         }),
       ]);
@@ -317,7 +317,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         },
       };
     } catch (error: any) {
-      console.error('❌ [AppView] Error:', error);
+      console.error('❌ [DesktopView] Error:', error);
       const fallbackAppName = appName ?? bundleId ?? 'Application';
       if (!streamErrorMarked) {
         await this.markAppStreamError(
@@ -402,7 +402,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         });
       }
     } catch (error: any) {
-      console.warn(`⚠️ [AppView] Failed to annotate live stream:`, error?.message || error);
+      console.warn(`⚠️ [DesktopView] Failed to annotate live stream:`, error?.message || error);
     }
   }
 
@@ -462,7 +462,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         );
       }
     } catch (error) {
-      console.warn('⚠️ [AppView] Failed to mark app stream error:', error);
+      console.warn('⚠️ [DesktopView] Failed to mark app stream error:', error);
     }
   }
 }

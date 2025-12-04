@@ -116,8 +116,8 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     expect(agent).toBeDefined();
 
     const expectedTools = [
-      'p1_app_open',
-      'p1_app_visual_analysis',
+      'p1_desktop_open',
+      'p1_desktop_visual_analysis',
       'p1_terminal_open_terminal',
       'p1_terminal_type',
       'p1_terminal_file_write',
@@ -143,7 +143,7 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     expect(agent).toBeDefined();
 
     const expectedTools = [
-      'p1_app_open',
+      'p1_desktop_open',
       'p1_terminal_open_terminal',
       'p1_terminal_type',
       'p1_terminal_file_write',
@@ -170,10 +170,10 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     expect(agent).toBeDefined();
 
     const expectedTools = [
-      'p1_app_open',
-      'p1_app_visual_analysis',
-      'p1_app_click',
-      'p1_app_type',
+      'p1_desktop_open',
+      'p1_desktop_visual_analysis',
+      'p1_desktop_click',
+      'p1_desktop_type',
       'p1_browser_open_electron',
       'p1_browser_navigate',
       'p1_browser_click',
@@ -215,8 +215,8 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
   it('should execute tools for FreeCad 3D rendering example', async () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
-      'p1_app_open',
-      'p1_app_visual_analysis',
+      'p1_desktop_open',
+      'p1_desktop_visual_analysis',
       'p1_terminal_open_terminal',
       'p1_terminal_type',
     ];
@@ -233,7 +233,7 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
   it('should execute tools for Unity game example', async () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
-      'p1_app_open',
+      'p1_desktop_open',
       'p1_terminal_open_terminal',
       'p1_terminal_type',
     ];
@@ -250,10 +250,10 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
   it('should execute tools for Aglit AI app automation example', async () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
-      'p1_app_open',
-      'p1_app_visual_analysis',
-      'p1_app_click',
-      'p1_app_type',
+      'p1_desktop_open',
+      'p1_desktop_visual_analysis',
+      'p1_desktop_click',
+      'p1_desktop_type',
       'p1_browser_open_electron',
       'p1_browser_view_logs',
     ];

@@ -8,11 +8,11 @@ import { EXECUTION_TIMEOUTS } from '../constants';
  */
 export class OpenLocationTool extends BaseAppleTool {
   get id(): string {
-    return 'p1_app_open_location';
+    return 'p1_desktop_open_location';
   }
 
   get name(): string {
-    return 'p1_app_open_location';
+    return 'p1_desktop_open_location';
   }
 
   get displayName(): string {

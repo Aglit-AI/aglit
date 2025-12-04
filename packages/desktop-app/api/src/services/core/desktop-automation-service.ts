@@ -1990,6 +1990,27 @@ export class DesktopService {
   }
 
   /**
+   * Scroll within a specific process without bringing it to foreground (macOS only).
+   * Uses CGEventPostToPid for non-disruptive background input.
+   *
+   * @param pid - Process ID to send the scroll event to
+   * @param amount - Scroll distance in pixels
+   * @param direction - Scroll direction
+   * @returns Result indicating success or failure
+   */
+  async scrollInProcess(
+    pid: number,
+    amount: number,
+    direction: 'up' | 'down' | 'left' | 'right'
+  ): Promise<{ success: boolean; error?: string }> {
+    const macAutomation = this.getMacAutomation();
+    if (!macAutomation || typeof macAutomation.scrollInProcess !== 'function') {
+      return { success: false, error: 'Background scrolling is only supported on macOS' };
+    }
+    return await macAutomation.scrollInProcess(pid, amount, direction);
+  }
+
+  /**
    * Send a key event to a specific process without bringing it to foreground (macOS only).
    * Uses CGEventPostToPid for non-disruptive background input.
    *

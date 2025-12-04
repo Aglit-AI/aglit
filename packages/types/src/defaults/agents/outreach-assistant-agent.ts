@@ -98,7 +98,7 @@ export const OUTREACH_ASSISTANT_AGENT: AgentConfig = {
     'p1_terminal_close_terminal',
 
     // Desktop tools for opening applications
-    'p1_app_open',
+    'p1_desktop_open',
     'p1_desktop_get_displays',
   ] as ToolId[],
 };

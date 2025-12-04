@@ -3,13 +3,13 @@ import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../../desktop/constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 
-export class AppCloseTool extends BaseDesktopTool {
+export class DesktopCloseTool extends BaseDesktopTool {
   get id(): string {
-    return 'p1_app_close';
+    return 'p1_desktop_close';
   }
 
   get name(): string {
-    return 'p1_app_close';
+    return 'p1_desktop_close';
   }
 
   get displayName(): string {

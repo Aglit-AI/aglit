@@ -629,15 +629,14 @@ ${toolsList}
               approvalStatus:
                 approvalStatus || (entry.content === 'PENDING_APPROVAL' ? 'pending' : undefined),
             };
+            const entryHidden = this.isConversationEntryHidden(entry);
             const hiddenFromConversation =
-              entry.hidden_from_conversation === true ||
-              entryMetadata?.hidden_from_conversation === true ||
-              entryMetadata?.excludeFromLLM === true;
+              entryHidden || (entryMetadata?.excludeFromLLM === true ? true : false);
             if (hiddenFromConversation) {
               toolRecord.hiddenFromConversation = true;
               toolRecord.metadata = mergeMetadata(
                 toolRecord.metadata as Record<string, any> | undefined,
-                { hidden_from_conversation: true }
+                { hiddenFromConversation: true }
               );
             }
 
@@ -831,9 +830,10 @@ ${toolsList}
         try {
           const entry: ConversationLogEntry = JSON.parse(line);
           // Skip tool entries - they're loaded separately in loadToolExecutions
-          if (entry.role === 'tool') {
+          if (entry.role === 'tool' || this.isConversationEntryHidden(entry)) {
             continue;
           }
+
           const attachmentMetadata = entry.metadata?.attachments;
           const attachments: SessionMessageAttachment[] = [];
           if (Array.isArray(attachmentMetadata) && attachmentMetadata.length > 0) {
@@ -1430,21 +1430,26 @@ ${toolsList}
     ]);
 
     // Create a user message for the interaction
+    const baseMetadata =
+      message.metadata && typeof message.metadata === 'object'
+        ? ({ ...(message.metadata as Record<string, unknown>) } as Record<string, unknown>)
+        : {};
     const hiddenFromConversation =
-      message.metadata?.hidden_from_conversation === true ||
-      (message.metadata as any)?.hiddenFromConversation === true;
+      (baseMetadata as any)?.hidden_from_conversation === true ||
+      (baseMetadata as any)?.hiddenFromConversation === true;
+    delete (baseMetadata as any).hidden_from_conversation;
+    delete (baseMetadata as any).hiddenFromConversation;
 
     const userMessage = {
       role: 'user',
       content: message.content,
       timestamp: message.timestamp,
       metadata: {
-        ...message.metadata,
+        ...baseMetadata,
         source: 'user_interaction',
         excludeFromLLM: true, // Flag to prevent LLM from seeing this in context
-        ...(hiddenFromConversation ? { hidden_from_conversation: true } : {}),
       },
-      hidden_from_conversation: hiddenFromConversation ? true : undefined,
+      hiddenFromConversation: hiddenFromConversation ? true : undefined,
     };
 
     // Append to conversation log
@@ -1459,6 +1464,29 @@ ${toolsList}
         50
       )}...`
     );
+  }
+
+  private isConversationEntryHidden(entry: ConversationLogEntry): boolean {
+    if (!entry) {
+      return false;
+    }
+    if (entry.hidden_from_conversation === true) {
+      return true;
+    }
+    const metadata =
+      entry.metadata && typeof entry.metadata === 'object'
+        ? (entry.metadata as Record<string, unknown>)
+        : undefined;
+    if (!metadata) {
+      return false;
+    }
+    if ((metadata as any).hidden_from_conversation === true) {
+      return true;
+    }
+    if ((metadata as any).hiddenFromConversation === true) {
+      return true;
+    }
+    return false;
   }
 }
 

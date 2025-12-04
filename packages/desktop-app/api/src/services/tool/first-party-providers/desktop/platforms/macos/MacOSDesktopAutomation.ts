@@ -1473,6 +1473,86 @@ end tell`;
   }
 
   /**
+   * Scroll within a background application by PID using CGEventPostToPid.
+   * Does NOT bring the application to the foreground.
+   */
+  async scrollInProcess(
+    pid: number,
+    amount: number,
+    direction: 'up' | 'down' | 'left' | 'right'
+  ): Promise<{ success: boolean; error?: string }> {
+    this.ensureMacPlatform();
+
+    const delta = Math.max(1, Math.min(1000, Math.round(Math.abs(amount))));
+    let vertical = 0;
+    let horizontal = 0;
+
+    switch (direction) {
+      case 'up':
+        vertical = -delta;
+        break;
+      case 'down':
+        vertical = delta;
+        break;
+      case 'left':
+        horizontal = -delta;
+        break;
+      case 'right':
+        horizontal = delta;
+        break;
+      default:
+        vertical = delta;
+    }
+
+    const script = `
+      ObjC.import('CoreGraphics');
+
+      const pid = ${pid};
+      const vertical = ${vertical};
+      const horizontal = ${horizontal};
+
+      try {
+        const wheelCount = horizontal === 0 ? 1 : 2;
+        const event = $.CGEventCreateScrollWheelEvent(
+          null,
+          $.kCGScrollEventUnitPixel,
+          wheelCount,
+          vertical,
+          horizontal,
+          0
+        );
+
+        if (!event) {
+          throw new Error('Failed to create scroll event');
+        }
+
+        $.CGEventPostToPid(pid, event);
+        print(JSON.stringify({ success: true }));
+      } catch (e) {
+        print(JSON.stringify({ success: false, error: String(e) }));
+      }
+    `;
+
+    try {
+      const { stdout } = await execAsync(
+        `osascript -l JavaScript -e '${script.replace(/'/g, "'\"'\"'")}'`,
+        { timeout: 5000 }
+      );
+
+      try {
+        return JSON.parse(stdout.trim());
+      } catch {
+        return { success: true };
+      }
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || String(error),
+      };
+    }
+  }
+
+  /**
    * Send a key press to a background application by PID using CGEventPostToPid.
    * Does NOT bring the application to the foreground.
    */

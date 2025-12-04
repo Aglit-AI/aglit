@@ -30,13 +30,13 @@ function getTerminalBundleId(terminalApp: ExternalTerminalApp | undefined): stri
  * Lists all open terminal windows on the system (Terminal.app, iTerm2, etc.)
  * allowing the agent to select and attach to an existing terminal.
  */
-export class ListOpenTerminalsTool extends BaseDesktopTool {
+export class DesktopListTerminalsTool extends BaseDesktopTool {
   get id(): string {
-    return 'p1_app_list_terminals';
+    return 'p1_desktop_list_terminals';
   }
 
   get name(): string {
-    return 'p1_app_list_terminals';
+    return 'p1_desktop_list_terminals';
   }
 
   get displayName(): string {
@@ -139,7 +139,7 @@ Use this tool to discover existing terminal windows before attaching to or contr
         return agentProfileId.trim();
       }
     } catch (error) {
-      console.warn('⚠️ [ListOpenTerminals] Failed to resolve agent terminal profile:', error);
+      console.warn('⚠️ [DesktopListTerminals] Failed to resolve agent terminal profile:', error);
     }
 
     return undefined;
@@ -200,7 +200,7 @@ Use this tool to discover existing terminal windows before attaching to or contr
           }
         }
       } catch (err) {
-        console.warn('⚠️ [ListOpenTerminals] Could not get PTY sessions:', err);
+        console.warn('⚠️ [DesktopListTerminals] Could not get PTY sessions:', err);
       }
 
       // 2. Get OSA terminal sessions (macOS only)
@@ -252,11 +252,11 @@ Use this tool to discover existing terminal windows before attaching to or contr
             }
           }
         } catch (err) {
-          console.warn('⚠️ [ListOpenTerminals] Could not get OSA terminals:', err);
+          console.warn('⚠️ [DesktopListTerminals] Could not get OSA terminals:', err);
         }
       } else if (process.platform === 'darwin' && !canListExternalTerminals) {
         console.warn(
-          '⚠️ [ListOpenTerminals] Skipping external terminal enumeration because No Sandbox profile is not active.'
+          '⚠️ [DesktopListTerminals] Skipping external terminal enumeration because No Sandbox profile is not active.'
         );
       }
 
@@ -267,7 +267,7 @@ Use this tool to discover existing terminal windows before attaching to or contr
             ? `\n\n${warnings.map(warning => `- ${warning}`).join('\n')}`
             : '';
         return this.formatSuccessResult(
-          `No terminal sessions found${appFilter}.\n\nTo open a new terminal:\n- Use p1_terminal_open to create a PTY session\n- Use p1_app_open with bundleId "com.apple.Terminal" to open Terminal.app${notice}`,
+          `No terminal sessions found${appFilter}.\n\nTo open a new terminal:\n- Use p1_terminal_open to create a PTY session\n- Use p1_desktop_open with bundleId "com.apple.Terminal" to open Terminal.app${notice}`,
           { terminals: [], ptySessions: 0, osaSessions: 0, openWindows: 0 }
         );
       }
@@ -343,7 +343,7 @@ Use this tool to discover existing terminal windows before attaching to or contr
         openWindows: openWindows.length,
       });
     } catch (error: any) {
-      console.error(`❌ [ListOpenTerminals] Error:`, error);
+      console.error(`❌ [DesktopListTerminals] Error:`, error);
       return this.formatErrorResult(
         error?.message || 'Failed to list terminals',
         { error: error?.message }
