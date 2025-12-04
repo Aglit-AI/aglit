@@ -3,7 +3,7 @@ import { inject, singleton } from 'tsyringe';
 
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
-import { BrowserService } from '../../../../core/browser-service';
+import { BrowserService } from '../../../../core/browser-automation-service';
 
 @singleton()
 export class ScrollTool extends BaseBrowserTool {

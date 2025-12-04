@@ -1,7 +1,8 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
-import { TerminalService } from '../../../../core/terminal-service';
+import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
+import type { DesktopAutomationTerminalProvider } from '../../../../core/terminal/desktop-automation-terminal-provider';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import {
   augmentResultWithTerminalHistory,
@@ -15,6 +16,14 @@ import { DesktopService } from '../../../../core/desktop-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { StreamSnapshotService } from '../../../../live-stream/stream-snapshot-service';
 import { extractReasonFromArgs } from './terminal-tool-utils';
+
+/**
+ * Extended context that includes OSA terminal provider
+ */
+interface ExtendedToolContext extends ToolExecutionContext {
+  osaTerminalProvider?: DesktopAutomationTerminalProvider;
+  isOsaTerminal?: boolean;
+}
 
 const textProcessor = new PTYTextProcessor();
 const ANSI_ESCAPE_REGEX =
@@ -133,6 +142,17 @@ Terminal-specific tips:
         typeof context?.terminalId === 'string' && context.terminalId.trim().length > 0
           ? context.terminalId.trim()
           : undefined;
+
+      // Check if this is an OSA (external) terminal session
+      const extContext = context as ExtendedToolContext | undefined;
+      const candidateId = requestedTerminalId || contextTerminalId;
+      const isOsaTerminal =
+        extContext?.isOsaTerminal ||
+        (candidateId && (candidateId.startsWith('osa-terminal-') || candidateId.startsWith('external-')));
+
+      if (isOsaTerminal && extContext?.osaTerminalProvider && candidateId) {
+        return this.typeOsaTerminal(extContext.osaTerminalProvider, candidateId, rawArgs, context);
+      }
 
       resolvedTerminalId = resolveTerminalIdSelection(terminalService, {
         requestedId: requestedTerminalId,
@@ -286,5 +306,135 @@ Confirm the session is active with \`view_terminal\`.`,
         },
       };
     }
+  }
+
+  /**
+   * Type text into an OSA (external) terminal session
+   */
+  private async typeOsaTerminal(
+    osaProvider: DesktopAutomationTerminalProvider,
+    terminalIdOrSessionId: string,
+    args: Record<string, unknown>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const reason = extractReasonFromArgs(args, 'Send keystrokes');
+    const rawText = args.text_to_be_typed as string;
+
+    // Find the session - could be sessionId or terminalId
+    let sessionInfo = osaProvider.getSessionInfo(terminalIdOrSessionId);
+
+    // If not found by sessionId, try to find by terminalId
+    if (!sessionInfo) {
+      const sessions = osaProvider.listSessions();
+      sessionInfo = sessions.find(s => s.terminalId === terminalIdOrSessionId) || null;
+    }
+
+    if (!sessionInfo) {
+      const osaSessions = osaProvider.listSessions();
+
+      let availableText = '';
+      if (osaSessions.length > 0) {
+        availableText = `\n\n**Attached OSA Sessions:**\n${osaSessions
+          .map(s => `- \`${s.sessionId}\` (${s.terminalApp}: ${s.title || 'Untitled'})`)
+          .join('\n')}`;
+      }
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `**OSA Terminal Not Found**
+
+Terminal \`${terminalIdOrSessionId}\` is not an active OSA terminal session.
+
+Use \`list_open_terminals\` to find available terminals, then attach with the appropriate tool.${availableText}`,
+          },
+        ],
+        isError: true,
+        _meta: {
+          toolName: 'type',
+          terminalId: terminalIdOrSessionId,
+          action: 'type',
+          reason,
+          toolReason: reason,
+          providerType: 'osa',
+        },
+      };
+    }
+
+    // Process the text for OSA
+    const processedText = textProcessor.process(rawText);
+
+    // Determine if we should press enter
+    const pressEnter = processedText.includes('\r') || processedText.includes('\n');
+
+    // Type into the terminal
+    const typeResult = await osaProvider.type(sessionInfo.sessionId, processedText, {
+      pressEnter: false, // The text already includes enter keys if needed
+    });
+
+    if (!typeResult.success) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `**OSA Terminal Type Error**
+
+Failed to send keystrokes to ${sessionInfo.terminalApp || 'terminal'} window.
+
+**Error:** ${typeResult.error}
+
+**Possible causes:**
+- Terminal window may have been closed
+- Accessibility permissions may be required
+- System Events may have timed out`,
+          },
+        ],
+        isError: true,
+        _meta: {
+          toolName: 'type',
+          sessionId: sessionInfo.sessionId,
+          terminalId: sessionInfo.terminalId,
+          action: 'type',
+          reason,
+          toolReason: reason,
+          providerType: 'osa',
+        },
+      };
+    }
+
+    const message = `**Input Sent to External Terminal**
+
+**App:** ${sessionInfo.terminalApp || 'Terminal'} | **Window:** ${sessionInfo.title || 'Untitled'}
+**Session ID:** \`${sessionInfo.sessionId}\` | **Terminal ID:** \`${sessionInfo.terminalId}\`
+**Input:** \`${rawText}\`
+**Reason:** ${reason}
+
+Keystrokes have been sent via AppleScript. Use \`view_terminal\` to see the terminal output.`;
+
+    const result: CallToolResult = {
+      content: [
+        {
+          type: 'text',
+          text: message,
+        },
+      ],
+      isError: false,
+      _meta: {
+        toolName: 'type',
+        sessionId: sessionInfo.sessionId,
+        terminalId: sessionInfo.terminalId,
+        terminalApp: sessionInfo.terminalApp,
+        windowTitle: sessionInfo.title,
+        input: rawText,
+        processedInput: processedText,
+        action: 'type',
+        reason,
+        toolReason: reason,
+        providerType: 'osa',
+      },
+    };
+    result.metadata = { toolReason: reason };
+    return result;
   }
 }

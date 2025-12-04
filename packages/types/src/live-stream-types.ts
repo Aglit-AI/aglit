@@ -29,6 +29,76 @@ export const WELL_KNOWN_APP_IDS = {
   DESKTOP: 'desktop',
 } as const;
 
+// ============================================================================
+// Window Identity Types (shared between window management and live streams)
+// ============================================================================
+
+/**
+ * Window identity - the unified app/window model used across the system.
+ * This type is shared between:
+ * - Window management service (backend, platform-specific enumeration)
+ * - Live stream events (frontend/backend, display and routing)
+ * - Desktop capture targets (backend, screen capture)
+ */
+export interface WindowIdentity {
+  /**
+   * Unique app identifier.
+   * - For native macOS apps: bundle ID (e.g., "com.apple.finder")
+   * - Well-known IDs: "browser", "terminal", "file", "desktop"
+   */
+  appId: string;
+
+  /**
+   * Human-readable app name (e.g., "Browser", "Terminal", "Finder", "Blender")
+   */
+  appName: string;
+
+  /**
+   * Unique window identifier within the app.
+   * - For native apps: CGWindowNumber as string (e.g., "window:1234:0")
+   * - For browser: browserId
+   * - For terminal: terminalSessionId
+   * - For file: filePath
+   * - For desktop: displayId (as string)
+   */
+  windowId: string;
+
+  /**
+   * Human-readable window name/title.
+   * - For native apps: window title
+   * - For browser: page title or URL
+   * - For terminal: shell name or current directory
+   * - For file: filename
+   * - For desktop: "Display #N"
+   */
+  windowName: string;
+
+  /**
+   * App icon as a base64 data URL (e.g., "data:image/png;base64,...")
+   */
+  appIcon?: string | null;
+}
+
+/**
+ * Extended window identity with bounds information.
+ * Used for desktop capture and window positioning.
+ */
+export interface WindowIdentityWithBounds extends WindowIdentity {
+  /** Window bounds/geometry */
+  bounds?: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+  /** Whether this window belongs to the frontmost application */
+  isFrontmost?: boolean;
+  /** Process ID */
+  pid?: number;
+  /** CGWindowNumber on macOS */
+  windowNumber?: number;
+}
+
 export type WellKnownAppId = (typeof WELL_KNOWN_APP_IDS)[keyof typeof WELL_KNOWN_APP_IDS];
 
 const WELL_KNOWN_APP_ID_SET = new Set<string>(Object.values(WELL_KNOWN_APP_IDS));
@@ -499,6 +569,26 @@ export interface VisualFrame {
   path: string;
   /** Capture timestamp (ms since epoch) */
   timestamp: number;
+  /** Width of the source viewport/capture in CSS pixels */
+  viewportWidth?: number;
+  /** Height of the source viewport/capture in CSS pixels */
+  viewportHeight?: number;
+  /** X scroll offset within the page (browser streams) */
+  scrollX?: number;
+  /** Y scroll offset within the page (browser streams) */
+  scrollY?: number;
+  /** Device pixel ratio / scale factor used while capturing */
+  devicePixelRatio?: number;
+  /** Raw width of the captured frame (image pixels) */
+  captureWidth?: number;
+  /** Raw height of the captured frame (image pixels) */
+  captureHeight?: number;
+  /** Offset from the top-left corner of the source viewport */
+  offsetX?: number;
+  /** Offset from the top-left corner of the source viewport */
+  offsetY?: number;
+  /** Bounds of the originating display/window (desktop/app streams) */
+  displayBounds?: { x?: number; y?: number; width: number; height: number };
 }
 
 /**

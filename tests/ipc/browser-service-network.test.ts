@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { FileStorageManager } from '../../packages/desktop-app/api/src/services/core/file-storage-manager';
-import { BrowserService } from '../../packages/desktop-app/api/src/services/core/browser-service';
+import { BrowserService } from '../../packages/desktop-app/api/src/services/core/browser/browser-service';
 
 describe('BrowserService network capture persistence', () => {
   const originalUserDataPath = process.env.AGLIT_USER_DATA_PATH;

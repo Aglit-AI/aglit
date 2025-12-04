@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { TerminalService } from '../../../core/terminal-service';
+import { TerminalService } from '../../../core/terminal/terminal-automation-service';
 
 export interface TerminalHistoryPaths {
   sessionId: string;

@@ -24,11 +24,11 @@ import {
 } from '../services/chat/chat-orchestrator-service';
 import { ChatQueueService } from '../services/chat/chat-queue-service';
 import { ConversationSearchService } from '../services/chat/conversation-search-service';
-import { BrowserService } from '../services/core/browser-service';
-import { DesktopCapturerService } from '../services/core/desktop-capturer-service';
+import { BrowserService } from '../services/core/browser-automation-service';
+import { DesktopCapturerService } from '../services/core/browser/desktop-capturer-service';
 import { DesktopService } from '../services/core/desktop-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { TerminalService } from '../services/core/terminal-service';
+import { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { JsDebugService } from '../services/core/js-debug-service';
 import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';

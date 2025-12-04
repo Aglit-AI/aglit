@@ -2,8 +2,8 @@ import { CallToolResult } from '@aglit-ai/types';
 import { Request, Response } from 'express';
 
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { BrowserService } from '../services/core/browser-service';
-import { DesktopCapturerService } from '../services/core/desktop-capturer-service';
+import { BrowserService } from '../services/core/browser-automation-service';
+import { DesktopCapturerService } from '../services/core/browser/desktop-capturer-service';
 import { DesktopService } from '../services/core/desktop-service';
 import { AppClickTool } from '../services/tool/first-party-providers/app/tools/click';
 import { AppTypeTool } from '../services/tool/first-party-providers/app/tools/type';

@@ -4,15 +4,16 @@ import api from '../../hooks/api';
 import { Loader2, Monitor, AppWindow, RefreshCw, Camera, ChevronDown } from 'lucide-react';
 
 interface WindowInfo {
-  id: number;
+  id: string;
   title: string;
-  bounds: {
+  bounds?: {
     x: number;
     y: number;
     width: number;
     height: number;
   };
   isFrontmost: boolean;
+  windowNumber?: number;
 }
 
 interface ApplicationInfo {
@@ -31,7 +32,8 @@ export interface CapturedScreenshot {
   windowTitle: string;
   appName: string;
   bundleId: string;
-  windowId: number;
+  windowId: string;
+  appId?: string;
 }
 
 interface AppPickerDialogProps {
@@ -213,7 +215,9 @@ export function AppPickerDialog({
                               {window.title || 'Untitled Window'}
                             </p>
                             <p className="text-xs text-slate-500">
-                              {window.bounds.width}x{window.bounds.height}
+                              {window.bounds
+                                ? `${window.bounds.width}x${window.bounds.height}`
+                                : 'Unknown size'}
                               {window.isFrontmost && (
                                 <span className="ml-2 text-sky-400">Frontmost</span>
                               )}

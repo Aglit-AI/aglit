@@ -187,7 +187,7 @@ async function registerDeviceWithBackend(
   try {
     const deviceLabel = 'iPhone - Aglit Mobile';
 
-    const response = await fetch(`${API_BASE_URL}/me/push/devices`, {
+    const response = await fetch(`${API_BASE_URL}/users/me/push/devices`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

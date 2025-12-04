@@ -1,7 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import { SessionManager } from '../../../../core/session-manager';
-import { TerminalService } from '../../../../core/terminal-service';
+import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { TerminalProfileService } from '../../../../profile/terminal-profile-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../terminal-history-service';

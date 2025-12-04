@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { TerminalProfileService } from '../services/profile/terminal-profile-service';
 import { ContainerRuntime } from '../services/core/container-service';
-import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
+import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal/terminal-automation-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { StreamSnapshotService } from '../services/live-stream/stream-snapshot-service';
 

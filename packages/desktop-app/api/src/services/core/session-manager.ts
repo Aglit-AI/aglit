@@ -72,6 +72,7 @@ export class SessionManager {
           label: `Default Desktop (${primaryDisplay.id})`,
           streamType: 'desktop',
           captureTarget: { type: 'display', displayId: primaryDisplay.id },
+          alwaysOn: true,
         });
         console.log(
           `🎥 [SessionManager] Auto-started desktop stream for display ${primaryDisplay.id}`

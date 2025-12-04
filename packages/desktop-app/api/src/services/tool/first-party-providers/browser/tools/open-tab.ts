@@ -2,7 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
-import { BrowserService } from '../../../../core/browser-service';
+import { BrowserService } from '../../../../core/browser-automation-service';
 
 /**
  * Open Tab tool - creates a new tab in a browser session

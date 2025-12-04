@@ -1807,6 +1807,19 @@ async function initializeServices() {
       const oauthManager = container.resolve<OAuthManager>(OAuthManager);
       const terminalProfileService =
         container.resolve<TerminalProfileService>(TerminalProfileService);
+
+      // Register terminal support services before TerminalService (which depends on them)
+      const { TerminalSecurityService } = await import(
+        '../api/src/services/core/terminal/terminal-security-service'
+      );
+      const { TerminalBacklogService } = await import(
+        '../api/src/services/core/terminal/terminal-backlog-service'
+      );
+      const terminalSecurityService = container.resolve<InstanceType<typeof TerminalSecurityService>>(TerminalSecurityService);
+      const terminalBacklogService = container.resolve<InstanceType<typeof TerminalBacklogService>>(TerminalBacklogService);
+      container.registerInstance('TerminalSecurityService', terminalSecurityService);
+      container.registerInstance('TerminalBacklogService', terminalBacklogService);
+
       const terminalService = container.resolve<TerminalService>(TerminalService);
       const jsDebugService = container.resolve<JsDebugService>(JsDebugService);
       const systemSettingsService = container.resolve<SystemSettingsService>(SystemSettingsService);

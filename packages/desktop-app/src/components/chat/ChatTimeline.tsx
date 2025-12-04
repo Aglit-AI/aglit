@@ -12,6 +12,7 @@ import {
 } from 'react';
 
 import type {
+  LiveStream,
   SessionConversation,
   SessionMessageAttachment,
   SessionPausedAction,
@@ -46,6 +47,13 @@ import {
   hasFormattedView,
 } from './FormattedToolRequestAndResponse';
 import { stripPastedTags } from './PastedContentInput';
+import {
+  computeClickOverlay,
+  isClickToolIdentifier,
+  normalizeToolIdentifier,
+  resolveToolPreviewFrame,
+} from './utils/toolPreviewUtils';
+import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
 
 const resolveToolExecutionKey = (execution: ToolExecutionRecord, fallback: string): string => {
   if (execution && typeof execution.id === 'string' && execution.id.trim().length > 0) {
@@ -57,6 +65,51 @@ const resolveToolExecutionKey = (execution: ToolExecutionRecord, fallback: strin
       : Date.now();
   const toolName = execution?.toolName || 'tool';
   return `${fallback}-${toolName}-${timestampSource}`;
+};
+
+const extractAppIcon = (record?: Record<string, unknown> | null): string | null => {
+  if (!record) {
+    return null;
+  }
+  const rawIcon = record.appIcon;
+  if (typeof rawIcon === 'string') {
+    const trimmed = rawIcon.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return null;
+};
+
+const resolveToolAppIcon = (
+  execution: ToolExecutionRecord,
+  pendingApproval?: SessionPausedAction | null
+): string | null => {
+  const metadataIcon = extractAppIcon(execution.metadata as Record<string, unknown> | undefined);
+  if (metadataIcon) {
+    return metadataIcon;
+  }
+
+  const resultMeta =
+    execution.result &&
+    typeof execution.result === 'object' &&
+    (execution.result as any)?._meta &&
+    typeof (execution.result as any)._meta === 'object'
+      ? ((execution.result as any)._meta as Record<string, unknown>)
+      : null;
+  const resultIcon = extractAppIcon(resultMeta);
+  if (resultIcon) {
+    return resultIcon;
+  }
+
+  const pendingIcon =
+    pendingApproval &&
+    pendingApproval.tool &&
+    typeof pendingApproval.tool === 'object' &&
+    'appIcon' in pendingApproval.tool
+      ? extractAppIcon(pendingApproval.tool as Record<string, unknown>)
+      : null;
+  return pendingIcon;
 };
 
 const hasRenderableContent = (content: unknown): boolean => {
@@ -189,6 +242,8 @@ interface ChatTimelineProps {
   onOpenApprovalDialog?: () => void;
   isSessionActive: boolean;
   wasSessionManuallyStopped: boolean;
+  liveStreams: LiveStream[];
+  resolveStreamById?: (streamId: string) => LiveStream | null;
 }
 
 type AssistantChainMessage = SessionConversation['messages'][number] & {
@@ -208,6 +263,73 @@ const cloneAssistantMessageForChain = (message: AssistantChainMessage): Assistan
     ...message,
     tools: Array.isArray(message.tools) ? [...(message.tools as ToolExecutionRecord[])] : [],
   };
+};
+
+const buildAssistantMessageKey = (message: AssistantChainMessage): string => {
+  const timestamp = toTimestampValue(message.timestamp) ?? 0;
+  const explicitId =
+    typeof (message as { id?: string }).id === 'string' ? ((message as { id?: string }).id as string) : '';
+  const toolUseId = typeof message.toolUseId === 'string' ? message.toolUseId : '';
+  const contentSignature =
+    typeof message.content === 'string'
+      ? message.content
+      : (() => {
+          try {
+            return JSON.stringify(message.content ?? '');
+          } catch {
+            return String(message.content ?? '');
+          }
+        })();
+  return `${toolUseId}::${explicitId}::${timestamp}::${contentSignature}`;
+};
+
+const cloneAssistantChainMessages = (chain: AssistantChainMessage[]): AssistantChainMessage[] =>
+  chain.map(cloneAssistantMessageForChain);
+
+const buildAssistantDialogChain = (message: AssistantChainMessage): AssistantChainMessage[] => {
+  const chainSource = Array.isArray((message as AssistantMessageWithChain).__assistantChain)
+    ? ((message as AssistantMessageWithChain).__assistantChain as AssistantChainMessage[])
+    : [message];
+  const normalized = chainSource.length > 0 ? chainSource : [message];
+  return cloneAssistantChainMessages(normalized);
+};
+
+const createToolKey = (tool: ToolExecutionRecord | null | undefined, fallback: string): string => {
+  if (!tool) {
+    return fallback;
+  }
+  if (typeof tool.id === 'string' && tool.id.trim().length > 0) {
+    return `id:${tool.id.trim()}`;
+  }
+  return resolveToolExecutionKey(tool, fallback);
+};
+
+const areAssistantChainsEqual = (
+  previous: AssistantChainMessage[] | undefined,
+  next: AssistantChainMessage[]
+): boolean => {
+  if (!previous) {
+    return false;
+  }
+  if (previous.length !== next.length) {
+    return false;
+  }
+  for (let i = 0; i < previous.length; i += 1) {
+    if (buildAssistantMessageKey(previous[i]) !== buildAssistantMessageKey(next[i])) {
+      return false;
+    }
+    const prevTools = Array.isArray(previous[i].tools) ? (previous[i].tools as ToolExecutionRecord[]) : [];
+    const nextTools = Array.isArray(next[i].tools) ? (next[i].tools as ToolExecutionRecord[]) : [];
+    if (prevTools.length !== nextTools.length) {
+      return false;
+    }
+    for (let j = 0; j < prevTools.length; j += 1) {
+      if (createToolKey(prevTools[j], `${i}-${j}-prev`) !== createToolKey(nextTools[j], `${i}-${j}-next`)) {
+        return false;
+      }
+    }
+  }
+  return true;
 };
 
 const toTimestampValue = (value: Date | string | number | undefined): number | null => {
@@ -364,14 +486,48 @@ const collapseAssistantTimelineItems = (timelineItems: ChatTimelineItem[]): Chat
     activeAssistant.chainEntries.forEach((entry, idx) => {
       if (idx < activeAssistant!.rawMessages.length) {
         const entryData = entry.data as AssistantChainMessage;
-        // Keep the original tools from rawMessages (individual message tools)
-        // Only update content, attachments, and timestamp
+        const existingRaw = activeAssistant!.rawMessages[idx];
+        const existingTools = Array.isArray(existingRaw.tools)
+          ? ([...(existingRaw.tools as ToolExecutionRecord[])] as ToolExecutionRecord[])
+          : [];
+        const incomingTools = Array.isArray(entryData.tools)
+          ? ([...(entryData.tools as ToolExecutionRecord[])] as ToolExecutionRecord[])
+          : [];
+        const mergedTools = (() => {
+          if (incomingTools.length === 0) {
+            return existingTools;
+          }
+          const seen = new Set<string>();
+          const merged: ToolExecutionRecord[] = [];
+          const timestampValue =
+            entryData.timestamp instanceof Date
+              ? entryData.timestamp.getTime()
+              : typeof entryData.timestamp === 'number'
+                ? entryData.timestamp
+                : Date.now();
+          [...existingTools, ...incomingTools].forEach((tool, toolIndex) => {
+            if (!tool) {
+              return;
+            }
+            const key = resolveToolExecutionKey(
+              tool,
+              `assistant-chain-${idx}-${timestampValue}-${toolIndex}`
+            );
+            if (seen.has(key)) {
+              return;
+            }
+            seen.add(key);
+            merged.push(tool);
+          });
+          return merged;
+        })();
+
         activeAssistant!.rawMessages[idx] = {
-          ...activeAssistant!.rawMessages[idx],
+          ...existingRaw,
           content: entryData.content,
           attachments: entryData.attachments,
           timestamp: entryData.timestamp,
-          // Don't update tools here - keep original individual tools
+          tools: mergedTools,
         };
       }
     });
@@ -1272,6 +1428,7 @@ const MessageItem = memo(
                       : null;
                     const displayName = pendingDisplayName || metadataDisplayName;
                     const formattedName = displayName || formatToolName(tool.toolName || 'Tool');
+                    const toolAppIcon = resolveToolAppIcon(tool, pendingToolApproval);
                     const approvalStatus = (tool.approvalStatus ?? null) as
                       | 'pending'
                       | 'approved'
@@ -1311,6 +1468,18 @@ const MessageItem = memo(
                     ) : isError ? (
                       <AlertCircle className="h-3.5 w-3.5 text-red-300" />
                     ) : null;
+                    const leadingIcon = toolAppIcon ? (
+                      <img
+                        src={toolAppIcon}
+                        alt=""
+                        className="h-3.5 w-3.5 rounded-[3px] object-contain"
+                      />
+                    ) : (
+                      <Wrench
+                        size={11}
+                        className={matchesPendingApproval ? 'text-amber-400' : 'text-slate-400'}
+                      />
+                    );
 
                     const handleToolClick = (event: MouseEvent<HTMLButtonElement>) => {
                       event.stopPropagation();
@@ -1340,10 +1509,7 @@ const MessageItem = memo(
                             : formattedName
                         }
                       >
-                        <Wrench
-                          size={11}
-                          className={matchesPendingApproval ? 'text-amber-400' : 'text-slate-400'}
-                        />
+                        {leadingIcon}
                         <span className="font-medium">
                           {formattedName.length > 20
                             ? `${formattedName.slice(0, 20)}…`
@@ -1414,6 +1580,8 @@ export const ChatTimeline = memo(function ChatTimeline({
   onOpenApprovalDialog,
   isSessionActive,
   wasSessionManuallyStopped,
+  liveStreams,
+  resolveStreamById,
 }: ChatTimelineProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const updateIsAtBottomRef = useRef<() => void>(() => {});
@@ -1424,11 +1592,48 @@ export const ChatTimeline = memo(function ChatTimeline({
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
   const [assistantDialogPayload, setAssistantDialogPayload] =
     useState<AssistantChainDialogPayload | null>(null);
+  const [assistantDialogTargetKey, setAssistantDialogTargetKey] = useState<string | null>(null);
   const [showRawResponse, setShowRawResponse] = useState(false);
   const [toolDialogTab, setToolDialogTab] = useState<'formatted' | 'json'>('formatted');
   const previousStreamingRef = useRef<boolean>(false);
   const emptyCollapsedMessagesRef = useRef<Record<string, boolean>>({});
   const noopToggleCollapsed = useCallback(() => {}, []);
+
+  const selectedToolPreview = useMemo(() => {
+    if (!selectedTool) {
+      return null;
+    }
+    const normalizedToolId = normalizeToolIdentifier(
+      ((selectedTool.metadata as Record<string, unknown>)?.resolvedToolId as string) ??
+        selectedTool.toolName
+    );
+    if (!normalizedToolId) {
+      return null;
+    }
+    const args =
+      selectedTool.arguments && typeof selectedTool.arguments === 'object'
+        ? (selectedTool.arguments as Record<string, any>)
+        : {};
+    const { stream, frame } = resolveToolPreviewFrame({
+      normalizedToolId,
+      args,
+      streams: liveStreams,
+      resolveStreamById,
+    });
+    if (!stream) {
+      return { frameSrc: null, overlay: null, streamLabel: null };
+    }
+    const frameSrc = frame ? resolveSessionAssetSrc([frame.path]) ?? frame.path : null;
+    const overlay =
+      frame && isClickToolIdentifier(normalizedToolId)
+        ? computeClickOverlay(normalizedToolId, args, frame)
+        : null;
+    return {
+      frameSrc,
+      overlay,
+      streamLabel: stream.windowName || stream.appName || stream.appId || 'Live Stream',
+    };
+  }, [liveStreams, resolveStreamById, selectedTool]);
 
   const derivedAgentName = useMemo(() => {
     const fromProp = typeof agentName === 'string' ? agentName.trim() : '';
@@ -1607,20 +1812,43 @@ export const ChatTimeline = memo(function ChatTimeline({
     if (!message) {
       return;
     }
-    const chain = Array.isArray((message as AssistantMessageWithChain)?.__assistantChain)
-      ? ((message as AssistantMessageWithChain).__assistantChain as AssistantChainMessage[])
-      : [message];
-    const normalizedChain = chain.length > 0 ? chain : [message];
+    const dialogChain = buildAssistantDialogChain(message);
+    setAssistantDialogTargetKey(buildAssistantMessageKey(message));
     setAssistantDialogPayload({
-      messages: normalizedChain,
+      messages: dialogChain,
     });
   }, []);
+
+  useEffect(() => {
+    if (!assistantDialogTargetKey) {
+      return;
+    }
+    const targetEntry = displayItems.find(
+      entry =>
+        entry.type === 'message' &&
+        entry.data?.role === 'assistant' &&
+        buildAssistantMessageKey(entry.data as AssistantChainMessage) === assistantDialogTargetKey
+    );
+    if (!targetEntry) {
+      setAssistantDialogPayload(null);
+      setAssistantDialogTargetKey(null);
+      return;
+    }
+    const latestChain = buildAssistantDialogChain(targetEntry.data as AssistantChainMessage);
+    setAssistantDialogPayload(prev => {
+      if (prev && areAssistantChainsEqual(prev.messages, latestChain)) {
+        return prev;
+      }
+      return { messages: latestChain };
+    });
+  }, [assistantDialogTargetKey, displayItems]);
 
   useEffect(() => {
     onToolDialogToggle?.(Boolean(selectedTool));
   }, [selectedTool, onToolDialogToggle]);
 
   const closeAssistantDialog = useCallback(() => {
+    setAssistantDialogTargetKey(null);
     setAssistantDialogPayload(null);
   }, []);
 
@@ -2273,13 +2501,11 @@ export const ChatTimeline = memo(function ChatTimeline({
     if (item.type === 'message') {
       // Check if this message should be truncated to one line
       const messageData = item.data as AssistantMessageWithChain;
-      const hasChain =
-        Array.isArray(messageData?.__assistantChain) && messageData.__assistantChain.length > 1;
       const isAssistant = messageData?.role === 'assistant';
 
       // Truncate if:
-      // 1. It's a chain message (multiple reasoning steps), OR
-      // 2. It's the latest assistant message and session is active (streaming/running)
+      // 1. Session is active AND it's the latest assistant message (streaming/running)
+      // 2. But NEVER truncate finalized messages or when session is finished
       const isLatest = Boolean(
         isAssistant &&
           latestAssistantMessage &&
@@ -2288,7 +2514,10 @@ export const ChatTimeline = memo(function ChatTimeline({
             latestAssistantMessage as AssistantChainMessage
           )
       );
-      const shouldTruncate = hasChain || (isLatest && isSessionActive);
+      const isFinalized = Boolean((messageData as any)?.finalized);
+      // Only truncate if session is still running and it's the latest message
+      // Never truncate finalized messages or completed sessions
+      const shouldTruncate = !isFinalized && isLatest && isSessionActive;
 
       return (
         <MessageItem
@@ -3407,6 +3636,13 @@ export const ChatTimeline = memo(function ChatTimeline({
                     </button>
                   </div>
                 )}
+                <ToolLiveStreamPreview
+                  className="mb-4"
+                  frameSrc={selectedToolPreview?.frameSrc ?? null}
+                  overlay={selectedToolPreview?.overlay ?? null}
+                  streamLabel={selectedToolPreview?.streamLabel ?? undefined}
+                  emptyLabel="Waiting for the latest stream frame…"
+                />
 
                 {/* Tab Content */}
                 <div className="flex-1 min-h-0 overflow-y-auto">

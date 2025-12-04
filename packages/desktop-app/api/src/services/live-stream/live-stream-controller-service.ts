@@ -20,12 +20,12 @@ import {
   getProviderInvocationEntry,
   notifyActiveSessionsChanged,
 } from '../chat/chat-orchestrator-service';
-import type { BrowserService } from '../core/browser-service';
-import type { DesktopCapturerService } from '../core/desktop-capturer-service';
+import type { BrowserService } from '../core/browser-automation-service';
+import type { DesktopCapturerService } from '../core/browser/desktop-capturer-service';
 import { DesktopService } from '../core/desktop-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { JsDebugService } from '../core/js-debug-service';
-import type { TerminalService } from '../core/terminal-service';
+import type { TerminalService } from '../core/terminal/terminal-automation-service';
 import type { RemoteAccessService } from '../remote/remote-access-service';
 import { LiveStreamEventStore } from './live-stream-event-store';
 import { StreamSnapshotService } from './stream-snapshot-service';

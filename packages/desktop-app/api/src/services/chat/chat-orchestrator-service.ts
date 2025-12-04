@@ -24,11 +24,11 @@ import {
 import { PathManager } from '../../utils/path-manager';
 import { appendSessionContext, readSessionConfig } from './chat-history-service';
 
-import { BrowserService } from '../core/browser-service';
-import { DesktopCapturerService } from '../core/desktop-capturer-service';
+import { BrowserService } from '../core/browser-automation-service';
+import { DesktopCapturerService } from '../core/browser/desktop-capturer-service';
 import { DesktopService } from '../core/desktop-service';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { TerminalService } from '../core/terminal-service';
+import { TerminalService } from '../core/terminal/terminal-automation-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 
 import type { AgentManagementService } from '../agent/agent-management-service';

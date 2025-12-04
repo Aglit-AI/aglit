@@ -1,7 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 
-import { BrowserService } from '../../../../core/browser-service';
+import { BrowserService } from '../../../../core/browser-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
 
@@ -30,7 +30,7 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
     return [
       'Navigate to a URL using your native Chrome browser with full network traffic logging enabled.',
       '',
-      '⚠️ **WARNING: This will close ALL existing Chrome windows and tabs!**',
+      '⚠️ **WARNING: This will close ALL existing Chrome windows and tabs! Avoid using this if the user has any windows open.**',
       '',
       'This tool is designed for OSA (AppleScript) browser sessions on macOS where you need',
       'complete network request/response data. It works by:',

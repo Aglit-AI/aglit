@@ -2,6 +2,12 @@ import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
 import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
+import { getAppIconBase64 } from '../../../../core/browser/window-management-service';
+import {
+  getFullAppScriptingInfo,
+  formatScriptingInfoForDisplay,
+  AppScriptingInfo,
+} from '../../../../core/app-scripting-registry';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
 import { BaseDesktopTool, formatAppStreamLabel } from '../../desktop/base-desktop-tool';
@@ -16,6 +22,10 @@ interface AppViewResult {
   timestamp: string;
   windows: AppViewWindow[];
   failedWindows: { windowId: number; title: string; reason: string }[];
+  /** Accessibility tree for the frontmost window (if requested) */
+  accessibilityTree?: any;
+  /** Scripting capabilities and automation hints */
+  scriptingInfo?: AppScriptingInfo;
 }
 
 interface AppViewWindow {
@@ -41,11 +51,18 @@ export class AppViewTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Capture screenshots of macOS app windows and return structured JSON with window data and screenshot paths.\n\nNote: System-level dialogs (file pickers, permission prompts, system preferences) may not be captured by app tools. For these, use desktop tools (p1_desktop_view) which capture the entire screen.';
+    return `Capture screenshots of macOS app windows and return structured JSON with window data, screenshot paths, accessibility tree, and scripting capabilities.
+
+Returns:
+- **Screenshots**: Visual captures of app windows
+- **Accessibility tree**: UI element hierarchy (buttons, text fields, menus) for automation
+- **Scripting info**: Available scripting languages (AppleScript, Python, VBA) with example code
+
+Note: System-level dialogs (file pickers, permission prompts, system preferences) may not be captured by app tools. For these, use desktop tools (p1_desktop_view) which capture the entire screen.`;
   }
 
   get shortDescription(): string {
-    return 'Mac app screenshots with metadata';
+    return 'App screenshots, accessibility tree, and scripting info';
   }
 
   get categories(): string[] {
@@ -192,7 +209,7 @@ export class AppViewTool extends BaseDesktopTool {
           });
 
           // Seed live stream frame
-          if (Number.isFinite(screenshot.windowId)) {
+          if (screenshot.windowId) {
             const streamLabel = formatAppStreamLabel(appName, screenshot.windowTitle, bundleId);
             void this.captureAppFrameAfterAction(context, {
               bundleId,
@@ -236,6 +253,26 @@ export class AppViewTool extends BaseDesktopTool {
         });
       }
 
+      // Fetch accessibility tree for the frontmost window (in parallel with scripting info)
+      const frontmostCapture = captures[0];
+      const [accessibilityResult, scriptingInfo] = await Promise.all([
+        this.desktopService
+          .getAccessibilityTree({
+            bundleId,
+            windowId: frontmostCapture.windowId,
+            maxDepth: 4,
+            includeAttributes: true,
+          })
+          .catch(err => {
+            console.warn(`⚠️ [AppView] Failed to get accessibility tree:`, err?.message || err);
+            return null;
+          }),
+        getFullAppScriptingInfo(bundleId).catch(err => {
+          console.warn(`⚠️ [AppView] Failed to get scripting info:`, err?.message || err);
+          return null;
+        }),
+      ]);
+
       // Build structured result
       const result: AppViewResult = {
         appName: appName || bundleId,
@@ -247,12 +284,14 @@ export class AppViewTool extends BaseDesktopTool {
           isFrontmost: capture.isFrontmost,
           bounds: capture.bounds,
           screenshotPath: capture.screenshot.screenshotPath,
-        screenshotUri:
-          capture.screenshot.screenshotSessionAssetUri ??
-          this.toSessionAssetUri(capture.screenshot.screenshotPath) ??
-          capture.screenshot.screenshotPath,
-      })),
+          screenshotUri:
+            capture.screenshot.screenshotSessionAssetUri ??
+            this.toSessionAssetUri(capture.screenshot.screenshotPath) ??
+            capture.screenshot.screenshotPath,
+        })),
         failedWindows: failures,
+        accessibilityTree: accessibilityResult?.success ? accessibilityResult.tree : undefined,
+        scriptingInfo: scriptingInfo || undefined,
       };
 
       // Annotate live streams
@@ -264,6 +303,7 @@ export class AppViewTool extends BaseDesktopTool {
       );
 
       const toolReason = `View ${appName || bundleId}`;
+      const appIcon = await getAppIconBase64(bundleId).catch(() => null);
 
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
@@ -273,6 +313,7 @@ export class AppViewTool extends BaseDesktopTool {
           action: 'view_app',
           visualTarget: 'app',
           toolReason,
+          appIcon,
         },
       };
     } catch (error: any) {

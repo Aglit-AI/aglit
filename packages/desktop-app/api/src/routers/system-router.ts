@@ -19,7 +19,7 @@ import { PathManager } from '../utils/path-manager';
 import { normalizeProviderInput } from '@aglit-ai/types';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
-import { TerminalSecurityOptions, TerminalService } from '../services/core/terminal-service';
+import { TerminalSecurityOptions, TerminalService } from '../services/core/terminal/terminal-automation-service';
 import {
   RateLimitError,
   RegistrationError,

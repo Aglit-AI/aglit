@@ -3,7 +3,7 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
-import { BrowserService } from '../../../../core/browser-service';
+import { BrowserService } from '../../../../core/browser-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
 import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
@@ -416,6 +416,140 @@ export class BrowserViewTool extends BaseBrowserTool {
   }
 
   /**
+   * Try to reuse the OSA browser's live stream frame instead of capturing a new screenshot.
+   * OSA browser live streams have streamIds like "sessionId:browser:osa-{timestamp}"
+   */
+  private async tryReuseOSALiveStreamFrame(params: {
+    agentId: string;
+    sessionId: string;
+    browserId: string;
+    reason: string;
+  }): Promise<BrowserToolRunResult | null> {
+    try {
+      const streamRepository = container.resolve<StreamStateRepository>(StreamStateRepository);
+      const state = streamRepository.loadState(params.agentId, params.sessionId);
+      if (!state) return null;
+
+      // Find the OSA browser stream (streamId contains ":browser:osa-")
+      const osaStreamEntry = Object.entries(state).find(([streamId]) =>
+        streamId.includes(':browser:osa-')
+      );
+      if (!osaStreamEntry) return null;
+
+      const [streamId, entry] = osaStreamEntry;
+      const entryFrames = Array.isArray((entry as any)?.frames) ? (entry as any).frames : [];
+      const lastVisualFrame = entryFrames.filter((f: any) => f.type === 'visual').pop();
+      if (!lastVisualFrame?.path) return null;
+
+      const sessionAssetUri = lastVisualFrame.path as string;
+
+      // Resolve local path from session asset URI
+      let localPath: string | undefined;
+      const sessionSchemeMatch = sessionAssetUri.match(
+        /^aglit-ai:\/\/session\/|^aglit-session:\/\//
+      );
+      if (sessionSchemeMatch) {
+        const relativePath = sessionAssetUri.replace(sessionSchemeMatch[0], '');
+        const segments = relativePath.split('/').map((s: string) => decodeURIComponent(s));
+        if (segments.length >= 3) {
+          const [agentIdPart, sessionIdPart, ...rest] = segments;
+          localPath = path.join(
+            os.homedir(),
+            '.aglit-ai',
+            'agents',
+            agentIdPart,
+            'sessions',
+            sessionIdPart,
+            ...rest
+          );
+        }
+      }
+
+      if (localPath) {
+        try {
+          await fs.access(localPath);
+        } catch {
+          return null; // Frame file doesn't exist
+        }
+      }
+
+      // Get page info from OSA browser
+      const pageInfo = await this.browserService.getPageInfoWithOSA(params.sessionId);
+
+      const summaryLines = [
+        `📸 Browser stream frame reused (OSA)`,
+        `URL: ${pageInfo.url}`,
+        `Title: ${pageInfo.title}`,
+        `Browser ID: ${params.browserId}`,
+        `Session: ${params.sessionId}`,
+        `Stream ID: ${streamId}`,
+        sessionAssetUri ? `File: ${sessionAssetUri}` : 'File: (not available)',
+        '',
+        'Reused latest live stream frame instead of capturing new screenshot.',
+      ];
+
+      const content: CallToolResult['content'] = [
+        {
+          type: 'resource_link',
+          name: pageInfo.title ? `Browser screenshot – ${pageInfo.title}` : 'Browser screenshot',
+          uri: sessionAssetUri,
+          description: 'Latest OSA browser stream frame.',
+          _meta: {
+            'x-type-subtype': 'image',
+            sessionAssetUri,
+            browserId: params.browserId,
+            sessionId: params.sessionId,
+            screenshotPath: localPath ?? sessionAssetUri,
+            mimeType: 'image/jpeg',
+            url: pageInfo.url,
+            title: pageInfo.title,
+            streamId,
+            reusedFromLiveStream: true,
+            mode: 'osa',
+          },
+        },
+        {
+          type: 'text',
+          text: summaryLines.join('\n'),
+        },
+      ];
+
+      const toolReason = params.reason || `View browser: ${pageInfo.url}`;
+
+      const result: CallToolResult = {
+        content,
+        isError: false,
+        _meta: {
+          action: 'view_browser',
+          visualTarget: 'browser',
+          toolReason,
+          browserId: params.browserId,
+          sessionId: params.sessionId,
+          url: pageInfo.url,
+          title: pageInfo.title,
+          screenshotPath: localPath ?? sessionAssetUri,
+          sessionAssetUri,
+          streamId,
+          reusedFromLiveStream: true,
+          mode: 'osa',
+        },
+      };
+
+      console.log(`📸 [BrowserView] Reused OSA live stream frame for session: ${params.sessionId}`);
+
+      return {
+        result,
+        sessionId: params.sessionId,
+        captureUrl: pageInfo.url,
+        skipAutomaticCapture: true,
+      };
+    } catch (error) {
+      console.warn('⚠️ [BrowserView] Failed to reuse OSA live stream frame:', error);
+      return null;
+    }
+  }
+
+  /**
    * Execute view using OSA (AppleScript) browser for no-sandbox sessions on macOS
    */
   private async executeViewWithOSA(
@@ -427,6 +561,20 @@ export class BrowserViewTool extends BaseBrowserTool {
     reason: string
   ): Promise<BrowserToolRunResult> {
     console.log(`🍎 [BrowserView] Using OSA browser for screenshot (session: ${sessionId})`);
+
+    // First try to reuse the OSA browser's live stream frame (much faster)
+    const reused = await this.tryReuseOSALiveStreamFrame({
+      agentId,
+      sessionId,
+      browserId,
+      reason,
+    });
+    if (reused) {
+      return reused;
+    }
+
+    // Fall back to capturing a new screenshot
+    console.log(`📸 [BrowserView] No OSA live stream frame available, capturing new screenshot`);
 
     // Create temp path for screenshot
     const tempDir = path.join(os.tmpdir(), 'aglit-osa-screenshots');

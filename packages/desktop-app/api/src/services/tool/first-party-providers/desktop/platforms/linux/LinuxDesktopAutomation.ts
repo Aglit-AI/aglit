@@ -7,7 +7,7 @@ import {
   MenuStructureRequest,
   MenuItemNode,
 } from '../../types';
-import { enumerateWindows } from '../../../../../core/window-enumerator';
+import { enumerateWindows } from '../../../../../core/browser/window-management-service';
 
 /**
  * Linux-specific desktop automation implementation

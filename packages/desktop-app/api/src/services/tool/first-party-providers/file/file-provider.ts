@@ -2,7 +2,7 @@ import type { FileFrame, LiveStream, ToolAnnotation, VisualFrame } from '@aglit-
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
-import { TerminalService } from '../../../core/terminal-service';
+import { TerminalService } from '../../../core/terminal/terminal-automation-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import {

@@ -17,7 +17,7 @@ import * as logger from '../../../../utils/mcp-logger';
 import { updateSessionProfiles } from '../../../chat/chat-history-service';
 import { BackgroundExecutionManager } from '../../../core/background-execution-manager';
 import { SessionManager } from '../../../core/session-manager';
-import { TerminalService } from '../../../core/terminal-service';
+import { TerminalService } from '../../../core/terminal/terminal-automation-service';
 import { TerminalProfileService } from '../../../profile/terminal-profile-service';
 import {
   ProviderTool,
@@ -64,6 +64,13 @@ export class TerminalProvider {
     logger.log(
       `🔧 [TerminalProvider] Initialized with ${this.tools.size} session-based terminal tools`
     );
+  }
+
+  /**
+   * Check if a terminal ID refers to an OSA (external) terminal session
+   */
+  private isOsaTerminal(terminalId: string | undefined): boolean {
+    return this.terminalService.isOsaTerminal(terminalId);
   }
 
   /**
@@ -244,6 +251,17 @@ export class TerminalProvider {
 
       // Validate arguments using tool's validation method
       tool.validateArgs?.(toolArgs);
+
+      // Detect if this is an OSA terminal operation
+      const terminalId = toolArgs.terminal_id || context?.terminalId;
+      const isOsaSession = this.isOsaTerminal(terminalId);
+
+      // Add OSA terminal provider to context for tools that need it
+      const osaProvider = this.terminalService.getOsaTerminalProvider();
+      if (osaProvider) {
+        (context as any).osaTerminalProvider = osaProvider;
+        (context as any).isOsaTerminal = isOsaSession;
+      }
 
       // Check if should run in background
       if (executionOptions.run_in_background) {
