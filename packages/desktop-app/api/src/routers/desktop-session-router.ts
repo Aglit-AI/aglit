@@ -2,9 +2,14 @@ import { Request, Response } from 'express';
 import * as path from 'path';
 import * as fs from 'fs';
 import { DesktopService } from '../services/core/desktop-service';
-import { DesktopCapturerService } from '../services/core/desktop-capturer-service';
+import { DesktopCapturerService } from '../services/core/browser/desktop-capturer-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { getAppIconBase64 } from '../utils/app-icon-service';
+import {
+  listRunningApplications,
+  getWindowById,
+  getWindowIdentity,
+  enumerateWindows,
+} from '../services/core/browser/window-management-service';
 
 export interface DesktopSessionRouterDependencies {
   desktopService: DesktopService;
@@ -62,83 +67,11 @@ export function createDesktopSessionRouter(
     }
   };
 
-  // List running applications with their windows
-  // Uses getWindows() which is fast, instead of listRunningApplications() AppleScript which can timeout
+  // List running applications with their windows (window management service)
   const listRunningAppsHandler = async (_req: Request, res: Response) => {
     try {
-      // Get all windows - this is fast and reliable
-      const windows = await deps.desktopService.getWindows();
-
-      // Group windows by bundleId to derive running applications
-      const appMap = new Map<
-        string,
-        {
-          name: string;
-          bundleId: string;
-          frontmost: boolean;
-          windows: Array<{
-            id: number;
-            title: string;
-            bounds: { x: number; y: number; width: number; height: number };
-            isFrontmost: boolean;
-          }>;
-        }
-      >();
-
-      // Filter out system windows and group by bundleId
-      const excludedBundleIds = new Set([
-        '', // Window Server, etc.
-        'com.apple.controlcenter',
-        'com.apple.notificationcenterui',
-        'com.apple.accessibility.universalAccessAuthWarn',
-      ]);
-
-      for (const w of windows) {
-        if (!w.bundleId || excludedBundleIds.has(w.bundleId)) continue;
-        // Skip windows with very small bounds (likely UI elements)
-        if (w.bounds.width < 100 || w.bounds.height < 100) continue;
-
-        const existing = appMap.get(w.bundleId);
-        if (existing) {
-          existing.windows.push({
-            id: w.id,
-            title: w.title,
-            bounds: w.bounds,
-            isFrontmost: w.isFrontmost,
-          });
-          if (w.isFrontmost) existing.frontmost = true;
-        } else {
-          appMap.set(w.bundleId, {
-            name: w.ownerName || w.bundleId,
-            bundleId: w.bundleId,
-            frontmost: w.isFrontmost,
-            windows: [
-              {
-                id: w.id,
-                title: w.title,
-                bounds: w.bounds,
-                isFrontmost: w.isFrontmost,
-              },
-            ],
-          });
-        }
-      }
-
-      // Convert to array and sort (frontmost first, then alphabetically)
-      const applications = Array.from(appMap.values()).sort((a, b) => {
-        if (a.frontmost !== b.frontmost) return a.frontmost ? -1 : 1;
-        return a.name.localeCompare(b.name);
-      });
-
-      // Fetch icons in parallel (don't block on slow lookups)
-      const appsWithIcons = await Promise.all(
-        applications.map(async app => {
-          const icon = await getAppIconBase64(app.bundleId);
-          return { ...app, icon };
-        })
-      );
-
-      res.json({ applications: appsWithIcons });
+      const applications = await listRunningApplications();
+      res.json({ applications });
     } catch (error) {
       console.error('List running applications error:', error);
       res.status(500).json({ error: 'Failed to list running applications' });
@@ -149,19 +82,9 @@ export function createDesktopSessionRouter(
   const getWindowsHandler = async (req: Request, res: Response) => {
     try {
       const { bundleId } = req.query;
-      const appIdentifier = typeof bundleId === 'string' ? bundleId : undefined;
-      const windows = await deps.desktopService.getWindows(appIdentifier);
-
-      res.json({
-        windows: windows.map(w => ({
-          id: w.id,
-          title: w.title,
-          bundleId: w.bundleId,
-          ownerName: w.ownerName,
-          bounds: w.bounds,
-          isFrontmost: w.isFrontmost,
-        })),
-      });
+      const filter = typeof bundleId === 'string' ? { bundleId } : {};
+      const windows = await enumerateWindows(filter);
+      res.json({ windows });
     } catch (error) {
       console.error('Get windows error:', error);
       res.status(500).json({ error: 'Failed to get windows' });
@@ -172,14 +95,18 @@ export function createDesktopSessionRouter(
   const captureWindowHandler = async (req: Request, res: Response) => {
     try {
       const { bundleId, windowId } = req.body;
+      const normalizedWindowId =
+        typeof windowId === 'string'
+          ? windowId.trim()
+          : typeof windowId === 'number' && Number.isFinite(windowId)
+            ? String(windowId)
+            : undefined;
 
-      if (!bundleId || typeof bundleId !== 'string') {
-        return res.status(400).json({ error: 'bundleId is required' });
+      if (!normalizedWindowId) {
+        return res.status(400).json({ error: 'windowId is required' });
       }
 
-      if (windowId === undefined || typeof windowId !== 'number') {
-        return res.status(400).json({ error: 'windowId is required and must be a number' });
-      }
+      const canonicalBundleId = typeof bundleId === 'string' ? bundleId : undefined;
 
       const capturerService = deps.desktopCapturerService;
       if (!capturerService) {
@@ -187,10 +114,15 @@ export function createDesktopSessionRouter(
       }
 
       // Get window info to verify it exists
-      const windowInfo = await deps.desktopService.getWindowById(windowId, bundleId);
+      const windowInfo =
+        (await getWindowById(normalizedWindowId)) ||
+        (canonicalBundleId
+          ? await getWindowById(`${canonicalBundleId}:${normalizedWindowId}`)
+          : null);
       if (!windowInfo) {
         return res.status(404).json({ error: 'Window not found' });
       }
+      const identity = await getWindowIdentity(normalizedWindowId);
 
       // Create a temporary file for the screenshot
       const tmpDir = path.join(process.env.TMPDIR || '/tmp', 'aglit-window-captures');
@@ -199,17 +131,30 @@ export function createDesktopSessionRouter(
       }
 
       const timestamp = Date.now();
-      const filename = `window-${windowId}-${timestamp}.png`;
+      const filename = `window-${normalizedWindowId.replace(/[^a-zA-Z0-9-]/g, '_')}-${timestamp}.png`;
       const outputPath = path.join(tmpDir, filename);
+
+      const resolvedBounds = windowInfo.bounds ?? {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+      };
+      const bounds = {
+        x: resolvedBounds?.x ?? 0,
+        y: resolvedBounds?.y ?? 0,
+        width: resolvedBounds?.width ?? 0,
+        height: resolvedBounds?.height ?? 0,
+      };
 
       // Capture the window screenshot
       await capturerService.captureWindowScreenshot(
         {
-          id: `window:${windowId}`,
-          numericId: windowId,
-          bundleId,
+          id: String(windowInfo.id),
+          numericId: windowInfo.windowNumber,
+          bundleId: windowInfo.bundleId,
           appName: windowInfo.ownerName,
-          bounds: windowInfo.bounds,
+          bounds,
         },
         outputPath,
         {
@@ -231,12 +176,13 @@ export function createDesktopSessionRouter(
         screenshot: {
           data: base64,
           mimeType: 'image/png',
-          width: windowInfo.bounds.width,
-          height: windowInfo.bounds.height,
+          width: bounds.width,
+          height: bounds.height,
           windowTitle: windowInfo.title,
           appName: windowInfo.ownerName,
-          bundleId,
-          windowId,
+          bundleId: windowInfo.bundleId,
+          windowId: String(windowInfo.id),
+          appId: identity?.appId ?? windowInfo.bundleId,
         },
       });
     } catch (error) {

@@ -1,9 +1,10 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
-import type { BrowserToolMetadata } from '../../../core/browser-service';
-import { BrowserService } from '../../../core/browser-service';
+import type { BrowserToolMetadata } from '../../../core/browser-automation-service';
+import { BrowserService } from '../../../core/browser-automation-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
+import { StreamStateRepository } from '../../../live-stream/stream-state-repository';
 import { deriveBrowserStreamId } from '../../../provider/support/tool-event-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
@@ -609,15 +610,46 @@ export abstract class BaseBrowserTool extends BaseTool {
         },
       };
 
-      const streamId = deriveBrowserStreamId(sessionId, {
-        browserId,
-        metadata: annotatedResult._meta as Record<string, unknown>,
-      });
+      // Try to use existing OSA browser stream if one exists, otherwise derive new stream ID
+      // IMPORTANT: Use context.sessionId (chat session ID) for lookup, not the Playwright sessionId
+      // because OSA streams are persisted using the chat session ID, not the browser session ID.
+      const chatSessionId = context?.sessionId;
+      let streamId: string | undefined;
+      try {
+        const streamStateRepo = container.resolve(StreamStateRepository);
+        const state = chatSessionId ? streamStateRepo.loadState(agentId, chatSessionId) : null;
+        const stateKeys = state ? Object.keys(state) : [];
+        console.log(
+          `🔍 [BaseBrowserTool] Looking for OSA stream: agentId=${agentId}, chatSessionId=${chatSessionId}, stateKeys=${JSON.stringify(stateKeys)}`
+        );
+        if (state) {
+          // Find existing OSA browser stream (streamId contains ":browser:osa-")
+          const osaStream = stateKeys.find(id => id.includes(':browser:osa-'));
+          if (osaStream) {
+            console.log(`✅ [BaseBrowserTool] Found OSA stream: ${osaStream}`);
+            streamId = osaStream;
+          } else {
+            console.log(`⚠️ [BaseBrowserTool] No OSA stream found in state keys`);
+          }
+        }
+      } catch (lookupError) {
+        console.warn(`⚠️ [BaseBrowserTool] OSA stream lookup failed:`, lookupError);
+        // Fall through to default stream ID derivation
+      }
+
+      // Use chatSessionId for stream operations to stay consistent with OSA stream persistence
+      const effectiveSessionId = chatSessionId || sessionId;
+      if (!streamId) {
+        streamId = deriveBrowserStreamId(effectiveSessionId, {
+          browserId,
+          metadata: annotatedResult._meta as Record<string, unknown>,
+        });
+      }
 
       const streamControllerService = container.resolve(LiveStreamControllerService);
       await streamControllerService.annotateStreamAction({
         agentId,
-        sessionId,
+        sessionId: effectiveSessionId,
         streamId,
         streamType: 'browser',
         toolResult: annotatedResult,

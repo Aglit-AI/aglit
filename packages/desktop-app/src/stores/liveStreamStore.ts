@@ -46,7 +46,7 @@ interface TerminalChunkSnapshot {
 // Store State Interface
 // ============================================================================
 
-interface LiveStreamState {
+export interface LiveStreamState {
   // ---- Stream data ----
   /** Map of sessionId -> streamId -> LiveStream */
   streams: Record<string, SessionStreamMap>;
@@ -156,6 +156,7 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
     streamId: incoming.streamId,
     appId: incoming.appId,
     appName: incoming.appName,
+    appIcon: incoming.appIcon ?? existing.appIcon,
     windowId: incoming.windowId,
     windowName: incoming.windowName,
 

@@ -218,21 +218,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // State for natural image dimensions
   const [frameImageNaturalSize, setFrameImageNaturalSize] = useState({ width: 0, height: 0 });
 
-  // Extract viewport bounds from latest annotation for browser streams
-  // This is needed because screencast images may be scaled down from the actual viewport
-  const viewportBounds = useMemo(() => {
-    if (streamType !== 'browser' || !annotations?.length) return null;
-    // Find the most recent annotation with windowBounds
-    for (let i = annotations.length - 1; i >= 0; i--) {
-      const ann = annotations[i] as any;
-      const bounds = ann?.coordinates?.windowBounds;
-      if (bounds && typeof bounds.width === 'number' && typeof bounds.height === 'number') {
-        return bounds;
-      }
-    }
-    return null;
-  }, [streamType, annotations]);
-
   // State for frame playback
   const [showAllFrames, setShowAllFrames] = useState(false);
   const [autoScrollFrames, setAutoScrollFrames] = useState(true);
@@ -455,56 +440,89 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   /**
    * Convert click coordinates from the displayed image to the target coordinate space.
-   *
-   * For browser streams: Convert to viewport coordinates (the browser click tool expects viewport coords)
-   * For desktop/app streams: Convert to image/screen coordinates
-   *
-   * The displayed image may be scaled down from the original resolution (e.g., browser screencast
-   * at 1280x720 while viewport is 1920x1080), so we need to scale appropriately.
+   * Uses VisualFrame metadata (viewport/capture dimensions, offsets, and device pixel ratio)
+   * so interactions line up even when the image is scaled down.
    */
   const convertToImageCoordinates = useCallback(
     (clientX: number, clientY: number): { x: number; y: number } | null => {
+      const frame = currentFrame;
       const image = mediaElementRef.current;
-      if (!image) return null;
+      if (!frame || !image) {
+        return null;
+      }
 
       const rect = image.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) {
+        return null;
+      }
 
-      // Click position relative to image element
       const relX = clientX - rect.left;
       const relY = clientY - rect.top;
-
-      // Check if click is within image bounds
       if (relX < 0 || relY < 0 || relX > rect.width || relY > rect.height) {
         return null;
       }
 
-      // For browser streams, use viewport bounds if available (from annotation windowBounds)
-      // This handles the case where screencast is scaled down from actual viewport
-      // For other streams, use the natural image size
-      const targetWidth =
-        streamType === 'browser' && viewportBounds?.width
-          ? viewportBounds.width
-          : frameImageNaturalSize.width;
-      const targetHeight =
-        streamType === 'browser' && viewportBounds?.height
-          ? viewportBounds.height
-          : frameImageNaturalSize.height;
+      const resolveDimension = (value?: number | null, fallback?: number): number => {
+        if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+          return value;
+        }
+        if (typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0) {
+          return fallback;
+        }
+        return 0;
+      };
 
-      if (!targetWidth || !targetHeight) {
-        // Fallback to natural size if no dimensions available
+      const naturalWidth = frameImageNaturalSize.width || rect.width;
+      const naturalHeight = frameImageNaturalSize.height || rect.height;
+      const captureWidth = resolveDimension(frame.captureWidth, naturalWidth);
+      const captureHeight = resolveDimension(frame.captureHeight, naturalHeight);
+      if (captureWidth === 0 || captureHeight === 0) {
         return null;
       }
 
-      // Scale from displayed size to target coordinate space
-      const scaleX = targetWidth / rect.width;
-      const scaleY = targetHeight / rect.height;
+      const normalizedX = relX / rect.width;
+      const normalizedY = relY / rect.height;
+      const captureX = Math.min(Math.max(normalizedX * captureWidth, 0), captureWidth);
+      const captureY = Math.min(Math.max(normalizedY * captureHeight, 0), captureHeight);
 
+      if (streamType === 'browser') {
+        const devicePixelRatio =
+          typeof frame.devicePixelRatio === 'number' && frame.devicePixelRatio > 0
+            ? frame.devicePixelRatio
+            : 1;
+        const viewportWidth = resolveDimension(frame.viewportWidth, captureWidth / devicePixelRatio);
+        const viewportHeight = resolveDimension(
+          frame.viewportHeight,
+          captureHeight / devicePixelRatio
+        );
+        if (!viewportWidth || !viewportHeight) {
+          return null;
+        }
+        const cssX = Math.min(Math.max(captureX / devicePixelRatio, 0), viewportWidth);
+        const cssY = Math.min(Math.max(captureY / devicePixelRatio, 0), viewportHeight);
+        return { x: Math.round(cssX), y: Math.round(cssY) };
+      }
+
+      const displayWidth = resolveDimension(
+        frame.displayBounds?.width ?? frame.viewportWidth,
+        captureWidth
+      );
+      const displayHeight = resolveDimension(
+        frame.displayBounds?.height ?? frame.viewportHeight,
+        captureHeight
+      );
+      if (!displayWidth || !displayHeight) {
+        return null;
+      }
+
+      const scaledX = (captureX / captureWidth) * displayWidth;
+      const scaledY = (captureY / captureHeight) * displayHeight;
       return {
-        x: Math.round(relX * scaleX),
-        y: Math.round(relY * scaleY),
+        x: Math.round(Math.min(Math.max(scaledX, 0), displayWidth)),
+        y: Math.round(Math.min(Math.max(scaledY, 0), displayHeight)),
       };
     },
-    [frameImageNaturalSize, streamType, viewportBounds]
+    [currentFrame, frameImageNaturalSize, streamType]
   );
 
   // Handle click on the visual stream

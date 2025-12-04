@@ -1,6 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
-import type { CommandHistoryEntry, TerminalSession } from '../../../../core/terminal-service';
-import { TerminalService } from '../../../../core/terminal-service';
+import type { CommandHistoryEntry, TerminalSession } from '../../../../core/terminal/terminal-automation-service';
+import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
+import type { DesktopAutomationTerminalProvider } from '../../../../core/terminal/desktop-automation-terminal-provider';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../terminal-history-service';
 import type { TerminalEvent } from '../terminal-events';
@@ -9,6 +10,14 @@ import {
   applyTerminalReasonMetadata,
   extractReasonFromArgs,
 } from './terminal-tool-utils';
+
+/**
+ * Extended context that includes OSA terminal provider
+ */
+interface ExtendedToolContext extends ToolExecutionContext {
+  osaTerminalProvider?: DesktopAutomationTerminalProvider;
+  isOsaTerminal?: boolean;
+}
 
 const MAX_TERMINAL_OUTPUT_CHARS = 1024; // limit terminal snapshots to ~1KB to keep responses lightweight
 
@@ -162,6 +171,17 @@ export class ViewTerminalTool {
         };
         applyTerminalReasonMetadata(missingTerminalResult, reason, 'view_terminal');
         return missingTerminalResult;
+      }
+
+      // Check if this is an OSA (external) terminal session
+      const extContext = context as ExtendedToolContext | undefined;
+      const isOsaTerminal =
+        extContext?.isOsaTerminal ||
+        terminalId.startsWith('osa-terminal-') ||
+        terminalId.startsWith('external-');
+
+      if (isOsaTerminal && extContext?.osaTerminalProvider) {
+        return this.viewOsaTerminal(extContext.osaTerminalProvider, terminalId, reason, context);
       }
 
       const resolvedSessionId = conversationSessionId ?? terminalId;
@@ -669,6 +689,149 @@ ${terminalBuffer || '(terminal is empty)'}
       reason,
       context
     );
+  }
+
+  /**
+   * View an OSA (external) terminal session
+   */
+  private async viewOsaTerminal(
+    osaProvider: DesktopAutomationTerminalProvider,
+    terminalIdOrSessionId: string,
+    reason: string,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    // Find the session - could be sessionId or terminalId
+    let sessionInfo = osaProvider.getSessionInfo(terminalIdOrSessionId);
+
+    // If not found by sessionId, try to find by terminalId
+    if (!sessionInfo) {
+      const sessions = osaProvider.listSessions();
+      sessionInfo = sessions.find(s => s.terminalId === terminalIdOrSessionId) || null;
+    }
+
+    if (!sessionInfo) {
+      // Terminal not found - list available OSA terminals
+      const openTerminals = await osaProvider.listOpenTerminals();
+      const osaSessions = osaProvider.listSessions();
+
+      let availableText = '';
+      if (osaSessions.length > 0) {
+        availableText = `\n\n**Attached OSA Sessions:**\n${osaSessions
+          .map(s => `- \`${s.sessionId}\` (${s.terminalApp}: ${s.title || 'Untitled'})`)
+          .join('\n')}`;
+      }
+      if (openTerminals.length > 0) {
+        availableText += `\n\n**Open Terminal Windows (not attached):**\n${openTerminals
+          .map(t => `- ${t.appName}: ${t.title || 'Untitled'} (window ${t.windowId})`)
+          .join('\n')}`;
+      }
+
+      const result: CallToolResult = {
+        content: [
+          {
+            type: 'text',
+            text: `**OSA Terminal Not Found**
+
+Terminal \`${terminalIdOrSessionId}\` is not an active OSA terminal session.
+
+Use \`list_open_terminals\` to find available terminals, then attach with the appropriate tool.${availableText}`,
+          },
+        ],
+        isError: true,
+        _meta: {
+          toolName: 'view_terminal',
+          terminalId: terminalIdOrSessionId,
+          action: 'view_terminal',
+          reason,
+          toolReason: reason,
+          providerType: 'osa',
+        },
+      };
+      applyTerminalReasonMetadata(result, reason, 'view_terminal');
+      return result;
+    }
+
+    // Read terminal content
+    const readResult = await osaProvider.readContent(sessionInfo.sessionId, {
+      maxLines: 200,
+    });
+
+    if (!readResult.success) {
+      const errorResult: CallToolResult = {
+        content: [
+          {
+            type: 'text',
+            text: `**OSA Terminal Read Error**
+
+Failed to read content from ${sessionInfo.terminalApp || 'terminal'} window.
+
+**Error:** ${readResult.error}
+
+**Possible causes:**
+- Terminal window may have been closed
+- Accessibility permissions may be required
+- AppleScript may have timed out`,
+          },
+        ],
+        isError: true,
+        _meta: {
+          toolName: 'view_terminal',
+          sessionId: sessionInfo.sessionId,
+          terminalId: sessionInfo.terminalId,
+          action: 'view_terminal',
+          reason,
+          toolReason: reason,
+          providerType: 'osa',
+        },
+      };
+      applyTerminalReasonMetadata(errorResult, reason, 'view_terminal');
+      return errorResult;
+    }
+
+    const content = readResult.content || '';
+    const lineCount = readResult.lineCount || content.split('\n').length;
+
+    // Truncate if too long
+    const maxChars = MAX_TERMINAL_OUTPUT_CHARS;
+    const isTruncated = content.length > maxChars;
+    const displayContent = isTruncated ? '...\n' + content.slice(-maxChars) : content;
+
+    const successResult: CallToolResult = {
+      content: [
+        {
+          type: 'text',
+          text: `**External Terminal (OSA)**
+
+**App:** ${sessionInfo.terminalApp || 'Terminal'} | **Window:** ${sessionInfo.title || 'Untitled'}
+**Session ID:** \`${sessionInfo.sessionId}\` | **Terminal ID:** \`${sessionInfo.terminalId}\`
+
+**Terminal Content**${isTruncated ? ` (last ${MAX_TERMINAL_OUTPUT_LABEL})` : ''} _(${lineCount} lines)_:
+
+\`\`\`
+${displayContent || '(terminal is empty)'}
+\`\`\`
+
+**Note:** This is a live external terminal. Use \`terminal_type\` to send keystrokes.`,
+        },
+      ],
+      isError: false,
+      _meta: {
+        toolName: 'view_terminal',
+        sessionId: sessionInfo.sessionId,
+        terminalId: sessionInfo.terminalId,
+        terminalApp: sessionInfo.terminalApp,
+        windowTitle: sessionInfo.title,
+        lineCount,
+        truncated: isTruncated,
+        contentSize: content.length,
+        action: 'view_terminal',
+        reason,
+        toolReason: reason,
+        providerType: 'osa',
+      },
+    };
+    applyTerminalReasonMetadata(successResult, reason, 'view_terminal');
+    return successResult;
   }
 
   private async finalizeTerminalResult(

@@ -155,6 +155,61 @@ export interface IDesktopAutomation {
   getAccessibilityTree?(
     request: AccessibilityTreeRequest
   ): Promise<AccessibilityTreeResponse | null>;
+
+  // -------------------------------------------------------------------------
+  // Background Input Methods (non-disruptive, no window focus required)
+  // -------------------------------------------------------------------------
+
+  /**
+   * Optional: Type text into a background application by PID.
+   * Does NOT bring the application to the foreground.
+   *
+   * @param pid - Process ID of the target application
+   * @param text - Text to type
+   * @param options - Typing options (charDelayMs, pressEnter)
+   */
+  typeToProcess?(
+    pid: number,
+    text: string,
+    options?: { charDelayMs?: number; pressEnter?: boolean }
+  ): Promise<{ success: boolean; error?: string }>;
+
+  /**
+   * Optional: Click at coordinates in a background application by PID.
+   * Does NOT bring the application to the foreground.
+   *
+   * @param pid - Process ID of the target application
+   * @param x - X coordinate (screen position)
+   * @param y - Y coordinate (screen position)
+   * @param clickType - Type of click ('left', 'right', 'double')
+   */
+  clickInProcess?(
+    pid: number,
+    x: number,
+    y: number,
+    clickType?: ClickType
+  ): Promise<{ success: boolean; error?: string }>;
+
+  /**
+   * Optional: Send a key press to a background application by PID.
+   * Does NOT bring the application to the foreground.
+   *
+   * @param pid - Process ID of the target application
+   * @param keyCode - macOS virtual key code
+   * @param modifiers - Modifier flags (shift, control, option, command)
+   */
+  sendKeyToProcess?(
+    pid: number,
+    keyCode: number,
+    modifiers?: { shift?: boolean; control?: boolean; option?: boolean; command?: boolean }
+  ): Promise<{ success: boolean; error?: string }>;
+
+  /**
+   * Optional: Get the PID for a running application by bundle ID.
+   *
+   * @param bundleId - The bundle identifier (e.g., 'com.apple.Terminal')
+   */
+  getPidByBundleId?(bundleId: string): Promise<number | null>;
 }
 
 /**

@@ -20,7 +20,6 @@ import {
   Bot,
   CalendarClock,
   CheckCircle,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Container as ContainerIcon,
@@ -51,6 +50,8 @@ import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
 import { ChatDialog } from './chat/dialog/ChatDialog';
 import { DependencySetupCard, ProviderSetupCard } from './settings/SetupStatusCard';
+import { SidebarNavButton, type SidebarIcon } from './sidebar/SidebarNavButton';
+import { SidebarCollapsibleSection } from './sidebar/SidebarCollapsibleSection';
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -591,30 +592,6 @@ export function Sidebar({
 
   const sidebarWidthClass = collapsed ? 'w-[40px]' : 'w-[180px]';
 
-  const navButtonClass = (
-    view: View,
-    { nested = false, manualActive }: { nested?: boolean; manualActive?: boolean } = {}
-  ) => {
-    const isActive = manualActive ?? isActiveView(view);
-
-    return [
-      'group relative w-full flex items-center rounded-2xl font-semibold tracking-tight transition-all duration-300',
-      nested ? 'text-[13px]' : 'text-sm',
-      collapsed
-        ? 'justify-center px-2 py-2.5'
-        : nested
-          ? 'gap-2 pl-7 pr-2 py-2'
-          : 'gap-2 px-1.5 py-2.5',
-      isActive
-        ? 'bg-slate-800/90 text-white shadow-[0_4px_12px_rgba(2,6,23,0.4)] border border-slate-700/50'
-        : nested
-          ? 'text-slate-300/90 hover:text-white hover:bg-slate-900/50 border border-transparent'
-          : 'text-slate-300 hover:text-white hover:bg-slate-900/60 border border-transparent',
-    ].join(' ');
-  };
-
-  type SidebarIcon = React.ComponentType<{ size?: number | string; className?: string }>;
-
   const toolsGroupViews: View[] = ['tools-builtin', 'tools-custom', 'tools-mcp'];
 
   const isToolsSectionActive = toolsGroupViews.includes(currentView);
@@ -751,159 +728,88 @@ export function Sidebar({
             </button>
           )}
 
-          <nav
-            className={`${collapsed ? 'space-y-1' : 'space-y-1'} ${collapsed ? 'px-1 pt-4' : 'px-1 pt-4'}`}
-          >
-            <button
-              onClick={() => onNavigate?.('home')}
-              className={`${navButtonClass('home')} hover:-translate-y-[1px]`}
+          <nav className="space-y-1 px-1 pt-4">
+            <SidebarNavButton
+              collapsed={collapsed}
+              icon={Home}
+              label="Home"
               title={collapsed ? 'Home' : undefined}
-            >
-              <Home size={16} className="transition-transform duration-300 group-hover:scale-110" />
-              {!collapsed && 'Home'}
-            </button>
-            <button
-              onClick={() => onNavigate?.('agents')}
-              className={`${navButtonClass('agents')} hover:-translate-y-[1px]`}
+              active={isActiveView('home')}
+              onClick={() => onNavigate?.('home')}
+              className="hover:-translate-y-[1px]"
+            />
+            <SidebarNavButton
+              collapsed={collapsed}
+              icon={Bot}
+              label="Agents"
               title={collapsed ? 'Agents' : undefined}
-            >
-              <div className="relative">
-                <Bot
-                  size={16}
-                  className="transition-transform duration-300 group-hover:scale-110"
-                />
-                {hasPublishedAgents && (
-                  <div className="absolute -top-1 -right-1">
-                    <div className="h-2 w-2 rounded-full bg-green-400"></div>
-                    <div className="absolute inset-0 h-2 w-2 rounded-full bg-green-400 opacity-60 animate-ping"></div>
-                  </div>
-                )}
-              </div>
-              {!collapsed && 'Agents'}
-            </button>
-            <div>
-              <button
-                onClick={() => {
-                  if (collapsed) {
+              active={isActiveView('agents')}
+              onClick={() => onNavigate?.('agents')}
+              className="hover:-translate-y-[1px]"
+              badge={
+                hasPublishedAgents ? (
+                  <span className="absolute -top-1 -right-1 flex h-2 w-2 items-center justify-center">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-60" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-green-400" />
+                  </span>
+                ) : undefined
+              }
+            />
+            <SidebarCollapsibleSection
+              collapsed={collapsed}
+              label="Tools"
+              icon={Wrench}
+              expanded={toolsExpanded}
+              onToggle={() => {
+                if (collapsed) {
+                  onNavigate?.('tools-builtin');
+                  return;
+                }
+                setToolsExpanded(prev => {
+                  if (!prev && !isToolsSectionActive) {
                     onNavigate?.('tools-builtin');
-                    return;
                   }
-                  setToolsExpanded(prev => !prev);
-                  if (!toolsExpanded && !isToolsSectionActive) {
-                    onNavigate?.('tools-builtin');
-                  }
-                }}
-                className={`${navButtonClass('tools-builtin', { manualActive: false })} hover:-translate-y-[1px]`}
-                title={collapsed ? 'Tools' : undefined}
-              >
-                <Wrench
-                  size={16}
-                  className="transition-transform duration-300 group-hover:scale-110"
-                />
-                {!collapsed && (
-                  <>
-                    <span className="flex-1 text-left">Tools</span>
-                    <ChevronDown
-                      size={14}
-                      className={`transition-transform duration-300 ${toolsExpanded ? 'rotate-180' : ''}`}
-                    />
-                  </>
-                )}
-              </button>
-              <div
-                className={`grid transition-all duration-300 ease-out ${
-                  collapsed
-                    ? 'grid-rows-[0fr] opacity-0'
-                    : toolsExpanded
-                      ? 'grid-rows-[1fr] opacity-100'
-                      : 'grid-rows-[0fr] opacity-0'
-                } ${collapsed ? '' : 'mt-1'}`}
-              >
-                <div className="overflow-hidden space-y-1">
-                  {toolsCategoryItems.map(item => (
-                    <button
-                      key={item.view}
-                      onClick={() => onNavigate?.(item.view)}
-                      className={`${navButtonClass(item.view, { nested: true })} hover:-translate-y-[1px]`}
-                      title={collapsed ? item.title : undefined}
-                    >
-                      <item.Icon
-                        size={14}
-                        className="transition-transform duration-300 group-hover:scale-110"
-                      />
-                      {!collapsed && item.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-            <button
-              onClick={() => onNavigate?.('tasks')}
-              className={`${navButtonClass('tasks')} hover:-translate-y-[1px]`}
+                  return !prev;
+                });
+              }}
+              items={toolsCategoryItems.map(item => ({
+                key: item.view,
+                label: item.label,
+                icon: item.Icon,
+                title: item.title,
+                active: isActiveView(item.view),
+                onClick: () => onNavigate?.(item.view),
+              }))}
+            />
+            <SidebarNavButton
+              collapsed={collapsed}
+              icon={CalendarClock}
+              label="Tasks"
               title={collapsed ? 'Tasks' : undefined}
-            >
-              <CalendarClock
-                size={16}
-                className="transition-transform duration-300 group-hover:scale-110"
-              />
-              {!collapsed && 'Tasks'}
-            </button>
-            <div>
-              <button
-                onClick={() => {
-                  if (collapsed) {
-                    // onNavigate?.('security-sessions');
-                    return;
-                  }
-                  setSecurityExpanded(prev => !prev);
-                  if (!securityExpanded && !isSecuritySectionActive) {
-                    // onNavigate?.('security-sessions');
-                  }
-                }}
-                className={`${navButtonClass('security-sessions', { manualActive: false })} hover:-translate-y-[1px]`}
-                title={collapsed ? 'Security' : undefined}
-              >
-                <Shield
-                  size={16}
-                  className="transition-transform duration-300 group-hover:scale-110"
-                />
-                {!collapsed && (
-                  <>
-                    <span className="flex-1 text-left">Security</span>
-                    <ChevronDown
-                      size={14}
-                      className={`transition-transform duration-300 ${securityExpanded ? 'rotate-180' : ''}`}
-                    />
-                  </>
-                )}
-              </button>
-              <div
-                className={`grid transition-all duration-300 ease-out ${
-                  collapsed
-                    ? 'grid-rows-[0fr] opacity-0'
-                    : securityExpanded
-                      ? 'grid-rows-[1fr] opacity-100'
-                      : 'grid-rows-[0fr] opacity-0'
-                } ${collapsed ? '' : 'mt-1'}`}
-              >
-                <div className="overflow-hidden space-y-1">
-                  {securityCategoryItems.map(item => (
-                    <button
-                      key={item.view}
-                      onClick={() => onNavigate?.(item.view)}
-                      className={`${navButtonClass(item.view, { nested: true })} hover:-translate-y-[1px]`}
-                      title={collapsed ? item.title : undefined}
-                    >
-                      <item.Icon
-                        size={14}
-                        className="transition-transform duration-300 group-hover:scale-110"
-                      />
-                      {!collapsed && item.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
+              active={isActiveView('tasks')}
+              onClick={() => onNavigate?.('tasks')}
+              className="hover:-translate-y-[1px]"
+            />
+            <SidebarCollapsibleSection
+              collapsed={collapsed}
+              label="Security"
+              icon={Shield}
+              expanded={securityExpanded}
+              onToggle={() => {
+                if (collapsed) {
+                  return;
+                }
+                setSecurityExpanded(prev => !prev);
+              }}
+              items={securityCategoryItems.map(item => ({
+                key: item.view,
+                label: item.label,
+                icon: item.Icon,
+                title: item.title,
+                active: isActiveView(item.view),
+                onClick: () => onNavigate?.(item.view),
+              }))}
+            />
           </nav>
 
           {/* Recent Conversations Panel */}

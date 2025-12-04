@@ -18,7 +18,7 @@ import {
   RunningApplicationInfo,
 } from '../../types';
 import { ERROR_MESSAGES } from '../../constants';
-import { enumerateWindows, EnumeratedWindow } from '../../../../../core/window-enumerator';
+import { enumerateWindows, EnumeratedWindow } from '../../../../../core/browser/window-management-service';
 
 const execAsync = promisify(exec);
 
@@ -1249,6 +1249,292 @@ end tell`;
         }
       });
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // Background Input Methods (JXA-based, non-disruptive)
+  // -------------------------------------------------------------------------
+
+  /**
+   * Get PID for a running application by bundle ID
+   */
+  async getPidByBundleId(bundleId: string): Promise<number | null> {
+    this.ensureMacPlatform();
+
+    const script = `
+      ObjC.import('Cocoa');
+      const workspace = $.NSWorkspace.sharedWorkspace;
+      const apps = workspace.runningApplications;
+      for (let i = 0; i < apps.count; i++) {
+        const app = apps.objectAtIndex(i);
+        const bid = ObjC.unwrap(app.bundleIdentifier);
+        if (bid === '${bundleId.replace(/'/g, "\\'")}') {
+          print(app.processIdentifier);
+          $.exit(0);
+        }
+      }
+      print(-1);
+    `;
+
+    try {
+      const { stdout } = await execAsync(`osascript -l JavaScript -e '${script}'`, { timeout: 5000 });
+      const pid = parseInt(stdout.trim(), 10);
+      return pid > 0 ? pid : null;
+    } catch (error) {
+      console.warn('⚠️ [MacOSDesktopAutomation] Failed to get PID for bundle:', bundleId, error);
+      return null;
+    }
+  }
+
+  /**
+   * Type text into a background application by PID using CGEventPostToPid.
+   * Does NOT bring the application to the foreground.
+   */
+  async typeToProcess(
+    pid: number,
+    text: string,
+    options?: { charDelayMs?: number; pressEnter?: boolean }
+  ): Promise<{ success: boolean; error?: string }> {
+    this.ensureMacPlatform();
+
+    if (!text && !options?.pressEnter) {
+      return { success: true };
+    }
+
+    // Escape text for JXA string literal
+    const escapedText = text
+      .replace(/\\/g, '\\\\')
+      .replace(/'/g, "\\'")
+      .replace(/\n/g, '\\n')
+      .replace(/\r/g, '\\r');
+
+    const charDelayUs = (options?.charDelayMs || 0) * 1000;
+
+    const script = `
+      ObjC.import('Cocoa');
+      ObjC.import('CoreGraphics');
+
+      const pid = ${pid};
+      const text = '${escapedText}';
+      const charDelayUs = ${charDelayUs};
+      const pressEnter = ${options?.pressEnter ? 'true' : 'false'};
+
+      function typeChar(char) {
+        // Handle special characters
+        if (char === '\\n' || char === '\\r') {
+          sendKeyCode(36, false); // Enter key
+          return;
+        }
+
+        // Create key event and set Unicode string
+        const keyDown = $.CGEventCreateKeyboardEvent(null, 0, true);
+        const keyUp = $.CGEventCreateKeyboardEvent(null, 0, false);
+
+        if (!keyDown || !keyUp) {
+          throw new Error('Failed to create key event');
+        }
+
+        // Convert character to UTF-16 for CGEventKeyboardSetUnicodeString
+        const charCode = char.charCodeAt(0);
+        const buffer = $.NSMutableData.dataWithLength(2);
+        buffer.mutableBytes[0] = charCode & 0xFF;
+        buffer.mutableBytes[1] = (charCode >> 8) & 0xFF;
+
+        $.CGEventKeyboardSetUnicodeString(keyDown, 1, buffer.bytes);
+        $.CGEventKeyboardSetUnicodeString(keyUp, 1, buffer.bytes);
+
+        $.CGEventPostToPid(pid, keyDown);
+        $.CGEventPostToPid(pid, keyUp);
+      }
+
+      function sendKeyCode(keyCode, shift) {
+        const keyDown = $.CGEventCreateKeyboardEvent(null, keyCode, true);
+        const keyUp = $.CGEventCreateKeyboardEvent(null, keyCode, false);
+
+        if (shift) {
+          $.CGEventSetFlags(keyDown, $.kCGEventFlagMaskShift);
+        }
+
+        $.CGEventPostToPid(pid, keyDown);
+        $.CGEventPostToPid(pid, keyUp);
+      }
+
+      try {
+        for (let i = 0; i < text.length; i++) {
+          typeChar(text[i]);
+          if (charDelayUs > 0) {
+            $.usleep(charDelayUs);
+          }
+        }
+
+        if (pressEnter) {
+          sendKeyCode(36, false);
+        }
+
+        print(JSON.stringify({ success: true }));
+      } catch (e) {
+        print(JSON.stringify({ success: false, error: String(e) }));
+      }
+    `;
+
+    try {
+      const { stdout } = await execAsync(
+        `osascript -l JavaScript -e '${script.replace(/'/g, "'\"'\"'")}'`,
+        { timeout: 10000 + text.length * 10 }
+      );
+
+      try {
+        return JSON.parse(stdout.trim());
+      } catch {
+        return { success: true };
+      }
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || String(error),
+      };
+    }
+  }
+
+  /**
+   * Click at coordinates in a background application by PID using CGEventPostToPid.
+   * Does NOT bring the application to the foreground.
+   */
+  async clickInProcess(
+    pid: number,
+    x: number,
+    y: number,
+    clickType?: ClickType
+  ): Promise<{ success: boolean; error?: string }> {
+    this.ensureMacPlatform();
+
+    const isRight = clickType === 'right';
+    const isDouble = clickType === 'double';
+
+    const script = `
+      ObjC.import('Cocoa');
+      ObjC.import('CoreGraphics');
+
+      const pid = ${pid};
+      const x = ${x};
+      const y = ${y};
+      const isRight = ${isRight};
+      const clickCount = ${isDouble ? 2 : 1};
+
+      try {
+        const point = $.CGPointMake(x, y);
+        const mouseButton = isRight ? $.kCGMouseButtonRight : $.kCGMouseButtonLeft;
+        const downType = isRight ? $.kCGEventRightMouseDown : $.kCGEventLeftMouseDown;
+        const upType = isRight ? $.kCGEventRightMouseUp : $.kCGEventLeftMouseUp;
+
+        for (let i = 0; i < clickCount; i++) {
+          const mouseDown = $.CGEventCreateMouseEvent(null, downType, point, mouseButton);
+          const mouseUp = $.CGEventCreateMouseEvent(null, upType, point, mouseButton);
+
+          if (!mouseDown || !mouseUp) {
+            throw new Error('Failed to create mouse event');
+          }
+
+          $.CGEventSetIntegerValueField(mouseDown, $.kCGMouseEventClickState, i + 1);
+          $.CGEventSetIntegerValueField(mouseUp, $.kCGMouseEventClickState, i + 1);
+
+          $.CGEventPostToPid(pid, mouseDown);
+          $.usleep(30000); // 30ms between down and up
+          $.CGEventPostToPid(pid, mouseUp);
+
+          if (i < clickCount - 1) {
+            $.usleep(50000); // 50ms between clicks for double-click
+          }
+        }
+
+        print(JSON.stringify({ success: true }));
+      } catch (e) {
+        print(JSON.stringify({ success: false, error: String(e) }));
+      }
+    `;
+
+    try {
+      const { stdout } = await execAsync(
+        `osascript -l JavaScript -e '${script.replace(/'/g, "'\"'\"'")}'`,
+        { timeout: 5000 }
+      );
+
+      try {
+        return JSON.parse(stdout.trim());
+      } catch {
+        return { success: true };
+      }
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || String(error),
+      };
+    }
+  }
+
+  /**
+   * Send a key press to a background application by PID using CGEventPostToPid.
+   * Does NOT bring the application to the foreground.
+   */
+  async sendKeyToProcess(
+    pid: number,
+    keyCode: number,
+    modifiers?: { shift?: boolean; control?: boolean; option?: boolean; command?: boolean }
+  ): Promise<{ success: boolean; error?: string }> {
+    this.ensureMacPlatform();
+
+    let flagsMask = 0;
+    if (modifiers?.shift) flagsMask |= 0x00020000; // kCGEventFlagMaskShift
+    if (modifiers?.control) flagsMask |= 0x00040000; // kCGEventFlagMaskControl
+    if (modifiers?.option) flagsMask |= 0x00080000; // kCGEventFlagMaskAlternate
+    if (modifiers?.command) flagsMask |= 0x00100000; // kCGEventFlagMaskCommand
+
+    const script = `
+      ObjC.import('Cocoa');
+      ObjC.import('CoreGraphics');
+
+      const pid = ${pid};
+      const keyCode = ${keyCode};
+      const flagsMask = ${flagsMask};
+
+      try {
+        const keyDown = $.CGEventCreateKeyboardEvent(null, keyCode, true);
+        const keyUp = $.CGEventCreateKeyboardEvent(null, keyCode, false);
+
+        if (!keyDown || !keyUp) {
+          throw new Error('Failed to create key event');
+        }
+
+        if (flagsMask !== 0) {
+          $.CGEventSetFlags(keyDown, flagsMask);
+        }
+
+        $.CGEventPostToPid(pid, keyDown);
+        $.CGEventPostToPid(pid, keyUp);
+
+        print(JSON.stringify({ success: true }));
+      } catch (e) {
+        print(JSON.stringify({ success: false, error: String(e) }));
+      }
+    `;
+
+    try {
+      const { stdout } = await execAsync(
+        `osascript -l JavaScript -e '${script.replace(/'/g, "'\"'\"'")}'`,
+        { timeout: 5000 }
+      );
+
+      try {
+        return JSON.parse(stdout.trim());
+      } catch {
+        return { success: true };
+      }
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || String(error),
+      };
+    }
   }
 }
 

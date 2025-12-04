@@ -24,7 +24,7 @@ import api from '../../../hooks/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
-import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { useLiveStreamStore, getStreamTitle } from '../../../stores/liveStreamStore';
 import { usePageStore } from '../../../stores/pageStore';
 import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
@@ -42,6 +42,7 @@ import {
   hasFormattedView,
 } from '../FormattedToolRequestAndResponse';
 import { LiveStreamDock } from '../live-stream/LiveStreamDock';
+import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { ChatDialogHeader } from './ChatDialogHeader';
 import {
@@ -52,6 +53,14 @@ import {
 import type { ChatDialogProps } from './types';
 import type { AttachmentPayload } from './useChatDialogController';
 import { dedupeToolExecutions, useChatDialogController } from './useChatDialogController';
+import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import {
+  computeClickOverlay,
+  findStreamForToolPreview,
+  getLatestVisualFrameEntry,
+  isClickToolIdentifier,
+  normalizeToolIdentifier,
+} from '../utils/toolPreviewUtils';
 
 const ENABLE_CHAT_DIALOG_STREAM_DEBUG_LOGS = false;
 
@@ -105,51 +114,10 @@ const isUserInitiatedTool = (execution: ToolExecutionRecord | undefined | null):
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 const FINALIZE_TOOL_ID = 'p1_system_finalize_task';
 
-const normalizeToolIdentifier = (value: unknown): string => {
-  if (typeof value !== 'string') {
-    return '';
-  }
-  const trimmed = value.trim().toLowerCase();
-  if (!trimmed) {
-    return '';
-  }
-  const segments = trimmed.split('__').filter(Boolean);
-  return segments.length > 0 ? segments[segments.length - 1] : trimmed;
-};
-
-/**
- * Resolve the recency timestamp for sorting streams in the live stream dock.
- * Prioritizes annotation timestamps (tool interactions) over frame updates.
- */
-const resolveStreamEntryRecency = (entry: LiveStream): number => {
-  let latest = 0;
-
-  // Check annotations for the most recent tool interaction (highest priority)
-  if (entry.annotations && entry.annotations.length > 0) {
-    const latestAnnotation = entry.annotations[entry.annotations.length - 1];
-    if (latestAnnotation && typeof latestAnnotation.timestamp === 'number') {
-      latest = latestAnnotation.timestamp;
-    }
-  }
-
-  // If we have an annotation timestamp, use it (tool interactions are more important)
-  if (latest > 0) {
-    return latest;
-  }
-
-  // Fall back to creation time (not updatedAt, since frame updates shouldn't affect sort order)
-  return entry.createdAt || entry.timestamp || 0;
-};
-
 const TRUNCATION_MARKER = '... [Output truncated';
 
-type StoredStreamLayoutState = {
-  minimized?: string[];
-  expanded?: string | null;
-};
-
-const stripTruncationNotice = (value: string | null | undefined): string => {
-  if (!value) {
+const stripTruncationNotice = (value: string): string => {
+  if (typeof value !== 'string') {
     return '';
   }
   const markerIndex = value.indexOf(TRUNCATION_MARKER);
@@ -160,22 +128,48 @@ const stripTruncationNotice = (value: string | null | undefined): string => {
 };
 
 const toTimestamp = (value: unknown): number | null => {
-  if (!value) {
-    return null;
-  }
   if (value instanceof Date) {
     const ms = value.getTime();
     return Number.isFinite(ms) ? ms : null;
   }
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : null;
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
   }
   if (typeof value === 'string') {
-    const candidate = new Date(value);
-    const ms = candidate.getTime();
-    return Number.isFinite(ms) ? ms : null;
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? null : parsed;
   }
   return null;
+};
+
+const resolveStreamEntryRecency = (entry: LiveStream): number => {
+  let latest =
+    typeof entry.timestamp === 'number' && Number.isFinite(entry.timestamp) ? entry.timestamp : 0;
+
+  if (Array.isArray(entry.frames) && entry.frames.length > 0) {
+    const frame = entry.frames[entry.frames.length - 1];
+    if (frame && typeof frame.timestamp === 'number') {
+      latest = Math.max(latest, frame.timestamp);
+    }
+  }
+
+  if (Array.isArray(entry.annotations) && entry.annotations.length > 0) {
+    const annotation = entry.annotations[entry.annotations.length - 1];
+    if (annotation && typeof annotation.timestamp === 'number') {
+      latest = Math.max(latest, annotation.timestamp);
+    }
+  }
+
+  if (typeof entry.updatedAt === 'number') {
+    latest = Math.max(latest, entry.updatedAt);
+  }
+
+  return latest;
+};
+
+type StoredStreamLayoutState = {
+  minimized?: string[];
+  expanded?: string | null;
 };
 
 const sanitizeSuggestionList = (input: unknown): string[] => {
@@ -769,6 +763,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Access the liveStreamStore for expanded stream lookup
   const getStreamFromStore = useLiveStreamStore(state => state.getStream);
+  const getSessionStreamsFromStore = useLiveStreamStore(state => state.getSessionStreams);
 
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
   const [publishAgentConfig, setPublishAgentConfig] = useState<AgentConfig | null>(null);
@@ -814,6 +809,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       terminalProfileId,
     };
   }, [currentSession]);
+
+  const sessionIdForStreams = useMemo(
+    () => currentSession?.id ?? sessionId ?? initialSession?.id ?? null,
+    [currentSession?.id, initialSession?.id, sessionId]
+  );
+
+  const timelineStreamResolver = useMemo(() => {
+    if (!sessionIdForStreams) {
+      return null;
+    }
+    return (streamId: string) => getStreamFromStore(sessionIdForStreams, streamId);
+  }, [getStreamFromStore, sessionIdForStreams]);
 
   const toolSummary = useMemo(() => {
     const executions = currentSession?.toolExecutions ?? [];
@@ -2233,6 +2240,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 }}
                 isSessionActive={isSessionActiveFlag}
                 wasSessionManuallyStopped={Boolean(wasManuallyStoppedSession)}
+                liveStreams={liveStreams}
+                resolveStreamById={timelineStreamResolver ?? undefined}
               />
             </div>
 
@@ -2659,6 +2668,61 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     shouldShowApprovalDialog,
   });
 
+  const approvalPreview = useMemo(() => {
+    if (!pendingToolApproval || !shouldShowApprovalDialog) {
+      return null;
+    }
+    const args =
+      pendingToolApproval.tool?.arguments && typeof pendingToolApproval.tool.arguments === 'object'
+        ? (pendingToolApproval.tool.arguments as Record<string, any>)
+        : {};
+    const normalizedToolId = normalizeToolIdentifier(
+      pendingToolApproval.tool?.resolvedId ?? pendingToolApproval.tool?.name
+    );
+    if (!normalizedToolId) {
+      return null;
+    }
+    const targetSessionId = pendingToolApproval.sessionId ?? sessionIdForStreams;
+    if (!targetSessionId) {
+      return null;
+    }
+    const candidateStreams =
+      pendingToolApproval.sessionId && pendingToolApproval.sessionId !== sessionIdForStreams
+        ? getSessionStreamsFromStore(pendingToolApproval.sessionId)
+        : liveStreams;
+    const streamIdFromArgs =
+      typeof (args.streamId ?? args.streamID) === 'string'
+        ? ((args.streamId ?? args.streamID) as string)
+        : undefined;
+    let stream: LiveStream | null = null;
+    if (streamIdFromArgs) {
+      stream = getStreamFromStore(targetSessionId, streamIdFromArgs);
+    }
+    if (!stream) {
+      stream = findStreamForToolPreview(normalizedToolId, args, candidateStreams);
+    }
+    if (!stream) {
+      return { frameSrc: null, overlay: null, streamLabel: null };
+    }
+    const frame = getLatestVisualFrameEntry(stream);
+    const streamLabel = getStreamTitle(stream);
+    if (!frame) {
+      return { frameSrc: null, overlay: null, streamLabel };
+    }
+    const frameSrc = resolveSessionAssetSrc([frame.path]) ?? frame.path;
+    const overlay = isClickToolIdentifier(normalizedToolId)
+      ? computeClickOverlay(normalizedToolId, args, frame)
+      : null;
+    return { frameSrc, overlay, streamLabel };
+  }, [
+    getSessionStreamsFromStore,
+    getStreamFromStore,
+    liveStreams,
+    pendingToolApproval,
+    sessionIdForStreams,
+    shouldShowApprovalDialog,
+  ]);
+
   // Extract tool reason from arguments
   const approvalToolReason = (() => {
     const args = pendingToolApproval?.tool?.arguments;
@@ -2704,6 +2768,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 Session {pendingToolApproval.sessionId ?? currentSession?.id ?? '—'}
               </p>
             </div>
+            <ToolLiveStreamPreview
+              frameSrc={approvalPreview?.frameSrc ?? null}
+              overlay={approvalPreview?.overlay ?? null}
+              streamLabel={approvalPreview?.streamLabel ?? undefined}
+              emptyLabel="Waiting for live stream frame…"
+            />
             {pendingToolApproval.tool?.arguments
               ? (() => {
                   // Create a mock ToolExecutionRecord to reuse the formatted preview

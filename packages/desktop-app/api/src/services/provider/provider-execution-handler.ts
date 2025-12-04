@@ -30,11 +30,11 @@ import {
   unregisterProviderInvocation,
 } from '../chat/chat-orchestrator-service';
 import type { ChatQueueService } from '../chat/chat-queue-service';
-import type { BrowserService } from '../core/browser-service';
-import type { DesktopCapturerService } from '../core/desktop-capturer-service';
+import type { BrowserService } from '../core/browser-automation-service';
+import type { DesktopCapturerService } from '../core/browser/desktop-capturer-service';
 import type { DesktopService } from '../core/desktop-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
-import type { TerminalService } from '../core/terminal-service';
+import type { TerminalService } from '../core/terminal/terminal-automation-service';
 import { SystemSettingsService } from '../system-settings-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';

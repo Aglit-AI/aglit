@@ -5,7 +5,7 @@ import { fileURLToPath } from 'url';
 
 import { PathManager } from '../../../../utils/path-manager';
 import { FileStorageManager } from '../../../core/file-storage-manager';
-import { TerminalSecurityOptions, TerminalService } from '../../../core/terminal-service';
+import { TerminalSecurityOptions, TerminalService } from '../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { resolveTerminalIdSelection } from '../terminal/terminal-history-service';
 

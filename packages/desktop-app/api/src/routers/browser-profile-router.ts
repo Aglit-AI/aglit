@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { BrowserService } from '../services/core/browser-service';
+import { BrowserService } from '../services/core/browser-automation-service';
 import { BrowserProfileService } from '../services/profile/browser-profile-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 

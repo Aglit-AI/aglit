@@ -8,7 +8,7 @@ import { container } from 'tsyringe';
 
 import { PathManager } from '../../../../../utils/path-manager';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
-import { TerminalService } from '../../../../core/terminal-service';
+import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import {
   ProviderInvocationHandle,
   ChatOrchestratorService,

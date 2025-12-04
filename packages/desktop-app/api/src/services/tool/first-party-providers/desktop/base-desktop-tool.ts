@@ -1086,19 +1086,20 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     }
 
     try {
-      const streamId = deriveDesktopStreamId(context.sessionId, {
-        bundleId,
-        windowId,
-      });
-      await this.desktopService.captureAppFrame({
-        agentId: context.agentId,
-        sessionId: context.sessionId,
-        streamId,
-        bundleId,
-        windowId,
-        appName,
-        windowName,
-        label,
+    const normalizedWindowId = typeof windowId === 'number' ? String(windowId) : windowId;
+    const streamId = deriveDesktopStreamId(context.sessionId, {
+      bundleId,
+      windowId: normalizedWindowId,
+    });
+    await this.desktopService.captureAppFrame({
+      agentId: context.agentId,
+      sessionId: context.sessionId,
+      streamId,
+      bundleId,
+      windowId: normalizedWindowId,
+      appName,
+      windowName,
+      label,
       });
     } catch (error) {
       console.warn(`⚠️  [${this.constructor.name}] Failed to capture frame:`, error);

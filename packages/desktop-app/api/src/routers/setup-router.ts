@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
-import { TerminalService } from '../services/core/terminal-service';
+import { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { ThirdPartyMcpToolsProviderService } from '../services/tool/third-party-mcp-tools-provider-service';
 import { ProviderDescriptor, normalizeProviderId } from '../services/tool/tool-provider-types';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';

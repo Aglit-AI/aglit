@@ -1556,7 +1556,9 @@ export function useChatDialogController({
       });
 
       if (entriesToHydrate.length > 0) {
-        useLiveStreamStore.getState().hydrateStreams(targetSessionId, entriesToHydrate);
+        useLiveStreamStore
+          .getState()
+          .hydrateStreams(targetSessionId, entriesToHydrate, targetAgentId ?? undefined);
       }
     },
     []

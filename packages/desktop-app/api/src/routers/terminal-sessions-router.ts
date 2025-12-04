@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
+import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal/terminal-automation-service';
 
 export interface TerminalSessionsRouterDependencies {
   terminalService: TerminalService;

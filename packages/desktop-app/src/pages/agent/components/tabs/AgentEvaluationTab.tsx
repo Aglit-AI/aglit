@@ -1,24 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { SessionConversation, Provider as SessionProvider } from '@aglit-ai/types';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import {
-  CartesianGrid,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
-
-import { DetailSectionCard } from '../../../../components/DetailSectionCard';
-import { Dialog } from '../../../../components/Dialog';
 import { ChatDialog } from '../../../../components/chat/dialog/ChatDialog';
-import { FlexibleTabs } from '../../../../components/layouts/FlexibleTabs';
 import api from '../../../../hooks/api';
 import { Agent } from '../../../../stores/agentStore';
 import { useSessionNavigationStore } from '../../../../stores/sessionNavigationStore';
+import { EvaluationDetailsDialog } from './EvaluationDetailsDialog';
+import { EvaluationFeedbackTable } from './EvaluationFeedbackTable';
+import { EvaluationTrendCard } from './EvaluationTrendCard';
 
 interface AgentEvaluationProps {
   agent: Agent;
@@ -32,7 +21,7 @@ interface AgentEvaluationProps {
   evaluationToggleDisabled?: boolean;
 }
 
-type EvaluationEntry = {
+export type EvaluationEntry = {
   id: string;
   summary: string;
   score: number | null;
@@ -144,14 +133,6 @@ export function AgentEvaluation({
     }
   }, []);
 
-  const detailTabs = useMemo(
-    () => [
-      { id: 'request', name: 'Last Request' },
-      { id: 'scores', name: 'Scores' },
-      { id: 'tools', name: 'Failed Tools' },
-    ],
-    []
-  );
   // Fetch evaluations from API
   useEffect(() => {
     if (!agent?.id) return;
@@ -575,7 +556,6 @@ export function AgentEvaluation({
     return scoreTrend.slice(startIndex, endIndex);
   }, [scoreTrend, evaluationPage, evaluationPageSize]);
 
-  const totalPages = Math.ceil(scoreTrend.length / evaluationPageSize);
   // Calculate weighted average trend data for line chart (aggregated by day)
   const trendData = useMemo(() => {
     const scoredEntries = scoreTrend.filter(
@@ -732,224 +712,30 @@ export function AgentEvaluation({
     return result;
   }, [trendData, uniqueVersions]);
 
+  const handleCloseDetails = () => {
+    setDetailsOpen(false);
+    setDetailsEntry(null);
+    setDetailsSession(null);
+    setDetailsTab('request');
+    setDetailsError(null);
+  };
+
+  const defaultVersionLabel = versionHistory?.currentVersion || 'v1.0';
+
   const dialogs = (
     <>
-      <Dialog
+      <EvaluationDetailsDialog
         isOpen={detailsOpen}
-        onClose={() => {
-          setDetailsOpen(false);
-          setDetailsEntry(null);
-          setDetailsSession(null);
-          setDetailsTab('request');
-          setDetailsError(null);
-        }}
-        maxWidth="7xl"
-        title={detailsEntry ? detailsEntry.summary : 'Evaluation Details'}
-      >
-        {detailsEntry ? (
-          <div className="space-y-6">
-            <div className="space-y-4">
-              <div className="rounded-lg border border-blue-400/20 bg-slate-950/60 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="text-xs uppercase tracking-wide text-blue-200/80">
-                      Evaluation Summary
-                    </div>
-                    <div className="mt-1 text-base font-semibold text-white">
-                      {detailsEntry.chatTitle || detailsEntry.summary}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 text-xs text-blue-100/70">
-                    <span className="rounded-full bg-blue-500/20 px-3 py-1 font-medium text-blue-100/90">
-                      Score:{' '}
-                      {typeof detailsEntry.score === 'number'
-                        ? `${Math.round(detailsEntry.score * 100)}%`
-                        : 'Pending'}
-                    </span>
-                    <span className="rounded-full border border-blue-500/30 px-3 py-1 font-medium text-blue-100/80">
-                      {detailsEntry.toolsUsed.length} tools
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-blue-400/20 bg-slate-950/60 p-4 space-y-3">
-                <div className="text-xs uppercase tracking-wide text-blue-200/80">
-                  Feedback Summary
-                </div>
-                <p className="text-sm leading-relaxed text-blue-100/90">
-                  {detailsEntry.feedback || 'No feedback provided for this evaluation.'}
-                </p>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-3">
-                <div>
-                  <div className="text-xs uppercase tracking-wide text-blue-200/80">
-                    Overall Score
-                  </div>
-                  <div className="mt-1 text-2xl font-semibold text-white">
-                    {typeof detailsEntry.score === 'number'
-                      ? `${Math.round(detailsEntry.score * 100)}%`
-                      : 'N/A'}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs uppercase tracking-wide text-blue-200/80">Completed</div>
-                  <div className="mt-1 text-sm text-blue-100/90">
-                    {detailsEntry.completedAt
-                      ? new Date(detailsEntry.completedAt).toLocaleString()
-                      : 'Unknown'}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs uppercase tracking-wide text-blue-200/80">
-                    Agent Version
-                  </div>
-                  <div className="mt-1 text-sm text-blue-100/90">
-                    {detailsEntry.agentVersion || versionHistory?.currentVersion || 'v1.0'}
-                  </div>
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-blue-400/30 bg-white/5">
-                <FlexibleTabs
-                  tabs={detailTabs}
-                  activeTab={detailsTab}
-                  onTabChange={tabId => setDetailsTab(tabId as typeof detailsTab)}
-                  variant="pills"
-                  tone="glass"
-                  className="border-b border-white/10"
-                />
-                <div className="p-6">
-                  {detailsTab === 'request' && (
-                    <div className="space-y-3">
-                      <div className="text-xs uppercase tracking-wide text-blue-200/80">
-                        User's Last Request
-                      </div>
-                      {detailsLoading && (
-                        <p className="text-sm text-blue-100/80">Loading session data…</p>
-                      )}
-                      {!detailsLoading && detailsError && (
-                        <p className="text-sm text-red-200/80">{detailsError}</p>
-                      )}
-                      {!detailsLoading && lastUserRequest && (
-                        <div className="rounded-md border border-blue-400/20 bg-slate-950/60 p-4 text-sm text-blue-100/90 whitespace-pre-wrap">
-                          {lastUserRequest.content}
-                        </div>
-                      )}
-                      {!detailsLoading && !lastUserRequest && (
-                        <p className="text-sm text-blue-100/70">
-                          {detailsEntry.sessionId
-                            ? 'No user messages were found in this session.'
-                            : 'Session data is not available for this evaluation.'}
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  {detailsTab === 'scores' && (
-                    <div className="space-y-4">
-                      <div>
-                        <div className="text-xs uppercase tracking-wide text-blue-200/80">
-                          Score Breakdown
-                        </div>
-                        <p className="mt-2 text-sm text-blue-100/80">{detailsEntry.summary}</p>
-                        {typeof detailsEntry.score !== 'number' && (
-                          <p className="mt-2 text-xs text-blue-100/60">
-                            No quantitative score was recorded for this evaluation.
-                          </p>
-                        )}
-                      </div>
-                      {detailsEntry.subscores && Object.keys(detailsEntry.subscores).length > 0 ? (
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          {Object.entries(detailsEntry.subscores).map(([key, value]) => (
-                            <div
-                              key={key}
-                              className="rounded-md border border-blue-400/20 bg-slate-950/60 p-3 text-sm text-blue-100/90"
-                            >
-                              <div className="text-xs uppercase tracking-wide text-blue-200/70">
-                                {key}
-                              </div>
-                              <div className="mt-1 text-lg font-semibold text-white">
-                                {typeof value === 'number'
-                                  ? `${value > 1 ? Math.round(value) : Math.round(value * 100)}%`
-                                  : String(value)}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="text-sm text-blue-100/70">No subscore data available.</p>
-                      )}
-                    </div>
-                  )}
-
-                  {detailsTab === 'tools' && (
-                    <div className="space-y-3">
-                      <div className="text-xs uppercase tracking-wide text-blue-200/80">
-                        Failed Tool Executions
-                      </div>
-                      {detailsEntry.sessionId ? (
-                        (() => {
-                          const errors = detailsEntry ? sessionErrors[detailsEntry.id] : undefined;
-                          if (detailsError) {
-                            return <p className="text-sm text-red-200/80">{detailsError}</p>;
-                          }
-                          if (!errors || errors.errorCount === 0) {
-                            return (
-                              <p className="text-sm text-blue-100/70">
-                                No failed tools were recorded for this session.
-                              </p>
-                            );
-                          }
-                          return (
-                            <div className="space-y-3">
-                              {errors.errors.map((errorRecord, index) => (
-                                <div
-                                  key={`${errorRecord.toolName}-${index}`}
-                                  className="rounded-md border border-red-400/30 bg-red-500/10 p-4 text-sm text-red-100/90"
-                                >
-                                  <div className="font-semibold text-red-100">
-                                    {errorRecord.toolName}
-                                  </div>
-                                  <div className="mt-2">
-                                    <div className="text-xs uppercase tracking-wide text-red-200/70">
-                                      Input
-                                    </div>
-                                    <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap rounded border border-red-400/20 bg-red-500/10 p-2 text-xs text-red-100/90">
-                                      {JSON.stringify(errorRecord.arguments, null, 2)}
-                                    </pre>
-                                  </div>
-                                  <div className="mt-3">
-                                    <div className="text-xs uppercase tracking-wide text-red-200/70">
-                                      Output
-                                    </div>
-                                    <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap rounded border border-red-400/20 bg-red-500/10 p-2 text-xs text-red-100/90">
-                                      {typeof errorRecord.result === 'string'
-                                        ? errorRecord.result
-                                        : JSON.stringify(errorRecord.result, null, 2)}
-                                    </pre>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          );
-                        })()
-                      ) : (
-                        <p className="text-sm text-blue-100/70">
-                          Session data is not available for this evaluation.
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <p className="text-sm text-blue-100/80">Select an evaluation to view its details.</p>
-        )}
-      </Dialog>
+        entry={detailsEntry}
+        lastUserRequest={lastUserRequest}
+        sessionErrors={sessionErrors}
+        defaultAgentVersion={defaultVersionLabel}
+        detailsLoading={detailsLoading}
+        detailsError={detailsError}
+        activeTab={detailsTab}
+        onTabChange={tab => setDetailsTab(tab)}
+        onClose={handleCloseDetails}
+      />
 
       {viewerOpen && selectedSession ? (
         <ChatDialog
@@ -1003,237 +789,27 @@ export function AgentEvaluation({
     <>
       {dialogs}
       <div className="space-y-6 py-8 h-full overflow-y-auto">
-        <DetailSectionCard
-          title="Weighted Average Score"
-          description={`A weighted score between 1-100 for ${agent.name} based on recent evaluations.`}
-        >
-          <div className="relative h-32">
-            {chartData.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart
-                  data={chartData}
-                  margin={{
-                    top: 5,
-                    right: 10,
-                    left: 15,
-                    bottom: 5,
-                  }}
-                >
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    stroke="currentColor"
-                    className="text-neutral-200 dark:text-neutral-700"
-                    opacity={0.3}
-                  />
-                  <XAxis
-                    dataKey="name"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fontSize: 10, fill: 'currentColor' }}
-                    className="text-neutral-400 dark:text-neutral-500"
-                    interval="preserveStartEnd"
-                  />
-                  <YAxis
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fontSize: 10, fill: 'currentColor' }}
-                    className="text-neutral-500 dark:text-neutral-400"
-                    domain={[0, 100]}
-                    type="number"
-                    ticks={[0, 25, 50, 75, 100]}
-                    interval={0}
-                    allowDecimals={false}
-                    tickFormatter={(value: number) => `${value}%`}
-                    width={30}
-                  />
-                  <Tooltip
-                    content={({
-                      active,
-                      payload,
-                    }: {
-                      active?: boolean;
-                      payload?: ReadonlyArray<{ payload: Record<string, string | number> }>;
-                    }) => {
-                      if (active && payload && payload.length) {
-                        const data = payload[0].payload as Record<string, string | number>;
-                        const activeVersion = uniqueVersions.find(
-                          version => data[`score_${version.replace(/\./g, '_')}`] !== undefined
-                        );
+        <EvaluationTrendCard
+          agentName={agent.name ?? 'Agent'}
+          chartData={chartData}
+          uniqueVersions={uniqueVersions}
+          versionColors={versionColors}
+        />
 
-                        if (!activeVersion) return null;
-
-                        const score = data[`score_${activeVersion.replace(/\./g, '_')}`];
-                        const actualScore =
-                          data[`actualScore_${activeVersion.replace(/\./g, '_')}`];
-
-                        return (
-                          <div className="bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-lg p-3 shadow-lg">
-                            <p className="text-xs font-medium text-neutral-900 dark:text-neutral-100">
-                              Day #{data.reportNumber}
-                            </p>
-                            <p className="text-xs text-neutral-600 dark:text-neutral-400">
-                              {data.fullDate}
-                            </p>
-                            <p className="text-xs text-neutral-600 dark:text-neutral-400">
-                              Version: {activeVersion}
-                            </p>
-                            <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
-                              Score: {score}% (Daily Avg: {actualScore}%)
-                            </p>
-                            <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1">
-                              {data.evaluationsCount
-                                ? `${data.evaluationsCount} evaluation${Number(data.evaluationsCount) > 1 ? 's' : ''}`
-                                : data.summary}
-                            </p>
-                          </div>
-                        );
-                      }
-                      return null;
-                    }}
-                  />
-                  {uniqueVersions.map(version => {
-                    const dataKey = `score_${version.replace(/\./g, '_')}`;
-                    const color = versionColors[version] || '#22c55e';
-
-                    return (
-                      <Line
-                        key={version}
-                        type="monotone"
-                        dataKey={dataKey}
-                        stroke={color}
-                        strokeWidth={2}
-                        dot={{ fill: color, strokeWidth: 2, r: 4 }}
-                        activeDot={{ r: 6, stroke: color, strokeWidth: 2 }}
-                        connectNulls
-                        name={version}
-                      />
-                    );
-                  })}
-                </LineChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="flex items-center justify-center h-full text-neutral-500 dark:text-neutral-400">
-                <p className="text-sm">No evaluation data available for trend analysis</p>
-              </div>
-            )}
-          </div>
-
-          {Object.keys(versionColors).length > 0 && (
-            <div className="mt-4 flex flex-wrap gap-3 text-xs">
-              <span className="text-neutral-600 dark:text-neutral-400 font-medium">
-                {Object.keys(versionColors).length > 1 ? 'Versions:' : 'Version:'}
-              </span>
-              {Object.entries(versionColors).map(([version, color]) => (
-                <div key={version} className="flex items-center gap-1">
-                  <div
-                    className="w-3 h-3 rounded-full border border-white"
-                    style={{ backgroundColor: color }}
-                  />
-                  <span className="text-neutral-700 dark:text-neutral-300">{version}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </DetailSectionCard>
-
-        <DetailSectionCard
-          title="Evaluation Feedback"
-          description="Review feedback quickly and open detailed evaluation context."
-        >
-          <div className="overflow-x-auto rounded-2xl border border-slate-800/60 bg-slate-950/40">
-            <table className="min-w-full text-sm text-slate-200">
-              <thead className="bg-slate-900/60 text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">
-                <tr>
-                  <th className="px-4 py-3 text-left font-semibold">Feedback</th>
-                  <th className="px-4 py-3 text-left font-semibold">Timestamp</th>
-                  <th className="px-4 py-3 text-left font-semibold">Agent Version</th>
-                  <th className="px-4 py-3 text-left font-semibold">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/70">
-                {paginatedEvaluations.map(entry => {
-                  const canOpenSession = Boolean(entry.sessionId && entry.agentId);
-                  return (
-                    <tr
-                      key={entry.id}
-                      className="bg-transparent transition-colors hover:bg-slate-900/50"
-                    >
-                      <td className="px-4 py-4 align-top text-xs text-slate-100 min-w-[280px] max-w-[520px]">
-                        {entry.feedback ? (
-                          <div className="line-clamp-3 leading-relaxed whitespace-pre-wrap text-slate-200">
-                            {entry.feedback}
-                          </div>
-                        ) : (
-                          <span className="text-slate-500">No feedback provided</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-4 align-top text-xs text-slate-400 whitespace-nowrap">
-                        {entry.completedAt
-                          ? new Date(entry.completedAt).toLocaleString()
-                          : 'Unknown timestamp'}
-                      </td>
-                      <td className="px-4 py-4 align-top text-xs text-slate-400 whitespace-nowrap">
-                        {entry.agentVersion || versionHistory?.currentVersion || 'v1.0'}
-                      </td>
-                      <td className="px-4 py-4 align-top">
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            onClick={() => handleOpenDetails(entry)}
-                            className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-1.5 text-xs font-medium text-slate-100 transition hover:border-sky-400/60 hover:text-white"
-                          >
-                            Details
-                          </button>
-                          <button
-                            onClick={() =>
-                              entry.sessionId &&
-                              entry.agentId &&
-                              handleViewSession(entry.sessionId, entry.agentId)
-                            }
-                            disabled={!canOpenSession}
-                            className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-1.5 text-xs font-medium text-slate-100 transition hover:border-sky-400/60 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            View
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {totalPages > 1 && (
-            <div className="mt-4 flex items-center justify-between rounded-xl border border-slate-800/60 bg-slate-950/50 px-4 py-3 text-xs text-slate-400">
-              <div>
-                Showing {(evaluationPage - 1) * evaluationPageSize + 1}–
-                {Math.min(evaluationPage * evaluationPageSize, scoreTrend.length)} of{' '}
-                {scoreTrend.length} evaluations
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setEvaluationPage(prev => Math.max(1, prev - 1))}
-                  disabled={evaluationPage === 1}
-                  className="inline-flex items-center gap-1 rounded-full border border-slate-700/60 px-3 py-1 text-xs font-medium text-slate-200 transition hover:border-sky-400/60 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                  Previous
-                </button>
-                <span className="text-xs text-slate-400">
-                  {evaluationPage} of {totalPages}
-                </span>
-                <button
-                  onClick={() => setEvaluationPage(prev => Math.min(totalPages, prev + 1))}
-                  disabled={evaluationPage === totalPages}
-                  className="inline-flex items-center gap-1 rounded-full border border-slate-700/60 px-3 py-1 text-xs font-medium text-slate-200 transition hover:border-sky-400/60 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  Next
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          )}
-        </DetailSectionCard>
+        <EvaluationFeedbackTable
+          entries={paginatedEvaluations}
+          versionFallback={versionHistory?.currentVersion}
+          totalEntries={scoreTrend.length}
+          page={evaluationPage}
+          pageSize={evaluationPageSize}
+          onPageChange={page => setEvaluationPage(page)}
+          onOpenDetails={handleOpenDetails}
+          onViewSession={entry => {
+            if (entry.sessionId && entry.agentId) {
+              void handleViewSession(entry.sessionId, entry.agentId);
+            }
+          }}
+        />
       </div>
     </>
   );

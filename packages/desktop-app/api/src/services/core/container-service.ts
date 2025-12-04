@@ -23,7 +23,7 @@ import {
   CONTAINER_USERNAME,
   resolveSharedCliPaths,
 } from './container-paths';
-import { TerminalSecurityOptions } from './terminal-service';
+import { TerminalSecurityOptions } from './terminal/terminal-automation-service';
 
 const execAsync = promisify(exec);
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));

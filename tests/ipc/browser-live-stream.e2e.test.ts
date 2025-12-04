@@ -10,7 +10,7 @@ import { container } from 'tsyringe';
 import { createLiveStreamInteractionRouter } from '../../packages/desktop-app/api/src/routers/live-stream-interaction-router';
 import { AgentManagementService } from '../../packages/desktop-app/api/src/services/agent/agent-management-service';
 import { ToolApprovalService } from '../../packages/desktop-app/api/src/services/agent/tool-approval-service';
-import { BrowserService } from '../../packages/desktop-app/api/src/services/core/browser-service';
+import { BrowserService } from '../../packages/desktop-app/api/src/services/core/browser/browser-service';
 import { FileStorageManager } from '../../packages/desktop-app/api/src/services/core/file-storage-manager';
 import { SessionManager } from '../../packages/desktop-app/api/src/services/core/session-manager';
 import { BrowserProfileService } from '../../packages/desktop-app/api/src/services/profile/browser-profile-service';

@@ -17,7 +17,7 @@ import { formatAppStreamLabel } from '../desktop/base-desktop-tool';
 import { AppClickTool } from './tools/click';
 import { AppCloseTool } from './tools/close';
 import { AppEnterStringTool } from './tools/enter-string';
-import { GetAccessibilityTreeTool } from './tools/get-accessibility-tree';
+// GetAccessibilityTreeTool removed - accessibility info is now included in AppViewTool
 import { GetMenuStructureTool } from './tools/get-menu-structure';
 import { AppOpenApplicationTool } from './tools/open-application';
 import { AppScreenshotTool } from './tools/screenshot';
@@ -28,6 +28,8 @@ import { AppStartRecordingTool } from './tools/start-recording';
 import { AppStopRecordingTool } from './tools/stop-recording';
 import { AppTypeTool } from './tools/type';
 import { AppViewTool } from './tools/view-application';
+import { ListOpenTerminalsTool } from './tools/list-open-terminals';
+import { ListOpenBrowsersTool } from './tools/list-open-browsers';
 
 /**
  * App Provider - Provides app-specific automation tools
@@ -45,6 +47,7 @@ export class AppProvider implements FirstPartyToolProvider {
     this.desktopService = desktopService;
 
     // Register all app-specific tools
+    // Note: GetAccessibilityTreeTool removed - accessibility info is now included in AppViewTool
     this.registerTools([
       AppClickTool,
       AppTypeTool,
@@ -54,12 +57,13 @@ export class AppProvider implements FirstPartyToolProvider {
       AppScreenshotTool,
       AppSelectMenuItemTool,
       GetMenuStructureTool,
-      GetAccessibilityTreeTool,
       SetWindowBoundsTool,
       AppCloseTool,
       AppOpenApplicationTool,
       AppStartRecordingTool,
       AppStopRecordingTool,
+      ListOpenTerminalsTool,
+      ListOpenBrowsersTool,
     ]);
 
     logger.log(`📱 [AppProvider] Initialized with ${this.tools.size} app-specific tools`);

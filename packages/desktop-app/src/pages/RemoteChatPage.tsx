@@ -891,14 +891,14 @@ export function RemoteChatPage() {
           }
         });
         if (events.length > 0) {
-          store.hydrateStreams(normalizedSessionId, events);
+          store.hydrateStreams(normalizedSessionId, events, agentId ?? undefined);
         }
       });
     };
 
     hydrateCategory(persistedSnapshotConfig.browserSnapshotsBySession);
     hydrateCategory(persistedSnapshotConfig.terminalSnapshotsBySession);
-  }, [persistedSnapshotConfig]);
+  }, [persistedSnapshotConfig, agentId]);
 
   // Check for injected config first (always available, even without auth)
   useEffect(() => {

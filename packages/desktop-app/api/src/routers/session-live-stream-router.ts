@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 
 import type { LiveStream } from '@aglit-ai/types';
 
-import { TerminalService } from '../services/core/terminal-service';
+import { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
