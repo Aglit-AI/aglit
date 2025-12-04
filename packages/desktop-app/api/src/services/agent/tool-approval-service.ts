@@ -29,9 +29,21 @@ interface ApprovalResolver {
 export class ToolApprovalService {
   private pendingApprovals = new Map<string, PendingApprovalEntry>();
   private approvalResolvers = new Map<string, ApprovalResolver>();
+  // Track tool execution IDs that have active pollers waiting for resolution
+  // When an active poller exists, approvePendingTool should NOT execute the tool
+  // because the poller's caller (executeAgentTool) will handle execution
+  private activePollers = new Set<string>();
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     this.loadFromStorage();
+  }
+
+  /**
+   * Check if there's an active poller waiting for this tool execution
+   * Used by approvePendingTool to avoid duplicate execution
+   */
+  hasActivePoller(toolExecutionId: string): boolean {
+    return this.activePollers.has(toolExecutionId);
   }
 
   public resolvePendingApproval(
@@ -71,21 +83,48 @@ export class ToolApprovalService {
 
   private async loadFromStorage(): Promise<void> {
     try {
-      // Clear all stale approvals from storage on startup
-      // SSE connections don't persist across restarts, so any approvals in storage are stale
+      // Restore pending approvals from storage on startup
+      // This allows approvals to persist across app restarts
       const keys = await this.storageManager.list(STORAGE_NAMESPACE);
       if (keys.length > 0) {
-        console.log(
-          `🗑️ [ToolApprovalService] Clearing ${keys.length} stale pending approvals from storage`
-        );
+        let restoredCount = 0;
+        let clearedCount = 0;
         for (const key of keys) {
-          await this.storageManager.delete(STORAGE_NAMESPACE, key);
+          try {
+            const entry = await this.storageManager.get<PendingApprovalEntry>(
+              STORAGE_NAMESPACE,
+              key
+            );
+            if (entry && entry.status === 'pending') {
+              // Restore pending approvals so they can be approved after restart
+              this.pendingApprovals.set(key, entry);
+              restoredCount++;
+            } else {
+              // Clear resolved (approved/rejected) approvals
+              await this.storageManager.delete(STORAGE_NAMESPACE, key);
+              clearedCount++;
+            }
+          } catch (err) {
+            console.warn(`⚠️ [ToolApprovalService] Failed to restore approval ${key}:`, err);
+            await this.storageManager.delete(STORAGE_NAMESPACE, key);
+            clearedCount++;
+          }
+        }
+        if (restoredCount > 0) {
+          console.log(
+            `🔄 [ToolApprovalService] Restored ${restoredCount} pending approval(s) from storage`
+          );
+        }
+        if (clearedCount > 0) {
+          console.log(
+            `🗑️ [ToolApprovalService] Cleared ${clearedCount} resolved/stale approval(s) from storage`
+          );
         }
       }
-      console.log('✅ [ToolApprovalService] Initialized with clean approval state');
+      console.log('✅ [ToolApprovalService] Initialized approval state');
     } catch (error) {
       console.error(
-        '❌ [ToolApprovalService] Failed to clear stale approvals from storage:',
+        '❌ [ToolApprovalService] Failed to load approvals from storage:',
         error
       );
     }
@@ -181,44 +220,52 @@ export class ToolApprovalService {
   ): Promise<{ status: 'approved' | 'rejected' | 'aborted'; entry?: PendingApprovalEntry }> {
     const { pollIntervalMs = 500 } = options;
 
-    while (true) {
-      // Check for abort signal
-      if (options.abortSignal?.aborted) {
-        return { status: 'aborted' };
-      }
+    // Register as active poller so approvePendingTool knows not to execute
+    this.activePollers.add(toolExecutionId);
 
-      const entry = this.pendingApprovals.get(toolExecutionId);
-
-      // If entry doesn't exist, it was consumed (approved/rejected)
-      if (!entry) {
-        // The entry was consumed by approve/reject handler
-        return { status: 'approved' }; // Caller should check actual result from approve handler
-      }
-
-      // Check if status changed (shouldn't happen since we consume on resolution, but handle it)
-      if (entry.status === 'approved') {
-        return { status: 'approved', entry };
-      }
-      if (entry.status === 'rejected') {
-        return { status: 'rejected', entry };
-      }
-
-      // Still pending - wait and poll again
-      await new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(resolve, pollIntervalMs);
-        if (options.abortSignal) {
-          options.abortSignal.addEventListener(
-            'abort',
-            () => {
-              clearTimeout(timeout);
-              reject(new Error('Aborted'));
-            },
-            { once: true }
-          );
+    try {
+      while (true) {
+        // Check for abort signal
+        if (options.abortSignal?.aborted) {
+          return { status: 'aborted' };
         }
-      }).catch(() => {
-        // Aborted - will be handled in next iteration
-      });
+
+        const entry = this.pendingApprovals.get(toolExecutionId);
+
+        // If entry doesn't exist, it was consumed (approved/rejected)
+        if (!entry) {
+          // The entry was consumed by approve/reject handler
+          return { status: 'approved' }; // Caller should check actual result from approve handler
+        }
+
+        // Check if status changed (shouldn't happen since we consume on resolution, but handle it)
+        if (entry.status === 'approved') {
+          return { status: 'approved', entry };
+        }
+        if (entry.status === 'rejected') {
+          return { status: 'rejected', entry };
+        }
+
+        // Still pending - wait and poll again
+        await new Promise<void>((resolve, reject) => {
+          const timeout = setTimeout(resolve, pollIntervalMs);
+          if (options.abortSignal) {
+            options.abortSignal.addEventListener(
+              'abort',
+              () => {
+                clearTimeout(timeout);
+                reject(new Error('Aborted'));
+              },
+              { once: true }
+            );
+          }
+        }).catch(() => {
+          // Aborted - will be handled in next iteration
+        });
+      }
+    } finally {
+      // Always unregister when done polling
+      this.activePollers.delete(toolExecutionId);
     }
   }
 }

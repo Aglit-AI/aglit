@@ -1128,7 +1128,7 @@ type ChatDialogController = {
   sessionMessages: SessionConversation['messages'];
   approvalToolName: string;
   handleApproveTool: (toolExecutionId: string, options?: { silent?: boolean }) => Promise<void>;
-  handleRejectTool: (toolExecutionId: string) => Promise<void>;
+  handleRejectTool: (toolExecutionId: string, reason?: string) => Promise<void>;
   handleSendMessage: (options?: { attachment?: AttachmentPayload | null }) => Promise<void>;
   handleExamplePhraseClick: (phrase: string) => void;
   resetAndClose: () => void;
@@ -1768,6 +1768,37 @@ export function useChatDialogController({
         appendPendingMessages(normalized.id);
       }
       rebuildConversationFromEvents(normalized.id);
+
+      // Restore pending tool approval from server-loaded conversation
+      // Only restore if this is the current session being viewed and the paused action is still pending
+      // This ensures we show the approval dialog when reopening a session with a pending approval
+      if (
+        options?.fromServer &&
+        sessionIdRef.current === normalized.id &&
+        normalized.pausedAction &&
+        normalized.pausedAction.status === 'pending'
+      ) {
+        const restoredAction: SessionPausedAction = {
+          ...normalized.pausedAction,
+          createdAt: ensureDate(normalized.pausedAction.createdAt),
+          updatedAt: normalized.pausedAction.updatedAt
+            ? ensureDate(normalized.pausedAction.updatedAt)
+            : undefined,
+        };
+        setPendingToolApproval(restoredAction);
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          sessionDebugLog(() => [
+            '🔄 [ChatDialogController] Restored pending tool approval from server:',
+            {
+              actionId: restoredAction.id,
+              toolName: restoredAction.tool?.name,
+              status: restoredAction.status,
+              sessionId: normalized.id,
+            },
+          ]);
+        }
+      }
+
       processedEventCountsRef.current[normalized.id] = 0;
       delete liveProcessedEventBufferRef.current[normalized.id];
       applySnapshotsToLiveStreamStore(
@@ -2503,30 +2534,15 @@ export function useChatDialogController({
           method: 'POST',
           path,
         });
-        // Don't clear pendingToolApproval here - wait for paused_action_resolved event
-        // setPendingToolApproval(null);
-        // setApprovingToolId(null);
-
-        // Set a timeout to clear the approving state if no event is received
-        // This handles cases where the event fails to arrive (network issues, backend errors, etc.)
-        if (approvalTimeoutRef.current) {
-          clearTimeout(approvalTimeoutRef.current);
-        }
-        approvalTimeoutRef.current = setTimeout(() => {
-          console.warn(
-            '⚠️ [ChatDialogController] Approval timeout - no paused_action_resolved event received'
-          );
-          setApprovingToolId(null);
-          setPendingToolApproval(null);
-          if (!silent) {
-            showError(
-              'Tool execution timed out. The approval may have been processed but no response was received.'
-            );
-          }
-        }, 60000); // 60 second timeout
+        // Clear pending approval immediately after API success.
+        // The tool executes in the background and results will appear in the session.
+        // Previously we waited for paused_action_resolved SSE event, but after app restart
+        // the session isn't in the active registry so the event never arrives.
+        setApprovingToolId(null);
+        setPendingToolApproval(null);
 
         if (!silent) {
-          info('Tool approved. Waiting for results…');
+          info('Tool approved. Executing…');
         }
       } catch (error) {
         console.error('❌ Failed to approve tool', error);
@@ -2549,7 +2565,7 @@ export function useChatDialogController({
   );
 
   const handleRejectTool = useCallback(
-    async (toolExecutionId: string) => {
+    async (toolExecutionId: string, reason?: string) => {
       if (!pendingToolApproval) return;
       try {
         setPendingToolApproval(null);
@@ -2560,7 +2576,7 @@ export function useChatDialogController({
         await api.call({
           method: 'POST',
           path,
-          body: { reason: 'User rejected the request.' },
+          body: { reason: reason?.trim() || undefined },
         });
         info('Tool rejected. You can continue with a follow-up message.');
       } catch (error) {

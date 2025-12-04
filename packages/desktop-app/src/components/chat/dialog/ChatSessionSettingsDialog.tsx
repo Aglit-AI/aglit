@@ -4,6 +4,7 @@ import { Switch } from '@headlessui/react';
 import { Download } from 'lucide-react';
 
 import { Dialog } from '../../Dialog';
+import { stripPastedTags } from '../PastedContentInput';
 
 export type ChatSessionSettingsTab = 'details' | 'session' | 'tools' | 'profiles';
 /** @deprecated Use ChatSessionSettingsTab instead */
@@ -90,13 +91,13 @@ export function ChatSessionSettingsDialog({
   const displaySessionId = sessionId ?? 'Unavailable';
 
   // Local state for chat title editing
-  const [localTitle, setLocalTitle] = useState(chatTitle ?? '');
+  const [localTitle, setLocalTitle] = useState(stripPastedTags(chatTitle ?? ''));
   const [titleDirty, setTitleDirty] = useState(false);
 
   // Sync local title when chatTitle prop changes (e.g., after save)
   useEffect(() => {
     if (!titleDirty) {
-      setLocalTitle(chatTitle ?? '');
+      setLocalTitle(stripPastedTags(chatTitle ?? ''));
     }
   }, [chatTitle, titleDirty]);
 

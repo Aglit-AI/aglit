@@ -2302,6 +2302,7 @@ async function initializeServices() {
       // Create and mount the desktop session router
       const desktopSessionRouter = createDesktopSessionRouter({
         desktopService,
+        desktopCapturerService,
       });
 
       // Create and mount the terminal profile router

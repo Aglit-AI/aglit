@@ -83,6 +83,14 @@ const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
 
 const PROVIDER_OPTIONS: Provider[] = ['claude', 'codex', 'gemini', 'qwen'];
 
+// Strip <x_aglit_ai_pasted> tags from text (used in chat input for pill rendering)
+const stripPastedTags = (text: string): string => {
+  if (!text) return text;
+  return text
+    .replace(/<x_aglit_ai_pasted>/g, '')
+    .replace(/<\/x_aglit_ai_pasted>/g, '');
+};
+
 const PROVIDER_ICONS: Record<Provider, string> = {
   claude: '/anthropic.png',
   codex: '/chat-gpt.png',
@@ -1235,7 +1243,7 @@ export function AppPortalHomePage() {
                               {conversation.title || conversation.agentName || 'Untitled chat'}
                             </p>
                             <p className="mt-1 line-clamp-2 text-sm text-slate-400">
-                              {conversation.preview || 'Continue the conversation from any device.'}
+                              {stripPastedTags(conversation.preview || '') || 'Continue the conversation from any device.'}
                             </p>
                             <p className="mt-2 text-xs text-slate-500">
                               {conversation.agentName} •{' '}

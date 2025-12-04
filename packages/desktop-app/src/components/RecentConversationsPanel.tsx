@@ -25,6 +25,7 @@ import api from '../hooks/api';
 import { useToast } from '../hooks/useToast';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { ActiveSessionEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import { stripPastedTags } from './chat/PastedContentInput';
 import { Dialog } from './Dialog';
 
 // ActivePausedAction type for tool approvals
@@ -718,7 +719,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         messageCount: 0,
         toolExecutionCount: 0,
         hasErrors: false,
-        preview: result.snippet.replace(/<\/?mark>/g, ''), // Strip HTML tags
+        preview: stripPastedTags(result.snippet.replace(/<\/?mark>/g, '')), // Strip HTML and pasted tags
       };
 
       const context: RecentConversationContext = {
@@ -849,7 +850,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   <div
                     className="text-[10px] text-slate-400/80 line-clamp-2 pl-5"
                     dangerouslySetInnerHTML={{
-                      __html: result.snippet
+                      __html: stripPastedTags(result.snippet)
                         .replace(
                           /<mark>/g,
                           '<span class="bg-yellow-500/30 text-yellow-200 rounded px-0.5">'
@@ -979,7 +980,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       </div>
                       {summary.preview && (
                         <div className="text-[10px] text-slate-400/80 line-clamp-2">
-                          {summary.preview}
+                          {stripPastedTags(summary.preview)}
                         </div>
                       )}
                       {summary.hasErrors && (

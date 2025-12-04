@@ -13,11 +13,16 @@ const fs = require('fs');
 const { spawn } = require('child_process');
 const path = require('path');
 
+const { execSync } = require('child_process');
+
 const ROOT_DIR = path.join(__dirname, '..');
 const DESKTOP_APP_DIR = path.join(ROOT_DIR, 'packages', 'desktop-app');
 const API_DIR = path.join(DESKTOP_APP_DIR, 'api');
 const API_DIST_INDEX = path.join(API_DIR, 'dist', 'index.js');
 const API_TSBUILDINFO = path.join(API_DIR, 'tsconfig.tsbuildinfo');
+
+// Ports used by dev servers that should be cleaned up before starting
+const DEV_PORTS = [5174, 6173, 49117, 8787, 8788];
 
 
 // Color codes for console output
@@ -184,10 +189,54 @@ function ensureApiEmitReadiness() {
   }
 }
 
+/**
+ * Kill any processes using dev ports to ensure clean startup
+ */
+function cleanupDevPorts() {
+  log('🧹 Cleaning up dev ports...', colors.yellow);
+  let killedAny = false;
+
+  for (const port of DEV_PORTS) {
+    try {
+      const pids = execSync(`lsof -ti:${port}`, { encoding: 'utf-8', stdio: 'pipe' })
+        .trim()
+        .split('\n')
+        .filter(Boolean);
+
+      if (pids.length > 0) {
+        execSync(`kill ${pids.join(' ')}`, { stdio: 'ignore' });
+        log(`  ✓ Killed processes on port ${port}`, colors.green);
+        killedAny = true;
+      }
+    } catch {
+      // Port not in use or lsof failed - both are fine
+    }
+  }
+
+  // Also kill any stale Electron dev processes
+  try {
+    execSync('pkill -f "electron dist-electron"', { stdio: 'ignore' });
+    log('  ✓ Killed stale Electron dev processes', colors.green);
+    killedAny = true;
+  } catch {
+    // No processes found
+  }
+
+  if (!killedAny) {
+    log('  ✓ No stale processes found', colors.green);
+  }
+
+  // Brief delay to let ports release
+  return new Promise(resolve => setTimeout(resolve, 500));
+}
+
 async function main() {
   log('🚀 Starting Development Watch with Dependency Management', colors.bright);
 
   try {
+    // Clean up any stale dev processes first
+    await cleanupDevPorts();
+
     await runCommand('node', ['scripts/sync-agent-interface.js'], ROOT_DIR, 'AGENT-INTERFACE-SYNC');
     await runCommand('node', ['scripts/sync-tool-interface.js'], ROOT_DIR, 'TOOL-INTERFACE-SYNC');
     await runCommand('node', ['scripts/sync-task-interface.js'], ROOT_DIR, 'TASK-INTERFACE-SYNC');

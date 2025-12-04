@@ -2120,6 +2120,8 @@ export class AgentManagementService {
         hiddenFromConversation: hideToolExecutionFromConversation,
         hidden_from_conversation: hideToolExecutionFromConversation,
         source: toolSource,
+        displayName: tool.displayName,
+        resolvedToolId: tool.id,
       };
       baseMetadataForNonStreaming = baseMetadata;
 
@@ -3250,6 +3252,10 @@ export class AgentManagementService {
     // Check if we have an SSE response stored for this approval
     const sseResponse = this.sseResponseRegistry.get(toolExecutionId);
 
+    // Check if there's an active poller (waitForApprovalResolution) waiting for this approval
+    // If so, that path will handle execution - we should NOT execute here to avoid duplicates
+    const hasActivePoller = this.toolApprovalService.hasActivePoller(toolExecutionId);
+
     verboseLog(
       '▶️ [AgentManagementService] Paused action approved, executing tool in background:',
       {
@@ -3260,8 +3266,23 @@ export class AgentManagementService {
         hasSSEResponse: !!sseResponse,
         sseResponseWritableEnded: sseResponse?.writableEnded,
         timeoutSeconds: toolTimeoutSeconds ?? null,
+        hasActivePoller,
+        skipExecution: hasActivePoller,
       }
     );
+
+    // If there's an active poller, skip execution here - the polling path will handle it
+    if (hasActivePoller) {
+      verboseLog(
+        '⏭️ [AgentManagementService] Skipping tool execution - active poller will handle it:',
+        { toolExecutionId, toolName: resolvedToolId }
+      );
+      // Return a placeholder result - the actual result will be handled by executeAgentTool
+      return {
+        content: [{ type: 'text', text: 'Tool execution delegated to polling handler' }],
+        isError: false,
+      };
+    }
 
     // Execute tool asynchronously in background - don't block the approval response
     void (async () => {
@@ -3630,6 +3651,21 @@ export class AgentManagementService {
       };
 
       fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
+
+      // If user provided a rejection reason, add it as a user message so the LLM can see it
+      if (rejection.reason && rejection.reason.trim()) {
+        const userMessage = {
+          role: 'user',
+          content: rejection.reason.trim(),
+          timestamp: rejection.rejectedAt,
+          metadata: {
+            source: 'tool_rejection_reason',
+            toolExecutionId: rejection.toolExecutionId,
+            toolName,
+          },
+        };
+        fs.appendFileSync(conversationLogPath, JSON.stringify(userMessage) + '\n', 'utf-8');
+      }
 
       const toolUseDir = path.join(sessionPath, 'tool-use');
       if (!fs.existsSync(toolUseDir)) {

@@ -54,6 +54,14 @@ const CHATS_PAGE_SIZE = 20;
 const SCROLL_THRESHOLD_PX = 160;
 const ROOT_AGENT_ID = 'root-agent';
 
+// Strip <x_aglit_ai_pasted> tags from text (used in chat input for pill rendering)
+const stripPastedTags = (text: string): string => {
+  if (!text) return text;
+  return text
+    .replace(/<x_aglit_ai_pasted>/g, '')
+    .replace(/<\/x_aglit_ai_pasted>/g, '');
+};
+
 /**
  * Animated bouncing dots indicator for active sessions
  */
@@ -468,7 +476,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
                       <div className="flex-1 min-w-0">
                         <h3 className="font-semibold text-white truncate">{result.title}</h3>
                         <p className="text-sm text-gray-500 line-clamp-2 mt-1">
-                          {result.snippet.replace(/<\/?mark>/g, '')}
+                          {stripPastedTags(result.snippet.replace(/<\/?mark>/g, ''))}
                         </p>
                         <div className="flex items-center gap-2 text-xs text-gray-500 mt-2">
                           <span>{result.agentId}</span>
@@ -542,7 +550,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
 
                   {conversation.preview && (
                     <p className="text-sm text-gray-500 line-clamp-2 mb-2 ml-6">
-                      {conversation.preview}
+                      {stripPastedTags(conversation.preview)}
                     </p>
                   )}
 

@@ -457,7 +457,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
 
     const identifier = appName || bundleId || 'Application';
 
-    // Capture screenshot for opened app (vision analysis disabled - view_app handles that)
+    // Capture screenshot for opened app
     let screenshotCapture = null;
     if (bundleId && context) {
       const screenshotStart = Date.now();
@@ -465,7 +465,6 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
         screenshotCapture = await this.captureApplicationScreenshot(bundleId, context, {
           appName: identifier,
           format: 'webp',
-          generateVision: false, // Disable vision - view_app tool will handle it
         });
         console.log(
           `[PERF] open_app: Screenshot capture completed in ${Date.now() - screenshotStart}ms`
@@ -513,7 +512,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
       },
     ];
 
-    // Add screenshot and vision resource_links if captured
+    // Add screenshot resource link if captured
     if (screenshotCapture) {
       const screenshotUri =
         screenshotCapture.screenshotSessionAssetUri ??
@@ -536,7 +535,6 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
         },
       });
 
-      // Vision analysis is disabled for open_app - use view_app tool for UI element inspection
     }
 
     return {

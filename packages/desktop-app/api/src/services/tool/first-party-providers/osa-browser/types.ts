@@ -1,5 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../tool-provider-types';
+import type { BrowserAppleScriptCommands as CoreBrowserAppleScriptCommands } from '../../../core/osa-browser-commands';
 
 /**
  * Supported browsers for OSA automation
@@ -123,34 +124,7 @@ export interface OSABrowserTool {
   execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult>;
 }
 
-/**
- * Browser-specific AppleScript commands
- */
-export interface BrowserAppleScriptCommands {
-  /** Open URL in active tab */
-  navigateTo: (url: string) => string;
-  /** Get current URL */
-  getUrl: () => string;
-  /** Get page title */
-  getTitle: () => string;
-  /** Execute JavaScript */
-  executeJs: (code: string) => string;
-  /** Get tab list */
-  getTabs: () => string;
-  /** Create new tab */
-  newTab: (url?: string) => string;
-  /** Close current tab */
-  closeTab: () => string;
-  /** Switch to tab by index */
-  switchTab: (index: number) => string;
-  /** Activate/focus browser */
-  activate: () => string;
-  /** Check if loading */
-  isLoading: () => string;
-  /** Enable JS from Apple Events (Chrome only) */
-  enableJsAccess?: () => string;
-}
-
+export type BrowserAppleScriptCommands = CoreBrowserAppleScriptCommands;
 /**
  * Security options for OSA browser sessions
  */

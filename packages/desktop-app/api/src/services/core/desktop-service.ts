@@ -9,6 +9,7 @@ import { IDesktopAutomation } from '../tool/first-party-providers/desktop/platfo
 import { LinuxDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/linux/LinuxDesktopAutomation';
 import { MacOSDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/macos/MacOSDesktopAutomation';
 import { WindowsDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/windows/WindowsDesktopAutomation';
+import { getAppIconBase64 } from '../../utils/app-icon-service';
 import {
   AccessibilityTreeRequest,
   AccessibilityTreeResponse,
@@ -43,14 +44,23 @@ type DesktopStreamCaptureTarget =
       windowName?: string;
     };
 
+/** Stream identity fields including optional icon */
+interface StreamIdentity {
+  appId: string;
+  appName: string;
+  appIcon?: string | null;
+  windowId: string;
+  windowName: string;
+}
+
 /**
- * Derive stream identity fields from capture target
+ * Derive stream identity fields from capture target (async to support icon fetching)
  */
-const deriveStreamIdentity = (
+const deriveStreamIdentity = async (
   target: DesktopStreamCaptureTarget | undefined,
   streamType: 'desktop' | 'app',
   label?: string
-): { appId: string; appName: string; windowId: string; windowName: string } => {
+): Promise<StreamIdentity> => {
   if (!target) {
     // Fallback when no target specified
     return {
@@ -75,10 +85,13 @@ const deriveStreamIdentity = (
     };
   }
 
-  // App target
+  // App target - fetch icon
+  const appIcon = await getAppIconBase64(target.bundleId).catch(() => null);
+
   return {
     appId: target.bundleId,
     appName: target.appName || target.bundleId.split('.').pop() || 'App',
+    appIcon,
     windowId: String(target.windowId),
     windowName: target.windowName || target.appName || label || 'Window',
   };
@@ -104,6 +117,7 @@ export class DesktopService {
   private readonly desktopStreamLabels = new Map<string, string>();
   private readonly desktopStreamCaptureLoopHandles = new Map<string, NodeJS.Timeout | null>();
   private readonly streamLastActivity = new Map<string, number>();
+  private readonly pausedDesktopStreams = new Set<string>();
   // Per-stream capture interval override (key: streamKey, value: intervalMs)
   private readonly streamCaptureIntervals = new Map<string, number>();
   private automation: IDesktopAutomation;
@@ -234,13 +248,14 @@ export class DesktopService {
     if (!wasActive) {
       this.activeDesktopStreams.add(key);
 
-      const identity = deriveStreamIdentity(params.captureTarget, streamType, params.label);
+      const identity = await deriveStreamIdentity(params.captureTarget, streamType, params.label);
 
       // Publish event without frame text - the UI will show a loading spinner
       await this.liveStreamControllerService.publishEvent(params.agentId, params.sessionId, {
         streamId: params.streamId,
         appId: identity.appId,
         appName: identity.appName,
+        appIcon: identity.appIcon,
         windowId: identity.windowId,
         windowName: identity.windowName,
         timestamp: Date.now(),
@@ -259,6 +274,7 @@ export class DesktopService {
           streamId: params.streamId,
           appId: identity.appId,
           appName: identity.appName,
+          appIcon: identity.appIcon,
           windowId: identity.windowId,
           windowName: identity.windowName,
           timestamp: now,
@@ -357,7 +373,7 @@ export class DesktopService {
     // Get capture target to derive identity
     const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
     const captureTarget = this.desktopStreamCaptureTargets.get(key);
-    const identity = deriveStreamIdentity(captureTarget, streamType, label);
+    const identity = await deriveStreamIdentity(captureTarget, streamType, label);
 
     // Update windowName from metadata if we have more specific info
     const windowName =
@@ -375,6 +391,7 @@ export class DesktopService {
       agentId,
       appId: identity.appId,
       appName: identity.appName,
+      appIcon: identity.appIcon,
       windowId: identity.windowId,
       windowName,
       timestamp,
@@ -394,6 +411,7 @@ export class DesktopService {
         agentId,
         appId: identity.appId,
         appName: identity.appName,
+        appIcon: identity.appIcon,
         windowId: identity.windowId,
         windowName: identity.windowName,
         timestamp,
@@ -426,7 +444,7 @@ export class DesktopService {
 
     const captureTarget = this.desktopStreamCaptureTargets.get(key);
     const label = this.desktopStreamLabels.get(key);
-    const identity = deriveStreamIdentity(captureTarget, streamType, label);
+    const identity = await deriveStreamIdentity(captureTarget, streamType, label);
 
     // Log current state before cleanup
     const hadActiveStream = this.activeDesktopStreams.has(key);
@@ -440,6 +458,7 @@ export class DesktopService {
     this.desktopStreamCaptureTargets.delete(key);
     this.streamLastActivity.delete(key); // Cleanup activity tracking
     this.desktopStreamLabels.delete(key);
+    this.pausedDesktopStreams.delete(key);
     await this.stopDesktopCaptureForStream(key);
 
     console.log(`   ✅ Cleaned up state for ${streamId}`);
@@ -452,6 +471,7 @@ export class DesktopService {
       agentId,
       appId: identity.appId,
       appName: identity.appName,
+      appIcon: identity.appIcon,
       windowId: identity.windowId,
       windowName: identity.windowName,
       timestamp: Date.now(),
@@ -470,6 +490,7 @@ export class DesktopService {
         agentId,
         appId: identity.appId,
         appName: identity.appName,
+        appIcon: identity.appIcon,
         windowId: identity.windowId,
         windowName: identity.windowName,
         timestamp: now,
@@ -545,6 +566,73 @@ export class DesktopService {
     }
 
     console.log(`✅ [DesktopService] Finished stopping streams for session ${sessionId}`);
+  }
+
+  /**
+   * Pause desktop/app capture streams for a session without emitting "ended" events.
+   * This is used when a session is temporarily paused (e.g., waiting for tool approval)
+   * so we can resume streaming later without rebuilding identity metadata.
+   */
+  async pauseDesktopStreamsForSession(agentId: string, sessionId: string): Promise<void> {
+    const prefix = `${agentId}:${sessionId}:`;
+    const targets = Array.from(this.activeDesktopStreams).filter(key => key.startsWith(prefix));
+
+    if (!targets.length) {
+      verboseLog(
+        `⏸️  [DesktopService] No active desktop streams to pause for session ${sessionId}`
+      );
+      return;
+    }
+
+    console.log(
+      `⏸️ [DesktopService] Pausing ${targets.length} desktop stream(s) for session ${sessionId}`
+    );
+
+    for (const key of targets) {
+      await this.stopDesktopCaptureForStream(key);
+      this.pausedDesktopStreams.add(key);
+    }
+  }
+
+  /**
+   * Resume capture loops that were previously paused for a session.
+   */
+  async resumeDesktopStreamsForSession(agentId: string, sessionId: string): Promise<void> {
+    const prefix = `${agentId}:${sessionId}:`;
+    const pausedKeys = Array.from(this.pausedDesktopStreams).filter(key =>
+      key.startsWith(prefix)
+    );
+
+    if (!pausedKeys.length) {
+      verboseLog(
+        `▶️  [DesktopService] No paused desktop streams to resume for session ${sessionId}`
+      );
+      return;
+    }
+
+    console.log(
+      `▶️ [DesktopService] Resuming ${pausedKeys.length} desktop stream(s) for session ${sessionId}`
+    );
+
+    for (const key of pausedKeys) {
+      this.pausedDesktopStreams.delete(key);
+      const streamId = key.slice(prefix.length);
+      const target = this.desktopStreamCaptureTargets.get(key);
+      if (!streamId || !target) {
+        continue;
+      }
+
+      const streamType: 'desktop' | 'app' = target.type === 'app' ? 'app' : 'desktop';
+      const label = this.desktopStreamLabels.get(key) || (streamType === 'app' ? 'App' : 'Desktop');
+
+      void this.startDesktopStreamCaptureLoop({
+        agentId,
+        sessionId,
+        streamId,
+        streamType,
+        label,
+      });
+    }
   }
 
   /**
@@ -797,6 +885,15 @@ export class DesktopService {
       this.desktopStreamCaptureLoopHandles.delete(key);
       this.desktopStreamCaptureTargets.delete(key);
       this.activeDesktopStreams.delete(key);
+      this.pausedDesktopStreams.delete(key);
+      return;
+    }
+
+    if (this.pausedDesktopStreams.has(key)) {
+      verboseLog(
+        `⏸️  [DesktopService] Capture loop exiting for ${params.streamId} (session temporarily paused)`
+      );
+      this.desktopStreamCaptureLoopHandles.delete(key);
       return;
     }
 
@@ -806,14 +903,37 @@ export class DesktopService {
         `🛑 [DesktopService] Capture loop exiting for ${params.streamId} (no target found at start)`
       );
       this.desktopStreamCaptureLoopHandles.delete(key);
+      this.pausedDesktopStreams.delete(key);
       return;
     }
 
     const scheduleNextRun = () => {
+      if (this.pausedDesktopStreams.has(key)) {
+        verboseLog(
+          `⏸️  [DesktopService] Capture loop for ${params.streamId} is paused; skipping next run`
+        );
+        this.desktopStreamCaptureLoopHandles.delete(key);
+        return;
+      }
+
       // Use per-stream interval if set, otherwise use default
       const intervalMs =
         this.streamCaptureIntervals.get(key) ?? DesktopService.STREAM_CAPTURE_INTERVAL_MS;
       const timeout = setTimeout(() => {
+        if (this.pausedDesktopStreams.has(key)) {
+          verboseLog(
+            `⏸️  [DesktopService] Capture loop for ${params.streamId} paused before restart`
+          );
+          this.desktopStreamCaptureLoopHandles.delete(key);
+          return;
+        }
+        if (!isSessionActive(params.sessionId)) {
+          console.log(
+            `🛑 [DesktopService] Skipping capture restart for ${params.streamId} (session inactive)`
+          );
+          this.desktopStreamCaptureLoopHandles.delete(key);
+          return;
+        }
         void this.runDesktopStreamCaptureLoop(params);
       }, intervalMs);
       timeout.unref?.();
@@ -825,6 +945,7 @@ export class DesktopService {
       // Re-check if target still exists after async focus check (stream may have been stopped)
       if (!this.desktopStreamCaptureTargets.has(key)) {
         this.desktopStreamCaptureLoopHandles.delete(key);
+        this.pausedDesktopStreams.delete(key);
         return;
       }
       if (focusState === 'not_focused') {
@@ -884,6 +1005,7 @@ export class DesktopService {
         `🛑 [DesktopService] Capture loop exiting for ${params.streamId} (target removed during capture)`
       );
       this.desktopStreamCaptureLoopHandles.delete(key);
+      this.pausedDesktopStreams.delete(key);
       return;
     }
 

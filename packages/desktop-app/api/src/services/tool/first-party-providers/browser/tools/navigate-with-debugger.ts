@@ -170,8 +170,9 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
         ? Math.max(1000, Math.min(args.timeout_ms, timeoutCap))
         : timeoutCap;
 
-    // Always use Playwright (chrome runtime) for debugging - never OSA
-    // This ensures we have CDP access via page.context().newCDPSession()
+    // Always use Playwright (chrome runtime) for debugging - never OSA.
+    // Chrome refuses to expose CDP on real user profiles for security, so we
+    // need the isolated sandbox Playwright launches in order to attach.
     const navigationOptions: BrowserSecurityOptions = {
       browserProfileId: args.browserProfileId,
       displayNumber: args.displayNumber,

@@ -143,12 +143,8 @@ export class NavigateTool extends BaseBrowserTool {
       return { result, skipAutomaticCapture: true };
     }
 
-    let browserId = args.browserId ?? context?.browserId;
-    if (!browserId) {
-      // Generate a unique browser ID when none is provided to allow for isolated navigation
-      browserId = `browser-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-    }
-    browserId = this.normalizeBrowserId(browserId);
+    // Use deterministic browser ID to ensure consistency with view/execute tools
+    const browserId = this.getBrowserId(args, context);
     const contextSessionId = context?.sessionId;
     let sessionId = this.browserService.resolveSessionIdForAgent(
       agentId,

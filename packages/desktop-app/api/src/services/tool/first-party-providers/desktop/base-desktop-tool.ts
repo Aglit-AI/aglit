@@ -1,5 +1,4 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { container } from 'tsyringe';
 import { BaseTool } from '../base-tool';
 import { DesktopTool } from './types';
 import { ERROR_MESSAGES } from './constants';
@@ -18,7 +17,6 @@ import {
 } from '../../utils/session-desktop-artifacts';
 import { DEFAULT_PATHS } from './constants';
 import { DesktopWindow, DisplayInfo } from './types';
-import { ScreenVisionService, ScreenVisionPayload } from '../../../vision/screen-vision-service';
 import { deriveDesktopStreamId } from '../../../provider/support/tool-event-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -55,12 +53,6 @@ export function extractReasonFromArgs(args: Record<string, unknown>, defaultReas
   return fallback;
 }
 
-interface ScreenVisionAttachment {
-  indexPath: string;
-  sessionAssetUri?: string;
-  payload: ScreenVisionPayload;
-}
-
 /**
  * Format a stream label for app streams in the format "App Name: Window Title"
  * - If appName and windowTitle are different: "App Name: Window Title"
@@ -88,7 +80,6 @@ export function formatAppStreamLabel(
  * Base class for Desktop automation tools providing common functionality
  */
 export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
-  private screenVisionService?: ScreenVisionService;
   // Abstract getters that each tool must implement
   abstract get id(): string;
   abstract get description(): string;
@@ -141,8 +132,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       appName?: string;
       filename?: string;
       format?: 'webp' | 'png' | 'jpg';
-      generateVision?: boolean;
-      deferVision?: boolean;
       allowFocus?: boolean;
     }
   ): Promise<{
@@ -163,7 +152,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     screenshotPath: string;
     artifactPath: string;
     screenshotSessionAssetUri?: string;
-    vision?: ScreenVisionAttachment | null;
   } | null> {
     try {
       const format: 'webp' | 'png' | 'jpg' = options?.format ?? 'webp';
@@ -182,7 +170,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         filename: options?.filename,
         format,
         recordLatest: true,
-        generateVision: options?.generateVision,
         allowFocus: options?.allowFocus,
       });
 
@@ -208,8 +195,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       sessionDirs?: SessionDirectoryInfo | null;
       dimensions?: { width?: number; height?: number };
       quality?: number;
-      generateVision?: boolean;
-      deferVision?: boolean;
       allowFocus?: boolean;
     }
   ): Promise<{
@@ -230,7 +215,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     screenshotPath: string;
     artifactPath: string;
     screenshotSessionAssetUri?: string;
-    vision?: ScreenVisionAttachment | null;
   }> {
     const format: 'webp' | 'png' | 'jpg' = options?.format ?? 'webp';
     const bundleId = options?.bundleId ?? window.bundleId;
@@ -365,22 +349,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       },
     });
 
-    const shouldGenerateVision = options?.generateVision !== false; // Default to true
-    const vision = shouldGenerateVision
-      ? await this.generateVisionIndex(
-          {
-            screenshotPath,
-            artifactPath,
-            metadata: {
-              bundleId,
-              windowId: window.id,
-              appName,
-            },
-          },
-          { defer: options?.deferVision === true }
-        )
-      : null;
-
     return {
       outputPath,
       filename,
@@ -394,7 +362,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       screenshotPath,
       artifactPath,
       screenshotSessionAssetUri: this.toSessionAssetUri(screenshotPath),
-      vision: vision ?? undefined,
     };
   }
 
@@ -406,7 +373,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       format?: 'webp' | 'png' | 'jpg';
       recordLatest?: boolean;
       sessionDirs?: SessionDirectoryInfo | null;
-      generateVision?: boolean;
     }
   ): Promise<{
     outputPath: string;
@@ -422,7 +388,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     screenshotPath: string;
     artifactPath: string;
     screenshotSessionAssetUri?: string;
-    vision?: ScreenVisionAttachment | null;
   }> {
     if (process.platform !== 'darwin') {
       throw new Error('Display screenshots are currently only supported on macOS');
@@ -506,18 +471,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       },
     });
 
-    const shouldGenerateVision = options?.generateVision !== false; // Default to true
-    const vision = shouldGenerateVision
-      ? await this.generateVisionIndex({
-          screenshotPath,
-          artifactPath,
-          metadata: {
-            displayId: display.id,
-            bounds: display.bounds,
-          },
-        })
-      : null;
-
     return {
       outputPath,
       filename,
@@ -527,55 +480,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       screenshotPath,
       artifactPath,
       screenshotSessionAssetUri: this.toSessionAssetUri(screenshotPath),
-      vision: vision ?? undefined,
     };
-  }
-
-  protected async captureDesktopVisionSnapshots(
-    context?: ToolExecutionContext,
-    format: 'webp' | 'png' | 'jpg' = 'webp'
-  ): Promise<
-    Array<{
-      displayId: string;
-      bounds: { x: number; y: number; width: number; height: number };
-      screenshotPath: string;
-      screenshotSessionAssetUri?: string;
-      vision?: ScreenVisionAttachment | null;
-    }>
-  > {
-    try {
-      const displays = await this.desktopService.getDisplays();
-      const captures: Array<{
-        displayId: string;
-        bounds: { x: number; y: number; width: number; height: number };
-        screenshotPath: string;
-        screenshotSessionAssetUri?: string;
-        vision?: ScreenVisionAttachment | null;
-      }> = [];
-
-      for (const display of displays) {
-        try {
-          const capture = await this.captureDisplayScreenshot(display, context, {
-            format,
-            recordLatest: false,
-          });
-          captures.push({
-            displayId: display.id,
-            bounds: { ...capture.bounds },
-            screenshotPath: capture.screenshotPath,
-            screenshotSessionAssetUri: capture.screenshotSessionAssetUri,
-            vision: capture.vision ?? null,
-          });
-        } catch (error) {
-          console.warn('⚠️ [DesktopTool] Failed to capture desktop display for vision:', error);
-        }
-      }
-
-      return captures;
-    } catch (error) {
-      console.warn('⚠️ [DesktopTool] Unable to enumerate displays for vision capture:', error);
-      return [];
-    }
   }
 
   protected async captureMenuBarRegion(
@@ -660,15 +565,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
           toolId: this.id,
           region,
           displayId: targetDisplay.id,
-        },
-      });
-
-      await this.generateVisionIndex({
-        screenshotPath,
-        artifactPath,
-        metadata: {
-          region,
-          source: 'menu_bar',
         },
       });
 
@@ -797,98 +693,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   protected generateTimestampedFolderName(prefix: string = 'capture'): string {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     return `${prefix}-${stamp}`;
-  }
-
-  private getVisionService(): ScreenVisionService | null {
-    if (this.screenVisionService) {
-      return this.screenVisionService;
-    }
-    try {
-      this.screenVisionService = container.resolve(ScreenVisionService);
-      return this.screenVisionService;
-    } catch (error) {
-      console.warn('⚠️ [DesktopTool] ScreenVisionService unavailable:', error);
-      return null;
-    }
-  }
-
-  protected async generateVisionIndex(
-    params: {
-      screenshotPath: string;
-      artifactPath: string;
-      metadata?: Record<string, unknown>;
-    },
-    options?: { defer?: boolean }
-  ): Promise<ScreenVisionAttachment | null> {
-    const service = this.getVisionService();
-    if (!service || !params.screenshotPath || !params.artifactPath) {
-      return null;
-    }
-    const analyze = async (): Promise<ScreenVisionAttachment | null> => {
-      try {
-        const visionStart = performance.now();
-        const result = await service.analyzeScreenshot({
-          imagePath: params.screenshotPath,
-          outputDir: params.artifactPath,
-          metadata: params.metadata,
-        });
-        console.log(
-          `[Perf] Vision analysis (total) took ${(performance.now() - visionStart).toFixed(2)}ms`
-        );
-        if (!result) {
-          return null;
-        }
-        return {
-          indexPath: result.indexPath,
-          sessionAssetUri: this.toSessionAssetUri(result.indexPath),
-          payload: result.payload,
-        };
-      } catch (error) {
-        console.warn('⚠️ [DesktopTool] Vision analysis failed:', error);
-        return null;
-      }
-    };
-
-    if (!options?.defer) {
-      return await analyze();
-    }
-
-    const placeholderPayload: ScreenVisionPayload = {
-      version: 1,
-      generatedAt: new Date().toISOString(),
-      imagePath: params.screenshotPath,
-      imageSize: { width: 0, height: 0 },
-      elements: [],
-      analysisSummary: {
-        status: 'pending',
-        notes: ['Vision analysis running in the background. Refresh index.json for updates.'],
-      },
-      metadata: params.metadata,
-    };
-    const placeholderPath = path.join(params.artifactPath, 'index.json');
-    try {
-      await fs.promises.writeFile(
-        placeholderPath,
-        JSON.stringify(placeholderPayload, null, 2),
-        'utf8'
-      );
-    } catch (error) {
-      console.warn(
-        '⚠️ [DesktopTool] Failed to write deferred vision placeholder, falling back to synchronous analysis:',
-        error
-      );
-      return await analyze();
-    }
-
-    void analyze().catch(error => {
-      console.warn('⚠️ [DesktopTool] Deferred vision analysis failed:', error);
-    });
-
-    return {
-      indexPath: placeholderPath,
-      sessionAssetUri: this.toSessionAssetUri(placeholderPath),
-      payload: placeholderPayload,
-    };
   }
 
   /**

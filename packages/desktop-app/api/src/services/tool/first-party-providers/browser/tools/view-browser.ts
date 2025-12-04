@@ -107,7 +107,7 @@ export class BrowserViewTool extends BaseBrowserTool {
         `Stream ID: ${resolvedStreamId}`,
         resourceUri ? `File: ${resourceUri}` : 'File: (not available)',
         '',
-        'Skipped new screenshot/vision analysis by reusing the latest live stream frame.',
+        'Skipped new screenshot capture by reusing the latest live stream frame.',
       ];
 
       const content: CallToolResult['content'] = [
@@ -180,7 +180,7 @@ export class BrowserViewTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'Capture a fast browser screenshot (reuses live stream frame when available). Use this for quick visual verification without running vision analysis.';
+    return 'Capture a fast browser screenshot (reuses live stream frame when available). Use this for quick visual verification without launching a new capture.';
   }
 
   get shortDescription(): string {
@@ -261,7 +261,7 @@ export class BrowserViewTool extends BaseBrowserTool {
 
       sessionId = session.sessionId;
 
-      // Try to reuse the latest live stream frame to avoid expensive screenshot/vision work
+      // Try to reuse the latest live stream frame to avoid expensive screenshot captures
       let title = await session.page.title();
       let currentUrl = session.page.url();
       const reused = await this.tryReuseLiveStreamFrame({
@@ -469,7 +469,7 @@ export class BrowserViewTool extends BaseBrowserTool {
     const mimeType = 'image/png';
 
     const summaryLines = [
-      `📸 Browser screenshot captured (OSA)`,
+      `📸 Browser screenshot captured`,
       `URL: ${pageInfo.url}`,
       `Title: ${pageInfo.title}`,
       `Browser ID: ${browserId}`,

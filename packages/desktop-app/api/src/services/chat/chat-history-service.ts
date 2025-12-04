@@ -18,6 +18,7 @@ import { DefaultAgentService } from '../agent/default-agent-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PerformanceMetricsService } from '../core/performance-metrics-service';
 import { WarmSessionManager } from '../core/warm-session-manager';
+import { stripPastedTags } from '../../utils/text-utils';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -871,7 +872,8 @@ ${toolsList}
     const firstUserMessage = messages.find(m => m.role === 'user');
     if (firstUserMessage) {
       const askPrefixPattern = /^ask\s+[^,]+,\s*/i;
-      const originalContent = firstUserMessage.content?.trim() ?? '';
+      // Strip pasted content tags before processing
+      const originalContent = stripPastedTags(firstUserMessage.content?.trim() ?? '');
       const contentWithoutPrefix = originalContent.replace(askPrefixPattern, '').trim();
       const baseContent = contentWithoutPrefix || originalContent;
       const tokens = baseContent.split(/\s+/).filter(token => token.length > 0);

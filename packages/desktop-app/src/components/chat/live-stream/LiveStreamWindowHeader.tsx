@@ -15,6 +15,8 @@ export interface LiveStreamWindowHeaderProps {
   browserProfileId?: string;
   /** Optional app identifier (e.g., "Terminal", "Browser") - never truncated */
   appId?: string | null;
+  /** Optional app icon as base64 data URL */
+  appIcon?: string | null;
   /** Optional window title (e.g., path or page title) - truncated from left */
   windowTitle?: string | null;
   /** Optional subtitle (e.g., "Live preview", "Session ended") */
@@ -108,6 +110,7 @@ const ModeToggle = memo(function ModeToggle({
 export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   title,
   appId,
+  appIcon,
   windowTitle,
   subtitle,
   variant = 'full',
@@ -145,9 +148,20 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
     ? 'flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0 rounded-t-xl'
     : 'flex items-start justify-between border-b border-slate-800/70 px-4 py-3 cursor-default select-none rounded-t-2xl';
 
+  // Use appIcon from props, or try to get it from stream
+  const displayIcon = appIcon ?? stream?.appIcon;
+
   return (
     <div className={headerClasses}>
       <div className="flex min-w-0 flex-1 items-center gap-1.5" style={{ maxWidth: '66.67%' }}>
+        {/* App icon */}
+        {displayIcon && (
+          <img
+            src={displayIcon}
+            alt=""
+            className={`${isPreview ? 'h-4 w-4' : 'h-5 w-5'} shrink-0 object-contain`}
+          />
+        )}
         {/* Traffic light controls temporarily disabled
         {showControls && !isPreview && (
           <WindowControlButtons onClose={onClose} onMinimize={onMinimize} onExpand={onExpand} />
