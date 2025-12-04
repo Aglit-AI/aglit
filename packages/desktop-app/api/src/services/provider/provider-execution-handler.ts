@@ -620,7 +620,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
       const startTime = Date.now();
       const registryStreamId = streamId || actualSessionId;
 
-      const safeWrite = (event: Record<string, unknown>) => {
+      const safeWrite = (event: Record<string, unknown>): boolean => {
         const eventType = event?.type;
 
         // Debug logging for session_stop events
@@ -631,6 +631,8 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           console.log(`📝 [ProviderInvocationRouter] res.writableEnded: ${res.writableEnded}`);
         }
 
+        let delivered = false;
+
         try {
           if (!res.writableEnded) {
             res.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -639,6 +641,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 `✅ [ProviderInvocationRouter] Wrote session_stop to primary SSE response`
               );
             }
+            delivered = true;
           } else if (eventType === 'session_stop') {
             console.warn(
               `⚠️ [ProviderInvocationRouter] Could not write session_stop - res already ended`
@@ -650,13 +653,16 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
         // Broadcast to any additional subscribers
         try {
-          broadcastToSubscribers(registryStreamId, event);
+          const broadcasted = broadcastToSubscribers(registryStreamId, event);
+          delivered = delivered || broadcasted;
         } catch (broadcastError) {
           console.warn(
             '⚠️ [ProviderInvocationRouter] Failed to broadcast SSE event:',
             broadcastError
           );
         }
+
+        return delivered;
       };
 
       // Send start event
@@ -1022,7 +1028,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 );
               }
 
-              safeWrite({
+              const sessionStopDelivered = safeWrite({
                 type: 'session_stop',
                 success,
                 exitCode: code ?? 0,
@@ -1037,6 +1043,29 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                   ? 'Session ended without calling p1_system_finalize_task'
                   : undefined,
               });
+
+              if (shouldAutoContinue && !sessionStopDelivered) {
+                if (sessionPath) {
+                  void agentManagementService
+                    .autoContinueSessionAfterMissingFinalize({
+                      agentId,
+                      sessionId: actualSessionId,
+                      sessionPath,
+                      reason: 'Session ended without calling p1_system_finalize_task',
+                    })
+                    .catch(error => {
+                      console.warn(
+                        '⚠️ [ProviderInvocationRouter] Failed to auto-continue session:',
+                        error
+                      );
+                    });
+                } else {
+                  console.warn(
+                    '⚠️ [ProviderInvocationRouter] Unable to auto-continue missing finalize - unknown session path',
+                    { agentId, sessionId: actualSessionId }
+                  );
+                }
+              }
 
               // Send push notification for session completion
               const agentName = agentConfig?.name || agentId;

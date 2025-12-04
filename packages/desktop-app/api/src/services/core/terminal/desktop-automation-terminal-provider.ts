@@ -51,6 +51,7 @@ import type { StreamStateRepository } from '../../live-stream/stream-state-repos
 import { PathManager } from '../../../utils/path-manager';
 
 const execAsync = promisify(exec);
+const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 interface DesktopAutomationTerminalSession {
   sessionId: string;
@@ -189,6 +190,41 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
     }
   }
 
+  private supportsDesktopLaunch(app: ExternalTerminalApp): boolean {
+    return app === 'terminal' || app === 'iterm2';
+  }
+
+  private async waitForNewTerminalWindow(
+    bundleId: string,
+    previousIds: Set<string>,
+    timeoutMs: number = 5000
+  ): Promise<EnumeratedWindow | null> {
+    const deadline = Date.now() + Math.max(timeoutMs, 500);
+    while (Date.now() < deadline) {
+      const windows = await enumerateWindows({ bundleId });
+      const match = windows.find(window => !previousIds.has(window.id));
+      if (match) {
+        return match;
+      }
+      await delay(100);
+    }
+    return null;
+  }
+
+  private extractWindowNumber(window: EnumeratedWindow): number {
+    if (typeof window.windowNumber === 'number' && Number.isFinite(window.windowNumber)) {
+      return window.windowNumber;
+    }
+    const parts = window.id.split(':');
+    if (parts.length >= 2) {
+      const parsed = parseInt(parts[1], 10);
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+    return Date.now();
+  }
+
   /**
    * List all open terminal windows on the system
    */
@@ -295,30 +331,43 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
       throw new Error(`Unsupported terminal app: ${terminalApp}`);
     }
 
-    // Create new window
-    const windowIdStr = await this.runAppleScript(commands.createWindow());
-    const windowNumber = parseInt(windowIdStr, 10);
-
-    if (isNaN(windowNumber)) {
-      throw new Error(`Failed to create terminal window: received invalid window ID "${windowIdStr}"`);
-    }
-
-    // Wait for window to appear
-    await new Promise(resolve => setTimeout(resolve, 500));
-
-    // Find the window in the system window list
     const bundleId = getTerminalBundleId(terminalApp);
-    const windows = await enumerateWindows({ bundleId });
+    let matchedWindow: EnumeratedWindow | null = null;
+    let windowNumber: number | null = null;
 
-    // Try to match by window number or use first window
-    let matchedWindow = windows.find((w: EnumeratedWindow) => w.windowNumber === windowNumber);
-    if (!matchedWindow && windows.length > 0) {
-      // Fall back to frontmost or first window
-      matchedWindow = windows.find((w: EnumeratedWindow) => w.isFrontmost) || windows[0];
-    }
+    const useDesktopLaunch = this.supportsDesktopLaunch(terminalApp);
 
-    if (!matchedWindow) {
-      throw new Error('Could not find newly created terminal window');
+    if (useDesktopLaunch) {
+      const existing = await enumerateWindows({ bundleId });
+      const previousIds = new Set(existing.map(window => window.id));
+      await this.desktopService.openTerminalWindow({
+        workingDirectory: options?.workingDirectory,
+        terminalApp: terminalApp === 'iterm2' ? 'iterm2' : 'terminal',
+      });
+      matchedWindow = await this.waitForNewTerminalWindow(bundleId, previousIds);
+      if (!matchedWindow) {
+        throw new Error('Could not find newly created terminal window');
+      }
+      windowNumber = this.extractWindowNumber(matchedWindow);
+    } else {
+      const windowIdStr = await this.runAppleScript(commands.createWindow());
+      const parsedWindowNumber = parseInt(windowIdStr, 10);
+      if (isNaN(parsedWindowNumber)) {
+        throw new Error(
+          `Failed to create terminal window: received invalid window ID "${windowIdStr}"`
+        );
+      }
+      windowNumber = parsedWindowNumber;
+
+      await delay(500);
+      const windows = await enumerateWindows({ bundleId });
+      matchedWindow = windows.find((w: EnumeratedWindow) => w.windowNumber === parsedWindowNumber) ?? null;
+      if (!matchedWindow && windows.length > 0) {
+        matchedWindow = windows.find((w: EnumeratedWindow) => w.isFrontmost) ?? windows[0] ?? null;
+      }
+      if (!matchedWindow) {
+        throw new Error('Could not find newly created terminal window');
+      }
     }
 
     // Get PID for background input
@@ -336,7 +385,7 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
       bundleId,
       appName: getTerminalAppName(terminalApp),
       windowId: matchedWindow.id,
-      windowNumber,
+      windowNumber: windowNumber ?? undefined,
       title: matchedWindow.title,
       createdAt: new Date(),
       lastActivity: Date.now(),
@@ -346,8 +395,8 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
     this.sessions.set(sessionId, session);
     console.log(`🍎 [DesktopAutomationTerminalProvider] Created ${terminalApp} window with ID ${windowNumber} (PID: ${pid || 'unknown'})`);
 
-    // Change to working directory if specified
-    if (options?.workingDirectory) {
+    // Change to working directory if specified (DesktopService handles this when launching the window)
+    if (!useDesktopLaunch && options?.workingDirectory) {
       await this.type(sessionId, `cd "${options.workingDirectory}"\r`, { pressEnter: false });
     }
 

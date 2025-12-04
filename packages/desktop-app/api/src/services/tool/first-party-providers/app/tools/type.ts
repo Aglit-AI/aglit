@@ -204,25 +204,11 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
         const textProcessor = new AppleScriptTextProcessor();
         const processedText = textProcessor.process(text);
 
-        // Activate the app first (if we have a bundleId) - macOS only for now
-        if (bundleId && process.platform === 'darwin') {
-          try {
-            const activateScript = `tell application id "${bundleId}" to activate`;
-            await this.executeAppleScript(activateScript, 5000);
-            await new Promise(resolve => setTimeout(resolve, 100));
-          } catch (error: any) {
-            console.warn(
-              `⚠️  [AppType] Failed to activate app ${bundleId}:`,
-              error?.message || error
-            );
-          }
-        }
-
         // Send Escape before typing if dismissAutocomplete is enabled
         if (dismissAutocomplete) {
           console.log(`⌨️  [AppType] Sending Escape before typing to dismiss autocomplete`);
           try {
-            await this.sendEscapeKey();
+            await this.sendEscapeKey(bundleId);
             await new Promise(resolve => setTimeout(resolve, 100));
           } catch (error: any) {
             console.warn(
@@ -240,7 +226,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
           console.log(`⌨️  [AppType] Sending Escape after typing to dismiss autocomplete`);
           try {
             await new Promise(resolve => setTimeout(resolve, 100));
-            await this.sendEscapeKey();
+            await this.sendEscapeKey(bundleId);
           } catch (error: any) {
             console.warn(
               `⚠️  [AppType] Failed to send Escape after typing:`,
@@ -425,9 +411,16 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
   /**
    * Send Escape key to dismiss autocomplete popups
    */
-  private async sendEscapeKey(): Promise<void> {
-    // Escape key code is 53 in macOS
-    const script = `tell application "System Events" to key code 53`;
-    await this.executeAppleScript(script, 5000);
+  private async sendEscapeKey(bundleId?: string | null): Promise<void> {
+    if (!bundleId) {
+      console.warn('⚠️  [AppType] Cannot send Escape key without a bundleId context');
+      return;
+    }
+
+    try {
+      await this.desktopService.pressKey({ key: 'escape', bundleId });
+    } catch (error) {
+      console.warn('⚠️  [AppType] Failed to send Escape key:', error);
+    }
   }
 }

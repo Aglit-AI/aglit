@@ -3,7 +3,6 @@ import { FileStorageManager } from './file-storage-manager';
 import * as fs from 'fs';
 import * as path from 'path';
 import { DesktopService } from './desktop-service';
-import { deriveDesktopStreamId } from '../provider/support/tool-event-service';
 
 export interface SessionInitializationOptions {
   agentId: string;
@@ -61,23 +60,9 @@ export class SessionManager {
 
     // Auto-start default desktop stream
     try {
-      const displays = await this.desktopService.getDisplays();
-      const primaryDisplay = displays.find(d => d.primary) ?? displays[0];
-      if (primaryDisplay) {
-        const streamId = deriveDesktopStreamId(sessionId, { displayId: primaryDisplay.id });
-        await this.desktopService.ensureDesktopStreamStarted({
-          agentId,
-          sessionId,
-          streamId,
-          label: `Default Desktop (${primaryDisplay.id})`,
-          streamType: 'desktop',
-          captureTarget: { type: 'display', displayId: primaryDisplay.id },
-          alwaysOn: true,
-        });
-        console.log(
-          `🎥 [SessionManager] Auto-started desktop stream for display ${primaryDisplay.id}`
-        );
-      }
+      await this.desktopService.ensureDefaultDesktopStream(agentId, sessionId, {
+        alwaysOn: true,
+      });
     } catch (error) {
       console.warn(`⚠️ [SessionManager] Failed to auto-start desktop stream:`, error);
     }

@@ -11,6 +11,7 @@ import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import { PathManager } from '../../../../utils/path-manager';
 import { AgentManagementService } from '../../../agent/agent-management-service';
+import { readAgentMemories, writeAgentMemories } from '../../../agent/agent-memory-storage';
 import { buildSystemPromptWithAssets } from '../../../agent/agent-system-prompt-service';
 import { EvaluationStorageService } from '../../../agent/evaluation-storage-service';
 import {
@@ -19,12 +20,12 @@ import {
 } from '../../../chat/chat-orchestrator-service';
 import { SessionManager } from '../../../core/session-manager';
 import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
+import { TaskService } from '../../../task/task-service';
 import {
   ProviderTool,
   ToolExecutionContext,
   deriveProviderMetadata,
 } from '../../tool-provider-types';
-import { TaskService } from '../../../task/task-service';
 import { BaseTool } from '../base-tool';
 import { CreateChatTool } from './tools/create-chat-tool';
 import { CreateChatsTool } from './tools/create-chats-tool';
@@ -35,7 +36,6 @@ import { SpeakTool } from './tools/speak-tool';
 import { UpdateTaskTool } from './tools/update-task-tool';
 import { ViewTaskTool } from './tools/view-task-tool';
 import { WaitTool } from './tools/wait-tool';
-import { readAgentMemories, writeAgentMemories } from '../../../agent/agent-memory-storage';
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 
 /**
@@ -187,7 +187,7 @@ export class SystemToolsProvider {
           followUpSuggestions: {
             type: 'array',
             description:
-              'Optional list of follow-up actions (1-6 items) for the user to take after finalization.',
+              'Optional list of follow-up questions (1-6 items) that the user can ask after finalization.',
             minItems: 1,
             maxItems: MAX_FOLLOW_UP_SUGGESTIONS,
             items: {

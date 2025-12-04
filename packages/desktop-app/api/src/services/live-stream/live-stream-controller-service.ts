@@ -316,34 +316,36 @@ export class LiveStreamControllerService implements LiveStreamController {
     );
   }
 
-  private static isDesktopWindowId(value?: string | null): boolean {
-    if (typeof value !== 'string') {
-      return false;
-    }
-    const trimmed = value.trim();
+  private async resolveWindowIdentity(
+    windowId?: string | null,
+    agentId?: string | null,
+    sessionId?: string | null
+  ): Promise<WindowIdentity | null> {
+    const trimmed =
+      typeof windowId === 'string' && windowId.trim().length > 0 ? windowId.trim() : null;
     if (!trimmed) {
-      return false;
-    }
-    return /^window:\d+/i.test(trimmed);
-  }
-
-  private async resolveWindowIdentity(windowId?: string | null): Promise<WindowIdentity | null> {
-    if (!LiveStreamControllerService.isDesktopWindowId(windowId)) {
       return null;
     }
     try {
-      return await this.windowManagementService.getWindowIdentity(windowId!.trim());
+      const identity = await this.windowManagementService.getWindowIdentity(trimmed);
+      if (identity) {
+        return identity;
+      }
     } catch (error) {
       console.warn(
         `⚠️ [LiveStreamControllerService] Failed to resolve window identity for ${windowId}:`,
         error
       );
-      return null;
     }
+    return null;
   }
 
   private async populateEventIdentity(event: LiveStreamPublishPayload): Promise<void> {
-    const resolvedIdentity = await this.resolveWindowIdentity(event.windowId);
+    const resolvedIdentity = await this.resolveWindowIdentity(
+      event.windowId,
+      event.agentId,
+      event.sessionId
+    );
     if (resolvedIdentity) {
       event.appId = resolvedIdentity.appId || event.appId || resolvedIdentity.windowId;
       event.appName = resolvedIdentity.appName || event.appName || 'App';

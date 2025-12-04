@@ -7,7 +7,7 @@
  * Future: Could add Windows (PowerShell) and Linux (wmctrl) implementations.
  */
 
-import { singleton, container, inject } from 'tsyringe';
+import { singleton } from 'tsyringe';
 
 // Re-export interface types
 export {
@@ -18,9 +18,6 @@ export {
   ApplicationWindowInfo,
   RunningApplicationInfo,
   DesktopCaptureTarget,
-  IWindowRegistry,
-  WindowBinding,
-  WindowStreamRecord,
 } from './window-management-interface';
 import type {
   IWindowManagementService,
@@ -29,7 +26,6 @@ import type {
   WindowIdentity,
   RunningApplicationInfo,
   DesktopCaptureTarget,
-  WindowStreamRecord,
 } from './window-management-interface';
 import {
   JxaWindowManagementService,
@@ -43,9 +39,6 @@ import {
   getCachedAppIcon as jxaCachedAppIcon,
   clearAppIconCache as jxaClearAppIconCache,
 } from './jxa-window-management-service';
-import { WindowRegistry } from './window-registry';
-import { WindowStreamRegistry } from './window-stream-registry';
-
 /**
  * WindowManagementService - Platform-agnostic window management
  *
@@ -58,10 +51,7 @@ import { WindowStreamRegistry } from './window-stream-registry';
 export class WindowManagementService implements IWindowManagementService {
   private impl: IWindowManagementService;
 
-  constructor(
-    @inject(WindowRegistry) private readonly windowRegistry: WindowRegistry,
-    @inject(WindowStreamRegistry) private readonly windowStreamRegistry: WindowStreamRegistry
-  ) {
+  constructor() {
     // Currently only JXA implementation exists
     // Future: Select implementation based on platform
     this.impl = new JxaWindowManagementService();
@@ -99,65 +89,6 @@ export class WindowManagementService implements IWindowManagementService {
     this.impl.clearAppIconCache();
   }
 
-  // ---------------------------------------------------------------------------
-  // Window registry helpers (desktop capture targeting)
-  // ---------------------------------------------------------------------------
-
-  registerBrowserWindow(sessionId: string, browserType: string): void {
-    this.windowRegistry.registerSession(sessionId, browserType);
-  }
-
-  clearBrowserWindow(sessionId: string): void {
-    this.windowRegistry.clearSession(sessionId);
-  }
-
-  invalidateBrowserWindow(sessionId: string): void {
-    this.windowRegistry.invalidate(sessionId);
-  }
-
-  async getDesktopCaptureTargetForSession(
-    sessionId: string,
-    options?: { forceRefresh?: boolean }
-  ): Promise<DesktopCaptureTarget | null> {
-    return this.windowRegistry.getDesktopCaptureTarget(sessionId, options);
-  }
-
-  // ---------------------------------------------------------------------------
-  // Window stream registry helpers (live stream/session mapping)
-  // ---------------------------------------------------------------------------
-
-  async ensureWindowStreamSession(agentId: string, sessionId: string): Promise<void> {
-    await this.windowStreamRegistry.ensureSessionLoaded(agentId, sessionId);
-  }
-
-  async registerWindowStream(params: {
-    agentId: string;
-    sessionId: string;
-    browserId: string;
-    windowId: string;
-    streamId: string;
-    appId?: string;
-    appName?: string;
-    windowName?: string;
-  }): Promise<void> {
-    await this.windowStreamRegistry.registerStream(params);
-  }
-
-  getWindowIdForBrowser(agentId: string, sessionId: string, browserId: string): string | undefined {
-    return this.windowStreamRegistry.getWindowIdForBrowser(agentId, sessionId, browserId);
-  }
-
-  getWindowStreamRecord(
-    agentId: string,
-    sessionId: string,
-    windowId: string
-  ): WindowStreamRecord | null {
-    return this.windowStreamRegistry.getRecordForWindow(agentId, sessionId, windowId);
-  }
-
-  clearWindowStreamSession(agentId: string, sessionId: string): void {
-    this.windowStreamRegistry.clearSession(agentId, sessionId);
-  }
 }
 
 // =============================================================================

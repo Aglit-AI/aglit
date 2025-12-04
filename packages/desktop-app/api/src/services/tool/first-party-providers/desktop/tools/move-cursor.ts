@@ -40,7 +40,7 @@ export class MoveCursorTool extends BaseDesktopTool {
   }
 
   get autoExecute(): boolean {
-    return true;
+    return false;
   }
 
   get inputSchema() {

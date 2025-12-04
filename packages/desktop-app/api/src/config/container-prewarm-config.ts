@@ -33,16 +33,28 @@ const parseList = (value: string | undefined): string[] => {
     .filter(Boolean);
 };
 
+const forceDesktopPrewarm = process.env.AGLIT_DESKTOP_CONTAINER_PREWARM === '1';
+
 const defaultAgents = (() => {
   const envList = parseList(process.env.AGLIT_CONTAINER_WARM_AGENTS);
-  if (envList.length > 0) {
-    return envList;
+
+  if (forceDesktopPrewarm && !envList.includes('terminal-profile')) {
+    envList.push('terminal-profile');
   }
+
+  if (envList.length > 0) {
+    return Array.from(new Set(envList));
+  }
+
+  if (forceDesktopPrewarm) {
+    return ['terminal-profile'];
+  }
+
   return ['source-verifier-agent', 'root-agent', 'executive-assistant'];
 })();
 
 export const containerPrewarmConfig: ContainerPrewarmConfig = {
-  enabled: process.env.AGLIT_CONTAINER_WARM_ENABLED !== '0',
+  enabled: forceDesktopPrewarm || process.env.AGLIT_CONTAINER_WARM_ENABLED !== '0',
   warmContainersPerAgent: toNumber(process.env.AGLIT_CONTAINER_WARM_PER_AGENT, 1),
   defaultAgents,
   idleTtlMs: toNumber(process.env.AGLIT_CONTAINER_WARM_IDLE_TTL_MS, 5 * 60 * 1000),
@@ -57,6 +69,9 @@ export const containerPrewarmConfig: ContainerPrewarmConfig = {
 
 export const isContainerPrewarmEnabled = (): boolean => {
   // Check environment variable directly to handle runtime changes (e.g., CLI setting it to '0')
+  if (forceDesktopPrewarm) {
+    return true;
+  }
   if (process.env.AGLIT_CONTAINER_WARM_ENABLED === '0') {
     return false;
   }

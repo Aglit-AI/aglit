@@ -164,6 +164,7 @@ export interface BrowserProviderScreenshotOptions {
   format?: 'png' | 'jpeg' | 'jpg' | 'webp';
   quality?: number;
   fullPage?: boolean;
+  allowFocus?: boolean;
 }
 
 /**

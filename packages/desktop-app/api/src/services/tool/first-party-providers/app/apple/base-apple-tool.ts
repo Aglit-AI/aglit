@@ -30,10 +30,10 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
   abstract get desktopAppleBundleId(): string | undefined;
 
   /**
-   * Default autoExecute setting - read tools should be true, write tools should override to false
+   * Apple tools must explicitly opt-in to auto execution
    */
   get autoExecute(): boolean {
-    return true; // Default to true for read operations
+    return false;
   }
 
   abstract execute(args: any): Promise<CallToolResult>;

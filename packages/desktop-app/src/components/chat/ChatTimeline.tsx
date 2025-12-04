@@ -51,6 +51,41 @@ import {
 import { stripPastedTags } from './PastedContentInput';
 import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
 
+const preserveCodexMarkerText = (text: string): string => {
+  if (typeof text !== 'string' || text.length === 0) {
+    return '';
+  }
+
+  if (!text.includes('**<')) {
+    return text;
+  }
+
+  const markerPattern = /\*\*<(\/?[^<>]+)>\*\*/g;
+  return text.replace(markerPattern, (_match, inner) => `&lt;${inner}&gt;`);
+};
+
+const decodeCodexMarkersForPlainText = (text: string): string => {
+  if (typeof text !== 'string' || text.length === 0) {
+    return '';
+  }
+  if (!text.includes('&lt;')) {
+    return text;
+  }
+  return text.replace(/&lt;(\/?[^<>]+)&gt;/g, (_match, inner) => `<${inner}>`);
+};
+
+const stripCodexBoldWrapper = (text: string): string => {
+  if (typeof text !== 'string') {
+    return '';
+  }
+  const trimmed = text.trim();
+  const match = trimmed.match(/^\*\*([\s\S]+?)\*\*$/);
+  if (match) {
+    return match[1].trim();
+  }
+  return text;
+};
+
 const resolveToolExecutionKey = (execution: ToolExecutionRecord, fallback: string): string => {
   if (execution && typeof execution.id === 'string' && execution.id.trim().length > 0) {
     return execution.id.trim();
@@ -760,44 +795,6 @@ const doesExecutionMatchPendingApproval = (
   return false;
 };
 
-/**
- * Aggregate all tools from chain messages, deduplicating by tool execution key.
- */
-const aggregateToolsFromChain = (messages: AssistantChainMessage[]): ToolExecutionRecord[] => {
-  if (!messages || messages.length === 0) {
-    return [];
-  }
-
-  const aggregated: ToolExecutionRecord[] = [];
-  const seenKeys = new Set<string>();
-
-  messages.forEach(chainMessage => {
-    const toolList = Array.isArray(chainMessage.tools)
-      ? (chainMessage.tools as ToolExecutionRecord[])
-      : [];
-    toolList.forEach((tool, index) => {
-      if (!tool) {
-        return;
-      }
-      const key = resolveToolExecutionKey(
-        tool,
-        `${
-          chainMessage.timestamp instanceof Date
-            ? chainMessage.timestamp.getTime()
-            : chainMessage.timestamp
-        }-${index}`
-      );
-      if (seenKeys.has(key)) {
-        return;
-      }
-      seenKeys.add(key);
-      aggregated.push(tool);
-    });
-  });
-
-  return aggregated;
-};
-
 const collapseAssistantTimelineItems = (timelineItems: ChatTimelineItem[]): ChatTimelineItem[] => {
   if (!timelineItems || timelineItems.length === 0) {
     return timelineItems;
@@ -879,13 +876,12 @@ const collapseAssistantTimelineItems = (timelineItems: ChatTimelineItem[]): Chat
       ...message,
       tools: Array.isArray(message.tools) ? [...(message.tools as ToolExecutionRecord[])] : [],
     }));
-    const latestMessage = latestEntry.data as AssistantChainMessage;
-    // Aggregate all tools from the chain to show on the card
-    // This ensures tools don't disappear when new messages stream in
-    const aggregatedTools = aggregateToolsFromChain(chainSnapshots);
+    const latestSnapshot = chainSnapshots[chainSnapshots.length - 1];
+    if (!latestSnapshot) {
+      return;
+    }
     const decoratedMessage: AssistantMessageWithChain = {
-      ...latestMessage,
-      tools: aggregatedTools,
+      ...latestSnapshot,
       __assistantChain: chainSnapshots,
     };
     const aggregatedItem: ChatTimelineItem = {
@@ -1469,7 +1465,7 @@ const MessageItem = memo(
               .join('\n')
           : '';
     // Strip <x_aglit_ai_pasted> tags for display (used in input pills)
-    const messageText = stripPastedTags(rawMessageText);
+    const messageText = preserveCodexMarkerText(stripPastedTags(rawMessageText));
     const isSyntheticAssistant =
       isAssistantMessage &&
       Boolean(
@@ -1487,6 +1483,7 @@ const MessageItem = memo(
       ? messageText.split('\n')[0] || messageText
       : messageText;
     const renderedContent = truncatedMessageText;
+    const truncatedPlainText = decodeCodexMarkersForPlainText(truncatedMessageText);
     const hiddenUserLineCount = shouldScrollUser ? Math.max(totalUserLines - 5, 0) : 0;
 
     // Determine assistant message styling based on session state
@@ -1509,9 +1506,17 @@ const MessageItem = memo(
       : showAssistantThinkingStyle
         ? 'text-slate-200/85 text-sm italic'
         : 'text-slate-100 text-sm';
-    const assistantTextClass = [assistantTextBaseClass, shouldGlow ? 'assistant-text-glow' : '']
+    const assistantTextClass = [
+      assistantTextBaseClass,
+      shouldGlow ? 'assistant-text-glow italic' : '',
+    ]
       .filter(Boolean)
       .join(' ');
+    const assistantTruncatedTextClass = assistantTextBaseClass;
+    const isThinkingAssistant = isAssistantMessage && (shouldGlow || showAssistantThinkingStyle);
+    const truncatedDisplayText = isThinkingAssistant
+      ? stripCodexBoldWrapper(truncatedPlainText)
+      : truncatedPlainText;
 
     // Debug logging for gradient issue
     if (isAssistantMessage && shouldGlow) {
@@ -1653,10 +1658,16 @@ const MessageItem = memo(
               ) : truncateToOneLine ? (
                 <div
                   className={`overflow-hidden whitespace-nowrap text-ellipsis ${
-                    isAssistantMessage ? assistantTextClass : 'text-sky-100 text-sm'
+                    isAssistantMessage ? assistantTruncatedTextClass : 'text-sky-100 text-sm'
                   }`}
                 >
-                  {truncatedMessageText}
+                  {isAssistantMessage && shouldGlow ? (
+                    <span className="assistant-text-glow inline-block">
+                      {truncatedDisplayText}
+                    </span>
+                  ) : (
+                    truncatedDisplayText
+                  )}
                   {isTruncated && (
                     <span className="inline-flex items-center gap-0.5 ml-1 align-middle">
                       <span
@@ -1674,7 +1685,7 @@ const MessageItem = memo(
                     </span>
                   )}
                 </div>
-              ) : hasMarkdown(messageText) ? (
+              ) : hasMarkdown(messageText) && !isThinkingAssistant ? (
                 <MarkdownRenderer
                   content={renderedContent}
                   className={`prose prose-invert prose-xs max-w-none break-words ${
@@ -1688,7 +1699,9 @@ const MessageItem = memo(
                     isAssistantMessage ? assistantTextClass : 'text-sky-100 text-sm'
                   }`}
                 >
-                  {truncatedMessageText}
+                  {isThinkingAssistant
+                    ? stripCodexBoldWrapper(decodeCodexMarkersForPlainText(truncatedMessageText))
+                    : decodeCodexMarkersForPlainText(truncatedMessageText)}
                 </div>
               )}
               {shouldScrollUser && hiddenUserLineCount > 0 && (

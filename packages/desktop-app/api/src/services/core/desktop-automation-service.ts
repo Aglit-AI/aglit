@@ -1,15 +1,21 @@
+import { exec } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
 import type {
   VisualFrame,
   LiveStreamController,
   WindowIdentitySeed,
 } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
+import { promisify } from 'util';
 import { isSessionActive } from '../chat/chat-orchestrator-service';
 import { StreamStateRepository } from '../live-stream/stream-state-repository';
 import { ERROR_MESSAGES } from '../tool/first-party-providers/desktop/constants';
-import { IDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/IDesktopAutomation';
+import {
+  IDesktopAutomation,
+  AutomationMethod,
+} from '../tool/first-party-providers/desktop/platforms/IDesktopAutomation';
 import { LinuxDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/linux/LinuxDesktopAutomation';
 import { MacOSDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/macos/MacOSDesktopAutomation';
 import { WindowsDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/windows/WindowsDesktopAutomation';
@@ -31,7 +37,11 @@ import {
 } from '../tool/first-party-providers/desktop/types';
 import { DesktopCapturerService } from './window/desktop-capturer-service';
 import { FileStorageManager } from './file-storage-manager';
+import { deriveDesktopStreamId } from '../provider/support/tool-event-service';
 
+const execAsync = promisify(exec);
+
+type TerminalAppTarget = 'terminal' | 'iterm2';
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? (...args) => console.log(...args)
@@ -66,6 +76,17 @@ const automationHasMethod = <K extends keyof IDesktopAutomation>(
 ): automation is IDesktopAutomation & Required<Pick<IDesktopAutomation, K>> => {
   return typeof automation[method] === 'function';
 };
+
+type DesktopKey = 'escape';
+
+const DESKTOP_KEY_CODE_MAP: Record<DesktopKey, Partial<Record<AutomationMethod, number>>> = {
+  escape: {
+    applescript: 53,
+  },
+};
+
+const escapeAppleScriptLiteral = (value: string): string =>
+  value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 
 type DesktopStreamCaptureTarget =
   | { type: 'display'; displayId: number | string }
@@ -378,6 +399,52 @@ export class DesktopService {
           label: params.label,
         });
       }
+    }
+  }
+
+  /**
+   * Start the default desktop stream (primary display) for a session if needed.
+   */
+  public async ensureDefaultDesktopStream(
+    agentId: string,
+    sessionId: string,
+    options?: { label?: string; alwaysOn?: boolean }
+  ): Promise<string | undefined> {
+    if (!agentId || !sessionId) {
+      return undefined;
+    }
+
+    try {
+      const displays = await this.getDisplays();
+      const primaryDisplay = displays.find(display => display.primary) ?? displays[0];
+      if (!primaryDisplay) {
+        verboseLog(
+          `⚠️ [DesktopService] No displays detected when starting default stream for ${sessionId}`
+        );
+        return undefined;
+      }
+
+      const streamId = deriveDesktopStreamId(sessionId, { displayId: primaryDisplay.id });
+      const label = options?.label ?? `Desktop (${primaryDisplay.id})`;
+      await this.ensureDesktopStreamStarted({
+        agentId,
+        sessionId,
+        streamId,
+        label,
+        streamType: 'desktop',
+        captureTarget: { type: 'display', displayId: primaryDisplay.id },
+        alwaysOn: options?.alwaysOn ?? true,
+      });
+      console.log(
+        `🎥 [DesktopService] Auto-started desktop stream for session ${sessionId} on display ${primaryDisplay.id}`
+      );
+      return streamId;
+    } catch (error) {
+      console.warn(
+        `⚠️ [DesktopService] Failed to auto-start desktop stream for session ${sessionId}:`,
+        error
+      );
+      return undefined;
     }
   }
 
@@ -1563,6 +1630,25 @@ export class DesktopService {
   }
 
   /**
+   * Return the current frontmost window, optionally scoped to a specific application.
+   * Falls back to the first window in the list if the platform cannot mark frontmost state.
+   */
+  async getFrontmostWindow(appIdentifier?: string): Promise<DesktopWindow | null> {
+    try {
+      const windows = await this.getWindows(appIdentifier);
+      if (!windows || windows.length === 0) {
+        return null;
+      }
+
+      const frontmost = windows.find(window => window.isFrontmost);
+      return frontmost ?? windows[0];
+    } catch (error) {
+      console.warn('⚠️ [DesktopService] Failed to resolve frontmost window:', error);
+      return null;
+    }
+  }
+
+  /**
    * Find a window by its ID, optionally scoped to a bundle ID
    */
   async getWindowById(windowId: number, bundleId?: string): Promise<DesktopWindow | null> {
@@ -1886,6 +1972,132 @@ export class DesktopService {
     return await macAutomation.getPidByBundleId(bundleId);
   }
 
+  async openTerminalWindow(options: {
+    workingDirectory?: string;
+    initialCommand?: string;
+    terminalApp?: TerminalAppTarget;
+  }): Promise<void> {
+    const homeDir = os.homedir();
+    const expandedWorkingDir =
+      options.workingDirectory && options.workingDirectory.trim().length > 0
+        ? options.workingDirectory.replace(/^~/, homeDir)
+        : homeDir;
+    const normalizedCommand = options.initialCommand?.trim();
+    const targetApp: TerminalAppTarget = options.terminalApp ?? 'terminal';
+
+    if (process.platform === 'darwin') {
+      if (targetApp === 'terminal') {
+        const tempDir = path.join(os.tmpdir(), 'aglit-terminal-launch');
+        await fs.promises.mkdir(tempDir, { recursive: true });
+
+        const scriptId = `launch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.sh`;
+        const scriptPath = path.join(tempDir, scriptId);
+        const scriptLines = ['#!/bin/bash', `cd "${expandedWorkingDir}"`];
+        if (normalizedCommand) {
+          scriptLines.push(normalizedCommand);
+        }
+        scriptLines.push('exec "$SHELL"');
+
+        await fs.promises.writeFile(scriptPath, `${scriptLines.join('\n')}\n`, { mode: 0o755 });
+        const escapedPath = scriptPath.replace(/"/g, '\\"');
+        const osaCommand =
+          `osascript -e 'tell application "Terminal" to do script "bash ${escapedPath}"' ` +
+          `-e 'tell application "Terminal" to activate'`;
+
+        try {
+          await execAsync(osaCommand);
+        } finally {
+          setTimeout(() => {
+            fs.promises.unlink(scriptPath).catch(() => undefined);
+          }, 5000);
+        }
+        return;
+      }
+
+      if (targetApp === 'iterm2') {
+        const shellCommands = [`cd "${expandedWorkingDir}"`];
+        if (normalizedCommand) {
+          shellCommands.push(normalizedCommand);
+        }
+        shellCommands.push('exec $SHELL');
+        const combined = shellCommands.join(' && ');
+        const osaScript = [
+          'tell application "iTerm"',
+          'activate',
+          'set newWindow to (create window with default profile)',
+          'tell current session of newWindow',
+          `write text "${escapeAppleScriptLiteral(combined)}"`,
+          'end tell',
+          'end tell',
+        ].join('\n');
+        await execAsync(`osascript -e ${JSON.stringify(osaScript)}`);
+        return;
+      }
+    }
+
+    if (process.platform === 'win32') {
+      const changeDir = `cd /d "${expandedWorkingDir}"`;
+      const combined = normalizedCommand ? `${changeDir} && ${normalizedCommand}` : changeDir;
+      const terminalCommand = `start cmd /k "${combined.replace(/"/g, '""')}"`;
+      await execAsync(terminalCommand);
+      return;
+    }
+
+    const terminals = ['gnome-terminal', 'konsole', 'xfce4-terminal', 'xterm'];
+    const shellCommands = [`cd "${expandedWorkingDir}"`];
+    if (normalizedCommand) {
+      shellCommands.push(normalizedCommand);
+    }
+    shellCommands.push('exec bash');
+    const shellPayload = shellCommands.join(' && ');
+
+    for (const terminal of terminals) {
+      try {
+        await execAsync(`which ${terminal}`);
+        if (terminal === 'xterm') {
+          await execAsync(
+            `${terminal} -e bash -lc ${JSON.stringify(shellPayload)}`
+          );
+        } else {
+          await execAsync(
+            `${terminal} --working-directory="${expandedWorkingDir}" -e bash -lc ${JSON.stringify(shellPayload)}`
+          );
+        }
+        return;
+      } catch {
+        // Try next terminal emulator
+      }
+    }
+
+    throw new Error('No supported terminal emulator found on this system');
+  }
+
+  async pressKey(options: {
+    key: DesktopKey;
+    bundleId?: string | null;
+    windowId?: number | null;
+    pid?: number | null;
+    modifiers?: { shift?: boolean; control?: boolean; option?: boolean; command?: boolean };
+  }): Promise<boolean> {
+    if (!automationHasMethod(this.automation, 'sendKeyToProcess')) {
+      throw new Error('Key input automation is not available on this platform');
+    }
+
+    const targetPid = await this.resolveTargetPid({
+      pid: options.pid,
+      bundleId: options.bundleId ?? null,
+      windowId: options.windowId ?? null,
+    });
+
+    if (!targetPid) {
+      throw new Error('Unable to resolve target process for key input');
+    }
+
+    const keyCode = this.resolveKeyCode(options.key);
+    const result = await this.automation.sendKeyToProcess(targetPid, keyCode, options.modifiers);
+    return result?.success !== false;
+  }
+
   /**
    * Move cursor to coordinates
    * Delegates to platform-specific automation implementation
@@ -1967,6 +2179,42 @@ export class DesktopService {
   /**
    * Session history management methods
    */
+
+  private resolveKeyCode(key: DesktopKey): number {
+    const method = this.automation.getAutomationMethod() as AutomationMethod;
+    const keyCode = DESKTOP_KEY_CODE_MAP[key]?.[method];
+    if (typeof keyCode !== 'number') {
+      throw new Error(`Key "${key}" is not supported for automation method ${method}`);
+    }
+    return keyCode;
+  }
+
+  private async resolveTargetPid(options: {
+    pid?: number | null;
+    bundleId?: string | null;
+    windowId?: number | null;
+  }): Promise<number | null> {
+    if (typeof options.pid === 'number' && Number.isFinite(options.pid) && options.pid > 0) {
+      return options.pid;
+    }
+
+    if (options.windowId !== undefined && options.windowId !== null) {
+      const window = await this.getWindowById(options.windowId, options.bundleId ?? undefined);
+      if (window?.ownerProcessId) {
+        return window.ownerProcessId;
+      }
+    }
+
+    if (options.bundleId) {
+      const pid = await this.getPidByBundleId(options.bundleId);
+      if (pid) {
+        return pid;
+      }
+    }
+
+    const frontmostWindow = await this.getFrontmostWindow(options.bundleId ?? undefined);
+    return frontmostWindow?.ownerProcessId ?? null;
+  }
 
   private getAgentHistoryMap(agentId: string): Map<string, DesktopSessionRecord> {
     let history = this.sessionHistory.get(agentId);

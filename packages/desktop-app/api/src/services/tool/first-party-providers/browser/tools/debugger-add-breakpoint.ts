@@ -54,7 +54,7 @@ export class DebuggerAddBreakpointTool extends BaseBrowserTool {
   }
 
   get autoExecute(): boolean {
-    return true; // Setting breakpoints is safe
+    return false;
   }
 
   get inputSchema() {

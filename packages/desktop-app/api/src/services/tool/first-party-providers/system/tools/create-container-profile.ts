@@ -40,7 +40,7 @@ export class CreateContainerProfileTool extends BaseContainerBuilderTool {
   }
 
   get autoExecute(): boolean {
-    return true; // Sandbox creation is safe to run without manual approval
+    return false;
   }
 
   get inputSchema() {

@@ -31,6 +31,10 @@ export class GetAgentTool extends BaseAgentBuilderTool {
     return 'agent-builder';
   }
 
+  get autoExecute(): boolean {
+    return true;
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

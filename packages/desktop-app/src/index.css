@@ -566,6 +566,8 @@ h6 {
 
 .assistant-text-glow {
   position: relative;
+  font-style: italic;
+  font-weight: 500;
   background: linear-gradient(
     90deg,
     rgba(148, 163, 184, 0.85) 0%,

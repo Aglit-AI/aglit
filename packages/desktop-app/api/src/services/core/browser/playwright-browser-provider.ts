@@ -35,7 +35,6 @@ import type {
 import { promisify } from 'util';
 import { PathManager } from '../../../utils/path-manager';
 import { AgentManagementService } from '../../agent/agent-management-service';
-import { StreamStateRepository } from '../../live-stream/stream-state-repository';
 import { sanitizeStreamId } from '../../live-stream/stream-snapshot-service';
 import { BrowserProfileService, type BrowserProfile } from '../../profile/browser-profile-service';
 import { deriveBrowserStreamId } from '../../provider/support/tool-event-service';
@@ -485,74 +484,6 @@ interface SessionStreamIdentifiers {
   windowId?: string;
 }
 
-async function ensureWindowStreamsLoaded(
-  windowManager: WindowManagementService,
-  agentId: string,
-  sessionId: string
-): Promise<void> {
-  try {
-    await windowManager.ensureWindowStreamSession(agentId, sessionId);
-  } catch (error) {
-    console.warn('⚠️ [BrowserService] Failed to load window streams:', error);
-  }
-}
-
-function deriveSessionStreamIdentifiers(
-  windowManager: WindowManagementService,
-  session: BrowserSession
-): SessionStreamIdentifiers {
-  const stored = windowManager.getWindowIdForBrowser(
-    session.agentId,
-    session.sessionId,
-    session.browserId
-  );
-  const windowId = session.lastKnownWindowId ?? stored;
-  return {
-    streamId: deriveStreamIdFromWindow(session.sessionId, windowId, session.browserId),
-    windowId,
-  };
-}
-
-function deriveStreamId(
-  windowManager: WindowManagementService,
-  agentId: string | undefined,
-  sessionId: string,
-  browserId: string
-): string {
-  const windowId =
-    agentId !== undefined
-      ? windowManager.getWindowIdForBrowser(agentId, sessionId, browserId)
-      : undefined;
-  return deriveStreamIdFromWindow(sessionId, windowId, browserId);
-}
-
-async function trackWindowStreamIdentity(
-  windowManager: WindowManagementService,
-  session: BrowserSession,
-  identity: { windowId?: string; appId?: string; appName?: string; windowName?: string }
-): Promise<void> {
-  const windowId = identity.windowId;
-  if (!windowId) {
-    return;
-  }
-
-  session.lastKnownWindowId = windowId;
-  try {
-    await windowManager.registerWindowStream({
-      agentId: session.agentId,
-      sessionId: session.sessionId,
-      browserId: session.browserId,
-      windowId,
-      streamId: deriveStreamIdFromWindow(session.sessionId, windowId, session.browserId),
-      appId: identity.appId,
-      appName: identity.appName,
-      windowName: identity.windowName,
-    });
-  } catch (error) {
-    console.warn('⚠️ [BrowserService] Failed to register window stream identity:', error);
-  }
-}
-
 @singleton()
 export class PlaywrightBrowserProvider {
   private static readonly DEFAULT_WINDOW_BOUNDS = Object.freeze({
@@ -665,48 +596,15 @@ export class PlaywrightBrowserProvider {
   }
 
   private resolveBrowserIdAlias(
-    agentId?: string,
-    sessionId?: string,
+    _agentId?: string,
+    _sessionId?: string,
     browserId?: string
   ): string | undefined {
-    if (!agentId || !sessionId) {
+    if (typeof browserId !== 'string') {
       return browserId;
     }
-    const trimmed = typeof browserId === 'string' ? browserId.trim() : '';
-    if (!trimmed) {
-      return browserId;
-    }
-    const record = this.windowManagementService.getWindowStreamRecord(agentId, sessionId, trimmed);
-    return record?.browserId ?? browserId;
-  }
-
-  private ensureRecordStreamMetadata(
-    record: BrowserProfileSessionRecord,
-    session?: BrowserSession | null
-  ): void {
-    if (!record) {
-      return;
-    }
-
-    const sessionBrowserId = session?.browserId;
-    const normalizedBrowserId = record.browserId
-      ? this.normalizeBrowserId(record.browserId)
-      : sessionBrowserId
-        ? this.normalizeBrowserId(sessionBrowserId)
-        : undefined;
-
-    if (normalizedBrowserId) {
-      record.browserId = normalizedBrowserId;
-    }
-
-    if (!record.streamId && normalizedBrowserId && record.agentId && record.sessionId) {
-      record.streamId = deriveStreamId(
-        this.windowManagementService,
-        record.agentId,
-        record.sessionId,
-        normalizedBrowserId
-      );
-    }
+    const trimmed = browserId.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
   }
 
   private async configureDevtoolsPreferences(sessionProfilePath: string): Promise<void> {
@@ -941,7 +839,13 @@ export class PlaywrightBrowserProvider {
   private async resolveChromiumWindowIdentity(
     session: BrowserSession,
     options?: { fallbackWindowName?: string | null }
-  ): Promise<{ desktopWindowId?: string; appId: string; appName: string; windowName: string }> {
+  ): Promise<{
+    desktopWindowId?: string;
+    appId: string;
+    appName: string;
+    windowName: string;
+    appIcon?: string | null;
+  }> {
     const fallbackWindowName = this.fallbackWindowName(options?.fallbackWindowName);
     const fallbackIdentity = {
       desktopWindowId: undefined,
@@ -971,11 +875,18 @@ export class PlaywrightBrowserProvider {
       try {
         const identity = await this.windowManagementService.getWindowIdentity(preferred.id);
         if (identity) {
+          const icon =
+            typeof identity.appIcon === 'string' && identity.appIcon.trim().length > 0
+              ? identity.appIcon
+              : identity.appId
+                ? await this.windowManagementService.getAppIconBase64(identity.appId)
+                : null;
           return {
             desktopWindowId: identity.windowId,
             appId: identity.appId,
             appName: identity.appName,
             windowName: identity.windowName ?? fallbackWindowName,
+            appIcon: icon ?? null,
           };
         }
       } catch (error) {
@@ -985,16 +896,27 @@ export class PlaywrightBrowserProvider {
         );
       }
 
+      let fallbackIcon: string | null = null;
+      const bundleId = preferred.bundleId || fallbackIdentity.appId;
+      if (bundleId) {
+        try {
+          fallbackIcon = await this.windowManagementService.getAppIconBase64(bundleId);
+        } catch {
+          fallbackIcon = null;
+        }
+      }
+
       return {
         desktopWindowId: preferred.id,
-        appId: preferred.bundleId || fallbackIdentity.appId,
+        appId: bundleId || fallbackIdentity.appId,
         appName: preferred.appName || preferred.ownerName || fallbackIdentity.appName,
         windowName: preferred.title || fallbackWindowName,
+        appIcon: fallbackIcon,
       };
     } catch (error) {
       console.warn('⚠️ [BrowserService] Failed to enumerate windows for Playwright session:', error);
-      return fallbackIdentity;
     }
+    return fallbackIdentity;
   }
 
   private fallbackWindowName(preferredName?: string | null): string {
@@ -1002,24 +924,30 @@ export class PlaywrightBrowserProvider {
     return normalizedName && normalizedName.length > 0 ? normalizedName : 'Browser';
   }
 
-  private async resolveSessionStreamIdentifiers(
+  private resolveSessionStreamIdentifiers(
     session: BrowserSession,
-    identity?: { desktopWindowId?: string; appId?: string; appName?: string; windowName?: string }
-  ): Promise<SessionStreamIdentifiers> {
-    await ensureWindowStreamsLoaded(
-      this.windowManagementService,
-      session.agentId,
-      session.sessionId
-    );
-    if (identity) {
-      await trackWindowStreamIdentity(this.windowManagementService, session, {
-        windowId: identity.desktopWindowId,
-        appId: identity.appId,
-        appName: identity.appName,
-        windowName: identity.windowName,
-      });
+    identity?: {
+      desktopWindowId?: string;
+      appId?: string;
+      appName?: string;
+      windowName?: string;
+      appIcon?: string | null;
     }
-    return deriveSessionStreamIdentifiers(this.windowManagementService, session);
+  ): SessionStreamIdentifiers {
+    if (identity?.desktopWindowId) {
+      session.lastKnownWindowId = identity.desktopWindowId;
+      session.browserId = identity.desktopWindowId;
+    }
+    const windowId = identity?.desktopWindowId ?? session.lastKnownWindowId ?? session.browserId;
+    const browserKey =
+      typeof session.browserId === 'string' && session.browserId.trim().length > 0
+        ? session.browserId
+        : session.sessionId;
+    const resolvedWindowId = windowId ?? browserKey;
+    return {
+      streamId: deriveStreamIdFromWindow(session.sessionId, resolvedWindowId, browserKey),
+      windowId: resolvedWindowId,
+    };
   }
 
   private findSession(
@@ -1217,7 +1145,11 @@ export class PlaywrightBrowserProvider {
       currentUrl = undefined;
     }
     const normalizedBrowserId = this.normalizeBrowserId(session.browserId);
-    const streamInfo = deriveSessionStreamIdentifiers(this.windowManagementService, session);
+    const streamId = deriveStreamIdFromWindow(
+      session.sessionId,
+      normalizedBrowserId,
+      normalizedBrowserId
+    );
 
     return {
       sessionId: session.sessionId,
@@ -1228,7 +1160,7 @@ export class PlaywrightBrowserProvider {
       lastUrl: currentUrl,
       status: 'active',
       browserId: normalizedBrowserId,
-      streamId: streamInfo.streamId,
+      streamId,
     };
   }
 
@@ -1242,7 +1174,13 @@ export class PlaywrightBrowserProvider {
       history.set(session.sessionId, this.createProfileSessionRecord(session));
     } else {
       const record = history.get(session.sessionId)!;
-      this.ensureRecordStreamMetadata(record, session);
+      const normalizedBrowserId = this.normalizeBrowserId(session.browserId);
+      record.browserId = normalizedBrowserId;
+      record.streamId = deriveStreamIdFromWindow(
+        session.sessionId,
+        normalizedBrowserId,
+        normalizedBrowserId
+      );
       record.status = 'active';
       record.endTime = undefined;
       try {
@@ -1288,7 +1226,13 @@ export class PlaywrightBrowserProvider {
     record.endTime = new Date().toISOString();
     record.recordingPath = recordingPath;
     record.thumbnailPath = thumbnailPath;
-    this.ensureRecordStreamMetadata(record, session);
+    const normalizedBrowserId = this.normalizeBrowserId(session.browserId);
+    record.browserId = normalizedBrowserId;
+    record.streamId = deriveStreamIdFromWindow(
+      session.sessionId,
+      normalizedBrowserId,
+      normalizedBrowserId
+    );
     try {
       record.lastUrl = session.page.url();
     } catch {
@@ -2150,8 +2094,6 @@ export class PlaywrightBrowserProvider {
     if (!agentId) {
       throw new Error('Agent ID is required for browser session management');
     }
-
-    await ensureWindowStreamsLoaded(this.windowManagementService, agentId, sessionId);
 
     const normalizedBrowserId = this.normalizeBrowserId(browserId);
     const internalSessionId = this.buildInternalSessionId(sessionId, agentId, normalizedBrowserId);
@@ -6183,7 +6125,16 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const durationMs = record.endTime
         ? new Date(record.endTime).getTime() - new Date(record.startTime).getTime()
         : undefined;
-      this.ensureRecordStreamMetadata(record, activeSession ?? null);
+      const sessionBrowserId = activeSession?.browserId ?? record.browserId;
+      if (sessionBrowserId) {
+        const normalizedBrowserId = this.normalizeBrowserId(sessionBrowserId);
+        record.browserId = normalizedBrowserId;
+        record.streamId = deriveStreamIdFromWindow(
+          record.sessionId,
+          normalizedBrowserId,
+          normalizedBrowserId
+        );
+      }
 
       return {
         sessionId: record.sessionId,
@@ -6409,8 +6360,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
       if (session.agentId) {
         this.refreshAgentActiveSession(session.agentId);
       }
-      this.windowManagementService.clearWindowStreamSession(session.agentId, session.sessionId);
-
       if (session.browserProfileId) {
         const profileId = session.browserProfileId;
         const hasRemainingSession = Array.from(this.sessions.values()).some(
@@ -6816,7 +6765,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
    */
   private async getLiveStreamScreenshot(session: BrowserSession): Promise<string | null> {
     try {
-      const { streamId } = await this.resolveSessionStreamIdentifiers(session);
+      const { streamId } = this.resolveSessionStreamIdentifiers(session);
       // Use the same sanitization as the frame writer (underscores for colons)
       const sanitizedStreamId = sanitizeStreamId(streamId);
 
@@ -8724,7 +8673,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       return;
     }
 
-    const { streamId } = await this.resolveSessionStreamIdentifiers(session);
+    const { streamId } = this.resolveSessionStreamIdentifiers(session);
     const fps = 10;
     const maxWidth = 1280;
     const maxHeight = 720;
@@ -8777,13 +8726,15 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const appId = identity.appId ?? 'browser';
       const appName = identity.appName ?? 'Browser';
       const windowName = identity.windowName ?? fallbackWindowName;
-      const { streamId, windowId: canonicalWindowId } = await this.resolveSessionStreamIdentifiers(
+      const appIcon = identity.appIcon ?? null;
+      const { streamId, windowId: canonicalWindowId } = this.resolveSessionStreamIdentifiers(
         session,
         {
           desktopWindowId: identity.desktopWindowId,
           appId,
           appName,
           windowName,
+          appIcon,
         }
       );
       const streamWindowId = canonicalWindowId ?? identity.desktopWindowId ?? session.browserId;
@@ -8797,6 +8748,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         appName,
         windowId: streamWindowId,
         windowName,
+        appIcon,
         timestamp: Date.now(),
         status: 'running',
       });
@@ -8815,6 +8767,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
           appName,
           windowId: streamWindowId,
           windowName,
+          appIcon,
           timestamp: now,
           updatedAt: now,
           status: 'running',
@@ -8893,11 +8846,13 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const appId = identity.appId ?? liveAppId ?? existingStream?.appId ?? 'browser';
     const appName = identity.appName ?? liveAppName ?? existingStream?.appName ?? 'Browser';
     const windowName = identity.windowName ?? fallbackWindowName;
-    const { windowId: canonicalWindowId } = await this.resolveSessionStreamIdentifiers(session, {
+    const appIcon = identity.appIcon ?? existingStream?.appIcon ?? null;
+    const { windowId: canonicalWindowId } = this.resolveSessionStreamIdentifiers(session, {
       desktopWindowId: identity.desktopWindowId,
       appId,
       appName,
       windowName,
+      appIcon,
     });
     const streamWindowId =
       canonicalWindowId ??
@@ -8916,6 +8871,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       appName,
       windowId: streamWindowId,
       windowName,
+      appIcon,
       timestamp,
       status: reason === 'error' ? 'error' : 'ended',
     });
@@ -8933,6 +8889,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         appName,
         windowId: streamWindowId,
         windowName,
+        appIcon,
         timestamp,
         updatedAt: timestamp,
         status: 'ended',
@@ -9264,7 +9221,16 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     if (profileRecord?.record) {
       const { profileId, record } = profileRecord;
-      this.ensureRecordStreamMetadata(record, session ?? null);
+      const sessionBrowserId = session?.browserId ?? record.browserId;
+      if (sessionBrowserId) {
+        const normalizedBrowserId = this.normalizeBrowserId(sessionBrowserId);
+        record.browserId = normalizedBrowserId;
+        record.streamId = deriveStreamIdFromWindow(
+          record.sessionId,
+          normalizedBrowserId,
+          normalizedBrowserId
+        );
+      }
       let changed = false;
       if (recordingPath && record.recordingPath !== recordingPath) {
         record.recordingPath = recordingPath;

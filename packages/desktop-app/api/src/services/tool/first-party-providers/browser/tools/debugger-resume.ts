@@ -46,7 +46,7 @@ export class DebuggerResumeTool extends BaseBrowserTool {
   }
 
   get autoExecute(): boolean {
-    return true;
+    return false;
   }
 
   get inputSchema() {

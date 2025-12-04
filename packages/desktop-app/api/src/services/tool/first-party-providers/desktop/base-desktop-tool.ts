@@ -76,6 +76,12 @@ export function formatAppStreamLabel(
   return app || window || bundleId || 'App';
 }
 
+interface FrontmostAppSnapshot {
+  bundleId?: string;
+  windowId?: number;
+  processName?: string;
+}
+
 /**
  * Base class for Desktop automation tools providing common functionality
  */
@@ -741,75 +747,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   }
 
   /**
-   * Execute AppleScript with proper error handling and timeout protection
-   */
-  protected async executeAppleScript(script: string, timeoutMs: number = 5000): Promise<string> {
-    const escapedScript = this.escapeForShell(script);
-    const command = `osascript -e ${escapedScript}`;
-
-    try {
-      const { stdout } = await execAsync(command, { timeout: timeoutMs });
-      return stdout.trim();
-    } catch (error: any) {
-      if (error?.timedOut || error?.signal === 'SIGTERM' || error?.killed) {
-        throw new Error(
-          `AppleScript execution timed out after ${timeoutMs}ms. The target app may be unresponsive.`
-        );
-      }
-
-      const message = typeof error?.message === 'string' ? error.message : String(error);
-      throw new Error(this.parseAppleScriptError(message));
-    }
-  }
-
-  /**
-   * Escape script content for shell execution
-   */
-  protected escapeForShell(script: string): string {
-    return `'${script.replace(/'/g, "'\"'\"'")}'`;
-  }
-
-  /**
-   * Escape string for use in AppleScript
-   */
-  protected escapeAppleScriptString(value: string): string {
-    return value
-      .replace(/\\/g, '\\\\')
-      .replace(/"/g, '\\"')
-      .replace(/\n/g, '\\n')
-      .replace(/\r/g, '\\r')
-      .replace(/\t/g, '\\t');
-  }
-
-  /**
-   * Parse AppleScript error messages to user-friendly text
-   */
-  protected parseAppleScriptError(error: string): string {
-    const errorPatterns = [
-      {
-        pattern: /Permission denied/i,
-        message: ERROR_MESSAGES.PERMISSION_DENIED,
-      },
-      {
-        pattern: /Application isn't running/i,
-        message: 'The target application is not running',
-      },
-      {
-        pattern: /User canceled/i,
-        message: 'Operation was canceled by the user',
-      },
-    ];
-
-    for (const { pattern, message } of errorPatterns) {
-      if (pattern.test(error)) {
-        return message;
-      }
-    }
-
-    return `AppleScript error: ${error}`;
-  }
-
-  /**
    * Check if running on macOS
    */
   protected checkMacOS(): void {
@@ -948,14 +885,21 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
    * Save the current frontmost app's bundle ID
    * Used for focus preservation to minimize user disruption
    */
-  protected async saveFrontmostApp(): Promise<string> {
+  protected async saveFrontmostApp(): Promise<FrontmostAppSnapshot | null> {
     try {
-      const script = `tell application "System Events" to get bundle identifier of first process whose frontmost is true`;
-      const bundleId = await this.executeAppleScript(script);
-      return bundleId;
+      const frontmostWindow = await this.desktopService.getFrontmostWindow();
+      if (!frontmostWindow) {
+        return null;
+      }
+
+      return {
+        bundleId: frontmostWindow.bundleId,
+        windowId: frontmostWindow.id,
+        processName: frontmostWindow.ownerName,
+      };
     } catch (error: any) {
-      console.warn(`⚠️ [Focus Preservation] Could not save frontmost app:`, error.message);
-      return ''; // Return empty string if we can't determine frontmost app
+      console.warn(`⚠️ [Focus Preservation] Could not capture frontmost app:`, error.message);
+      return null;
     }
   }
 
@@ -963,26 +907,49 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
    * Retrieve the current frontmost application's bundle identifier without modifying focus.
    */
   protected async getFrontmostBundleId(): Promise<string | undefined> {
-    const bundleId = await this.saveFrontmostApp();
-    return bundleId || undefined;
+    const snapshot = await this.saveFrontmostApp();
+    return snapshot?.bundleId || undefined;
   }
 
   /**
    * Restore focus to a specific app by bundle ID
    * Used to return focus to user's previous app after automation
    */
-  protected async restoreFrontmostApp(bundleId: string): Promise<void> {
-    if (!bundleId) {
+  protected async restoreFrontmostApp(snapshot: FrontmostAppSnapshot | null): Promise<void> {
+    if (!snapshot?.bundleId) {
       return; // Nothing to restore
     }
 
     try {
-      const script = `tell application "System Events" to set frontmost of first process whose bundle identifier is "${bundleId}" to true`;
-      await this.executeAppleScript(script);
-      verboseLog(`✅ [Focus Preservation] Restored focus to ${bundleId}`);
+      if (snapshot.windowId && snapshot.processName) {
+        await this.desktopService.focusWindow(
+          snapshot.bundleId,
+          snapshot.windowId,
+          snapshot.processName
+        );
+        verboseLog(`✅ [Focus Preservation] Restored focus to ${snapshot.bundleId}`);
+        return;
+      }
+
+      const windows = await this.desktopService.getWindows(snapshot.bundleId);
+      const fallbackWindow =
+        windows.find(window => window.id === snapshot.windowId) ?? windows[0] ?? null;
+      if (!fallbackWindow) {
+        console.warn(
+          `⚠️ [Focus Preservation] No windows available to restore focus for ${snapshot.bundleId}`
+        );
+        return;
+      }
+
+      await this.desktopService.focusWindow(
+        fallbackWindow.bundleId,
+        fallbackWindow.id,
+        fallbackWindow.ownerName || snapshot.processName || fallbackWindow.bundleId
+      );
+      verboseLog(`✅ [Focus Preservation] Restored focus to ${fallbackWindow.bundleId}`);
     } catch (error: any) {
       console.warn(
-        `⚠️ [Focus Preservation] Could not restore focus to ${bundleId}:`,
+        `⚠️ [Focus Preservation] Could not restore focus to ${snapshot.bundleId}:`,
         error.message
       );
       // Non-fatal - continue even if restore fails
@@ -998,7 +965,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   protected async executeWithFocusPreservation<T>(action: () => Promise<T>): Promise<T> {
     verboseLog(`🔄 [Focus Preservation] Saving frontmost app`);
     const previousApp = await this.saveFrontmostApp();
-    verboseLog(`🔄 [Focus Preservation] Previous app: ${previousApp || 'none'}`);
+    verboseLog(
+      `🔄 [Focus Preservation] Previous app: ${previousApp?.bundleId ?? 'none'} (window ${previousApp?.windowId ?? 'n/a'})`
+    );
     let actionError: Error | null = null;
 
     try {
@@ -1020,7 +989,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
           verboseLog(`🔄 [Focus Preservation] Waiting 100ms before restore`);
           // Small delay to ensure action completes before restoring focus
           await new Promise(resolve => setTimeout(resolve, 100));
-          verboseLog(`🔄 [Focus Preservation] Restoring focus to: ${previousApp}`);
+          verboseLog(
+            `🔄 [Focus Preservation] Restoring focus to: ${previousApp?.bundleId ?? 'unknown'}`
+          );
           await this.restoreFrontmostApp(previousApp);
           verboseLog(`✅ [Focus Preservation] Focus restored successfully`);
 
@@ -1032,7 +1003,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         } catch (restoreError: any) {
           // If restore fails, log but don't throw - the original error is more important
           console.error(
-            `❌ [Focus Preservation] Failed to restore focus to ${previousApp}:`,
+            `❌ [Focus Preservation] Failed to restore focus to ${previousApp?.bundleId ?? 'unknown'}:`,
             restoreError.message
           );
           console.error(
@@ -1051,14 +1022,17 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
    */
   protected async getAppNameFromBundleId(bundleId: string): Promise<string> {
     try {
-      const script = `tell application id "${bundleId}" to get name`;
-      const appName = await this.executeAppleScript(script);
-      return appName;
+      const windows = await this.desktopService.getWindows(bundleId);
+      const match = windows[0];
+      if (match?.ownerName) {
+        return match.ownerName;
+      }
     } catch (error: any) {
-      // If we can't get the name, return the bundle ID
       console.warn(`⚠️ Could not get app name for ${bundleId}:`, error.message);
-      return bundleId;
     }
+
+    // If we can't get the name, return the bundle ID
+    return bundleId;
   }
 
   /**

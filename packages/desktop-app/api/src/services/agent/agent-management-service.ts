@@ -93,6 +93,10 @@ export class AgentManagementService {
   private sseResponseRegistry: Map<string, Response> = new Map();
   private toolExecutionFileMap: Map<string, string> = new Map();
   private activeToolExecutions: Map<string, Map<string, AbortController>> = new Map();
+  private deferredAutoContinueRequests = new Map<
+    string,
+    { agentId: string; sessionId: string; sessionPath: string; resumeMessage: string }
+  >();
   private userInformationService?: UserInformationService;
   private pushNotificationService?: PushNotificationService;
 
@@ -1947,12 +1951,13 @@ export class AgentManagementService {
         });
       }
 
-      if (requiresApproval && !approvalBypassed) {
-        const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
-        const toolDisplayName = tool.displayName || toolName;
-        const pendingEntry: PendingApprovalEntry = {
-          toolExecutionId: crypto.randomUUID(),
-          agentId,
+    let pendingToolExecutionIdFromApproval: string | null = null;
+    if (requiresApproval && !approvalBypassed) {
+      const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
+      const toolDisplayName = tool.displayName || toolName;
+      const pendingEntry: PendingApprovalEntry = {
+        toolExecutionId: crypto.randomUUID(),
+        agentId,
           toolName,
           toolDisplayName,
           resolvedToolId,
@@ -2093,6 +2098,7 @@ export class AgentManagementService {
         }
 
         // Fall through to execute the tool below (don't return)
+        pendingToolExecutionIdFromApproval = pendingEntry.toolExecutionId;
       }
 
       // Non-streaming execution using typed method with agent-configured timeout
@@ -2104,7 +2110,8 @@ export class AgentManagementService {
         `🔧 [AgentManagementService] Starting tool execution: ${toolName} (timeout: ${timeoutLabel})`
       );
 
-      toolExecutionIdForNonStreaming = crypto.randomUUID();
+    toolExecutionIdForNonStreaming =
+      pendingToolExecutionIdFromApproval ?? crypto.randomUUID();
       toolStartTimeMs = Date.now();
       const toolExecutionId = toolExecutionIdForNonStreaming;
       const toolStartIso = new Date(toolStartTimeMs).toISOString();
@@ -3249,6 +3256,8 @@ export class AgentManagementService {
       throw new Error(`Pending approval not found for toolExecutionId ${toolExecutionId}`);
     }
 
+    void this.maybeResumeDeferredAutoContinue(entry.sessionId);
+
     const { resolvedToolId, arguments: toolArgs, sessionId, sessionPath } = entry;
     const toolsProviderService = this.requireToolsProviderService();
 
@@ -3575,6 +3584,8 @@ export class AgentManagementService {
       throw new Error(`Pending approval not found for toolExecutionId ${toolExecutionId}`);
     }
 
+    void this.maybeResumeDeferredAutoContinue(entry.sessionId);
+
     const { resolvedToolId, arguments: toolArgs, sessionId, sessionPath, requestedAt } = entry;
 
     // Check if we have an SSE response stored for this approval
@@ -3762,6 +3773,15 @@ export class AgentManagementService {
   }): Promise<void> {
     const { agentId, sessionId, sessionPath, toolName, toolResult } = options;
 
+    if (this.isSessionProviderActive(sessionId)) {
+      verboseLog('🔄 [AgentManagementService] Provider still active, skipping resume request', {
+        agentId,
+        sessionId,
+        toolName,
+      });
+      return;
+    }
+
     verboseLog('🔄 [AgentManagementService] Triggering session resume after tool approval:', {
       agentId,
       sessionId,
@@ -3769,20 +3789,6 @@ export class AgentManagementService {
     });
 
     try {
-      // Read the session metadata to get the provider
-      const metadataPath = path.join(sessionPath, 'metadata.json');
-      let provider = 'claude'; // Default to claude
-      if (fs.existsSync(metadataPath)) {
-        try {
-          const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
-          if (metadata.provider) {
-            provider = metadata.provider;
-          }
-        } catch (err) {
-          console.warn('⚠️ [AgentManagementService] Failed to read session metadata:', err);
-        }
-      }
-
       // Build a resume message that includes the tool result context
       const resultText =
         toolResult.content
@@ -3794,60 +3800,11 @@ export class AgentManagementService {
         ? `The tool "${toolName}" that was pending approval has now been executed but encountered an error:\n\n${resultText}\n\nPlease continue with the task, handling this error appropriately.`
         : `The tool "${toolName}" that was pending approval has now been executed successfully. Here is the result:\n\n${resultText}\n\nPlease continue with the task based on this result.`;
 
-      // Make HTTP request to the provider invocation endpoint
-      const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
-      const http = await import('http');
-
-      const requestBody = JSON.stringify({
-        provider,
-        query: resumeMessage,
-        sessionId,
-        suppressUserMessageLog: true, // Don't log this as a user message - it's a system resume
-      });
-
-      const requestOptions = {
-        hostname: 'localhost',
-        port: parseInt(serverPort, 10),
-        path: `/chats/${encodeURIComponent(agentId)}/stream`,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(requestBody),
-        },
-      };
-
-      await new Promise<void>((resolve, reject) => {
-        const req = http.request(requestOptions, res => {
-          // We don't need to process the response - just trigger the resume
-          // The SSE stream will be handled by the frontend
-          res.on('data', () => {}); // Consume data to prevent backpressure
-          res.on('end', () => {
-            verboseLog('✅ [AgentManagementService] Session resume request completed:', {
-              agentId,
-              sessionId,
-              statusCode: res.statusCode,
-            });
-            resolve();
-          });
-        });
-
-        req.on('error', error => {
-          console.error('❌ [AgentManagementService] Session resume request failed:', error);
-          reject(error);
-        });
-
-        req.write(requestBody);
-        req.end();
-
-        // Don't wait for the full response - just ensure the request is sent
-        // Set a short timeout to resolve even if the stream is ongoing
-        setTimeout(() => resolve(), 1000);
-      });
-
-      verboseLog('✅ [AgentManagementService] Session resume triggered successfully:', {
+      await this.sendSessionResumeRequest({
         agentId,
         sessionId,
-        toolName,
+        sessionPath,
+        resumeMessage,
       });
     } catch (error) {
       console.error('❌ [AgentManagementService] Failed to trigger session resume:', {
@@ -3858,6 +3815,187 @@ export class AgentManagementService {
       });
       // Don't throw - this is a best-effort operation
     }
+  }
+
+  private async maybeResumeDeferredAutoContinue(sessionId: string | undefined): Promise<void> {
+    if (!sessionId) {
+      return;
+    }
+    const deferredRequest = this.deferredAutoContinueRequests.get(sessionId);
+    if (!deferredRequest) {
+      return;
+    }
+
+    const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+    if (pendingApprovals.length > 0) {
+      verboseLog(
+        '⏸️ [AgentManagementService] Still waiting on approvals before resuming deferred auto-continue',
+        {
+          sessionId,
+          pendingCount: pendingApprovals.length,
+        }
+      );
+      return;
+    }
+
+    if (this.isSessionProviderActive(sessionId)) {
+      verboseLog(
+        '🔄 [AgentManagementService] Provider already active, skipping deferred auto-continue resume',
+        {
+          sessionId,
+        }
+      );
+      this.deferredAutoContinueRequests.delete(sessionId);
+      return;
+    }
+
+    this.deferredAutoContinueRequests.delete(sessionId);
+
+    try {
+      await this.sendSessionResumeRequest(deferredRequest);
+      verboseLog('✅ [AgentManagementService] Deferred auto-continue resumed', {
+        agentId: deferredRequest.agentId,
+        sessionId,
+      });
+    } catch (error) {
+      console.error('❌ [AgentManagementService] Failed to resume deferred auto-continue:', {
+        agentId: deferredRequest.agentId,
+        sessionId,
+        error,
+      });
+    }
+  }
+
+  public async autoContinueSessionAfterMissingFinalize(options: {
+    agentId: string;
+    sessionId: string;
+    sessionPath?: string;
+    reason?: string;
+  }): Promise<void> {
+    const { agentId, sessionId, sessionPath, reason } = options;
+
+    if (!sessionPath) {
+      console.warn(
+        '⚠️ [AgentManagementService] Cannot auto-continue session without session path',
+        {
+          agentId,
+          sessionId,
+        }
+      );
+      return;
+    }
+
+    if (this.isSessionProviderActive(sessionId)) {
+      verboseLog(
+        '🔄 [AgentManagementService] Provider already active, skipping auto-continue request',
+        {
+          agentId,
+          sessionId,
+        }
+      );
+      return;
+    }
+
+    const resumeMessage =
+      `The previous run ended before calling p1_system_finalize_task${reason ? ` (${reason})` : ''}. ` +
+      'Please resume from your last state, complete the pending work, and call p1_system_finalize_task when finished or blocked.';
+
+    const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+    if (pendingApprovals.length > 0) {
+      verboseLog(
+        '⏸️ [AgentManagementService] Deferring auto-continue until approvals resolve',
+        {
+          agentId,
+          sessionId,
+          pendingCount: pendingApprovals.length,
+        }
+      );
+      this.deferredAutoContinueRequests.set(sessionId, {
+        agentId,
+        sessionId,
+        sessionPath,
+        resumeMessage,
+      });
+      return;
+    }
+
+    try {
+      await this.sendSessionResumeRequest({
+        agentId,
+        sessionId,
+        sessionPath,
+        resumeMessage,
+      });
+      this.deferredAutoContinueRequests.delete(sessionId);
+      verboseLog('✅ [AgentManagementService] Auto-continue resume request sent', {
+        agentId,
+        sessionId,
+      });
+    } catch (error) {
+      console.error('❌ [AgentManagementService] Failed to auto-continue unfinalized session:', {
+        agentId,
+        sessionId,
+        error,
+      });
+    }
+  }
+
+  private resolveProviderForSession(sessionPath: string): string {
+    const metadataPath = path.join(sessionPath, 'metadata.json');
+    let provider = 'claude';
+    if (fs.existsSync(metadataPath)) {
+      try {
+        const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
+        if (metadata.provider) {
+          provider = metadata.provider;
+        }
+      } catch (err) {
+        console.warn('⚠️ [AgentManagementService] Failed to read session metadata:', err);
+      }
+    }
+    return provider;
+  }
+
+  private async sendSessionResumeRequest(options: {
+    agentId: string;
+    sessionId: string;
+    sessionPath: string;
+    resumeMessage: string;
+  }): Promise<void> {
+    const { agentId, sessionId, sessionPath, resumeMessage } = options;
+
+    const provider = this.resolveProviderForSession(sessionPath);
+    const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+    const http = await import('http');
+
+    const requestBody = JSON.stringify({
+      provider,
+      query: resumeMessage,
+      sessionId,
+      suppressUserMessageLog: true,
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: 'localhost',
+          port: parseInt(serverPort, 10),
+          path: `/chats/${encodeURIComponent(agentId)}/stream`,
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(requestBody),
+          },
+        },
+        res => {
+          res.on('data', () => {});
+          res.on('end', () => resolve());
+        }
+      );
+      req.on('error', reject);
+      req.write(requestBody);
+      req.end();
+    });
   }
 
   private normalizeReasonValue(value: unknown): string | null {
