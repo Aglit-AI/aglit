@@ -1721,6 +1721,7 @@ export class AgentManagementService {
     let requestSessionId: string | undefined;
     let sessionPath: string | undefined;
     let normalizedToolReason: string | null = null;
+    let tool: ProviderTool | null | undefined;
 
     // Extract _meta at function scope so it's accessible in catch block
     const _meta: AglitToolRequestMeta = (req.body as any)?._meta ?? {};
@@ -1829,7 +1830,7 @@ export class AgentManagementService {
       const agenttoolIds = agentConfig.toolIds;
 
       // Resolve the tool name to get the actual tool
-      const tool = await toolsProviderService.findTool(toolName);
+      tool = await toolsProviderService.findTool(toolName);
 
       if (!tool) {
         const errorResponse = {
@@ -2282,6 +2283,7 @@ export class AgentManagementService {
         await this.logToolExecution(agentId, toolName, args, mcpResult, sessionPath, {
           toolExecutionId,
           hiddenFromConversation: hideToolExecutionFromConversation,
+          displayName: tool.displayName,
         });
       } else {
         console.warn(
@@ -2381,6 +2383,7 @@ export class AgentManagementService {
           toolExecutionId: toolExecutionIdForNonStreaming,
           message: errorMessage,
           hiddenFromConversation: this.shouldHideToolExecutionFromConversation(_meta),
+          displayName: tool?.displayName,
         }).catch(logError => {
           console.warn(
             '⚠️ [AgentManagementService] Failed to log errored tool execution:',
@@ -2427,8 +2430,13 @@ export class AgentManagementService {
         return;
       }
 
+      // Look up tool for display name
+      const toolsProviderService = this.requireToolsProviderService();
+      const tool = await toolsProviderService.findTool(toolName);
+
       await this.logToolExecution(agentId, toolName, args, result, sessionPath, {
         toolExecutionId: `remote-mcp-${crypto.randomUUID()}`,
+        displayName: tool?.displayName,
       });
     } catch (error) {
       console.warn(
@@ -2878,6 +2886,7 @@ export class AgentManagementService {
       approvalStatus?: 'approved' | 'rejected';
       message?: string;
       hiddenFromConversation?: boolean;
+      displayName?: string;
     }
   ): Promise<void> {
     try {
@@ -2955,6 +2964,7 @@ export class AgentManagementService {
         isExecuting: false,
         ...(options?.approvalStatus ? { approvalStatus: options.approvalStatus } : {}),
         ...(options?.message ? { message: options.message } : {}),
+        ...(options?.displayName ? { displayName: options.displayName } : {}),
         toolUseFileName: toolFileName,
         toolUseFilePath: toolFilePath,
         ...(hiddenFromConversation ? { hidden_from_conversation: true } : {}),
@@ -3318,9 +3328,10 @@ export class AgentManagementService {
             })
           : null;
 
+      let tool: ProviderTool | null | undefined;
       try {
         // Fetch tool metadata for display name
-        const tool = await toolsProviderService.findTool(resolvedToolId);
+        tool = await toolsProviderService.findTool(resolvedToolId);
         const executionPromise = toolsProviderService.executeTool(resolvedToolId, toolArgs, {
           agentId,
           sessionId,
@@ -3346,6 +3357,7 @@ export class AgentManagementService {
             toolExecutionId,
             approvalStatus: 'approved',
             message: entry.message,
+            displayName: tool?.displayName,
           });
         }
 
@@ -3449,6 +3461,7 @@ export class AgentManagementService {
               toolExecutionId,
               approvalStatus: 'approved',
               message: entry.message ?? `Error: ${errorMessage}`,
+              displayName: tool?.displayName,
             }
           );
         }
