@@ -6,15 +6,6 @@ import type {
   AgentToolSettings,
 } from './generated/agent-interface';
 
-/**
- * Security configuration for agent execution environments.
- * Controls browser and terminal sandbox settings.
- */
-export interface DesktopAndAppsSecurityConfig {
-  /** Whitelist of bundle IDs/app IDs the agent may automate. Supports '*' for all apps. */
-  allowedAppIds?: string[];
-}
-
 export interface AgentSecurityConfig {
   /** Execution mode - always 'real-machine' now that VMs are removed */
   mode?: 'real-machine';
@@ -22,8 +13,8 @@ export interface AgentSecurityConfig {
   browserProfileId?: string;
   /** Reference to terminal/container profile for sandboxed shell execution */
   terminalProfileId?: string;
-  /** Policy for what desktop/app surfaces the agent may interact with */
-  desktopAndAppsSecurity?: DesktopAndAppsSecurityConfig;
+  /** Reference to desktop/app automation profile controlling allowed bundle IDs */
+  desktopAppProfileId?: string;
 
   browserPreferences?: {
     userAgent?: string;

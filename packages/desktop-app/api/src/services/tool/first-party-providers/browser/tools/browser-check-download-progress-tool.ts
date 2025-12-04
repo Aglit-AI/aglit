@@ -67,7 +67,16 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
   ): Promise<BrowserToolRunResult> {
     this.validateArgs(args);
     const { streamId } = args;
-    const state = this.downloadManager.getDownloadState(streamId);
+    let state = this.downloadManager.getDownloadState(streamId);
+
+    // Recover state if the process restarted and in-memory tracking was lost
+    if (!state) {
+      state = this.downloadManager.recoverDownloadState(
+        streamId,
+        context?.agentId,
+        context?.sessionId
+      );
+    }
 
     if (!state) {
       return {

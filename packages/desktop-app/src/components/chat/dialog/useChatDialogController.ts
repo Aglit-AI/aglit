@@ -945,6 +945,7 @@ const snapshotToLiveStreamEvent = (
     streamId,
     appId: snapshot.appId,
     appName: snapshot.appName,
+    appIcon: snapshot.appIcon ?? null,
     windowId: snapshot.windowId ?? '',
     windowName: snapshot.windowName ?? '',
     timestamp,
@@ -1122,13 +1123,14 @@ type ChatDialogController = {
   errorBanner: string | null;
   pendingToolApproval: SessionPausedAction | null;
   approvingToolId: string | null;
+  rejectingToolId: string | null;
   liveStreams: LiveStream[];
   hasMessages: boolean;
   canSend: boolean;
   sessionMessages: SessionConversation['messages'];
   approvalToolName: string;
   handleApproveTool: (toolExecutionId: string, options?: { silent?: boolean }) => Promise<void>;
-  handleRejectTool: (toolExecutionId: string, reason?: string) => Promise<void>;
+  handleRejectTool: (toolExecutionId: string, reason?: string) => Promise<boolean>;
   handleSendMessage: (options?: { attachment?: AttachmentPayload | null }) => Promise<void>;
   handleExamplePhraseClick: (phrase: string) => void;
   resetAndClose: () => void;
@@ -1195,6 +1197,16 @@ export function useChatDialogController({
     }
   }, [initialSession?.id, sessionId]);
 
+  useEffect(() => {
+    if (!sessionId) {
+      return;
+    }
+    if (endedSessionIdRef.current && endedSessionIdRef.current !== sessionId) {
+      sessionEndedRef.current = false;
+      endedSessionIdRef.current = null;
+    }
+  }, [sessionId]);
+
   // Track locked streams to prevent status regression
   const liveStreamHydrationStateRef = useRef<
     Record<string, { inflight: boolean; lastHydratedAt: number; hydratedOnce: boolean }>
@@ -1255,9 +1267,12 @@ export function useChatDialogController({
   const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [approvingToolId, setApprovingToolId] = useState<string | null>(null);
+  const [rejectingToolId, setRejectingToolId] = useState<string | null>(null);
   const [queuedMessages, setQueuedMessages] = useState<SessionQueuedMessage[]>([]);
   const [queuedPendingCount, setQueuedPendingCount] = useState<number>(0);
   const [queueSubmitting, setQueueSubmitting] = useState(false);
+  const sessionEndedRef = useRef(false);
+  const endedSessionIdRef = useRef<string | null>(null);
 
   const initialMessageRef = useRef(initialMessage || '');
   const autoLaunchTriggeredRef = useRef(false);
@@ -1552,6 +1567,16 @@ export function useChatDialogController({
           };
         }
 
+        if (
+          (!mergedEntry.appIcon || (typeof mergedEntry.appIcon === 'string' && mergedEntry.appIcon.trim().length === 0)) &&
+          storeEntry?.appIcon
+        ) {
+          mergedEntry = {
+            ...mergedEntry,
+            appIcon: storeEntry.appIcon,
+          };
+        }
+
         entriesToHydrate.push(mergedEntry);
       });
 
@@ -1787,17 +1812,29 @@ export function useChatDialogController({
             ? ensureDate(normalized.pausedAction.updatedAt)
             : undefined,
         };
-        setPendingToolApproval(restoredAction);
-        if (ENABLE_SESSION_DEBUG_LOGS) {
-          sessionDebugLog(() => [
-            '🔄 [ChatDialogController] Restored pending tool approval from server:',
-            {
-              actionId: restoredAction.id,
-              toolName: restoredAction.tool?.name,
-              status: restoredAction.status,
-              sessionId: normalized.id,
-            },
-          ]);
+        if (sessionEndedRef.current) {
+          if (ENABLE_SESSION_DEBUG_LOGS) {
+            sessionDebugLog(() => [
+              '⏭️ [ChatDialogController] Skipping restore of pending approval because session already ended',
+              {
+                actionId: restoredAction.id,
+                sessionId: normalized.id,
+              },
+            ]);
+          }
+        } else {
+          setPendingToolApproval(restoredAction);
+          if (ENABLE_SESSION_DEBUG_LOGS) {
+            sessionDebugLog(() => [
+              '🔄 [ChatDialogController] Restored pending tool approval from server:',
+              {
+                actionId: restoredAction.id,
+                toolName: restoredAction.tool?.name,
+                status: restoredAction.status,
+                sessionId: normalized.id,
+              },
+            ]);
+          }
         }
       }
 
@@ -2541,7 +2578,8 @@ export function useChatDialogController({
         // Previously we waited for paused_action_resolved SSE event, but after app restart
         // the session isn't in the active registry so the event never arrives.
         setApprovingToolId(null);
-        setPendingToolApproval(null);
+        setRejectingToolId(null);
+        setPendingToolApproval(prev => (prev && prev.id === toolExecutionId ? { ...prev } : prev));
 
         if (!silent) {
           info('Tool approved. Executing…');
@@ -2557,6 +2595,7 @@ export function useChatDialogController({
           return next;
         });
         setApprovingToolId(null);
+        setRejectingToolId(null);
         if (approvalTimeoutRef.current) {
           clearTimeout(approvalTimeoutRef.current);
           approvalTimeoutRef.current = null;
@@ -2568,9 +2607,9 @@ export function useChatDialogController({
 
   const handleRejectTool = useCallback(
     async (toolExecutionId: string, reason?: string) => {
-      if (!pendingToolApproval) return;
+      if (!pendingToolApproval) return false;
+      setRejectingToolId(toolExecutionId);
       try {
-        setPendingToolApproval(null);
         const path = resolveRejectToolPath(toolExecutionId, agentId);
         if (!path) {
           throw new Error('Unable to resolve rejection endpoint');
@@ -2580,10 +2619,15 @@ export function useChatDialogController({
           path,
           body: { reason: reason?.trim() || undefined },
         });
+        setPendingToolApproval(null);
         info('Tool rejected. You can continue with a follow-up message.');
+        setRejectingToolId(null);
+        return true;
       } catch (error) {
         console.error('❌ Failed to reject tool', error);
         showError('Unable to reject tool. Please try again.');
+        setRejectingToolId(null);
+        return false;
       }
     },
     [
@@ -2681,8 +2725,11 @@ export function useChatDialogController({
         );
         const shouldDeferAutoContinue = sessionHasPendingApproval || conversationPausedForApproval;
 
+        sessionEndedRef.current = true;
+        endedSessionIdRef.current = trackedSessionId;
         setPendingToolApproval(null);
         setApprovingToolId(null);
+        setRejectingToolId(null);
 
         if (autoContinue) {
           if (shouldDeferAutoContinue) {
@@ -3011,22 +3058,41 @@ export function useChatDialogController({
             },
           ]);
         }
+        if (sessionEndedRef.current) {
+          if (ENABLE_SESSION_DEBUG_LOGS) {
+            sessionDebugLog(() => [
+              '⏭️ [ChatDialogController] Ignoring paused_action_created after session ended',
+              {
+                actionId: pausedAction.id,
+                sessionId: trackedSessionId,
+              },
+            ]);
+          }
+          return;
+        }
         setPendingToolApproval(pausedAction);
 
         // Show desktop notification for tool approval (Electron or Web)
         // Prevent duplicate notifications by tracking approval IDs
         const approvalId = pausedAction.id;
-        console.log('📢 [ChatDialogController] Tool approval notification check:', {
-          approvalId,
-          alreadyShown: shownApprovalNotificationsRef.current.has(approvalId),
-          hasElectronAPI: !!window.electronAPI?.showNotification,
-        });
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          sessionDebugLog(() => [
+            '📢 [ChatDialogController] Tool approval notification check:',
+            {
+              approvalId,
+              alreadyShown: shownApprovalNotificationsRef.current.has(approvalId),
+              hasElectronAPI: !!window.electronAPI?.showNotification,
+            },
+          ]);
+        }
 
         if (shownApprovalNotificationsRef.current.has(approvalId)) {
-          console.log(
-            '🔕 [ChatDialogController] Skipping duplicate notification for approval:',
-            approvalId
-          );
+          if (ENABLE_SESSION_DEBUG_LOGS) {
+            sessionDebugLog(() => [
+              '🔕 [ChatDialogController] Skipping duplicate notification for approval:',
+              approvalId,
+            ]);
+          }
           return;
         }
         shownApprovalNotificationsRef.current.add(approvalId);
@@ -3038,10 +3104,15 @@ export function useChatDialogController({
 
         if (window.electronAPI?.showNotification) {
           // Electron desktop app
-          console.log('📢 [ChatDialogController] Requesting desktop notification:', {
-            title: notificationTitle,
-            body: notificationBody,
-          });
+          if (ENABLE_SESSION_DEBUG_LOGS) {
+            sessionDebugLog(() => [
+              '📢 [ChatDialogController] Requesting desktop notification:',
+              {
+                title: notificationTitle,
+                body: notificationBody,
+              },
+            ]);
+          }
           window.electronAPI
             .showNotification({
               title: notificationTitle,
@@ -3049,10 +3120,20 @@ export function useChatDialogController({
               silent: false,
             })
             .then(result => {
-              console.log('📢 [ChatDialogController] Notification result:', result);
+              if (ENABLE_SESSION_DEBUG_LOGS) {
+                sessionDebugLog(() => [
+                  '📢 [ChatDialogController] Notification result:',
+                  result,
+                ]);
+              }
             })
             .catch(error => {
-              console.error('📢 [ChatDialogController] Notification error:', error);
+              if (ENABLE_SESSION_DEBUG_LOGS) {
+                sessionDebugLog(() => [
+                  '📢 [ChatDialogController] Notification error:',
+                  error,
+                ]);
+              }
             });
         } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
           // Web browser with permission granted - create notification with click handler
@@ -3331,6 +3412,8 @@ export function useChatDialogController({
       if (!trimmed) {
         return;
       }
+
+      sessionEndedRef.current = false;
 
       // Prevent duplicate submissions from rapid clicks (race condition guard)
       if (isSendingRef.current) {
@@ -3931,6 +4014,7 @@ export function useChatDialogController({
       storeMarkSessionStoppedLocally(targetSessionId);
       setPendingToolApproval(null);
       setApprovingToolId(null);
+      setRejectingToolId(null);
 
       const liveStreamStoreState = useLiveStreamStore.getState();
       const existingStreams = liveStreamStoreState.streams[targetSessionId];
@@ -3964,6 +4048,7 @@ export function useChatDialogController({
       markSessionEnded,
       setApprovingToolId,
       setCurrentSession,
+      setRejectingToolId,
       setPendingToolApproval,
       storeMarkSessionStoppedLocally,
     ]
@@ -4080,6 +4165,7 @@ export function useChatDialogController({
     errorBanner,
     pendingToolApproval,
     approvingToolId,
+    rejectingToolId,
     liveStreams,
     hasMessages,
     canSend,

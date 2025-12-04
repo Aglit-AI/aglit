@@ -84,7 +84,15 @@ export class CloseTabTool extends BaseBrowserTool {
     try {
       const agentId = this.resolveAgentId(args, context);
       const session = this.getSessionForAgent(agentId, browserId, context);
-      if (!session) {
+      sessionId = session?.sessionId;
+      if (!sessionId) {
+        sessionId = this.browserService.resolveSessionIdForAgent(
+          agentId,
+          context?.sessionId,
+          browserId
+        );
+      }
+      if (!sessionId) {
         const result: CallToolResult = {
           content: [
             {
@@ -101,8 +109,6 @@ export class CloseTabTool extends BaseBrowserTool {
         };
         return { result, skipAutomaticCapture: true };
       }
-
-      sessionId = session.sessionId;
 
       const result = await this.browserService.closePage(sessionId, args.tabIndex);
 
@@ -138,7 +144,7 @@ ${tabs.map(tab => `${tab.index}: ${tab.isActive ? '👉 ' : '   '}${tab.title} -
       return {
         result: summary,
         sessionId,
-        captureUrl: session.page.url(),
+        captureUrl: tabs.find(tab => tab.isActive)?.url ?? session?.page.url() ?? '',
       };
     } catch (error) {
       const result: CallToolResult = {

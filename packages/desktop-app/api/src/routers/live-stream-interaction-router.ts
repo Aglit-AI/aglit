@@ -1,17 +1,16 @@
-import { CallToolResult } from '@aglit-ai/types';
 import { Request, Response } from 'express';
 
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { BrowserService } from '../services/core/browser/browser-automation-service';
-import { DesktopCapturerService } from '../services/core/window/desktop-capturer-service';
-import { DesktopService } from '../services/core/desktop-service';
-import { AppClickTool } from '../services/tool/first-party-providers/app/tools/click';
-import { AppTypeTool } from '../services/tool/first-party-providers/app/tools/type';
-import { AppScrollTool } from '../services/tool/first-party-providers/app/tools/scroll';
-import { ToolsProviderService } from '../services/tool/tools-provider-service';
+import { WindowRecordingService } from '../services/core/window/window-recording-service';
+import { DesktopService } from '../services/core/desktop-automation-service';
+import { DesktopClickTool } from '../services/tool/first-party-providers/desktop/tools/click';
+import { DesktopTypeTool } from '../services/tool/first-party-providers/desktop/tools/type';
+import { DesktopScrollTool } from '../services/tool/first-party-providers/desktop/tools/scroll';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { container } from 'tsyringe';
 import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
+import { LiveStreamStreamIdService } from '../services/live-stream/stream-id-service';
 
 const extractErrorMessage = (error: unknown): string => {
   if (error instanceof Error) {
@@ -43,41 +42,8 @@ const isDesktopMissingMessage = (message: string): boolean => {
 export interface LiveStreamInteractionRouterDependencies {
   browserService: BrowserService;
   desktopService?: DesktopService;
-  desktopCapturerService?: DesktopCapturerService;
-  toolsProviderService?: ToolsProviderService;
+  desktopCapturerService?: WindowRecordingService;
   storageManager?: FileStorageManager;
-}
-
-interface BrowserClickRequest {
-  sessionId: string;
-  streamId?: string | null;
-  x: number;
-  y: number;
-  metadata?: {
-    scrollOffsetX?: number;
-    scrollOffsetY?: number;
-  };
-}
-
-interface BrowserTypeRequest {
-  sessionId: string;
-  streamId?: string | null;
-  text: string;
-  pressEnter?: boolean;
-  specialKeys?: string[];
-}
-
-interface BrowserScrollRequest {
-  sessionId: string;
-  streamId?: string | null;
-  deltaX?: number;
-  deltaY?: number;
-}
-
-interface BrowserNavigateRequest {
-  sessionId: string;
-  url: string;
-  timeoutMs?: number;
 }
 
 interface BrowserCaptureSettingsRequest {
@@ -127,6 +93,30 @@ interface DesktopCaptureSettingsRequest {
   agentId?: string; // Required for interactive mode
 }
 
+interface BrowserInteractionRequest extends DesktopInteractionContext {
+  browserId?: string;
+  reason?: string;
+  hideFromConversation?: boolean;
+}
+
+interface BrowserClickRequest extends BrowserInteractionRequest {
+  x: number;
+  y: number;
+  implicitWaitMs?: number;
+}
+
+interface BrowserScrollRequest extends BrowserInteractionRequest {
+  deltaX?: number;
+  deltaY?: number;
+}
+
+interface BrowserTypeRequest extends BrowserInteractionRequest {
+  text: string;
+  pressEnter?: boolean;
+  specialKeys?: string[];
+  clearBehavior?: 'none' | 'selectAllDelete';
+}
+
 export function createLiveStreamInteractionRouter(
   deps: LiveStreamInteractionRouterDependencies,
   config?: Partial<BaseRouterConfig>
@@ -143,258 +133,58 @@ export function createLiveStreamInteractionRouter(
   const desktopService =
     deps.desktopService ??
     new DesktopService(storageManager, liveStreamControllerService, desktopCapturerService);
-  const desktopClickTool = new AppClickTool(desktopService);
-  const desktopTypeTool = new AppTypeTool(desktopService);
-  const desktopScrollTool = new AppScrollTool(desktopService);
-  const toolsProviderService = deps.toolsProviderService ?? container.resolve(ToolsProviderService);
+  const desktopClickTool = new DesktopClickTool(desktopService);
+  const desktopTypeTool = new DesktopTypeTool(desktopService);
+  const desktopScrollTool = new DesktopScrollTool(desktopService);
 
   // Helper to get sessionId from route params (when mounted as sub-router) or body (standalone)
   const getSessionId = (req: Request): string | undefined => {
     return req.params.sessionId || (req.body as { sessionId?: string })?.sessionId;
   };
 
-  type BrowserToolRunStatus = 'success' | 'pending' | 'error';
+  const resolveBrowserStreamId = (sessionId: string, browserId?: string | null): string =>
+    LiveStreamStreamIdService.deriveBrowserStreamId(sessionId, { browserId });
 
-  const runBrowserTool = async (
-    res: Response,
-    sessionId: string,
-    toolId: string,
-    args: Record<string, any>,
-    options?: { ackTimeoutMs?: number }
-  ): Promise<BrowserToolRunStatus> => {
-    const sessionInfo = deps.browserService.getSessionInfo(sessionId);
-    if (!sessionInfo) {
-      res.status(410).json({
-        success: false,
-        error: 'This browser session has already closed.',
-      });
-      return 'error';
+  const annotateBrowserAction = async (
+    request: BrowserInteractionRequest,
+    action: string,
+    metadata?: Record<string, unknown>
+  ) => {
+    const { agentId, sessionId, browserId, reason, hideFromConversation } = request;
+    if (!agentId || !sessionId) {
+      return;
     }
 
-    const executionPromise = toolsProviderService.executeTool(
-      toolId,
-      {
-        ...args,
-        sessionId: sessionInfo.sessionId,
-        initiatedBy: 'user',
-      },
-      {
-        agentId: sessionInfo.agentId,
-        sessionId: sessionInfo.sessionId,
-      }
-    );
-
-    const extractResultError = (result?: CallToolResult | null): string => {
-      if (!result) {
-        return 'Tool execution failed';
-      }
-      const firstContent = Array.isArray(result.content) ? result.content[0] : undefined;
-      if (firstContent && firstContent.type === 'text' && firstContent.text) {
-        return firstContent.text;
-      }
-      return 'Tool execution failed';
-    };
-
     try {
-      let result: CallToolResult | symbol;
-      const ackTimeout = options?.ackTimeoutMs ?? 0;
-
-      if (ackTimeout > 0) {
-        const pendingToken = Symbol('browser-tool-in-flight');
-        const ackPromise = new Promise<symbol>(resolve => {
-          const timer = setTimeout(() => resolve(pendingToken), ackTimeout);
-          if (typeof timer.unref === 'function') {
-            timer.unref();
-          }
-        });
-        result = await Promise.race([executionPromise, ackPromise]);
-        if (result === pendingToken) {
-          executionPromise
-            .then(resolved => {
-              if (resolved?.isError) {
-                const message = extractResultError(resolved);
-                console.warn(
-                  `⚠️ [LiveStreamInteraction] Browser tool ${toolId} reported an error after ack: ${message}`
-                );
-              }
-            })
-            .catch(error => {
-              console.error(
-                `❌ [LiveStreamInteraction] Browser tool ${toolId} failed after ack:`,
-                error
-              );
-            });
-          return 'pending';
-        }
-      } else {
-        result = await executionPromise;
-      }
-
-      const resolvedResult = result as CallToolResult;
-      if (resolvedResult?.isError) {
-        const message = extractResultError(resolvedResult);
-        res.status(500).json({ success: false, error: message });
-        return 'error';
-      }
-
-      return 'success';
+      await liveStreamControllerService.annotateStreamAction({
+        agentId,
+        sessionId,
+        streamId: resolveBrowserStreamId(sessionId, browserId),
+        streamType: 'browser',
+        toolResult: {
+          _meta: {
+            action,
+            toolId: action,
+            toolDisplayName: 'User',
+            toolReason: request.reason ?? 'User interaction',
+            hiddenFromConversation: hideFromConversation === true,
+            ...metadata,
+          },
+        },
+      });
     } catch (error) {
-      console.error(`❌ [LiveStreamInteraction] Browser tool ${toolId} failed:`, error);
-      const message = extractErrorMessage(error);
-      if (isSessionMissingMessage(message)) {
-        res.status(410).json({
-          success: false,
-          error: 'This browser session has already closed.',
-        });
-      } else {
-        res.status(500).json({
-          success: false,
-          error: message || `Failed to execute browser tool ${toolId}`,
-        });
-      }
-      return 'error';
+      console.warn(
+        '⚠️ [LiveStreamInteraction] Failed to annotate browser action:',
+        error instanceof Error ? error.message : error
+      );
     }
   };
 
+  type BrowserToolRunStatus = 'success' | 'pending' | 'error';
+
+  // Browser interactions now rely on the unified desktop tools.
+
   baseRouter.registerRoutes([
-    {
-      path: '/browser/click',
-      method: 'POST',
-      handler: async (req: Request, res: Response) => {
-        const sessionId = getSessionId(req);
-        const { x, y } = req.body as BrowserClickRequest;
-
-        if (!sessionId || typeof x !== 'number' || typeof y !== 'number') {
-          return res.status(400).json({
-            success: false,
-            error: 'sessionId, x, and y are required',
-          });
-        }
-
-        const status = await runBrowserTool(
-          res,
-          sessionId,
-          'p1_browser_click',
-          {
-            x,
-            y,
-          },
-          { ackTimeoutMs: 1200 }
-        );
-        if (status === 'success') {
-          return res.json({ success: true });
-        }
-        if (status === 'pending') {
-          return res.json({ success: true, pending: true });
-        }
-      },
-    },
-    {
-      path: '/browser/navigate',
-      method: 'POST',
-      handler: async (req: Request, res: Response) => {
-        const sessionId = getSessionId(req);
-        const { url, timeoutMs } = req.body as BrowserNavigateRequest;
-
-        if (!sessionId || typeof url !== 'string' || url.trim().length === 0) {
-          return res.status(400).json({
-            success: false,
-            error: 'sessionId and url are required',
-          });
-        }
-
-        const args: Record<string, unknown> = {
-          url: url.trim(),
-        };
-
-        if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs)) {
-          args.timeout_ms = timeoutMs;
-        }
-
-        const status = await runBrowserTool(res, sessionId, 'p1_browser_navigate', args);
-        if (status === 'success') {
-          return res.json({ success: true });
-        }
-      },
-    },
-    {
-      path: '/browser/type',
-      method: 'POST',
-      handler: async (req: Request, res: Response) => {
-        const {
-          sessionId,
-          text,
-          pressEnter = false,
-          specialKeys = [],
-        } = req.body as BrowserTypeRequest;
-
-        if (!sessionId || typeof text !== 'string') {
-          return res.status(400).json({
-            success: false,
-            error: 'sessionId and text are required',
-          });
-        }
-
-        const status = await runBrowserTool(res, sessionId, 'p1_browser_type', {
-          text,
-          pressEnter,
-          specialKeys,
-        });
-        if (status === 'success') {
-          return res.json({ success: true });
-        }
-      },
-    },
-    {
-      path: '/browser/scroll',
-      method: 'POST',
-      handler: async (req: Request, res: Response) => {
-        const sessionId = getSessionId(req);
-        const { deltaX = 0, deltaY = 0 } = req.body as BrowserScrollRequest;
-
-        if (!sessionId) {
-          return res.status(400).json({
-            success: false,
-            error: 'sessionId is required',
-          });
-        }
-
-        if (deltaX === 0 && deltaY === 0) {
-          return res.status(200).json({ success: true });
-        }
-
-        const status = await runBrowserTool(res, sessionId, 'p1_browser_scroll', {
-          deltaX,
-          deltaY,
-        });
-        if (status === 'success') {
-          return res.json({ success: true });
-        }
-      },
-    },
-    {
-      path: '/browser/hover',
-      method: 'POST',
-      handler: async (req: Request, res: Response) => {
-        const sessionId = getSessionId(req);
-        const { x, y } = req.body as BrowserClickRequest;
-
-        if (!sessionId || typeof x !== 'number' || typeof y !== 'number') {
-          return res.status(400).json({
-            success: false,
-            error: 'sessionId, x, and y are required',
-          });
-        }
-
-        const status = await runBrowserTool(res, sessionId, 'p1_browser_move_pointer', {
-          x,
-          y,
-        });
-        if (status === 'success') {
-          return res.json({ success: true });
-        }
-      },
-    },
     {
       path: '/browser/capture-settings',
       method: 'POST',
@@ -446,7 +236,7 @@ export function createLiveStreamInteractionRouter(
         if (typeof interactiveMode === 'boolean') {
           const sessionInfo = deps.browserService.getSessionInfo(sessionId);
           if (sessionInfo?.agentId && sessionInfo?.browserId) {
-            const streamId = `browser-${sessionInfo.browserId}`;
+            const streamId = resolveBrowserStreamId(sessionId, sessionInfo.browserId);
             liveStreamControllerService.setInteractiveMode(
               sessionInfo.agentId,
               sessionId,
@@ -466,147 +256,6 @@ export function createLiveStreamInteractionRouter(
           maxHeight,
           interactiveMode,
         });
-      },
-    },
-    {
-      path: '/browser/mouse-down',
-      method: 'POST',
-      handler: async (req: Request, res: Response) => {
-        const sessionId = getSessionId(req);
-        const { x, y, button = 'left' } = req.body;
-
-        if (!sessionId || typeof x !== 'number' || typeof y !== 'number') {
-          return res.status(400).json({
-            success: false,
-            error: 'sessionId, x, and y are required',
-          });
-        }
-
-        try {
-          await deps.browserService.mouseDown(
-            sessionId,
-            x,
-            y,
-            button as 'left' | 'right' | 'middle'
-          );
-          return res.json({ success: true });
-        } catch (error) {
-          console.error('❌ [LiveStreamInteraction] Browser mouse down failed:', error);
-          const message = extractErrorMessage(error);
-          if (isSessionMissingMessage(message)) {
-            return res.status(410).json({
-              success: false,
-              error: 'Browser session not found or ended.',
-            });
-          }
-          return res.status(500).json({
-            success: false,
-            error: message,
-          });
-        }
-      },
-    },
-    {
-      path: '/browser/mouse-move',
-      method: 'POST',
-      handler: async (req: Request, res: Response) => {
-        const sessionId = getSessionId(req);
-        const { x, y } = req.body;
-
-        if (!sessionId || typeof x !== 'number' || typeof y !== 'number') {
-          return res.status(400).json({
-            success: false,
-            error: 'sessionId, x, and y are required',
-          });
-        }
-
-        try {
-          await deps.browserService.mouseMove(sessionId, x, y);
-          return res.json({ success: true });
-        } catch (error) {
-          console.error('❌ [LiveStreamInteraction] Browser mouse move failed:', error);
-          const message = extractErrorMessage(error);
-          if (isSessionMissingMessage(message)) {
-            return res.status(410).json({
-              success: false,
-              error: 'Browser session not found or ended.',
-            });
-          }
-          return res.status(500).json({
-            success: false,
-            error: message,
-          });
-        }
-      },
-    },
-    {
-      path: '/browser/mouse-up',
-      method: 'POST',
-      handler: async (req: Request, res: Response) => {
-        const sessionId = getSessionId(req);
-        const { x, y, button = 'left' } = req.body;
-
-        if (!sessionId || typeof x !== 'number' || typeof y !== 'number') {
-          return res.status(400).json({
-            success: false,
-            error: 'sessionId, x, and y are required',
-          });
-        }
-
-        try {
-          await deps.browserService.mouseUp(sessionId, x, y, button as 'left' | 'right' | 'middle');
-          return res.json({ success: true });
-        } catch (error) {
-          console.error('❌ [LiveStreamInteraction] Browser mouse up failed:', error);
-          const message = extractErrorMessage(error);
-          if (isSessionMissingMessage(message)) {
-            return res.status(410).json({
-              success: false,
-              error: 'Browser session not found or ended.',
-            });
-          }
-          return res.status(500).json({
-            success: false,
-            error: message,
-          });
-        }
-      },
-    },
-    {
-      path: '/browser/mouse-wheel',
-      method: 'POST',
-      handler: async (req: Request, res: Response) => {
-        const sessionId = getSessionId(req);
-        const { deltaX = 0, deltaY = 0 } = req.body;
-
-        if (!sessionId) {
-          return res.status(400).json({
-            success: false,
-            error: 'sessionId is required',
-          });
-        }
-
-        if (deltaX === 0 && deltaY === 0) {
-          return res.status(200).json({ success: true });
-        }
-
-        try {
-          await deps.browserService.mouseWheel(sessionId, deltaX, deltaY);
-          return res.json({ success: true });
-        } catch (error) {
-          console.error('❌ [LiveStreamInteraction] Browser mouse wheel failed:', error);
-          const message = extractErrorMessage(error);
-          if (isSessionMissingMessage(message)) {
-            return res.status(410).json({
-              success: false,
-              error: 'Browser session not found or ended.',
-            });
-          }
-          return res.status(500).json({
-            success: false,
-            error: message,
-          });
-        }
       },
     },
     {
@@ -869,7 +518,7 @@ export function createLiveStreamInteractionRouter(
             intervalMs,
           });
 
-          // Also try DesktopCapturerService (manages tool-based captures)
+          // Also try WindowRecordingService (manages tool-based captures)
           let capturerServiceUpdated = false;
           if (desktopCapturerService) {
             capturerServiceUpdated = desktopCapturerService.updateCaptureSettings(windowId, {
@@ -925,6 +574,165 @@ export function createLiveStreamInteractionRouter(
           return res.status(500).json({
             success: false,
             error: message || 'Failed to update capture settings',
+          });
+        }
+      },
+    },
+    {
+      path: '/browser/click',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const { x, y, implicitWaitMs, sessionId, agentId, browserId, reason, hideFromConversation } =
+          req.body as BrowserClickRequest;
+
+        if (typeof x !== 'number' || typeof y !== 'number') {
+          return res.status(400).json({
+            success: false,
+            error: 'x and y are required',
+          });
+        }
+
+        if (!sessionId || !agentId) {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId and agentId are required',
+          });
+        }
+
+        try {
+          const result = await deps.browserService.clickAtCoordinates(sessionId, x, y, {
+            implicitWaitMs,
+          });
+
+          await annotateBrowserAction(
+            { sessionId, agentId, browserId, reason, hideFromConversation },
+            'user_browser_click',
+            {
+              coordinates: { x, y },
+            }
+          );
+
+          return res.json({ success: true, result });
+        } catch (error) {
+          console.error('❌ [LiveStreamInteraction] Browser click failed:', error);
+          const message = extractErrorMessage(error);
+          if (isSessionMissingMessage(message)) {
+            return res.status(410).json({
+              success: false,
+              error: 'The browser session is no longer available.',
+            });
+          }
+          return res.status(500).json({
+            success: false,
+            error: message || 'Failed to click in browser stream',
+          });
+        }
+      },
+    },
+    {
+      path: '/browser/scroll',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const { deltaX = 0, deltaY = 0, sessionId, agentId, browserId, reason, hideFromConversation } =
+          req.body as BrowserScrollRequest;
+
+        if (!sessionId || !agentId) {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId and agentId are required',
+          });
+        }
+
+        if (!deltaX && !deltaY) {
+          return res.status(400).json({
+            success: false,
+            error: 'deltaX or deltaY must be provided',
+          });
+        }
+
+        try {
+          await deps.browserService.scrollBy(sessionId, { deltaX, deltaY });
+
+          await annotateBrowserAction(
+            { sessionId, agentId, browserId, reason, hideFromConversation },
+            'user_browser_scroll',
+            {
+              deltas: { deltaX, deltaY },
+            }
+          );
+
+          return res.json({ success: true });
+        } catch (error) {
+          console.error('❌ [LiveStreamInteraction] Browser scroll failed:', error);
+          const message = extractErrorMessage(error);
+          if (isSessionMissingMessage(message)) {
+            return res.status(410).json({
+              success: false,
+              error: 'The browser session is no longer available.',
+            });
+          }
+          return res.status(500).json({
+            success: false,
+            error: message || 'Failed to scroll browser stream',
+          });
+        }
+      },
+    },
+    {
+      path: '/browser/type',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const {
+          text,
+          pressEnter,
+          specialKeys,
+          clearBehavior,
+          sessionId,
+          agentId,
+          browserId,
+          reason,
+          hideFromConversation,
+        } = req.body as BrowserTypeRequest;
+
+        if (!sessionId || !agentId) {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId and agentId are required',
+          });
+        }
+
+        if (typeof text !== 'string' || text.length === 0) {
+          return res.status(400).json({
+            success: false,
+            error: 'text is required',
+          });
+        }
+
+        try {
+          await deps.browserService.typeWithSpecialKeys(sessionId, text, {
+            pressEnter,
+            specialKeys,
+            clearBehavior,
+          });
+
+          await annotateBrowserAction(
+            { sessionId, agentId, browserId, reason, hideFromConversation },
+            'user_browser_type'
+          );
+
+          return res.json({ success: true });
+        } catch (error) {
+          console.error('❌ [LiveStreamInteraction] Browser type failed:', error);
+          const message = extractErrorMessage(error);
+          if (isSessionMissingMessage(message)) {
+            return res.status(410).json({
+              success: false,
+              error: 'The browser session is no longer available.',
+            });
+          }
+          return res.status(500).json({
+            success: false,
+            error: message || 'Failed to type in browser stream',
           });
         }
       },

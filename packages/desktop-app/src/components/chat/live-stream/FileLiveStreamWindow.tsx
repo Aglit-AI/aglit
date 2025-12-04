@@ -17,6 +17,42 @@ type ViewMode = 'code' | 'diff';
 /** File type categories for rendering */
 type FileCategory = 'image' | 'video' | 'pdf' | 'code' | 'unknown';
 
+type FileStreamIconPalette = {
+  accent: string;
+  background: string;
+};
+
+const FILE_STREAM_ICON_COLORS: Record<FileCategory, FileStreamIconPalette> = {
+  code: { accent: '#7dd3fc', background: '#0f172a' },
+  image: { accent: '#f472b6', background: '#2b1034' },
+  pdf: { accent: '#fb7185', background: '#3b101c' },
+  video: { accent: '#facc15', background: '#2a1f0a' },
+  unknown: { accent: '#cbd5f5', background: '#1f2140' },
+};
+
+const FILE_STREAM_ICON_CACHE: Partial<Record<FileCategory, string>> = {};
+
+const createFileStreamIcon = ({ accent, background }: FileStreamIconPalette): string => {
+  const svg = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+      <rect width="48" height="48" rx="12" fill="${background}" />
+      <path d="M16 12H28L36 20V36H16Z" fill="none" stroke="${accent}" stroke-width="2" stroke-linejoin="round" />
+      <path d="M28 12V20H36" fill="none" stroke="${accent}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M19 26H33" stroke="${accent}" stroke-width="2" stroke-linecap="round" />
+      <path d="M19 31H33" stroke="${accent}" stroke-width="2" stroke-linecap="round" />
+    </svg>
+  `;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+};
+
+const getFileStreamIcon = (category: FileCategory): string => {
+  if (!FILE_STREAM_ICON_CACHE[category]) {
+    const palette = FILE_STREAM_ICON_COLORS[category] ?? FILE_STREAM_ICON_COLORS.unknown;
+    FILE_STREAM_ICON_CACHE[category] = createFileStreamIcon(palette);
+  }
+  return FILE_STREAM_ICON_CACHE[category] as string;
+};
+
 /**
  * Props for FileLiveStreamWindow.
  * File streams are replay-only and don't support interaction mode.
@@ -352,6 +388,11 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     [filePath, windowName]
   );
 
+  const resolvedAppIcon = useMemo(
+    () => event.appIcon ?? getFileStreamIcon(fileCategory),
+    [event.appIcon, fileCategory]
+  );
+
   // Derive display title
   const title = useMemo(
     () => deriveStreamTitle(appName, windowName) || shortenFileDisplayPath(filePath),
@@ -515,6 +556,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         onMinimize={onMinimize}
         onExpand={onExpand}
         stream={event}
+        appIcon={resolvedAppIcon}
         mode={mode}
         onModeChange={setMode}
         supportsInteract
@@ -578,6 +620,22 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
           isPreview ? { height: `${previewBodyHeight}px` } : { maxHeight: 'calc(85vh - 200px)' }
         }
         onClick={isPreview ? onExpand : undefined}
+        onWheel={
+          isPreview
+            ? event => {
+                event.preventDefault();
+                event.stopPropagation();
+              }
+            : undefined
+        }
+        onTouchMove={
+          isPreview
+            ? event => {
+                event.preventDefault();
+                event.stopPropagation();
+              }
+            : undefined
+        }
       >
         {/* Image files */}
         {fileCategory === 'image' && latestVisualSrc ? (
@@ -637,7 +695,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                 value={diffContent}
                 language="diff"
                 className="h-full"
-                scrollable
+                scrollable={!isPreview}
                 textSize={isPreview ? 'xxs' : 'xs'}
                 showLineNumbers={!isPreview}
               />
@@ -647,7 +705,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                 value={displayContent}
                 language={languageFormat ?? undefined}
                 className="h-full"
-                scrollable
+                scrollable={!isPreview}
                 textSize={isPreview ? 'xxs' : 'xs'}
                 showLineNumbers={!isPreview}
               />

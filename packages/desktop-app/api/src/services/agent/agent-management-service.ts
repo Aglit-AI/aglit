@@ -13,8 +13,6 @@ import {
   AgentVersionDelta,
   AgentVersionHistory,
   CallToolResult,
-  LiveStream,
-  WELL_KNOWN_APP_IDS,
   isFinalizationTool,
   JSONRPCResponse,
   VersionChange,
@@ -41,7 +39,7 @@ import {
 } from './tool-approval-service';
 
 import { StreamSnapshotService } from '../live-stream/stream-snapshot-service';
-import { StreamStateRepository } from '../live-stream/stream-state-repository';
+import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import type {
   PersistedStreamSnapshot,
   RemoteAccessService,
@@ -60,10 +58,11 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 
 const MIN_TOOL_TIMEOUT_SECONDS = 1;
 const MAX_TOOL_TIMEOUT_SECONDS = Number.POSITIVE_INFINITY;
+const DEFAULT_TOOL_TIMEOUT_SECONDS = 60; // 1 minute fallback when env unset/invalid
 
-const parseDefaultToolTimeout = (raw?: string | null): number | null => {
+const parseDefaultToolTimeout = (raw?: string | null): number | null | undefined => {
   if (!raw || !raw.trim()) {
-    return null;
+    return undefined;
   }
   const normalized = raw.trim().toLowerCase();
   if (normalized === 'inf' || normalized === 'infinite' || normalized === 'infinity') {
@@ -71,14 +70,16 @@ const parseDefaultToolTimeout = (raw?: string | null): number | null => {
   }
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed <= 0) {
-    return null;
+    return undefined;
   }
   return Math.round(parsed);
 };
 
-const GLOBAL_TOOL_TIMEOUT_SECONDS = parseDefaultToolTimeout(
+const parsedGlobalTimeout = parseDefaultToolTimeout(
   process.env.AGLIT_DEFAULT_TOOL_TIMEOUT_SECONDS ?? null
 );
+const GLOBAL_TOOL_TIMEOUT_SECONDS =
+  parsedGlobalTimeout === undefined ? DEFAULT_TOOL_TIMEOUT_SECONDS : parsedGlobalTimeout;
 
 class ToolExecutionCancelledError extends Error {
   constructor(message: string) {
@@ -102,13 +103,13 @@ export class AgentManagementService {
   >();
   private userInformationService?: UserInformationService;
   private pushNotificationService?: PushNotificationService;
-  private liveStreamStateService: StreamStateRepository | null;
+  private liveStreamControllerService: LiveStreamControllerService | null;
 
   constructor(
     private toolsProviderService: ToolsProviderService | null,
     @inject('StorageManager') private storageManager: FileStorageManager,
     private toolApprovalService: ToolApprovalService,
-    @inject(StreamStateRepository) streamStateRepository?: StreamStateRepository,
+    @inject('LiveStreamControllerService') liveStreamController?: LiveStreamControllerService,
     @inject('RemoteAccessService') private remoteAccessService?: RemoteAccessService,
     @inject(delay(() => SystemSettingsService))
     private systemSettingsService?: SystemSettingsService
@@ -119,7 +120,7 @@ export class AgentManagementService {
       maxConcurrentExecutions: 10, // Allow more concurrent operations for agents
       cleanupInterval: 600000, // 10 minutes cleanup interval
     });
-    this.liveStreamStateService = streamStateRepository ?? null;
+    this.liveStreamControllerService = liveStreamController ?? null;
 
     // Note: initializeAsync() must be called explicitly after construction
   }
@@ -1961,7 +1962,7 @@ export class AgentManagementService {
     if (requiresApproval && !approvalBypassed) {
       const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
       const toolDisplayName = tool.displayName || toolName;
-      const streamIdentityHints = this.resolvePendingApprovalStreamIdentity({
+      const streamIdentityHints = await this.resolvePendingApprovalStreamIdentity({
         agentId,
         sessionId: requestSessionId,
         toolName,
@@ -4127,90 +4128,87 @@ export class AgentManagementService {
     };
   }
 
-  private getStreamStateRepository(): StreamStateRepository | null {
-    if (this.liveStreamStateService) {
-      return this.liveStreamStateService;
+  private getLiveStreamController(): LiveStreamControllerService | null {
+    if (this.liveStreamControllerService) {
+      return this.liveStreamControllerService;
     }
     try {
-      this.liveStreamStateService = container.isRegistered('StreamStateRepository')
-        ? container.resolve<StreamStateRepository>('StreamStateRepository')
-        : container.resolve(StreamStateRepository);
-      return this.liveStreamStateService;
+      this.liveStreamControllerService = container.isRegistered('LiveStreamControllerService')
+        ? container.resolve<LiveStreamControllerService>('LiveStreamControllerService')
+        : container.resolve(LiveStreamControllerService);
+      return this.liveStreamControllerService;
     } catch (error) {
       console.warn(
-        '⚠️ [AgentManagementService] Unable to resolve StreamStateRepository:',
+        '⚠️ [AgentManagementService] Unable to resolve LiveStreamControllerService:',
         error instanceof Error ? error.message : error
       );
-      this.liveStreamStateService = null;
+      this.liveStreamControllerService = null;
       return null;
     }
   }
 
-  private resolvePendingApprovalStreamIdentity(params: {
+  private async resolvePendingApprovalStreamIdentity(params: {
     agentId: string;
     sessionId?: string;
     toolName?: string;
     resolvedToolId?: string;
     args: Record<string, any>;
-  }): Partial<PendingApprovalEntry> {
+  }): Promise<Partial<PendingApprovalEntry>> {
     const { agentId, sessionId, toolName, resolvedToolId } = params;
     const args = params.args ?? {};
     const identity: Partial<PendingApprovalEntry> = {};
 
-    const streamIdHint = this.toIdentifierString(args.streamId ?? args.streamID);
+    const metadataSources: Array<Record<string, any> | null | undefined> = [
+      args?.metadata,
+      args?._meta,
+      (args.result as Record<string, any> | undefined)?.metadata,
+      (args.result as Record<string, any> | undefined)?._meta,
+    ];
+
+    const liveStreamController = this.getLiveStreamController();
+    const hints =
+      liveStreamController?.deriveStreamIdentityHintsFromMetadata(args, metadataSources) ?? {};
+
+    const coerceIdentifier = (value?: string | number | null) => {
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        return String(value);
+      }
+      if (typeof value === 'string' && value.trim().length > 0) {
+        return value.trim();
+      }
+      return undefined;
+    };
+
+    const streamIdHint = coerceIdentifier(hints.streamId ?? undefined);
     if (streamIdHint) {
       identity.streamId = streamIdHint;
     }
-
-    const windowIdHint = this.toIdentifierString(
-      args.windowId ?? args.windowID ?? args.browserId ?? args.browserID
-    );
+    const windowIdHint = coerceIdentifier(hints.windowId ?? undefined);
     if (windowIdHint) {
       identity.windowId = windowIdHint;
     }
-
-    const appIdHint = this.toIdentifierString(args.bundleId ?? args.appId);
-    if (appIdHint) {
-      identity.appId = appIdHint;
+    if (hints.appId) {
+      identity.appId = hints.appId;
+    }
+    if (hints.windowName) {
+      identity.windowName = hints.windowName;
     }
 
     if (typeof args.appName === 'string' && args.appName.trim().length > 0) {
       identity.appName = args.appName.trim();
     }
 
-    if (!agentId || !sessionId) {
-      return identity;
-    }
-
-    const repository = this.getStreamStateRepository();
-    if (!repository) {
-      return identity;
-    }
-
-    let streams: LiveStream[] = [];
-    try {
-      const state = repository.loadStateWithFrames(agentId, sessionId);
-      streams = Object.values(state)
-        .map(entry => (this.isValidLiveStreamEntry(entry) ? (entry as LiveStream) : null))
-        .filter((entry): entry is LiveStream => Boolean(entry));
-    } catch (error) {
-      console.warn(
-        '⚠️ [AgentManagementService] Failed to load stream state for pending approval:',
-        error instanceof Error ? error.message : error
-      );
-      return identity;
-    }
-
-    if (!streams.length) {
+    if (!agentId || !sessionId || !liveStreamController) {
       return identity;
     }
 
     const normalizedToolId = this.normalizeToolIdentifier(resolvedToolId ?? toolName);
-    const matchedStream =
-      this.findStreamForPendingApproval(normalizedToolId, args, streams) ??
-      (identity.streamId
-        ? streams.find(stream => stream.streamId === identity.streamId) ?? null
-        : null);
+    const matchedStream = await liveStreamController.findStreamForToolContext({
+      agentId,
+      sessionId,
+      normalizedToolId,
+      hints,
+    });
 
     if (!matchedStream) {
       return identity;
@@ -4218,14 +4216,14 @@ export class AgentManagementService {
 
     return {
       streamId: matchedStream.streamId,
-      appId: matchedStream.appId,
-      appName: matchedStream.appName,
-      windowId: matchedStream.windowId,
-      windowName: matchedStream.windowName,
+      appId: matchedStream.appId ?? identity.appId,
+      appName: matchedStream.appName ?? identity.appName,
+      windowId: matchedStream.windowId ?? identity.windowId,
+      windowName: matchedStream.windowName ?? identity.windowName,
       appIcon:
         typeof matchedStream.appIcon === 'string' || matchedStream.appIcon === null
           ? matchedStream.appIcon
-          : null,
+          : identity.appIcon ?? null,
     };
   }
 
@@ -4241,160 +4239,4 @@ export class AgentManagementService {
     return segments.length > 0 ? segments[segments.length - 1] : trimmed;
   }
 
-  private toIdentifierString(value: unknown): string | undefined {
-    if (typeof value === 'string' && value.trim().length > 0) {
-      return value.trim();
-    }
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      return String(value);
-    }
-    return undefined;
-  }
-
-  private isValidLiveStreamEntry(entry: unknown): entry is LiveStream {
-    return Boolean(
-      entry &&
-        typeof entry === 'object' &&
-        typeof (entry as Record<string, unknown>).streamId === 'string'
-    );
-  }
-
-  private findStreamForPendingApproval(
-    normalizedToolId: string,
-    args: Record<string, any>,
-    streams: LiveStream[]
-  ): LiveStream | null {
-    if (!streams.length) {
-      return null;
-    }
-
-    const streamIdFromArgs = this.toIdentifierString(args.streamId ?? args.streamID);
-    if (streamIdFromArgs) {
-      const directByStreamId = streams.find(stream => stream.streamId === streamIdFromArgs);
-      if (directByStreamId) {
-        return directByStreamId;
-      }
-    }
-
-    const windowIdHint = this.toIdentifierString(
-      args.windowId ?? args.windowID ?? args.browserId ?? args.browserID
-    );
-    if (windowIdHint) {
-      const byWindowId = streams.find(stream => stream.windowId === windowIdHint);
-      if (byWindowId) {
-        return byWindowId;
-      }
-    }
-
-    const findByAppId = (appId: string, predicate?: (stream: LiveStream) => boolean) => {
-      const normalizedAppId = appId.toLowerCase();
-      return (
-        streams.find(stream => {
-          if (!stream.appId) {
-            return false;
-          }
-          if (stream.appId.toLowerCase() !== normalizedAppId) {
-            return false;
-          }
-          return predicate ? predicate(stream) : true;
-        }) ?? null
-      );
-    };
-
-    const browserMatch = () => {
-      const browserId = this.toIdentifierString(args.browserId ?? args.windowId);
-      return (
-        findByAppId(WELL_KNOWN_APP_IDS.BROWSER, stream =>
-          browserId ? stream.windowId === browserId : true
-        ) ?? null
-      );
-    };
-
-    const desktopMatch = () => {
-      const displayId = this.toIdentifierString(args.displayId);
-      if (displayId) {
-        const directDisplay = streams.find(
-          stream =>
-            stream.appId === WELL_KNOWN_APP_IDS.DESKTOP &&
-            (stream.windowId === displayId || stream.windowName?.includes(displayId))
-        );
-        if (directDisplay) {
-          return directDisplay;
-        }
-      }
-      const screenIndex =
-        typeof args.screenIndex === 'number' && Number.isFinite(args.screenIndex)
-          ? String(Math.max(1, Math.floor(args.screenIndex)))
-          : undefined;
-      if (screenIndex) {
-        const byIndex = streams.find(
-          stream =>
-            stream.appId === WELL_KNOWN_APP_IDS.DESKTOP &&
-            Boolean(stream.windowName?.includes(screenIndex))
-        );
-        if (byIndex) {
-          return byIndex;
-        }
-      }
-      return findByAppId(WELL_KNOWN_APP_IDS.DESKTOP);
-    };
-
-    const appMatch = () => {
-      const bundleId = this.toIdentifierString(args.bundleId ?? args.appId);
-      const windowId = this.toIdentifierString(args.windowId);
-      if (bundleId) {
-        const exact = streams.find(
-          stream =>
-            stream.appId?.toLowerCase() === bundleId.toLowerCase() &&
-            (!windowId || stream.windowId === windowId)
-        );
-        if (exact) {
-          return exact;
-        }
-        return (
-          streams.find(stream => stream.appId?.toLowerCase() === bundleId.toLowerCase()) ?? null
-        );
-      }
-      return null;
-    };
-
-    if (normalizedToolId.startsWith('p1_browser_')) {
-      const target = browserMatch();
-      if (target) {
-        return target;
-      }
-    }
-
-    if (normalizedToolId.startsWith('p1_desktop_')) {
-      const target = desktopMatch();
-      if (target) {
-        return target;
-      }
-    }
-
-    if (normalizedToolId.startsWith('p1_app_')) {
-      const target = appMatch();
-      if (target) {
-        return target;
-      }
-    }
-
-    if (normalizedToolId.startsWith('p1_terminal_')) {
-      const target = findByAppId(WELL_KNOWN_APP_IDS.TERMINAL);
-      if (target) {
-        return target;
-      }
-    }
-
-    const withVisualFrame = streams.find(stream =>
-      Array.isArray(stream.frames)
-        ? stream.frames.some(frame => frame && frame.type === 'visual')
-        : false
-    );
-    if (withVisualFrame) {
-      return withVisualFrame;
-    }
-
-    return streams[0] ?? null;
-  }
 }

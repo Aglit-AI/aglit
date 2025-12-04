@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { CSSProperties } from 'react';
 
 import { Switch } from '@headlessui/react';
 import { Download } from 'lucide-react';
@@ -120,6 +121,10 @@ export function ChatSessionSettingsDialog({
     onAgentViewUserActionsChange(nextValue);
   };
 
+  const agentModeSwitchStyle: CSSProperties | undefined = autoApproveTools
+    ? { backgroundSize: '200% 200%', animation: 'assistant-shimmer 3s linear infinite' }
+    : undefined;
+
   const renderSettingsTab = () => (
     <div className="space-y-3">
       {/* Chat name field */}
@@ -153,24 +158,29 @@ export function ChatSessionSettingsDialog({
 
       <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 overflow-hidden">
         <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800/50">
-          <p className="text-sm font-semibold text-slate-100">Auto approve tools</p>
+          <p className="assistant-text-glow text-sm font-semibold">Agent Mode</p>
           <Switch
             checked={autoApproveTools}
             onChange={handleAutoApproveChange}
-            className={`relative inline-flex h-5 w-10 items-center rounded-full transition ${
-              autoApproveTools ? 'bg-emerald-500/80' : 'bg-slate-600/80'
+            className={`relative inline-flex h-5 w-11 items-center rounded-full transition ${
+              autoApproveTools
+                ? 'bg-gradient-to-r from-sky-500 via-emerald-400 to-sky-500 shadow-[0_0_16px_rgba(56,189,248,0.45)]'
+                : 'bg-slate-600/80'
             }`}
+            style={agentModeSwitchStyle}
           >
-            <span className="sr-only">Enable auto approval</span>
+            <span className="sr-only">Agent Mode</span>
             <span
               className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                autoApproveTools ? 'translate-x-5' : 'translate-x-1'
+                autoApproveTools
+                  ? 'translate-x-6 shadow-[0_0_10px_rgba(94,234,212,0.6)]'
+                  : 'translate-x-1'
               }`}
             />
           </Switch>
         </div>
         <p className="px-3 py-2 text-xs text-slate-400">
-          Automatically approve tool requests so the agent can continue without interruptions.
+          Automatically approve tool requests so the agent can continue without interruptions. Disable Agent Mode anytime to bring back the approval prompts.
         </p>
       </div>
 

@@ -6,8 +6,9 @@ import {
   ToolExecutionContext,
   deriveProviderMetadata,
 } from '../../tool-provider-types';
-import { DesktopService } from '../../../core/desktop-service';
+import { DesktopService } from '../../../core/desktop-automation-service';
 import { DesktopTool } from './types';
+import { DesktopAppSecurityService } from '../../../core/desktop/desktop-app-security-service';
 import { deriveDesktopStreamId } from '../../../provider/support/tool-event-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { buildDefaultToolReason } from '../../tool-reason';
@@ -21,22 +22,20 @@ import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
 import { DesktopSelectFileTool } from './tools/select-file';
 // Import unified desktop tools (formerly app-specific)
-import { DesktopClickTool } from '../app/tools/click';
-import { DesktopTypeTool } from '../app/tools/type';
-import { DesktopEnterStringTool } from '../app/tools/enter-string';
-import { DesktopScrollTool } from '../app/tools/scroll';
-import { DesktopViewTool } from '../app/tools/view-application';
-import { DesktopScreenshotTool } from '../app/tools/screenshot';
-import { DesktopSelectMenuItemTool } from '../app/tools/select-menu-item';
-import { DesktopMenuStructureTool } from '../app/tools/get-menu-structure';
-import { DesktopSetBoundsTool } from '../app/tools/set-window-bounds';
-import { DesktopCloseTool } from '../app/tools/close';
-import { DesktopOpenApplicationTool } from '../app/tools/open-application';
-import { DesktopFocusWindowTool } from '../app/tools/focus-window';
-import { DesktopStartRecordingTool } from '../app/tools/start-recording';
-import { DesktopStopRecordingTool } from '../app/tools/stop-recording';
-import { DesktopListTerminalsTool } from '../app/tools/list-open-terminals';
-import { DesktopListBrowsersTool } from '../app/tools/list-open-browsers';
+import { DesktopClickTool } from './tools/click';
+import { DesktopTypeTool } from './tools/type';
+import { DesktopEnterStringTool } from './tools/enter-string';
+import { DesktopScrollTool } from './tools/scroll';
+import { DesktopViewTool } from './tools/view-application';
+import { DesktopScreenshotTool } from './tools/screenshot';
+import { DesktopSelectMenuItemTool } from './tools/select-menu-item';
+import { DesktopMenuStructureTool } from './tools/get-menu-structure';
+import { DesktopSetBoundsTool } from './tools/set-window-bounds';
+import { DesktopCloseTool } from './tools/close';
+import { DesktopOpenApplicationTool } from './tools/open-application';
+import { DesktopFocusWindowTool } from './tools/focus-window';
+import { DesktopListTerminalsTool } from './tools/list-open-terminals';
+import { DesktopListBrowsersTool } from './tools/list-open-browsers';
 
 /**
  * Desktop Provider - Provides desktop automation tools
@@ -112,6 +111,18 @@ const resolveDisplayOrdinalFromCandidates = (...candidates: unknown[]): number |
   return null;
 };
 
+const DESKTOP_SURFACE_TOOL_IDS = new Set<string>([
+  'p1_desktop_drag',
+  'p1_desktop_move_cursor',
+  'p1_desktop_scroll',
+  'p1_desktop_get_cursor_position',
+  'p1_desktop_get_displays',
+  'p1_desktop_select_file',
+  'p1_desktop_view_desktop',
+  'p1_desktop_start_recording',
+  'p1_desktop_stop_recording',
+]);
+
 @singleton()
 export class DesktopProvider {
   name = 'desktop';
@@ -119,7 +130,11 @@ export class DesktopProvider {
   private tools: Map<string, DesktopTool> = new Map();
   private desktopService: DesktopService;
 
-  constructor(@inject(DesktopService) desktopService: DesktopService) {
+  constructor(
+    @inject(DesktopService) desktopService: DesktopService,
+    @inject('DesktopAppSecurityService')
+    private readonly desktopAppSecurityService: DesktopAppSecurityService
+  ) {
     // Use the singleton DesktopService from the container
     this.desktopService = desktopService;
 
@@ -145,8 +160,6 @@ export class DesktopProvider {
       DesktopCloseTool,
       DesktopOpenApplicationTool,
       DesktopFocusWindowTool,
-      DesktopStartRecordingTool,
-      DesktopStopRecordingTool,
       DesktopListTerminalsTool,
       DesktopListBrowsersTool,
     ]);
@@ -169,7 +182,7 @@ export class DesktopProvider {
         }
 
         // Create tool instance with desktop service
-        const tool = new ToolClass(this.desktopService);
+        const tool = new ToolClass(this.desktopService, this.desktopAppSecurityService);
 
         // Validate that tool implements the DesktopTool interface properly
         if (
@@ -273,10 +286,8 @@ export class DesktopProvider {
         }
       }
 
-      const isAppTool = toolName.startsWith('p1_app_');
-
-      // Auto-start desktop stream for desktop-scoped tools
-      if (!isAppTool && context?.agentId && context?.sessionId) {
+      // Auto-start desktop stream whenever possible so agents always have live context
+      if (context?.agentId && context?.sessionId) {
         await this.ensureDesktopStreamStarted(context);
       }
 
@@ -290,6 +301,29 @@ export class DesktopProvider {
       tool.validateArgs?.(args);
 
       logger.log(`🖥️  [DesktopProvider] Executing tool: ${tool.name}`);
+
+      let bundleForSecurity: string | undefined;
+      if (typeof args?.bundleId === 'string' && args.bundleId.trim().length > 0) {
+        bundleForSecurity = args.bundleId.trim();
+      } else {
+        const toolBundle =
+          typeof (tool as any)?.desktopAppleBundleId === 'string'
+            ? ((tool as any).desktopAppleBundleId as string)
+            : undefined;
+        if (toolBundle && toolBundle.trim().length > 0) {
+          bundleForSecurity = toolBundle.trim();
+        }
+      }
+      if (!bundleForSecurity && DESKTOP_SURFACE_TOOL_IDS.has(tool.id)) {
+        bundleForSecurity = 'desktop';
+      }
+      if (bundleForSecurity && context?.agentId) {
+        await this.desktopAppSecurityService.ensureBundleAccess(
+          context.agentId,
+          bundleForSecurity,
+          tool.displayName || tool.name
+        );
+      }
 
       // Execute the tool
       const result = await tool.execute(args, context);
@@ -432,14 +466,50 @@ export class DesktopProvider {
       if (!metadata.action) {
         metadata.action = toolId;
       }
-      const isAppTool = toolId.startsWith('p1_app_');
+
+      const pickString = (...candidates: Array<unknown>): string | undefined => {
+        for (const candidate of candidates) {
+          if (typeof candidate === 'string') {
+            const trimmed = candidate.trim();
+            if (trimmed.length > 0) {
+              return trimmed;
+            }
+          }
+        }
+        return undefined;
+      };
+
+      const normalizeWindowId = (...values: Array<unknown>): string | number | undefined => {
+        for (const value of values) {
+          if (typeof value === 'number' && Number.isFinite(value)) {
+            return Math.trunc(value);
+          }
+          if (typeof value === 'string') {
+            const trimmed = value.trim();
+            if (!trimmed.length) {
+              continue;
+            }
+            if (/^window:\d+/i.test(trimmed)) {
+              return trimmed;
+            }
+            const parsed = Number.parseInt(trimmed, 10);
+            if (Number.isFinite(parsed)) {
+              return parsed;
+            }
+            return trimmed;
+          }
+        }
+        return undefined;
+      };
 
       const bundleId =
-        (typeof metadata.bundleId === 'string' ? metadata.bundleId : undefined) ??
-        (typeof metadata.desktopAppleBundleId === 'string'
-          ? (metadata.desktopAppleBundleId as string)
-          : undefined) ??
-        (typeof args?.bundleId === 'string' ? args.bundleId : undefined);
+        pickString(
+          metadata.bundleId,
+          metadata.desktopAppleBundleId,
+          metadata.appBundleId,
+          metadata.applicationBundleId
+        ) ?? pickString(args?.bundleId, args?.applicationBundleId);
+
       if (bundleId) {
         metadata.bundleId = bundleId;
         if (!metadata.desktopAppleBundleId) {
@@ -447,104 +517,193 @@ export class DesktopProvider {
         }
       }
 
-      if (isAppTool) {
-        await this.annotateAppToolAction(toolId, metadata, result, args, context);
-        return;
-      }
-
-      const streamId = deriveDesktopStreamId(sessionId, {
-        metadata,
-        bundleId,
-        windowId: args?.windowId,
-        display: args?.display ?? args?.displayId,
-        displayId: args?.displayId,
-        screenId: args?.screenId,
-      });
-
-      const desktopStreamDisplayIds =
-        Array.isArray((metadata as any).desktopStreamDisplayIds) &&
-        (metadata as any).desktopStreamDisplayIds.length > 0
-          ? (metadata as any).desktopStreamDisplayIds
-          : undefined;
-      const fallbackDisplayIds =
-        !desktopStreamDisplayIds &&
-        Array.isArray((metadata as any).displayIds) &&
-        (metadata as any).displayIds.length > 0
-          ? (metadata as any).displayIds
-          : undefined;
-      const combinedDisplayIds = desktopStreamDisplayIds ?? fallbackDisplayIds;
-
-      const primaryDisplayOrdinal = resolveDisplayOrdinalFromCandidates(
-        metadata.display,
-        metadata.displayId,
-        metadata.screenId,
-        combinedDisplayIds && combinedDisplayIds.length > 0 ? combinedDisplayIds[0] : undefined,
-        args?.display,
-        args?.displayId,
-        args?.screenId
+      const windowId = normalizeWindowId(
+        (metadata as any)?.windowId,
+        (metadata as any)?.window_id,
+        (metadata as any)?.windowNumber,
+        (metadata as any)?.windowIdentifier,
+        args?.windowId,
+        args?.window_id,
+        args?.windowNumber,
+        args?.window
       );
-
-      // Default to primary display (or 1) so desktop streams always have a capture target
-      const displayCandidate =
-        metadata.display ??
-        metadata.displayId ??
-        metadata.screenId ??
-        (combinedDisplayIds && combinedDisplayIds.length > 0 ? combinedDisplayIds[0] : undefined) ??
-        args?.display ??
-        args?.displayId ??
-        args?.screenId ??
-        primaryDisplayOrdinal ??
-        1;
-
-      let desktopLabel: string | undefined;
-      if (typeof metadata.desktopStreamLabel === 'string') {
-        const trimmed = metadata.desktopStreamLabel.trim();
-        desktopLabel = trimmed.length > 0 ? trimmed : undefined;
+      if (windowId !== undefined) {
+        metadata.windowId = windowId;
       }
-      if (!desktopLabel) {
-        const multiDisplayLabel =
-          combinedDisplayIds && combinedDisplayIds.length > 1
-            ? buildDesktopLabelFromValues(combinedDisplayIds)
-            : null;
-        if (multiDisplayLabel) {
-          desktopLabel = multiDisplayLabel;
-        } else if (primaryDisplayOrdinal !== null) {
-          desktopLabel = `Desktop #${primaryDisplayOrdinal}`;
-        } else if (typeof displayCandidate === 'string' && displayCandidate.trim().length > 0) {
-          desktopLabel = `Desktop ${displayCandidate.trim()}`;
-        } else {
-          desktopLabel = 'Desktop';
+
+      const appName =
+        pickString(metadata.appName, (metadata as any)?.applicationName, args?.appName) ??
+        (typeof context?.toolDisplayName === 'string' && context.toolDisplayName.trim().length > 0
+          ? context.toolDisplayName.trim()
+          : undefined);
+      if (appName) {
+        metadata.appName = appName;
+      }
+
+      const windowTitle = pickString(
+        metadata.windowTitle,
+        metadata.windowName,
+        args?.windowTitle,
+        args?.window_name,
+        args?.title
+      );
+      if (windowTitle) {
+        metadata.windowTitle = windowTitle;
+        metadata.windowName = metadata.windowName ?? windowTitle;
+      }
+
+      const streamMode: 'app' | 'desktop' = bundleId ? 'app' : 'desktop';
+      metadata.desktopStreamMode = metadata.desktopStreamMode ?? streamMode;
+      metadata.visualTarget = metadata.visualTarget ?? (streamMode === 'app' ? 'app' : 'desktop');
+
+      let streamLabel: string | undefined = streamMode === 'app' ? windowTitle ?? appName : undefined;
+      let displayIdsForAnnotation: Array<string | number> | undefined;
+      let displayIdForStream: string | number | undefined;
+
+      if (streamMode === 'app') {
+        metadata.bundleId = bundleId ?? metadata.bundleId;
+        metadata.desktopAppleBundleId =
+          metadata.desktopAppleBundleId ?? bundleId ?? metadata.desktopAppleBundleId;
+        if (windowTitle && !metadata.windowName) {
+          metadata.windowName = windowTitle;
+        }
+        if (bundleId && !streamLabel) {
+          streamLabel = bundleId;
+        }
+        delete metadata.display;
+        delete metadata.displayId;
+        delete metadata.screenId;
+        delete (metadata as any).desktopStreamDisplayIds;
+      } else {
+        const desktopStreamDisplayIds =
+          Array.isArray((metadata as any).desktopStreamDisplayIds) &&
+          (metadata as any).desktopStreamDisplayIds.length > 0
+            ? (metadata as any).desktopStreamDisplayIds
+            : undefined;
+        const fallbackDisplayIds =
+          !desktopStreamDisplayIds &&
+          Array.isArray((metadata as any).displayIds) &&
+          (metadata as any).displayIds.length > 0
+            ? (metadata as any).displayIds
+            : undefined;
+        displayIdsForAnnotation = desktopStreamDisplayIds ?? fallbackDisplayIds;
+
+        const primaryDisplayOrdinal = resolveDisplayOrdinalFromCandidates(
+          metadata.display,
+          metadata.displayId,
+          metadata.screenId,
+          displayIdsForAnnotation && displayIdsForAnnotation.length > 0
+            ? displayIdsForAnnotation[0]
+            : undefined,
+          args?.display,
+          args?.displayId,
+          args?.screenId
+        );
+
+        displayIdForStream =
+          metadata.display ??
+          metadata.displayId ??
+          metadata.screenId ??
+          (displayIdsForAnnotation && displayIdsForAnnotation.length > 0
+            ? displayIdsForAnnotation[0]
+            : undefined) ??
+          args?.display ??
+          args?.displayId ??
+          args?.screenId ??
+          primaryDisplayOrdinal ??
+          1;
+
+        let desktopLabel: string | undefined;
+        if (typeof metadata.desktopStreamLabel === 'string') {
+          const trimmed = metadata.desktopStreamLabel.trim();
+          if (trimmed.length > 0) {
+            desktopLabel = trimmed;
+          }
+        }
+        if (!desktopLabel) {
+          const multiDisplayLabel =
+            displayIdsForAnnotation && displayIdsForAnnotation.length > 1
+              ? buildDesktopLabelFromValues(displayIdsForAnnotation)
+              : null;
+          if (multiDisplayLabel) {
+            desktopLabel = multiDisplayLabel;
+          } else if (primaryDisplayOrdinal !== null) {
+            desktopLabel = `Desktop #${primaryDisplayOrdinal}`;
+          } else if (
+            typeof displayIdForStream === 'string' &&
+            displayIdForStream.trim().length > 0
+          ) {
+            desktopLabel = `Desktop ${displayIdForStream.trim()}`;
+          } else {
+            desktopLabel = 'Desktop';
+          }
+        }
+
+        streamLabel = desktopLabel ?? 'Desktop';
+        metadata.bundleId = 'desktop';
+        metadata.desktopAppleBundleId = 'desktop';
+        metadata.desktopStreamLabel = streamLabel;
+        if (
+          primaryDisplayOrdinal !== null &&
+          (!Array.isArray((metadata as any).desktopStreamDisplayIds) ||
+            (metadata as any).desktopStreamDisplayIds.length === 0)
+        ) {
+          metadata.desktopStreamDisplayIds = [primaryDisplayOrdinal];
+        } else if (!metadata.desktopStreamDisplayIds && displayIdsForAnnotation) {
+          metadata.desktopStreamDisplayIds = displayIdsForAnnotation;
+        }
+        if (primaryDisplayOrdinal !== null && metadata.displayId === undefined) {
+          metadata.displayId = primaryDisplayOrdinal;
+        } else if (metadata.displayId === undefined) {
+          metadata.displayId = displayIdForStream ?? 1;
+        }
+        if (primaryDisplayOrdinal !== null && metadata.screenId === undefined) {
+          metadata.screenId = primaryDisplayOrdinal;
         }
       }
 
-      if (!metadata.desktopStreamLabel && desktopLabel) {
-        metadata.desktopStreamLabel = desktopLabel;
-      }
-      if (
-        primaryDisplayOrdinal !== null &&
-        (!Array.isArray((metadata as any).desktopStreamDisplayIds) ||
-          (metadata as any).desktopStreamDisplayIds.length === 0)
-      ) {
-        metadata.desktopStreamDisplayIds = [primaryDisplayOrdinal];
-      }
-      if (primaryDisplayOrdinal !== null && metadata.displayId === undefined) {
-        metadata.displayId = primaryDisplayOrdinal;
-      } else if (metadata.displayId === undefined) {
-        metadata.displayId = displayCandidate ?? 1;
+      const derivePayload: Record<string, unknown> = {
+        metadata,
+        bundleId,
+        windowId,
+      };
+      if (streamMode === 'desktop' && displayIdForStream !== undefined) {
+        derivePayload.display = displayIdForStream;
+        derivePayload.displayId = displayIdForStream;
+        derivePayload.screenId = displayIdForStream;
       }
 
+      const streamId = deriveDesktopStreamId(sessionId, derivePayload);
+
       if (agentId && sessionId) {
-        await this.desktopService.ensureDesktopStreamStarted({
-          agentId,
-          sessionId,
-          streamId,
-          label: desktopLabel,
-          streamType: 'desktop',
-          captureTarget: {
-            type: 'display',
-            displayId: displayCandidate ?? 1,
-          },
-        });
+        if (streamMode === 'app' && bundleId && windowId !== undefined) {
+          await this.desktopService.ensureDesktopStreamStarted({
+            agentId,
+            sessionId,
+            streamId,
+            label: streamLabel ?? appName ?? 'Application',
+            streamType: 'app',
+            captureTarget: {
+              type: 'app',
+              bundleId,
+              windowId,
+              appName,
+              windowName: windowTitle ?? streamLabel ?? appName,
+            },
+          });
+        } else if (streamMode === 'desktop') {
+          await this.desktopService.ensureDesktopStreamStarted({
+            agentId,
+            sessionId,
+            streamId,
+            label: streamLabel ?? 'Desktop',
+            streamType: 'desktop',
+            captureTarget: {
+              type: 'display',
+              displayId: displayIdForStream ?? 1,
+            },
+          });
+        }
       }
 
       const actionType =
@@ -566,7 +725,7 @@ export class DesktopProvider {
         agentId,
         sessionId,
         streamId,
-        streamType: 'desktop',
+        streamType: streamMode,
         toolResult: annotatedResult,
       });
     } catch (error) {

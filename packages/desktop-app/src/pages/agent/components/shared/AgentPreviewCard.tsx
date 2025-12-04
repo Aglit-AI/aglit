@@ -1,11 +1,13 @@
 import { useMemo } from 'react';
 
 import type { AgentConfig } from '@aglit-ai/types';
+import { DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types/defaults/desktop-app-profiles';
 import {
   AlertTriangle,
   Bot,
   Clock,
   Globe,
+  Monitor,
   MonitorPlay,
   Shield,
   ShieldAlert,
@@ -30,6 +32,8 @@ interface SecuritySummary {
   hasApiKeys: boolean;
   toolCount: number;
   autoExecuteCount: number;
+  desktopProfileLabel: string;
+  desktopProfileIsDefault: boolean;
 }
 
 function getSecuritySummary(agent: AgentConfig): SecuritySummary {
@@ -52,6 +56,14 @@ function getSecuritySummary(agent: AgentConfig): SecuritySummary {
     hasApiKeys: false, // API keys are stored separately, not in agent config
     toolCount: agent.toolIds?.length || 0,
     autoExecuteCount,
+    desktopProfileLabel:
+      (securityConfig?.desktopAppProfileId || DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP) ===
+      DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP
+        ? 'All apps & desktop'
+        : 'Custom profile',
+    desktopProfileIsDefault:
+      (securityConfig?.desktopAppProfileId || DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP) ===
+      DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   };
 }
 
@@ -243,6 +255,19 @@ export function AgentPreviewCard({
               <div className="text-xs text-neutral-500 dark:text-neutral-400">Terminal Profile</div>
               <div className="text-sm font-medium text-neutral-700 dark:text-neutral-200">
                 {securitySummary.hasTerminalProfile ? 'Configured' : 'Default'}
+              </div>
+            </div>
+          </div>
+
+          {/* Desktop/App Profile */}
+          <div className="flex items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-800/50">
+            <Monitor
+              className={`h-4 w-4 ${securitySummary.desktopProfileIsDefault ? 'text-neutral-400' : 'text-emerald-500'}`}
+            />
+            <div>
+              <div className="text-xs text-neutral-500 dark:text-neutral-400">Desktop & App Profile</div>
+              <div className="text-sm font-medium text-neutral-700 dark:text-neutral-200">
+                {securitySummary.desktopProfileLabel}
               </div>
             </div>
           </div>

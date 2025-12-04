@@ -161,15 +161,50 @@ export abstract class BaseBrowserTool extends BaseTool {
     const { required = true } = options;
     const agentId = this.resolveAgentId(args, context);
     const browserId = this.getBrowserId(args, context);
-    const session = this.getSessionForAgent(agentId, browserId, context);
+    let session = this.getSessionForAgent(agentId, browserId, context);
+
+    // Recovery: if we have a window-scoped browserId but no session, try resolving by windowId
+    if (!session) {
+      const mappedSessionId = this.browserService.resolveSessionIdForAgent(
+        agentId,
+        undefined,
+        browserId
+      );
+      if (mappedSessionId) {
+        const recovered = this.browserService.getSessionForAgent(
+          agentId,
+          mappedSessionId,
+          browserId
+        );
+        if (recovered) {
+          session = recovered;
+        }
+      }
+    }
+
+    // Fallback: try any active session for the agent (browserId-agnostic) if preferred not found
+    if (!session) {
+      session = this.browserService.getSessionForAgent(agentId);
+    }
+
     if (required && !session) {
       const contextSessionId = context?.sessionId;
+
+      // For desktop/OSA sessions, allow a window-scoped browserId to proceed even if Playwright
+      // session objects are not present (desktop automation is tracked separately).
+      if (
+        contextSessionId &&
+        this.browserService.isOSASession(contextSessionId, agentId, browserId)
+      ) {
+        return { agentId, browserId, session: undefined };
+      }
+
       const message = contextSessionId
         ? `Browser session not found: ${contextSessionId} (browserId: ${browserId}).`
-        : `No active browser session found for this agent with browserId "${browserId}". Run the navigate tool first.`;
+        : `No active browser session found for this agent. Run the navigate tool first to create a session.`;
       throw new Error(message);
     }
-    return { agentId, browserId, session };
+    return { agentId, browserId: session?.browserId ?? browserId, session };
   }
 
   protected buildBrowserActionSummary(params: {
@@ -641,6 +676,13 @@ export abstract class BaseBrowserTool extends BaseTool {
         browserId,
         metadata: annotatedResult._meta as Record<string, unknown>,
       });
+
+      // Persist streamId on metadata so frontends can pick the correct stream without fallback
+      if (!annotatedResult.metadata || typeof annotatedResult.metadata !== 'object') {
+        annotatedResult.metadata = {};
+      }
+      (annotatedResult.metadata as Record<string, unknown>).streamId = streamId;
+      (annotatedResult._meta as Record<string, unknown>).streamId = streamId;
 
       const streamControllerService = container.resolve(LiveStreamControllerService);
       await streamControllerService.annotateStreamAction({

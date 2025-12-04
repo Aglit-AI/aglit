@@ -1,0 +1,36 @@
+#cloud-config
+hostname: aglit-linux
+manage_etc_hosts: true
+users:
+  - name: aglit
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    groups: [adm, sudo]
+    lock_passwd: false
+    shell: /bin/bash
+ssh_authorized_keys:
+  - __SSH_AUTH_KEY__
+package_update: true
+packages:
+  - openssh-server
+  - qemu-guest-agent
+  - podman
+  - curl
+  - git
+  - unzip
+  - xfce4
+  - xfce4-goodies
+  - dbus-x11
+  - xdotool
+  - imagemagick
+  - xvfb
+write_files:
+  - owner: aglit:aglit
+    path: /home/aglit/.profile
+    append: true
+    content: |
+      export DISPLAY=:0
+runcmd:
+  - [ systemctl, enable, --now, ssh ]
+  - [ systemctl, enable, --now, qemu-guest-agent ]
+  - [ sudo, -u, aglit, mkdir, -p, /home/aglit/artifacts ]
+  - [ sudo, -u, aglit, bash, -lc, 'echo "export AGLIT_VM=1" >> ~/.bashrc' ]

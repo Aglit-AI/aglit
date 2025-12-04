@@ -190,6 +190,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // OAuth and external URL support
   openExternal: (url: string) => ipcRenderer.invoke('openExternal', url),
 
+  showEditContextMenu: (options?: { readOnly?: boolean }) =>
+    ipcRenderer.invoke('context-menu:show-edit', options ?? {}),
+
   // Node.js path access
   getNodePath: () => ipcRenderer.invoke('getNodePath'),
 

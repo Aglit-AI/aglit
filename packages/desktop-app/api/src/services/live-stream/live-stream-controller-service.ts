@@ -13,6 +13,7 @@ import type {
   LiveStreamType,
   ManagedStreamType,
   TerminalFrame,
+  VisualFrame,
   WindowIdentity,
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, getDefaultAppName, getStreamTypeFromAppId } from '@aglit-ai/types';
@@ -24,8 +25,8 @@ import {
   notifyActiveSessionsChanged,
 } from '../chat/chat-orchestrator-service';
 import type { BrowserService } from '../core/browser/browser-automation-service';
-import type { DesktopCapturerService } from '../core/window/desktop-capturer-service';
-import { DesktopService } from '../core/desktop-service';
+import type { WindowRecordingService } from '../core/window/window-recording-service';
+import { DesktopService } from '../core/desktop-automation-service';
 import { WindowManagementService } from '../core/window';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { JsDebugService } from '../core/js-debug-service';
@@ -37,6 +38,23 @@ import { StreamStateRepository } from './stream-state-repository';
 
 type StreamStatus = 'running' | 'ended' | 'error';
 import { buildDefaultToolReason } from '../tool/tool-reason';
+
+const DEFAULT_TERMINAL_APP_ICON =
+  'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwRjE3MkEiLz48cGF0aCBkPSJNMTYgMjJsMTIgMTAtMTIgMTAiIHN0cm9rZT0iI0E1QjRGQyIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNMzIgNDRoMTYiIHN0cm9rZT0iI0E1QjRGQyIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48L3N2Zz4K';
+
+const DEFAULT_DESKTOP_APP_ICON =
+  'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwRjE3MkEiLz48cmVjdCB4PSIxMiIgeT0iMTQiIHdpZHRoPSI0MCIgaGVpZ2h0PSIyOCIgcng9IjQiIGZpbGw9IiMxRTI5M0IiIHN0cm9rZT0iIzM4QkRGOCIgc3Ryb2tlLXdpZHRoPSI0Ii8+PHJlY3QgeD0iMjIiIHk9IjQ4IiB3aWR0aD0iMjAiIGhlaWdodD0iNCIgcng9IjIiIGZpbGw9IiMzOEJERjgiLz48L3N2Zz4K';
+
+export type StreamIdentityHints = {
+  streamId?: string | null;
+  appId?: string | null;
+  windowId?: string | number | null;
+  windowName?: string | null;
+  streamType?: LiveStreamType | string | null;
+  displayId?: string | null;
+  screenIndex?: string | null;
+  browserId?: string | null;
+};
 
 /**
  * Derive stream identity from streamType when top-level fields are missing.
@@ -135,9 +153,8 @@ const deriveDesktopLabelFromMetadata = (metadata: Record<string, unknown> | null
 export interface FinalizeSessionBeforeCancelOptions {
   sessionId: string;
   agentId?: string;
-  browserService?: BrowserService;
   desktopService?: DesktopService;
-  desktopCapturerService?: DesktopCapturerService;
+  desktopCapturerService?: WindowRecordingService;
   terminalService?: TerminalService;
   jsDebugService?: JsDebugService;
   storageManager: FileStorageManager;
@@ -347,12 +364,52 @@ export class LiveStreamControllerService implements LiveStreamController {
       event.sessionId
     );
     if (resolvedIdentity) {
-      event.appId = resolvedIdentity.appId || event.appId || resolvedIdentity.windowId;
-      event.appName = resolvedIdentity.appName || event.appName || 'App';
-      event.windowId = resolvedIdentity.windowId || event.windowId || event.streamId;
-      event.windowName = resolvedIdentity.windowName || event.windowName || 'Window';
+      const normalizeString = (value?: string | null): string | undefined => {
+        if (typeof value !== 'string') {
+          return undefined;
+        }
+        const trimmed = value.trim();
+        return trimmed.length > 0 ? trimmed : undefined;
+      };
+
+      const resolvedAppId = normalizeString(resolvedIdentity.appId);
+      const resolvedAppName = normalizeString(resolvedIdentity.appName);
+      const resolvedWindowId = normalizeString(resolvedIdentity.windowId);
+      const resolvedWindowName = normalizeString(resolvedIdentity.windowName);
+
+      if (!normalizeString(event.appId) && resolvedAppId) {
+        event.appId = resolvedAppId;
+      }
+      if (!normalizeString(event.appName) && resolvedAppName) {
+        event.appName = resolvedAppName;
+      }
+      if (!normalizeString(event.windowId) && resolvedWindowId) {
+        event.windowId = resolvedWindowId;
+      }
+      if (!normalizeString(event.windowName) && resolvedWindowName) {
+        event.windowName = resolvedWindowName;
+      }
+      if (!event.appId && resolvedWindowId) {
+        event.appId = resolvedWindowId;
+      }
+      if (!event.appName && resolvedWindowName) {
+        event.appName = resolvedWindowName;
+      }
+      if (!event.windowId) {
+        event.windowId = resolvedWindowId ?? event.streamId;
+      }
+      if (!event.windowName) {
+        event.windowName = resolvedWindowName ?? 'Window';
+      }
       if (typeof resolvedIdentity.appIcon !== 'undefined') {
         event.appIcon = resolvedIdentity.appIcon;
+      }
+      if (!event.appIcon) {
+        if (event.appId === WELL_KNOWN_APP_IDS.TERMINAL) {
+          event.appIcon = DEFAULT_TERMINAL_APP_ICON;
+        } else if (event.appId === WELL_KNOWN_APP_IDS.DESKTOP) {
+          event.appIcon = DEFAULT_DESKTOP_APP_ICON;
+        }
       }
       return;
     }
@@ -371,6 +428,13 @@ export class LiveStreamControllerService implements LiveStreamController {
     event.appName = event.appName ?? fallbackIdentity.appName;
     event.windowId = event.windowId ?? fallbackIdentity.windowId;
     event.windowName = event.windowName ?? fallbackIdentity.windowName;
+    if (!event.appIcon) {
+      if (event.appId === WELL_KNOWN_APP_IDS.TERMINAL) {
+        event.appIcon = DEFAULT_TERMINAL_APP_ICON;
+      } else if (event.appId === WELL_KNOWN_APP_IDS.DESKTOP) {
+        event.appIcon = DEFAULT_DESKTOP_APP_ICON;
+      }
+    }
   }
 
   async publishEvent(
@@ -403,6 +467,20 @@ export class LiveStreamControllerService implements LiveStreamController {
         normalizedEvent
       );
       return;
+    }
+
+    const existingEntry = this.streamStateRepository.loadState(agentId, sessionId)[
+      normalizedEvent.streamId
+    ];
+    const existingCreatedAt =
+      typeof existingEntry?.createdAt === 'number' && Number.isFinite(existingEntry.createdAt)
+        ? existingEntry.createdAt
+        : undefined;
+    if (
+      typeof normalizedEvent.createdAt !== 'number' ||
+      !Number.isFinite(normalizedEvent.createdAt)
+    ) {
+      normalizedEvent.createdAt = existingCreatedAt ?? normalizedEvent.timestamp ?? Date.now();
     }
 
     const key = `${agentId}:${sessionId}:${normalizedEvent.streamId}`;
@@ -493,7 +571,9 @@ export class LiveStreamControllerService implements LiveStreamController {
     if (finalEvent.streamId) {
       // Determine stream type; prefer appId (canonical), fall back to type for legacy callers
       const streamType: ManagedStreamType | null =
-        normalizeManagedStreamType(finalEvent.appId ? getStreamTypeFromAppId(finalEvent.appId) : null) ??
+        normalizeManagedStreamType(
+          finalEvent.appId ? getStreamTypeFromAppId(finalEvent.appId) : null
+        ) ??
         (finalEvent.type === 'live_stream_action'
           ? this.inferStreamType(finalEvent.streamId)
           : null) ??
@@ -572,6 +652,19 @@ export class LiveStreamControllerService implements LiveStreamController {
     if (!agentId || !sessionId || !streamId) {
       console.warn('[LiveStreamControllerService] Missing identifiers for annotation', params);
       return;
+    }
+
+    // Ensure streamId is present on metadata for downstream consumers (UI previews)
+    if (toolResult && typeof toolResult === 'object') {
+      const metadata = (toolResult as any).metadata;
+      if (!metadata || typeof metadata !== 'object') {
+        (toolResult as any).metadata = {};
+      }
+      ((toolResult as any).metadata as Record<string, unknown>).streamId = streamId;
+      if (!(toolResult as any)._meta || typeof (toolResult as any)._meta !== 'object') {
+        (toolResult as any)._meta = {};
+      }
+      ((toolResult as any)._meta as Record<string, unknown>).streamId = streamId;
     }
 
     await this.annotateLiveStreamWithAction(agentId, sessionId, streamId, toolResult, streamType);
@@ -1026,6 +1119,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     const updatePayload: any = {
       updatedAt: now,
       annotations, // New annotations list
+      latestAnnotationTimestamp: now,
     };
 
     // Update stream state with new annotation
@@ -1147,6 +1241,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       'applicationBundleId',
       'appIdentifier',
       'applicationIdentifier',
+      'appId',
     ];
     const bundles = new Set<string>();
     for (const key of candidateKeys) {
@@ -1291,10 +1386,20 @@ export class LiveStreamControllerService implements LiveStreamController {
         appName: streamSnapshot?.appName ?? identity.appName,
         windowId: streamSnapshot?.windowId ?? identity.windowId,
         windowName: streamSnapshot?.windowName ?? identity.windowName,
-        appIcon: typeof streamSnapshot?.appIcon !== 'undefined' ? streamSnapshot?.appIcon : undefined,
+        appIcon:
+          typeof streamSnapshot?.appIcon !== 'undefined' ? streamSnapshot?.appIcon : undefined,
         timestamp: Date.now(),
+        createdAt:
+          (typeof streamSnapshot?.createdAt === 'number' &&
+          Number.isFinite(streamSnapshot.createdAt)
+            ? streamSnapshot.createdAt
+            : undefined) ?? Date.now(),
         status: snapshotStatus ?? 'running',
         annotations: payload.annotations,
+        latestAnnotationTimestamp:
+          payload.annotations.length > 0
+            ? (payload.annotations[payload.annotations.length - 1]?.timestamp ?? Date.now())
+            : (streamSnapshot?.latestAnnotationTimestamp ?? null),
       };
       await this.publishEvent(agentId, sessionId, event);
     } catch (error) {
@@ -1305,11 +1410,506 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
   }
 
+  normalizeIdentifier(value: string | number | null | undefined): string | undefined {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return String(value);
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : undefined;
+    }
+    return undefined;
+  }
+
+  deriveStreamIdentityHintsFromMetadata(
+    args?: Record<string, any>,
+    metadataSources?: Array<Record<string, any> | null | undefined>
+  ): StreamIdentityHints {
+    const sources = this.collectHintSources(args, metadataSources);
+    if (!sources.length) {
+      return {};
+    }
+
+    const appId =
+      this.pickFirstString(sources, [
+        'desktopAppleBundleId',
+        'appBundleId',
+        'bundleId',
+        'appId',
+        'targetAppId',
+      ]) ?? null;
+    const streamType =
+      this.pickFirstString(sources, ['streamType', 'stream_type', 'type']) ??
+      (appId ? getStreamTypeFromAppId(appId) : null);
+    const streamId = this.pickFirstIdentifier(sources, ['streamId', 'streamID']);
+    const windowId =
+      this.pickFirstIdentifier(sources, [
+        'windowId',
+        'windowID',
+        'windowIdentifier',
+        'window',
+        'browserId',
+      ]) ?? null;
+    const windowName =
+      this.pickFirstString(sources, ['windowName', 'windowTitle', 'title']) ?? null;
+    const displayId = this.pickFirstIdentifier(sources, [
+      'displayId',
+      'displayID',
+      'display',
+      'screenId',
+      'screenID',
+      'screen',
+    ]);
+    const browserId = this.pickFirstIdentifier(sources, ['browserId', 'browserID']);
+    const screenIndex = this.pickFirstScreenIndex(sources) ?? null;
+
+    return {
+      streamId: streamId ?? null,
+      appId,
+      windowId,
+      windowName,
+      displayId,
+      screenIndex,
+      browserId,
+      streamType,
+    };
+  }
+
+  async findStreamForToolContext(params: {
+    agentId: string;
+    sessionId: string;
+    normalizedToolId?: string;
+    hints?: StreamIdentityHints;
+  }): Promise<LiveStream | null> {
+    const { agentId, sessionId } = params;
+    if (!agentId || !sessionId) {
+      return null;
+    }
+
+    let streams: LiveStream[] = [];
+    try {
+      const state = this.streamStateRepository.loadStateWithFrames(agentId, sessionId);
+      streams = Object.values(state)
+        .map(entry => (this.isValidLiveStreamEntry(entry) ? (entry as LiveStream) : null))
+        .filter((entry): entry is LiveStream => Boolean(entry));
+    } catch (error) {
+      console.warn(
+        `⚠️ [LiveStreamControllerService] Failed to load stream state for ${sessionId}:`,
+        error instanceof Error ? error.message : error
+      );
+      return null;
+    }
+
+    if (!streams.length) {
+      return null;
+    }
+
+    const normalizedToolId = (params.normalizedToolId ?? '').trim();
+    const hints = params.hints ?? {};
+
+    return (
+      this.findStreamMatchingHints(normalizedToolId, hints, streams) ??
+      this.pickLatestStreamForTool(normalizedToolId, streams, hints)
+    );
+  }
+
+  async getLatestVisualFrameForIdentity(params: {
+    agentId: string;
+    sessionId: string;
+    streamId?: string | null;
+    appId?: string | null;
+    windowId?: string | number | null;
+    windowName?: string | null;
+    streamType?: LiveStreamType | string | null;
+  }): Promise<{ frame: VisualFrame | null; stream: LiveStream | null; streamId: string | null }> {
+    const { agentId, sessionId } = params;
+    if (!agentId || !sessionId) {
+      return { frame: null, stream: null, streamId: params.streamId ?? null };
+    }
+
+    let streams: LiveStream[] = [];
+    try {
+      const state = this.streamStateRepository.loadStateWithFrames(agentId, sessionId);
+      streams = Object.values(state)
+        .map(entry => (this.isValidLiveStreamEntry(entry) ? (entry as LiveStream) : null))
+        .filter((entry): entry is LiveStream => Boolean(entry));
+    } catch (error) {
+      console.warn(
+        `⚠️ [LiveStreamControllerService] Failed to load stream state for ${sessionId}:`,
+        error instanceof Error ? error.message : error
+      );
+      return { frame: null, stream: null, streamId: params.streamId ?? null };
+    }
+
+    if (!streams.length) {
+      return { frame: null, stream: null, streamId: params.streamId ?? null };
+    }
+
+    const hints: StreamIdentityHints = {
+      streamId: params.streamId ?? null,
+      appId: params.appId ?? null,
+      windowId: params.windowId ?? null,
+      windowName: params.windowName ?? null,
+      streamType: params.streamType ?? null,
+    };
+    const normalizedToolId = this.resolveToolIdForHints(hints);
+
+    const stream =
+      this.findStreamMatchingHints(normalizedToolId, hints, streams) ??
+      (hints.streamId
+        ? (streams.find(entry => entry.streamId === hints.streamId) ?? null)
+        : null) ??
+      this.pickLatestStreamForTool(normalizedToolId, streams, hints);
+
+    const frame = this.extractLatestVisualFrame(stream);
+
+    return {
+      frame,
+      stream: stream ?? null,
+      streamId: stream?.streamId ?? hints.streamId ?? null,
+    };
+  }
+
+  private collectHintSources(
+    args?: Record<string, any>,
+    metadataSources?: Array<Record<string, any> | null | undefined>
+  ): Record<string, any>[] {
+    const sources: Record<string, any>[] = [];
+    const push = (value?: Record<string, any> | null | undefined) => {
+      const normalized = this.trySanitizeRecord(value);
+      if (normalized) {
+        sources.push(normalized);
+      }
+    };
+
+    if (Array.isArray(metadataSources)) {
+      for (const source of metadataSources) {
+        push(source);
+      }
+    }
+    if (args && typeof args === 'object') {
+      push(args);
+    }
+    return sources;
+  }
+
+  private trySanitizeRecord(value: unknown): Record<string, any> | null {
+    if (value && typeof value === 'object') {
+      return value as Record<string, any>;
+    }
+    return null;
+  }
+
+  private toIdentifierString(value: unknown): string | undefined {
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : undefined;
+    }
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return String(Math.trunc(value));
+    }
+    return undefined;
+  }
+
+  private pickFirstString(sources: Record<string, any>[], keys: string[]): string | undefined {
+    for (const source of sources) {
+      for (const key of keys) {
+        const candidate = source[key];
+        if (typeof candidate === 'string' && candidate.trim().length > 0) {
+          return candidate.trim();
+        }
+      }
+    }
+    return undefined;
+  }
+
+  private pickFirstIdentifier(sources: Record<string, any>[], keys: string[]): string | undefined {
+    for (const source of sources) {
+      for (const key of keys) {
+        if (key in source) {
+          const candidate = this.toIdentifierString(source[key]);
+          if (candidate) {
+            return candidate;
+          }
+        }
+      }
+    }
+    return undefined;
+  }
+
+  private pickFirstScreenIndex(sources: Record<string, any>[]): string | undefined {
+    for (const source of sources) {
+      const raw =
+        source.screenIndex ?? source.screen_index ?? source.displayIndex ?? source.display_index;
+      if (typeof raw === 'number' && Number.isFinite(raw)) {
+        return String(Math.max(1, Math.floor(raw)));
+      }
+      const identifier = this.toIdentifierString(raw);
+      if (identifier) {
+        return identifier;
+      }
+    }
+    return undefined;
+  }
+
+  private isValidLiveStreamEntry(entry: unknown): entry is LiveStream {
+    return Boolean(
+      entry &&
+        typeof entry === 'object' &&
+        typeof (entry as Record<string, unknown>).streamId === 'string'
+    );
+  }
+
+  private findStreamMatchingHints(
+    normalizedToolId: string,
+    hints: StreamIdentityHints,
+    streams: LiveStream[]
+  ): LiveStream | null {
+    if (!streams.length) {
+      return null;
+    }
+
+    const streamIdFromArgs = hints.streamId ?? undefined;
+    if (streamIdFromArgs) {
+      const directByStreamId = streams.find(stream => stream.streamId === streamIdFromArgs);
+      if (directByStreamId) {
+        return directByStreamId;
+      }
+    }
+
+    const windowIdHint =
+      typeof hints.windowId === 'number'
+        ? String(hints.windowId)
+        : typeof hints.windowId === 'string'
+          ? hints.windowId
+          : (hints.browserId ?? undefined);
+    if (windowIdHint) {
+      const byWindowId = streams.find(stream => stream.windowId === windowIdHint);
+      if (byWindowId) {
+        return byWindowId;
+      }
+    }
+
+    const findByAppId = (appId: string, predicate?: (stream: LiveStream) => boolean) => {
+      const normalizedAppId = appId.toLowerCase();
+      return (
+        streams.find(stream => {
+          if (!stream.appId) {
+            return false;
+          }
+          if (stream.appId.toLowerCase() !== normalizedAppId) {
+            return false;
+          }
+          return predicate ? predicate(stream) : true;
+        }) ?? null
+      );
+    };
+
+    const browserMatch = () => {
+      const browserId =
+        hints.browserId ??
+        (typeof hints.windowId === 'string' || typeof hints.windowId === 'number'
+          ? String(hints.windowId)
+          : undefined);
+      return (
+        findByAppId(WELL_KNOWN_APP_IDS.BROWSER, stream =>
+          browserId ? stream.windowId === browserId : true
+        ) ?? null
+      );
+    };
+
+    const desktopMatch = () => {
+      const displayId = hints.displayId ?? undefined;
+      if (displayId) {
+        const directDisplay = streams.find(
+          stream =>
+            stream.appId === WELL_KNOWN_APP_IDS.DESKTOP &&
+            (stream.windowId === displayId || stream.windowName?.includes(displayId))
+        );
+        if (directDisplay) {
+          return directDisplay;
+        }
+      }
+      const screenIndex = hints.screenIndex ?? undefined;
+      if (screenIndex) {
+        const byIndex = streams.find(
+          stream =>
+            stream.appId === WELL_KNOWN_APP_IDS.DESKTOP &&
+            Boolean(stream.windowName?.includes(screenIndex))
+        );
+        if (byIndex) {
+          return byIndex;
+        }
+      }
+      return findByAppId(WELL_KNOWN_APP_IDS.DESKTOP);
+    };
+
+    const appMatch = () => {
+      const bundleId = hints.appId ?? undefined;
+      const windowId =
+        typeof hints.windowId === 'number'
+          ? String(hints.windowId)
+          : typeof hints.windowId === 'string'
+            ? hints.windowId
+            : undefined;
+      if (bundleId) {
+        const exact = streams.find(
+          stream =>
+            stream.appId?.toLowerCase() === bundleId.toLowerCase() &&
+            (!windowId || stream.windowId === windowId)
+        );
+        if (exact) {
+          return exact;
+        }
+        return (
+          streams.find(stream => stream.appId?.toLowerCase() === bundleId.toLowerCase()) ?? null
+        );
+      }
+      return null;
+    };
+
+    if (normalizedToolId.startsWith('p1_browser_')) {
+      const target = browserMatch();
+      if (target) {
+        return target;
+      }
+    }
+
+    if (normalizedToolId.startsWith('p1_desktop_')) {
+      const target = desktopMatch();
+      if (target) {
+        return target;
+      }
+    }
+
+    if (normalizedToolId.startsWith('p1_app_')) {
+      const target = appMatch();
+      if (target) {
+        return target;
+      }
+    }
+
+    if (normalizedToolId.startsWith('p1_terminal_')) {
+      const target = findByAppId(WELL_KNOWN_APP_IDS.TERMINAL);
+      if (target) {
+        return target;
+      }
+    }
+
+    return null;
+  }
+
+  private pickLatestStreamForTool(
+    normalizedToolId: string,
+    streams: LiveStream[],
+    hints: StreamIdentityHints
+  ): LiveStream | null {
+    if (!streams.length) {
+      return null;
+    }
+
+    const pickLatest = (predicate: (stream: LiveStream) => boolean) => {
+      const candidates = streams.filter(predicate);
+      if (!candidates.length) {
+        return null;
+      }
+      candidates.sort((a, b) => this.getStreamUpdatedAt(b) - this.getStreamUpdatedAt(a));
+      return candidates[0];
+    };
+
+    if (normalizedToolId.startsWith('p1_browser_')) {
+      const result = pickLatest(stream => stream.appId === WELL_KNOWN_APP_IDS.BROWSER);
+      if (result) {
+        return result;
+      }
+    }
+
+    if (normalizedToolId.startsWith('p1_terminal_')) {
+      const result = pickLatest(stream => stream.appId === WELL_KNOWN_APP_IDS.TERMINAL);
+      if (result) {
+        return result;
+      }
+    }
+
+    if (normalizedToolId.startsWith('p1_desktop_')) {
+      const result = pickLatest(stream => stream.appId === WELL_KNOWN_APP_IDS.DESKTOP);
+      if (result) {
+        return result;
+      }
+    }
+
+    if (normalizedToolId.startsWith('p1_app_')) {
+      if (hints.appId) {
+        const match = pickLatest(
+          stream =>
+            typeof stream.appId === 'string' &&
+            stream.appId.toLowerCase() === hints.appId?.toLowerCase()
+        );
+        if (match) {
+          return match;
+        }
+      }
+      const result = pickLatest(
+        stream =>
+          stream.appId !== WELL_KNOWN_APP_IDS.DESKTOP && stream.appId !== WELL_KNOWN_APP_IDS.BROWSER
+      );
+      if (result) {
+        return result;
+      }
+    }
+
+    return pickLatest(() => true);
+  }
+
+  private getStreamUpdatedAt(stream: LiveStream): number {
+    if (typeof (stream as any).updatedAt === 'number') {
+      return (stream as any).updatedAt;
+    }
+    const frames = Array.isArray(stream.frames) ? stream.frames : [];
+    for (let i = frames.length - 1; i >= 0; i -= 1) {
+      const frame = frames[i];
+      if (frame && typeof (frame as any).timestamp === 'number') {
+        return (frame as any).timestamp;
+      }
+    }
+    return 0;
+  }
+
+  private resolveToolIdForHints(hints: StreamIdentityHints): string {
+    const normalizedAppId = hints.appId?.toLowerCase() ?? null;
+    if (normalizedAppId === WELL_KNOWN_APP_IDS.BROWSER || hints.streamType === 'browser') {
+      return 'p1_browser_view_application';
+    }
+    if (normalizedAppId === WELL_KNOWN_APP_IDS.TERMINAL || hints.streamType === 'terminal') {
+      return 'p1_terminal_view_application';
+    }
+    if (
+      normalizedAppId &&
+      normalizedAppId !== WELL_KNOWN_APP_IDS.DESKTOP &&
+      normalizedAppId !== WELL_KNOWN_APP_IDS.BROWSER
+    ) {
+      return 'p1_app_view_application';
+    }
+    return 'p1_desktop_view_application';
+  }
+
+  private extractLatestVisualFrame(stream: LiveStream | null | undefined): VisualFrame | null {
+    if (!stream || !Array.isArray(stream.frames)) {
+      return null;
+    }
+    for (let i = stream.frames.length - 1; i >= 0; i -= 1) {
+      const frame = stream.frames[i];
+      if (frame && (frame as VisualFrame).type === 'visual') {
+        return frame as VisualFrame;
+      }
+    }
+    return null;
+  }
+
   async finalizeSessionBeforeCancel(options: FinalizeSessionBeforeCancelOptions): Promise<void> {
     const {
       sessionId,
       agentId,
-      browserService,
       desktopService,
       desktopCapturerService,
       terminalService,
@@ -1330,7 +1930,6 @@ export class LiveStreamControllerService implements LiveStreamController {
     await this.performFullSessionFinalization({
       sessionId,
       agentId: resolvedAgentId,
-      browserService,
       desktopService,
       desktopCapturerService,
       terminalService,
@@ -1358,7 +1957,6 @@ export class LiveStreamControllerService implements LiveStreamController {
     const {
       sessionId,
       agentId,
-      browserService,
       desktopService,
       desktopCapturerService,
       terminalService,
@@ -1382,17 +1980,12 @@ export class LiveStreamControllerService implements LiveStreamController {
     await this.streamStateRepository.flushAllPendingWrites();
     verboseLog(`✅ [LiveStreamControllerService] All writes flushed for ${sessionId}`);
 
-    if (browserService) {
-      try {
-        await browserService.finalizeSessionReplay(sessionId, agentId);
-        await this.promoteBrowserStreamsToReplay(agentId, sessionId);
-      } catch (error) {
-        console.warn(
-          `⚠️ [LiveStreamControllerService] Failed to finalize browser session ${sessionId}:`,
-          error
-        );
-      }
-    }
+    await this.promoteBrowserStreamsToReplay(agentId, sessionId).catch(error => {
+      console.warn(
+        `⚠️ [LiveStreamControllerService] Failed to finalize browser session ${sessionId}:`,
+        error
+      );
+    });
 
     // Stop desktop captures for this specific session before finalizing
     if (desktopCapturerService) {

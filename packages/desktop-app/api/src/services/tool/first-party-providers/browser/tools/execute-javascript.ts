@@ -432,7 +432,14 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         structuredResponse.hint = consoleHint;
       }
 
-      const responseText = JSON.stringify(structuredResponse, null, 2);
+      let responseText = JSON.stringify(structuredResponse, null, 2);
+
+      // Truncate if too large
+      const MAX_RESPONSE_LENGTH = 10000;
+      if (responseText.length > MAX_RESPONSE_LENGTH) {
+        const truncated = responseText.slice(0, MAX_RESPONSE_LENGTH);
+        responseText = `${truncated}\n... [Output truncated due to size. Use p1_browser_view_logs to see full console output.]`;
+      }
 
       const scriptPreviewLine = (() => {
         if (typeof code !== 'string' || code.trim().length === 0) {
@@ -622,7 +629,14 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       },
     };
 
-    const responseText = JSON.stringify(structuredResponse, null, 2);
+    let responseText = JSON.stringify(structuredResponse, null, 2);
+
+    // Truncate if too large
+    const MAX_RESPONSE_LENGTH = 10000;
+    if (responseText.length > MAX_RESPONSE_LENGTH) {
+      const truncated = responseText.slice(0, MAX_RESPONSE_LENGTH);
+      responseText = `${truncated}\n... [Output truncated due to size. Note: Console logs are not available in desktop automation mode.]`;
+    }
 
     const result: CallToolResult = {
       content: [

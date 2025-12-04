@@ -3,7 +3,13 @@
  * Provides tools for working with agent assets (PDFs, documents, etc.)
  */
 
-import { CallToolResult } from '@aglit-ai/types';
+import {
+  CallToolResult,
+  LiveStream,
+  ToolAnnotation,
+  VisualFrame,
+  WELL_KNOWN_APP_IDS,
+} from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
@@ -17,6 +23,8 @@ import {
 } from '../../../agent/agent-system-prompt-service';
 import { PdfConversionService } from '../../../asset/pdf-conversion-service';
 import { FileStorageManager } from '../../../core/file-storage-manager';
+import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
+import { sanitizeStreamId } from '../../../live-stream/stream-snapshot-service';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 
 @singleton()
@@ -27,7 +35,9 @@ export class AssetProvider {
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
     @inject('PdfConversionService') private pdfConversionService: PdfConversionService,
-    @inject('StorageManager') private storageManager: FileStorageManager
+    @inject('StorageManager') private storageManager: FileStorageManager,
+    @inject(LiveStreamControllerService)
+    private liveStreamControllerService: LiveStreamControllerService
   ) {}
 
   getTools(): ProviderTool[] {
@@ -638,6 +648,17 @@ export class AssetProvider {
         context.streamUpdate('image', annotationPayload);
       }
 
+      await this.publishAnnotationLiveStream({
+        agentId,
+        sessionId,
+        annotationId,
+        annotatedAssetPath: annotatedNormalizedPath,
+        originalFileName,
+        label,
+        imageWidth,
+        imageHeight,
+      });
+
       const resultContent: CallToolResult['content'] = [
         {
           type: 'text',
@@ -678,6 +699,73 @@ export class AssetProvider {
         ],
         isError: true,
       };
+    }
+  }
+
+  private async publishAnnotationLiveStream(params: {
+    agentId?: string;
+    sessionId?: string;
+    annotationId: string;
+    annotatedAssetPath: string;
+    originalFileName: string;
+    label?: string | null;
+    imageWidth: number;
+    imageHeight: number;
+  }) {
+    const { agentId, sessionId } = params;
+    if (!agentId || !sessionId) {
+      return;
+    }
+
+    const timestamp = Date.now();
+    const sanitizedId = sanitizeStreamId(`${params.annotationId}-${params.annotatedAssetPath}`);
+    const streamId = `${sessionId}:asset:${sanitizedId}`;
+    const frame: VisualFrame = {
+      type: 'visual',
+      path: params.annotatedAssetPath,
+      timestamp,
+      captureWidth: params.imageWidth,
+      captureHeight: params.imageHeight,
+    };
+    const annotation: ToolAnnotation = {
+      timestamp,
+      toolReason:
+        params.label || params.originalFileName
+          ? `Annotated ${(params.label || params.originalFileName) ?? 'asset'}`
+          : 'Annotated asset region',
+      action: 'annotate',
+      toolId: 'p1_asset_annotate_asset',
+    };
+
+    const snapshot: LiveStream = {
+      streamId,
+      sessionId,
+      agentId,
+      appId: WELL_KNOWN_APP_IDS.FILE,
+      appName: 'Asset Annotation',
+      windowId: params.annotatedAssetPath,
+      windowName: params.label || params.originalFileName || 'Annotation',
+      timestamp,
+      updatedAt: timestamp,
+      status: 'ended',
+      frames: [frame],
+      annotations: [annotation],
+    };
+
+    try {
+      await this.liveStreamControllerService.publishEvent(agentId, sessionId, snapshot);
+      await this.liveStreamControllerService.persistStreamSnapshot({
+        agentId,
+        sessionId,
+        streamId,
+        streamType: 'file',
+        snapshot,
+      });
+    } catch (error) {
+      console.warn(
+        '[AssetProvider] Failed to publish annotation live stream:',
+        error instanceof Error ? error.message : error
+      );
     }
   }
 }

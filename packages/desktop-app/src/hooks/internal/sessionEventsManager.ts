@@ -1,20 +1,28 @@
 import { chatAPI } from '../../api/chat-api';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 
-const isSessionEventsDebugLoggingEnabled = (() => {
-  if (import.meta.env.DEV) {
-    return true;
-  }
+const shouldEnableSessionEventsDebugLogging = (): boolean => {
   if (typeof window !== 'undefined') {
     try {
-      const value = window.localStorage?.getItem('aglit.debugRemoteChat');
-      return value === '1';
+      if ((window as unknown as Record<string, unknown>).__AGLIT_DEBUG_SESSION_EVENTS__ === true) {
+        return true;
+      }
+      const stored = window.localStorage?.getItem('aglit.debugSessionEvents');
+      if (stored === '1') {
+        return true;
+      }
     } catch {
       /* ignore */
     }
   }
-  return false;
-})();
+  const envFlag =
+    typeof import.meta !== 'undefined' &&
+    typeof import.meta.env?.VITE_ENABLE_SESSION_EVENTS_DEBUG !== 'undefined' &&
+    import.meta.env.VITE_ENABLE_SESSION_EVENTS_DEBUG === 'true';
+  return envFlag;
+};
+
+const isSessionEventsDebugLoggingEnabled = shouldEnableSessionEventsDebugLogging();
 
 const sessionEventsDebugLog = (...args: unknown[]): void => {
   if (isSessionEventsDebugLoggingEnabled) {

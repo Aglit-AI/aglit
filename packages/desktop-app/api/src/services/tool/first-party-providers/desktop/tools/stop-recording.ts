@@ -1,6 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { BaseDesktopTool } from '../base-desktop-tool';
-import { DesktopService } from '../../../../core/desktop-service';
+import { DesktopService } from '../../../../core/desktop-automation-service';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import * as fs from 'fs';
@@ -143,6 +143,8 @@ export class StopRecordingTool extends BaseDesktopTool {
 
       // Remove from tracking
       this.desktopService.removeRecording(sessionId);
+      const displayId: string | number = recording.display ?? 'primary';
+      this.desktopService.restoreDefaultCaptureRate(displayId);
 
       console.log(`✅ [StopRecording] Recording stopped and saved to: ${finalVideoPath}`);
 
@@ -157,9 +159,9 @@ export class StopRecordingTool extends BaseDesktopTool {
         thumbnailPath: thumbnailUri ?? undefined,
         durationMs: durationSeconds * 1000,
         desktopStreamMode: 'display',
-        desktopStreamDisplayIds: [recording.display],
-        desktopStreamLabel: `Display ${recording.display} Recording`,
-        desktopAppleBundleId: `desktop.display.${recording.display}`,
+        desktopStreamDisplayIds: [displayId],
+        desktopStreamLabel: `Display ${displayId} Recording`,
+        desktopAppleBundleId: `desktop.display.${displayId}`,
         streamKind: 'video',
         streamLabel: `Display ${recording.display} Recording`,
       };
@@ -167,7 +169,7 @@ export class StopRecordingTool extends BaseDesktopTool {
       const result = this.formatSuccessResult(
         `Screen recording stopped and saved!\n\n` +
           `**Duration:** ${durationStr}\n` +
-          `**Display:** ${recording.display}\n` +
+          `**Display:** ${displayId}\n` +
           `**Saved to:** ${savedLocation}\n` +
           (videoUri ? `**Video:** ${videoUri}\n` : '') +
           (thumbnailUri ? `**Thumbnail:** ${thumbnailUri}\n` : '') +
@@ -178,7 +180,7 @@ export class StopRecordingTool extends BaseDesktopTool {
           thumbnailUri,
           duration: durationSeconds,
           durationFormatted: durationStr,
-          display: recording.display,
+          display: displayId,
           startTime: new Date(recording.startTime).toISOString(),
           endTime: new Date().toISOString(),
           sessionId,

@@ -13,7 +13,7 @@ import {
   deriveProviderMetadata,
 } from '../../../tool-provider-types';
 import { AppleTool } from './types';
-import { DesktopService } from '../../../../core/desktop-service';
+import { DesktopService } from '../../../../core/desktop-automation-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
 import { formatAppStreamLabel } from '../../desktop/base-desktop-tool';

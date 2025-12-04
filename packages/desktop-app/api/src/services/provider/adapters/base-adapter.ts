@@ -43,7 +43,10 @@ export interface HostConfigParams {
 export interface StreamEventContext {
   sessionId: string;
   safeWrite: (payload: Record<string, unknown>) => void;
-  logAssistantMessage: (text: string) => void;
+  logAssistantMessage: (
+    text: string,
+    options?: { metadata?: Record<string, unknown>; skipConversationLog?: boolean }
+  ) => void;
   appendAssistantOutput: (chunk: string) => void;
 }
 

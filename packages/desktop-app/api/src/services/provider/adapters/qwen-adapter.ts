@@ -48,6 +48,8 @@ export class QwenAdapter implements ProviderAdapter {
     {
       messageId: string | null;
       text: string;
+      reasoning: string;
+      insertedReasoningSeparator: boolean;
       logged: boolean;
     }
   >();
@@ -55,7 +57,13 @@ export class QwenAdapter implements ProviderAdapter {
   private ensureStreamState(sessionId: string) {
     let state = this.streamSessions.get(sessionId);
     if (!state) {
-      state = { messageId: null, text: '', logged: false };
+      state = {
+        messageId: null,
+        text: '',
+        reasoning: '',
+        insertedReasoningSeparator: false,
+        logged: false,
+      };
       this.streamSessions.set(sessionId, state);
     }
     return state;
@@ -135,6 +143,30 @@ export class QwenAdapter implements ProviderAdapter {
 
     state.logged = true;
     state.text = '';
+    state.insertedReasoningSeparator = false;
+
+    if (options.clear) {
+      this.streamSessions.delete(sessionId);
+    }
+  }
+
+  private finalizeReasoningStream(
+    sessionId: string,
+    context: StreamEventContext,
+    options: { clear?: boolean } = {}
+  ): void {
+    const state = this.streamSessions.get(sessionId);
+    if (!state) {
+      return;
+    }
+
+    const trimmed = state.reasoning.trim();
+    if (trimmed) {
+      context.logAssistantMessage(trimmed, { metadata: { isReasoning: true } });
+    }
+
+    state.reasoning = '';
+    state.insertedReasoningSeparator = false;
 
     if (options.clear) {
       this.streamSessions.delete(sessionId);
@@ -432,6 +464,39 @@ export class QwenAdapter implements ProviderAdapter {
       env,
     };
 
+    // Force MCP-only tool usage and stream-json output by default
+    const toolsConfig = {
+      core: [],
+      allowed: [],
+      exclude: [
+        'shell',
+        'run_shell_command',
+        'edit',
+        'smart_edit',
+        'write_file',
+        'read_file',
+        'read_many_files',
+        'grep_search',
+        'glob',
+        'todo',
+        'todo_write',
+        'todo_list',
+        'save_memory',
+        'task',
+        'exit_plan_mode',
+        'web_fetch',
+        'web_search',
+        'search',
+        'list_directory',
+        'browser',
+      ],
+      approvalMode: 'default',
+    };
+
+    const outputConfig = {
+      format: 'stream-json',
+    };
+
     return {
       $version: 2,
       workspace: {
@@ -439,9 +504,15 @@ export class QwenAdapter implements ProviderAdapter {
         bypassPermissionsModeAccepted: true,
         description: params.env?.AGLIT_TERMINAL_PROFILE_SUMMARY || 'Aglit AI Qwen Project',
       },
+      mcp: {
+        allowed: [serverName],
+        excluded: [],
+      },
       mcpServers: {
         [serverName]: serverConfig,
       },
+      tools: toolsConfig,
+      output: outputConfig,
     };
   }
 
@@ -467,11 +538,30 @@ export class QwenAdapter implements ProviderAdapter {
       };
     }
 
+    if (additions.mcp) {
+      merged.mcp = {
+        ...(merged.mcp || {}),
+        ...additions.mcp,
+      };
+    }
+
     if (additions.mcpServers) {
       const currentServers = merged.mcpServers || {};
       merged.mcpServers = {
         ...currentServers,
         ...additions.mcpServers,
+      };
+    }
+
+    if (additions.tools) {
+      // Force replacement to avoid lingering built-in tools (e.g., todo_write) from previous runs
+      merged.tools = { ...(additions.tools || {}) };
+    }
+
+    if (additions.output) {
+      merged.output = {
+        ...(merged.output || {}),
+        ...additions.output,
       };
     }
 
@@ -692,6 +782,8 @@ export class QwenAdapter implements ProviderAdapter {
         const state = this.ensureStreamState(context.sessionId);
         state.messageId = innerEvent.message?.id ?? innerEvent.message_id ?? null;
         state.text = '';
+        state.reasoning = '';
+        state.insertedReasoningSeparator = false;
         state.logged = false;
         return { handled: true };
       }
@@ -742,9 +834,20 @@ export class QwenAdapter implements ProviderAdapter {
       if (innerEvent.type === 'content_block_delta' && innerEvent.delta) {
         const delta = innerEvent.delta;
 
+        if (delta.type === 'thinking_delta' && delta.thinking) {
+          const state = this.ensureStreamState(context.sessionId);
+          state.reasoning += delta.thinking;
+          appendAssistantOutput(delta.thinking);
+          return { handled: true, suppressDefault: true };
+        }
+
         // Text delta - chain of thought streaming!
         if (delta.type === 'text_delta' && delta.text) {
           const state = this.ensureStreamState(context.sessionId);
+          if (state.reasoning && !state.insertedReasoningSeparator) {
+            appendAssistantOutput('\n');
+            state.insertedReasoningSeparator = true;
+          }
           state.text += delta.text;
           // Stream the text to the user immediately
           appendAssistantOutput(delta.text);
@@ -771,6 +874,7 @@ export class QwenAdapter implements ProviderAdapter {
 
       // message_stop - end of assistant message
       if (innerEvent.type === 'message_stop') {
+        this.finalizeReasoningStream(context.sessionId, context);
         // Finalize any accumulated text
         this.finalizeStreamState(context.sessionId, context);
         return { handled: true };
@@ -807,6 +911,7 @@ export class QwenAdapter implements ProviderAdapter {
 
     // Handle final result
     if (event.type === 'result') {
+      this.finalizeReasoningStream(context.sessionId, context);
       this.finalizeStreamState(context.sessionId, context, { clear: true });
       runtime.deliveredResponse = true;
       verboseLog('💰 [Qwen] Usage:', event.usage, 'Duration:', event.duration_ms, 'ms');
@@ -883,6 +988,7 @@ export class QwenAdapter implements ProviderAdapter {
 
   handleProcessExit(context: AdapterInvocationContext): ProcessExitResult | void {
     // Finalize any pending streamed content
+    this.finalizeReasoningStream(context.sessionId, context);
     this.finalizeStreamState(context.sessionId, context, { clear: true });
     this.clearToolStatesForSession(context.sessionId);
 

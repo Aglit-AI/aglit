@@ -5,7 +5,7 @@ import { AppWindow, MousePointer, Scroll, Type } from 'lucide-react';
 import { ScreenshotPreview } from './screenshot-preview';
 
 interface AppViewPreviewProps {
-  bundleId: string;
+  appId?: string;
   appName?: string;
   reason?: string;
   screenshotUrl?: string;
@@ -13,7 +13,7 @@ interface AppViewPreviewProps {
 }
 
 export const AppViewPreview = memo(
-  ({ bundleId, appName, reason, screenshotUrl, windowTitle }: AppViewPreviewProps) => (
+  ({ appId, appName, reason, screenshotUrl, windowTitle }: AppViewPreviewProps) => (
     <ScreenshotPreview
       title={appName ? `View App: ${appName}` : 'View App'}
       icon={<AppWindow size={16} />}
@@ -21,12 +21,14 @@ export const AppViewPreview = memo(
       screenshotUrl={screenshotUrl}
     >
       <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-        <div className="flex items-center gap-2 text-sm">
-          <span className="text-slate-500">Bundle ID:</span>
-          <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
-            {bundleId}
-          </code>
-        </div>
+        {appId && (
+          <div className="flex items-center gap-2 text-sm">
+            <span className="text-slate-500">App ID:</span>
+            <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
+              {appId}
+            </code>
+          </div>
+        )}
         {windowTitle && (
           <div className="flex items-center gap-2 text-sm">
             <span className="text-slate-500">Window:</span>
@@ -40,7 +42,7 @@ export const AppViewPreview = memo(
 AppViewPreview.displayName = 'AppViewPreview';
 
 interface AppClickPreviewProps {
-  bundleId?: string;
+  appId?: string;
   appName?: string;
   reason?: string;
   x?: number;
@@ -49,7 +51,7 @@ interface AppClickPreviewProps {
 }
 
 export const AppClickPreview = memo(
-  ({ bundleId, appName, reason, x, y, screenshotUrl }: AppClickPreviewProps) => (
+  ({ appId, appName, reason, x, y, screenshotUrl }: AppClickPreviewProps) => (
     <ScreenshotPreview
       title={appName ? `Click in ${appName}` : 'App Click'}
       icon={<MousePointer size={16} />}
@@ -57,11 +59,11 @@ export const AppClickPreview = memo(
       screenshotUrl={screenshotUrl}
     >
       <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-        {bundleId && (
+        {appId && (
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">App:</span>
+            <span className="text-slate-500">App ID:</span>
             <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
-              {bundleId}
+              {appId}
             </code>
           </div>
         )}
@@ -80,7 +82,7 @@ export const AppClickPreview = memo(
 AppClickPreview.displayName = 'AppClickPreview';
 
 interface AppTypePreviewProps {
-  bundleId?: string;
+  appId?: string;
   appName?: string;
   text: string;
   reason?: string;
@@ -88,7 +90,7 @@ interface AppTypePreviewProps {
 }
 
 export const AppTypePreview = memo(
-  ({ bundleId, appName, text, reason, screenshotUrl }: AppTypePreviewProps) => (
+  ({ appId, appName, text, reason, screenshotUrl }: AppTypePreviewProps) => (
     <ScreenshotPreview
       title={appName ? `Type in ${appName}` : 'App Type'}
       icon={<Type size={16} />}
@@ -96,11 +98,11 @@ export const AppTypePreview = memo(
       screenshotUrl={screenshotUrl}
     >
       <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-        {bundleId && (
+        {appId && (
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">App:</span>
+            <span className="text-slate-500">App ID:</span>
             <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
-              {bundleId}
+              {appId}
             </code>
           </div>
         )}
@@ -114,7 +116,7 @@ export const AppTypePreview = memo(
 AppTypePreview.displayName = 'AppTypePreview';
 
 interface AppScrollPreviewProps {
-  bundleId?: string;
+  appId?: string;
   appName?: string;
   reason?: string;
   direction?: string;
@@ -123,7 +125,7 @@ interface AppScrollPreviewProps {
 }
 
 export const AppScrollPreview = memo(
-  ({ bundleId, appName, reason, direction, amount, screenshotUrl }: AppScrollPreviewProps) => (
+  ({ appId, appName, reason, direction, amount, screenshotUrl }: AppScrollPreviewProps) => (
     <ScreenshotPreview
       title={appName ? `Scroll in ${appName}` : 'App Scroll'}
       icon={<Scroll size={16} />}
@@ -131,11 +133,11 @@ export const AppScrollPreview = memo(
       screenshotUrl={screenshotUrl}
     >
       <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-        {bundleId && (
+        {appId && (
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">App:</span>
+            <span className="text-slate-500">App ID:</span>
             <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
-              {bundleId}
+              {appId}
             </code>
           </div>
         )}

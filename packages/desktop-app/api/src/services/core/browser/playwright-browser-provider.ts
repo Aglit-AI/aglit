@@ -6,14 +6,7 @@ import * as https from 'https';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
-import type {
-  Browser,
-  BrowserContext,
-  CDPSession,
-  ElectronApplication,
-  Page,
-  Video,
-} from 'playwright';
+import type { Browser, BrowserContext, CDPSession, ElectronApplication, Page } from 'playwright';
 import type {
   VisualFrame,
   DebuggerScriptInfo,
@@ -24,6 +17,7 @@ import type {
   DebuggerScope,
   LiveStreamController,
 } from '@aglit-ai/types';
+import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import type {
   BrowserProviderSessionInfo,
@@ -237,45 +231,13 @@ export interface BrowserSession {
     stdout?: (data: any) => void;
     stderr?: (data: any) => void;
   };
-  recording?: {
-    streamId: string;
-    startTime: number;
-    fps: number;
-    unsubscribe: () => Promise<void>;
-  };
-  liveStream?: {
-    streamId: string;
-    unsubscribe: () => Promise<void>;
-    windowId?: string;
-    appId?: string;
-    appName?: string;
-  };
   networkBlockingEnabled?: boolean;
   networkBlockingAllowedOrigins?: string[] | null;
   profileForked?: boolean;
   sessionProfilePath?: string;
   profileSourcePath?: string;
-  latestStreamFrame?: {
-    mimeType: string;
-    capturedAt: number;
-  };
   selfAutomationAppId?: string;
   lastActivity: number;
-}
-
-export interface ManualCaptureArtifacts {
-  capturePath: string;
-  captureAssetPath?: string;
-  screenshotPath?: string | null;
-  screenshotAssetPath?: string;
-  consoleLogsPath?: string;
-  consoleLogsAssetPath?: string;
-  networkRequestsPath?: string;
-  networkRequestsAssetPath?: string;
-  userActionsPath?: string;
-  userActionsAssetPath?: string;
-  traceZipPath?: string | null;
-  traceZipAssetPath?: string;
 }
 
 interface ChromeProcessInfo {
@@ -301,6 +263,15 @@ interface BrowserProfileSessionRecord {
 /**
  * Tracks the state of a CDP debugger session for a browser
  */
+type DebuggerScriptState = DebuggerScriptInfo & {
+  assetHostPath?: string;
+  assetSharedPath?: string;
+  streamId?: string;
+  initialized?: boolean;
+  displayName?: string;
+  source?: string;
+};
+
 export interface DebuggerSessionState {
   cdpSession: CDPSession;
   enabled: boolean;
@@ -314,13 +285,12 @@ export interface DebuggerSessionState {
   pauseReason?: 'breakpoint' | 'exception' | 'debuggerStatement' | 'step' | 'other';
   exception?: { text: string; objectId?: string };
   callStack?: DebuggerCallFrame[];
-  scripts: Map<string, DebuggerScriptInfo>;
+  scripts: Map<string, DebuggerScriptState>;
   breakpoints: Map<string, DebuggerBreakpointInfo>;
   pauseOnExceptions: 'none' | 'uncaught' | 'all';
   agentId: string;
   sessionId: string;
   browserId: string;
-  streamId?: string;
 }
 
 interface SelfAutomationConfig {
@@ -479,11 +449,6 @@ export interface BrowserToolMetadata {
   traceZipPath?: string;
 }
 
-interface SessionStreamIdentifiers {
-  streamId: string;
-  windowId?: string;
-}
-
 @singleton()
 export class PlaywrightBrowserProvider {
   private static readonly DEFAULT_WINDOW_BOUNDS = Object.freeze({
@@ -526,7 +491,6 @@ export class PlaywrightBrowserProvider {
   private sessionPorts: Map<string, number> = new Map();
   private profileSessionHistory: Map<string, Map<string, BrowserProfileSessionRecord>> = new Map();
   private agentActiveSessions: Map<string, Map<string, string>> = new Map();
-  private manualCaptureSessions: Map<string, { startedAt: number; browserId: string }> = new Map();
   private screencastSessions: Map<
     string,
     {
@@ -572,19 +536,6 @@ export class PlaywrightBrowserProvider {
   }
 
   private suspendSession(session: BrowserSession): void {
-    if (session.liveStream) {
-      console.log(
-        `zzz [BrowserService] Suspending idle session ${session.sessionId} (stopping live stream)`
-      );
-      void this.stopLiveStream(session, 'Session suspended due to inactivity').catch(console.warn);
-    }
-
-    if (session.recording) {
-      console.log(
-        `zzz [BrowserService] Suspending idle session ${session.sessionId} (stopping recording)`
-      );
-      void this.stopScreenRecording(session.sessionId, session.agentId).catch(console.warn);
-    }
   }
 
   private normalizeBrowserId(browserId: string | undefined): string {
@@ -922,32 +873,6 @@ export class PlaywrightBrowserProvider {
   private fallbackWindowName(preferredName?: string | null): string {
     const normalizedName = preferredName?.trim();
     return normalizedName && normalizedName.length > 0 ? normalizedName : 'Browser';
-  }
-
-  private resolveSessionStreamIdentifiers(
-    session: BrowserSession,
-    identity?: {
-      desktopWindowId?: string;
-      appId?: string;
-      appName?: string;
-      windowName?: string;
-      appIcon?: string | null;
-    }
-  ): SessionStreamIdentifiers {
-    if (identity?.desktopWindowId) {
-      session.lastKnownWindowId = identity.desktopWindowId;
-      session.browserId = identity.desktopWindowId;
-    }
-    const windowId = identity?.desktopWindowId ?? session.lastKnownWindowId ?? session.browserId;
-    const browserKey =
-      typeof session.browserId === 'string' && session.browserId.trim().length > 0
-        ? session.browserId
-        : session.sessionId;
-    const resolvedWindowId = windowId ?? browserKey;
-    return {
-      streamId: deriveStreamIdFromWindow(session.sessionId, resolvedWindowId, browserKey),
-      windowId: resolvedWindowId,
-    };
   }
 
   private findSession(
@@ -2484,30 +2409,6 @@ export class PlaywrightBrowserProvider {
 
       // Reduced verbosity: session ready
 
-      void this.startLiveStream(session).catch(error => {
-        console.warn(
-          `⚠️ [BrowserService] Failed to initialize live stream for session ${sessionId}:`,
-          error
-        );
-      });
-
-      // Auto-start screen recording using macOS screencapture (separate process, non-blocking)
-      const shouldStartNativeRecording = process.platform === 'darwin';
-      if (shouldStartNativeRecording) {
-        try {
-          await this.startScreenRecording(sessionId, session.agentId);
-          console.log(
-            `🎥 [BrowserService] Auto-started screen recording for session: ${sessionId}`
-          );
-        } catch (recordingError) {
-          console.warn(
-            `⚠️ [BrowserService] Failed to auto-start screen recording for session ${sessionId}:`,
-            recordingError
-          );
-          // Don't fail session creation if recording fails
-        }
-      }
-
       return session;
     } catch (error) {
       if (isChromeRuntime) {
@@ -3251,47 +3152,6 @@ app.on('window-all-closed', () => {
       `✅ [BrowserService] Hybrid page capture completed: current logs in root, historical in ${path.basename(capturePath)}`
     );
     return { capturePath, traceZipPath };
-  }
-
-  async startManualCaptureSession(sessionId: string): Promise<void> {
-    const session = this.requireSession(sessionId);
-    if (this.manualCaptureSessions.has(sessionId)) {
-      console.log(`ℹ️ [BrowserService] Manual capture already active for session ${sessionId}`);
-      return;
-    }
-    this.manualCaptureSessions.set(sessionId, {
-      startedAt: Date.now(),
-      browserId: session.browserId,
-    });
-    console.log(`🎬 [BrowserService] Manual capture started for session ${sessionId}`);
-  }
-
-  async completeManualCaptureSession(
-    sessionId: string,
-    url?: string
-  ): Promise<ManualCaptureArtifacts> {
-    if (!this.manualCaptureSessions.has(sessionId)) {
-      throw new Error(
-        'No manual capture is active for this browser session. Call p1_browser_start_capture first.'
-      );
-    }
-    const session = this.requireSession(sessionId);
-    const { capturePath, traceZipPath } = await this.saveFullPageCapture(sessionId, url);
-
-    if (session.tracingSupported && session.tracingActive) {
-      try {
-        await this.takeTraceSnapshot(sessionId);
-      } catch (error) {
-        console.warn(
-          `⚠️ [BrowserService] Failed to capture trace snapshot after manual capture for ${sessionId}:`,
-          error
-        );
-      }
-    }
-
-    const artifacts = await this.describeManualCaptureArtifacts(session, capturePath, traceZipPath);
-    this.manualCaptureSessions.delete(sessionId);
-    return artifacts;
   }
 
   /**
@@ -4781,7 +4641,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
    */
   async getDebuggerSession(
     internalSessionId: string,
-    options?: { agentId?: string; sessionId?: string; browserId?: string; streamId?: string }
+    options?: { agentId?: string; sessionId?: string; browserId?: string }
   ): Promise<DebuggerSessionState | null> {
     // Check if we already have a debugger session
     const existing = this.debuggerSessions.get(internalSessionId);
@@ -4810,7 +4670,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
         agentId: options?.agentId || session.agentId,
         sessionId: options?.sessionId || session.sessionId,
         browserId: options?.browserId || session.browserId,
-        streamId: options?.streamId,
       };
 
       // Set up CDP event listeners
@@ -4889,6 +4748,125 @@ Remember: This data persists until the browser session is closed. Use it to unde
     };
   }
 
+  private buildDebuggerScriptDisplayName(scriptInfo: DebuggerScriptState): string {
+    if (scriptInfo.assetSharedPath) {
+      return scriptInfo.assetSharedPath;
+    }
+    if (scriptInfo.url && scriptInfo.url !== '(inline)' && scriptInfo.url.trim().length > 0) {
+      return scriptInfo.url.trim();
+    }
+    return `inline-script-${scriptInfo.scriptId}`;
+  }
+
+  private sanitizeScriptFileName(scriptInfo: DebuggerScriptState): string {
+    const base =
+      scriptInfo.url && scriptInfo.url !== '(inline)' && scriptInfo.url.trim().length > 0
+        ? scriptInfo.url.trim()
+        : `inline-script-${scriptInfo.scriptId}`;
+    const normalized = base
+      .replace(/^https?:\/\//i, '')
+      .replace(/[<>:"/\\|?*\s]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    const suffix = normalized || `script-${scriptInfo.scriptId}`;
+    return `${suffix}.js`;
+  }
+
+  private async ensureDebuggerScriptAsset(
+    internalSessionId: string,
+    scriptInfo: DebuggerScriptState
+  ): Promise<{ source: string; sharedPath?: string } | null> {
+    const session = this.sessions.get(internalSessionId);
+    if (!session) {
+      return null;
+    }
+    const sessionPath = this.getSessionFolderPath(session.sessionId, session.agentId, session.browserId);
+    const scriptsDir = path.join(sessionPath, 'scripts');
+    await fs.promises.mkdir(scriptsDir, { recursive: true });
+    const filename = this.sanitizeScriptFileName(scriptInfo);
+    const hostPath = path.join(scriptsDir, filename);
+
+    let source = scriptInfo.source;
+    if (!source || source.length === 0) {
+      const scriptSourceResult = await this.getDebuggerScriptSource(
+        internalSessionId,
+        scriptInfo.scriptId
+      );
+      source = scriptSourceResult?.scriptSource ?? '';
+      scriptInfo.source = source;
+    }
+
+    const contentToWrite = source && source.length > 0 ? source : '// Source unavailable';
+    await fs.promises.writeFile(hostPath, contentToWrite, 'utf-8');
+    scriptInfo.assetHostPath = hostPath;
+    scriptInfo.assetSharedPath = this.toPreferredSharedPath(hostPath);
+    return { source, sharedPath: scriptInfo.assetSharedPath };
+  }
+
+  private sanitizeScriptIdentifier(value: string): string {
+    return value.replace(/\s+/g, ' ').trim() || 'script';
+  }
+
+  private async ensureDebuggerFileStream(
+    internalSessionId: string,
+    scriptInfo: DebuggerScriptState
+  ): Promise<{ streamId: string; displayName: string } | null> {
+    const session = this.sessions.get(internalSessionId);
+    if (!session) {
+      return null;
+    }
+
+    const asset = await this.ensureDebuggerScriptAsset(internalSessionId, scriptInfo);
+    const displayName =
+      scriptInfo.assetSharedPath ??
+      scriptInfo.displayName ??
+      this.buildDebuggerScriptDisplayName(scriptInfo);
+    scriptInfo.displayName = displayName;
+    const windowId = this.sanitizeScriptIdentifier(displayName);
+
+    let streamId = scriptInfo.streamId;
+    if (!streamId) {
+      streamId = deriveStreamIdFromWindow(session.sessionId, windowId, session.browserId);
+      scriptInfo.streamId = streamId;
+    }
+
+    if (!scriptInfo.initialized) {
+      const timestamp = Date.now();
+      const frame = {
+        type: 'file' as const,
+        operation: 'read' as const,
+        summary: `Debugger script: ${windowId}`,
+        before: null,
+        after: asset?.source ?? scriptInfo.source ?? '',
+        diff: null,
+        timestamp,
+      };
+
+      await this.liveStreamControllerService.persistStreamSnapshot({
+        agentId: session.agentId,
+        sessionId: session.sessionId,
+        streamId,
+        streamType: 'file',
+        snapshot: {
+          streamId,
+          sessionId: session.sessionId,
+          agentId: session.agentId,
+          appId: WELL_KNOWN_APP_IDS.FILE,
+          appName: 'Debugger Script',
+          windowId,
+          windowName: windowId,
+          timestamp,
+          updatedAt: timestamp,
+          status: 'running',
+          frames: [frame],
+        },
+      });
+
+      scriptInfo.initialized = true;
+    }
+
+    return { streamId, displayName: windowId };
+  }
+
   /**
    * Close and clean up a debugger session
    */
@@ -4922,7 +4900,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const state = this.debuggerSessions.get(internalSessionId);
     if (!state) return;
 
-    const scriptInfo: DebuggerScriptInfo = {
+    const scriptInfo: DebuggerScriptState = {
       scriptId: params.scriptId,
       url: params.url || '(inline)',
       startLine: params.startLine || 0,
@@ -4930,6 +4908,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       hasSourceMap: Boolean(params.sourceMapURL),
     };
 
+    scriptInfo.displayName = this.buildDebuggerScriptDisplayName(scriptInfo);
     state.scripts.set(params.scriptId, scriptInfo);
   }
 
@@ -5004,7 +4983,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     );
 
     // Emit live stream annotation if we have a stream
-    this.emitDebuggerAnnotation(internalSessionId, 'debugger_paused');
+    this.emitDebuggerAnnotation(internalSessionId, 'debugger_paused', state.pausedAt?.scriptId);
   }
 
   /**
@@ -5014,6 +4993,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const state = this.debuggerSessions.get(internalSessionId);
     if (!state) return;
 
+    const previousScriptId = state.pausedAt?.scriptId;
     state.isPaused = false;
     state.pausedAt = undefined;
     state.pauseReason = undefined;
@@ -5023,7 +5003,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     console.log(`▶️ [BrowserService] Debugger resumed for ${internalSessionId}`);
 
     // Emit live stream annotation
-    this.emitDebuggerAnnotation(internalSessionId, 'debugger_resumed');
+    this.emitDebuggerAnnotation(internalSessionId, 'debugger_resumed', previousScriptId);
   }
 
   /**
@@ -5038,10 +5018,31 @@ Remember: This data persists until the browser session is closed. Use it to unde
       | 'debugger_breakpoint_set'
       | 'debugger_breakpoint_removed'
       | 'debugger_step'
-      | 'debugger_exception'
+      | 'debugger_exception',
+    scriptHintId?: string
   ): Promise<void> {
     const state = this.debuggerSessions.get(internalSessionId);
-    if (!state || !state.streamId) return;
+    if (!state) return;
+
+    let targetScript: DebuggerScriptState | undefined;
+    if (scriptHintId) {
+      targetScript = state.scripts.get(scriptHintId);
+    }
+    if (!targetScript && state.pausedAt) {
+      targetScript = state.scripts.get(state.pausedAt.scriptId);
+    }
+    if (!targetScript) {
+      const iterator = state.scripts.values().next();
+      targetScript = iterator.value;
+    }
+    if (!targetScript) {
+      return;
+    }
+
+    const streamInfo = await this.ensureDebuggerFileStream(internalSessionId, targetScript);
+    if (!streamInfo) {
+      return;
+    }
 
     const debugState = this.getDebuggerStateSnapshot(internalSessionId);
     if (!debugState) return;
@@ -5050,12 +5051,19 @@ Remember: This data persists until the browser session is closed. Use it to unde
       await this.liveStreamControllerService.annotateStreamAction({
         agentId: state.agentId,
         sessionId: state.sessionId,
-        streamId: state.streamId,
-        streamType: 'browser',
+        streamId: streamInfo.streamId,
+        streamType: 'file',
         toolResult: {
           _meta: {
             action,
             toolReason: this.getDebuggerActionReason(action, state),
+            toolDisplayName: 'Debugger',
+            toolId: 'debugger',
+            filePath: targetScript.assetSharedPath ?? targetScript.url ?? streamInfo.displayName,
+            windowId: streamInfo.displayName,
+            windowTitle: streamInfo.displayName,
+            scriptId: targetScript.scriptId,
+            scriptUrl: targetScript.url,
             debugState,
           },
         },
@@ -5678,14 +5686,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
   }
 
   /**
-   * Get the live stream ID for a session (if streaming is active)
-   */
-  getStreamIdForSession(internalSessionId: string): string | undefined {
-    const session = this.sessions.get(internalSessionId);
-    return session?.liveStream?.streamId;
-  }
-
-  /**
    * List all active sessions
    */
   listSessions(): BrowserSession[] {
@@ -5739,11 +5739,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
             const metadata = {
               ...payload.metadata,
               timestamp: Date.now(), // Override any CDP timestamp (which is in seconds) with milliseconds
-            };
-
-            session.latestStreamFrame = {
-              mimeType: format === 'png' ? 'image/png' : 'image/jpeg',
-              capturedAt: metadata.timestamp,
             };
 
             listeners.forEach(cb => {
@@ -6166,73 +6161,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
   }
 
   /**
-   * Finalize replay assets for a running session without tearing down the browser instance.
-   */
-  async finalizeSessionReplay(
-    sessionId: string,
-    agentId?: string
-  ): Promise<{ recordingPath?: string; thumbnailPath?: string }> {
-    const session = this.findSession(sessionId, agentId);
-    if (!session) {
-      console.warn(`⚠️ [BrowserService] Session not found while finalizing replay: ${sessionId}`);
-      return {};
-    }
-
-    const effectiveAgentId = session.agentId ?? agentId ?? 'default';
-
-    try {
-      await this.stopScreencast(sessionId, effectiveAgentId).catch(error => {
-        console.warn(
-          `⚠️ [BrowserService] Failed to stop screencast during finalize for ${sessionId}:`,
-          error
-        );
-      });
-
-      let recordingPath: string | undefined;
-      let thumbnailPath: string | undefined;
-
-      const recordingAssets = await this.ensureSessionRecordingAssets(sessionId, effectiveAgentId);
-      if (recordingAssets) {
-        recordingPath = recordingAssets.recordingPath ?? recordingPath;
-        thumbnailPath = recordingAssets.thumbnailPath ?? thumbnailPath;
-      }
-
-      if (!thumbnailPath) {
-        try {
-          const screenshotHostPath = await this.captureScreenshot(sessionId);
-          if (screenshotHostPath) {
-            thumbnailPath =
-              this.toSessionAssetUri(screenshotHostPath) ??
-              this.toSharedPath(screenshotHostPath) ??
-              screenshotHostPath;
-          }
-        } catch (screenshotError) {
-          console.warn(
-            `⚠️ [BrowserService] Failed to capture thumbnail screenshot for ${sessionId}:`,
-            screenshotError
-          );
-        }
-      }
-
-      try {
-        await this.finalizeProfileSession(session, recordingPath, thumbnailPath);
-      } catch (finalizeError) {
-        console.warn(
-          `⚠️ [BrowserService] Failed to finalize profile session for ${sessionId}:`,
-          finalizeError
-        );
-      }
-
-      return { recordingPath, thumbnailPath };
-    } catch (error) {
-      console.warn(
-        `⚠️ [BrowserService] Error finalizing replay for session ${sessionId}: ${error}`
-      );
-      return {};
-    }
-  }
-
-  /**
    * Close a specific session and return the recording path if available
    */
   async closeSession(
@@ -6247,13 +6175,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     try {
-      await this.stopLiveStream(session).catch(error => {
-        console.warn(
-          `⚠️ [BrowserService] Failed to stop live stream during close for ${sessionId}:`,
-          error
-        );
-      });
-
       await this.stopScreencast(sessionId, session.agentId).catch(error => {
         console.warn(
           `⚠️ [BrowserService] Failed to stop screencast during close for ${sessionId}:`,
@@ -6261,45 +6182,12 @@ Remember: This data persists until the browser session is closed. Use it to unde
         );
       });
 
-      // Stop screen recording if active and save paths
-      let recordingPath: string | undefined;
-      let thumbnailPath: string | undefined;
-      if (session.recording) {
-        try {
-          const result = await this.stopScreenRecording(sessionId, session.agentId);
-          if (result) {
-            recordingPath = result.recordingPath;
-            thumbnailPath = result.thumbnailPath;
-          }
-        } catch (recordingError) {
-          console.warn(
-            `⚠️ [BrowserService] Failed to stop recording for ${sessionId}:`,
-            recordingError
-          );
-        }
-      }
-
-      await this.finalizeProfileSession(session, recordingPath, thumbnailPath);
+      await this.finalizeProfileSession(session, undefined, undefined);
 
       // Save final trace data before closing context
       await this.saveTraceData(sessionId);
 
       this.teardownNetworkLogging(session);
-
-      const recordedVideos: Video[] = [];
-      try {
-        for (const page of session.context.pages()) {
-          const video = page.video();
-          if (video) {
-            recordedVideos.push(video);
-          }
-        }
-      } catch (videoError) {
-        console.warn(
-          `⚠️ [BrowserService] Unable to collect video references prior to closing ${sessionId}:`,
-          videoError
-        );
-      }
 
       if (session.electronApp) {
         this.teardownElectronLogging(session);
@@ -6333,29 +6221,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
       await this.ensureChromeTerminated(session);
 
-      if (!recordingPath || !thumbnailPath) {
-        if (recordedVideos.length > 0) {
-          await this.waitForPlaywrightVideos(recordedVideos, sessionId);
-        }
-        const assets = await this.locateRecordingAssetsOnDisk(
-          session.sessionId,
-          session.agentId ?? agentId ?? 'default',
-          session.browserId
-        );
-        if (!recordingPath && assets.recordingHostPath) {
-          recordingPath =
-            this.toSessionAssetUri(assets.recordingHostPath) ??
-            this.toSharedPath(assets.recordingHostPath) ??
-            assets.recordingHostPath;
-        }
-        if (!thumbnailPath && assets.thumbnailHostPath) {
-          thumbnailPath =
-            this.toSessionAssetUri(assets.thumbnailHostPath) ??
-            this.toSharedPath(assets.thumbnailHostPath) ??
-            assets.thumbnailHostPath;
-        }
-      }
-
       this.unregisterSessionInstance(session);
       if (session.agentId) {
         this.refreshAgentActiveSession(session.agentId);
@@ -6378,7 +6243,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       }
 
       console.log(`🔄 [BrowserService] Closed session: ${sessionId}`);
-      return { recordingPath, thumbnailPath };
+      return {};
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Error closing session ${sessionId}: ${error}`);
       return {};
@@ -6711,8 +6576,14 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const title = await session.page.title();
       const currentUrl = session.page.url();
 
-      // Get screenshot from live stream instead of capturing a new one
-      const screenshotPath = await this.getLiveStreamScreenshot(session);
+      // Capture a fresh screenshot for metadata since desktop live streams own visuals now
+      let screenshotFilename: string | undefined;
+      const screenshotBuffer = await this.captureScreenshotBuffer(session);
+      if (screenshotBuffer) {
+        const screenshotPath = path.join(sessionPath, 'screenshot.jpeg');
+        await fs.promises.writeFile(screenshotPath, screenshotBuffer);
+        screenshotFilename = path.basename(screenshotPath);
+      }
 
       await this.savePageHtmlSnapshot(session, path.join(sessionPath, 'index.html'));
 
@@ -6727,7 +6598,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         runtime: session.runtime,
         networkRequestsCount: 'captured_via_tracing',
         consoleLogsCount: session.consoleLogs.length,
-        screenshot: screenshotPath ? path.basename(screenshotPath) : undefined,
+        screenshot: screenshotFilename,
       };
 
       await fs.promises.writeFile(
@@ -6741,94 +6612,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
   }
 
   /**
-   * Get the latest screenshot from the live stream and copy it to the session folder
-   */
-  private async pickLatestFrame(dir: string): Promise<string | null> {
-    try {
-      const files = await fs.promises.readdir(dir);
-      const frameFiles = files
-        .filter(f => f.startsWith('frame-') && (f.endsWith('.jpg') || f.endsWith('.png')))
-        .sort()
-        .reverse();
-
-      if (frameFiles.length === 0) {
-        return null;
-      }
-      return path.join(dir, frameFiles[0]);
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Get the latest screenshot from the live stream and copy it to the session folder
-   */
-  private async getLiveStreamScreenshot(session: BrowserSession): Promise<string | null> {
-    try {
-      const { streamId } = this.resolveSessionStreamIdentifiers(session);
-      // Use the same sanitization as the frame writer (underscores for colons)
-      const sanitizedStreamId = sanitizeStreamId(streamId);
-
-      // Get the live stream frames directory (canonical path where LSC copies frames)
-      const canonicalFramesDir = this.storageManager.getFullFilePath(
-        [
-          'agents',
-          session.agentId,
-          'sessions',
-          session.sessionId,
-          'live-streams',
-          sanitizedStreamId,
-          'frames',
-        ],
-        { ensureDirectory: false }
-      );
-
-      // Check canonical path first
-      if (fs.existsSync(canonicalFramesDir)) {
-        const framePath = await this.pickLatestFrame(canonicalFramesDir);
-        if (framePath) {
-          return framePath;
-        }
-      }
-
-      // Fallback to where BrowserService itself originally persists frames
-      const sourceSessionPath = this.getSessionFolderPath(
-        session.sessionId,
-        session.agentId,
-        session.browserId
-      );
-      const sourceFramesDir = path.join(sourceSessionPath, 'live-stream', 'browser', streamId);
-      if (fs.existsSync(sourceFramesDir)) {
-        console.log(
-          `ℹ️ [BrowserService] Falling back to source frames directory for live stream screenshot: ${sourceFramesDir}`
-        );
-        return this.pickLatestFrame(sourceFramesDir);
-      }
-
-      // No frames directory yet - this is expected at stream start before first frame arrives
-      return null;
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Failed to get live stream screenshot:`, error);
-      return null;
-    }
-  }
-
-  /**
-   * Get the latest live stream frame for a browser session.
-   * Returns the path to the most recent frame if the live stream is active.
-   * This is the public method called by browser tools.
-   */
-  async getLatestLiveStreamFrame(sessionId: string): Promise<string | null> {
-    const session = this.requireSession(sessionId);
-
-    if (!session.liveStream) {
-      return null;
-    }
-
-    return this.getLiveStreamScreenshot(session);
-  }
-
-  /**
    * Capture screenshot for a session.
    * Tries to get the latest live stream frame first, falls back to direct page screenshot.
    * If targetPath is provided, copies the screenshot to that location.
@@ -6838,21 +6621,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const session = this.requireSession(sessionId);
 
     try {
-      // Try to get from live stream first (faster, no page interaction needed)
-      const liveStreamFrame = await this.getLiveStreamScreenshot(session);
-
-      if (liveStreamFrame) {
-        if (targetPath) {
-          // Copy the frame to the target path
-          const targetFile = path.join(targetPath, 'screenshot.jpg');
-          await fs.promises.mkdir(targetPath, { recursive: true });
-          await fs.promises.copyFile(liveStreamFrame, targetFile);
-          return targetFile;
-        }
-        return liveStreamFrame;
-      }
-
-      // Fall back to direct screenshot capture
       const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
       const screenshotsDir = targetPath ?? path.join(sessionPath, 'screenshots');
       await fs.promises.mkdir(screenshotsDir, { recursive: true });
@@ -7807,7 +7575,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     return `aglit-ai://session/${relative}`;
   }
 
-  private formatConsolePreview(entry: ConsoleLogEntry, formattedArgs: string[]): string {
+  protected formatConsolePreview(entry: ConsoleLogEntry, formattedArgs: string[]): string {
     const level = (entry.type || 'log').toUpperCase();
     const timestamp = entry.timestamp ? new Date(entry.timestamp).toISOString() : undefined;
     const baseMessage = entry.text?.trim() || '(no message)';
@@ -7831,7 +7599,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     return pieces.join(' ');
   }
 
-  private formatConsoleArgument(value: unknown): string {
+  protected formatConsoleArgument(value: unknown): string {
     const MAX_LENGTH = 400;
 
     if (value === null) {
@@ -7867,7 +7635,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     return this.truncateConsoleString(fallback, MAX_LENGTH);
   }
 
-  private truncateConsoleString(value: string, maxLength: number): string {
+  protected truncateConsoleString(value: string, maxLength: number): string {
     if (value.length <= maxLength) {
       return value;
     }
@@ -8535,101 +8303,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
     return { capturePath, traceZipPath };
   }
 
-  private async describeManualCaptureArtifacts(
-    _session: BrowserSession,
-    capturePath: string,
-    traceZipPath: string | null
-  ): Promise<ManualCaptureArtifacts> {
-    const exists = async (target: string | null | undefined): Promise<boolean> => {
-      if (!target) {
-        return false;
-      }
-      try {
-        await fs.promises.access(target, fs.constants.F_OK);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-
-    const networkRequestsPath = path.join(capturePath, 'network-requests');
-    const consoleLogsPath = path.join(capturePath, 'console-logs.json');
-    const userActionsPath = path.join(capturePath, 'user-actions.json');
-
-    const screenshotPath = await this.findLatestScreenshotInCapture(capturePath);
-
-    const artifacts: ManualCaptureArtifacts = {
-      capturePath,
-      captureAssetPath: this.toSessionAssetUri(capturePath),
-      traceZipPath,
-      traceZipAssetPath: this.toSessionAssetUri(traceZipPath ?? undefined),
-    };
-
-    if (await exists(networkRequestsPath)) {
-      artifacts.networkRequestsPath = networkRequestsPath;
-      artifacts.networkRequestsAssetPath = this.toSessionAssetUri(networkRequestsPath);
-    }
-
-    if (await exists(consoleLogsPath)) {
-      artifacts.consoleLogsPath = consoleLogsPath;
-      artifacts.consoleLogsAssetPath = this.toSessionAssetUri(consoleLogsPath);
-    }
-
-    if (await exists(userActionsPath)) {
-      artifacts.userActionsPath = userActionsPath;
-      artifacts.userActionsAssetPath = this.toSessionAssetUri(userActionsPath);
-    }
-
-    if (await exists(screenshotPath)) {
-      artifacts.screenshotPath = screenshotPath;
-      artifacts.screenshotAssetPath = this.toSessionAssetUri(screenshotPath ?? undefined);
-    }
-
-    return artifacts;
-  }
-
-  private async findLatestScreenshotInCapture(capturePath: string): Promise<string | null> {
-    const screenshotsRoot = path.join(capturePath, 'screenshots');
-    try {
-      const domainFolders = await fs.promises.readdir(screenshotsRoot);
-      let latest: { path: string; mtime: number } | null = null;
-
-      for (const domain of domainFolders) {
-        const domainPath = path.join(screenshotsRoot, domain);
-        let domainStat: fs.Stats;
-        try {
-          domainStat = await fs.promises.stat(domainPath);
-        } catch {
-          continue;
-        }
-        if (!domainStat.isDirectory()) {
-          continue;
-        }
-
-        const files = await fs.promises.readdir(domainPath);
-        for (const file of files) {
-          const filePath = path.join(domainPath, file);
-          let fileStat: fs.Stats;
-          try {
-            fileStat = await fs.promises.stat(filePath);
-          } catch {
-            continue;
-          }
-          if (!fileStat.isFile()) {
-            continue;
-          }
-          if (!latest || fileStat.mtimeMs > latest.mtime) {
-            latest = { path: filePath, mtime: fileStat.mtimeMs };
-          }
-        }
-      }
-
-      return latest?.path ?? null;
-    } catch {
-      return null;
-    }
-  }
-
   /**
    * Save current console logs as JSON file to session root
    */
@@ -8658,600 +8331,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
     };
 
     await fs.promises.writeFile(userActionsPath, JSON.stringify(userActions, null, 2), 'utf-8');
-  }
-
-  /**
-   * Start screen recording by subscribing to the active screencast feed. Frames are persisted
-   * through the live-stream controller pipeline rather than an ffmpeg encoder.
-   */
-  async startScreenRecording(sessionId: string, _agentId: string): Promise<void> {
-    const session = this.requireSession(sessionId);
-
-    // Check if already recording
-    if (session.recording) {
-      console.warn(`⚠️ [BrowserService] Recording already active for session: ${sessionId}`);
-      return;
-    }
-
-    const { streamId } = this.resolveSessionStreamIdentifiers(session);
-    const fps = 10;
-    const maxWidth = 1280;
-    const maxHeight = 720;
-
-    console.log(`🎥 [BrowserService] Starting screen recording for session ${sessionId}`);
-
-    // Start screencast for live viewing (no continuous recording needed)
-    const unsubscribe = await this.startScreencast(
-      sessionId,
-      () => {
-        // Frame callback removed - no continuous recording needed
-        // Browser screenshots are already persisted via separate mechanism
-      },
-      {
-        format: 'jpeg',
-        quality: 70,
-        everyNthFrame: 2,
-        maxWidth,
-        maxHeight,
-      }
-    );
-
-    session.recording = {
-      streamId,
-      startTime: Date.now(),
-      fps,
-      unsubscribe,
-    };
-
-    console.log(`✅ [BrowserService] Recording started for session ${sessionId}`);
-  }
-
-  private async startLiveStream(session: BrowserSession): Promise<void> {
-    if (session.liveStream) {
-      return;
-    }
-
-    try {
-      // Ensure the page is in a stable state before attempting to get URL/title
-      await session.page.waitForLoadState('domcontentloaded').catch(() => {
-        // Ignore errors, page might already be loaded or closed
-      });
-      const pageTitle = await safePageTitle(session.page);
-      const pageUrl = safePageUrl(session.page);
-
-      const fallbackWindowName = resolveBrowserWindowName(pageTitle, pageUrl || 'about:blank', null);
-      const identity = await this.resolveChromiumWindowIdentity(session, {
-        fallbackWindowName,
-      });
-      const appId = identity.appId ?? 'browser';
-      const appName = identity.appName ?? 'Browser';
-      const windowName = identity.windowName ?? fallbackWindowName;
-      const appIcon = identity.appIcon ?? null;
-      const { streamId, windowId: canonicalWindowId } = this.resolveSessionStreamIdentifiers(
-        session,
-        {
-          desktopWindowId: identity.desktopWindowId,
-          appId,
-          appName,
-          windowName,
-          appIcon,
-        }
-      );
-      const streamWindowId = canonicalWindowId ?? identity.desktopWindowId ?? session.browserId;
-
-      // Publish event without frame text - the UI will show a loading spinner
-      await this.liveStreamControllerService.publishEvent(session.agentId, session.sessionId, {
-        streamId,
-        sessionId: session.sessionId,
-        agentId: session.agentId,
-        appId,
-        appName,
-        windowId: streamWindowId,
-        windowName,
-        appIcon,
-        timestamp: Date.now(),
-        status: 'running',
-      });
-
-      const now = Date.now();
-      await this.liveStreamControllerService.persistStreamSnapshot({
-        agentId: session.agentId,
-        sessionId: session.sessionId,
-        streamId,
-        streamType: 'browser',
-        snapshot: {
-          streamId,
-          sessionId: session.sessionId,
-          agentId: session.agentId,
-          appId,
-          appName,
-          windowId: streamWindowId,
-          windowName,
-          appIcon,
-          timestamp: now,
-          updatedAt: now,
-          status: 'running',
-          // No media - frames array is populated as frames arrive
-          frames: [],
-        },
-      });
-
-      const unsubscribe = await this.startScreencast(
-        session.sessionId,
-        frame => {
-          void this.handleBrowserLiveFrame(session, streamId, frame).catch(error => {
-            console.warn('⚠️ [BrowserService] Failed to process live stream frame:', error);
-          });
-        },
-        {
-          format: 'jpeg',
-          quality: 60, // Lower quality to reduce file size from ~3MB to ~300-500KB
-          everyNthFrame: 30, // Capture every 30th frame (~1-2 FPS at typical 60fps browser rendering)
-          maxWidth: 1280,
-          maxHeight: 720,
-        }
-      );
-
-      session.liveStream = {
-        streamId,
-        unsubscribe,
-        windowId: streamWindowId,
-        appId,
-        appName,
-      };
-      console.log(`🎥 [BrowserService] Live stream started for session ${session.sessionId}`);
-    } catch (error) {
-      console.warn(
-        `⚠️ [BrowserService] Failed to start live stream for ${session.sessionId}:`,
-        error
-      );
-    }
-  }
-
-  private async stopLiveStream(session: BrowserSession, reason?: string): Promise<void> {
-    if (!session.liveStream) {
-      return;
-    }
-
-    const {
-      streamId,
-      unsubscribe,
-      windowId: liveWindowId,
-      appId: liveAppId,
-      appName: liveAppName,
-    } = session.liveStream;
-    session.liveStream = undefined;
-
-    try {
-      await unsubscribe();
-    } catch (error) {
-      console.warn(
-        `⚠️ [BrowserService] Failed to unsubscribe live stream for ${session.sessionId}:`,
-        error
-      );
-    }
-
-    const timestamp = Date.now();
-    const pageTitle = await safePageTitle(session.page).catch(() => null);
-    const pageUrl = safePageUrl(session.page);
-
-    // Preserve existing windowName if we don't have a page title
-    const streamStateRepository = container.resolve<any>('StreamStateRepository');
-    const existingState = streamStateRepository.loadState(session.agentId, session.sessionId);
-    const existingStream = existingState[streamId];
-    const fallbackWindowName = resolveBrowserWindowName(pageTitle, pageUrl, existingStream?.windowName);
-    const identity = await this.resolveChromiumWindowIdentity(session, {
-      fallbackWindowName,
-    });
-    const appId = identity.appId ?? liveAppId ?? existingStream?.appId ?? 'browser';
-    const appName = identity.appName ?? liveAppName ?? existingStream?.appName ?? 'Browser';
-    const windowName = identity.windowName ?? fallbackWindowName;
-    const appIcon = identity.appIcon ?? existingStream?.appIcon ?? null;
-    const { windowId: canonicalWindowId } = this.resolveSessionStreamIdentifiers(session, {
-      desktopWindowId: identity.desktopWindowId,
-      appId,
-      appName,
-      windowName,
-      appIcon,
-    });
-    const streamWindowId =
-      canonicalWindowId ??
-      identity.desktopWindowId ??
-      liveWindowId ??
-      existingStream?.windowId ??
-      session.browserId;
-
-    // Publish event without frame text - the status 'ended' is enough
-    // The UI will show the last captured frame instead of "stream ended" text
-    await this.liveStreamControllerService.publishEvent(session.agentId, session.sessionId, {
-      streamId,
-      sessionId: session.sessionId,
-      agentId: session.agentId,
-      appId,
-      appName,
-      windowId: streamWindowId,
-      windowName,
-      appIcon,
-      timestamp,
-      status: reason === 'error' ? 'error' : 'ended',
-    });
-
-    await this.liveStreamControllerService.persistStreamSnapshot({
-      agentId: session.agentId,
-      sessionId: session.sessionId,
-      streamId,
-      streamType: 'browser',
-      snapshot: {
-        streamId,
-        sessionId: session.sessionId,
-        agentId: session.agentId,
-        appId,
-        appName,
-        windowId: streamWindowId,
-        windowName,
-        appIcon,
-        timestamp,
-        updatedAt: timestamp,
-        status: 'ended',
-        // No media - frames were accumulated during the stream
-      },
-    });
-  }
-
-  private async persistBrowserStreamFrame(
-    session: BrowserSession,
-    streamId: string,
-    frameData: string,
-    format: string,
-    timestamp: number
-  ): Promise<{ assetPath?: string; hostPath?: string; mimeType?: string }> {
-    const sessionPath = this.getSessionFolderPath(
-      session.sessionId,
-      session.agentId,
-      session.browserId
-    );
-    const framesDir = path.join(sessionPath, 'live-stream', 'browser', streamId);
-    await fs.promises.mkdir(framesDir, { recursive: true });
-
-    const rawBuffer = Buffer.from(frameData, 'base64');
-
-    // Skip empty frames - prevents writing 0-byte files
-    if (rawBuffer.length === 0) {
-      console.warn(`⚠️ [BrowserService] Skipping empty frame for ${streamId}`);
-      return {};
-    }
-
-    // For live streams, skip sharp compression to avoid memory leaks and OOMEs
-    // Sharp creates native buffers that accumulate faster than GC can clean them up
-    // Instead, save the raw JPEG/PNG frames directly - they're already compressed by CDP
-    const bufferToWrite: Uint8Array = rawBuffer;
-    const extension = format === 'png' ? 'png' : 'jpg';
-    const mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
-
-    const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
-    const hostPath = path.join(framesDir, filename);
-    await fs.promises.writeFile(hostPath, bufferToWrite);
-
-    const assetPath = this.toSessionAssetUri(hostPath);
-    return { assetPath, hostPath, mimeType };
-  }
-
-  private async handleBrowserLiveFrame(
-    session: BrowserSession,
-    streamId: string,
-    frame: { data: string; metadata: Record<string, any>; format: string }
-  ): Promise<void> {
-    if (!frame.data) {
-      return;
-    }
-
-    const timestamp =
-      typeof frame.metadata?.timestamp === 'number' ? frame.metadata.timestamp : Date.now();
-    const initialMimeType = frame.format === 'png' ? 'image/png' : 'image/jpeg';
-    session.latestStreamFrame = {
-      mimeType: initialMimeType,
-      capturedAt: timestamp,
-    };
-
-    const persistedFrame = await this.persistBrowserStreamFrame(
-      session,
-      streamId,
-      frame.data,
-      frame.format,
-      timestamp
-    );
-    const mimeType =
-      persistedFrame?.mimeType ??
-      (frame.format === 'png' ? 'image/png' : frame.format === 'jpeg' ? 'image/jpeg' : 'image/png');
-    if (session.latestStreamFrame) {
-      session.latestStreamFrame.mimeType = mimeType;
-    }
-
-    const frameMetrics = extractBrowserFrameMetrics(frame.metadata);
-
-    // Update URL metadata and frame path - preserve annotations while updating
-    const streamStateRepository = container.resolve<any>('StreamStateRepository');
-    const currentUrl = safePageUrl(session.page);
-    const frameAssetPath = persistedFrame?.assetPath;
-    const frameMimeType = persistedFrame?.mimeType ?? mimeType;
-
-    // Build frame entry for the frames array (new architecture)
-    const frameEntry: VisualFrame | null = frameAssetPath
-      ? {
-          type: 'visual',
-          path: frameAssetPath,
-          timestamp,
-          ...frameMetrics,
-        }
-      : null;
-
-    // Fetch page title and get current stream state for windowName preservation
-    const pageTitle = await safePageTitle(session.page).catch(() => null);
-    const existingState = streamStateRepository.loadState(session.agentId, session.sessionId);
-    const existingStream = existingState[streamId];
-    const windowName = resolveBrowserWindowName(pageTitle, currentUrl, existingStream?.windowName);
-    const streamWindowId =
-      session.liveStream?.windowId ?? existingStream?.windowId ?? session.browserId;
-    const streamAppId = session.liveStream?.appId ?? existingStream?.appId ?? 'browser';
-    const streamAppName = session.liveStream?.appName ?? existingStream?.appName ?? 'Browser';
-
-    // Update stream state with the frame and windowName
-    // Frames are accumulated by updateStream's smart merge logic
-    streamStateRepository.updateStream(session.agentId, session.sessionId, streamId, {
-      updatedAt: timestamp,
-      url: currentUrl,
-      appId: streamAppId,
-      appName: streamAppName,
-      windowId: streamWindowId,
-      windowName,
-      frames: frameEntry ? [frameEntry] : undefined,
-    });
-
-    // Get current stream state for status
-    const state = streamStateRepository.loadState(session.agentId, session.sessionId);
-    const currentStream = state[streamId];
-
-    // Build the live event with frames array (new architecture - no media object)
-    const liveEvent = {
-      streamId,
-      sessionId: session.sessionId,
-      agentId: session.agentId,
-      appId: streamAppId,
-      appName: streamAppName,
-      windowId: streamWindowId,
-      windowName,
-      timestamp,
-      status: (currentStream?.status as 'running' | 'ended' | 'error') ?? 'running',
-      // Content via frames array - frontend renders directly from this
-      frames: frameEntry ? [frameEntry] : undefined,
-    };
-
-    await this.liveStreamControllerService.publishEvent(
-      session.agentId,
-      session.sessionId,
-      liveEvent
-    );
-  }
-
-  /**
-   * Stop screen recording for a browser session
-   */
-  async stopScreenRecording(
-    sessionId: string,
-    _agentId: string
-  ): Promise<{ recordingPath?: string; thumbnailPath?: string } | null> {
-    const session = this.requireSession(sessionId);
-
-    if (!session.recording) {
-      console.warn(`⚠️ [BrowserService] No active recording found for session: ${sessionId}`);
-      return null;
-    }
-
-    try {
-      const { unsubscribe } = session.recording;
-
-      await unsubscribe().catch(error => {
-        console.warn(
-          `⚠️ [BrowserService] Failed to unsubscribe screencast for ${sessionId}:`,
-          error
-        );
-      });
-
-      console.log(`⏹️  [BrowserService] Stopping recording for session ${sessionId}`);
-
-      // Capture final thumbnail for the recording
-      let thumbnailPath: string | undefined;
-      try {
-        const screenshotHostPath = await this.captureScreenshot(sessionId);
-        if (screenshotHostPath) {
-          thumbnailPath =
-            this.toSessionAssetUri(screenshotHostPath) ??
-            this.toSharedPath(screenshotHostPath) ??
-            screenshotHostPath;
-        }
-      } catch (screenshotError) {
-        console.warn(
-          `⚠️ [BrowserService] Failed to capture fallback thumbnail for ${sessionId}:`,
-          screenshotError
-        );
-      }
-
-      // Clear recording state
-      session.recording = undefined;
-
-      // No continuous recording, video will be generated on-demand from screenshots
-      return { thumbnailPath };
-    } catch (error) {
-      console.error(
-        `❌ [BrowserService] Failed to stop recording for session ${sessionId}:`,
-        error
-      );
-      throw error;
-    }
-  }
-
-  private async waitForPlaywrightVideos(videos: Video[], sessionId: string): Promise<void> {
-    if (videos.length === 0) {
-      return;
-    }
-
-    await Promise.allSettled(
-      videos.map(async video => {
-        try {
-          await video.path();
-        } catch (error) {
-          console.warn(
-            `⚠️ [BrowserService] Failed to finalize Playwright recording for ${sessionId}:`,
-            error
-          );
-        }
-      })
-    );
-  }
-
-  private async locateRecordingAssetsOnDisk(
-    sessionId: string,
-    agentId: string,
-    browserId?: string
-  ): Promise<{ recordingHostPath?: string; thumbnailHostPath?: string }> {
-    try {
-      const activeSession = this.findSession(sessionId, agentId);
-      const resolvedBrowserId = activeSession
-        ? activeSession.browserId
-        : this.normalizeBrowserId(browserId);
-      const sessionPath = this.getSessionFolderPath(sessionId, agentId, resolvedBrowserId);
-      const recordingsDir = path.join(sessionPath, 'recordings');
-      if (!fs.existsSync(recordingsDir)) {
-        return {};
-      }
-
-      const entries = await fs.promises.readdir(recordingsDir);
-      let latestVideo: { path: string; mtime: number } | null = null;
-      let latestThumbnail: { path: string; mtime: number } | null = null;
-
-      for (const entry of entries) {
-        const absolutePath = path.join(recordingsDir, entry);
-        let stats: fs.Stats;
-        try {
-          stats = await fs.promises.stat(absolutePath);
-        } catch {
-          continue;
-        }
-        if (!stats.isFile()) {
-          continue;
-        }
-        const extension = path.extname(entry).toLowerCase();
-        if (['.mov', '.mp4', '.webm', '.m4v', '.mpg', '.mpeg'].includes(extension)) {
-          if (!latestVideo || stats.mtimeMs > latestVideo.mtime) {
-            latestVideo = { path: absolutePath, mtime: stats.mtimeMs };
-          }
-          continue;
-        }
-        if (['.png', '.jpg', '.jpeg', '.webp'].includes(extension)) {
-          if (!latestThumbnail || stats.mtimeMs > latestThumbnail.mtime) {
-            latestThumbnail = { path: absolutePath, mtime: stats.mtimeMs };
-          }
-        }
-      }
-
-      return {
-        recordingHostPath: latestVideo?.path,
-        thumbnailHostPath: latestThumbnail?.path,
-      };
-    } catch (error) {
-      console.warn(
-        `⚠️ [BrowserService] Failed to locate recording assets on disk for session ${sessionId}:`,
-        error
-      );
-      return {};
-    }
-  }
-
-  async ensureSessionRecordingAssets(
-    sessionId: string,
-    agentId: string
-  ): Promise<{ recordingPath?: string; thumbnailPath?: string; durationMs?: number } | null> {
-    let recordingPath: string | undefined;
-    let thumbnailPath: string | undefined;
-
-    const session = this.findSession(sessionId, agentId);
-
-    if (session?.recording) {
-      try {
-        const stopped = await this.stopScreenRecording(sessionId, agentId);
-        if (stopped) {
-          recordingPath = stopped.recordingPath ?? recordingPath;
-          thumbnailPath = stopped.thumbnailPath ?? thumbnailPath;
-        }
-      } catch (error) {
-        console.warn(
-          `⚠️ [BrowserService] Failed to stop active recording for session ${sessionId}:`,
-          error
-        );
-      }
-    }
-
-    if (!recordingPath || !thumbnailPath) {
-      const assets = await this.locateRecordingAssetsOnDisk(sessionId, agentId, session?.browserId);
-      if (!recordingPath && assets.recordingHostPath) {
-        recordingPath =
-          this.toSessionAssetUri(assets.recordingHostPath) ??
-          this.toSharedPath(assets.recordingHostPath) ??
-          assets.recordingHostPath;
-      }
-      if (!thumbnailPath && assets.thumbnailHostPath) {
-        thumbnailPath =
-          this.toSessionAssetUri(assets.thumbnailHostPath) ??
-          this.toSharedPath(assets.thumbnailHostPath) ??
-          assets.thumbnailHostPath;
-      }
-    }
-
-    if (!recordingPath && !thumbnailPath) {
-      return null;
-    }
-
-    const profileRecord =
-      session?.browserProfileId && session.browserProfileId.length > 0
-        ? {
-            profileId: session.browserProfileId,
-            record: this.getProfileHistoryMap(session.browserProfileId).get(session.sessionId),
-          }
-        : this.findProfileSessionRecord(sessionId);
-
-    if (profileRecord?.record) {
-      const { profileId, record } = profileRecord;
-      const sessionBrowserId = session?.browserId ?? record.browserId;
-      if (sessionBrowserId) {
-        const normalizedBrowserId = this.normalizeBrowserId(sessionBrowserId);
-        record.browserId = normalizedBrowserId;
-        record.streamId = deriveStreamIdFromWindow(
-          record.sessionId,
-          normalizedBrowserId,
-          normalizedBrowserId
-        );
-      }
-      let changed = false;
-      if (recordingPath && record.recordingPath !== recordingPath) {
-        record.recordingPath = recordingPath;
-        changed = true;
-      }
-      if (thumbnailPath && record.thumbnailPath !== thumbnailPath) {
-        record.thumbnailPath = thumbnailPath;
-        changed = true;
-      }
-      if (changed) {
-        if (!record.endTime) {
-          record.endTime = new Date().toISOString();
-        }
-        if (record.status === 'active') {
-          record.status = 'ended';
-        }
-        this.saveProfileHistoryToDisk(profileId);
-      }
-    }
-
-    return { recordingPath, thumbnailPath };
   }
 
   /**

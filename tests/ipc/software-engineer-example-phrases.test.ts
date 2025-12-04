@@ -93,7 +93,7 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
       'p1_terminal_view_terminal',
       'p1_browser_open_browser',
       'p1_browser_navigate',
-      'p1_browser_snapshot',
+      'p1_desktop_view',
     ];
 
     const availableTools = expectedTools.filter((tool: string) => {
@@ -176,7 +176,7 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
       'p1_desktop_type',
       'p1_browser_open_electron',
       'p1_browser_navigate',
-      'p1_browser_click',
+      'p1_desktop_click',
       'p1_browser_view_logs',
     ];
 
@@ -200,7 +200,7 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
       'p1_terminal_view_terminal',
       'p1_browser_open_browser',
       'p1_browser_navigate',
-      'p1_browser_snapshot',
+      'p1_desktop_view',
     ];
 
     console.log('\n🥔 Executing tools for potato website:');

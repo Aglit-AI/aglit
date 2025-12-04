@@ -5,7 +5,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 
 import { BaseDesktopTool } from '../base-desktop-tool';
-import { DesktopService } from '../../../../core/desktop-service';
+import { DesktopService } from '../../../../core/desktop-automation-service';
 import { DESKTOP_CATEGORIES } from '../constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 
@@ -19,6 +19,8 @@ interface RunScriptOptions {
   preDialogDelaySeconds: number;
   postNavigateDelaySeconds: number;
   confirmSelection: boolean;
+  reactivateWithShortcut: boolean;
+  postSelectionDelaySeconds: number;
 }
 
 export class DesktopSelectFileTool extends BaseDesktopTool {
@@ -60,7 +62,18 @@ export class DesktopSelectFileTool extends BaseDesktopTool {
       properties: {
         filePath: {
           type: 'string',
-          description: 'Absolute path to the file that should be selected in the open dialog.',
+          description:
+            'Absolute path to the file that should be selected in the open dialog. Provide this or folderPath + fileName.',
+        },
+        folderPath: {
+          type: 'string',
+          description:
+            'Absolute folder path that contains the file (used with fileName when filePath is not provided).',
+        },
+        fileName: {
+          type: 'string',
+          description:
+            'Name of the file inside folderPath. Overrides the basename from filePath when both are provided.',
         },
         applicationBundleId: {
           type: 'string',
@@ -84,24 +97,46 @@ export class DesktopSelectFileTool extends BaseDesktopTool {
             'Milliseconds to wait after jumping to the folder before typing the filename. Default: 800ms.',
           default: 800,
         },
+        postSelectionWaitMs: {
+          type: 'number',
+          description:
+            'Extra milliseconds to wait after confirming the filename. Helpful for very slow dialogs.',
+          default: 400,
+        },
         confirmSelection: {
           type: 'boolean',
           description:
             'Whether to press Return after typing the filename (true = selects and closes the dialog). Set to false to leave the file highlighted without confirming.',
           default: true,
         },
+        reactivateDialogWithOpenShortcut: {
+          type: 'boolean',
+          description:
+            'Send ⌘O before typing to make sure the Open dialog is frontmost. Enable when the sheet loses focus.',
+          default: false,
+        },
       },
-      required: ['filePath'],
+      required: [],
     };
   }
 
   validateArgs(args: any): void {
-    if (typeof args.filePath !== 'string' || args.filePath.trim().length === 0) {
-      throw new Error('filePath is required and must be a non-empty string.');
+    const hasFilePath = typeof args.filePath === 'string' && args.filePath.trim().length > 0;
+    const hasFolder =
+      typeof args.folderPath === 'string' && args.folderPath.trim().length > 0 ? true : false;
+    const hasFileName =
+      typeof args.fileName === 'string' && args.fileName.trim().length > 0 ? true : false;
+
+    if (!hasFilePath && !(hasFolder && hasFileName)) {
+      throw new Error('Provide either filePath or folderPath + fileName.');
     }
 
-    if (!path.isAbsolute(args.filePath)) {
-      throw new Error('filePath must be an absolute path (starts with / on macOS).');
+    if (hasFilePath && !path.isAbsolute(args.filePath.trim())) {
+      throw new Error('filePath must be absolute (starts with / on macOS).');
+    }
+
+    if (hasFolder && !path.isAbsolute(args.folderPath.trim())) {
+      throw new Error('folderPath must be absolute when provided.');
     }
 
     if (args.applicationBundleId && typeof args.applicationBundleId !== 'string') {
@@ -137,16 +172,40 @@ export class DesktopSelectFileTool extends BaseDesktopTool {
     this.desktopService.checkPlatformSupported();
     this.validateArgs(args);
 
-    const resolvedPath = args.filePath;
+    const filePathInput =
+      typeof args.filePath === 'string' && args.filePath.trim().length > 0
+        ? args.filePath.trim()
+        : undefined;
+    const folderPathInput =
+      typeof args.folderPath === 'string' && args.folderPath.trim().length > 0
+        ? args.folderPath.trim()
+        : undefined;
+    const fileNameInput =
+      typeof args.fileName === 'string' && args.fileName.trim().length > 0
+        ? args.fileName.trim()
+        : undefined;
+
+    let resolvedPath: string;
+    let folderPath: string;
+    let fileName: string;
+
+    if (filePathInput) {
+      resolvedPath = filePathInput;
+      folderPath = folderPathInput ?? path.dirname(filePathInput);
+      fileName = fileNameInput ?? path.basename(filePathInput);
+    } else {
+      folderPath = folderPathInput!;
+      fileName = fileNameInput!;
+      resolvedPath = path.join(folderPath, fileName);
+    }
 
     await this.ensureFileExists(resolvedPath);
-
-    const folderPath = path.dirname(resolvedPath);
-    const fileName = path.basename(resolvedPath);
 
     const preDialogDelaySeconds = this.clampSeconds(args.waitForDialogMs ?? 250, 0, 5);
     const postNavigateDelaySeconds = this.clampSeconds(args.waitAfterNavigateMs ?? 800, 0, 10);
     const confirmSelection = args.confirmSelection !== false;
+    const postSelectionDelaySeconds = this.clampSeconds(args.postSelectionWaitMs ?? 400, 0, 10);
+    const reactivateWithShortcut = args.reactivateDialogWithOpenShortcut === true;
 
     try {
       await this.runSelectionScript({
@@ -157,6 +216,8 @@ export class DesktopSelectFileTool extends BaseDesktopTool {
         preDialogDelaySeconds,
         postNavigateDelaySeconds,
         confirmSelection,
+        reactivateWithShortcut,
+        postSelectionDelaySeconds,
       });
     } catch (error) {
       const message =
@@ -227,6 +288,8 @@ export class DesktopSelectFileTool extends BaseDesktopTool {
       preDialogDelaySeconds,
       postNavigateDelaySeconds,
       confirmSelection,
+      reactivateWithShortcut,
+      postSelectionDelaySeconds,
     } = options;
 
     const script = `
@@ -237,6 +300,8 @@ const fileName = ${JSON.stringify(fileName)};
 const preDialogDelay = ${preDialogDelaySeconds};
 const postNavigateDelay = ${postNavigateDelaySeconds};
 const shouldConfirm = ${confirmSelection ? 'true' : 'false'};
+const reactivateWithShortcut = ${reactivateWithShortcut ? 'true' : 'false'};
+const postSelectionDelay = ${postSelectionDelaySeconds};
 
 function activateTargetApp() {
   if (targetBundleId) {
@@ -269,6 +334,11 @@ function run() {
   activateTargetApp();
   delay(0.1);
 
+  if (reactivateWithShortcut) {
+    systemEvents.keystroke('o', { using: ['command down'] });
+    delay(0.25);
+  }
+
   systemEvents.keystroke('G', { using: ['shift down', 'command down'] });
   delay(0.4);
   systemEvents.keystroke(folderPath);
@@ -282,6 +352,9 @@ function run() {
 
   if (shouldConfirm) {
     systemEvents.keyCode(36);
+    if (postSelectionDelay > 0) {
+      delay(postSelectionDelay);
+    }
   }
 }
 `;

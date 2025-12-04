@@ -5,7 +5,6 @@
  * This is called as an afterSign hook
  */
 
-const { notarize } = require('@electron/notarize');
 const path = require('path');
 
 exports.default = async function notarizing(context) {
@@ -40,6 +39,13 @@ exports.default = async function notarizing(context) {
     return;
   }
 
+  const importResult = await import('@electron/notarize');
+  const notarize = importResult.notarize ?? importResult.default?.notarize ?? importResult.default;
+  if (typeof notarize !== 'function') {
+    console.log('⏭️  Skipping notarization (notarize helper unavailable)');
+    return;
+  }
+
   const appName = context.packager.appInfo.productFilename;
   const appPath = path.join(appOutDir, `${appName}.app`);
 
@@ -51,8 +57,8 @@ exports.default = async function notarizing(context) {
 
   // Clean up any stray .cstemp files left by codesign
   console.log('🧹 Cleaning up temporary codesign files...');
-  const { execSync } = require('child_process');
   try {
+    const { execSync } = require('child_process');
     execSync(`find "${appPath}" -name "*.cstemp" -delete`, { stdio: 'pipe' });
     console.log('✅ Cleanup completed\n');
   } catch (error) {

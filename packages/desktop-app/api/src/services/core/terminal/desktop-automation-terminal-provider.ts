@@ -44,10 +44,11 @@ import {
 } from './terminal-provider-interface';
 import type { WindowIdentity } from '@aglit-ai/types';
 import { enumerateWindows, EnumeratedWindow, getWindowIdentity } from '../window';
-import { DesktopCapturerService } from '../window/desktop-capturer-service';
+import { WindowRecordingService } from '../window/window-recording-service';
 import { DesktopService } from '../desktop-service';
 import type { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
 import type { StreamStateRepository } from '../../live-stream/stream-state-repository';
+import { deriveTerminalStreamId } from '../../provider/support/tool-event-service';
 import { PathManager } from '../../../utils/path-manager';
 
 const execAsync = promisify(exec);
@@ -129,11 +130,11 @@ const TERMINAL_COMMANDS = {
 @singleton()
 export class DesktopAutomationTerminalProvider implements IExternalTerminalProvider {
   private sessions: Map<string, DesktopAutomationTerminalSession> = new Map();
-  private desktopCapturer: DesktopCapturerService;
+  private desktopCapturer: WindowRecordingService;
   private desktopService: DesktopService;
 
   constructor() {
-    this.desktopCapturer = container.resolve(DesktopCapturerService);
+    this.desktopCapturer = container.resolve(WindowRecordingService);
     this.desktopService = container.resolve(DesktopService);
     if (process.platform === 'darwin') {
       console.log('🍎 [DesktopAutomationTerminalProvider] Initialized for macOS with background input support');
@@ -737,10 +738,6 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
     }
   }
 
-  private deriveTerminalStreamId(sessionId: string, terminalId: string): string {
-    return `${sessionId}:terminal:${terminalId}`;
-  }
-
   async startLiveStream(session: DesktopAutomationTerminalSession): Promise<void> {
     if (session.liveStream) return;
     if (!session.agentId || !session.parentSessionId) return;
@@ -748,7 +745,7 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
     const liveStreamController = this.getLiveStreamControllerService();
     if (!liveStreamController) return;
 
-    const streamId = this.deriveTerminalStreamId(session.parentSessionId, session.terminalId);
+    const streamId = deriveTerminalStreamId(session.parentSessionId, session.terminalId);
     const windowName = session.title || `${session.appName} Terminal`;
     const now = Date.now();
 

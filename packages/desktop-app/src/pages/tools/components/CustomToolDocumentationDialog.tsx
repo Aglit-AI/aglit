@@ -164,10 +164,10 @@ echo "Opening browser and navigating to Aglit.ai..."
 invoke_tool "p1_browser_navigate" '{"url": "https://aglit.ai"}' "Navigate to Aglit website to find logo"
 sleep 2
 
-echo "Taking snapshot to find the logo..."
+echo "Capturing the page to find the logo..."
 
-# Step 2: Take a snapshot to see the page
-invoke_tool "p1_browser_snapshot" '{}' "Capture page state to locate logo element"
+# Step 2: Capture the desktop view to see the page
+invoke_tool "p1_desktop_view" '{"bundleId": "desktop"}' "Capture page state to locate logo element"
 sleep 1
 
 echo "Executing JavaScript to get the logo URL..."
@@ -191,8 +191,8 @@ if [ -n "$LOGO_URL" ]; then
   echo "Opening logo in Preview..."
   invoke_tool "p1_desktop_open_application" '{"name": "Preview", "file": "'$DOWNLOAD_PATH'"}' "Open downloaded logo in Preview app"
 else
-  echo "Could not find logo URL. Taking a screenshot instead..."
-  invoke_tool "p1_browser_snapshot" '{"fullPage": true}' "Capture full page screenshot as fallback"
+  echo "Could not find logo URL. Taking a desktop capture instead..."
+  invoke_tool "p1_desktop_view" '{"bundleId": "desktop"}' "Capture full page screenshot as fallback"
 fi
 
 echo "Done!"`,
@@ -380,7 +380,7 @@ echo "Done!"`,
                 <li>
                   <span className="font-semibold text-white">Browser tools.</span> Use{' '}
                   <code className="text-sky-200">p1_browser_navigate</code>,{' '}
-                  <code className="text-sky-200">p1_browser_snapshot</code>, and{' '}
+                  <code className="text-sky-200">p1_desktop_view</code>, and{' '}
                   <code className="text-sky-200">p1_browser_execute_javascript</code> for web
                   automation.
                 </li>

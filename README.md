@@ -57,7 +57,7 @@ node simple-mcp-server.js
 - **Automation toolchain**  
   Use the first-party browser tools to steer the packaged desktop app:
   1. `p1_browser_open_electron` – launch the Electron bundle under Playwright control.
-  2. `p1_browser_execute_javascript`, `p1_browser_click`, `p1_browser_type` – drive the renderer UI.
+  2. `p1_browser_execute_javascript`, `p1_desktop_click`, `p1_desktop_type` – drive the renderer UI.
   3. `p1_browser_electron_logs` – stream Electron main-process stdout/stderr back into the agent conversation.
 
 # Start the app (in another terminal)
@@ -423,7 +423,7 @@ Co-Authored-By: aglit-assistant <244052252+aglit-assistant@users.noreply.github.
 ```
 feat: add desktop capture streaming for macOS apps
 
-- Implement DesktopCapturerService using Electron desktopCapturer API
+- Implement WindowRecordingService using Electron desktopCapturer API
 - Add pattern-based app detection for Calendar, Mail, Messages
 - Stream frames via SSE to support real-time window monitoring
 

@@ -19,7 +19,7 @@ import type {
   ToolExecutionRecord,
   VisualFrame,
 } from '@aglit-ai/types';
-import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
+import { deriveStreamTitle } from '@aglit-ai/types';
 import {
   AlertCircle,
   AlertTriangle,
@@ -33,6 +33,7 @@ import {
   Wrench,
 } from 'lucide-react';
 
+import { deriveStreamTargetHints } from '../../stores/liveStreamStore';
 import {
   computeNormalizedAnnotationBox,
   extractAnnotationMetadata,
@@ -50,6 +51,7 @@ import {
 } from './FormattedToolRequestAndResponse';
 import { stripPastedTags } from './PastedContentInput';
 import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
+import { canonicalizeToolIdentifier, normalizeToolIdentifier } from './toolIdentifiers';
 
 const preserveCodexMarkerText = (text: string): string => {
   if (typeof text !== 'string' || text.length === 0) {
@@ -190,6 +192,16 @@ const resolveToolDisplayName = (
   if (metadataDisplayName) {
     return metadataDisplayName;
   }
+  const executionToolDisplayName = (() => {
+    const raw = (execution as { toolDisplayName?: unknown } | null)?.toolDisplayName;
+    if (typeof raw === 'string' && raw.trim().length > 0) {
+      return raw.trim();
+    }
+    return null;
+  })();
+  if (executionToolDisplayName) {
+    return executionToolDisplayName;
+  }
   const executionDisplayName = (() => {
     const raw = (execution as { displayName?: unknown } | null)?.displayName;
     if (typeof raw === 'string' && raw.trim().length > 0) {
@@ -204,7 +216,8 @@ const resolveToolDisplayName = (
     typeof pendingApproval?.tool?.displayName === 'string' &&
     pendingApproval.tool.displayName.trim().length > 0
       ? pendingApproval.tool.displayName.trim()
-      : typeof pendingApproval?.tool?.name === 'string' && pendingApproval.tool.name.trim().length > 0
+      : typeof pendingApproval?.tool?.name === 'string' &&
+          pendingApproval.tool.name.trim().length > 0
         ? pendingApproval.tool.name.trim()
         : null;
   if (pendingDisplayName) {
@@ -228,18 +241,6 @@ const toIdentifierString = (value: unknown): string | undefined => {
   return undefined;
 };
 
-const normalizeToolIdentifier = (value: unknown): string => {
-  if (typeof value !== 'string') {
-    return '';
-  }
-  const trimmed = value.trim().toLowerCase();
-  if (!trimmed) {
-    return '';
-  }
-  const segments = trimmed.split('__').filter(Boolean);
-  return segments.length > 0 ? segments[segments.length - 1] : trimmed;
-};
-
 const getLatestVisualFrameEntry = (stream?: LiveStream | null): VisualFrame | null => {
   if (!stream?.frames || stream.frames.length === 0) {
     return null;
@@ -251,114 +252,6 @@ const getLatestVisualFrameEntry = (stream?: LiveStream | null): VisualFrame | nu
     }
   }
   return null;
-};
-
-const findStreamForToolPreview = (
-  normalizedToolId: string,
-  args: Record<string, any>,
-  streams: LiveStream[]
-): LiveStream | null => {
-  if (!streams.length) {
-    return null;
-  }
-
-  const streamIdFromArgs = toIdentifierString(args.streamId);
-  if (streamIdFromArgs) {
-    const direct = streams.find(stream => stream.streamId === streamIdFromArgs);
-    if (direct) {
-      return direct;
-    }
-  }
-
-  const findByAppId = (appId: string, predicate?: (stream: LiveStream) => boolean) => {
-    const normalizedAppId = appId.toLowerCase();
-    return (
-      streams.find(
-        stream =>
-          typeof stream.appId === 'string' &&
-          stream.appId.toLowerCase() === normalizedAppId &&
-          (!predicate || predicate(stream))
-      ) ?? null
-    );
-  };
-
-  const browserMatch = () => {
-    const browserId = toIdentifierString(args.browserId ?? args.windowId);
-    return (
-      findByAppId(WELL_KNOWN_APP_IDS.BROWSER, stream =>
-        browserId ? stream.windowId === browserId : true
-      ) ?? null
-    );
-  };
-
-  const desktopMatch = () => {
-    const displayId = toIdentifierString(args.displayId);
-    if (displayId) {
-      const direct = streams.find(
-        stream =>
-          stream.appId === WELL_KNOWN_APP_IDS.DESKTOP &&
-          (stream.windowId === displayId || stream.windowName?.includes(displayId))
-      );
-      if (direct) {
-        return direct;
-      }
-    }
-    const screenIndex =
-      typeof args.screenIndex === 'number' && Number.isFinite(args.screenIndex)
-        ? String(Math.max(1, Math.floor(args.screenIndex)))
-        : undefined;
-    if (screenIndex) {
-      const byIndex = streams.find(stream => stream.windowName?.includes(screenIndex));
-      if (byIndex) {
-        return byIndex;
-      }
-    }
-    return findByAppId(WELL_KNOWN_APP_IDS.DESKTOP);
-  };
-
-  const appMatch = () => {
-    const bundleId = toIdentifierString(args.bundleId ?? args.appId);
-    const windowId = toIdentifierString(args.windowId);
-    if (bundleId) {
-      const exact = streams.find(
-        stream =>
-          stream.appId?.toLowerCase() === bundleId.toLowerCase() &&
-          (!windowId || stream.windowId === windowId)
-      );
-      if (exact) {
-        return exact;
-      }
-      return streams.find(stream => stream.appId?.toLowerCase() === bundleId.toLowerCase()) ?? null;
-    }
-    return null;
-  };
-
-  if (normalizedToolId.startsWith('p1_browser_')) {
-    const target = browserMatch();
-    if (target) return target;
-  }
-
-  if (normalizedToolId.startsWith('p1_desktop_')) {
-    const target = desktopMatch();
-    if (target) return target;
-  }
-
-  if (normalizedToolId.startsWith('p1_app_')) {
-    const target = appMatch();
-    if (target) return target;
-  }
-
-  if (normalizedToolId.startsWith('p1_terminal_')) {
-    const target = findByAppId(WELL_KNOWN_APP_IDS.TERMINAL);
-    if (target) return target;
-  }
-
-  const withRecentFrame = streams.find(stream => getLatestVisualFrameEntry(stream));
-  if (withRecentFrame) {
-    return withRecentFrame;
-  }
-
-  return streams[0] ?? null;
 };
 
 const isClickToolIdentifier = (normalizedToolId: string): boolean => {
@@ -373,7 +266,6 @@ const isClickToolIdentifier = (normalizedToolId: string): boolean => {
 };
 
 const computeClickOverlay = (
-  normalizedToolId: string,
   args: Record<string, any>,
   frame: VisualFrame
 ): { xPercent: number; yPercent: number } | null => {
@@ -403,19 +295,8 @@ const computeClickOverlay = (
   let adjustedX = rawX;
   let adjustedY = rawY;
 
-  let coordinateSystem =
-    typeof args.coordinateSystem === 'string'
-      ? args.coordinateSystem.toLowerCase()
-      : undefined;
-  if (!coordinateSystem) {
-    if (normalizedToolId.startsWith('p1_browser_')) {
-      coordinateSystem = 'viewport';
-    } else if (normalizedToolId.startsWith('p1_app_')) {
-      coordinateSystem = 'window';
-    } else {
-      coordinateSystem = 'screen';
-    }
-  }
+  const coordinateSystem =
+    typeof args.coordinateSystem === 'string' ? args.coordinateSystem.toLowerCase() : 'screen';
 
   if (coordinateSystem === 'screen' && frame.displayBounds) {
     if (frame.displayBounds.x !== undefined) {
@@ -457,11 +338,13 @@ type ToolPreviewResolution = {
 const resolveToolPreviewFrame = ({
   normalizedToolId,
   args,
+  metadata,
   streams,
   resolveStreamById,
 }: {
   normalizedToolId: string;
   args: Record<string, any>;
+  metadata?: Record<string, any>;
   streams: LiveStream[];
   resolveStreamById?: (streamId: string) => LiveStream | null;
 }): ToolPreviewResolution => {
@@ -469,23 +352,52 @@ const resolveToolPreviewFrame = ({
     return { stream: null, frame: null, streamId: null, streamIcon: null };
   }
 
-  const streamIdFromArgs = toIdentifierString(args.streamId);
-  let stream: LiveStream | null = null;
+  const hints = deriveStreamTargetHints(args, metadata ? [metadata] : undefined);
+  const rawCandidates = [
+    toIdentifierString(args.streamId),
+    typeof hints.streamId === 'string' ? hints.streamId : null,
+  ];
+  const candidateStreamIds = rawCandidates
+    .map(candidate => (typeof candidate === 'string' ? candidate.trim() : ''))
+    .filter((candidate, index, array): candidate is string => {
+      if (!candidate) {
+        return false;
+      }
+      return array.indexOf(candidate) === index;
+    });
 
-  if (streamIdFromArgs && resolveStreamById) {
-    stream = resolveStreamById(streamIdFromArgs);
+  let resolvedStream: LiveStream | null = null;
+  let resolvedStreamId: string | null = null;
+  for (const candidate of candidateStreamIds) {
+    const stream =
+      resolveStreamById?.(candidate) ??
+      streams.find(existing => existing.streamId === candidate) ??
+      null;
+    if (stream) {
+      resolvedStream = stream;
+      resolvedStreamId = stream.streamId ?? candidate;
+      break;
+    }
+    if (!resolvedStreamId) {
+      resolvedStreamId = candidate;
+    }
   }
 
-  if (!stream) {
-    stream = findStreamForToolPreview(normalizedToolId, args, streams);
+  if (!resolvedStream) {
+    return {
+      stream: null,
+      frame: null,
+      streamId: resolvedStreamId ?? null,
+      streamIcon: null,
+    };
   }
 
-  const frame = stream ? getLatestVisualFrameEntry(stream) : null;
+  const frame = getLatestVisualFrameEntry(resolvedStream);
   return {
-    stream,
+    stream: resolvedStream,
     frame,
-    streamId: stream?.streamId ?? streamIdFromArgs ?? null,
-    streamIcon: stream?.appIcon ?? null,
+    streamId: resolvedStreamId ?? resolvedStream.streamId ?? null,
+    streamIcon: resolvedStream.appIcon ?? null,
   };
 };
 
@@ -654,8 +566,8 @@ const normalizeToolTimestamp = (tool: ToolExecutionRecord | undefined): number =
 
 const cloneAssistantMessageForChain = (message: AssistantChainMessage): AssistantChainMessage => {
   const clonedTools = Array.isArray(message.tools)
-    ? [...(message.tools as ToolExecutionRecord[])].sort(
-        (a, b) => normalizeToolTimestamp(a) - normalizeToolTimestamp(b)
+    ? [...(message.tools as ToolExecutionRecord[])].filter((tool): tool is ToolExecutionRecord =>
+        Boolean(tool)
       )
     : [];
   return {
@@ -667,7 +579,9 @@ const cloneAssistantMessageForChain = (message: AssistantChainMessage): Assistan
 const buildAssistantMessageKey = (message: AssistantChainMessage): string => {
   const timestamp = toTimestampValue(message.timestamp) ?? 0;
   const explicitId =
-    typeof (message as { id?: string }).id === 'string' ? ((message as { id?: string }).id as string) : '';
+    typeof (message as { id?: string }).id === 'string'
+      ? ((message as { id?: string }).id as string)
+      : '';
   const toolUseId = typeof message.toolUseId === 'string' ? message.toolUseId : '';
   const contentSignature =
     typeof message.content === 'string'
@@ -717,13 +631,18 @@ const areAssistantChainsEqual = (
     if (buildAssistantMessageKey(previous[i]) !== buildAssistantMessageKey(next[i])) {
       return false;
     }
-    const prevTools = Array.isArray(previous[i].tools) ? (previous[i].tools as ToolExecutionRecord[]) : [];
+    const prevTools = Array.isArray(previous[i].tools)
+      ? (previous[i].tools as ToolExecutionRecord[])
+      : [];
     const nextTools = Array.isArray(next[i].tools) ? (next[i].tools as ToolExecutionRecord[]) : [];
     if (prevTools.length !== nextTools.length) {
       return false;
     }
     for (let j = 0; j < prevTools.length; j += 1) {
-      if (createToolKey(prevTools[j], `${i}-${j}-prev`) !== createToolKey(nextTools[j], `${i}-${j}-next`)) {
+      if (
+        createToolKey(prevTools[j], `${i}-${j}-prev`) !==
+        createToolKey(nextTools[j], `${i}-${j}-next`)
+      ) {
         return false;
       }
     }
@@ -817,40 +736,113 @@ const doesExecutionMatchPendingApproval = (
 };
 
 const sanitizeAssistantToolAssignments = (timelineItems: ChatTimelineItem[]): void => {
-  const assistantEntries: Array<{ message: AssistantChainMessage; timestamp: number }> = [];
-  timelineItems.forEach(item => {
-    if (item.type === 'message' && item.data?.role === 'assistant') {
-      const timestamp = toTimestampValue(item.timestamp) ?? Number.NEGATIVE_INFINITY;
-      assistantEntries.push({
-        message: item.data as AssistantChainMessage,
-        timestamp,
-      });
-    }
-  });
-  assistantEntries.forEach((entry, index) => {
-    const nextEntry = assistantEntries[index + 1];
-    const startTime = entry.timestamp;
-    const endTime = nextEntry ? nextEntry.timestamp : Number.POSITIVE_INFINITY;
-    const rawTools = Array.isArray(entry.message.tools)
-      ? (entry.message.tools as ToolExecutionRecord[])
-      : [];
-    if (rawTools.length === 0) {
-      entry.message.tools = [];
+  type AssistantEntry = {
+    message: AssistantChainMessage;
+    timestamp: number;
+    timelineIndex: number;
+    assistantIndex: number;
+    rawTools: ToolExecutionRecord[];
+  };
+
+  const assistantEntries: AssistantEntry[] = [];
+  timelineItems.forEach((item, timelineIndex) => {
+    if (item.type !== 'message' || item.data?.role !== 'assistant') {
       return;
     }
-    const filtered = rawTools
-      .filter(tool => {
-        const toolTime = normalizeToolTimestamp(tool);
-        if (Number.isFinite(startTime) && toolTime < startTime) {
-          return false;
-        }
-        if (Number.isFinite(endTime) && toolTime >= endTime) {
-          return false;
-        }
+    const timestamp = toTimestampValue(item.timestamp) ?? Number.NEGATIVE_INFINITY;
+    const rawTools = Array.isArray(item.data?.tools)
+      ? (item.data!.tools as ToolExecutionRecord[]).filter((tool): tool is ToolExecutionRecord =>
+          Boolean(tool)
+        )
+      : [];
+    assistantEntries.push({
+      message: item.data as AssistantChainMessage,
+      timestamp,
+      timelineIndex,
+      assistantIndex: -1,
+      rawTools: rawTools.map(tool => tool),
+    });
+  });
+
+  if (assistantEntries.length === 0) {
+    return;
+  }
+
+  assistantEntries.forEach((entry, index) => {
+    entry.assistantIndex = index;
+  });
+
+  const groups: AssistantEntry[][] = [];
+  let currentGroup: AssistantEntry[] = [];
+  assistantEntries.forEach((entry, index) => {
+    const previous = assistantEntries[index - 1];
+    const continuesChain =
+      previous && entry.timelineIndex === previous.timelineIndex + 1 ? true : false;
+    if (!continuesChain && currentGroup.length > 0) {
+      groups.push(currentGroup);
+      currentGroup = [];
+    }
+    currentGroup.push(entry);
+  });
+  if (currentGroup.length > 0) {
+    groups.push(currentGroup);
+  }
+
+  const filterToolsForWindow = (
+    tools: ToolExecutionRecord[],
+    startTime: number,
+    endTime: number
+  ): ToolExecutionRecord[] => {
+    const filtered = tools.filter(tool => {
+      const hasExplicitTimestamp =
+        tool?.timestamp instanceof Date ||
+        typeof tool?.timestamp === 'string' ||
+        typeof tool?.timestamp === 'number';
+      if (!hasExplicitTimestamp) {
         return true;
-      })
-      .sort((a, b) => normalizeToolTimestamp(a) - normalizeToolTimestamp(b));
-    entry.message.tools = filtered;
+      }
+      const toolTime = normalizeToolTimestamp(tool);
+      if (Number.isFinite(startTime) && Number.isFinite(toolTime) && toolTime < startTime) {
+        return false;
+      }
+      if (Number.isFinite(endTime) && Number.isFinite(toolTime) && toolTime >= endTime) {
+        return false;
+      }
+      return true;
+    });
+    return filtered.sort((a, b) => normalizeToolTimestamp(a) - normalizeToolTimestamp(b));
+  };
+
+  groups.forEach(groupEntries => {
+    const seenKeys = new Set<string>();
+    const aggregatedTools: ToolExecutionRecord[] = [];
+    groupEntries.forEach(entry => {
+      entry.rawTools.forEach((tool, toolIndex) => {
+        const key = resolveToolExecutionKey(
+          tool,
+          `assistant-chain-${entry.timelineIndex}-${toolIndex}`
+        );
+        if (seenKeys.has(key)) {
+          return;
+        }
+        seenKeys.add(key);
+        aggregatedTools.push(tool);
+      });
+    });
+
+    groupEntries.forEach(entry => {
+      const nextEntry = assistantEntries[entry.assistantIndex + 1];
+      const startTime = entry.timestamp;
+      const endTime = nextEntry ? nextEntry.timestamp : Number.POSITIVE_INFINITY;
+      const sourceTools = entry.rawTools.length > 0 ? entry.rawTools : aggregatedTools;
+
+      if (!sourceTools.length) {
+        entry.message.tools = [];
+        return;
+      }
+
+      entry.message.tools = filterToolsForWindow(sourceTools, startTime, endTime);
+    });
   });
 };
 
@@ -895,15 +887,13 @@ const collapseAssistantTimelineItems = (timelineItems: ChatTimelineItem[]): Chat
               ? entryData.timestamp
               : Date.now();
         const normalizedTools = Array.isArray(entryData.tools)
-          ? (entryData.tools as ToolExecutionRecord[])
-              .filter((tool): tool is ToolExecutionRecord => Boolean(tool))
-              .map(tool => tool)
+          ? (entryData.tools as ToolExecutionRecord[]).filter((tool): tool is ToolExecutionRecord =>
+              Boolean(tool)
+            )
           : [];
-        const sortedTools = normalizedTools
-          .slice()
-          .sort((a, b) => normalizeToolTimestamp(a) - normalizeToolTimestamp(b));
+        const orderedTools = normalizedTools.slice();
         const seen = new Set<string>();
-        const dedupedTools = sortedTools.filter((tool, toolIndex) => {
+        const dedupedTools = orderedTools.filter((tool, toolIndex) => {
           const key = resolveToolExecutionKey(
             tool,
             `assistant-chain-${idx}-${timestampValue}-${toolIndex}`
@@ -1189,7 +1179,7 @@ const isBrowserToolExecution = (execution: ToolExecutionRecord): boolean =>
   resolveToolId(execution).includes('p1_browser_');
 
 const formatToolName = (toolName: string): string => {
-  // Parse tool names like "first-party_terminal_type" or "p1_browser_click"
+  // Parse tool names like "first-party_terminal_type" or "p1_desktop_click"
   // Format as "Provider: Tool name" (e.g., "Terminal: Type", "Browser: Click")
 
   const parts = toolName.split('_');
@@ -1213,6 +1203,90 @@ const formatToolName = (toolName: string): string => {
     .join(' ');
 
   return `${formattedProvider}: ${formattedTool}`;
+};
+
+const TOOL_REASON_KEYS = ['x_aglit_ai_tool_reason', 'toolReason', 'reason', 'description', 'note'];
+
+const extractReasonString = (value: unknown): string | null => {
+  if (!value) return null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (Array.isArray(value)) {
+    const combined = value
+      .map(item => (typeof item === 'string' ? item.trim() : ''))
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    return combined.length > 0 ? combined : null;
+  }
+  if (value && typeof value === 'object') {
+    const text = (value as Record<string, unknown>).text;
+    if (typeof text === 'string') {
+      const trimmed = text.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    }
+  }
+  return null;
+};
+
+const extractReasonFromObject = (
+  source: Record<string, unknown> | null | undefined
+): string | null => {
+  if (!source) return null;
+  for (const key of TOOL_REASON_KEYS) {
+    if (key in source) {
+      const text = extractReasonString(source[key]);
+      if (text) return text;
+    }
+  }
+  return null;
+};
+
+const resolveFormattedToolReason = (
+  execution: ToolExecutionRecord,
+  pendingToolApproval: SessionPausedAction | null
+): string | null => {
+  const rawArgs = execution.arguments;
+  if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
+    const fromArgs = extractReasonFromObject(rawArgs as Record<string, unknown>);
+    if (fromArgs) {
+      return formatToolReasonText(fromArgs);
+    }
+  }
+
+  const metadata = execution.metadata as Record<string, unknown> | undefined;
+  const fromMetadata = extractReasonFromObject(metadata);
+  if (fromMetadata) {
+    return formatToolReasonText(fromMetadata);
+  }
+
+  const fullToolData = (execution as any).fullToolData;
+  const fullMetadata =
+    fullToolData && typeof fullToolData === 'object'
+      ? ((fullToolData as any).metadata as Record<string, unknown> | undefined)
+      : undefined;
+  const fromFullMetadata = extractReasonFromObject(fullMetadata);
+  if (fromFullMetadata) {
+    return formatToolReasonText(fromFullMetadata);
+  }
+
+  if (pendingToolApproval && doesExecutionMatchPendingApproval(execution, pendingToolApproval)) {
+    const pendingArgs = pendingToolApproval.tool?.arguments;
+    if (pendingArgs && typeof pendingArgs === 'object') {
+      const fromPendingArgs = extractReasonFromObject(pendingArgs as Record<string, unknown>);
+      if (fromPendingArgs) {
+        return formatToolReasonText(fromPendingArgs);
+      }
+    }
+    const fromMessage = extractReasonString(pendingToolApproval.message);
+    if (fromMessage) {
+      return formatToolReasonText(fromMessage);
+    }
+  }
+
+  return null;
 };
 
 const hasMarkdown = (content: string): boolean => {
@@ -1710,14 +1784,12 @@ const MessageItem = memo(
                 <div className="text-slate-300 text-sm italic">Working with tools…</div>
               ) : truncateToOneLine ? (
                 <div
-                  className={`overflow-hidden whitespace-nowrap text-ellipsis ${
+                  className={`overflow-hidden whitespace-nowrap text-clip ${
                     isAssistantMessage ? assistantTruncatedTextClass : 'text-sky-100 text-sm'
                   }`}
                 >
                   {isAssistantMessage && shouldGlow ? (
-                    <span className="assistant-text-glow inline-block">
-                      {truncatedDisplayText}
-                    </span>
+                    <span className="assistant-text-glow inline-block">{truncatedDisplayText}</span>
                   ) : (
                     truncatedDisplayText
                   )}
@@ -1849,6 +1921,7 @@ const MessageItem = memo(
                     const { stream: matchedStream } = resolveToolPreviewFrame({
                       normalizedToolId,
                       args,
+                      metadata,
                       streams: liveStreams,
                       resolveStreamById,
                     });
@@ -1868,19 +1941,64 @@ const MessageItem = memo(
                       | 'approved'
                       | 'rejected'
                       | null;
-                    const metadataStatus =
+                    const metadataStatusRaw =
                       typeof metadata?.status === 'string' ? metadata.status : null;
+                    const normalizedStatus = (() => {
+                      if (metadataStatusRaw && typeof metadataStatusRaw === 'string') {
+                        return metadataStatusRaw.toLowerCase();
+                      }
+                      if (typeof tool.status === 'string') {
+                        return tool.status.toLowerCase();
+                      }
+                      return null;
+                    })();
+                    const fullToolData = (tool as any).fullToolData;
+                    const rawResultPayload = (() => {
+                      if (fullToolData && typeof fullToolData === 'object') {
+                        if ('response' in fullToolData) {
+                          return (fullToolData as any).response;
+                        }
+                        if ('result' in fullToolData) {
+                          return (fullToolData as any).result;
+                        }
+                      }
+                      return tool.result;
+                    })();
+                    const hasResultPayload =
+                      rawResultPayload !== undefined &&
+                      rawResultPayload !== null &&
+                      (typeof rawResultPayload !== 'string' || rawResultPayload.trim().length > 0);
+                    const isFailureStatus =
+                      normalizedStatus === 'failed' ||
+                      normalizedStatus === 'error' ||
+                      normalizedStatus === 'cancelled' ||
+                      normalizedStatus === 'rejected';
+                    const isFinishedStatus =
+                      normalizedStatus === 'completed' ||
+                      normalizedStatus === 'succeeded' ||
+                      normalizedStatus === 'finished' ||
+                      normalizedStatus === 'done' ||
+                      normalizedStatus === 'success' ||
+                      normalizedStatus === 'ok';
+                    const isError = tool.isError === true || isFailureStatus;
                     const isPendingApproval =
                       approvalStatus === 'pending' ||
                       (tool.requiresApproval === true &&
                         approvalStatus !== 'approved' &&
                         approvalStatus !== 'rejected') ||
-                      metadataStatus === 'pending';
+                      (metadataStatusRaw === 'pending' && !hasResultPayload);
 
                     const isExecuting =
-                      metadata?.isExecuting === true ||
-                      (isPendingApproval && !matchesPendingApproval);
-                    const isError = tool.isError === true;
+                      !isFinishedStatus &&
+                      !isFailureStatus &&
+                      !isError &&
+                      !hasResultPayload &&
+                      (metadata?.isExecuting === true ||
+                        (isPendingApproval && !matchesPendingApproval) ||
+                        normalizedStatus === 'running' ||
+                        normalizedStatus === 'executing' ||
+                        normalizedStatus === 'in_progress' ||
+                        (normalizedStatus === 'pending' && !matchesPendingApproval));
                     const pillClass = [
                       'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors shrink-0',
                       isError
@@ -2020,7 +2138,7 @@ export const ChatTimeline = memo(function ChatTimeline({
     useState<AssistantChainDialogPayload | null>(null);
   const [assistantDialogTargetKey, setAssistantDialogTargetKey] = useState<string | null>(null);
   const [showRawResponse, setShowRawResponse] = useState(false);
-  const [toolDialogTab, setToolDialogTab] = useState<'formatted' | 'json'>('formatted');
+  const [toolDialogTab, setToolDialogTab] = useState<'formatted' | 'json' | 'stream'>('formatted');
   const assistantDialogOpenRef = useRef(false);
   useEffect(() => {
     const isOpen = Boolean(assistantDialogPayload);
@@ -2048,15 +2166,18 @@ export const ChatTimeline = memo(function ChatTimeline({
       selectedTool.arguments && typeof selectedTool.arguments === 'object'
         ? (selectedTool.arguments as Record<string, any>)
         : {};
+    const previewMetadata =
+      selectedTool.metadata && typeof selectedTool.metadata === 'object'
+        ? (selectedTool.metadata as Record<string, any>)
+        : undefined;
     const { stream, frame, streamIcon } = resolveToolPreviewFrame({
       normalizedToolId,
       args: previewArgs,
+      metadata: previewMetadata,
       streams: liveStreams,
       resolveStreamById,
     });
-    const streamLabel = stream
-      ? deriveStreamTitle(stream.appName, stream.windowName)
-      : null;
+    const streamLabel = stream ? deriveStreamTitle(stream.appName, stream.windowName) : null;
     const suppressed = shouldSuppressToolPreview(normalizedToolId);
     if (!stream || suppressed || !frame) {
       return {
@@ -2070,7 +2191,7 @@ export const ChatTimeline = memo(function ChatTimeline({
     const frameSrc = resolveSessionAssetSrc([frame.path]) ?? frame.path;
     const overlay =
       frame && isClickToolIdentifier(normalizedToolId)
-        ? computeClickOverlay(normalizedToolId, previewArgs, frame)
+        ? computeClickOverlay(previewArgs, frame)
         : null;
     return {
       frameSrc,
@@ -2287,18 +2408,15 @@ export const ChatTimeline = memo(function ChatTimeline({
         entry.data?.role === 'assistant' &&
         buildAssistantMessageKey(entry.data as AssistantChainMessage) === assistantDialogTargetKey
     );
-    if (!targetEntry) {
-      setAssistantDialogPayload(null);
-      setAssistantDialogTargetKey(null);
-      return;
+    if (targetEntry) {
+      const latestChain = buildAssistantDialogChain(targetEntry.data as AssistantChainMessage);
+      setAssistantDialogPayload(prev => {
+        if (prev && areAssistantChainsEqual(prev.messages, latestChain)) {
+          return prev;
+        }
+        return { messages: latestChain };
+      });
     }
-    const latestChain = buildAssistantDialogChain(targetEntry.data as AssistantChainMessage);
-    setAssistantDialogPayload(prev => {
-      if (prev && areAssistantChainsEqual(prev.messages, latestChain)) {
-        return prev;
-      }
-      return { messages: latestChain };
-    });
   }, [assistantDialogTargetKey, displayItems]);
 
   useEffect(() => {
@@ -2539,96 +2657,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       }
     })();
 
-    const extractReasonString = (value: unknown): string | null => {
-      if (typeof value === 'string') {
-        const trimmed = value.trim();
-        return trimmed.length > 0 ? trimmed : null;
-      }
-      if (Array.isArray(value)) {
-        const combined = value
-          .map(item => (typeof item === 'string' ? item.trim() : ''))
-          .filter(Boolean)
-          .join(' ')
-          .trim();
-        return combined.length > 0 ? combined : null;
-      }
-      if (value && typeof value === 'object') {
-        const text = (value as Record<string, unknown>).text;
-        if (typeof text === 'string') {
-          const trimmed = text.trim();
-          return trimmed.length > 0 ? trimmed : null;
-        }
-      }
-      return null;
-    };
-
-    const extractReasonFromObject = (
-      source: Record<string, unknown> | null | undefined
-    ): string | null => {
-      if (!source) {
-        return null;
-      }
-      const candidateKeys = [
-        'x_aglit_ai_tool_reason',
-        'toolReason',
-        'reason',
-        'description',
-        'note',
-      ];
-      for (const key of candidateKeys) {
-        if (key in source) {
-          const text = extractReasonString(source[key]);
-          if (text) {
-            return text;
-          }
-        }
-      }
-      return null;
-    };
-
-    const toolReason = (() => {
-      if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
-        const fromArgs = extractReasonFromObject(rawArgs as Record<string, unknown>);
-        if (fromArgs) {
-          return fromArgs;
-        }
-      }
-
-      const metadata = execution.metadata as Record<string, unknown> | undefined;
-      const fromMetadata = extractReasonFromObject(metadata);
-      if (fromMetadata) {
-        return fromMetadata;
-      }
-
-      const fullMetadata =
-        fullToolData && typeof fullToolData === 'object'
-          ? ((fullToolData as any).metadata as Record<string, unknown> | undefined)
-          : undefined;
-      const fromFullMetadata = extractReasonFromObject(fullMetadata);
-      if (fromFullMetadata) {
-        return fromFullMetadata;
-      }
-
-      if (
-        pendingToolApproval &&
-        doesExecutionMatchPendingApproval(execution, pendingToolApproval)
-      ) {
-        const pendingArgs = pendingToolApproval.tool?.arguments;
-        if (pendingArgs && typeof pendingArgs === 'object') {
-          const fromPendingArgs = extractReasonFromObject(pendingArgs as Record<string, unknown>);
-          if (fromPendingArgs) {
-            return fromPendingArgs;
-          }
-        }
-        const fromMessage = extractReasonString(pendingToolApproval.message);
-        if (fromMessage) {
-          return fromMessage;
-        }
-      }
-
-      return null;
-    })();
-    const formattedToolReason = formatToolReasonText(toolReason);
+    const formattedToolReason = resolveFormattedToolReason(execution, pendingToolApproval);
     const executionMetadata = (execution as any).metadata as Record<string, unknown> | undefined;
     const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
     const toolId = resolveToolId(execution);
@@ -2872,7 +2901,7 @@ export const ChatTimeline = memo(function ChatTimeline({
           )}
         </div>
 
-        {formattedToolReason && (
+        {!inDialog && formattedToolReason && (
           <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-200">
               Reason (required)
@@ -2961,6 +2990,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       // Check if this message should be truncated to one line
       const messageData = item.data as AssistantMessageWithChain;
       const isAssistant = messageData?.role === 'assistant';
+      const isLastTimelineEntry = index === displayItems.length - 1;
 
       // Truncate if:
       // 1. Session is active AND it's the latest assistant message (streaming/running)
@@ -2976,7 +3006,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       const isFinalized = Boolean((messageData as any)?.finalized);
       // Only truncate if session is still running and it's the latest message
       // Never truncate finalized messages or completed sessions
-      const shouldTruncate = !isFinalized && isLatest && isSessionActive;
+      const shouldTruncate = !isFinalized && isLatest && isSessionActive && isLastTimelineEntry;
 
       return (
         <MessageItem
@@ -3059,137 +3089,196 @@ export const ChatTimeline = memo(function ChatTimeline({
 
     if (item.type === 'user_actions') {
       const actions: ToolExecutionRecord[] = Array.isArray(item.data) ? item.data : [item.data];
+
+      const normalizeTimestamp = (value: unknown): number => {
+        if (value instanceof Date) {
+          return value.getTime();
+        }
+        if (typeof value === 'number') {
+          return value;
+        }
+        if (typeof value === 'string') {
+          const parsed = Date.parse(value);
+          return Number.isNaN(parsed) ? 0 : parsed;
+        }
+        return 0;
+      };
+
+      const actionsWithIndex = actions.map((action, index) => ({ action, index }));
+      const orderedActions = actionsWithIndex
+        .map(entry => ({
+          action: entry.action,
+          index: entry.index,
+          timestamp: normalizeTimestamp(entry.action.timestamp ?? item.timestamp ?? null) || 0,
+        }))
+        .sort((a, b) => {
+          if (a.timestamp === b.timestamp) {
+            return a.index - b.index;
+          }
+          return a.timestamp - b.timestamp;
+        })
+        .map(entry => entry.action);
+
+      const pickString = (...values: unknown[]): string | undefined => {
+        for (const value of values) {
+          if (typeof value === 'string') {
+            const trimmed = value.trim();
+            if (trimmed.length > 0) {
+              return trimmed;
+            }
+          }
+        }
+        return undefined;
+      };
+
+      const resolveActionStream = (execution: ToolExecutionRecord): LiveStream | null => {
+        const args = (execution.arguments as Record<string, unknown>) ?? {};
+        const metadata = (execution.metadata as Record<string, unknown>) ?? {};
+        const candidateIds = [
+          args.streamId,
+          args.streamID,
+          metadata.streamId,
+          metadata.streamID,
+          (metadata.stream as Record<string, unknown> | undefined)?.streamId,
+        ];
+        for (const rawId of candidateIds) {
+          const streamId = toIdentifierString(rawId);
+          if (!streamId) {
+            continue;
+          }
+          const match =
+            resolveStreamById?.(streamId) ??
+            liveStreams.find(stream => stream.streamId === streamId);
+          if (match) {
+            return match;
+          }
+        }
+
+        const bundleCandidates = [
+          args.bundleId,
+          args.appId,
+          metadata.bundleId,
+          metadata.appId,
+          metadata.appIdentifier,
+        ];
+        const windowCandidates = [args.windowId, metadata.windowId, metadata.windowIdentifier];
+
+        const normalizedBundle =
+          bundleCandidates
+            .map(value => {
+              const candidate = toIdentifierString(value);
+              return candidate ? candidate.toLowerCase() : undefined;
+            })
+            .find(Boolean) ?? undefined;
+        const normalizedWindow =
+          windowCandidates.map(value => toIdentifierString(value)).find(Boolean) ?? undefined;
+
+        if (normalizedBundle || normalizedWindow) {
+          const match =
+            liveStreams.find(stream => {
+              if (normalizedBundle && stream.appId?.toLowerCase() !== normalizedBundle) {
+                return false;
+              }
+              if (normalizedWindow && stream.windowId !== normalizedWindow) {
+                return false;
+              }
+              return true;
+            }) ?? null;
+          if (match) {
+            return match;
+          }
+        }
+
+        return null;
+      };
+
+      const describeActionTarget = (execution: ToolExecutionRecord): string => {
+        const stream = resolveActionStream(execution);
+        if (stream) {
+          const title = deriveStreamTitle(stream.appName, stream.windowName);
+          return title && title !== 'Stream'
+            ? title
+            : stream.windowName || stream.appName || 'Desktop';
+        }
+
+        const args = (execution.arguments as Record<string, unknown>) ?? {};
+        const metadata = (execution.metadata as Record<string, unknown>) ?? {};
+        const fallbackAppName = pickString(
+          metadata.appName,
+          args.appName,
+          metadata.bundleId,
+          args.bundleId,
+          metadata.appId,
+          args.appId
+        );
+        const fallbackWindowName = pickString(
+          metadata.windowTitle,
+          metadata.windowName,
+          args.windowTitle,
+          args.windowName
+        );
+        const derived = deriveStreamTitle(fallbackAppName ?? null, fallbackWindowName ?? null);
+        if (derived && derived !== 'Stream') {
+          return derived;
+        }
+        if (fallbackAppName || fallbackWindowName) {
+          return fallbackAppName ?? fallbackWindowName ?? 'Desktop';
+        }
+        return 'Desktop';
+      };
+
       const summaryForAction = (execution: ToolExecutionRecord): string | null => {
         const toolName = execution.toolName || '';
+        const canonicalToolName = canonicalizeToolIdentifier(toolName);
         const args = execution.arguments as Record<string, unknown> | undefined;
-        switch (toolName) {
-          case 'p1_browser_click': {
-            const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
-            const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
-            if (x !== null && y !== null) {
-              return `Clicked at (${x}, ${y})`;
-            }
-            return 'Clicked on the page';
+
+        if (canonicalToolName === 'p1_desktop_click') {
+          const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
+          const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
+          const targetLabel = describeActionTarget(execution);
+          if (x !== null && y !== null) {
+            return `Clicked ${targetLabel} at (${x}, ${y})`;
           }
-          case 'p1_browser_browser_type': {
-            const text = typeof args?.text === 'string' ? (args.text as string) : '';
-            if (!text) {
-              return 'Typed in the page';
-            }
-            const preview = text.length > 40 ? `${text.slice(0, 37)}…` : text;
-            return `Typed “${preview}”`;
-          }
-          case 'p1_browser_scroll': {
-            const deltaX = typeof args?.deltaX === 'number' ? (args.deltaX as number) : 0;
-            const deltaY = typeof args?.deltaY === 'number' ? (args.deltaY as number) : 0;
-            return `Scrolled Δx=${Math.round(deltaX)}, Δy=${Math.round(deltaY)}`;
-          }
-          case 'p1_browser_move_pointer': {
-            const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
-            const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
-            if (x !== null && y !== null) {
-              return `Moved cursor to (${x}, ${y})`;
-            }
-            return 'Moved cursor';
-          }
-          case 'p1_desktop_click': {
-            const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
-            const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
-            const target =
-              typeof args?.bundleId === 'string' ? (args.bundleId as string) : 'desktop app';
-            if (x !== null && y !== null) {
-              return `Clicked ${target} at (${x}, ${y})`;
-            }
-            return `Clicked ${target}`;
-          }
-          case 'p1_desktop_click': {
-            const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
-            const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
-            const displayInfo =
-              typeof args?.displayId === 'number'
-                ? `display ${args.displayId}`
-                : typeof args?.screenIndex === 'number'
-                  ? `screen index ${args.screenIndex}`
-                  : 'the desktop';
-            if (x !== null && y !== null) {
-              return `Clicked ${displayInfo} at screen (${x}, ${y})`;
-            }
-            return `Clicked ${displayInfo}`;
-          }
-          case 'p1_desktop_type':
-          case 'p1_desktop_enter_string':
-          case 'p1_desktop_type':
-          case 'p1_desktop_enter_string': {
-            const text = typeof args?.text === 'string' ? (args.text as string) : '';
-            const target =
-              typeof args?.bundleId === 'string' ? (args.bundleId as string) : 'desktop app';
-            if (!text) {
-              return `Typed into ${target}`;
-            }
-            const preview = text.length > 40 ? `${text.slice(0, 37)}…` : text;
-            return `Typed “${preview}” into ${target}`;
-          }
-          case 'p1_desktop_scroll':
-          case 'p1_desktop_scroll': {
-            const direction =
-              typeof args?.direction === 'string' ? (args.direction as string) : 'scroll';
-            const amount =
-              typeof args?.amount === 'number' ? Math.round(args.amount as number) : undefined;
-            return amount ? `Scrolled ${direction} ${amount}px` : `Scrolled ${direction}`;
-          }
-          case 'p1_desktop_move_cursor': {
-            const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
-            const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
-            if (x !== null && y !== null) {
-              return `Moved app cursor to (${x}, ${y})`;
-            }
-            return 'Moved app cursor';
-          }
-          case 'user_click': {
-            const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
-            const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
-            const target = typeof args?.target === 'string' ? (args.target as string) : '';
-            const targetLabel =
-              target === 'browser'
-                ? 'browser'
-                : target === 'desktop' || target === 'app'
-                  ? 'application'
-                  : 'screen';
-            if (x !== null && y !== null) {
-              return `Clicked in ${targetLabel} at (${x}, ${y})`;
-            }
-            return `Clicked in ${targetLabel}`;
-          }
-          case 'user_type': {
-            const text = typeof args?.text === 'string' ? (args.text as string) : '';
-            const target = typeof args?.target === 'string' ? (args.target as string) : '';
-            const targetLabel =
-              target === 'browser'
-                ? 'browser'
-                : target === 'desktop' || target === 'app'
-                  ? 'application'
-                  : 'screen';
-            if (!text) {
-              return `Typed in ${targetLabel}`;
-            }
-            const preview = text.length > 40 ? `${text.slice(0, 37)}…` : text;
-            return `Typed "${preview}" in ${targetLabel}`;
-          }
-          case 'user_scroll': {
-            const deltaX = typeof args?.deltaX === 'number' ? (args.deltaX as number) : 0;
-            const deltaY = typeof args?.deltaY === 'number' ? (args.deltaY as number) : 0;
-            const target = typeof args?.target === 'string' ? (args.target as string) : '';
-            const targetLabel =
-              target === 'browser'
-                ? 'browser'
-                : target === 'desktop' || target === 'app'
-                  ? 'application'
-                  : 'screen';
-            return `Scrolled in ${targetLabel} Δx=${Math.round(deltaX)}, Δy=${Math.round(deltaY)}`;
-          }
-          default:
-            return null;
+          return `Clicked ${targetLabel}`;
         }
+
+        if (
+          canonicalToolName === 'p1_desktop_type' ||
+          canonicalToolName === 'p1_desktop_enter' ||
+          canonicalToolName === 'p1_desktop_enter_string'
+        ) {
+          const text = typeof args?.text === 'string' ? (args.text as string) : '';
+          const target = describeActionTarget(execution);
+          if (!text) {
+            return `Typed into ${target}`;
+          }
+          const preview = text.length > 40 ? `${text.slice(0, 37)}…` : text;
+          return `Typed “${preview}” into ${target}`;
+        }
+
+        if (canonicalToolName === 'p1_desktop_scroll') {
+          const direction =
+            typeof args?.direction === 'string' ? (args.direction as string) : 'scroll';
+          const amount =
+            typeof args?.amount === 'number' ? Math.round(args.amount as number) : undefined;
+          const targetLabel = describeActionTarget(execution);
+          if (amount) {
+            return `Scrolled ${targetLabel} ${direction} ${amount}px`;
+          }
+          return `Scrolled ${targetLabel} ${direction}`;
+        }
+
+        if (canonicalToolName === 'p1_desktop_move_cursor') {
+          const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
+          const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
+          const targetLabel = describeActionTarget(execution);
+          if (x !== null && y !== null) {
+            return `Moved cursor in ${targetLabel} to (${x}, ${y})`;
+          }
+          return `Moved cursor in ${targetLabel}`;
+        }
+
+        return null;
       };
 
       return (
@@ -3201,7 +3290,7 @@ export const ChatTimeline = memo(function ChatTimeline({
               <span className="text-[11px] text-slate-500">{formatTimestamp(item.timestamp)}</span>
             </div>
             <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent">
-              {actions.map((action, actionIndex) => {
+              {orderedActions.map((action, actionIndex) => {
                 const summary = summaryForAction(action);
                 const isExecuting = (action.metadata as any)?.isExecuting === true;
                 const isError = action.isError === true;
@@ -4039,13 +4128,13 @@ export const ChatTimeline = memo(function ChatTimeline({
                     onToolBadgeClick={setSelectedTool}
                     pendingToolApproval={pendingToolApproval}
                     onOpenApprovalDialog={onOpenApprovalDialog}
-                  onAssistantCardClick={undefined}
-                  isSessionActive={isSessionActive}
-                  wasSessionManuallyStopped={wasSessionManuallyStopped}
-                  truncateToOneLine={false}
-                  liveStreams={liveStreams}
-                  resolveStreamById={resolveStreamById}
-                />
+                    onAssistantCardClick={undefined}
+                    isSessionActive={isSessionActive}
+                    wasSessionManuallyStopped={wasSessionManuallyStopped}
+                    truncateToOneLine={false}
+                    liveStreams={liveStreams}
+                    resolveStreamById={resolveStreamById}
+                  />
                 </div>
               );
             })}
@@ -4057,7 +4146,48 @@ export const ChatTimeline = memo(function ChatTimeline({
       {selectedTool &&
         (() => {
           const showFormattedTab = hasFormattedView(selectedTool);
-          const effectiveTab = showFormattedTab ? toolDialogTab : 'json';
+          const hasStreamPreview = Boolean(
+            selectedToolPreview &&
+              !selectedToolPreview.suppressed &&
+              (selectedToolPreview.frameSrc || selectedToolPreview.streamLabel)
+          );
+          const showStreamTab = hasStreamPreview;
+          const effectiveTab = (() => {
+            if (toolDialogTab === 'formatted') {
+              if (showFormattedTab) {
+                return 'formatted';
+              }
+              if (showStreamTab) {
+                return 'stream';
+              }
+              return 'json';
+            }
+            if (toolDialogTab === 'stream') {
+              if (showStreamTab) {
+                return 'stream';
+              }
+              if (showFormattedTab) {
+                return 'formatted';
+              }
+              return 'json';
+            }
+            return 'json';
+          })();
+          const selectedToolTitle = formatToolName(selectedTool.toolName || 'Tool Execution');
+          const selectedToolReason = resolveFormattedToolReason(selectedTool, pendingToolApproval);
+
+          const dialogHeader = (
+            <div className="px-4 sm:px-8 py-4 sm:py-5 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
+              <div>
+                <h2 className="text-base sm:text-lg font-semibold text-slate-100">
+                  {selectedToolTitle}
+                </h2>
+                {selectedToolReason ? (
+                  <p className="mt-1 text-xs sm:text-sm text-slate-300/90">{selectedToolReason}</p>
+                ) : null}
+              </div>
+            </div>
+          );
 
           return (
             <Dialog
@@ -4067,25 +4197,26 @@ export const ChatTimeline = memo(function ChatTimeline({
                 setShowRawResponse(false);
                 setToolDialogTab('formatted');
               }}
-              title={formatToolName(selectedTool.toolName || 'Tool Execution')}
               maxWidth="3xl"
               showCloseButton={true}
+              headerContent={dialogHeader}
             >
               <div className="flex flex-col h-full">
-                {/* Tab Header - only show if formatted view is available */}
-                {showFormattedTab && (
+                {(showFormattedTab || showStreamTab) && (
                   <div className="flex gap-1 border-b border-slate-700/60 mb-4">
-                    <button
-                      type="button"
-                      onClick={() => setToolDialogTab('formatted')}
-                      className={`px-4 py-2 text-sm font-medium transition-colors ${
-                        effectiveTab === 'formatted'
-                          ? 'text-sky-300 border-b-2 border-sky-400'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      Formatted
-                    </button>
+                    {showFormattedTab ? (
+                      <button
+                        type="button"
+                        onClick={() => setToolDialogTab('formatted')}
+                        className={`px-4 py-2 text-sm font-medium transition-colors ${
+                          effectiveTab === 'formatted'
+                            ? 'text-sky-300 border-b-2 border-sky-400'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        Formatted
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => setToolDialogTab('json')}
@@ -4097,25 +4228,36 @@ export const ChatTimeline = memo(function ChatTimeline({
                     >
                       JSON
                     </button>
+                    {showStreamTab ? (
+                      <button
+                        type="button"
+                        onClick={() => setToolDialogTab('stream')}
+                        className={`px-4 py-2 text-sm font-medium transition-colors ${
+                          effectiveTab === 'stream'
+                            ? 'text-sky-300 border-b-2 border-sky-400'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        Stream Snapshot
+                      </button>
+                    ) : null}
                   </div>
                 )}
-                {selectedToolPreview &&
-                !selectedToolPreview.suppressed &&
-                (selectedToolPreview.frameSrc || selectedToolPreview.streamLabel) ? (
-                  <ToolLiveStreamPreview
-                    className="mb-4"
-                    frameSrc={selectedToolPreview.frameSrc}
-                    overlay={selectedToolPreview.overlay}
-                    streamLabel={selectedToolPreview.streamLabel ?? undefined}
-                    streamIcon={selectedToolPreview.streamIcon ?? undefined}
-                    emptyLabel="Waiting for the latest stream frame…"
-                  />
-                ) : null}
 
                 {/* Tab Content */}
                 <div className="flex-1 min-h-0 overflow-y-auto">
                   {effectiveTab === 'formatted' ? (
                     <FormattedToolRequestAndResponse execution={selectedTool} showResponse={true} />
+                  ) : effectiveTab === 'stream' ? (
+                    selectedToolPreview && hasStreamPreview ? (
+                      <ToolLiveStreamPreview
+                        frameSrc={selectedToolPreview.frameSrc}
+                        overlay={selectedToolPreview.overlay}
+                        streamLabel={selectedToolPreview.streamLabel ?? undefined}
+                        streamIcon={selectedToolPreview.streamIcon ?? undefined}
+                        emptyLabel="Waiting for the latest stream frame…"
+                      />
+                    ) : null
                   ) : (
                     renderSingleTool(selectedTool, 'dialog-tool', true, true)
                   )}

@@ -240,39 +240,31 @@ function ProviderStep({
       case 'claude':
         return [
           '',
-          'claude-3-5-sonnet-latest',
-          'claude-3-5-sonnet-20241022',
-          'claude-3-5-sonnet-20240620',
-          'claude-3-opus-latest',
-          'claude-3-opus-20240229',
-          'claude-3-sonnet-20240229',
-          'claude-3-haiku-20240307',
+          'opus-4.5',
+          'sonnet-4.5',
+          'haiku-4.5',
         ];
       case 'codex':
         return [
           '',
-          'gpt-4o',
-          'gpt-4o-2024-08-06',
-          'gpt-4o-2024-05-13',
-          'gpt-4-turbo',
-          'gpt-4-turbo-2024-04-09',
-          'gpt-4',
-          'gpt-3.5-turbo',
+          'gpt-5.1-codex-max',
+          'gpt-5.1-codex',
+          'gpt-5.1-codex-mini',
+          'gpt-5.1',
         ];
       case 'gemini':
         return [
           '',
-          'gemini-2.0-flash-exp',
-          'gemini-1.5-pro-exp-0827',
-          'gemini-1.5-pro-002',
-          'gemini-1.5-pro-exp-0801',
+          'gemini-2.5-pro',
+          'gemini-2.5-flash',
+          'gemini-2.5-flash-lite',
+          'gemini-3.0-pro',
           'gemini-1.5-pro',
           'gemini-1.5-flash',
           'gemini-1.5-flash-8b',
-          'gemini-1.0-pro',
         ];
       case 'qwen':
-        return ['', 'qwen-max', 'qwen-plus', 'qwen-turbo', 'qwen-7b', 'qwen-14b', 'qwen-72b'];
+        return ['', 'coder-model', 'vision-model'];
       default:
         return [''];
     }
@@ -336,6 +328,12 @@ function ProviderStep({
       }
     }
   }, [activeProvider, allProviderCards, currentPage, providersPerPage]);
+
+  const availableModelsForActiveProvider = activeProvider ? getAvailableModels(activeProvider) : [''];
+  const modelSuggestions = availableModelsForActiveProvider.filter(model => model.trim().length > 0);
+  const modelListId =
+    activeProvider && modelSuggestions.length > 0 ? `provider-model-options-${activeProvider}` : undefined;
+  const modelPlaceholder = modelSuggestions[0] || 'default';
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
@@ -416,9 +414,17 @@ function ProviderStep({
                   type="text"
                   value={selectedModel}
                   onChange={e => onModelChange(e.target.value)}
-                  placeholder={`e.g., ${getAvailableModels(activeProvider)[1] || 'default'}`}
+                  placeholder={`e.g., ${modelPlaceholder}`}
                   className="w-full rounded-md border border-blue-400/30 bg-slate-800/60 px-2 py-1.5 text-xs text-blue-100 placeholder-blue-200/50 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
+                  list={modelListId}
                 />
+                {modelListId && (
+                  <datalist id={modelListId}>
+                    {modelSuggestions.map(model => (
+                      <option key={`${modelListId}-${model}`} value={model} />
+                    ))}
+                  </datalist>
+                )}
                 <p className="text-xs text-blue-200/60">Leave blank to use the default model.</p>
               </div>
             )}

@@ -3,13 +3,13 @@ import {
   type KeyboardEvent,
   type RefObject,
   memo,
-  useState,
-  useRef,
   useEffect,
+  useRef,
+  useState,
 } from 'react';
 
 import type { Provider, SessionQueuedMessage } from '@aglit-ai/types';
-import { ListChecks, Loader2, Mic, Paperclip, Send, Square, X, Upload, Monitor } from 'lucide-react';
+import { ListChecks, Loader2, Mic, Monitor, Paperclip, Send, Square, Upload, X } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
 import { PastedContentInput } from './PastedContentInput';
@@ -275,7 +275,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
           {/* Invisible blocker to prevent textarea from capturing clicks in button area */}
           <div className="pointer-events-auto absolute bottom-0 left-0 h-16 z-40" />
 
-          <div className="pointer-events-none absolute bottom-4 left-3 z-50 flex items-center gap-2">
+          <div className="pointer-events-none absolute bottom-3 left-3 z-50 flex items-center gap-2">
             <div ref={attachmentMenuRef} className="relative">
               <button
                 onClick={handleAttachmentButtonClick}

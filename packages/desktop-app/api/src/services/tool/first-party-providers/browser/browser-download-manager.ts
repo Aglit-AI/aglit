@@ -58,6 +58,65 @@ export class BrowserDownloadManager {
     return this.activeDownloads.get(streamId);
   }
 
+  /**
+   * Attempt to recover a download state from disk when in-memory tracking was lost
+   * (e.g., after a process restart). This scans the session downloads directory,
+   * recomputes stream IDs, and rehydrates a completed state if it matches.
+   */
+  public recoverDownloadState(
+    streamId: string,
+    agentId: string | undefined,
+    sessionId: string | undefined
+  ): DownloadState | undefined {
+    if (!agentId || !sessionId) {
+      return undefined;
+    }
+
+    try {
+      const downloadsDir = this.storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', sessionId, 'downloads'],
+        { ensureDirectory: false }
+      );
+      if (!fs.existsSync(downloadsDir) || !fs.statSync(downloadsDir).isDirectory()) {
+        return undefined;
+      }
+
+      const entries = fs.readdirSync(downloadsDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const fileName = entry.name;
+        const absolutePath = path.join(downloadsDir, fileName);
+        const candidateStreamId = this.buildStreamId(fileName, absolutePath);
+        if (candidateStreamId !== streamId) {
+          continue;
+        }
+
+        const stats = fs.statSync(absolutePath);
+        const recovered: DownloadState = {
+          streamId,
+          status: 'completed',
+          totalBytesDownloaded: stats.size,
+          totalBytesExpected: stats.size,
+          fileName,
+          filePath: absolutePath,
+          url: '',
+          startTime: stats.birthtimeMs || stats.mtimeMs || Date.now(),
+          error: undefined,
+        };
+
+        this.activeDownloads.set(streamId, recovered);
+        return recovered;
+      }
+    } catch (error) {
+      console.warn(
+        `[BrowserDownloadManager] Failed to recover download state for ${streamId}:`,
+        error
+      );
+    }
+
+    return undefined;
+  }
+
   public getAllDownloads(): DownloadState[] {
     return Array.from(this.activeDownloads.values());
   }

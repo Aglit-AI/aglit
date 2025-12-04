@@ -87,6 +87,8 @@ interface ElectronAPI {
   // OAuth and external URL support
   openExternal: (url: string) => Promise<void>;
 
+  showEditContextMenu?: (options?: { readOnly?: boolean }) => Promise<{ success: boolean }>;
+
   // Notification support
   showNotification: (args: {
     title?: string;

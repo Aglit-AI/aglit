@@ -9,9 +9,12 @@ import {
   MenuStructureRequest,
   MenuItemNode,
 } from '../../types';
-import { enumerateWindows } from '../../../../../core/window';
-
 const execFileAsync = promisify(execFile);
+
+interface LinuxWindowEntry {
+  rawId: string;
+  window: DesktopWindow;
+}
 
 /**
  * Linux-specific desktop automation implementation
@@ -61,27 +64,16 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
     appIdentifier?: string,
     processName?: string
   ): Promise<string | null> {
-    const filterValue = appIdentifier || processName || '';
-    const normalizedFilter = filterValue.toLowerCase().trim();
-    const windows = await enumerateWindows({
-      bundleId: filterValue || undefined,
-      appName: filterValue || undefined,
-    });
-
+    const windows = await this.enumerateLinuxWindows(appIdentifier, processName);
     if (typeof windowId === 'number') {
-      for (const window of windows) {
-        const numeric = Number(window.id);
-        if (!Number.isNaN(numeric) && numeric === windowId) {
-          return this.normalizeWindowId(window.id);
-        }
+      const match = windows.find(entry => entry.window.numericId === windowId || entry.window.id === windowId);
+      if (match) {
+        return match.rawId;
       }
     }
 
-    if (normalizedFilter) {
-      const match = windows.find(win => (win.bundleId || '').toLowerCase().includes(normalizedFilter));
-      if (match) {
-        return this.normalizeWindowId(match.id);
-      }
+    if (windows.length > 0 && (appIdentifier || processName)) {
+      return windows[0].rawId;
     }
 
     return null;
@@ -204,33 +196,8 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
   }
 
   async getWindows(appIdentifier?: string): Promise<DesktopWindow[]> {
-    try {
-      const enumerated = await enumerateWindows({
-        bundleId: appIdentifier,
-        appName: appIdentifier,
-      });
-      return enumerated.map((window, index) => {
-        const numericIdMatch = window.id.match(/window:(\d+):/);
-        const numericId = numericIdMatch ? Number(numericIdMatch[1]) : Number(window.id);
-        const resolvedId = Number.isNaN(numericId) ? index : numericId;
-        return {
-          id: resolvedId,
-          numericId: Number.isNaN(numericId) ? undefined : numericId,
-          title: window.title || window.appName || window.ownerName || window.bundleId,
-          bundleId: window.bundleId,
-          ownerName: window.ownerName || window.appName,
-          ownerPath: undefined,
-          ownerProcessId: window.pid,
-          bounds: window.bounds ?? { x: 0, y: 0, width: 0, height: 0 },
-          isFrontmost: window.isFrontmost ?? index === 0,
-          memoryUsage: undefined,
-          platform: 'linux',
-        };
-      });
-    } catch (error) {
-      console.error('❌ [LinuxAutomation] Failed to list windows:', error);
-      return [];
-    }
+    const windows = await this.enumerateLinuxWindows(appIdentifier);
+    return windows.map(entry => entry.window);
   }
 
   async focusWindow(
@@ -410,5 +377,85 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
   getAppIdentifierFromWindow(window: DesktopWindow): string {
     // Linux uses WM_CLASS or process names
     return window.ownerName || window.ownerPath || '';
+  }
+
+  private normalizeAppName(wmClass: string): string {
+    if (!wmClass) {
+      return 'unknown';
+    }
+    const parts = wmClass.split('.');
+    return parts[parts.length - 1] || wmClass;
+  }
+
+  private async enumerateLinuxWindows(
+    appIdentifier?: string,
+    processName?: string
+  ): Promise<LinuxWindowEntry[]> {
+    if (!(await this.hasBinary('wmctrl'))) {
+      console.warn('⚠️ [LinuxAutomation] wmctrl not available; cannot enumerate windows.');
+      return [];
+    }
+
+    try {
+      const { stdout } = await execFileAsync('wmctrl', ['-lpG'], { timeout: 3000 });
+      const normalizedFilter = (appIdentifier || processName || '').toLowerCase().trim();
+      const lines = stdout.split('\n').filter(line => line.trim().length > 0);
+      const entries: LinuxWindowEntry[] = [];
+
+      lines.forEach((line, index) => {
+        const match = line.match(
+          /^(\S+)\s+\S+\s+(\d+)\s+\S+\s+(-?\d+)\s+(-?\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/
+        );
+        if (!match) {
+          return;
+        }
+
+        const [, rawId, pidStr, xStr, yStr, widthStr, heightStr, wmClass, titleRaw] = match;
+        const title = titleRaw.trim();
+        const appName = this.normalizeAppName(wmClass);
+        const lowerTitle = title.toLowerCase();
+        const lowerApp = appName.toLowerCase();
+        if (
+          normalizedFilter &&
+          !lowerApp.includes(normalizedFilter) &&
+          !lowerTitle.includes(normalizedFilter)
+        ) {
+          return;
+        }
+
+        const numericId = Number.parseInt(rawId, 16);
+        const pid = Number(pidStr);
+        const x = Number(xStr);
+        const y = Number(yStr);
+        const width = Number(widthStr);
+        const height = Number(heightStr);
+
+        const window: DesktopWindow = {
+          id: Number.isFinite(numericId) ? numericId : index,
+          numericId: Number.isFinite(numericId) ? numericId : undefined,
+          title: title || appName,
+          bundleId: wmClass,
+          ownerName: appName,
+          ownerPath: undefined,
+          ownerProcessId: Number.isFinite(pid) ? pid : undefined,
+          bounds: {
+            x: Number.isFinite(x) ? x : 0,
+            y: Number.isFinite(y) ? y : 0,
+            width: Number.isFinite(width) ? width : 0,
+            height: Number.isFinite(height) ? height : 0,
+          },
+          isFrontmost: index === 0,
+          memoryUsage: undefined,
+          platform: 'linux',
+        };
+
+        entries.push({ rawId, window });
+      });
+
+      return entries;
+    } catch (error) {
+      console.warn('⚠️ [LinuxAutomation] Failed to enumerate Linux windows via wmctrl:', (error as Error).message);
+      return [];
+    }
   }
 }

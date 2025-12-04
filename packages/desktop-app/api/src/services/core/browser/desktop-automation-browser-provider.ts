@@ -48,11 +48,14 @@ import {
   BrowserProviderScrollOptions,
   BrowserProviderScreenshotOptions,
 } from './browser-provider-interface';
-import { DesktopCapturerService } from '../window/desktop-capturer-service';
+import { WindowRecordingService } from '../window/window-recording-service';
 import { DesktopCaptureTarget, WindowManagementService, getWindowIdentity } from '../window';
 import { WindowSelectionService } from '../window/window-selection-service';
 
 const execAsync = promisify(exec);
+const TAB_HEADER_DELIMITER = '__AGLIT_TAB_HEADER__';
+const TAB_ROW_DELIMITER = '__AGLIT_TAB_ROW__';
+const TAB_VALUE_DELIMITER = '__AGLIT_TAB_VALUE__';
 
 // =============================================================================
 // Browser Types and AppleScript Commands (merged from osa-browser-commands.ts)
@@ -466,6 +469,12 @@ export type { BrowserAppleScriptCommands };
 // End of merged browser commands
 // =============================================================================
 
+interface DesktopTabEntry {
+  index: number;
+  url: string;
+  title: string;
+}
+
 interface DesktopAutomationBrowserSession {
   sessionId: string;
   browserId: string;
@@ -486,6 +495,7 @@ interface DesktopAutomationBrowserSession {
     streamId: string;
     intervalId: NodeJS.Timeout;
   };
+  navigationTimeoutMs?: number;
 }
 
 interface VisualFrame {
@@ -499,17 +509,314 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
   private sessions: Map<string, DesktopAutomationBrowserSession> = new Map();
   private windowManager: WindowManagementService;
   private windowSelection: WindowSelectionService;
-  private desktopCapturer: DesktopCapturerService;
+  private desktopCapturer: WindowRecordingService;
 
   constructor() {
     this.windowManager = container.resolve(WindowManagementService);
     this.windowSelection = container.resolve(WindowSelectionService);
-    this.desktopCapturer = container.resolve(DesktopCapturerService);
+    this.desktopCapturer = container.resolve(WindowRecordingService);
     if (process.platform === 'darwin') {
       console.log('🍎 [DesktopAutomationBrowserProvider] Initialized for macOS');
     } else {
       console.warn('⚠️ [DesktopAutomationBrowserProvider] OSA browser only available on macOS');
     }
+  }
+
+  private getSessionOrThrow(sessionId: string): DesktopAutomationBrowserSession {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Desktop browser session not found: ${sessionId}`);
+    }
+    return session;
+  }
+
+  private assertTabSupport(session: DesktopAutomationBrowserSession): void {
+    if (session.browserType !== 'chrome') {
+      throw new Error('Browser tab management is currently only supported for Chrome desktop sessions.');
+    }
+    if (typeof session.windowId !== 'number') {
+      throw new Error('Browser window handle is not available for this session yet. Re-run navigate to continue.');
+    }
+  }
+
+  private parseTabEnumerationPayload(raw: string): { activeIndex: number; tabs: DesktopTabEntry[] } {
+    if (!raw) {
+      return { activeIndex: 0, tabs: [] };
+    }
+
+    if (raw.startsWith(`ERROR${TAB_VALUE_DELIMITER}`)) {
+      const errorMessage = raw.slice(`ERROR${TAB_VALUE_DELIMITER}`.length).trim();
+      throw new Error(errorMessage || 'Unexpected AppleScript error while enumerating tabs.');
+    }
+
+    const headerSplitIndex = raw.indexOf(TAB_HEADER_DELIMITER);
+    if (headerSplitIndex < 0) {
+      return { activeIndex: 0, tabs: [] };
+    }
+
+    const activePart = raw.slice(0, headerSplitIndex).trim();
+    const rowsPayload = raw.slice(headerSplitIndex + TAB_HEADER_DELIMITER.length);
+    const parsedActive = Number.parseInt(activePart, 10);
+    const activeIndex = Number.isFinite(parsedActive) ? Math.max(0, parsedActive - 1) : 0;
+
+    if (!rowsPayload) {
+      return { activeIndex, tabs: [] };
+    }
+
+    const rows = rowsPayload.split(TAB_ROW_DELIMITER).filter(Boolean);
+    const tabs: DesktopTabEntry[] = [];
+    for (const row of rows) {
+      const [indexPart = '', url = '', title = ''] = row.split(TAB_VALUE_DELIMITER);
+      const parsedIndex = Number.parseInt(indexPart, 10);
+      if (!Number.isFinite(parsedIndex)) {
+        continue;
+      }
+      tabs.push({
+        index: Math.max(0, parsedIndex - 1),
+        url: url ?? '',
+        title: title ?? '',
+      });
+    }
+
+    return { activeIndex, tabs };
+  }
+
+  private parseTabOperationPayload(raw: string): { index: number; url: string; title: string; remaining?: number } {
+    if (!raw) {
+      throw new Error('Browser did not respond to tab command.');
+    }
+    if (raw.startsWith(`ERROR${TAB_VALUE_DELIMITER}`)) {
+      const errorMessage = raw.slice(`ERROR${TAB_VALUE_DELIMITER}`.length).trim();
+      throw new Error(errorMessage || 'Browser reported an unknown error.');
+    }
+    const parts = raw.split(TAB_VALUE_DELIMITER);
+    const [indexPart = '0', url = '', title = '', remainingPart] = parts;
+    const parsedIndex = Number.parseInt(indexPart, 10);
+    const normalizedIndex = Number.isFinite(parsedIndex) ? Math.max(0, parsedIndex - 1) : 0;
+    const remaining = remainingPart !== undefined ? Number.parseInt(remainingPart, 10) : undefined;
+    return {
+      index: normalizedIndex,
+      url: url ?? '',
+      title: title ?? '',
+      remaining: Number.isFinite(remaining ?? NaN) ? (remaining as number) : undefined,
+    };
+  }
+
+  private async enumerateTabs(
+    session: DesktopAutomationBrowserSession
+  ): Promise<{ activeIndex: number; tabs: DesktopTabEntry[] }> {
+    this.assertTabSupport(session);
+    const windowId = session.windowId as number;
+    const script = `
+set headerDelimiter to "${TAB_HEADER_DELIMITER}"
+set rowDelimiter to "${TAB_ROW_DELIMITER}"
+set valueDelimiter to "${TAB_VALUE_DELIMITER}"
+set joinedTabs to ""
+set activeIndex to 0
+try
+  tell application "Google Chrome"
+    set targetWindow to first window whose id is ${windowId}
+    set activeIndex to active tab index of targetWindow
+    set tabIndex to 1
+    repeat with t in tabs of targetWindow
+      set tabUrl to ""
+      try
+        set tabUrl to URL of t
+      end try
+      set tabTitle to ""
+      try
+        set tabTitle to title of t
+      end try
+      set entry to (tabIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabTitle
+      if joinedTabs = "" then
+        set joinedTabs to entry
+      else
+        set joinedTabs to joinedTabs & rowDelimiter & entry
+      end if
+      set tabIndex to tabIndex + 1
+    end repeat
+  end tell
+on error errMsg
+  return "ERROR" & valueDelimiter & errMsg
+end try
+return (activeIndex as string) & headerDelimiter & joinedTabs
+`;
+    const raw = await this.runAppleScript(script);
+    return this.parseTabEnumerationPayload(raw);
+  }
+
+  async listTabs(
+    sessionId: string
+  ): Promise<Array<{ index: number; url: string; title: string; isActive: boolean }>> {
+    const session = this.getSessionOrThrow(sessionId);
+    const { activeIndex, tabs } = await this.enumerateTabs(session);
+    return tabs.map(entry => ({
+      index: entry.index,
+      url: entry.url,
+      title: entry.title,
+      isActive: entry.index === activeIndex,
+    }));
+  }
+
+  async createNewTab(
+    sessionId: string,
+    url?: string
+  ): Promise<{ success: boolean; pageIndex: number; url: string; title: string }> {
+    const session = this.getSessionOrThrow(sessionId);
+    this.assertTabSupport(session);
+    const windowId = session.windowId as number;
+    const escapedUrl = url ? url.replace(/\\/g, '\\\\').replace(/"/g, '\\"') : '';
+    const openTabCommand = url
+      ? `tell theWindow to make new tab with properties {URL:"${escapedUrl}"}`
+      : `tell theWindow to make new tab`;
+
+    const script = `
+set valueDelimiter to "${TAB_VALUE_DELIMITER}"
+try
+  tell application "Google Chrome"
+    set theWindow to first window whose id is ${windowId}
+    ${openTabCommand}
+    delay 0.2
+    set activeIndex to active tab index of theWindow
+    set activeTab to active tab of theWindow
+    set tabUrl to ""
+    try
+      set tabUrl to URL of activeTab
+    end try
+    set tabTitle to ""
+    try
+      set tabTitle to title of activeTab
+    end try
+  end tell
+on error errMsg
+  return "ERROR" & valueDelimiter & errMsg
+end try
+return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabTitle
+`;
+
+    const raw = await this.runAppleScript(script);
+    const parsed = this.parseTabOperationPayload(raw);
+    session.lastActivity = Date.now();
+    session.currentUrl = parsed.url;
+    session.currentTitle = parsed.title;
+    return {
+      success: true,
+      pageIndex: parsed.index,
+      url: parsed.url,
+      title: parsed.title,
+    };
+  }
+
+  async triggerDownload(sessionId: string, url: string, options?: { newTab?: boolean }): Promise<{ success: boolean }> {
+    const session = this.getSessionOrThrow(sessionId);
+    if (options?.newTab) {
+      await this.createNewTab(sessionId, url);
+      return { success: true };
+    }
+
+    const navigateOptions: BrowserProviderNavigateOptions = {
+      browserType: session.browserType,
+      agentId: session.agentId,
+    };
+    const navResult = await this.navigate(sessionId, url, navigateOptions);
+    if (!navResult.success) {
+      throw new Error(navResult.error || 'Failed to trigger download');
+    }
+    return { success: true };
+  }
+
+  async switchToTab(
+    sessionId: string,
+    tabIndex: number
+  ): Promise<{ success: boolean; url: string; title: string }> {
+    const session = this.getSessionOrThrow(sessionId);
+    this.assertTabSupport(session);
+    const windowId = session.windowId as number;
+    const appleIndex = Math.max(0, tabIndex) + 1;
+    const script = `
+set valueDelimiter to "${TAB_VALUE_DELIMITER}"
+set activeIndex to 0
+set tabUrl to ""
+set tabTitle to ""
+try
+  tell application "Google Chrome"
+    set theWindow to first window whose id is ${windowId}
+    set tabCount to count of tabs of theWindow
+    if ${appleIndex} > tabCount or ${appleIndex} < 1 then error "Tab index out of range"
+    set active tab index of theWindow to ${appleIndex}
+    set activeIndex to active tab index of theWindow
+    try
+      set tabUrl to URL of active tab of theWindow
+    end try
+    try
+      set tabTitle to title of active tab of theWindow
+    end try
+  end tell
+on error errMsg
+  return "ERROR" & valueDelimiter & errMsg
+end try
+return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabTitle
+`;
+    const raw = await this.runAppleScript(script);
+    const parsed = this.parseTabOperationPayload(raw);
+    session.lastActivity = Date.now();
+    session.currentUrl = parsed.url;
+    session.currentTitle = parsed.title;
+    return {
+      success: true,
+      url: parsed.url,
+      title: parsed.title,
+    };
+  }
+
+  async closeTab(
+    sessionId: string,
+    tabIndex: number
+  ): Promise<{ success: boolean; remainingTabs: number; url?: string; title?: string }> {
+    const session = this.getSessionOrThrow(sessionId);
+    this.assertTabSupport(session);
+    const windowId = session.windowId as number;
+    const appleIndex = Math.max(0, tabIndex) + 1;
+    const script = `
+set valueDelimiter to "${TAB_VALUE_DELIMITER}"
+set remainingTabs to 0
+set activeIndex to 0
+set tabUrl to ""
+set tabTitle to ""
+try
+  tell application "Google Chrome"
+    set theWindow to first window whose id is ${windowId}
+    set tabCount to count of tabs of theWindow
+    if ${appleIndex} > tabCount or ${appleIndex} < 1 then error "Tab index out of range"
+    set active tab index of theWindow to ${appleIndex}
+    close active tab of theWindow
+    set remainingTabs to count of tabs of theWindow
+    if remainingTabs > 0 then
+      try
+        set tabUrl to URL of active tab of theWindow
+      end try
+      try
+        set tabTitle to title of active tab of theWindow
+      end try
+      set activeIndex to active tab index of theWindow
+    end if
+  end tell
+on error errMsg
+  return "ERROR" & valueDelimiter & errMsg
+end try
+return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabTitle & valueDelimiter & (remainingTabs as string)
+`;
+    const raw = await this.runAppleScript(script);
+    const parsed = this.parseTabOperationPayload(raw);
+    session.lastActivity = Date.now();
+    session.currentUrl = parsed.url ?? session.currentUrl;
+    session.currentTitle = parsed.title ?? session.currentTitle;
+    return {
+      success: true,
+      remainingTabs: parsed.remaining ?? 0,
+      url: parsed.url,
+      title: parsed.title,
+    };
   }
 
   getCapabilities(): BrowserProviderCapabilities {

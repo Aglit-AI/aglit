@@ -20,6 +20,7 @@ import {
   BrowserConsoleLogSnapshot,
   BrowserNavigationResult,
   BrowserSessionPathDetails,
+  ConsoleLogEntry,
   ElectronLogEntry,
   PlaywrightBrowserProvider,
 } from './playwright-browser-provider';
@@ -33,6 +34,8 @@ interface DesktopSessionRecord {
   sessionId: string;
   windowId: string;
 }
+
+type BrowserRuntimeVariant = 'playwright' | 'desktop';
 
 @singleton()
 export class BrowserAutomationService extends PlaywrightBrowserProvider {
@@ -195,6 +198,14 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
     this.untrackDesktopSession(sessionId);
     return super.navigateToUrl(sessionId, browserId, url, options, agentId, retryAttempt);
+  }
+
+  private resolveRuntime(sessionId: string): BrowserRuntimeVariant {
+    return this.isDesktopAutomationSession(sessionId) ? 'desktop' : 'playwright';
+  }
+
+  private assertNeverRuntime(value: never): never {
+    throw new Error(`Unsupported browser runtime variant: ${value as string}`);
   }
 
   private async performDesktopNavigation(
@@ -377,6 +388,103 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     );
   }
 
+  async triggerDesktopDownload(
+    sessionId: string,
+    url: string,
+    options?: { newTab?: boolean }
+  ): Promise<{ success: boolean }> {
+    return this.desktopProvider.triggerDownload(sessionId, url, options);
+  }
+
+  async createNewPage(
+    sessionId: string,
+    url?: string
+  ): Promise<{ success: boolean; pageIndex: number; url: string; title: string }> {
+    const runtime = this.resolveRuntime(sessionId);
+    switch (runtime) {
+      case 'desktop': {
+        const result = await this.desktopProvider.createNewTab(sessionId, url);
+        return {
+          success: result.success,
+          pageIndex: result.pageIndex,
+          url: result.url,
+          title: result.title,
+        };
+      }
+      case 'playwright':
+        return super.createNewPage(sessionId, url);
+      default:
+        return this.assertNeverRuntime(runtime);
+    }
+  }
+
+  async getAllPages(
+    sessionId: string
+  ): Promise<{ index: number; url: string; title: string; isActive: boolean }[]> {
+    const runtime = this.resolveRuntime(sessionId);
+    switch (runtime) {
+      case 'desktop': {
+        try {
+          const tabs = await this.desktopProvider.listTabs(sessionId);
+          if (tabs.length === 0) {
+            const pageInfo = await this.desktopProvider.getPageInfo(sessionId);
+            return [
+              {
+                index: 0,
+                url: pageInfo.url ?? '',
+                title: pageInfo.title ?? 'Browser Window',
+                isActive: true,
+              },
+            ];
+          }
+          return tabs;
+        } catch (error) {
+          console.warn('[BrowserAutomationService] Failed to list desktop tabs:', error);
+          return [];
+        }
+      }
+      case 'playwright':
+        return super.getAllPages(sessionId);
+      default:
+        return this.assertNeverRuntime(runtime);
+    }
+  }
+
+  async closePage(
+    sessionId: string,
+    pageIndex: number
+  ): Promise<{ success: boolean; remainingPages: number }> {
+    const runtime = this.resolveRuntime(sessionId);
+    switch (runtime) {
+      case 'desktop': {
+        const result = await this.desktopProvider.closeTab(sessionId, pageIndex);
+        return {
+          success: result.success,
+          remainingPages: result.remainingTabs,
+        };
+      }
+      case 'playwright':
+        return super.closePage(sessionId, pageIndex);
+      default:
+        return this.assertNeverRuntime(runtime);
+    }
+  }
+
+  async switchToPage(
+    sessionId: string,
+    pageIndex: number
+  ): Promise<{ success: boolean; url: string; title: string }> {
+    const runtime = this.resolveRuntime(sessionId);
+    switch (runtime) {
+      case 'desktop':
+        return this.desktopProvider.switchToTab(sessionId, pageIndex);
+      case 'playwright':
+        return super.switchToPage(sessionId, pageIndex);
+      default:
+        return this.assertNeverRuntime(runtime);
+    }
+  }
+
   isOSASession(sessionId: string, agentId: string, browserId?: string): boolean {
     return this.isDesktopAutomationSession(sessionId, agentId, browserId);
   }
@@ -419,6 +527,156 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
     const trimmedBrowserId = browserId.trim();
     return this.desktopSessionsByWindowId.get(trimmedBrowserId);
+  }
+
+  async getConsoleLogSnapshot(
+    sessionId: string,
+    options?: {
+      agentId?: string;
+      page?: number;
+      pageSize?: number;
+      levels?: string[];
+      search?: string | null;
+      includeArguments?: boolean;
+    }
+  ): Promise<BrowserConsoleLogSnapshot> {
+    if (!this.isDesktopAutomationSession(sessionId, options?.agentId)) {
+      return super.getConsoleLogSnapshot(sessionId, options);
+    }
+
+    const desktopSession = this.getDesktopSession(sessionId);
+    if (!desktopSession) {
+      throw new Error(`Desktop browser session not found: ${sessionId}`);
+    }
+
+    const rawLogs = await this.desktopProvider.getConsoleLogs(sessionId);
+    const normalizedLogs: ConsoleLogEntry[] = Array.isArray(rawLogs)
+      ? rawLogs.map(entry => ({
+          timestamp: typeof entry.timestamp === 'number' ? entry.timestamp : Date.now(),
+          type: entry.type || 'log',
+          text: entry.text || '',
+          location: entry.location ?? undefined,
+          args: Array.isArray(entry.args) ? entry.args : [],
+        }))
+      : [];
+
+    const logsWithIndex = normalizedLogs.map((entry, index) => ({ entry, index }));
+
+    const countsByLevel = logsWithIndex.reduce<Record<string, number>>((acc, item) => {
+      const key = (item.entry.type || 'log').toLowerCase();
+      acc[key] = (acc[key] ?? 0) + 1;
+      return acc;
+    }, {});
+
+    const requestedLevels = Array.isArray(options?.levels)
+      ? options.levels
+          .map(level => level?.toString().trim())
+          .filter(level => level)
+          .map(level => level!.toLowerCase())
+      : [];
+    const levelFilter =
+      requestedLevels.length > 0 ? new Set<string>(requestedLevels.map(level => level)) : null;
+
+    const searchQuery =
+      typeof options?.search === 'string' ? options.search.trim().toLowerCase() : '';
+
+    let filtered = logsWithIndex;
+
+    if (levelFilter) {
+      filtered = filtered.filter(item => levelFilter.has((item.entry.type || 'log').toLowerCase()));
+    }
+
+    if (searchQuery) {
+      filtered = filtered.filter(item => {
+        const message = item.entry.text ?? '';
+        if (message.toLowerCase().includes(searchQuery)) {
+          return true;
+        }
+        if (item.entry.location && item.entry.location.toLowerCase().includes(searchQuery)) {
+          return true;
+        }
+        if (Array.isArray(item.entry.args) && item.entry.args.length > 0) {
+          return item.entry.args.some(arg =>
+            this.formatConsoleArgument(arg).toLowerCase().includes(searchQuery)
+          );
+        }
+        return false;
+      });
+    }
+
+    const sorted = filtered
+      .slice()
+      .sort((a, b) => (b.entry.timestamp || 0) - (a.entry.timestamp || 0));
+
+    const pageSize = Math.min(Math.max(options?.pageSize ?? 25, 5), 200);
+    const total = sorted.length;
+    const totalPages = total === 0 ? 1 : Math.max(1, Math.ceil(total / pageSize));
+    const requestedPage = Math.max(1, options?.page ?? 1);
+    const page = Math.min(requestedPage, totalPages);
+    const offset = (page - 1) * pageSize;
+    const pageEntries = total > 0 ? sorted.slice(offset, offset + pageSize) : [];
+
+    const includeArgs = options?.includeArguments ?? false;
+
+    const entries = pageEntries.map(item => {
+      const formattedArgs = includeArgs
+        ? (item.entry.args ?? []).map(arg => this.formatConsoleArgument(arg))
+        : [];
+
+      return {
+        index: item.index,
+        timestamp: new Date(item.entry.timestamp || Date.now()).toISOString(),
+        level: item.entry.type || 'log',
+        message: item.entry.text ?? '',
+        location: item.entry.location ?? null,
+        arguments: includeArgs ? formattedArgs : undefined,
+        preview: this.formatConsolePreview(item.entry, formattedArgs),
+      };
+    });
+
+    const hasMore = offset + pageEntries.length < total;
+
+    const sessionPath = this.ensureDesktopSessionPath(
+      sessionId,
+      desktopSession.agentId,
+      desktopSession.windowId
+    );
+    const sessionPaths = this.buildDesktopSessionPaths(sessionPath);
+
+    const hostPath = sessionPaths.hostPaths?.consoleLogsPath ?? sessionPaths.consoleLogsPath;
+
+    try {
+      await fs.promises.mkdir(path.dirname(hostPath), { recursive: true });
+      await fs.promises.writeFile(hostPath, JSON.stringify(rawLogs ?? [], null, 2), 'utf-8');
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserAutomationService] Unable to persist desktop console logs for ${sessionId}:`,
+        error
+      );
+    }
+
+    const assetPath = this.toSessionAssetUri(hostPath);
+    const sharedPath = sessionPaths.consoleLogsPath;
+
+    return {
+      sessionId,
+      page,
+      pageSize,
+      total,
+      totalPages,
+      hasMore,
+      countsByLevel,
+      filters: {
+        levels: levelFilter ? Array.from(levelFilter) : undefined,
+        search: searchQuery || null,
+      },
+      entries,
+      file: {
+        hostPath,
+        assetPath,
+        sharedPath,
+      },
+    };
   }
 
   getSessionInfo(sessionId: string) {

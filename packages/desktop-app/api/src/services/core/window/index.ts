@@ -22,5 +22,5 @@ export {
 } from './window-management-service';
 
 export { JxaWindowManagementService } from './jxa-window-management-service';
-export { DesktopCapturerService } from './desktop-capturer-service';
+export { WindowRecordingService } from './window-recording-service';
 export { WindowSelectionService } from './window-selection-service';

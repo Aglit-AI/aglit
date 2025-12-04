@@ -848,7 +848,6 @@ const convertToImageCoordinates = useCallback(
         await interaction.type({
           text: textToSend + '\\r',
           reason: 'User typed text',
-          clearBeforeType: false,
         });
       } catch (error) {
         console.error('[VisualLiveStreamWindow] Failed to send text:', error);

@@ -12,7 +12,7 @@ import {
   PTYTextProcessor,
   TYPING_TOOL_DESCRIPTION_TEMPLATE,
 } from '../../../shared/text-input-processor';
-import { DesktopService } from '../../../../core/desktop-service';
+import { DesktopService } from '../../../../core/desktop-automation-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { StreamSnapshotService } from '../../../../live-stream/stream-snapshot-service';
 import { extractReasonFromArgs } from './terminal-tool-utils';

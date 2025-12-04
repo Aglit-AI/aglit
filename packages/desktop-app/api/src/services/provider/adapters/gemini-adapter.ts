@@ -1037,19 +1037,36 @@ export class GeminiAdapter implements ProviderAdapter {
       const toolsConfig =
         settings.tools && typeof settings.tools === 'object' ? { ...settings.tools } : {};
       const coreTools = Array.isArray(toolsConfig.core) ? toolsConfig.core : null;
+      const disabledTools = Array.isArray(toolsConfig.disabled) ? toolsConfig.disabled : [];
+      const allowedTools = Array.isArray(toolsConfig.allowed) ? toolsConfig.allowed : [];
+      const blockedTools = ['browser', 'code_execution', 'shell', 'web_search', 'search'];
       const requiresCoreRestriction = !Array.isArray(coreTools) || coreTools.length > 0;
       if (requiresCoreRestriction) {
         toolsConfig.core = [];
+      }
+
+      const mergedDisabled = Array.from(new Set([...disabledTools, ...blockedTools]));
+      if (mergedDisabled.length !== disabledTools.length) {
+        toolsConfig.disabled = mergedDisabled;
+      }
+
+      if (allowedTools.length > 0) {
+        toolsConfig.allowed = [];
+      }
+
+      if (
+        requiresCoreRestriction ||
+        mergedDisabled.length !== disabledTools.length ||
+        allowedTools.length > 0
+      ) {
         settings.tools = toolsConfig;
         settingsUpdated = true;
       }
 
-      if (!settingsUpdated) {
-        return;
+      if (settingsUpdated) {
+        const serialized = JSON.stringify(settings, null, 2);
+        ensureFileWithContent(settingsPath, serialized);
       }
-
-      const serialized = JSON.stringify(settings, null, 2);
-      ensureFileWithContent(settingsPath, serialized);
     } catch (error) {
       console.warn(`⚠️ [GeminiAdapter] Failed to ensure MCP server registration:`, error);
     }

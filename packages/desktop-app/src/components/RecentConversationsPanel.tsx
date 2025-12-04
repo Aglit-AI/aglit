@@ -238,23 +238,28 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     () => streamingSessionEntries.filter(([, session]) => isSessionEntryActive(session)),
     [streamingSessionEntries]
   );
-  const cancelProviderSession = React.useCallback(async (sessionId: string) => {
-    if (!sessionId) {
-      return;
-    }
-    try {
-      const result = await api.call<{ success: boolean }>({
-        method: 'POST',
-        path: `/chats/${encodeURIComponent(sessionId)}/stop`,
-      });
-      if (!result?.success) {
-        throw new Error('Session cancellation reported failure');
+  const cancelProviderSession = React.useCallback(
+    async (sessionId: string, agentId?: string | null) => {
+      if (!sessionId) {
+        return;
       }
-    } catch (error) {
-      console.warn('⚠️ Failed to cancel provider session via API:', error);
-      throw error;
-    }
-  }, []);
+      try {
+        const encodedSessionId = encodeURIComponent(sessionId);
+        const agentQuery = agentId ? `?agentId=${encodeURIComponent(agentId)}` : '';
+        const result = await api.call<{ success: boolean }>({
+          method: 'POST',
+          path: `/chats/${encodedSessionId}/stop${agentQuery}`,
+        });
+        if (!result?.success) {
+          throw new Error('Session cancellation reported failure');
+        }
+      } catch (error) {
+        console.warn('⚠️ Failed to cancel provider session via API:', error);
+        throw error;
+      }
+    },
+    []
+  );
   const { success: showSuccess, error: showError } = useToast();
   const [showStopConfirm, setShowStopConfirm] = React.useState(false);
   const [isStoppingAll, setIsStoppingAll] = React.useState(false);
@@ -607,11 +612,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     setIsStoppingAll(true);
     try {
       const results = await Promise.allSettled(
-        entries.map(async ([sessionId, _session]) => {
-          const streamResults = await Promise.allSettled([cancelProviderSession(sessionId)]);
-          if (streamResults.some(result => result.status === 'rejected')) {
-            throw new Error('Failed to cancel one or more sessions');
-          }
+        entries.map(async ([sessionId, session]) => {
+          await cancelProviderSession(sessionId, session?.agentId);
         })
       );
 
@@ -1014,8 +1016,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       >
         <div className="space-y-3 text-sm text-slate-200">
           <p>
-            This will immediately cancel every running session and clear pending tool approvals. Are
-            you sure you want to continue?
+            This immediately cancels every running session, aborts in-flight tool executions, clears
+            pending approvals, and stops all live streams (browser/desktop/terminal captures). Are you
+            sure you want to continue?
           </p>
           <div className="flex justify-end gap-2 text-xs">
             <button

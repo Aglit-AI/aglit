@@ -65,12 +65,19 @@ export class ListTabsTool extends BaseBrowserTool {
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
     let sessionId: string | undefined;
-
     try {
       const agentId = this.resolveAgentId(args, context);
       const browserId = this.getBrowserId(args, context);
       const session = this.getSessionForAgent(agentId, browserId, context);
-      if (!session) {
+      sessionId = session?.sessionId;
+      if (!sessionId) {
+        sessionId = this.browserService.resolveSessionIdForAgent(
+          agentId,
+          context?.sessionId,
+          browserId
+        );
+      }
+      if (!sessionId) {
         const result: CallToolResult = {
           content: [
             {
@@ -87,8 +94,6 @@ export class ListTabsTool extends BaseBrowserTool {
         };
         return { result, skipAutomaticCapture: true };
       }
-
-      sessionId = session.sessionId;
 
       const tabs = await this.browserService.getAllPages(sessionId);
 
@@ -118,7 +123,7 @@ No tabs are currently open in this browser session.`,
         return {
           result,
           sessionId,
-          captureUrl: session.page.url(),
+          captureUrl: session?.page.url() ?? '',
         };
       }
 
@@ -174,7 +179,7 @@ ${tabsList}
       return {
         result,
         sessionId,
-        captureUrl: session.page.url(),
+        captureUrl: tabs.find(tab => tab.isActive)?.url ?? session?.page.url() ?? '',
       };
     } catch (error) {
       const browserId = this.getBrowserId(args, context);
@@ -194,7 +199,7 @@ ${tabsList}
       };
       return {
         result,
-        sessionId,
+        sessionId: undefined,
         skipAutomaticCapture: true,
       };
     }

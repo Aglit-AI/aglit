@@ -67,17 +67,22 @@ export class OpenTabTool extends BaseBrowserTool {
   ): Promise<BrowserToolRunResult> {
     const browserId = this.getBrowserId(args, context);
     let sessionId: string | undefined;
-
     try {
       const agentId = this.resolveAgentId(args, context);
       const session = this.getSessionForAgent(agentId, browserId, context);
-      if (!session) {
+      sessionId = session?.sessionId;
+      if (!sessionId) {
+        sessionId = this.browserService.resolveSessionIdForAgent(
+          agentId,
+          context?.sessionId,
+          browserId
+        );
+      }
+      if (!sessionId) {
         throw new Error(
           `No active browser session found for browserId "${browserId}". Run the navigate tool first to create one.`
         );
       }
-
-      sessionId = session.sessionId;
 
       const result = await this.browserService.createNewPage(sessionId, args.url);
 

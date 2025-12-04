@@ -45,7 +45,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     asset: 'System',
     agent: 'System',
     agentbuilder: 'System',
-    app: 'App',
     appbuilder: 'System',
     apple: 'App',
     browser: 'Browser',
@@ -77,7 +76,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       async () => (await import('./first-party-providers/app/apple/apple-provider')).AppleProvider,
       async () =>
         (await import('./first-party-providers/desktop/desktop-provider')).DesktopProvider,
-      async () => (await import('./first-party-providers/app/app-provider')).AppProvider,
       async () => (await import('./first-party-providers/file/file-provider')).FileProvider,
       // Temporarily disable mobile tools until the mobile stack is ready again.
       // async () =>

@@ -9,12 +9,8 @@ import {
   AppScrollPreview,
   AppTypePreview,
   AppViewPreview,
-  BrowserClickPreview,
   BrowserJavaScriptPreview,
   BrowserNavigatePreview,
-  BrowserScrollPreview,
-  BrowserSnapshotPreview,
-  BrowserTypePreview,
   DesktopClickPreview,
   DesktopDragPreview,
   DesktopScrollPreview,
@@ -29,6 +25,7 @@ import {
   getLanguageFromPath,
   resolveToolId,
 } from './tool-previews';
+import { canonicalizeToolIdentifier } from './toolIdentifiers';
 
 interface FormattedToolRequestAndResponseProps {
   execution: ToolExecutionRecord;
@@ -90,6 +87,25 @@ const extractScreenshotUrl = (
   return undefined;
 };
 
+const resolveAppIdFromArgs = (
+  args: Record<string, unknown> | undefined | null
+): string | undefined => {
+  if (!args || typeof args !== 'object') {
+    return undefined;
+  }
+  const candidateKeys = ['appId', 'app_id', 'bundleId', 'bundle_id', 'app'] as const;
+  for (const key of candidateKeys) {
+    const rawValue = args[key];
+    if (typeof rawValue === 'string') {
+      const trimmed = rawValue.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+  }
+  return undefined;
+};
+
 const TOOLS_WITH_FORMATTED_VIEW = new Set<string>([
   'p1_file_write',
   'p1_file_update',
@@ -101,12 +117,7 @@ const TOOLS_WITH_FORMATTED_VIEW = new Set<string>([
   'p1_terminal_close_terminal',
   'p1_browser_navigate',
   'p1_browser_open_tab',
-  'p1_browser_click',
-  'p1_browser_type',
-  'p1_browser_scroll',
   'p1_browser_execute_javascript',
-  'p1_browser_snapshot',
-  'p1_browser_view',
   'p1_desktop_view',
   'p1_desktop_click',
   'p1_desktop_scroll',
@@ -120,7 +131,7 @@ const TOOLS_WITH_FORMATTED_VIEW = new Set<string>([
 ]);
 
 export const hasFormattedView = (execution: ToolExecutionRecord): boolean => {
-  const toolId = resolveToolId(execution);
+  const toolId = canonicalizeToolIdentifier(resolveToolId(execution));
   return TOOLS_WITH_FORMATTED_VIEW.has(toolId);
 };
 
@@ -128,7 +139,7 @@ function FormattedToolRequestAndResponseComponent({
   execution,
   showResponse = true,
 }: FormattedToolRequestAndResponseProps): React.ReactElement | null {
-  const toolId = resolveToolId(execution) as ToolId;
+  const toolId = canonicalizeToolIdentifier(resolveToolId(execution)) as ToolId;
   const args = execution.arguments || {};
   const result = execution.result;
 
@@ -274,43 +285,6 @@ function FormattedToolRequestAndResponseComponent({
       );
     }
 
-    case 'p1_browser_click': {
-      const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
-      return (
-        <BrowserClickPreview
-          reason={args.reason}
-          x={args.x}
-          y={args.y}
-          selector={args.selector || args.element}
-          screenshotUrl={screenshotUrl}
-        />
-      );
-    }
-
-    case 'p1_browser_type': {
-      const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
-      return (
-        <BrowserTypePreview
-          text={args.text || args.value || ''}
-          reason={args.reason}
-          selector={args.selector || args.element}
-          screenshotUrl={screenshotUrl}
-        />
-      );
-    }
-
-    case 'p1_browser_scroll': {
-      const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
-      return (
-        <BrowserScrollPreview
-          reason={args.reason}
-          direction={args.direction}
-          amount={args.amount || args.distance}
-          screenshotUrl={screenshotUrl}
-        />
-      );
-    }
-
     case 'p1_browser_execute_javascript': {
       const meta = (
         result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
@@ -325,28 +299,27 @@ function FormattedToolRequestAndResponseComponent({
       );
     }
 
-    case 'p1_browser_snapshot':
-    case 'p1_browser_view': {
+    // Desktop & App visual tools share the same tool identifiers now.
+    case 'p1_desktop_view':
+    case 'p1_desktop_screenshot': {
       const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
       const meta = (
         result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
       ) as Record<string, unknown> | undefined;
-      return (
-        <BrowserSnapshotPreview
-          reason={args.reason}
-          url={meta?.url as string | undefined}
-          title={meta?.title as string | undefined}
-          screenshotUrl={screenshotUrl}
-        />
-      );
-    }
-
-    // Desktop Tools
-    case 'p1_desktop_view': {
-      const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
-      const meta = (
-        result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
-      ) as Record<string, unknown> | undefined;
+      const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
+      const appName = meta?.appName as string | undefined;
+      const windowTitle = meta?.windowTitle as string | undefined;
+      if (appId || appName || windowTitle) {
+        return (
+          <AppViewPreview
+            appId={appId}
+            appName={appName}
+            reason={args.reason}
+            screenshotUrl={screenshotUrl}
+            windowTitle={windowTitle}
+          />
+        );
+      }
       return (
         <DesktopViewPreview
           reason={args.reason}
@@ -358,12 +331,35 @@ function FormattedToolRequestAndResponseComponent({
 
     case 'p1_desktop_click': {
       const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
+      const meta = (
+        result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
+      ) as Record<string, unknown> | undefined;
+      const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
+      const appName = meta?.appName as string | undefined;
+      const x = typeof args.x === 'number' ? args.x : 0;
+      const y = typeof args.y === 'number' ? args.y : 0;
+      const clickType =
+        (args.click_type as string | undefined) ||
+        (args.clickType as string | undefined) ||
+        (args.button as string | undefined);
+      if (appId || appName) {
+        return (
+          <AppClickPreview
+            appId={appId}
+            appName={appName}
+            reason={args.reason}
+            x={x}
+            y={y}
+            screenshotUrl={screenshotUrl}
+          />
+        );
+      }
       return (
         <DesktopClickPreview
           reason={args.reason}
-          x={args.x ?? 0}
-          y={args.y ?? 0}
-          clickType={args.click_type || args.clickType || args.button}
+          x={x}
+          y={y}
+          clickType={clickType}
           screenshotUrl={screenshotUrl}
         />
       );
@@ -371,11 +367,47 @@ function FormattedToolRequestAndResponseComponent({
 
     case 'p1_desktop_scroll': {
       const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
+      const meta = (
+        result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
+      ) as Record<string, unknown> | undefined;
+      const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
+      const appName = meta?.appName as string | undefined;
+      const direction = args.direction as string | undefined;
+      const amount = (args.amount as number | undefined) ?? (args.distance as number | undefined);
+      if (appId || appName) {
+        return (
+          <AppScrollPreview
+            appId={appId}
+            appName={appName}
+            reason={args.reason}
+            direction={direction}
+            amount={amount}
+            screenshotUrl={screenshotUrl}
+          />
+        );
+      }
       return (
         <DesktopScrollPreview
           reason={args.reason}
-          direction={args.direction}
-          amount={args.amount || args.distance}
+          direction={direction}
+          amount={amount}
+          screenshotUrl={screenshotUrl}
+        />
+      );
+    }
+
+    case 'p1_desktop_type': {
+      const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
+      const meta = (
+        result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
+      ) as Record<string, unknown> | undefined;
+      const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
+      return (
+        <AppTypePreview
+          appId={appId}
+          appName={meta?.appName as string | undefined}
+          text={(args.text as string | undefined) || (args.value as string | undefined) || ''}
+          reason={args.reason}
           screenshotUrl={screenshotUrl}
         />
       );
@@ -399,79 +431,11 @@ function FormattedToolRequestAndResponseComponent({
       return (
         <DesktopClickPreview
           reason={args.reason}
-          x={args.x ?? 0}
-          y={args.y ?? 0}
+          x={typeof args.x === 'number' ? args.x : 0}
+          y={typeof args.y === 'number' ? args.y : 0}
           screenshotUrl={undefined}
         />
       );
-
-    // App Tools
-    case 'p1_desktop_view':
-    case 'p1_desktop_screenshot': {
-      const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
-      const meta = (
-        result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
-      ) as Record<string, unknown> | undefined;
-      return (
-        <AppViewPreview
-          bundleId={args.bundle_id || args.bundleId || args.app || ''}
-          appName={meta?.appName as string | undefined}
-          reason={args.reason}
-          screenshotUrl={screenshotUrl}
-          windowTitle={meta?.windowTitle as string | undefined}
-        />
-      );
-    }
-
-    case 'p1_desktop_click': {
-      const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
-      const meta = (
-        result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
-      ) as Record<string, unknown> | undefined;
-      return (
-        <AppClickPreview
-          bundleId={args.bundle_id || args.bundleId}
-          appName={meta?.appName as string | undefined}
-          reason={args.reason}
-          x={args.x}
-          y={args.y}
-          screenshotUrl={screenshotUrl}
-        />
-      );
-    }
-
-    case 'p1_desktop_type': {
-      const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
-      const meta = (
-        result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
-      ) as Record<string, unknown> | undefined;
-      return (
-        <AppTypePreview
-          bundleId={args.bundle_id || args.bundleId}
-          appName={meta?.appName as string | undefined}
-          text={args.text || args.value || ''}
-          reason={args.reason}
-          screenshotUrl={screenshotUrl}
-        />
-      );
-    }
-
-    case 'p1_desktop_scroll': {
-      const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
-      const meta = (
-        result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
-      ) as Record<string, unknown> | undefined;
-      return (
-        <AppScrollPreview
-          bundleId={args.bundle_id || args.bundleId}
-          appName={meta?.appName as string | undefined}
-          reason={args.reason}
-          direction={args.direction}
-          amount={args.amount || args.distance}
-          screenshotUrl={screenshotUrl}
-        />
-      );
-    }
 
     default:
       return null;

@@ -905,6 +905,8 @@ export interface LiveStream {
    * with timestamp for correlation with frames.
    */
   annotations?: ToolAnnotation[];
+  /** Timestamp (ms since epoch) of the latest annotation, cached for fast sorting */
+  latestAnnotationTimestamp?: number | null;
 
   // ---- Context (from envelope) ----
 
