@@ -144,8 +144,8 @@ const resolveToolAppIcon = (
 };
 
 const TOOL_PREVIEW_BLACKLIST = new Set<string>([
-  'p1_app_list_terminals',
-  'p1_app_open',
+  'p1_desktop_list_terminals',
+  'p1_desktop_open',
   'p1_browser_navigate',
   'p1_browser_navigate_with_debugger',
   'p1_browser_navigate_with_network_logs',
@@ -3092,7 +3092,7 @@ export const ChatTimeline = memo(function ChatTimeline({
             }
             return 'Moved cursor';
           }
-          case 'p1_app_click': {
+          case 'p1_desktop_click': {
             const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
             const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
             const target =
@@ -3118,8 +3118,8 @@ export const ChatTimeline = memo(function ChatTimeline({
           }
           case 'p1_desktop_type':
           case 'p1_desktop_enter_string':
-          case 'p1_app_type':
-          case 'p1_app_enter_string': {
+          case 'p1_desktop_type':
+          case 'p1_desktop_enter_string': {
             const text = typeof args?.text === 'string' ? (args.text as string) : '';
             const target =
               typeof args?.bundleId === 'string' ? (args.bundleId as string) : 'desktop app';
@@ -3130,7 +3130,7 @@ export const ChatTimeline = memo(function ChatTimeline({
             return `Typed “${preview}” into ${target}`;
           }
           case 'p1_desktop_scroll':
-          case 'p1_app_scroll': {
+          case 'p1_desktop_scroll': {
             const direction =
               typeof args?.direction === 'string' ? (args.direction as string) : 'scroll';
             const amount =

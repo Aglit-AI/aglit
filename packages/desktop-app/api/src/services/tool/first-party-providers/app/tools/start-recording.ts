@@ -7,17 +7,17 @@ import { CallToolResult } from '@aglit-ai/types';
 /**
  * App Start Recording tool – thin wrapper around the desktop recorder so apps appear in tooling lists
  */
-export class AppStartRecordingTool extends DesktopStartRecordingTool {
+export class DesktopStartRecordingTool extends DesktopStartRecordingTool {
   constructor(desktopService: DesktopService) {
     super(desktopService);
   }
 
   get id(): string {
-    return 'p1_app_start_recording';
+    return 'p1_desktop_start_recording';
   }
 
   get name(): string {
-    return 'p1_app_start_recording';
+    return 'p1_desktop_start_recording';
   }
 
   get displayName(): string {

@@ -80,11 +80,11 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
           systemPrompt:
             'Specialist for validating FreeCAD workflows via generic desktop automation tools.',
           toolIds: [
-            'p1_app_open',
-            'p1_app_visual_analysis',
-            'p1_app_select_menu',
-            'p1_app_click',
-            'p1_app_type',
+            'p1_desktop_open',
+            'p1_desktop_visual_analysis',
+            'p1_desktop_select_menu',
+            'p1_desktop_click',
+            'p1_desktop_type',
             'p1_app_accessibility_tree',
             'p1_desktop_get_displays',
             'p1_desktop_get_cursor_position',
@@ -108,7 +108,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_app_open',
+        toolName: 'p1_desktop_open',
         args: {
           bundleId: freecadBundleId,
           appName: FREECAD_APP_NAME,
@@ -126,7 +126,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_app_visual_analysis',
+        toolName: 'p1_desktop_visual_analysis',
         args: { bundleId: freecadBundleId, format: 'png' },
       });
 
@@ -142,7 +142,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_app_select_menu',
+        toolName: 'p1_desktop_select_menu',
         args: {
           bundleId: freecadBundleId,
           menuPath: ['View', 'Panels', 'Python console'],
@@ -157,7 +157,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_app_type',
+        toolName: 'p1_desktop_type',
         args: {
           bundleId: freecadBundleId,
           windowId,
@@ -190,7 +190,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_app_visual_analysis',
+        toolName: 'p1_desktop_visual_analysis',
         args: { bundleId: freecadBundleId, format: 'png' },
       });
 

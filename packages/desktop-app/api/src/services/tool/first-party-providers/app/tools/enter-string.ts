@@ -8,17 +8,17 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
  * EnterStringTool - convenience wrapper that types a string and confirms with Enter.
  * Useful for command palettes or prompts where a final return keystroke is required.
  */
-export class AppEnterStringTool extends AppTypeTool {
+export class DesktopEnterStringTool extends AppTypeTool {
   constructor(desktopService: DesktopService) {
     super(desktopService);
   }
 
   get id(): string {
-    return 'p1_app_enter';
+    return 'p1_desktop_enter';
   }
 
   get name(): string {
-    return 'p1_app_enter';
+    return 'p1_desktop_enter';
   }
 
   get displayName(): string {
@@ -26,9 +26,9 @@ export class AppEnterStringTool extends AppTypeTool {
   }
 
   get description(): string {
-    return `Type a string into the focused application and automatically press Enter afterwards.
+    return `Type a string into the target application (no focus change required) and automatically press Enter afterwards.
 
-This builds on \`p1_app_type\` but saves you from appending \\r manually — perfect for command prompts or search boxes that require confirmation.`;
+This builds on \`p1_desktop_type\` but saves you from appending \\r manually — perfect for command prompts or search boxes that require confirmation.`;
   }
 
   get shortDescription(): string {

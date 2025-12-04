@@ -189,7 +189,7 @@ if [ -n "$LOGO_URL" ]; then
 
   # Step 5: Open the downloaded logo with Preview (macOS)
   echo "Opening logo in Preview..."
-  invoke_tool "p1_app_open_application" '{"name": "Preview", "file": "'$DOWNLOAD_PATH'"}' "Open downloaded logo in Preview app"
+  invoke_tool "p1_desktop_open_application" '{"name": "Preview", "file": "'$DOWNLOAD_PATH'"}' "Open downloaded logo in Preview app"
 else
   echo "Could not find logo URL. Taking a screenshot instead..."
   invoke_tool "p1_browser_snapshot" '{"fullPage": true}' "Capture full page screenshot as fallback"
@@ -386,7 +386,7 @@ echo "Done!"`,
                 </li>
                 <li>
                   <span className="font-semibold text-white">App tools.</span> Use{' '}
-                  <code className="text-sky-200">p1_app_open_application</code> to launch macOS apps
+                  <code className="text-sky-200">p1_desktop_open_application</code> to launch macOS apps
                   with files.
                 </li>
               </ul>

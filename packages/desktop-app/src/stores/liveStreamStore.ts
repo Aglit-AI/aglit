@@ -21,7 +21,7 @@ import type {
   ToolAnnotation,
   VisualFrame,
 } from '@aglit-ai/types';
-import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
+import { WELL_KNOWN_APP_IDS, deriveStreamTitle, isWellKnownAppId } from '@aglit-ai/types';
 
 // ============================================================================
 // Types
@@ -140,6 +140,45 @@ function mergeAnnotations(
 /**
  * Merge incoming event with existing event
  */
+const sanitizeIdentityValue = (value?: string | null): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const preferIdentityValue = (
+  incoming: string | null | undefined,
+  existing: string | null | undefined,
+  fallback: string,
+  placeholders: string[] = []
+): string => {
+  const normalizedIncoming = sanitizeIdentityValue(incoming);
+  const normalizedExisting = sanitizeIdentityValue(existing);
+  const isPlaceholder = (value: string | null): boolean => {
+    if (!value) {
+      return false;
+    }
+    const lower = value.toLowerCase();
+    return placeholders.some(entry => entry.toLowerCase() === lower);
+  };
+
+  if (normalizedIncoming && !isPlaceholder(normalizedIncoming)) {
+    return normalizedIncoming;
+  }
+  if (normalizedExisting && !isPlaceholder(normalizedExisting)) {
+    return normalizedExisting;
+  }
+  if (normalizedIncoming) {
+    return normalizedIncoming;
+  }
+  if (normalizedExisting) {
+    return normalizedExisting;
+  }
+  return fallback;
+};
+
 function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): LiveStream {
   if (!existing) {
     return {
@@ -151,14 +190,28 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
   }
 
   const now = Date.now();
+  const resolvedAppId = preferIdentityValue(incoming.appId, existing.appId, 'app', ['app']);
+  const resolvedAppName = preferIdentityValue(incoming.appName, existing.appName, 'App', ['app']);
+  const resolvedWindowId = preferIdentityValue(
+    incoming.windowId,
+    existing.windowId,
+    sanitizeIdentityValue(existing.streamId) ?? sanitizeIdentityValue(incoming.streamId) ?? ''
+  );
+  const resolvedWindowName = preferIdentityValue(
+    incoming.windowName,
+    existing.windowName,
+    'Window',
+    ['window']
+  );
+
   return {
-    // Identity from incoming (should be same)
+    // Identity from incoming (fallback to existing snapshot)
     streamId: incoming.streamId,
-    appId: incoming.appId,
-    appName: incoming.appName,
+    appId: resolvedAppId,
+    appName: resolvedAppName,
     appIcon: incoming.appIcon ?? existing.appIcon,
-    windowId: incoming.windowId,
-    windowName: incoming.windowName,
+    windowId: resolvedWindowId,
+    windowName: resolvedWindowName,
 
     // Context - preserve from existing if not in incoming
     sessionId: incoming.sessionId || existing.sessionId,
@@ -191,9 +244,13 @@ function getActivityTimestamp(event: LiveStream): number {
   }
 
   const frames = event.frames || [];
-  const isDesktopStream = event.appId === WELL_KNOWN_APP_IDS.DESKTOP;
+  const appId = event.appId;
+  const isDesktopStream = appId === WELL_KNOWN_APP_IDS.DESKTOP;
+  const isNativeAppStream =
+    typeof appId === 'string' && appId.length > 0 && !isWellKnownAppId(appId);
+  const shouldIgnoreFrameRecency = isDesktopStream || isNativeAppStream;
 
-  if (!isDesktopStream && frames.length > 0) {
+  if (!shouldIgnoreFrameRecency && frames.length > 0) {
     const lastFrame = frames[frames.length - 1];
     if (lastFrame?.timestamp) {
       return lastFrame.timestamp;

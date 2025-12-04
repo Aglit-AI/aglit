@@ -191,6 +191,20 @@ export interface IDesktopAutomation {
   ): Promise<{ success: boolean; error?: string }>;
 
   /**
+   * Optional: Scroll within a background application by PID.
+   * Does NOT bring the application to the foreground.
+   *
+   * @param pid - Process ID of the target application
+   * @param amount - Scroll distance in pixels
+   * @param direction - Scroll direction ('up', 'down', 'left', 'right')
+   */
+  scrollInProcess?(
+    pid: number,
+    amount: number,
+    direction: 'up' | 'down' | 'left' | 'right'
+  ): Promise<{ success: boolean; error?: string }>;
+
+  /**
    * Optional: Send a key press to a background application by PID.
    * Does NOT bring the application to the foreground.
    *

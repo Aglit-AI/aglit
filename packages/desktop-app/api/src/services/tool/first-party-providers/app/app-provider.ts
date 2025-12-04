@@ -30,6 +30,7 @@ import { AppTypeTool } from './tools/type';
 import { AppViewTool } from './tools/view-application';
 import { ListOpenTerminalsTool } from './tools/list-open-terminals';
 import { ListOpenBrowsersTool } from './tools/list-open-browsers';
+import { AppFocusWindowTool } from './tools/focus-window';
 
 /**
  * App Provider - Provides app-specific automation tools
@@ -60,6 +61,7 @@ export class AppProvider implements FirstPartyToolProvider {
       SetWindowBoundsTool,
       AppCloseTool,
       AppOpenApplicationTool,
+      AppFocusWindowTool,
       AppStartRecordingTool,
       AppStopRecordingTool,
       ListOpenTerminalsTool,

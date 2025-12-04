@@ -7,17 +7,17 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 /**
  * App Stop Recording tool – wraps the desktop stop recording flow so recordings appear under the app provider.
  */
-export class AppStopRecordingTool extends DesktopStopRecordingTool {
+export class DesktopStopRecordingTool extends DesktopStopRecordingTool {
   constructor(desktopService: DesktopService) {
     super(desktopService);
   }
 
   get id(): string {
-    return 'p1_app_stop_recording';
+    return 'p1_desktop_stop_recording';
   }
 
   get name(): string {
-    return 'p1_app_stop_recording';
+    return 'p1_desktop_stop_recording';
   }
 
   get displayName(): string {

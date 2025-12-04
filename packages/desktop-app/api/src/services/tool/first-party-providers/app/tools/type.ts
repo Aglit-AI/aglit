@@ -11,19 +11,19 @@ import { BaseDesktopTool, extractReasonFromArgs } from '../../desktop/base-deskt
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 
 /**
- * Type tool - types text into the currently focused application
+ * Type tool - types text into a specific application window without stealing focus
  */
-export class AppTypeTool extends BaseDesktopTool {
+export class DesktopTypeTool extends BaseDesktopTool {
   constructor(desktopService: DesktopService) {
     super(desktopService);
   }
 
   get id(): string {
-    return 'p1_app_type';
+    return 'p1_desktop_type';
   }
 
   get name(): string {
-    return 'p1_app_type';
+    return 'p1_desktop_type';
   }
 
   get displayName(): string {
@@ -31,7 +31,7 @@ export class AppTypeTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return `Type text into a specific application window. Requires bundleId to scope typing to a particular app and optionally accepts a windowId to ensure typing targets dialogs or secondary windows. Works in background with minimal disruption to user.
+    return `Type text into a specific application window. Requires bundleId to scope typing to a particular app and optionally accepts a windowId to ensure typing targets dialogs or secondary windows. Executes in the background without bringing the window to the front.
 
 ${TYPING_TOOL_DESCRIPTION_TEMPLATE}
 
@@ -168,7 +168,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
       let windowBounds = targetWindow?.bounds ?? null;
 
       console.log(
-        `⌨️  [AppType] Typing into ${appName}${
+        `⌨️  [DesktopType] Typing into ${appName}${
           originalWindowId
             ? ` (window ${originalWindowId})`
             : windowId
@@ -177,76 +177,66 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
         }: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`
       );
 
-      // Use executeWithFocusPreservation to minimize user disruption
-      let windowFocused = false;
-      const method = await this.executeWithFocusPreservation(async () => {
-        if (targetWindow) {
-          windowFocused = await this.desktopService.focusWindow(
-            bundleId,
-            targetWindow.id,
-            targetWindow.ownerName || appName
+      const textProcessor = new AppleScriptTextProcessor();
+      const processedText = textProcessor.process(text);
+      const textSegments = textProcessor.splitTextWithSpecialKeys(text);
+
+      let targetPid =
+        typeof targetWindow?.ownerProcessId === 'number' && targetWindow.ownerProcessId > 0
+          ? targetWindow.ownerProcessId
+          : null;
+
+      if (!targetPid) {
+        targetPid = await this.desktopService.getPidByBundleId(bundleId);
+      }
+
+      const canUseBackgroundTyping =
+        process.platform === 'darwin' && targetPid !== null && targetPid > 0;
+      let method: string;
+      let inputMode: 'background' | 'global_event' = 'global_event';
+
+      const sendAutocompleteEscape = async (phase: 'before' | 'after') => {
+        if (!dismissAutocomplete) {
+          return;
+        }
+        console.log(
+          `⌨️  [DesktopType] Sending Escape ${phase === 'before' ? 'before' : 'after'} typing to dismiss autocomplete`
+        );
+        try {
+          await this.sendEscapeKey({ bundleId, pid: targetPid });
+          await new Promise(resolve => setTimeout(resolve, 100));
+        } catch (error: any) {
+          console.warn(
+            `⚠️  [DesktopType] Failed to send Escape ${phase} typing:`,
+            error?.message || error
           );
-
-          if (!windowFocused) {
-            console.warn(
-              `⚠️  [AppType] Unable to focus window ${targetWindow.id} for ${appName}. Proceeding with best-effort typing.`
-            );
-          } else {
-            const refreshed = await this.desktopService.getWindowById(targetWindow.id, bundleId);
-            if (refreshed) {
-              targetWindow = refreshed;
-              windowBounds = refreshed.bounds;
-            }
-          }
         }
+      };
 
-        // Process text using shared AppleScriptTextProcessor
-        const textProcessor = new AppleScriptTextProcessor();
-        const processedText = textProcessor.process(text);
-
-        // Send Escape before typing if dismissAutocomplete is enabled
-        if (dismissAutocomplete) {
-          console.log(`⌨️  [AppType] Sending Escape before typing to dismiss autocomplete`);
-          try {
-            await this.sendEscapeKey(bundleId);
-            await new Promise(resolve => setTimeout(resolve, 100));
-          } catch (error: any) {
-            console.warn(
-              `⚠️  [AppType] Failed to send Escape before typing:`,
-              error?.message || error
-            );
-          }
-        }
-
-        // Delegate to platform-specific automation implementation
+      if (canUseBackgroundTyping) {
+        await sendAutocompleteEscape('before');
+        await this.typeUsingBackgroundProcess(targetPid!, textSegments, delay);
+        await sendAutocompleteEscape('after');
+        method = 'background_process';
+        inputMode = 'background';
+        console.log('✅ [DesktopType] Text typed using background CGEvent process targeting');
+      } else {
+        console.warn(
+          '⚠️  [DesktopType] Background typing unavailable; falling back to foreground automation.'
+        );
+        await sendAutocompleteEscape('before');
         await this.desktopService.type(processedText, delay);
+        await sendAutocompleteEscape('after');
+        method = this.desktopService.getAutomationMethod();
+        console.log(`✅ [DesktopType] Text typed using ${method}`);
+      }
 
-        // Send Escape after typing if dismissAutocomplete is enabled
-        if (dismissAutocomplete) {
-          console.log(`⌨️  [AppType] Sending Escape after typing to dismiss autocomplete`);
-          try {
-            await new Promise(resolve => setTimeout(resolve, 100));
-            await this.sendEscapeKey(bundleId);
-          } catch (error: any) {
-            console.warn(
-              `⚠️  [AppType] Failed to send Escape after typing:`,
-              error?.message || error
-            );
-          }
-        }
-
-        const method = this.desktopService.getAutomationMethod();
-        console.log(`✅ [AppType] Text typed using ${method}`);
-
-        // Capture app frame after typing
-        await this.captureAppFrameAfterAction(context, {
-          bundleId,
-          windowId,
-          appName,
-          windowName: targetWindow?.title,
-        });
-
-        return method;
+      // Capture app frame after typing
+      await this.captureAppFrameAfterAction(context, {
+        bundleId,
+        windowId,
+        appName,
+        windowName: targetWindow?.title,
       });
 
       windowBounds = targetWindow?.bounds ?? windowBounds;
@@ -266,13 +256,11 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
           (windowBounds
             ? `**Window Bounds:** x=${windowBounds.x}, y=${windowBounds.y}, width=${windowBounds.width}, height=${windowBounds.height}\n`
             : '') +
-          (windowFocused ? `**Window Focused:** Yes\n` : '') +
           `**Length:** ${text.length} characters\n` +
           `**Method:** ${method}\n` +
+          `**Input Mode:** ${inputMode === 'background' ? 'Background (no focus change)' : 'Foreground event stream'}\n` +
           (reason ? `**Reason:** ${reason}\n` : '') +
           `${delay > 0 ? `**Delay:** ${delay}ms per character\n` : ''}` +
-          `\n✨ **Focus preserved** - User's current window restored after typing` +
-          (windowFocused ? `\n🔍 Target window was brought to front before typing` : '') +
           {
             bundleId,
             appBundleId: bundleId,
@@ -280,9 +268,9 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
             text, // Add the actual text for annotation
             textLength: text.length,
             method,
+            inputMode,
             delay,
             windowId: originalWindowId ?? windowId,
-            windowFocused,
             windowBounds,
             windowTitle: targetWindow?.title,
             timestamp: new Date().toISOString(),
@@ -298,6 +286,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
           text, // Add the text to the action metadata
           source,
           reason,
+          inputMode,
         }
       );
 
@@ -322,7 +311,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
           try {
             annotatedWindow = await this.desktopService.getWindowById(windowId, bundleId);
           } catch (error) {
-            console.warn('⚠️  [AppType] Failed to get target window:', error);
+            console.warn('⚠️  [DesktopType] Failed to get target window:', error);
           }
 
           const appStreamId = deriveDesktopStreamId(context.sessionId, {
@@ -375,21 +364,21 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
                   toolResult: successResult,
                 });
                 console.log(
-                  `✅ [AppType] Annotated desktop stream ${desktopStreamId} for display ${targetDisplay.id}`
+                  `✅ [DesktopType] Annotated desktop stream ${desktopStreamId} for display ${targetDisplay.id}`
                 );
               }
             } catch (error) {
-              console.warn('⚠️  [AppType] Failed to annotate desktop stream:', error);
+              console.warn('⚠️  [DesktopType] Failed to annotate desktop stream:', error);
             }
           }
         } catch (error) {
-          console.warn('⚠️  [AppType] Failed to annotate live stream:', error);
+          console.warn('⚠️  [DesktopType] Failed to annotate live stream:', error);
         }
       }
 
       return successResult;
     } catch (error: any) {
-      console.error(`❌ [AppType] Error:`, error);
+      console.error(`❌ [DesktopType] Error:`, error);
 
       let errorMessage = error.message || ERROR_MESSAGES.TYPE_FAILED;
 
@@ -411,16 +400,72 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
   /**
    * Send Escape key to dismiss autocomplete popups
    */
-  private async sendEscapeKey(bundleId?: string | null): Promise<void> {
+  private async typeUsingBackgroundProcess(
+    pid: number,
+    segments: ReturnType<AppleScriptTextProcessor['splitTextWithSpecialKeys']>,
+    delay: number
+  ): Promise<void> {
+    for (const segment of segments) {
+      if (segment.type === 'text') {
+        if (!segment.value) {
+          continue;
+        }
+        const result = await this.desktopService.typeToProcess(pid, segment.value, {
+          charDelayMs: delay,
+        });
+        if (!result.success) {
+          throw new Error(result.error || 'Background typing failed');
+        }
+      } else if (segment.type === 'key') {
+        const keyCode = segment.keyCode ?? 36;
+        const modifierSet = segment.modifiers ?? [];
+        const sendResult = await this.desktopService.sendKeyToProcess(pid, keyCode, {
+          shift: modifierSet.includes('shift'),
+          control: modifierSet.includes('control'),
+          option: modifierSet.includes('option'),
+          command: modifierSet.includes('command'),
+        });
+        if (!sendResult.success) {
+          throw new Error(sendResult.error || `Failed to send ${segment.value} key`);
+        }
+        if (delay > 0) {
+          await new Promise(resolve => setTimeout(resolve, delay));
+        }
+      }
+    }
+  }
+
+  /**
+   * Send Escape key to dismiss autocomplete popups
+   */
+  private async sendEscapeKey(options: { bundleId?: string | null; pid?: number | null }): Promise<
+    void
+  > {
+    const { bundleId, pid } = options;
+
+    if (pid) {
+      try {
+        const result = await this.desktopService.sendKeyToProcess(pid, 53);
+        if (result.success) {
+          return;
+        }
+        console.warn(
+          `⚠️  [DesktopType] Background Escape key failed: ${result.error || 'unknown error'}`
+        );
+      } catch (error) {
+        console.warn('⚠️  [DesktopType] Failed to send Escape key in background:', error);
+      }
+    }
+
     if (!bundleId) {
-      console.warn('⚠️  [AppType] Cannot send Escape key without a bundleId context');
+      console.warn('⚠️  [DesktopType] Cannot send Escape key without a bundleId context');
       return;
     }
 
     try {
       await this.desktopService.pressKey({ key: 'escape', bundleId });
     } catch (error) {
-      console.warn('⚠️  [AppType] Failed to send Escape key:', error);
+      console.warn('⚠️  [DesktopType] Failed to send Escape key:', error);
     }
   }
 }

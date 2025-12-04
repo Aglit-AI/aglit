@@ -22,7 +22,6 @@ import { ClickTool } from './tools/click';
 import { CloseBrowserTool } from './tools/close-browser';
 import { ElectronLogsTool } from './tools/electron-logs';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript';
-import { FocusBrowserTool } from './tools/focus-browser';
 import { ListTabsTool } from './tools/list-tabs';
 import { ListBrowsersTool } from './tools/list-browsers';
 
@@ -45,7 +44,6 @@ import { SwitchTabTool } from './tools/switch-tab';
 import { TypeTool } from './tools/type';
 import { ViewBrowserLogsTool } from './tools/view-logs';
 import { BrowserViewTool } from './tools/view-browser';
-import { SetInputFilesTool } from './tools/set-input-files';
 // Debugger tools
 import { DebuggerListScriptsTool } from './tools/debugger-list-scripts';
 import { DebuggerGetScriptSourceTool } from './tools/debugger-get-script-source';
@@ -116,10 +114,8 @@ export class BrowserProvider {
       MovePointerTool,
       ScrollTool,
       TypeTool,
-      SetInputFilesTool,
       CloseBrowserTool,
       ExecuteJavaScriptTool,
-      FocusBrowserTool,
       // Tab management helpers
       ListTabsTool,
       ListBrowsersTool,

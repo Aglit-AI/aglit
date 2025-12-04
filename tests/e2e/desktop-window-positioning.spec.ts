@@ -67,12 +67,12 @@ test.describe('Desktop window positioning and menu selection', () => {
           systemPrompt:
             'Specialist for testing desktop window positioning and menu automation tools.',
           toolIds: [
-            'p1_app_open',
-            'p1_app_visual_analysis',
-            'p1_app_set_bounds',
-            'p1_app_select_menu',
-            'p1_app_click',
-            'p1_app_menu_structure',
+            'p1_desktop_open',
+            'p1_desktop_visual_analysis',
+            'p1_desktop_set_bounds',
+            'p1_desktop_select_menu',
+            'p1_desktop_click',
+            'p1_desktop_menu_structure',
           ],
         }),
       });
@@ -88,7 +88,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_app_open',
+        toolName: 'p1_desktop_open',
         args: {
           bundleId: freecadBundleId,
           appName: FREECAD_APP_NAME,
@@ -109,7 +109,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_app_visual_analysis',
+        toolName: 'p1_desktop_visual_analysis',
         args: { bundleId: freecadBundleId, format: 'png' },
       });
 
@@ -135,7 +135,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_app_set_bounds',
+        toolName: 'p1_desktop_set_bounds',
         args: {
           bundleId: freecadBundleId,
           windowId: windowId,
@@ -162,7 +162,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_app_visual_analysis',
+        toolName: 'p1_desktop_visual_analysis',
         args: { bundleId: freecadBundleId, format: 'png' },
       });
 
@@ -181,7 +181,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_app_click',
+        toolName: 'p1_desktop_click',
         args: {
           bundleId: freecadBundleId,
           windowId: windowId,
@@ -204,7 +204,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_app_menu_structure',
+        toolName: 'p1_desktop_menu_structure',
         args: {
           bundleId: freecadBundleId,
           maxDepth: 2,
@@ -221,7 +221,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_app_select_menu',
+        toolName: 'p1_desktop_select_menu',
         args: {
           bundleId: freecadBundleId,
           menuPath: ['File', 'Open...'],
@@ -288,9 +288,9 @@ test.describe('Desktop window positioning and menu selection', () => {
           name: testAgentName,
           systemPrompt: 'Specialist for testing window resizing.',
           toolIds: [
-            'p1_app_open',
-            'p1_app_visual_analysis',
-            'p1_app_set_bounds',
+            'p1_desktop_open',
+            'p1_desktop_visual_analysis',
+            'p1_desktop_set_bounds',
           ],
         }),
       });
@@ -304,7 +304,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_app_open',
+        toolName: 'p1_desktop_open',
         args: {
           bundleId: freecadBundleId,
           waitForLaunch: true,
@@ -319,7 +319,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_app_visual_analysis',
+        toolName: 'p1_desktop_visual_analysis',
         args: { bundleId: freecadBundleId },
       });
 
@@ -336,7 +336,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_app_set_bounds',
+        toolName: 'p1_desktop_set_bounds',
         args: {
           bundleId: freecadBundleId,
           windowId: windowId,
@@ -360,7 +360,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_app_visual_analysis',
+        toolName: 'p1_desktop_visual_analysis',
         args: { bundleId: freecadBundleId },
       });
 

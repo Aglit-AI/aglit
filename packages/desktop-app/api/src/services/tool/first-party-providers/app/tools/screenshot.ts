@@ -5,17 +5,17 @@ import { BaseDesktopTool, extractReasonFromArgs } from '../../desktop/base-deskt
 import { DesktopService } from '../../../../core/desktop-service';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 
-export class AppScreenshotTool extends BaseDesktopTool {
+export class DesktopScreenshotTool extends BaseDesktopTool {
   constructor(desktopService: DesktopService) {
     super(desktopService);
   }
 
   get id(): string {
-    return 'p1_app_screenshot';
+    return 'p1_desktop_screenshot';
   }
 
   get name(): string {
-    return 'p1_app_screenshot';
+    return 'p1_desktop_screenshot';
   }
 
   get displayName(): string {
@@ -196,7 +196,7 @@ export class AppScreenshotTool extends BaseDesktopTool {
         content,
       };
     } catch (error: any) {
-      console.error('❌ [AppScreenshot] Error:', error);
+      console.error('❌ [DesktopScreenshot] Error:', error);
       const message =
         error?.message && typeof error.message === 'string'
           ? error.message

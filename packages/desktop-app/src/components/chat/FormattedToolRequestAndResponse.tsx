@@ -112,11 +112,11 @@ const TOOLS_WITH_FORMATTED_VIEW = new Set<string>([
   'p1_desktop_scroll',
   'p1_desktop_drag',
   'p1_desktop_move_cursor',
-  'p1_app_view',
-  'p1_app_screenshot',
-  'p1_app_click',
-  'p1_app_type',
-  'p1_app_scroll',
+  'p1_desktop_view',
+  'p1_desktop_screenshot',
+  'p1_desktop_click',
+  'p1_desktop_type',
+  'p1_desktop_scroll',
 ]);
 
 export const hasFormattedView = (execution: ToolExecutionRecord): boolean => {
@@ -406,8 +406,8 @@ function FormattedToolRequestAndResponseComponent({
       );
 
     // App Tools
-    case 'p1_app_view':
-    case 'p1_app_screenshot': {
+    case 'p1_desktop_view':
+    case 'p1_desktop_screenshot': {
       const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
       const meta = (
         result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
@@ -423,7 +423,7 @@ function FormattedToolRequestAndResponseComponent({
       );
     }
 
-    case 'p1_app_click': {
+    case 'p1_desktop_click': {
       const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
       const meta = (
         result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
@@ -440,7 +440,7 @@ function FormattedToolRequestAndResponseComponent({
       );
     }
 
-    case 'p1_app_type': {
+    case 'p1_desktop_type': {
       const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
       const meta = (
         result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
@@ -456,7 +456,7 @@ function FormattedToolRequestAndResponseComponent({
       );
     }
 
-    case 'p1_app_scroll': {
+    case 'p1_desktop_scroll': {
       const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
       const meta = (
         result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined

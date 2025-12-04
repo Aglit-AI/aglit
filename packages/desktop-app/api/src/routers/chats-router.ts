@@ -1120,6 +1120,18 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       );
     }
 
+    try {
+      await agentManagementService.rejectPendingApprovalsForSession(
+        sessionId,
+        'Session stopped before pending tool approvals were resolved.'
+      );
+    } catch (error) {
+      console.warn(
+        `⚠️ [ChatsRouter] Failed to reject pending approvals for session ${sessionId}:`,
+        error
+      );
+    }
+
     const waitForExitPromise = (async () => {
       try {
         const finished = await waitForSessionCompletion(sessionId, 10000);

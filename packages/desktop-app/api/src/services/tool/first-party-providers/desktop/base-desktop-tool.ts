@@ -258,31 +258,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     // Optimize: Check for existence of the window first to avoid expensive capture if it's gone
     // But we just enumerated, so it should be there.
 
-    if (!allowFocus) {
-      const numericWindowId =
-        typeof window.id === 'number' && Number.isFinite(window.id)
-          ? window.id
-          : typeof window.numericId === 'number' && Number.isFinite(window.numericId)
-            ? window.numericId
-            : null;
-      let isFrontmost = window.isFrontmost;
-      if (isFrontmost !== true && Number.isFinite(numericWindowId) && bundleId) {
-        try {
-          const latest = await this.desktopService.getWindowById(Number(numericWindowId), bundleId);
-          if (latest && typeof latest.isFrontmost === 'boolean') {
-            isFrontmost = latest.isFrontmost;
-          }
-        } catch (lookupError) {
-          console.warn('⚠️ [DesktopTool] Unable to refresh window focus state:', lookupError);
-        }
-      }
-      if (isFrontmost !== true) {
-        throw new Error(
-          'Bring the target window to the foreground before capturing. Only App View may auto-focus windows.'
-        );
-      }
-    }
-
     const captureStart = performance.now();
     await this.desktopService.desktopCapturerService.captureWindowScreenshot(
       {

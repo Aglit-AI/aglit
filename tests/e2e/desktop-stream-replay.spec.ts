@@ -36,7 +36,7 @@ test.describe('Desktop stream replay', () => {
         baseUrl,
         agentId: AGENT_ID,
         sessionId,
-        toolName: 'p1_app_open',
+        toolName: 'p1_desktop_open',
         args: {
           bundleId: TEXTEDIT_BUNDLE_ID,
           waitForLaunch: true,
@@ -50,7 +50,7 @@ test.describe('Desktop stream replay', () => {
         baseUrl,
         agentId: AGENT_ID,
         sessionId,
-        toolName: 'p1_app_visual_analysis',
+        toolName: 'p1_desktop_visual_analysis',
         args: {
           bundleId: TEXTEDIT_BUNDLE_ID,
         },

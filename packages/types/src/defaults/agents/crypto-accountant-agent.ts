@@ -120,7 +120,7 @@ export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
     'p1_terminal_close_terminal',
 
     // Desktop tools for opening generated files
-    'p1_app_open',
+    'p1_desktop_open',
     'p1_desktop_get_displays',
   ] as ToolId[],
 };
