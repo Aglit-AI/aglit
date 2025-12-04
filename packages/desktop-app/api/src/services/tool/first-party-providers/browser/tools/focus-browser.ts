@@ -3,13 +3,17 @@ import { inject, singleton } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
+import { DesktopService } from '../../../../core/desktop-automation-service';
 
 /**
  * Focus browser tool - brings browser window to foreground
  */
 @singleton()
 export class FocusBrowserTool extends BaseBrowserTool {
-  constructor(@inject('BrowserService') browserService: BrowserService) {
+  constructor(
+    @inject('BrowserService') browserService: BrowserService,
+    @inject(DesktopService) private readonly desktopService: DesktopService
+  ) {
     super(browserService);
   }
 
@@ -78,26 +82,22 @@ export class FocusBrowserTool extends BaseBrowserTool {
 
       console.log(`🎯 [FocusBrowser] Bringing browser to foreground: ${sessionId}`);
 
-      // For macOS, use osascript to bring browser to foreground
-      if (process.platform === 'darwin') {
-        const { execSync } = require('child_process');
-
-        if (session.runtime === 'chrome') {
-          // Focus Chrome/Chromium
-          execSync('osascript -e \'tell application "Google Chrome" to activate\'', {
-            stdio: 'ignore',
-          });
-        } else if (session.runtime === 'electron') {
-          // Focus Electron app
-          if (session.electronApp) {
-            const windows = await session.electronApp.windows();
-            if (windows.length > 0) {
-              await windows[0].evaluate(() => {
-                (window as any).electronAPI?.focusWindow?.();
-              });
-            }
+      if (session.runtime === 'chrome') {
+        const focused = await this.focusBrowserWindowByPid(session.browserPid);
+        if (!focused && typeof session.page?.bringToFront === 'function') {
+          await session.page.bringToFront().catch(() => undefined);
+        }
+      } else if (session.runtime === 'electron') {
+        if (session.electronApp) {
+          const windows = await session.electronApp.windows();
+          if (windows.length > 0) {
+            await windows[0].evaluate(() => {
+              (window as any).electronAPI?.focusWindow?.();
+            });
           }
         }
+      } else if (typeof session.page?.bringToFront === 'function') {
+        await session.page.bringToFront().catch(() => undefined);
       }
 
       const result: CallToolResult = {
@@ -142,6 +142,29 @@ export class FocusBrowserTool extends BaseBrowserTool {
         sessionId,
         skipAutomaticCapture: true,
       };
+    }
+  }
+
+  private async focusBrowserWindowByPid(browserPid?: number): Promise<boolean> {
+    if (!browserPid) {
+      return false;
+    }
+
+    try {
+      const windows = await this.desktopService.getWindows();
+      const targetWindow = windows.find(window => window.ownerProcessId === browserPid);
+      if (!targetWindow) {
+        return false;
+      }
+
+      return await this.desktopService.focusWindow(
+        targetWindow.bundleId,
+        targetWindow.id,
+        targetWindow.ownerName || 'Browser'
+      );
+    } catch (error) {
+      console.warn('⚠️ [FocusBrowser] Failed to focus browser via desktop service:', error);
+      return false;
     }
   }
 }

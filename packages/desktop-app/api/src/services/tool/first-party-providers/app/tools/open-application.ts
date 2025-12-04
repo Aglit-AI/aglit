@@ -8,6 +8,10 @@ import { DesktopWindow } from '../../desktop/types';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
+const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+const escapeSingleQuotes = (value: string): string => value.replace(/'/g, "'\\''");
+const escapeDoubleQuotes = (value: string): string => value.replace(/"/g, '\\"');
 
 /**
  * Tool for opening macOS applications by bundle ID or app name.
@@ -151,8 +155,8 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
         return result;
       }
 
-      // Fallback to a direct AppleScript invocation when the automation backend is unavailable
-      return await this.openWithAppleScript({
+      // Fallback to a direct shell invocation when the automation backend is unavailable
+      return await this.openWithShellFallback({
         bundleId: resolvedBundleId,
         appName: resolvedAppName,
         waitForLaunch,
@@ -167,7 +171,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
     }
   }
 
-  private async openWithAppleScript(options: {
+  private async openWithShellFallback(options: {
     bundleId: string | null;
     appName: string | null;
     waitForLaunch: boolean;
@@ -176,58 +180,28 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
     context?: ToolExecutionContext;
     automationMessage?: string | null;
   }): Promise<CallToolResult> {
-    const { bundleId, appName, activateApp, context, automationMessage } = options;
-    const timeoutMs = Math.max(options.timeoutMs ?? 2000, 1000);
-
-    let resolvedBundleId = bundleId ? bundleId.trim() : null;
-    let resolvedAppName = appName ? appName.trim() : null;
+    const { waitForLaunch, activateApp, timeoutMs, context, automationMessage } = options;
+    let resolvedBundleId = options.bundleId?.trim() ?? null;
+    let resolvedAppName = options.appName?.trim() ?? null;
     const identifier = resolvedBundleId || resolvedAppName || 'Application';
-
-    if (!resolvedBundleId && resolvedAppName) {
-      const resolveStart = Date.now();
-      try {
-        const { stdout } = await execAsync(
-          `osascript -e 'id of application "${this.escapeForAppleScript(resolvedAppName)}"'`
-        );
-        resolvedBundleId = stdout.trim() || null;
-        console.log(`[PERF] open_app: Bundle ID resolution took ${Date.now() - resolveStart}ms`);
-      } catch {
-        console.warn(`[AppOpenApplicationTool] Could not resolve bundle ID for ${resolvedAppName}`);
-      }
-    } else if (resolvedBundleId && !resolvedAppName) {
-      const resolveStart = Date.now();
-      try {
-        const { stdout } = await execAsync(
-          `osascript -e 'tell application id "${this.escapeForAppleScript(resolvedBundleId)}" to get name'`
-        );
-        resolvedAppName = stdout.trim() || resolvedBundleId;
-        console.log(`[PERF] open_app: App name resolution took ${Date.now() - resolveStart}ms`);
-      } catch {
-        resolvedAppName = resolvedBundleId;
-      }
-    }
-
-    if (!resolvedBundleId && !resolvedAppName) {
-      throw new Error('Either bundleId or appName must be provided');
-    }
 
     const openArgs: string[] = [];
     if (!activateApp) {
       openArgs.push('-g');
     }
-
     if (resolvedBundleId) {
       openArgs.push('-b', resolvedBundleId);
     } else if (resolvedAppName) {
       openArgs.push('-a', resolvedAppName);
+    } else {
+      throw new Error('Either bundleId or appName must be provided');
     }
 
-    // Remove quarantine attribute to bypass Gatekeeper "downloaded from Internet" prompts
     if (resolvedAppName) {
       try {
-        // Try to find the app path and remove quarantine
+        const escapedName = escapeDoubleQuotes(resolvedAppName);
         const { stdout: appPath } = await execAsync(
-          `mdfind "kMDItemKind == 'Application'" -name "${this.escapeForAppleScript(resolvedAppName)}" | head -1`
+          `mdfind "kMDItemKind == 'Application'" -name "${escapedName}" | head -1`
         );
         const trimmedPath = appPath.trim();
         if (trimmedPath && trimmedPath.endsWith('.app')) {
@@ -238,9 +212,9 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
       }
     } else if (resolvedBundleId) {
       try {
-        // Find app by bundle ID and remove quarantine
+        const escapedBundle = escapeSingleQuotes(resolvedBundleId);
         const { stdout: appPath } = await execAsync(
-          `mdfind "kMDItemCFBundleIdentifier == '${this.escapeForAppleScript(resolvedBundleId)}'" | head -1`
+          `mdfind "kMDItemCFBundleIdentifier == '${escapedBundle}'" | head -1`
         );
         const trimmedPath = appPath.trim();
         if (trimmedPath && trimmedPath.endsWith('.app')) {
@@ -268,39 +242,43 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
       });
     }
 
-    // Note: Launch verification is already done by MacOSDesktopAutomation.openApplication()
-    // when it's available. This fallback path is only used when automation is unavailable.
-    // We assume success here since the 'open' command succeeded without errors.
+    const pollStart = Date.now();
+    const pollResult = await this.pollForApplicationWindows({
+      bundleId: resolvedBundleId,
+      appName: resolvedAppName,
+      waitForLaunch,
+      timeoutMs,
+    });
+    console.log(
+      `[PERF] open_app: Fallback window polling completed in ${Date.now() - pollStart}ms (found ${pollResult.windows.length} windows)`
+    );
 
-    // Fetch windows once and cache for reuse
-    let cachedWindows = null;
-    if (resolvedBundleId) {
-      const windowsStart = Date.now();
+    resolvedBundleId = pollResult.resolvedBundleId ?? resolvedBundleId;
+    resolvedAppName = pollResult.resolvedAppName ?? resolvedAppName;
+    const cachedWindows = pollResult.windows.length > 0 ? pollResult.windows : null;
+
+    if (activateApp && cachedWindows && cachedWindows.length > 0) {
       try {
-        cachedWindows = await this.desktopService.getWindows(resolvedBundleId);
-        console.log(
-          `[PERF] open_app: getWindows (fallback) completed in ${Date.now() - windowsStart}ms (found ${cachedWindows.length} windows)`
+        await this.desktopService.focusWindow(
+          cachedWindows[0].bundleId,
+          cachedWindows[0].id,
+          cachedWindows[0].ownerName || resolvedAppName || identifier
         );
       } catch (error) {
-        console.warn('[AppOpenApplicationTool] Failed to get windows:', error);
+        console.warn('[AppOpenApplicationTool] Focus attempt failed:', error);
       }
     }
 
     let frontmost: boolean | null = null;
     if (activateApp) {
       const frontmostStart = Date.now();
-      try {
-        frontmost = await this.isFrontmostProcess({
-          bundleId: resolvedBundleId,
-          appName: resolvedAppName ?? identifier,
-        });
-        console.log(
-          `[PERF] open_app: isFrontmostProcess check took ${Date.now() - frontmostStart}ms (frontmost: ${frontmost})`
-        );
-      } catch (error) {
-        console.warn('[AppOpenApplicationTool] Frontmost process check failed:', error);
-        frontmost = null;
-      }
+      frontmost = await this.isFrontmostProcess({
+        bundleId: resolvedBundleId,
+        appName: resolvedAppName ?? identifier,
+      });
+      console.log(
+        `[PERF] open_app: isFrontmostProcess check took ${Date.now() - frontmostStart}ms (frontmost: ${frontmost})`
+      );
     }
 
     const responseStart = Date.now();
@@ -308,17 +286,16 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
       bundleId: resolvedBundleId,
       appName: resolvedAppName ?? identifier,
       activateApp,
-      launchConfirmed: true, // Assuming success since 'open' command succeeded
+      launchConfirmed: pollResult.launchConfirmed,
       frontmost,
       context,
-      message: automationMessage ?? undefined,
+      message: automationMessage ?? (pollResult.timedOut ? 'Application launch timed out' : undefined),
       cachedWindows,
     });
     console.log(
       `[PERF] open_app: buildSuccessResponse (fallback path) took ${Date.now() - responseStart}ms`
     );
 
-    // Add action field for live stream annotation
     const openAppName = resolvedAppName ?? resolvedBundleId ?? 'app';
     result._meta = {
       ...result._meta,
@@ -326,7 +303,6 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
       toolReason: `Open ${openAppName}`,
     };
 
-    // Annotate live stream with open action
     if (context?.agentId && context?.sessionId && resolvedBundleId) {
       const streamStart = Date.now();
       try {
@@ -342,95 +318,83 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
         const agentId = context.agentId;
         const sessionId = context.sessionId;
 
-        // Get windows for the newly opened app (use cached if available from fallback path)
-        try {
-          let windows;
-          if (cachedWindows) {
-            console.log(
-              `[PERF] open_app: Reusing cached windows (${cachedWindows.length} windows)`
-            );
-            windows = cachedWindows;
-          } else {
-            const windowsStart = Date.now();
-            windows = await this.desktopService.getWindows(resolvedBundleId);
-            console.log(
-              `[PERF] open_app: getWindows completed in ${Date.now() - windowsStart}ms (found ${windows.length} windows)`
-            );
+        let windows: DesktopWindow[] = [];
+        if (cachedWindows) {
+          windows = cachedWindows;
+        } else {
+          const windowsStart = Date.now();
+          windows = await this.desktopService.getWindows(resolvedBundleId);
+          console.log(
+            `[PERF] open_app: getWindows completed in ${Date.now() - windowsStart}ms (found ${windows.length} windows)`
+          );
+        }
+
+        const contentFallback: CallToolResult['content'] =
+          result.content && result.content.length > 0
+            ? result.content
+            : [
+                {
+                  type: 'text',
+                  text: `Opened ${resolvedAppName ?? resolvedBundleId ?? 'application'}`,
+                },
+              ];
+
+        const baseToolResult: CallToolResult = {
+          ...result,
+          content: contentFallback,
+          _meta: {
+            ...(result._meta ?? {}),
+          },
+        };
+
+        const annotationTasks = windows.map(async window => {
+          if (!window.id) {
+            console.warn(`⚠️ [AppOpenApplication] Skipping window with no ID`);
+            return;
           }
 
-          const contentFallback: CallToolResult['content'] =
-            result.content && result.content.length > 0
-              ? result.content
-              : [
-                  {
-                    type: 'text',
-                    text: `Opened ${resolvedAppName ?? resolvedBundleId ?? 'application'}`,
-                  },
-                ];
+          const streamId = deriveDesktopStreamId(sessionId, {
+            bundleId: resolvedBundleId,
+            windowId: window.id,
+            metadata: baseToolResult._meta,
+          });
 
-          const baseToolResult: CallToolResult = {
-            ...result,
-            content: contentFallback,
-            _meta: {
-              ...(result._meta ?? {}),
-            },
-          };
-
-          const annotationTasks = windows.map(async window => {
-            if (!window.id) {
-              console.warn(`⚠️ [AppOpenApplication] Skipping window with no ID`);
-              return;
-            }
-
-            const streamId = deriveDesktopStreamId(sessionId, {
-              bundleId: resolvedBundleId,
-              windowId: window.id,
-              metadata: baseToolResult._meta,
-            });
-
-            // Kick off an initial frame capture, but don't block the tool completion on it
-            void this.desktopService
-              .captureAppFrame({
-                agentId,
-                sessionId,
-                streamId,
-                bundleId: resolvedBundleId,
-                windowId: window.id,
-                appName: resolvedAppName || undefined,
-                windowName: window.title,
-              })
-              .catch(captureError => {
-                console.warn(
-                  '⚠️ [AppOpenApplication] Failed to capture initial frame for app stream:',
-                  captureError
-                );
-              });
-
-            await streamControllerService.annotateStreamAction({
+          void this.desktopService
+            .captureAppFrame({
               agentId,
               sessionId,
               streamId,
-              streamType: 'app',
-              toolResult: {
-                ...baseToolResult,
-                _meta: {
-                  ...result._meta,
-                  windowTitle: window.title,
-                },
-              },
+              bundleId: resolvedBundleId,
+              windowId: window.id,
+              appName: resolvedAppName || undefined,
+              windowName: window.title,
+            })
+            .catch(captureError => {
+              console.warn(
+                '⚠️ [AppOpenApplication] Failed to capture initial frame for app stream:',
+                captureError
+              );
             });
-          });
 
-          await Promise.all(annotationTasks);
-          console.log(
-            `[PERF] open_app: Stream annotation completed in ${Date.now() - streamStart}ms`
-          );
-        } catch (error: any) {
-          console.warn(
-            `⚠️ [AppOpenApplication] Could not get windows for annotation:`,
-            error?.message || error
-          );
-        }
+          await streamControllerService.annotateStreamAction({
+            agentId,
+            sessionId,
+            streamId,
+            streamType: 'app',
+            toolResult: {
+              ...baseToolResult,
+              _meta: {
+                ...result._meta,
+                windowTitle: window.title,
+              },
+            },
+          });
+        });
+
+        await Promise.all(annotationTasks);
+        console.log(
+          `[PERF] open_app: Stream annotation completed in ${Date.now() - streamStart}ms`
+        );
       } catch (error: any) {
         console.warn(
           `⚠️ [AppOpenApplication] Failed to annotate live stream:`,
@@ -553,8 +517,93 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
     };
   }
 
-  private escapeForAppleScript(value: string): string {
-    return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  private async pollForApplicationWindows(options: {
+    bundleId: string | null;
+    appName: string | null;
+    waitForLaunch: boolean;
+    timeoutMs: number;
+  }): Promise<{
+    windows: DesktopWindow[];
+    resolvedBundleId: string | null;
+    resolvedAppName: string | null;
+    launchConfirmed: boolean;
+    timedOut: boolean;
+  }> {
+    const deadline = Date.now() + Math.max(options.timeoutMs, 500);
+    let attempt = 0;
+    let resolvedBundleId = options.bundleId;
+    let resolvedAppName = options.appName;
+
+    while (true) {
+      const info = await this.findApplicationWindows({
+        bundleId: resolvedBundleId,
+        appName: resolvedAppName,
+      });
+      resolvedBundleId = info.resolvedBundleId;
+      resolvedAppName = info.resolvedAppName;
+
+      if (info.windows.length > 0 || !options.waitForLaunch) {
+        return {
+          windows: info.windows,
+          resolvedBundleId,
+          resolvedAppName,
+          launchConfirmed: info.windows.length > 0,
+          timedOut: options.waitForLaunch && info.windows.length === 0,
+        };
+      }
+
+      if (Date.now() >= deadline) {
+        return {
+          windows: [],
+          resolvedBundleId,
+          resolvedAppName,
+          launchConfirmed: false,
+          timedOut: true,
+        };
+      }
+
+      const delay = Math.min(50 * Math.pow(2, attempt), 500);
+      attempt += 1;
+      await wait(delay);
+    }
+  }
+
+  private async findApplicationWindows(options: {
+    bundleId: string | null;
+    appName: string | null;
+  }): Promise<{
+    windows: DesktopWindow[];
+    resolvedBundleId: string | null;
+    resolvedAppName: string | null;
+  }> {
+    const normalizedBundleId = options.bundleId?.trim() || null;
+    const normalizedAppName = options.appName?.trim() || null;
+
+    try {
+      if (normalizedBundleId) {
+        const windows = await this.desktopService.getWindows(normalizedBundleId);
+        const resolvedAppName = windows[0]?.ownerName ?? normalizedAppName;
+        return { windows, resolvedBundleId: normalizedBundleId, resolvedAppName };
+      }
+
+      if (normalizedAppName) {
+        const allWindows = await this.desktopService.getWindows();
+        const matches = allWindows.filter(window =>
+          window.ownerName?.toLowerCase() === normalizedAppName.toLowerCase()
+        );
+        const resolvedBundleId = matches[0]?.bundleId ?? null;
+        const resolvedAppName = matches[0]?.ownerName ?? normalizedAppName;
+        return { windows: matches, resolvedBundleId, resolvedAppName };
+      }
+    } catch (error) {
+      console.warn('[AppOpenApplicationTool] Failed to enumerate windows:', error);
+    }
+
+    return {
+      windows: [],
+      resolvedBundleId: normalizedBundleId,
+      resolvedAppName: normalizedAppName,
+    };
   }
 
   private async isFrontmostProcess(options: {
@@ -562,28 +611,30 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
     appName?: string | null;
   }): Promise<boolean | null> {
     const bundleId = options.bundleId?.trim();
-    const appName = options.appName?.trim();
+    const appName = options.appName?.trim()?.toLowerCase();
 
     if (!bundleId && !appName) {
       return null;
     }
 
-    // Fallback: check by app name using AppleScript (less reliable)
-    if (appName) {
-      const script = `tell application "System Events" to (name of (process 1 whose frontmost is true))`;
-      try {
-        const { stdout } = await execAsync(`osascript -e '${script.replace(/'/g, "'\\''")}'`);
-        const frontmostAppName = stdout.trim();
-        if (frontmostAppName.length === 0) {
-          return null;
-        }
-        return frontmostAppName.toLowerCase() === appName.toLowerCase();
-      } catch (error) {
-        console.warn('[AppOpenApplicationTool] Frontmost name check failed:', error);
+    try {
+      const frontmostWindow = await this.desktopService.getFrontmostWindow();
+      if (!frontmostWindow) {
         return null;
       }
-    }
 
-    return null;
+      if (bundleId && frontmostWindow.bundleId) {
+        return frontmostWindow.bundleId === bundleId;
+      }
+
+      if (appName && frontmostWindow.ownerName) {
+        return frontmostWindow.ownerName.toLowerCase() === appName;
+      }
+
+      return null;
+    } catch (error) {
+      console.warn('[AppOpenApplicationTool] Frontmost process check failed:', error);
+      return null;
+    }
   }
 }

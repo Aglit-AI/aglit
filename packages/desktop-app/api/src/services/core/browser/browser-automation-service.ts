@@ -1,3 +1,5 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import type { LiveStreamController } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 
@@ -17,6 +19,7 @@ import {
   BrowserToolMetadata,
   BrowserConsoleLogSnapshot,
   BrowserNavigationResult,
+  BrowserSessionPathDetails,
   ElectronLogEntry,
   PlaywrightBrowserProvider,
 } from './playwright-browser-provider';
@@ -36,6 +39,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   private readonly storageManagerRef: FileStorageManager;
   private readonly desktopProvider: DesktopAutomationBrowserProvider;
   private readonly browserProfileServiceRef: BrowserProfileService;
+  private readonly windowManagementServiceRef: WindowManagementService;
   private readonly desktopSessions: Map<string, DesktopSessionRecord>;
   private readonly desktopSessionsByWindowId: Map<string, string>;
 
@@ -57,6 +61,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     this.storageManagerRef = storageManager;
     this.desktopProvider = desktopProvider;
     this.browserProfileServiceRef = browserProfileService;
+    this.windowManagementServiceRef = windowManagementService;
     this.desktopSessions = new Map();
     this.desktopSessionsByWindowId = new Map();
   }
@@ -220,6 +225,128 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     };
   }
 
+  private resolveDesktopSharedPath(hostPath?: string | null): string {
+    if (!hostPath) {
+      return 'Unavailable';
+    }
+
+    const normalizedHost = path.resolve(hostPath);
+    const userDataRoot = path.resolve(this.storageManagerRef.userDataPath);
+    if (normalizedHost.startsWith(userDataRoot)) {
+      const relative = path.relative(userDataRoot, normalizedHost).split(path.sep).join('/');
+      return relative ? `~/.aglit-ai/${relative}` : '~/.aglit-ai';
+    }
+
+    return normalizedHost;
+  }
+
+  private findFirstExistingPath(candidates: string[]): string | undefined {
+    for (const candidate of candidates) {
+      if (candidate && fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+    return undefined;
+  }
+
+  private buildDesktopSessionPaths(sessionPath: string): BrowserSessionPathDetails {
+    const screenshotHost = this.findFirstExistingPath([
+      path.join(sessionPath, 'screenshots', 'latest.jpg'),
+      path.join(sessionPath, 'screenshots', 'latest.png'),
+      path.join(sessionPath, 'latest-screenshot.jpg'),
+      path.join(sessionPath, 'latest-screenshot.png'),
+    ]);
+
+    const hostNetworkPath = path.join(sessionPath, 'network-requests');
+    const hostConsolePath = path.join(sessionPath, 'console-logs.json');
+    const hostActionsPath = path.join(sessionPath, 'user-actions.json');
+    const pageHtmlHost = this.findFirstExistingPath([path.join(sessionPath, 'index.html')]);
+
+    return {
+      sessionPath: this.resolveDesktopSharedPath(sessionPath),
+      screenshotPath: this.resolveDesktopSharedPath(screenshotHost),
+      networkRequestsPath: this.resolveDesktopSharedPath(hostNetworkPath),
+      consoleLogsPath: this.resolveDesktopSharedPath(hostConsolePath),
+      pageHtmlPath: pageHtmlHost ? this.resolveDesktopSharedPath(pageHtmlHost) : undefined,
+      userActionsPath: this.resolveDesktopSharedPath(hostActionsPath),
+      hostPaths: {
+        sessionPath,
+        screenshotPath: screenshotHost ?? '',
+        networkRequestsPath: hostNetworkPath,
+        consoleLogsPath: hostConsolePath,
+        ...(pageHtmlHost ? { pageHtmlPath: pageHtmlHost } : {}),
+        userActionsPath: hostActionsPath,
+      },
+    };
+  }
+
+  private async buildDesktopToolMetadata(
+    sessionId: string,
+    options?: {
+      url?: string;
+      title?: string;
+      capturePath?: string;
+      traceZipPath?: string;
+      agentId?: string;
+      browserId?: string;
+    }
+  ): Promise<BrowserToolMetadata> {
+    const desktopSession = this.getDesktopSession(sessionId);
+    if (!desktopSession) {
+      throw new Error(`Desktop session not found: ${sessionId}`);
+    }
+
+    const timestamp = new Date().toISOString();
+    let currentUrl = options?.url;
+    let title = options?.title;
+    if (!currentUrl || !title) {
+      try {
+        const pageInfo = await this.desktopProvider.getPageInfo(sessionId);
+        currentUrl = currentUrl ?? pageInfo.url;
+        title = title ?? pageInfo.title;
+      } catch {
+        currentUrl = currentUrl ?? '';
+        title = title ?? '';
+      }
+    }
+
+    const sessionPath = this.ensureDesktopSessionPath(
+      sessionId,
+      desktopSession.agentId,
+      desktopSession.windowId
+    );
+    const sessionPaths = this.buildDesktopSessionPaths(sessionPath);
+
+    const metadata: BrowserToolMetadata = {
+      sessionId,
+      agentId: desktopSession.agentId,
+      url: currentUrl ?? '',
+      title: title ?? '',
+      timestamp,
+      pageOverview: null,
+      sessionStats: this.getSessionStats(sessionId),
+      pageMetadata: {
+        title: title ?? '',
+        url: currentUrl ?? '',
+        timestamp,
+        viewport: null,
+        sessionId,
+        agentId: desktopSession.agentId,
+      },
+      paths: {
+        session: sessionPaths,
+      },
+      capturePath: undefined,
+      screenshotPath: sessionPaths.screenshotPath,
+      indexHtmlPath: sessionPaths.pageHtmlPath,
+      networkRequestsPath: sessionPaths.networkRequestsPath,
+      consoleLogsPath: sessionPaths.consoleLogsPath,
+      traceZipPath: undefined,
+    };
+
+    return metadata;
+  }
+
   private async navigateWithDesktopAutomation(
     sessionId: string,
     browserId: string | undefined,
@@ -311,6 +438,49 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return super.getPageInfo(sessionId);
   }
 
+  override getSessionStats(sessionId: string): any {
+    const stats = super.getSessionStats(sessionId);
+    if (stats) {
+      return stats;
+    }
+
+    const desktopSession = this.getDesktopSession(sessionId);
+    if (!desktopSession) {
+      return null;
+    }
+
+    const sessionInfo = this.desktopProvider.getSessionInfo(sessionId);
+    return {
+      sessionId,
+      agentId: desktopSession.agentId,
+      browserProfileId: undefined,
+      createdAt: sessionInfo?.createdAt,
+      networkRequests: 'captured_via_desktop',
+      consoleLogs: 0,
+      currentUrl: sessionInfo?.url ?? '',
+    };
+  }
+
+  async getLightweightMetadata(
+    sessionId: string,
+    options?: {
+      url?: string;
+      title?: string;
+      capturePath?: string;
+      traceZipPath?: string;
+      agentId?: string;
+      browserId?: string;
+    }
+  ): Promise<{ metadata: BrowserToolMetadata; preview: string }> {
+    if (!this.isDesktopAutomationSession(sessionId)) {
+      return super.getLightweightMetadata(sessionId, options);
+    }
+
+    const metadata = await this.buildDesktopToolMetadata(sessionId, options);
+    const preview = this.formatMetadataPreview(metadata);
+    return { metadata, preview };
+  }
+
   async executeJavaScript(
     sessionId: string,
     code: string
@@ -357,6 +527,20 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return;
     }
     await super.scrollBy(sessionId, deltas);
+  }
+
+  triggerBackgroundCapture(
+    sessionId: string,
+    url?: string,
+    toolName?: string,
+    agentId?: string,
+    browserId?: string
+  ): void {
+    if (this.isDesktopAutomationSession(sessionId, agentId, browserId)) {
+      // Desktop automation already streams in the background; skip Playwright-specific capture logic.
+      return;
+    }
+    super.triggerBackgroundCapture(sessionId, url, toolName, agentId, browserId);
   }
 
   async screenshot(

@@ -223,6 +223,34 @@ export class StreamStateRepository {
     this.dirtyKeys.add(cacheKey);
   }
 
+  removeStreams(
+    agentId: string,
+    sessionId: string,
+    predicate: (streamId: string, entry: any) => boolean
+  ): void {
+    if (!predicate) {
+      return;
+    }
+    const cacheKey = this.cacheKey(agentId, sessionId);
+    let sessionState = this.inMemoryState.get(cacheKey);
+    if (!sessionState) {
+      sessionState = this.readStateFromDisk(agentId, sessionId);
+      this.inMemoryState.set(cacheKey, sessionState);
+    }
+
+    let removed = false;
+    for (const [streamId, entry] of Object.entries(sessionState)) {
+      if (predicate(streamId, entry)) {
+        delete sessionState[streamId];
+        removed = true;
+      }
+    }
+
+    if (removed) {
+      this.dirtyKeys.add(cacheKey);
+    }
+  }
+
   /**
    * Smart merge that preserves important metadata fields
    * Prevents actionHistory and other critical fields from being overwritten

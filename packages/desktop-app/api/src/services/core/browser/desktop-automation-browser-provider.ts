@@ -25,8 +25,10 @@ import * as path from 'path';
 import { promisify } from 'util';
 import { container, singleton } from 'tsyringe';
 import { PathManager } from '../../../utils/path-manager';
+import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 import type { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
 import type { StreamStateRepository } from '../../live-stream/stream-state-repository';
+import { deriveBrowserStreamId as buildBrowserStreamId } from '../../provider/support/tool-event-service';
 import {
   IBrowserProvider,
   BrowserProviderCapabilities,
@@ -48,6 +50,7 @@ import {
 } from './browser-provider-interface';
 import { DesktopCapturerService } from '../window/desktop-capturer-service';
 import { DesktopCaptureTarget, WindowManagementService, getWindowIdentity } from '../window';
+import { WindowSelectionService } from '../window/window-selection-service';
 
 const execAsync = promisify(exec);
 
@@ -495,10 +498,12 @@ interface VisualFrame {
 export class DesktopAutomationBrowserProvider implements IBrowserProvider {
   private sessions: Map<string, DesktopAutomationBrowserSession> = new Map();
   private windowManager: WindowManagementService;
+  private windowSelection: WindowSelectionService;
   private desktopCapturer: DesktopCapturerService;
 
   constructor() {
     this.windowManager = container.resolve(WindowManagementService);
+    this.windowSelection = container.resolve(WindowSelectionService);
     this.desktopCapturer = container.resolve(DesktopCapturerService);
     if (process.platform === 'darwin') {
       console.log('🍎 [DesktopAutomationBrowserProvider] Initialized for macOS');
@@ -645,6 +650,47 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
     return `window:${sessionId}`;
   }
 
+  private async registerWindowStreamIdentity(
+    session: DesktopAutomationBrowserSession
+  ): Promise<void> {
+    if (!session.agentId || session.agentId === 'unknown') {
+      return;
+    }
+    const captureTarget = await this.resolveCaptureTarget(session, true);
+    if (!captureTarget) {
+      return;
+    }
+
+    const streamStateRepository = this.getStreamStateRepository();
+    if (!streamStateRepository) {
+      return;
+    }
+
+    const streamId = buildBrowserStreamId(session.sessionId, {
+      browserId: captureTarget.windowId,
+    });
+
+    streamStateRepository.updateStream(session.agentId, session.sessionId, streamId, {
+      appId: captureTarget.appId,
+      appName: captureTarget.appName,
+      windowId: captureTarget.windowId,
+      windowName: captureTarget.windowName ?? captureTarget.appName,
+      status: 'running',
+    });
+
+    streamStateRepository.removeStreams(session.agentId, session.sessionId, (_id, entry) => {
+      if (!entry || typeof entry !== 'object') {
+        return false;
+      }
+      const entryAppId = typeof entry.appId === 'string' ? entry.appId : '';
+      const entryWindowId = typeof entry.windowId === 'string' ? entry.windowId.trim() : '';
+      if (!entryWindowId || entryWindowId === captureTarget.windowId) {
+        return false;
+      }
+      return entryAppId === WELL_KNOWN_APP_IDS.BROWSER;
+    });
+  }
+
   /**
    * Get or create a session (without window - use navigate to create with window)
    */
@@ -702,7 +748,6 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
     };
 
     this.sessions.set(sessionId, session);
-    this.windowManager.registerBrowserWindow(sessionId, browserType);
     console.log(
       `🍎 [DesktopAutomationBrowserProvider] Created session ${sessionId} with window ${windowId} for ${browserType}`
     );
@@ -761,6 +806,8 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
         value: url,
         url: currentUrl,
       });
+
+      await this.registerWindowStreamIdentity(session);
 
       // Start live stream if not already running and agentId is available
       // IMPORTANT: Await this so the stream exists before navigate returns,
@@ -913,6 +960,8 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
       console.log(
         `📡 [DesktopAutomationBrowserProvider] Created net-log session ${sessionId} with window ${windowId}`
       );
+
+      await this.registerWindowStreamIdentity(session);
 
       const result: BrowserProviderNavigationResult = {
         sessionId,
@@ -1129,7 +1178,7 @@ for _ in 1...${clickCount} {
         };
       }
 
-      const captureTarget = await this.resolveCaptureTarget(session);
+      const captureTarget = await this.resolveCaptureTarget(session, true);
       if (!captureTarget) {
         return {
           success: false,
@@ -1160,7 +1209,7 @@ for _ in 1...${clickCount} {
         actualPath,
         {
           format: normalizedFormat,
-          allowFocus: false,
+          allowFocus: options?.allowFocus ?? false,
         }
       );
 
@@ -1172,7 +1221,6 @@ for _ in 1...${clickCount} {
         format,
       };
     } catch (error) {
-      this.windowManager.invalidateBrowserWindow(sessionId);
       return {
         success: false,
         error: error instanceof Error ? error.message : String(error),
@@ -1184,21 +1232,41 @@ for _ in 1...${clickCount} {
     session: DesktopAutomationBrowserSession,
     forceRefresh = false
   ): Promise<DesktopCaptureTarget | null> {
-    return this.windowManager.getDesktopCaptureTargetForSession(session.sessionId, {
+    const target = await this.windowSelection.resolveCaptureTarget({
+      bundleId: this.getBrowserBundleId(session.browserType),
+      appName: this.getBrowserAppName(session.browserType),
+      candidateWindowIds: [
+        session.browserId,
+        session.windowId,
+        session.windowId ? `window:${session.windowId}:0` : undefined,
+      ],
       forceRefresh,
     });
+    if (target) {
+      session.browserId = target.windowId;
+    }
+    return target;
   }
 
   private parseWindowNumericId(id?: string): number | null {
     if (!id) {
       return null;
     }
-    const parts = id.split(':');
-    if (parts.length < 2) {
+    const trimmed = id.trim();
+    if (!trimmed) {
       return null;
     }
-    const numeric = Number.parseInt(parts[1], 10);
-    return Number.isFinite(numeric) ? numeric : null;
+
+    const normalizedMatch = trimmed.match(/window[:_](\d+)/i);
+    if (normalizedMatch && normalizedMatch[1]) {
+      const numeric = Number.parseInt(normalizedMatch[1], 10);
+      if (Number.isFinite(numeric)) {
+        return numeric;
+      }
+    }
+
+    const direct = Number.parseInt(trimmed, 10);
+    return Number.isFinite(direct) ? direct : null;
   }
 
   async executeJavaScript(
@@ -1575,7 +1643,6 @@ for _ in 1...${clickCount} {
     }
 
     this.sessions.delete(sessionId);
-    this.windowManager.clearBrowserWindow(sessionId);
     console.log(`🍎 [DesktopAutomationBrowserProvider] Closed session ${sessionId}`);
   }
 
@@ -1584,11 +1651,6 @@ for _ in 1...${clickCount} {
     for (const sessionId of sessionIds) {
       await this.closeSession(sessionId);
     }
-  }
-
-  // Live Streaming Support - Uses periodic screenshot capture for stream frames
-  private deriveBrowserStreamId(sessionId: string, browserId: string): string {
-    return `${sessionId}:browser:${browserId}`;
   }
 
   private getBrowserAppName(browserType: OSABrowserType): string {
@@ -1647,9 +1709,10 @@ for _ in 1...${clickCount} {
     const liveStreamController = this.getLiveStreamControllerService();
     if (!liveStreamController) return;
 
-    const streamId = this.deriveBrowserStreamId(session.sessionId, session.browserId);
+    const streamId = buildBrowserStreamId(session.sessionId, {
+      browserId: session.browserId,
+    });
     const now = Date.now();
-
     try {
       const streamEvent = {
         streamId,
@@ -1657,6 +1720,8 @@ for _ in 1...${clickCount} {
         agentId: session.agentId,
         appId: BROWSER_BUNDLE_IDS[session.browserType],
         windowId: session.browserId,
+        appName: this.getBrowserAppName(session.browserType),
+        windowName: session.currentTitle || this.getBrowserAppName(session.browserType),
         timestamp: now,
         status: 'running' as const,
       };
@@ -1729,7 +1794,7 @@ for _ in 1...${clickCount} {
       // Silently skip frames if the window cannot be captured (e.g., not visible, minimized)
       // Only bring the browser to focus when a tool is actually used, not during periodic capture
 
-      const captureTarget = await this.resolveCaptureTarget(session);
+      const captureTarget = await this.resolveCaptureTarget(session, true);
       if (!captureTarget) {
         return;
       }
@@ -1753,7 +1818,6 @@ for _ in 1...${clickCount} {
           }
         );
       } catch {
-        this.windowManager.invalidateBrowserWindow(session.sessionId);
         return;
       }
 
@@ -1847,7 +1911,7 @@ for _ in 1...${clickCount} {
         return { error: `Session not found: ${sessionId}` };
       }
 
-      const captureTarget = await this.resolveCaptureTarget(session);
+      const captureTarget = await this.resolveCaptureTarget(session, true);
       if (!captureTarget) {
         return { error: 'Window not found for capture' };
       }
@@ -1882,7 +1946,6 @@ for _ in 1...${clickCount} {
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       console.error('❌ [DesktopAutomationBrowserProvider] Failed to capture page data:', error);
-      this.windowManager.invalidateBrowserWindow(sessionId);
       return { error: errorMessage };
     }
   }

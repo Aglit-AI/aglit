@@ -2524,12 +2524,19 @@ function parseWindowIdentifier(identifier?: string): number | null {
     return null;
   }
 
-  const match = identifier.match(/window:(\d+):0/);
-  if (match && match[1]) {
-    const parsed = Number.parseInt(match[1], 10);
-    return Number.isFinite(parsed) ? parsed : null;
+  const trimmed = identifier.trim();
+  if (!trimmed) {
+    return null;
   }
 
-  const direct = Number.parseInt(identifier, 10);
+  const normalizedMatch = trimmed.match(/window[:_](\d+)/i);
+  if (normalizedMatch && normalizedMatch[1]) {
+    const parsed = Number.parseInt(normalizedMatch[1], 10);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+
+  const direct = Number.parseInt(trimmed, 10);
   return Number.isFinite(direct) ? direct : null;
 }

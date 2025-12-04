@@ -10,7 +10,6 @@ import {
 import { normalizeExamplePhrase } from '@aglit-ai/types';
 import {
   BookOpen,
-  Container as ContainerIcon,
   Copy,
   History,
   Info,
@@ -1705,28 +1704,21 @@ export function ContainersPage() {
     ? [
         {
           id: 'launch',
-          label: launchingProfiles.has(selectedProfile.id) ? 'Launching…' : 'Launch',
-          variant: 'primary',
-          icon: <ContainerIcon size={16} />,
-          loading: launchingProfiles.has(selectedProfile.id),
-          onClick: () => handleLaunchProfile(selectedProfile.id),
-        },
-        {
-          id: 'interactive-terminal',
           label:
             launchingProfiles.has(selectedProfile.id) &&
             terminalDialogProfileId === selectedProfile.id
               ? 'Opening…'
-              : 'Open Terminal',
-          variant: 'secondary',
+              : launchingProfiles.has(selectedProfile.id)
+                ? 'Launching…'
+                : 'Launch',
+          variant: 'primary',
           icon: <Terminal size={16} />,
-          loading:
-            launchingProfiles.has(selectedProfile.id) &&
-            terminalDialogProfileId === selectedProfile.id,
-          onClick: () => handleLaunchProfile(selectedProfile.id, {
-            interactive: true,
-            suppressToast: true,
-          }),
+          loading: launchingProfiles.has(selectedProfile.id),
+          onClick: () =>
+            handleLaunchProfile(selectedProfile.id, {
+              interactive: true,
+              suppressToast: true,
+            }),
         },
         createBuildAction({
           label: 'Build',

@@ -424,8 +424,26 @@ export class BrowserProvider {
         const activeSessionId = toolArgsWithContext.sessionId ?? context.sessionId;
         if (activeSessionId) {
           const session = this.browserService.getSession(activeSessionId);
-          const currentUrl = session ? session.page.url() : undefined;
-          this.browserService.triggerBackgroundCapture(activeSessionId, currentUrl, toolName);
+          if (session) {
+            const currentUrl = session.page?.url();
+            this.browserService.triggerBackgroundCapture(activeSessionId, currentUrl, toolName);
+          }
+        }
+
+        if (conversationKey) {
+          const resolvedResultBrowserId =
+            (result._meta && typeof (result._meta as any).browserId === 'string'
+              ? ((result._meta as any).browserId as string)
+              : undefined) ??
+            (typeof executionContext.browserId === 'string'
+              ? executionContext.browserId
+              : undefined) ??
+            (typeof toolArgsWithContext.browserId === 'string'
+              ? toolArgsWithContext.browserId
+              : undefined);
+          if (resolvedResultBrowserId && resolvedResultBrowserId.trim().length > 0) {
+            this.defaultBrowserIds.set(conversationKey, resolvedResultBrowserId.trim());
+          }
         }
       }
 

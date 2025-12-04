@@ -167,6 +167,12 @@ const findAvailablePort = async (
 if (!process.env.AGLIT_CONTAINER_WARM_ENABLED) {
   process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';
 }
+
+// Containers page still benefits from a warm session, so force desktop prewarming for the
+// terminal-profile agent even though the global flag defaults to disabled.
+if (!process.env.AGLIT_DESKTOP_CONTAINER_PREWARM) {
+  process.env.AGLIT_DESKTOP_CONTAINER_PREWARM = '1';
+}
 // Conditional Electron imports - only when running in Electron context
 let BrowserWindow: any,
   Menu: any,

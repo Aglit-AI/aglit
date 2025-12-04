@@ -34,6 +34,10 @@ export class ViewSessionTool extends BaseAgentBuilderTool {
     return 'agent-builder';
   }
 
+  get autoExecute(): boolean {
+    return true;
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

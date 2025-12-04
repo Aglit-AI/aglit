@@ -36,10 +36,10 @@ export abstract class BaseTool {
   }
 
   /**
-   * Default autoExecute setting - read tools should be true, write tools should override to false
+   * Default autoExecute setting - require explicit opt-in for read-only tools
    */
   get autoExecute(): boolean {
-    return true; // Default to true for read operations
+    return false;
   }
 
   abstract execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult>;

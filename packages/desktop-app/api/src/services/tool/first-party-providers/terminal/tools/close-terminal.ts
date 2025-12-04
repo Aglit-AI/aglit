@@ -40,7 +40,7 @@ export class CloseTerminalTool {
   }
 
   get autoExecute(): boolean {
-    return true;
+    return false;
   }
 
   get inputSchema() {

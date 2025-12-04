@@ -581,7 +581,9 @@ export class BrowserViewTool extends BaseBrowserTool {
     await fs.mkdir(tempDir, { recursive: true });
     const screenshotPath = path.join(tempDir, `osa-screenshot-${Date.now()}.png`);
 
-    const screenshotResult = await this.browserService.screenshot(sessionId, screenshotPath);
+    const screenshotResult = await this.browserService.screenshot(sessionId, screenshotPath, {
+      allowFocus: true,
+    });
 
     if (!screenshotResult.success) {
       const result: CallToolResult = {

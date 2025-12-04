@@ -4,7 +4,6 @@ import { container } from 'tsyringe';
 import type { BrowserToolMetadata } from '../../../core/browser/browser-automation-service';
 import { BrowserService } from '../../../core/browser/browser-automation-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
-import { StreamStateRepository } from '../../../live-stream/stream-state-repository';
 import { deriveBrowserStreamId } from '../../../provider/support/tool-event-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
@@ -571,10 +570,10 @@ export abstract class BaseBrowserTool extends BaseTool {
           ? ((result._meta as any).action as string)
           : undefined) ?? this.id;
 
-      const sessionIdCandidate = Array.isArray(sessionIdentifier)
+      const browserSessionId = Array.isArray(sessionIdentifier)
         ? sessionIdentifier[0]
         : sessionIdentifier;
-      const sessionId = sessionIdCandidate ?? context?.sessionId;
+      const sessionId = browserSessionId ?? context?.sessionId;
       const agentId = (args?.agentId as string | undefined) ?? context?.agentId;
 
       if (!sessionId || !agentId || !actionType) {
@@ -588,8 +587,27 @@ export abstract class BaseBrowserTool extends BaseTool {
         (typeof args?.browserId === 'string' ? args.browserId : undefined) ??
         (typeof (context as any)?.browserId === 'string'
           ? ((context as any).browserId as string)
-          : undefined) ??
-        'default';
+          : undefined);
+
+      if (!browserId) {
+        console.warn('⚠️ [BaseBrowserTool] Skipping stream annotation due to missing browserId');
+        return;
+      }
+
+      const activeSession = browserSessionId
+        ? this.browserService.getSessionForAgent(agentId, browserSessionId, browserId)
+        : undefined;
+      const hasDesktopSession =
+        !activeSession &&
+        typeof browserSessionId === 'string' &&
+        this.browserService.isOSASession(browserSessionId, agentId, browserId);
+
+      if (!activeSession && !hasDesktopSession) {
+        console.warn(
+          `⚠️ [BaseBrowserTool] Skipping stream annotation; no active session for browserId "${browserId}"`
+        );
+        return;
+      }
 
       const baseMeta = (result._meta as Record<string, unknown> | undefined) ?? {};
 
@@ -611,41 +629,18 @@ export abstract class BaseBrowserTool extends BaseTool {
         },
       };
 
-      // Try to use existing OSA browser stream if one exists, otherwise derive new stream ID
-      // IMPORTANT: Use context.sessionId (chat session ID) for lookup, not the Playwright sessionId
-      // because OSA streams are persisted using the chat session ID, not the browser session ID.
+      // Use chatSessionId for stream operations to stay consistent with OSA stream persistence
       const chatSessionId = context?.sessionId;
-      let streamId: string | undefined;
-      try {
-        const streamStateRepo = container.resolve(StreamStateRepository);
-        const state = chatSessionId ? streamStateRepo.loadState(agentId, chatSessionId) : null;
-        const stateKeys = state ? Object.keys(state) : [];
-        console.log(
-          `🔍 [BaseBrowserTool] Looking for OSA stream: agentId=${agentId}, chatSessionId=${chatSessionId}, stateKeys=${JSON.stringify(stateKeys)}`
-        );
-        if (state) {
-          // Find existing OSA browser stream (streamId contains ":browser:osa-")
-          const osaStream = stateKeys.find(id => id.includes(':browser:osa-'));
-          if (osaStream) {
-            console.log(`✅ [BaseBrowserTool] Found OSA stream: ${osaStream}`);
-            streamId = osaStream;
-          } else {
-            console.log(`⚠️ [BaseBrowserTool] No OSA stream found in state keys`);
-          }
-        }
-      } catch (lookupError) {
-        console.warn(`⚠️ [BaseBrowserTool] OSA stream lookup failed:`, lookupError);
-        // Fall through to default stream ID derivation
+      const effectiveSessionId = chatSessionId || sessionId;
+      if (!effectiveSessionId) {
+        console.warn('⚠️ [BaseBrowserTool] Skipping stream annotation due to missing session id');
+        return;
       }
 
-      // Use chatSessionId for stream operations to stay consistent with OSA stream persistence
-      const effectiveSessionId = chatSessionId || sessionId;
-      if (!streamId) {
-        streamId = deriveBrowserStreamId(effectiveSessionId, {
-          browserId,
-          metadata: annotatedResult._meta as Record<string, unknown>,
-        });
-      }
+      const streamId = deriveBrowserStreamId(effectiveSessionId, {
+        browserId,
+        metadata: annotatedResult._meta as Record<string, unknown>,
+      });
 
       const streamControllerService = container.resolve(LiveStreamControllerService);
       await streamControllerService.annotateStreamAction({

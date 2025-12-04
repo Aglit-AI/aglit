@@ -44,7 +44,7 @@ export class DesktopScrollTool extends BaseDesktopTool {
   }
 
   get autoExecute(): boolean {
-    return true;
+    return false;
   }
 
   get inputSchema() {

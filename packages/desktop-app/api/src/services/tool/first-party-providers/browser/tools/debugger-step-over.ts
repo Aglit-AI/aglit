@@ -47,7 +47,7 @@ export class DebuggerStepOverTool extends BaseBrowserTool {
   }
 
   get autoExecute(): boolean {
-    return true;
+    return false;
   }
 
   get inputSchema() {

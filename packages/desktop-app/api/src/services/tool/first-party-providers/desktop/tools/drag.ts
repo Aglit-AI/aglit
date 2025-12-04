@@ -40,7 +40,7 @@ export class DragTool extends BaseDesktopTool {
   }
 
   get autoExecute(): boolean {
-    return true;
+    return false;
   }
 
   get inputSchema() {

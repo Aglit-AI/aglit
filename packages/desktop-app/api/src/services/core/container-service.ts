@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
+import { container } from 'tsyringe';
 
 import {
   CONTAINER_ANTHROPIC_DIR,
@@ -23,6 +24,7 @@ import {
   CONTAINER_USERNAME,
   resolveSharedCliPaths,
 } from './container-paths';
+import { DesktopService } from './desktop-automation-service';
 import { TerminalSecurityOptions } from './terminal/terminal-automation-service';
 
 const execAsync = promisify(exec);
@@ -166,6 +168,9 @@ export class PodmanContainerBackend implements ContainerBackend {
   private readonly containerHomeDir = CONTAINER_HOME_DIR;
   private readonly containerSessionRoot = CONTAINER_SESSION_ROOT;
   private readonly cleanupThreshold = 100;
+  constructor(
+    private readonly desktopService: DesktopService = container.resolve(DesktopService)
+  ) {}
 
   private normalizeAgentVersion(agentVersion?: string | number | null): string {
     if (agentVersion === null || agentVersion === undefined) {
@@ -1726,32 +1731,7 @@ export class PodmanContainerBackend implements ContainerBackend {
 
     const hostCommand = `${banner} && ${attachCommand}`;
 
-    if (process.platform === 'darwin') {
-      const terminalCommand = `osascript -e 'tell application "Terminal" to do script ${JSON.stringify(hostCommand)}' -e 'tell application "Terminal" to activate'`;
-      await execAsync(terminalCommand);
-    } else if (process.platform === 'win32') {
-      const terminalCommand = `start cmd /k "${hostCommand.replace(/"/g, '""')}"`;
-      await execAsync(terminalCommand);
-    } else {
-      const terminals = ['gnome-terminal', 'konsole', 'xfce4-terminal', 'xterm'];
-      let launched = false;
-
-      for (const terminal of terminals) {
-        try {
-          await execAsync(`which ${terminal}`);
-          const terminalCommand = `${terminal} -e bash -lc ${JSON.stringify(`${hostCommand}; exec bash`)}`;
-          await execAsync(terminalCommand);
-          launched = true;
-          break;
-        } catch {
-          // Try the next available terminal
-        }
-      }
-
-      if (!launched) {
-        throw new Error('No suitable terminal emulator found');
-      }
-    }
+    await this.desktopService.openTerminalWindow({ initialCommand: hostCommand });
 
     console.log(`🫙 [PodmanBackend] Opened terminal window for container: ${session.containerId}`);
   }

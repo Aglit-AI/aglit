@@ -44,7 +44,7 @@ export class ExecuteAppleScriptTool extends BaseAppleTool {
   }
 
   get autoExecute(): boolean {
-    return true;
+    return false;
   }
 
   get inputSchema() {

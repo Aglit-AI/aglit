@@ -193,10 +193,40 @@ const buildStartBody = (entry?: ProviderInvocationRegistryEntry): string => {
   return `Please avoid using this computer while the ${agentDisplay} agent completes the task.`;
 };
 
+const ensureDefaultDesktopStreamForSession = (entry: ProviderInvocationRegistryEntry): void => {
+  if (!entry.sessionId || !entry.agentId) {
+    return;
+  }
+  try {
+    const desktopService = container.isRegistered(DesktopService)
+      ? container.resolve(DesktopService)
+      : null;
+    if (!desktopService) {
+      return;
+    }
+    void desktopService
+      .ensureDefaultDesktopStream(entry.agentId, entry.sessionId, { alwaysOn: true })
+      .catch(error => {
+        console.warn(
+          `⚠️ [ChatOrchestratorService] Failed to auto-start desktop stream for session ${entry.sessionId}:`,
+          error
+        );
+      });
+  } catch (error) {
+    console.warn(
+      `⚠️ [ChatOrchestratorService] Error while ensuring desktop stream for ${entry.sessionId}:`,
+      error
+    );
+  }
+};
+
 const notifySessionStart = (entry: ProviderInvocationRegistryEntry) => {
   if (!entry.sessionId) {
     return;
   }
+
+  ensureDefaultDesktopStreamForSession(entry);
+
   if (notifiedSessions.has(entry.sessionId)) {
     return;
   }
@@ -704,16 +734,17 @@ async function adjustDesktopCapturesForSession(
   sessionId: string,
   shouldPause: boolean
 ): Promise<void> {
-  // Pause/resume DesktopService-managed capture loops first
   try {
     const desktopService = container.isRegistered(DesktopService)
       ? container.resolve(DesktopService)
       : null;
     if (desktopService) {
       if (shouldPause) {
-        await desktopService.pauseDesktopStreamsForSession(agentId, sessionId);
+        desktopService.markSessionActivity(agentId, sessionId, 'pending-approval');
+        await desktopService.ensureDefaultDesktopStream(agentId, sessionId, { alwaysOn: true });
       } else {
-        await desktopService.resumeDesktopStreamsForSession(agentId, sessionId);
+        desktopService.markSessionActivity(agentId, sessionId, 'approval-resolved');
+        await desktopService.ensureDefaultDesktopStream(agentId, sessionId);
       }
     }
   } catch (error) {
@@ -721,26 +752,6 @@ async function adjustDesktopCapturesForSession(
       `⚠️ [ChatOrchestratorService] Failed to ${shouldPause ? 'pause' : 'resume'} desktop streams for session ${sessionId}:`,
       error
     );
-  }
-
-  // Also stop any DesktopCapturerService sessions when pausing to prevent orphaned capture loops
-  if (shouldPause) {
-    try {
-      const desktopCapturerService = container.isRegistered('DesktopCapturerService')
-        ? container.resolve<DesktopCapturerService>('DesktopCapturerService')
-        : container.isRegistered(DesktopCapturerService)
-          ? container.resolve(DesktopCapturerService)
-          : null;
-
-      if (desktopCapturerService) {
-        await desktopCapturerService.stopCapturesForSession(sessionId);
-      }
-    } catch (error) {
-      console.warn(
-        `⚠️ [ChatOrchestratorService] Failed to stop DesktopCapturer sessions for ${sessionId}:`,
-        error
-      );
-    }
   }
 }
 
@@ -786,12 +797,12 @@ export function getProviderInvocationEntry(
 
 /**
  * Check if a session is currently active (not stopped).
- * Used by capture loops to stop when session ends.
+ * Sessions waiting for approval remain "active" so interact mode stays available.
  */
 export function isSessionActive(sessionId: string): boolean {
   for (const entry of activeProviderInvocations.values()) {
     if (entry.sessionId === sessionId) {
-      return entry.status === 'active' && !entry.hasPendingApproval;
+      return entry.status === 'active';
     }
   }
   return false;

@@ -330,20 +330,6 @@ export class AppClickTool extends BaseDesktopTool {
         }
       }
 
-      // Activate the app first (if we have a bundleId) - macOS only for now
-      if (bundleId && process.platform === 'darwin') {
-        try {
-          const activateScript = `tell application id "${bundleId}" to activate`;
-          await this.executeAppleScript(activateScript);
-          await new Promise(resolve => setTimeout(resolve, 100));
-        } catch (error: any) {
-          console.warn(
-            `⚠️  [AppClick] Failed to activate app ${bundleId}:`,
-            error?.message || error
-          );
-        }
-      }
-
       let method: string;
       if (clickType === 'touchpad_expand') {
         await this.desktopService.touchpadExpand(screenX, screenY);

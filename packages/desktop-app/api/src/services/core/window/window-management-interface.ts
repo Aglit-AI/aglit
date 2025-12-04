@@ -16,10 +16,7 @@
  * between window management and live streaming.
  */
 
-import {
-  WindowIdentity,
-  WindowIdentityWithBounds,
-} from '@aglit-ai/types';
+import { WindowIdentity, WindowIdentityWithBounds } from '@aglit-ai/types';
 
 // Re-export shared types for convenience
 export type { WindowIdentity, WindowIdentityWithBounds } from '@aglit-ai/types';
@@ -181,82 +178,4 @@ export interface IWindowManagementService {
    * Clear the app icon cache
    */
   clearAppIconCache(): void;
-}
-
-/**
- * Window binding for session tracking
- */
-export interface WindowBinding {
-  sessionId: string;
-  browserType: string;
-  bundleId: string;
-  appName: string;
-  windowId?: string;
-  lastResolvedAt?: number;
-  lastKnownTitle?: string;
-}
-
-/**
- * Stream record for window-to-stream mapping
- */
-export interface WindowStreamRecord {
-  windowId: string;
-  streamId: string;
-  browserId: string;
-  appId?: string;
-  appName?: string;
-  windowName?: string;
-  updatedAt: number;
-}
-
-/**
- * IWindowRegistry - Interface for tracking window-session-stream relationships
- */
-export interface IWindowRegistry {
-  /**
-   * Register a session with a browser type
-   */
-  registerSession(sessionId: string, browserType: string): void;
-
-  /**
-   * Clear all data for a session
-   */
-  clearSession(sessionId: string): void;
-
-  /**
-   * Invalidate cached window info for a session (forces refresh on next access)
-   */
-  invalidate(sessionId: string): void;
-
-  /**
-   * Get capture target for a session (resolves window if needed)
-   */
-  getDesktopCaptureTarget(
-    sessionId: string,
-    options?: { forceRefresh?: boolean }
-  ): Promise<DesktopCaptureTarget | null>;
-
-  /**
-   * Register a stream for a window
-   */
-  registerStream(params: {
-    agentId: string;
-    sessionId: string;
-    browserId: string;
-    windowId: string;
-    streamId: string;
-    appId?: string;
-    appName?: string;
-    windowName?: string;
-  }): Promise<void>;
-
-  /**
-   * Get window ID for a browser
-   */
-  getWindowIdForBrowser(agentId: string, sessionId: string, browserId: string): string | undefined;
-
-  /**
-   * Get stream record for a window
-   */
-  getRecordForWindow(agentId: string, sessionId: string, windowId: string): WindowStreamRecord | null;
 }

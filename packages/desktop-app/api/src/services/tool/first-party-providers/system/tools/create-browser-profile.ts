@@ -39,7 +39,7 @@ export class CreateBrowserProfileTool extends BaseBrowserBuilderTool {
   }
 
   get autoExecute(): boolean {
-    return true; // Safe default profile creation should not require manual approval
+    return false;
   }
 
   get inputSchema() {
