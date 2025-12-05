@@ -5,6 +5,7 @@
 import { SuccessTemplates } from '@aglit-ai/types';
 import { Request, Response } from 'express';
 import { inject, injectable } from 'tsyringe';
+import { getManagementApiBaseUrl } from '../config/remote-config';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import {
   OAuthStorageHelper,
@@ -12,7 +13,6 @@ import {
   UserOAuthSession,
 } from '../services/core/oauth-storage-schema';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { getManagementApiBaseUrl } from '../config/remote-config';
 
 // Get management API base URL lazily to ensure env vars are loaded
 const getManagementApiBase = () => getManagementApiBaseUrl();
@@ -48,7 +48,9 @@ export class UserOAuthRouter {
     return `http://localhost:${port}/oauth/google/callback`;
   }
 
+  // Google OAuth Web Client ID - loaded from env (root .env.shared), falls back to production
   private static readonly GOOGLE_CLIENT_ID =
+    process.env.GOOGLE_WEB_CLIENT_ID ||
     '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
   private static sessions = new Map<string, OAuthRequestSession>(); // Static to persist across instances
   private unifiedStorage: UnifiedOAuthStorage | null = null; // Unified OAuth storage
@@ -961,39 +963,72 @@ export class UserOAuthRouter {
     storageManager: FileStorageManager
   ): Promise<string | null> {
     try {
-      // Get access token from unified OAuth storage
-      const accessToken = await UserOAuthRouter.getCurrentSessionAccessToken(storageManager);
+      // Get unified OAuth storage
+      const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
+        OAuthStorageHelper.STORAGE_KEY,
+        'sessions'
+      );
 
-      if (!accessToken) {
+      if (
+        !unifiedStorage ||
+        !unifiedStorage.userSessions ||
+        Object.keys(unifiedStorage.userSessions).length === 0
+      ) {
         return null;
       }
 
-      // Test if the token is valid by making a quick API call to Google
-      const testResponse = await fetch(
-        'https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=' + accessToken,
-        { signal: AbortSignal.timeout(5000) } // 5 second timeout
-      );
+      // Get the most recent session
+      const session = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
+      if (!session || !session.tokens.accessToken) {
+        return null;
+      }
 
-      if (testResponse.ok) {
-        return accessToken;
-      } else if (testResponse.status === 400 || testResponse.status === 401) {
-        // Token is invalid, try to refresh it
-        const refreshedToken = await UserOAuthRouter.refreshAccessToken(storageManager);
+      const accessToken = session.tokens.accessToken;
+      const provider = session.user.provider || 'google';
 
-        if (refreshedToken) {
-          return refreshedToken;
+      // If provider is Google, we can validate against their public API
+      if (provider === 'google') {
+        // Test if the token is valid by making a quick API call to Google
+        const testResponse = await fetch(
+          'https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=' + accessToken,
+          { signal: AbortSignal.timeout(5000) } // 5 second timeout
+        );
+
+        if (testResponse.ok) {
+          return accessToken;
+        } else if (testResponse.status === 400 || testResponse.status === 401) {
+          // Token is invalid, try to refresh it
+          console.log('🔄 [UserOAuth] Google token expired/invalid, refreshing...');
+          const refreshedToken = await UserOAuthRouter.refreshAccessToken(storageManager);
+
+          if (refreshedToken) {
+            return refreshedToken;
+          } else {
+            console.error(
+              '❌ [UserOAuth] Failed to refresh access token, re-authentication required'
+            );
+            return null;
+          }
         } else {
-          console.error(
-            '❌ [UserOAuth] Failed to refresh access token, re-authentication required'
+          console.warn(
+            '⚠️ [UserOAuth] Unexpected response from token validation:',
+            testResponse.status
           );
-          return null;
+          // Assume token is valid if we can't determine status (e.g. API down)
+          return accessToken;
         }
       } else {
-        console.warn(
-          '⚠️ [UserOAuth] Unexpected response from token validation:',
-          testResponse.status
-        );
-        // Assume token is valid if we can't determine status
+        // For other providers (Apple, etc.), check local expiry time
+        const expiresAt = new Date(session.tokens.expiresAt);
+        // buffer 5 minutes
+        const isExpired = expiresAt.getTime() - 5 * 60 * 1000 < Date.now();
+
+        if (isExpired) {
+          console.log(`🔄 [UserOAuth] ${provider} token expired (local check), refreshing...`);
+          const refreshedToken = await UserOAuthRouter.refreshAccessToken(storageManager);
+          return refreshedToken;
+        }
+
         return accessToken;
       }
     } catch (error) {

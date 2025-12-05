@@ -80,6 +80,7 @@ type ExtractedLLMInfo = {
   };
   channel?: 'task';
   contextText?: string | null;
+  autoApproveTools?: boolean;
 };
 
 const deriveChannelFromContext = (contextText?: string | null): 'task' | undefined => {
@@ -374,7 +375,14 @@ export class ChatHistoryService {
 
     // Extract provider/model/agentVersion early so we can use it for external MCP session detection
     const extractedInfo = await this.extractLLMInfo(sessionPath);
-    const { provider, model, agentVersion, profiles, title: titleOverride } = extractedInfo;
+    const {
+      provider,
+      model,
+      agentVersion,
+      profiles,
+      title: titleOverride,
+      autoApproveTools,
+    } = extractedInfo;
 
     // Always load messages for title generation, even if not requested
     const allMessages = await this.loadConversationMessages(sessionPath, []);
@@ -509,6 +517,7 @@ ${toolsList}
       hasPendingApproval,
       ...(profiles ? { profiles } : {}),
       ...(channel ? { channel } : {}),
+      ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
     };
 
     const liveStreamSnapshots = this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
@@ -1068,6 +1077,10 @@ ${toolsList}
       typeof sessionConfig?.title === 'string' && sessionConfig.title.trim().length > 0
         ? sessionConfig.title.trim()
         : null;
+    const autoApproveTools =
+      typeof sessionConfig?.autoApproveTools === 'boolean'
+        ? sessionConfig.autoApproveTools
+        : undefined;
 
     if (sessionConfig?.provider && typeof sessionConfig.provider === 'string') {
       const provider = sessionConfig.provider.trim();
@@ -1087,6 +1100,7 @@ ${toolsList}
           ...(configProfiles ? { profiles: configProfiles } : {}),
           ...(contextText ? { contextText } : {}),
           ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
+          ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
         };
       }
     }
@@ -1113,6 +1127,7 @@ ${toolsList}
                 ...(configProfiles ? { profiles: configProfiles } : {}),
                 ...(contextText ? { contextText } : {}),
                 ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
+                ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
               };
             }
           } catch (error) {
@@ -1128,6 +1143,7 @@ ${toolsList}
     return {
       provider: 'unknown',
       ...(configProfiles ? { profiles: configProfiles } : {}),
+      ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
     };
   }
 
@@ -1505,6 +1521,8 @@ export interface SessionConfigPayload {
   title?: string | null;
   profiles?: SessionConfigProfiles;
   context?: string | null;
+  /** Agent mode: auto-approve tools without user confirmation */
+  autoApproveTools?: boolean;
   [key: string]: any;
 }
 
@@ -1567,6 +1585,57 @@ export async function updateSessionProfiles(
     await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update session profiles:', error);
+  }
+}
+
+export interface SessionAgentModePayload {
+  autoApproveTools?: boolean;
+}
+
+export async function updateSessionAgentMode(
+  sessionPath: string,
+  updates: SessionAgentModePayload
+): Promise<void> {
+  if (!sessionPath) {
+    return;
+  }
+
+  const { autoApproveTools } = updates;
+  if (autoApproveTools === undefined) {
+    return;
+  }
+
+  try {
+    const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
+    let config: SessionConfigPayload = {};
+
+    try {
+      const raw = await fs.promises.readFile(configPath, 'utf-8');
+      config = JSON.parse(raw) as SessionConfigPayload;
+    } catch (error) {
+      // Create initial config structure if missing or malformed
+      config = {};
+      const timestamp = new Date().toISOString();
+      config.createdAt = timestamp;
+      config.provider = config.provider || 'unknown';
+    }
+
+    if (config.autoApproveTools === autoApproveTools) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    config.autoApproveTools = autoApproveTools;
+    config.updatedAt = now;
+    if (!config.createdAt) {
+      config.createdAt = now;
+    }
+
+    await fs.promises.mkdir(sessionPath, { recursive: true });
+    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    console.log(`✅ [SessionConfig] Updated autoApproveTools=${autoApproveTools} for ${sessionPath}`);
+  } catch (error) {
+    console.warn('⚠️ [SessionConfig] Failed to update session agent mode:', error);
   }
 }
 

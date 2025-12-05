@@ -24,11 +24,14 @@ interface UseAuthResult {
 const OAUTH_STATE_COOKIE_NAME = 'oauth_state';
 const OAUTH_STATE_TTL_SECONDS = 5 * 60;
 
-// Google OAuth configuration
-const GOOGLE_CLIENT_ID = '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
+// Google OAuth configuration - loaded from env (root .env.shared), falls back to production
+const GOOGLE_CLIENT_ID =
+  import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID ||
+  '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
 // Apple OAuth configuration - Services ID configured in Apple Developer Portal
-const APPLE_CLIENT_ID = 'ai.aglit.signin';
-const DEFAULT_REDIRECT_BASE = 'https://app.aglit.ai';
+const APPLE_CLIENT_ID = import.meta.env.VITE_APPLE_CLIENT_ID || 'ai.aglit.signin';
+// Default redirect base for OAuth callbacks
+const DEFAULT_REDIRECT_BASE = import.meta.env.VITE_APP_HOST || 'https://app.aglit.ai';
 const OAUTH_CALLBACK_PATH = '/oauth/callback';
 const APPLE_OAUTH_CALLBACK_PATH = '/auth/apple/callback';
 const HOST_COOKIE_DOMAIN = '.aglit.ai';

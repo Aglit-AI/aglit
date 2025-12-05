@@ -34,6 +34,7 @@ export type User = {
   appleRefreshToken?: string;
   appleAccessToken?: string;
   appleAccessTokenExpiresAt?: string;
+  appleSignInClientId?: string;
 };
 
 // Request/Response types for user operations
@@ -67,6 +68,7 @@ export type UpdateUserRequest = {
   appleRefreshToken?: string | null;
   appleAccessToken?: string | null;
   appleAccessTokenExpiresAt?: string | null;
+  appleSignInClientId?: string | null;
 };
 
 export type GetUserResponse = {

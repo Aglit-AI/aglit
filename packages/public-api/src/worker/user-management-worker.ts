@@ -5,19 +5,19 @@
  * Built with Hono for optimal Cloudflare Workers performance.
  */
 
-import { Hono } from 'hono';
-import type { Context } from 'hono';
-import type { ContentfulStatusCode } from 'hono/utils/http-status';
-import { UserInformationService } from '../core/services/user-information-service';
-import { SubscriptionService } from '../core/services/subscription-service';
-import { AuthorizationService } from '../services/authorization-service';
 import {
   CreateUserWithOAuthRequest,
   CreateUserWithOAuthResponse,
-  UpdateUserRequest,
   EnterpriseSeatRecord,
+  UpdateUserRequest,
   User,
 } from '@aglit-ai/types';
+import type { Context } from 'hono';
+import { Hono } from 'hono';
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import { SubscriptionService } from '../core/services/subscription-service';
+import { UserInformationService } from '../core/services/user-information-service';
+import { AuthorizationService } from '../services/authorization-service';
 
 // Import Cloudflare Workers types
 import type { KVNamespace } from '@cloudflare/workers-types';
@@ -103,6 +103,9 @@ const AGENT_ARCHIVE_PREFIX = 'agent-archive:';
 const AGENT_ARCHIVE_MAX_BYTES = 25 * 1024 * 1024; // 25 MB limit for KV
 const DEFAULT_AGENT_ARCHIVE_CONTENT_TYPE = 'application/zip';
 const AGENT_FILENAME_HEADER = 'x-aglit-agent-filename';
+// Apple mobile bundle ID - must match app.json and Info.plist
+// Loaded from env (APPLE_BUNDLE_ID in worker env), falls back to production value
+const getAppleMobileBundleId = (env: Env): string => env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -484,6 +487,7 @@ app.post('/create-with-oauth', async c => {
     let refreshToken: string | undefined;
     let expiresIn: number | undefined;
     let provider: 'google' | 'apple';
+    let appleSignInClientId: string | undefined;
 
     if (requestBody.provider === 'apple') {
       // ==================== Apple Sign In Flow ====================
@@ -509,7 +513,7 @@ app.post('/create-with-oauth', async c => {
 
       // Verify Apple identity token
       // Accept both Services ID (web) and Bundle ID (iOS native) as valid audiences
-      const validAudiences = [c.env.APPLE_CLIENT_ID, c.env.APPLE_BUNDLE_ID].filter(
+      const validAudiences = [c.env.APPLE_CLIENT_ID, c.env.APPLE_BUNDLE_ID, getAppleMobileBundleId(c.env)].filter(
         (s): s is string => Boolean(s)
       );
       const appleUserInfo = await authService.verifyAppleIdentityToken(
@@ -529,6 +533,7 @@ app.post('/create-with-oauth', async c => {
 
       userEmail = appleUserInfo.email;
       userId = appleUserInfo.id;
+      appleSignInClientId = appleUserInfo.matchedClientId || undefined;
       // Apple only provides name on first sign-in
       firstName = appleFirstName ?? appleUserInfo.firstName;
       lastName = appleLastName ?? appleUserInfo.lastName;
@@ -539,6 +544,7 @@ app.post('/create-with-oauth', async c => {
           // Use the client ID that was matched during identity token verification
           // iOS native auth uses Bundle ID, web auth uses Services ID
           const tokenExchangeClientId = appleUserInfo.matchedClientId || c.env.APPLE_CLIENT_ID;
+          appleSignInClientId = tokenExchangeClientId;
           console.log('🍎 [Hono] Using client ID for token exchange:', tokenExchangeClientId);
 
           // Generate client secret (Apple requires JWT as client_secret)
@@ -710,6 +716,7 @@ app.post('/create-with-oauth', async c => {
       userUpdatePayload.appleRefreshToken = refreshToken ?? null;
       userUpdatePayload.appleAccessToken = accessToken ?? null;
       userUpdatePayload.appleAccessTokenExpiresAt = accessTokenExpiresAt ?? null;
+      userUpdatePayload.appleSignInClientId = appleSignInClientId ?? null;
     }
 
     // Update name if changed (Apple provides name only on first sign-in)
@@ -788,6 +795,15 @@ app.post('/create-with-oauth', async c => {
         mutated = true;
       }
 
+      if (userUpdatePayload.appleSignInClientId !== undefined) {
+        if (userUpdatePayload.appleSignInClientId) {
+          user.appleSignInClientId = userUpdatePayload.appleSignInClientId;
+        } else {
+          delete user.appleSignInClientId;
+        }
+        mutated = true;
+      }
+
       if (mutated) {
         user.updatedAt = new Date().toISOString();
       }
@@ -859,7 +875,8 @@ app.post('/create-with-oauth', async c => {
       userUpdatePayload.googleAccessTokenExpiresAt !== undefined ||
       userUpdatePayload.appleRefreshToken !== undefined ||
       userUpdatePayload.appleAccessToken !== undefined ||
-      userUpdatePayload.appleAccessTokenExpiresAt !== undefined;
+      userUpdatePayload.appleAccessTokenExpiresAt !== undefined ||
+      userUpdatePayload.appleSignInClientId !== undefined;
 
     if (shouldPersistUserUpdate) {
       const persistUserMutation = userService
@@ -989,7 +1006,11 @@ app.post('/create-with-oauth', async c => {
 // POST /refresh-token - Refresh access token using refresh token (Google or Apple)
 app.post('/refresh-token', async c => {
   try {
-    const { refreshToken, provider } = await c.req.json();
+    const { refreshToken, provider, userEmail } = (await c.req.json()) as {
+      refreshToken?: string;
+      provider?: 'google' | 'apple';
+      userEmail?: string;
+    };
 
     if (!refreshToken) {
       return c.json(
@@ -1006,6 +1027,7 @@ app.post('/refresh-token', async c => {
     console.log('🔄 [Hono] Token refresh request received', { provider: authProvider });
 
     const authService = c.get('authService');
+    const userService = c.get('userService');
 
     let result: { accessToken: string; refreshToken?: string; expiresIn?: number } | null = null;
 
@@ -1022,10 +1044,39 @@ app.post('/refresh-token', async c => {
         );
       }
 
+      let resolvedAppleClientId: string | undefined;
+
+      if (userEmail) {
+        try {
+          const appleUser = await userService.getUserByEmail(userEmail);
+          if (appleUser?.appleSignInClientId) {
+            resolvedAppleClientId = appleUser.appleSignInClientId;
+          }
+        } catch (lookupError) {
+          console.warn('⚠️ [Hono] Failed to lookup Apple user by email for refresh', {
+            userEmail,
+            error: lookupError instanceof Error ? lookupError.message : String(lookupError),
+          });
+        }
+      }
+
+      const appleClientIdForRefresh =
+        resolvedAppleClientId ||
+        c.env.APPLE_CLIENT_ID ||
+        c.env.APPLE_BUNDLE_ID ||
+        getAppleMobileBundleId(c.env);
+
+      if (resolvedAppleClientId) {
+        console.log('🍎 [Hono] Using stored Apple client ID for refresh', {
+          userEmail,
+          appleClientIdForRefresh,
+        });
+      }
+
       // Generate Apple client secret
       const clientSecret = await authService.generateAppleClientSecret(
         c.env.APPLE_TEAM_ID,
-        c.env.APPLE_CLIENT_ID,
+        appleClientIdForRefresh,
         c.env.APPLE_KEY_ID,
         c.env.APPLE_PRIVATE_KEY
       );
@@ -1033,7 +1084,7 @@ app.post('/refresh-token', async c => {
       // Refresh Apple token
       const appleResult = await authService.refreshAppleToken(
         refreshToken,
-        c.env.APPLE_CLIENT_ID,
+        appleClientIdForRefresh,
         clientSecret
       );
 

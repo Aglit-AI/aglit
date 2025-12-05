@@ -124,5 +124,22 @@
   "bugs": {
     "url": "https://github.com/Aglit-AI/monorepo/issues"
   },
-  "homepage": "https://github.com/Aglit-AI/monorepo#readme"
+  "homepage": "https://github.com/Aglit-AI/monorepo#readme",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron",
+      "esbuild",
+      "@swc/core",
+      "better-sqlite3",
+      "node-pty",
+      "sharp",
+      "@hurdlegroup/robotjs",
+      "@ffmpeg-installer/darwin-arm64",
+      "protobufjs",
+      "cloudflared",
+      "javascript-obfuscator",
+      "tree-sitter-bash",
+      "workerd"
+    ]
+  }
 }

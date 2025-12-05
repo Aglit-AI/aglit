@@ -135,8 +135,8 @@ async function uploadAPNsSecrets() {
   const apnsKeyPath = path.join(secretsDir, `AuthKey_${process.env.APNS_KEY_ID}.p8`);
 
   // Check if we have all required APNs configuration
-  if (!process.env.APNS_KEY_ID || !process.env.APNS_TEAM_ID || !process.env.APNS_BUNDLE_ID) {
-    console.log('  ⚠ APNs not configured (missing APNS_KEY_ID, APNS_TEAM_ID, or APNS_BUNDLE_ID)');
+  if (!process.env.APNS_KEY_ID || !process.env.APNS_TEAM_ID || !process.env.APPLE_BUNDLE_ID) {
+    console.log('  ⚠ APNs not configured (missing APNS_KEY_ID, APNS_TEAM_ID, or APPLE_BUNDLE_ID)');
     console.log('  Skipping APNs secret upload...');
     return false;
   }
@@ -155,10 +155,10 @@ async function uploadAPNsSecrets() {
     const apnsKey = fs.readFileSync(apnsKeyPath, 'utf8');
     await uploadSecret('APNS_KEY', apnsKey);
 
-    // Upload the other APNs configuration
+    // Upload the other APNs configuration (APPLE_BUNDLE_ID is shared with Sign In)
     await uploadSecret('APNS_KEY_ID', process.env.APNS_KEY_ID);
     await uploadSecret('APNS_TEAM_ID', process.env.APNS_TEAM_ID);
-    await uploadSecret('APNS_BUNDLE_ID', process.env.APNS_BUNDLE_ID);
+    await uploadSecret('APPLE_BUNDLE_ID', process.env.APPLE_BUNDLE_ID);
     await uploadSecret('APNS_USE_SANDBOX', process.env.APNS_USE_SANDBOX || 'false');
 
     console.log('  ✓ APNs secrets uploaded successfully');

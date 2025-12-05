@@ -10,6 +10,8 @@ import { Plan } from '@aglit-ai/types';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { UserOAuthRouter } from './user-oauth-router';
 import { getManagementApiBaseUrl } from '../config/remote-config';
+import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
+import { FileStorageManager } from '../services/core/file-storage-manager';
 
 // Get management API base URL lazily to ensure env vars are loaded
 const getManagementApiBase = () => getManagementApiBaseUrl();
@@ -40,7 +42,7 @@ function getEmailDomain(email?: string | null): string | null {
 }
 
 export interface SubscriptionRouterDependencies {
-  storageManager: any; // FileStorageManager for accessing OAuth tokens
+  storageManager: FileStorageManager; // FileStorageManager for accessing OAuth tokens
 }
 
 export function createSubscriptionRouter(
@@ -55,58 +57,25 @@ export function createSubscriptionRouter(
   // Helper function to get current authenticated user from unified storage
   const getCurrentUser = async () => {
     try {
-      // Get access token from unified storage - this should be the authoritative source
-      const accessToken = await UserOAuthRouter.getCurrentSessionAccessToken(deps.storageManager);
+      const unifiedStorage = await deps.storageManager.get<UnifiedOAuthStorage>(
+        OAuthStorageHelper.STORAGE_KEY,
+        'sessions'
+      );
 
-      if (!accessToken) {
+      if (!unifiedStorage) {
         return null;
       }
 
-      // Test the token validity by calling Google's tokeninfo endpoint
-      const tokenInfoResponse = await fetch(
-        `https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${accessToken}`
-      );
+      // Get the most recent session to determine current user
+      const session = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
 
-      if (!tokenInfoResponse.ok) {
-        // Try to refresh the token using the OAuth router's refresh method
-        const refreshedToken = await UserOAuthRouter.refreshAccessToken(deps.storageManager);
-
-        if (!refreshedToken) {
-          return null;
-        }
-
-        // Use the refreshed token
-        const refreshedTokenInfo = await fetch(
-          `https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${refreshedToken}`
-        );
-        if (!refreshedTokenInfo.ok) {
-          console.log('❌ [SubscriptionRouter] Refreshed token is also invalid');
-          return null;
-        }
-
-        const refreshedUserInfo = await refreshedTokenInfo.json();
-        return {
-          user: {
-            id: `google_${refreshedUserInfo.user_id}`,
-            email: refreshedUserInfo.email,
-            firstName: '',
-            lastName: '',
-          },
-          accessToken: refreshedToken,
-        };
+      if (!session) {
+        return null;
       }
 
-      // Token is valid, get user info
-      const tokenInfo = await tokenInfoResponse.json();
-
       return {
-        user: {
-          id: `google_${tokenInfo.user_id}`,
-          email: tokenInfo.email,
-          firstName: '',
-          lastName: '',
-        },
-        accessToken,
+        user: session.user,
+        accessToken: session.tokens.accessToken,
       };
     } catch (error) {
       console.error('❌ [SubscriptionRouter] Failed to get current user:', error);
@@ -209,6 +178,7 @@ export function createSubscriptionRouter(
           body: JSON.stringify({
             googleAccessToken: accessToken,
             userEmail,
+            provider: currentUser.user.provider || 'google',
             redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
           }),
         });
@@ -308,6 +278,8 @@ export function createSubscriptionRouter(
           },
           body: JSON.stringify({
             googleAccessToken: accessToken,
+            userEmail: currentUser.user.email,
+            provider: currentUser.user.provider || 'google',
             redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
           }),
         });
@@ -392,6 +364,8 @@ export function createSubscriptionRouter(
           },
           body: JSON.stringify({
             googleAccessToken: accessToken,
+            userEmail: currentUser.user.email,
+            provider: currentUser.user.provider || 'google',
             redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
           }),
         });

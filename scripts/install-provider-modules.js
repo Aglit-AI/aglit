@@ -21,7 +21,7 @@ const stat = promisify(fs.stat);
 const chmod = promisify(fs.chmod);
 
 const GEMINI_EXTRA_DEPENDENCIES = ['ansi-escapes', 'shell-quote', 'detect-libc', 'https-proxy-agent'];
-const GEMINI_REQUIRED_PACKAGES = ['@google/gemini-cli', '@google/gemini-cli-core'];
+const GEMINI_REQUIRED_PACKAGES = ['@google/gemini-cli', '@google/gemini-cli-core', 'mime'];
 
 function hasBundledStructure(basePath) {
   if (!basePath) {
@@ -686,6 +686,26 @@ class ProviderModuleInstaller {
     return true;
   }
 
+  /**
+   * Patch @google/gemini-cli-core for mime@4 compatibility
+   */
+  patchGeminiCore(destPath) {
+    try {
+      const fileUtilsPath = path.join(destPath, 'node_modules', '@google', 'gemini-cli-core', 'dist', 'src', 'utils', 'fileUtils.js');
+      if (fs.existsSync(fileUtilsPath)) {
+        let fileUtilsContent = fs.readFileSync(fileUtilsPath, 'utf8');
+        // mime@4 exports ./lite (without .js), but gemini-cli-core imports 'mime/lite.js'
+        if (fileUtilsContent.includes("from 'mime/lite.js'")) {
+          fileUtilsContent = fileUtilsContent.replace("from 'mime/lite.js'", "from 'mime/lite'");
+          fs.writeFileSync(fileUtilsPath, fileUtilsContent);
+          this.log('✅ Patched @google/gemini-cli-core for mime@4 compatibility');
+        }
+      }
+    } catch (patchError) {
+      this.warn('Failed to patch gemini-cli-core: ' + (patchError.message || patchError));
+    }
+  }
+
   async installGemini() {
     const sourcePath = path.join(this.appRoot, '@google', 'gemini-cli');
     const destPath = path.join(this.targetDir, 'gemini');
@@ -725,6 +745,7 @@ class ProviderModuleInstaller {
       if (!isDevelopment) {
         await this.copyDirectory(sourcePath, destPath);
         await this.ensureGeminiDependencies(destPath);
+        this.patchGeminiCore(destPath);
         await this.writeVersionFile('gemini', version);
         this.log(`✅ Gemini ${version} installed from bundled resources`);
         return true;
@@ -733,6 +754,7 @@ class ProviderModuleInstaller {
       // Try pnpm-based installation first (copies from working dev installation)
       const pnpmSuccess = await this.installGeminiFromPnpm(version, destPath);
       if (pnpmSuccess) {
+        this.patchGeminiCore(destPath);
         await this.writeVersionFile('gemini', version);
         this.log(`✅ Gemini ${version} installed from pnpm`);
         return true;
@@ -768,6 +790,8 @@ class ProviderModuleInstaller {
         cwd: destPath,
         stdio: 'inherit'
       });
+      
+      this.patchGeminiCore(destPath);
 
       // Create symlink to dist for expected path
       const distSymlink = path.join(destPath, 'dist');

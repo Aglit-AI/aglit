@@ -31,11 +31,10 @@ interface Env {
   STRIPE_WEBHOOK_SECRET: string;
   DOMAIN_NAME: string;
   REMOTE_CHAT_ANALYTICS?: AnalyticsEngineDataset;
-  // APNs Push Notification secrets
+  // APNs Push Notification secrets (APPLE_BUNDLE_ID is shared with Sign In)
   APNS_KEY?: string;
   APNS_KEY_ID?: string;
   APNS_TEAM_ID?: string;
-  APNS_BUNDLE_ID?: string;
   APNS_USE_SANDBOX?: string;
 }
 

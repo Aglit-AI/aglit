@@ -88,6 +88,8 @@ export interface SessionContext {
     terminalProfileId?: string;
   };
   channel?: 'local' | 'public-chat' | 'user-chat' | 'remote-mcp' | 'task';
+  /** Agent mode: auto-approve tools without user confirmation */
+  autoApproveTools?: boolean;
 }
 
 /**
@@ -109,6 +111,8 @@ export interface SessionConversation {
   /** @deprecated Use sessionContext instead */
   metadata?: SessionContext;
   liveStreamSnapshots?: Record<string, LiveStream>;
+  /** Follow-up suggestions from p1_system_finalize_task */
+  followUpSuggestions?: string[];
 }
 
 /**

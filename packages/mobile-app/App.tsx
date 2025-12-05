@@ -2246,9 +2246,9 @@ true;
         offlineAccess: true,
         forceCodeForRefreshToken: true,
       };
-      if (GOOGLE_ANDROID_CLIENT_ID) {
+      if (Platform.OS === 'android' && GOOGLE_ANDROID_CLIENT_ID) {
         googleSignInConfig.androidClientId = GOOGLE_ANDROID_CLIENT_ID;
-      } else if (Platform.OS === 'android') {
+      } else if (Platform.OS === 'android' && !GOOGLE_ANDROID_CLIENT_ID) {
         console.warn(
           '[auth] EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID is not set; falling back to web client ID'
         );

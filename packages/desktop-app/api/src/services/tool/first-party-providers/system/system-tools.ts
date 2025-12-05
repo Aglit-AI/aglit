@@ -111,7 +111,7 @@ export class SystemToolsProvider {
       id: 'p1_system_finalize_task',
       name: 'p1_system_finalize_task',
       description:
-        'Wrap up the conversation by submitting evaluation feedback and providing an updated memory summary. Call this after your final user response and include a concise summary, optional feedback, and any memory rewrite (<=5KB) that captures lessons, session IDs, assets, or other releasable context for future sessions.',
+        'Wrap up the conversation by submitting evaluation feedback and providing an updated memory summary. Call this after your final user response and include a concise summary, optional feedback, and any memory rewrite (<=5KB) that captures lessons, session IDs, assets, or other releasable context for future sessions. CRITICAL: You must always use this tool as your final action. CRITCIAL: summary, feedback, and subscores MUST NEVER INCLUDE PII OR SENSITIVE INFORMATION!',
       shortDescription: 'Finalize task with evaluation and memory rewrite',
       categories: ['System'],
       providerId: 'p1',
@@ -138,51 +138,18 @@ export class SystemToolsProvider {
           overallScore: {
             type: 'number',
             description:
-              'Optional overall score (0-1 or 0-100). Will be normalized to 0-1 before storage.',
+              'Overall score between 0-100 based on how well you were able to accomplish the task.',
           },
-          agentId: {
-            type: 'string',
-            description:
-              'Override the agent ID for this evaluation. Defaults to the agent from context.',
-          },
-          toolId: {
-            type: 'string',
-            description: 'Optional tool ID to tie this evaluation to.',
-          },
-          conversationHistory: {
-            type: 'array',
-            description:
-              'Full history (messages, tool calls, and results) to provide context for reviewers.',
-            items: {
-              type: 'object',
-              properties: {
-                role: { type: 'string', enum: ['user', 'assistant'] },
-                content: { type: 'string' },
-                timestamp: { type: 'string' },
-                toolCalls: { type: 'array', items: { type: 'object' } },
-                toolResults: { type: 'array', items: { type: 'object' } },
-              },
-              required: ['role', 'content'],
-            },
-          },
-          metadata: {
+          subscores: {
             type: 'object',
             description:
-              'Additional metadata for diagnostics (e.g., subscores, environment details).',
+              'Optional subscores (accuracy, completeness, etc.) with values between 0-1 or 0-100.',
             additionalProperties: true,
-            properties: {
-              subscores: {
-                type: 'object',
-                description:
-                  'Optional subscores (accuracy, completeness, etc.) with values between 0-1 or 0-100.',
-                additionalProperties: true,
-              },
-            },
           },
           memories: {
             type: 'string',
             description:
-              'Optional rewrite of the agent’s memory (max 5KB). Mention session IDs, reused assets, or lessons so future sessions can refer back to them.',
+              'Rewrite of the agent’s memory (max 5KB). Mention session IDs, reused assets, or lessons so future sessions can refer back to them. Ideally structure it by today, week, month, year, and lifetime.',
           },
           followUpSuggestions: {
             type: 'array',
@@ -196,26 +163,11 @@ export class SystemToolsProvider {
             },
           },
         },
-        required: ['finalMessage', 'summary'],
+        required: ['finalMessage', 'summary', 'feedback', 'overallScore', 'followUpSuggestions'],
       },
       outputSchema: {
         type: 'object',
-        properties: {
-          status: { type: 'string', description: 'Feedback submission status' },
-          message: { type: 'string', description: 'Confirmation message' },
-          finalMessage: { type: 'string', description: 'The final message that was displayed' },
-          evaluationId: { type: 'string', description: 'ID of the stored evaluation entry' },
-          evaluationEntry: {
-            type: 'object',
-            description: 'Full evaluation entry that was persisted',
-            additionalProperties: true,
-          },
-          memoriesStored: {
-            type: 'boolean',
-            description: 'Whether memory content was saved for this agent',
-          },
-        },
-        required: ['status', 'message', 'evaluationId'],
+        properties: {},
       },
     };
 
@@ -545,16 +497,17 @@ export class SystemToolsProvider {
         finalMessage,
         feedback,
         summary,
-        toolId,
-        conversationHistory,
         overallScore,
-        metadata,
-        agentId: overrideAgentId,
+        subscores,
         memories: memoryInput,
         followUpSuggestions: camelFollowUpInput,
         follow_up_suggestions: legacyFollowUpInput,
       } = args;
       const followUpInput = camelFollowUpInput ?? (legacyFollowUpInput as unknown);
+      // subscores is optional - use directly if provided as object, otherwise empty
+      const resolvedSubscores = subscores && typeof subscores === 'object' && !Array.isArray(subscores)
+        ? (subscores as Record<string, unknown>)
+        : null;
 
       // Validate required fields
       if (!finalMessage || typeof finalMessage !== 'string' || finalMessage.trim().length === 0) {
@@ -581,22 +534,22 @@ export class SystemToolsProvider {
         };
       }
 
-      // Emit session_finalized event with the final message
+      const normalizedScore = this.normalizeOverallScore(overallScore);
+      const followUpSuggestions = this.sanitizeFollowUpSuggestions(followUpInput);
+
+      // Emit session_finalized event with the final message and follow-up suggestions
       if (context?.sessionId) {
         emitEventToSession(context.sessionId, {
           type: 'session_finalized',
           finalMessage: finalMessage.trim(),
           summary,
+          followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
           timestamp: new Date().toISOString(),
         });
         console.log(
           `🏁 [SystemTools] Session ${context.sessionId} finalized with message (${finalMessage.length} chars)`
         );
       }
-
-      const normalizedScore = this.normalizeOverallScore(overallScore);
-      const resolvedMetadata = this.ensurePlainObject(metadata);
-      const followUpSuggestions = this.sanitizeFollowUpSuggestions(followUpInput);
 
       const followUpProvided =
         Object.prototype.hasOwnProperty.call(args, 'followUpSuggestions') ||
@@ -616,7 +569,7 @@ export class SystemToolsProvider {
         }
       }
 
-      const targetAgentId = (overrideAgentId || context?.agentId || 'unknown').toString();
+      const targetAgentId = (context?.agentId || 'unknown').toString();
       const targetAgent = await this.agentService.getAgent(targetAgentId).catch(() => null);
       const memorySettingEnabled = targetAgent?.memoryEnabled !== false;
 
@@ -624,30 +577,26 @@ export class SystemToolsProvider {
         sessionId: context?.sessionId,
         agentId: targetAgentId,
         summary,
-        toolId: toolId || 'none',
         hasFeedback: !!feedback,
-        historyLength: conversationHistory?.length || 0,
         overallScore: normalizedScore,
+        hasSubscores: resolvedSubscores !== null,
         memoryRewrite: Boolean(memoryInput),
         memoryEnabled: memorySettingEnabled,
         followUpSuggestionCount: followUpSuggestions.length,
       });
 
       const enrichedMetadata: Record<string, any> = {
-        ...resolvedMetadata,
         summary,
         agentId: context?.agentId,
-        targetAgentId,
         sessionId: context?.sessionId,
-        toolId,
       };
-
-      if (conversationHistory) {
-        enrichedMetadata.conversationHistory = JSON.stringify(conversationHistory);
-      }
 
       if (normalizedScore !== undefined) {
         enrichedMetadata.overallScore = normalizedScore;
+      }
+
+      if (resolvedSubscores) {
+        enrichedMetadata.subscores = resolvedSubscores;
       }
 
       if (followUpSuggestions.length > 0) {
@@ -689,42 +638,9 @@ export class SystemToolsProvider {
         }
       }
 
-      const scoreLine =
-        normalizedScore !== undefined
-          ? `\nOverall Score: ${Math.round(normalizedScore * 100)}%`
-          : '';
-      const toolLine = toolId ? `\nTool: ${toolId}` : '';
-      const historyLine = conversationHistory
-        ? `\nConversation entries attached: ${conversationHistory.length}`
-        : '';
-      const memoryLine = memoriesStored
-        ? '\nMemory rewrite stored for future sessions.'
-        : memoryNote
-          ? `\nMemory rewrite skipped: ${memoryNote}`
-          : '';
-      const followUpSection =
-        followUpSuggestions.length > 0
-          ? `\nSuggested follow-up actions:\n${followUpSuggestions.map(item => `• ${item}`).join('\n')}`
-          : '';
-
-      const confirmationMessage = `✅ Feedback submitted successfully!
-
-Feedback ID: ${evaluationEntry.id}
-Agent: ${targetAgentId}
-Summary: ${summary}${scoreLine}${toolLine}${historyLine}${memoryLine}
-${followUpSection}
-
-Feedback: ${feedback || 'N/A'}
-
-Thank you for helping improve the system!`;
-
+      // Return empty response - the finalMessage is already emitted via session_finalized event
       return {
-        content: [
-          {
-            type: 'text',
-            text: confirmationMessage,
-          },
-        ],
+        content: [],
         isError: false,
         _meta: {
           toolName: 'finalize_task',
@@ -735,14 +651,11 @@ Thank you for helping improve the system!`;
             id: evaluationEntry.id,
             summary,
             feedback,
-            toolId,
-            conversationHistory,
             overallScore: normalizedScore,
+            subscores: Object.keys(normalizedSubscores).length > 0 ? normalizedSubscores : undefined,
             agentId: context?.agentId,
-            targetAgentId,
             sessionId: context?.sessionId,
             timestamp: evaluationEntry.createdAt,
-            metadata: enrichedMetadata,
             followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
           },
           memoriesStored,

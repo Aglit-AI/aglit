@@ -2579,7 +2579,7 @@ export function useChatDialogController({
         // the session isn't in the active registry so the event never arrives.
         setApprovingToolId(null);
         setRejectingToolId(null);
-        setPendingToolApproval(prev => (prev && prev.id === toolExecutionId ? { ...prev } : prev));
+        setPendingToolApproval(prev => (prev && prev.id === toolExecutionId ? null : prev));
 
         if (!silent) {
           info('Tool approved. Executing…');
@@ -2685,11 +2685,12 @@ export function useChatDialogController({
       // Handle session_finalized event - this is when the agent properly calls p1_system_finalize_task
       if (event.type === 'session_finalized') {
         const finalMessage = (event as any)?.finalMessage;
+        const followUpSuggestions = (event as any)?.followUpSuggestions as string[] | undefined;
         console.log(
-          `🏁 [ChatDialogController] Session finalized with message (${finalMessage?.length ?? 0} chars)`
+          `🏁 [ChatDialogController] Session finalized with message (${finalMessage?.length ?? 0} chars), ${followUpSuggestions?.length ?? 0} follow-up suggestions`
         );
 
-        // Add the final message as an assistant message
+        // Add the final message as an assistant message and store follow-up suggestions
         if (finalMessage && typeof finalMessage === 'string' && finalMessage.trim().length > 0) {
           const finalAssistantMessage: SessionMessage = {
             role: 'assistant',
@@ -2705,6 +2706,19 @@ export function useChatDialogController({
               ...prev,
               messages: [...prev.messages, finalAssistantMessage],
               lastActivity: new Date(),
+              followUpSuggestions: Array.isArray(followUpSuggestions) && followUpSuggestions.length > 0
+                ? followUpSuggestions.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+                : undefined,
+            };
+          });
+        } else if (Array.isArray(followUpSuggestions) && followUpSuggestions.length > 0) {
+          // Store follow-up suggestions even if there's no final message
+          setCurrentSession(prev => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              lastActivity: new Date(),
+              followUpSuggestions: followUpSuggestions.filter((s): s is string => typeof s === 'string' && s.trim().length > 0),
             };
           });
         }

@@ -279,6 +279,13 @@ function ProviderStep({
     costTier: ProviderCostTier;
   }> = [
     {
+      id: 'gemini',
+      name: 'Gemini (Google)',
+      description: 'Free to use with quotas.',
+      image: getAssetPath('google.png'),
+      costTier: 'free',
+    },
+    {
       id: 'claude',
       name: 'Claude (Anthropic)',
       description: 'Requires a subscription.',
@@ -291,13 +298,6 @@ function ProviderStep({
       description: 'Requires a subscription.',
       image: getAssetPath('chat-gpt.png'),
       costTier: 'paid',
-    },
-    {
-      id: 'gemini',
-      name: 'Gemini (Google)',
-      description: 'Free to use with quotas.',
-      image: getAssetPath('google.png'),
-      costTier: 'free',
     },
     {
       id: 'qwen',

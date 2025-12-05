@@ -1231,12 +1231,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const activeSessionId = currentSession?.id ?? null;
     const previousSessionId = prevSessionIdRef.current;
     if (previousSessionId && previousSessionId !== activeSessionId) {
-      setAutoApproveTools(false);
+      // Load autoApproveTools from session context if available, otherwise default to false
+      const savedAutoApprove = currentSession?.sessionContext?.autoApproveTools;
+      setAutoApproveTools(savedAutoApprove === true);
       setShareUserActionsWithAgent(true);
       autoApprovedToolsRef.current.clear();
     }
     prevSessionIdRef.current = activeSessionId;
-  }, [currentSession?.id]);
+  }, [currentSession?.id, currentSession?.sessionContext?.autoApproveTools]);
   const docsServerPort = useMemo(() => {
     if (typeof window !== 'undefined') {
       const fromWindow = (window as any).AGLIT_SERVER_PORT;
@@ -1872,6 +1874,34 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
     },
     [agentId, currentSession?.id, refreshSessionHistory, reconnectSession, sessionId, showError]
+  );
+
+  const handleAutoApproveChange = useCallback(
+    async (enabled: boolean) => {
+      // Update local state immediately for responsiveness
+      setAutoApproveTools(enabled);
+      autoApprovedToolsRef.current.clear();
+
+      const targetSessionId = currentSession?.id ?? sessionId ?? null;
+      if (!targetSessionId) {
+        // No session yet, just keep local state
+        return;
+      }
+
+      try {
+        const encodedSessionId = encodeURIComponent(targetSessionId);
+        const encodedAgentId = encodeURIComponent(agentId);
+        await api.call<{ success: boolean; autoApproveTools?: boolean }>({
+          method: 'PATCH',
+          path: `/chats/${encodedSessionId}/agent-mode?agentId=${encodedAgentId}`,
+          body: { autoApproveTools: enabled },
+        });
+      } catch (error) {
+        console.error('❌ Failed to update agent mode:', error);
+        // Optionally revert on error, but for now just log since local state already updated
+      }
+    },
+    [agentId, currentSession?.id, sessionId]
   );
 
   const handleDeleteChat = useCallback(async () => {
@@ -2993,7 +3023,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       toolSummary={toolSummary}
       sessionProfiles={sessionProfiles}
       autoApproveTools={autoApproveTools}
-      onAutoApproveChange={setAutoApproveTools}
+      onAutoApproveChange={handleAutoApproveChange}
       allowAgentViewUserActions={shareUserActionsWithAgent}
       onAgentViewUserActionsChange={setShareUserActionsWithAgent}
       onCloseResources={canUseSessionActions ? handleCloseResources : undefined}
@@ -3559,9 +3589,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           </button>
           <button
             type="button"
-            className="rounded-lg border border-sky-500/60 bg-gradient-to-r from-sky-500/20 via-emerald-400/20 to-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-50 shadow-[0_0_18px_rgba(56,189,248,0.35)] transition hover:shadow-[0_0_28px_rgba(56,189,248,0.55)]"
+            className="rounded-lg border border-sky-500/60 bg-gradient-to-r from-sky-500/20 to-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-50 shadow-[0_0_18px_rgba(56,189,248,0.35)] transition hover:shadow-[0_0_28px_rgba(56,189,248,0.55)]"
             onClick={() => {
-              setAutoApproveTools(true);
+              void handleAutoApproveChange(true);
               setShowApproveAllWarning(false);
             }}
             style={{
@@ -3569,7 +3599,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               animation: 'assistant-shimmer 3s linear infinite',
             }}
           >
-            <span className="assistant-text-glow">Agent Mode</span>
+            <span className="assistant-text-glow">Enable Agent Mode</span>
           </button>
         </div>
       </div>

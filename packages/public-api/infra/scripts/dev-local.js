@@ -49,7 +49,7 @@ const SECRET_VARS = [
   'APNS_KEY',
   'APNS_KEY_ID',
   'APNS_TEAM_ID',
-  'APNS_BUNDLE_ID',
+  'APPLE_BUNDLE_ID', // Consolidated: used for both Sign In and APNs
   'APPLE_PRIVATE_KEY', // Sign In with Apple private key
 ];
 

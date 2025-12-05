@@ -13,6 +13,12 @@ config.resolver.nodeModulesPaths = [
   path.resolve(monorepoRoot, 'node_modules'),
 ];
 
+// Enable symlink resolution for pnpm
+config.resolver.unstable_enableSymlinks = true;
+
+// Disable package exports for better pnpm compatibility
+config.resolver.unstable_enablePackageExports = false;
+
 // Allow connections from physical devices
 config.server = {
   enhanceMiddleware: middleware => {

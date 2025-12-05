@@ -8,7 +8,7 @@
  * - APNS_KEY: The .p8 APNs authentication key contents
  * - APNS_KEY_ID: The Key ID from Apple Developer Console
  * - APNS_TEAM_ID: Your Apple Developer Team ID
- * - APNS_BUNDLE_ID: Your app's bundle identifier (e.g., ai.aglit.mobile)
+ * - APPLE_BUNDLE_ID: Your app's bundle identifier (e.g., ai.aglit.mobile)
  * - APNS_USE_SANDBOX: "true" for development, "false" for production (optional, defaults to false)
  */
 
@@ -18,9 +18,12 @@ interface Env {
   APNS_KEY: string;
   APNS_KEY_ID: string;
   APNS_TEAM_ID: string;
-  APNS_BUNDLE_ID: string;
+  APPLE_BUNDLE_ID: string; // Consolidated - same as Sign In with Apple bundle ID
   APNS_USE_SANDBOX?: string;
 }
+
+// Helper to get bundle ID from env
+const getBundleId = (env: Env): string => env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
 
 interface PushRelayRequest {
   deviceToken: string;
@@ -133,7 +136,7 @@ async function sendAPNsNotification(
       method: 'POST',
       headers: {
         Authorization: `bearer ${jwt}`,
-        'apns-topic': env.APNS_BUNDLE_ID,
+        'apns-topic': getBundleId(env),
         'apns-push-type': 'alert',
         'apns-priority': '10',
         'apns-expiration': '0',
@@ -176,7 +179,7 @@ async function sendAPNsNotification(
  */
 app.post('/relay', async c => {
   // Validate APNs configuration
-  if (!c.env.APNS_KEY || !c.env.APNS_KEY_ID || !c.env.APNS_TEAM_ID || !c.env.APNS_BUNDLE_ID) {
+  if (!c.env.APNS_KEY || !c.env.APNS_KEY_ID || !c.env.APNS_TEAM_ID || !c.env.APPLE_BUNDLE_ID) {
     console.error('[PushWorker] APNs not configured - missing secrets');
     return c.json(
       {
@@ -259,7 +262,7 @@ app.get('/health', c => {
     c.env.APNS_KEY &&
     c.env.APNS_KEY_ID &&
     c.env.APNS_TEAM_ID &&
-    c.env.APNS_BUNDLE_ID
+    c.env.APPLE_BUNDLE_ID
   );
 
   return c.json({
