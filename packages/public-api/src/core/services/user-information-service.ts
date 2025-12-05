@@ -160,6 +160,9 @@ export class UserInformationService {
       ...(request.appleAccessTokenExpiresAt !== undefined && {
         appleAccessTokenExpiresAt: request.appleAccessTokenExpiresAt || undefined,
       }),
+      ...(request.appleSignInClientId !== undefined && {
+        appleSignInClientId: request.appleSignInClientId || undefined,
+      }),
       updatedAt: new Date().toISOString(),
     };
 

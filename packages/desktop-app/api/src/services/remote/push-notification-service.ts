@@ -17,7 +17,8 @@ import { getRemoteInfraConfig } from '../../config/remote-config';
 const STORAGE_NAMESPACE = 'push-devices';
 
 // Bundle ID for the mobile app (must match app.json)
-const MOBILE_BUNDLE_ID = 'ai.aglit.mobile';
+// Loaded from env (set in root .env.shared), falls back to production value
+const MOBILE_BUNDLE_ID = process.env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
 
 /**
  * Check if we're running in development mode

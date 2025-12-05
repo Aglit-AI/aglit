@@ -9,7 +9,10 @@ import { container } from 'tsyringe';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ToolApprovalService } from '../services/agent/tool-approval-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
-import { ChatHistoryService } from '../services/chat/chat-history-service';
+import {
+  ChatHistoryService,
+  updateSessionAgentMode,
+} from '../services/chat/chat-history-service';
 import {
   ChatOrchestratorService,
   addSubscriber,
@@ -417,6 +420,63 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       res.status(500).json({
         success: false,
         error: error.message || 'Failed to update session title',
+      });
+    }
+  };
+
+  /**
+   * PATCH /chats/:sessionId/agent-mode
+   * Update agent mode settings (autoApproveTools) for a specific session
+   */
+  const updateSessionAgentModeHandler = async (req: Request, res: Response) => {
+    const { sessionId } = req.params;
+    const agentId = (req.query.agentId as string) || (req.body?.agentId as string);
+    const autoApproveTools = req.body?.autoApproveTools;
+
+    if (!agentId) {
+      res.status(400).json({
+        success: false,
+        error: 'agentId parameter is required',
+      });
+      return;
+    }
+
+    if (typeof autoApproveTools !== 'boolean') {
+      res.status(400).json({
+        success: false,
+        error: 'autoApproveTools must be a boolean',
+      });
+      return;
+    }
+
+    try {
+      // Get session path from storage manager
+      const sessionPath = storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', sessionId],
+        { ensureParent: false }
+      );
+
+      await updateSessionAgentMode(sessionPath, { autoApproveTools });
+
+      // Emit event to session to notify listeners of the change
+      emitEventToSession(sessionId, {
+        type: 'agent_mode_changed',
+        autoApproveTools,
+        timestamp: new Date().toISOString(),
+      });
+
+      res.json({
+        success: true,
+        autoApproveTools,
+      });
+    } catch (error: any) {
+      console.error(
+        `❌ [ChatsRouter] Failed to update agent mode for session ${sessionId}:`,
+        error
+      );
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Failed to update session agent mode',
       });
     }
   };
@@ -1292,6 +1352,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       path: '/:sessionId/title',
       method: 'PATCH',
       handler: updateSessionTitleHandler,
+    },
+    {
+      path: '/:sessionId/agent-mode',
+      method: 'PATCH',
+      handler: updateSessionAgentModeHandler,
     },
     {
       path: '/:sessionId',

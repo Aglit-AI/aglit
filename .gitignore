@@ -14,8 +14,19 @@ packages/desktop-app/shared/desktop-app-profiles.js.map
 dist-test
 out
 *.log
-.env.production
+# Environment files with secrets (root level)
+# NOTE: .env.shared is NOT ignored - it contains only public constants
 .env.development
+.env.production
+.env.local
+.env*.local
+
+# Package-level env files with secrets
+packages/desktop-app/.env.development
+packages/mobile-app/.env.local
+packages/public-api/.env.development
+packages/public-api/.env.production
+
 oauth-tokens.json
 logs/
 # VM artifacts (large disk images / cloud-init blobs)
