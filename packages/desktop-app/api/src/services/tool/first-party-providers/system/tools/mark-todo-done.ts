@@ -1,0 +1,215 @@
+import type { CallToolResult, SessionTodoProof } from '@aglit-ai/types';
+
+import { BaseTool } from '../../base-tool';
+import type { ToolExecutionContext } from '../../../tool-provider-types';
+import { SessionTodoService } from '../../../../chat/session-todo-service';
+
+/**
+ * Tool for marking a todo item as done with proof (tool execution reference),
+ * or as not possible with a reason.
+ */
+export class MarkTodoDoneTool extends BaseTool {
+  constructor(private todoService: SessionTodoService) {
+    super();
+  }
+
+  get id(): string {
+    return 'p1_system_mark_todo_done';
+  }
+
+  get displayName(): string {
+    return 'Mark Todo Done';
+  }
+
+  get description(): string {
+    return `Mark a todo item as completed with proof, or as not possible with a reason.
+
+To mark as COMPLETED, provide proofViaTool with a reference to a tool execution that proves the task was done. The tool execution contains any frames/screenshots captured during execution.
+
+To mark as NOT POSSIBLE, provide reasonCannotBeDone with an explanation of why the task cannot be completed.
+
+All todos must be resolved before the session can be finalized.`;
+  }
+
+  get shortDescription(): string {
+    return 'Mark a todo as done with proof or as not possible';
+  }
+
+  get categories(): string[] {
+    return ['System'];
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        todoId: {
+          type: 'string',
+          description: 'The ID of the todo item to mark as done',
+        },
+        proofViaTool: {
+          type: 'object',
+          description:
+            'Reference to a tool execution that proves completion (the tool result includes any captured frames)',
+          properties: {
+            toolExecutionId: {
+              type: 'string',
+              description: 'The tool execution ID (ToolExecutionRecord.id)',
+            },
+            toolName: {
+              type: 'string',
+              description: 'The tool name/ID that was executed',
+            },
+            displayName: {
+              type: 'string',
+              description: 'Human-readable display name for the tool',
+            },
+            description: {
+              type: 'string',
+              description: 'Description of how this tool execution proves completion',
+            },
+          },
+          required: ['toolExecutionId', 'toolName'],
+        },
+        reasonCannotBeDone: {
+          type: 'string',
+          description:
+            'If the task cannot be completed, provide the reason here. This marks the todo as "not_possible" instead of "completed".',
+        },
+        notes: {
+          type: 'string',
+          description: 'Optional additional notes about the completion',
+        },
+      },
+      required: ['todoId'],
+    };
+  }
+
+  async execute(
+    args: Record<string, unknown>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const agentId = context?.agentId;
+    const sessionId = context?.sessionId;
+
+    if (!agentId || !sessionId) {
+      return this.createErrorResult('Missing agentId or sessionId in context');
+    }
+
+    const todoId = args.todoId;
+    if (typeof todoId !== 'string' || !todoId.trim()) {
+      return this.createErrorResult('todoId is required');
+    }
+
+    const proofViaTool = args.proofViaTool as Record<string, unknown> | undefined;
+    const reasonCannotBeDone = args.reasonCannotBeDone as string | undefined;
+    const notes = args.notes as string | undefined;
+
+    // Validate that exactly one proof type is provided
+    const hasToolProof = proofViaTool && typeof proofViaTool === 'object';
+    const hasReason =
+      typeof reasonCannotBeDone === 'string' && reasonCannotBeDone.trim().length > 0;
+
+    const proofCount = [hasToolProof, hasReason].filter(Boolean).length;
+
+    if (proofCount === 0) {
+      return this.createErrorResult(
+        'Must provide either proofViaTool (tool execution reference) or reasonCannotBeDone'
+      );
+    }
+
+    if (proofCount > 1) {
+      return this.createErrorResult('Provide only ONE of: proofViaTool or reasonCannotBeDone');
+    }
+
+    try {
+      // Check if todo exists
+      const existingTodo = await this.todoService.getItem(agentId, sessionId, todoId);
+      if (!existingTodo) {
+        return this.createErrorResult(`Todo with id '${todoId}' not found`);
+      }
+
+      // Already resolved?
+      if (existingTodo.status === 'completed' || existingTodo.status === 'not_possible') {
+        return this.createErrorResult(
+          `Todo '${todoId}' is already ${existingTodo.status}. Cannot update resolved todos.`
+        );
+      }
+
+      // Handle "not possible" case
+      if (hasReason) {
+        const updatedItem = await this.todoService.markNotPossible(
+          agentId,
+          sessionId,
+          todoId,
+          reasonCannotBeDone!.trim(),
+          notes
+        );
+
+        if (!updatedItem) {
+          return this.createErrorResult(`Failed to update todo '${todoId}'`);
+        }
+
+        return this.createSuccessResult(
+          {
+            todoId: updatedItem.id,
+            content: updatedItem.content,
+            status: updatedItem.status,
+            reasonNotPossible: updatedItem.reasonNotPossible,
+          },
+          `Marked todo as not possible: "${updatedItem.content}"\nReason: ${updatedItem.reasonNotPossible}`
+        );
+      }
+
+      // Build proof object from tool execution reference
+      const toolExecutionId = proofViaTool!.toolExecutionId as string;
+      const toolName = proofViaTool!.toolName as string;
+      const displayName = proofViaTool!.displayName as string | undefined;
+      const description = proofViaTool!.description as string | undefined;
+
+      if (!toolExecutionId || !toolName) {
+        return this.createErrorResult('proofViaTool requires toolExecutionId and toolName');
+      }
+
+      const proof: SessionTodoProof = {
+        toolExecutionId,
+        toolName,
+        displayName,
+        timestamp: Date.now(),
+        description,
+        success: true,
+      };
+
+      const updatedItem = await this.todoService.markTodoDone(
+        agentId,
+        sessionId,
+        todoId,
+        proof,
+        notes
+      );
+
+      if (!updatedItem) {
+        return this.createErrorResult(`Failed to update todo '${todoId}'`);
+      }
+
+      const proofSummary = `Tool: ${displayName || toolName} (${toolExecutionId})`;
+
+      return this.createSuccessResult(
+        {
+          todoId: updatedItem.id,
+          content: updatedItem.content,
+          status: updatedItem.status,
+          proof: {
+            toolExecutionId,
+            toolName,
+            displayName,
+          },
+        },
+        `Marked todo as completed: "${updatedItem.content}"\nProof: ${proofSummary}`
+      );
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to mark todo as done: ${errorMessage}`);
+    }
+  }
+}

@@ -163,10 +163,7 @@ const TOOL_PREVIEW_BLACKLIST = new Set<string>([
  * the internal tools/execute endpoint - the nested tools emit their own events
  * and will appear in the timeline, so we don't need to show the wrapper.
  */
-const HIDDEN_WRAPPER_TOOLS = new Set<string>([
-  'p1_system_execute_tool',
-  'p1_system_execute_tools',
-]);
+const HIDDEN_WRAPPER_TOOLS = new Set<string>(['p1_system_execute_tool', 'p1_system_execute_tools']);
 
 const shouldSuppressToolPreview = (normalizedToolId?: string | null): boolean => {
   if (typeof normalizedToolId !== 'string' || normalizedToolId.length === 0) {
@@ -848,9 +845,11 @@ const sanitizeAssistantToolAssignments = (timelineItems: ChatTimelineItem[]): vo
       });
     });
 
-    groupEntries.forEach(entry => {
+    groupEntries.forEach((entry, entryIndex) => {
       const nextEntry = assistantEntries[entry.assistantIndex + 1];
-      const startTime = entry.timestamp;
+      // For the first entry in a group, use -Infinity as startTime to include tools that precede it
+      const isFirstInGroup = entryIndex === 0;
+      const startTime = isFirstInGroup ? Number.NEGATIVE_INFINITY : entry.timestamp;
       const endTime = nextEntry ? nextEntry.timestamp : Number.POSITIVE_INFINITY;
       const sourceTools = entry.rawTools.length > 0 ? entry.rawTools : aggregatedTools;
 
@@ -1803,7 +1802,9 @@ const MessageItem = memo(
               }}
             >
               {assistantToolPlaceholder ? (
-                <div className={`text-sm italic ${shouldGlowToolPlaceholder ? 'assistant-text-glow' : 'text-slate-300'}`}>
+                <div
+                  className={`text-sm italic ${shouldGlowToolPlaceholder ? 'assistant-text-glow' : 'text-slate-300'}`}
+                >
                   {assistantToolPlaceholderText}
                 </div>
               ) : truncateToOneLine ? (

@@ -49,9 +49,9 @@ import { ChatFollowUpPanel } from '../ChatFollowUpPanel';
 import { ChatPublishDialog } from '../ChatPublishDialog';
 import { ChatTimeline, type ChatTimelineItem } from '../ChatTimeline';
 import { stripPastedTags } from '../PastedContentInput';
+import { ToolDetailDialog } from '../ToolDetailDialog';
 import { LiveStreamDock } from '../live-stream/LiveStreamDock';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
-import { ToolDetailDialog } from '../ToolDetailDialog';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { ChatDialogHeader } from './ChatDialogHeader';
 import {
@@ -2858,6 +2858,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           queueing={queueing}
           queuedMessages={queuedMessages}
           queuedPendingCount={queuedPendingCount}
+          toolExecutions={currentSession?.toolExecutions}
+          resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
         />
       </footer>
     </div>

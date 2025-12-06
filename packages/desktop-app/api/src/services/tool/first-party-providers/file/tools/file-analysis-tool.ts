@@ -407,6 +407,11 @@ export class ImageAnalysisTool {
     return sections.join('\n\n');
   }
 
+  /**
+   * Invoke a provider synchronously and capture its response.
+   * Uses startInvocation directly (not invokeSession) because we need to capture stdout.
+   * This is a short-lived synchronous invocation that cleans up in the finally block.
+   */
   private async invokeProvider(options: {
     provider: Provider;
     agentId: string;

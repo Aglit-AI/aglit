@@ -1,0 +1,119 @@
+import type { CallToolResult } from '@aglit-ai/types';
+
+import { BaseTool } from '../../base-tool';
+import type { ToolExecutionContext } from '../../../tool-provider-types';
+import { SessionTodoService } from '../../../../chat/session-todo-service';
+
+/**
+ * Tool for adding todo items to the session todo list.
+ * Items are added in FIFO order and persist until the session ends.
+ */
+export class AddTodosTool extends BaseTool {
+  constructor(private todoService: SessionTodoService) {
+    super();
+  }
+
+  get id(): string {
+    return 'p1_system_add_todos';
+  }
+
+  get displayName(): string {
+    return 'Add Todos';
+  }
+
+  get description(): string {
+    return `Add one or more todo items to the session task list. Todos are displayed in FIFO order and remain visible even after completion (with their proof). Use this to track tasks that need to be completed before the session can be finalized.
+
+IMPORTANT: All todos must be marked as done (with proof) or marked as not possible before the session can be finalized with p1_system_finalize_task.`;
+  }
+
+  get shortDescription(): string {
+    return 'Add tasks to the session todo list';
+  }
+
+  get categories(): string[] {
+    return ['System'];
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        items: {
+          type: 'array',
+          description:
+            'Array of todo descriptions to add. Each item should be a clear, actionable task.',
+          items: {
+            type: 'string',
+            description: 'A single todo item description',
+          },
+          minItems: 1,
+        },
+      },
+      required: ['items'],
+    };
+  }
+
+  get autoExecute(): boolean {
+    return true; // Safe to auto-execute - just adds items to list
+  }
+
+  async execute(
+    args: Record<string, unknown>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const agentId = context?.agentId;
+    const sessionId = context?.sessionId;
+
+    if (!agentId || !sessionId) {
+      return this.createErrorResult('Missing agentId or sessionId in context');
+    }
+
+    const items = args.items;
+    if (!Array.isArray(items) || items.length === 0) {
+      return this.createErrorResult('items must be a non-empty array of strings');
+    }
+
+    // Filter and validate items
+    const validItems = items
+      .filter((item): item is string => typeof item === 'string')
+      .map(item => item.trim())
+      .filter(item => item.length > 0);
+
+    if (validItems.length === 0) {
+      return this.createErrorResult('No valid todo items provided');
+    }
+
+    try {
+      const { addedItems, allItems } = await this.todoService.addTodos(
+        agentId,
+        sessionId,
+        validItems
+      );
+
+      const addedList = addedItems
+        .map((item, idx) => `${idx + 1}. ${item.content} (id: ${item.id})`)
+        .join('\n');
+
+      const summary = {
+        total: allItems.length,
+        pending: allItems.filter(i => i.status === 'pending').length,
+        inProgress: allItems.filter(i => i.status === 'in_progress').length,
+        completed: allItems.filter(i => i.status === 'completed').length,
+        notPossible: allItems.filter(i => i.status === 'not_possible').length,
+      };
+
+      return this.createSuccessResult(
+        {
+          addedCount: addedItems.length,
+          addedItems: addedItems.map(i => ({ id: i.id, content: i.content })),
+          summary,
+        },
+        `Added ${addedItems.length} todo(s):\n${addedList}\n\nTotal todos: ${summary.total} (${summary.pending} pending, ${summary.inProgress} in progress, ${summary.completed} completed, ${summary.notPossible} not possible)`
+      );
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to add todos: ${errorMessage}`);
+    }
+  }
+}

@@ -3,12 +3,21 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
 
-import type { SessionQueuedMessage } from '@aglit-ai/types';
+import type { SessionTodoItem, SessionTodoItemStatus } from '@aglit-ai/types';
 
 import { SessionManager } from '../core/session-manager';
 
+/**
+ * Queued message item - uses SessionTodoItem structure but with type='message' semantics.
+ * This is a subset of SessionTodoItem used for backwards compatibility with message queue.
+ */
+export type QueuedMessageItem = Pick<
+  SessionTodoItem,
+  'id' | 'content' | 'status' | 'createdAt' | 'updatedAt' | 'metadata'
+>;
+
 interface QueueFile {
-  items: SessionQueuedMessage[];
+  items: QueuedMessageItem[];
 }
 
 const QUEUE_FILENAME = 'queued-messages.json';
@@ -69,7 +78,7 @@ export class ChatQueueService {
     await fs.promises.writeFile(queuePath, serialized, 'utf-8');
   }
 
-  async list(agentId: string, sessionId: string): Promise<SessionQueuedMessage[]> {
+  async list(agentId: string, sessionId: string): Promise<QueuedMessageItem[]> {
     const queuePath = this.getQueuePath(agentId, sessionId);
     const queue = await this.loadQueue(queuePath);
     return queue.items.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -80,7 +89,7 @@ export class ChatQueueService {
     sessionId: string,
     content: string,
     metadata?: Record<string, unknown>
-  ): Promise<{ item: SessionQueuedMessage; items: SessionQueuedMessage[] }> {
+  ): Promise<{ item: QueuedMessageItem; items: QueuedMessageItem[] }> {
     const trimmed = content.trim();
     if (!trimmed) {
       throw new Error('Queued message must be non-empty');
@@ -89,7 +98,7 @@ export class ChatQueueService {
     const queuePath = this.getQueuePath(agentId, sessionId);
     const queue = await this.loadQueue(queuePath);
     const now = new Date().toISOString();
-    const item: SessionQueuedMessage = {
+    const item: QueuedMessageItem = {
       id: crypto.randomUUID(),
       content: trimmed,
       status: 'pending',
@@ -107,10 +116,7 @@ export class ChatQueueService {
     };
   }
 
-  async claimNextPending(
-    agentId: string,
-    sessionId: string
-  ): Promise<SessionQueuedMessage | null> {
+  async claimNextPending(agentId: string, sessionId: string): Promise<QueuedMessageItem | null> {
     const queuePath = this.getQueuePath(agentId, sessionId);
     const queue = await this.loadQueue(queuePath);
     const index = queue.items.findIndex(item => item.status === 'pending');

@@ -16,6 +16,7 @@ import {
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
+import { ALWAYS_ENABLED_TOOL_IDS } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as https from 'https';
@@ -377,11 +378,14 @@ function setupMCPHandlers(server: Server) {
         `✅ [MCP Stdio] Agent config received: ${JSON.stringify(agentResponse).substring(0, 200)}...\n`
       );
 
-      // Extract tools from agent configuration
-      const toolIds = agentResponse.toolIds || [];
+      // Extract tools from agent configuration and include always-enabled tools
+      const agentToolIds = agentResponse.toolIds || [];
+      // Always include core tools (finalize, todo tools) that cannot be disabled
+      const toolIdSet = new Set<string>([...agentToolIds, ...ALWAYS_ENABLED_TOOL_IDS]);
+      const toolIds = Array.from(toolIdSet);
       const toolContexts = agentResponse.toolIdToAgentSpecificToolContext || {};
       process.stderr.write(
-        `📋 [MCP Stdio] Agent has ${toolIds.length} tool IDs: ${JSON.stringify(toolIds.slice(0, 5))}${toolIds.length > 5 ? '...' : ''}\n`
+        `📋 [MCP Stdio] Agent has ${agentToolIds.length} configured + ${ALWAYS_ENABLED_TOOL_IDS.length} core tools = ${toolIds.length} total tool IDs\n`
       );
 
       // Fetch full tool metadata from the tools registry

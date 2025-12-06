@@ -9,10 +9,7 @@ import { container } from 'tsyringe';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ToolApprovalService } from '../services/agent/tool-approval-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
-import {
-  ChatHistoryService,
-  updateSessionAgentMode,
-} from '../services/chat/chat-history-service';
+import { ChatHistoryService, updateSessionAgentMode } from '../services/chat/chat-history-service';
 import {
   ChatOrchestratorService,
   addSubscriber,
@@ -27,6 +24,7 @@ import {
   type ActiveSessionsChangeReason,
 } from '../services/chat/chat-orchestrator-service';
 import { ChatQueueService } from '../services/chat/chat-queue-service';
+import { SessionTodoService } from '../services/chat/session-todo-service';
 import { ConversationSearchService } from '../services/chat/conversation-search-service';
 import { BrowserService } from '../services/core/browser/browser-automation-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
@@ -216,6 +214,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
   const liveStreamEventStore = container.resolve(LiveStreamEventStore);
   const sessionQueueService = container.resolve(ChatQueueService);
+  const sessionTodoService = container.resolve(SessionTodoService);
   const systemSettingsService = container.resolve(SystemSettingsService);
 
   const { handler: executeInvocationHandler, processQueuedMessages } = createProviderRequestHandler(
@@ -922,6 +921,34 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
   };
 
   /**
+   * GET /chats/:sessionId/todos
+   * Get session todo list with proof of completion
+   */
+  const getTodosHandler = async (req: Request, res: Response) => {
+    const { sessionId } = req.params ?? {};
+    const agentIdParam = typeof req.query?.agentId === 'string' ? req.query.agentId : undefined;
+    const agentId = agentIdParam?.trim();
+
+    if (!sessionId || !agentId) {
+      res.status(400).json({ success: false, error: 'sessionId and agentId are required' });
+      return;
+    }
+
+    try {
+      const items = await sessionTodoService.list(agentId, sessionId);
+      const summary = await sessionTodoService.getSummary(agentId, sessionId);
+      res.json({
+        success: true,
+        todos: items,
+        summary,
+      });
+    } catch (error: any) {
+      console.error('❌ [ChatsRouter] Failed to retrieve todos:', error);
+      res.status(500).json({ success: false, error: error?.message || 'Failed to load todos' });
+    }
+  };
+
+  /**
    * GET /chats/active/stream
    * SSE stream for active session updates
    */
@@ -1330,6 +1357,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       path: '/:sessionId/queue',
       method: 'POST',
       handler: postQueueHandler,
+    },
+    {
+      path: '/:sessionId/todos',
+      method: 'GET',
+      handler: getTodosHandler,
     },
     {
       path: '/:sessionId/events/stream',

@@ -1,5 +1,5 @@
-import * as http from 'http';
 import { CallToolResult } from '@aglit-ai/types';
+import * as http from 'http';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
@@ -35,13 +35,16 @@ Example - Navigate browser:
 Example - Open terminal and run command:
 {
   "toolName": "p1_terminal_open_terminal",
-  "parameters": {}
+  "parameters": {
+    "x_aglit_ai_tool_reason": "Open terminal to run script."
+  }
 }
 Then:
 {
   "toolName": "p1_terminal_type",
   "parameters": {
     "text": "ls -la\\r"
+    "x_aglit_ai_tool_reason": "Listing files"
   }
 }
 
@@ -204,9 +207,7 @@ IMPORTANT: The toolName goes at the TOP level, NOT inside parameters.`;
       // Support x_aglit_ai_tool_reason at top level OR inside parameters
       // Some models incorrectly put the reason inside parameters
       const effectiveReason =
-        x_aglit_ai_tool_reason ||
-        parameters.x_aglit_ai_tool_reason ||
-        parameters.reason;
+        x_aglit_ai_tool_reason || parameters.x_aglit_ai_tool_reason || parameters.reason;
 
       // Clean up meta fields from parameters before passing to the inner tool
       const cleanedParameters = { ...parameters };
