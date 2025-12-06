@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
 
+import { AgentPage } from './pages/AgentPage';
 import { HomePage } from './pages/HomePage';
 import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
 import RemoteChatPage from './pages/RemoteChatPage';
@@ -43,6 +44,8 @@ function App() {
           <Route path="/remote-access/public" element={<RemoteChatPage />} />
           <Route path="/privacy" element={<PrivacyPolicyPage />} />
           <Route path="/terms" element={<TermsOfServicePage />} />
+          {/* Public agent display page (shareable) */}
+          <Route path="/users/:userId/agents/:agentId" element={<AgentPage />} />
         </Routes>
       </div>
     </Router>

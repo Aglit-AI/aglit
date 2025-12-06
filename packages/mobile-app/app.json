@@ -5,7 +5,7 @@
     "owner": "aglit-ai",
     "version": "0.1.46",
     "orientation": "default",
-    "scheme": "aglit",
+    "scheme": "aglit-ai",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
     "assetBundlePatterns": ["**/*"],
@@ -53,6 +53,14 @@
         "projectId": "3645bcf0-2a06-427c-8a0d-e4c78040cad4"
       }
     },
-    "plugins": ["expo-font"]
+    "plugins": [
+      "expo-font",
+      [
+        "expo-notifications",
+        {
+          "sounds": []
+        }
+      ]
+    ]
   }
 }

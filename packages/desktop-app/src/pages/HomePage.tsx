@@ -579,7 +579,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   agent={agent}
                   onLaunchAgent={handleLaunchAgent}
                   onNavigateToAgent={handleNavigateToAgent}
-                  examplePhraseTagFilter={undefined}
+                  examplePhraseTagFilter={agent.id === AGLIT_ASSISTANT_ID ? 'hero' : undefined}
                 />
               ))}
             </div>
@@ -591,7 +591,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                     agent={agent}
                     onLaunchAgent={handleLaunchAgent}
                     onNavigateToAgent={handleNavigateToAgent}
-                    examplePhraseTagFilter={undefined}
+                    examplePhraseTagFilter={agent.id === AGLIT_ASSISTANT_ID ? 'hero' : undefined}
                   />
                 </div>
               ))}

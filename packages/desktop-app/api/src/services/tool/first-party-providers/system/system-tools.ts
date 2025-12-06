@@ -627,10 +627,16 @@ export class SystemToolsProvider {
         }
       }
 
-      // Terminate the session after finalization
+      // Terminate the session after finalization (with delay to allow events to propagate)
+      // The delay ensures:
+      // 1. The tool result is returned to the provider
+      // 2. The SSE stream delivers session_finalized to all clients
       if (context?.sessionId) {
-        console.log(`🛑 [SystemTools] Terminating session ${context.sessionId} after finalize_task`);
-        killProcessBySessionId(context.sessionId);
+        const sessionIdToKill = context.sessionId;
+        setTimeout(() => {
+          console.log(`🛑 [SystemTools] Terminating session ${sessionIdToKill} after finalize_task`);
+          killProcessBySessionId(sessionIdToKill);
+        }, 1000);
       }
 
       console.log('📝 [SYSTEM] Finalize task:', {

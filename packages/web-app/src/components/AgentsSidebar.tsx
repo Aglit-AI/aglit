@@ -100,7 +100,9 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
       return;
     }
 
-    const targetUrl = buildUserChatPath(agent.id);
+    // For root-agent, include the 'hero' filter to show hero example phrases (same as desktop home)
+    const examplePhraseFilter = agent.id === ROOT_AGENT_ID ? 'hero' : undefined;
+    const targetUrl = buildUserChatPath(agent.id, { examplePhraseFilter });
     window.location.assign(targetUrl);
   };
 

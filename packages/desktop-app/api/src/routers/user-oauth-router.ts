@@ -198,8 +198,16 @@ export class UserOAuthRouter {
           }
 
           // Update session with new token and extended expiry
+          // Also migrate userId if the refresh response includes user info
           const updatedSession: UserOAuthSession = {
             ...session,
+            user: {
+              ...session.user,
+              // Migrate userId from refresh response if available and not already set
+              ...(tokenData.user?.userId && !session.user.userId
+                ? { userId: tokenData.user.userId }
+                : {}),
+            },
             tokens: {
               ...session.tokens,
               accessToken: tokenData.accessToken,
@@ -468,6 +476,7 @@ export class UserOAuthRouter {
           sessionId,
           user: {
             id: user.id,
+            userId: user.userId,
             email: user.email,
             firstName: user.firstName || '',
             lastName: user.lastName || '',

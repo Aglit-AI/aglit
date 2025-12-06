@@ -18,7 +18,15 @@ import {
   MANAGED_BROWSER_PROFILE_DEFINITIONS,
   MANAGED_CONTAINER_PROFILE_DEFINITIONS,
   type AgentConfig,
+  type PublishableAgentInfo,
+  validateAgentInfo,
 } from '@aglit-ai/types';
+import {
+  buildSingleAgentArchive,
+  buildDefaultsArchive,
+  serializeRecord,
+  type AgentArchive,
+} from '@aglit-ai/published-agents';
 
 import { AgentManagementService } from '../agent/agent-management-service';
 import { BrowserProfileService } from '../profile/browser-profile-service';
@@ -120,12 +128,22 @@ export class AgentSyncService {
     }
 
     const session = await this.getMostRecentOAuthSession();
-    if (!session?.user?.id) {
-      throw new Error('Unable to determine authenticated user. Please sign in again.');
+    if (!session?.user?.userId) {
+      // Fallback to legacy id if userId not available (will be migrated on next token refresh)
+      if (!session?.user?.id) {
+        throw new Error('Unable to determine authenticated user. Please sign in again.');
+      }
+      console.warn(
+        '⚠️ [AgentSync] Using legacy user id - will be migrated to userId on next token refresh'
+      );
+      return {
+        userId: session.user.id,
+        accessToken,
+      };
     }
 
     return {
-      userId: session.user.id,
+      userId: session.user.userId,
       accessToken,
     };
   }
@@ -139,57 +157,96 @@ export class AgentSyncService {
     return `${this.publicApiBase}/users/${encodeURIComponent(trimmedOwner)}/agents/${encodeURIComponent(trimmedAgent)}`;
   }
 
-  private serializeRecord<T>(record: T): T {
-    if (record === null || record === undefined) {
-      return record;
+  private buildAgentInfoUrl(ownerId: string, agentId: string): string {
+    return `${this.buildAgentArchiveUrl(ownerId, agentId)}/info`;
+  }
+
+  private async extractPublishableInfo(
+    agent: AgentConfig,
+    ownerId: string
+  ): Promise<PublishableAgentInfo> {
+    const now = new Date().toISOString();
+
+    // Get associated profiles if configured
+    let browserProfile: PublishableAgentInfo['browserProfile'];
+    let terminalProfile: PublishableAgentInfo['terminalProfile'];
+    let desktopAppProfile: PublishableAgentInfo['desktopAppProfile'];
+
+    if (agent.securityConfig?.browserProfileId) {
+      const profile = await this.browserProfileService.getProfile(
+        agent.securityConfig.browserProfileId
+      );
+      if (profile) {
+        browserProfile = {
+          name: profile.name ?? 'Browser Profile',
+          description: profile.description,
+          allowedOrigins: profile.settings?.securitySettings?.allowedOrigins,
+        };
+      }
     }
 
-    if (record instanceof Date) {
-      return record.toISOString() as unknown as T;
+    if (agent.securityConfig?.terminalProfileId) {
+      const profile = await this.terminalProfileService.getProfile(
+        agent.securityConfig.terminalProfileId
+      );
+      if (profile) {
+        terminalProfile = {
+          name: profile.name ?? 'Terminal Profile',
+          description: profile.description,
+        };
+      }
     }
 
-    if (Array.isArray(record)) {
-      return record.map(item => this.serializeRecord(item)) as unknown as T;
-    }
-
-    if (typeof record === 'object') {
-      const entries = Object.entries(record as Record<string, unknown>).map(([key, value]) => [
-        key,
-        this.serializeRecord(value),
-      ]);
-      return Object.fromEntries(entries) as T;
-    }
-
-    return record;
+    return {
+      agentId: agent.id,
+      name: agent.name ?? agent.id,
+      shortDescription: agent.shortDescription,
+      systemPrompt: agent.systemPrompt,
+      toolIds: agent.toolIds ?? [],
+      examplePhrases:
+        agent.examplePhrases?.map(phrase =>
+          typeof phrase === 'string' ? { phrase } : { phrase: phrase.phrase }
+        ) ?? [],
+      categories: agent.categories ?? [],
+      securityConfig: agent.securityConfig
+        ? {
+            browserProfileId: agent.securityConfig.browserProfileId,
+            terminalProfileId: agent.securityConfig.terminalProfileId,
+            desktopAppProfileId: agent.securityConfig.desktopAppProfileId,
+          }
+        : undefined,
+      browserProfile,
+      terminalProfile,
+      desktopAppProfile,
+      uploadedAt: now,
+      ownerId,
+      version: agent.version ?? 1,
+      platform: process.platform,
+    };
   }
 
   private async collectAgents(): Promise<any[]> {
     const storedAgents =
       (await this.storageManager.get<any[]>('agents', 'list').catch(() => null)) ?? [];
-    return this.serializeRecord(storedAgents);
+    return serializeRecord(storedAgents);
   }
 
   private async collectBrowserProfiles(): Promise<any[]> {
     const profiles = await this.browserProfileService.listProfiles();
-    return this.serializeRecord(profiles);
+    return serializeRecord(profiles);
   }
 
   private async collectContainerProfiles(): Promise<any[]> {
     const profiles = await this.terminalProfileService.listProfiles();
-    return this.serializeRecord(profiles);
+    return serializeRecord(profiles);
   }
 
   private async collectCustomTools(): Promise<any[]> {
     const tools = await this.localToolsProviderService.getCustomTools();
-    return this.serializeRecord(tools);
+    return serializeRecord(tools);
   }
 
-  private async createAgentArchive(agentId: string): Promise<{
-    buffer: Buffer;
-    filename: string;
-    uploadedAt: string;
-    metadata: Record<string, any>;
-  }> {
+  private async createAgentArchive(agentId: string): Promise<AgentArchive> {
     const agent = await this.agentManagementService.getAgent(agentId);
     if (!agent) {
       throw new Error(`Agent not found: ${agentId}`);
@@ -203,57 +260,35 @@ export class AgentSyncService {
       this.collectCustomTools(),
     ]);
 
-    const uploadedAt = new Date().toISOString();
-    const metadata = {
-      generatedAt: uploadedAt,
-      agentId,
-      agentName: agent.name ?? agentId,
-      counts: {
-        agents: 1,
-        browserProfiles: browserProfiles.length,
-        containerProfiles: containerProfiles.length,
-        customTools: customTools.length,
-        toolDirectoriesIncluded: false,
-      },
-    };
+    // Build the base archive using the shared builder
+    const archive = buildSingleAgentArchive({
+      agent,
+      browserProfiles,
+      containerProfiles,
+      customTools,
+    });
 
-    const zip = new AdmZip();
-    const writeJson = (entryName: string, value: unknown) => {
-      zip.addFile(entryName, Buffer.from(JSON.stringify(value, null, 2), 'utf8'));
-    };
-
-    writeJson('defaults/metadata.json', metadata);
-    writeJson('defaults/agents/user-agents.json', [this.serializeRecord(agent)]);
-    writeJson('defaults/browsers/browser-profiles.json', browserProfiles);
-    writeJson('defaults/containers/container-profiles.json', containerProfiles);
-    writeJson('defaults/tools/custom-tools.json', customTools);
-
+    // Add tool directories if they exist (desktop-app specific feature)
     const toolsRoot = this.storageManager.getFullFilePath(['tools'], { ensureParent: false });
     if (toolsRoot && fs.existsSync(toolsRoot)) {
       try {
+        const zip = new AdmZip(archive.buffer);
         zip.addLocalFolder(toolsRoot, 'defaults/tools/directories');
-        metadata.counts.toolDirectoriesIncluded = true;
-        writeJson('defaults/metadata.json', metadata);
+        archive.metadata.counts.toolDirectoriesIncluded = true;
+        zip.updateFile(
+          'defaults/metadata.json',
+          Buffer.from(JSON.stringify(archive.metadata, null, 2), 'utf8')
+        );
+        return {
+          ...archive,
+          buffer: zip.toBuffer(),
+        };
       } catch (error) {
         console.warn('⚠️ [AgentSync] Failed to bundle custom tool directories:', error);
       }
     }
 
-    const timestamp = uploadedAt.replace(/[:.]/g, '-');
-    const normalizedName =
-      agent.name
-        ?.trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '') || agentId;
-    const filename = `${normalizedName}-agent-${timestamp}.zip`;
-
-    return {
-      buffer: zip.toBuffer(),
-      filename,
-      uploadedAt,
-      metadata,
-    };
+    return archive;
   }
 
   private async copyDirectory(source: string, target: string): Promise<void> {
@@ -302,7 +337,7 @@ export class AgentSyncService {
   }
 
   private sanitizeAgentForImport(agent: AgentConfig): AgentConfig {
-    const clone = this.serializeRecord(agent);
+    const clone = serializeRecord(agent);
     delete (clone as any).id;
     delete (clone as any).version;
     delete (clone as any).createdAt;
@@ -343,51 +378,35 @@ export class AgentSyncService {
       this.collectCustomTools(),
     ]);
 
-    const metadata = {
-      generatedAt: new Date().toISOString(),
-      counts: {
-        agents: agents.length,
-        browserProfiles: browserProfiles.length,
-        containerProfiles: containerProfiles.length,
-        customTools: customTools.length,
-        toolDirectoriesIncluded: false,
-      },
-    };
+    // Build the base archive using the shared builder
+    const archive = buildDefaultsArchive({
+      agents,
+      browserProfiles,
+      containerProfiles,
+      customTools,
+    });
 
-    const zip = new AdmZip();
-    zip.addFile('defaults/metadata.json', Buffer.from(JSON.stringify(metadata, null, 2), 'utf8'));
-    zip.addFile(
-      'defaults/agents/user-agents.json',
-      Buffer.from(JSON.stringify(agents, null, 2), 'utf8')
-    );
-    zip.addFile(
-      'defaults/browsers/browser-profiles.json',
-      Buffer.from(JSON.stringify(browserProfiles, null, 2), 'utf8')
-    );
-    zip.addFile(
-      'defaults/containers/container-profiles.json',
-      Buffer.from(JSON.stringify(containerProfiles, null, 2), 'utf8')
-    );
-    zip.addFile(
-      'defaults/tools/custom-tools.json',
-      Buffer.from(JSON.stringify(customTools, null, 2), 'utf8')
-    );
-
+    // Add tool directories if they exist (desktop-app specific feature)
     const toolsRoot = this.storageManager.getFullFilePath(['tools'], { ensureParent: false });
     if (toolsRoot && fs.existsSync(toolsRoot)) {
+      const zip = new AdmZip(archive.buffer);
       zip.addLocalFolder(toolsRoot, 'defaults/tools/directories');
-      metadata.counts.toolDirectoriesIncluded = true;
-      zip.updateFile('defaults/metadata.json', Buffer.from(JSON.stringify(metadata, null, 2)));
+      archive.metadata.counts.toolDirectoriesIncluded = true;
+      zip.updateFile(
+        'defaults/metadata.json',
+        Buffer.from(JSON.stringify(archive.metadata, null, 2), 'utf8')
+      );
+      return {
+        buffer: zip.toBuffer(),
+        filename: archive.filename,
+        metadata: archive.metadata,
+      };
     }
 
-    const buffer = zip.toBuffer();
-    const timestamp = metadata.generatedAt.replace(/[:.]/g, '-');
-    const filename = `aglit-defaults-${timestamp}.zip`;
-
     return {
-      buffer,
-      filename,
-      metadata,
+      buffer: archive.buffer,
+      filename: archive.filename,
+      metadata: archive.metadata,
     };
   }
 
@@ -416,13 +435,15 @@ export class AgentSyncService {
     agentId: string;
     uploadedAt: string;
     shareUrl: string;
+    pageUrl: string;
   }> {
     const { userId, accessToken } = await this.resolveAuthContext();
     const archive = await this.createAgentArchive(agentId);
     const fetch = await this.fetchPromise;
 
+    // Upload the archive ZIP
     const uploadBody = new Uint8Array(archive.buffer);
-    const response = await fetch(this.buildAgentArchiveUrl(userId, agentId), {
+    const archiveResponse = await fetch(this.buildAgentArchiveUrl(userId, agentId), {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/zip',
@@ -433,16 +454,63 @@ export class AgentSyncService {
       body: uploadBody,
     });
 
-    let payload: any = null;
+    let archivePayload: any = null;
     try {
-      payload = await response.json();
+      archivePayload = await archiveResponse.json();
     } catch {
-      payload = null;
+      archivePayload = null;
     }
 
-    if (!response.ok) {
-      const message = payload?.message || payload?.error || `Failed to publish agent ${agentId}`;
+    if (!archiveResponse.ok) {
+      const message =
+        archivePayload?.message || archivePayload?.error || `Failed to publish agent ${agentId}`;
       throw new Error(message);
+    }
+
+    // Get the agent config to extract publishable info
+    const agent = await this.agentManagementService.getAgent(agentId);
+    if (!agent) {
+      throw new Error(`Agent ${agentId} not found`);
+    }
+
+    // Extract and validate publishable info
+    const agentInfo = await this.extractPublishableInfo(agent, userId);
+    const validationResult = validateAgentInfo(agentInfo);
+
+    if (!validationResult.valid) {
+      console.warn(`⚠️ [AgentSync] Agent info validation failed for ${agentId}:`, validationResult.errors);
+      // Still return success for the archive, but log the validation failure
+      return {
+        userId,
+        agentId,
+        uploadedAt: archive.uploadedAt,
+        shareUrl: this.buildAgentArchiveUrl(userId, agentId),
+        pageUrl: '', // No page URL if validation failed
+      };
+    }
+
+    // Upload the agent info JSON
+    const infoResponse = await fetch(this.buildAgentInfoUrl(userId, agentId), {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(validationResult.sanitized),
+    });
+
+    let infoPayload: any = null;
+    try {
+      infoPayload = await infoResponse.json();
+    } catch {
+      infoPayload = null;
+    }
+
+    if (!infoResponse.ok) {
+      console.warn(
+        `⚠️ [AgentSync] Failed to upload agent info for ${agentId}:`,
+        infoPayload?.message || infoPayload?.error
+      );
     }
 
     return {
@@ -450,28 +518,45 @@ export class AgentSyncService {
       agentId,
       uploadedAt: archive.uploadedAt,
       shareUrl: this.buildAgentArchiveUrl(userId, agentId),
+      pageUrl: infoResponse.ok
+        ? `https://aglit.ai/users/${encodeURIComponent(userId)}/agents/${encodeURIComponent(agentId)}`
+        : '',
     };
   }
 
   async deletePublishedAgent(agentId: string): Promise<void> {
     const { userId, accessToken } = await this.resolveAuthContext();
     const fetch = await this.fetchPromise;
-    const response = await fetch(this.buildAgentArchiveUrl(userId, agentId), {
+
+    // Delete the archive
+    const archiveResponse = await fetch(this.buildAgentArchiveUrl(userId, agentId), {
       method: 'DELETE',
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
     });
 
-    if (!response.ok && response.status !== 404) {
+    if (!archiveResponse.ok && archiveResponse.status !== 404) {
       let message: string | undefined;
       try {
-        const payload = await response.json();
+        const payload = await archiveResponse.json();
         message = payload?.message || payload?.error;
       } catch {
-        message = await response.text();
+        message = await archiveResponse.text();
       }
       throw new Error(message || `Failed to unpublish agent ${agentId}`);
+    }
+
+    // Also delete the agent info (ignore errors, best effort)
+    try {
+      await fetch(this.buildAgentInfoUrl(userId, agentId), {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+    } catch {
+      // Silently ignore info deletion errors
     }
   }
 

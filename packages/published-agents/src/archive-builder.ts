@@ -1,0 +1,292 @@
+/**
+ * Agent Archive Builder
+ *
+ * Creates ZIP archives in the format expected by the public API for agent uploads.
+ * The archive format matches what desktop-app's agent-sync-service produces.
+ *
+ * This module provides both high-level functions for published agents and
+ * low-level utilities that can be used by the desktop app for dynamic archives.
+ */
+
+import AdmZip from 'adm-zip';
+import type { AgentConfig, PublishableAgentInfo } from '@aglit-ai/types';
+import type { PublishedAgent } from './index.js';
+
+export interface AgentArchiveMetadata {
+  generatedAt: string;
+  agentId?: string;
+  agentName?: string;
+  counts: {
+    agents: number;
+    browserProfiles: number;
+    containerProfiles: number;
+    desktopAppProfiles?: number;
+    customTools: number;
+    toolDirectoriesIncluded: boolean;
+  };
+}
+
+export interface AgentArchive {
+  buffer: Buffer;
+  filename: string;
+  metadata: AgentArchiveMetadata;
+  uploadedAt: string;
+}
+
+/**
+ * Input data for building an agent archive
+ */
+export interface AgentArchiveInput {
+  /** The agent configuration */
+  agent: AgentConfig;
+  /** Browser profiles to include */
+  browserProfiles?: unknown[];
+  /** Container/terminal profiles to include */
+  containerProfiles?: unknown[];
+  /** Desktop app profiles to include */
+  desktopAppProfiles?: unknown[];
+  /** Custom tools metadata to include */
+  customTools?: unknown[];
+  /** Optional AdmZip instance to add tool directories to */
+  zip?: AdmZip;
+}
+
+/**
+ * Input data for building a defaults archive (all agents)
+ */
+export interface DefaultsArchiveInput {
+  /** All agents to include */
+  agents: unknown[];
+  /** All browser profiles to include */
+  browserProfiles: unknown[];
+  /** All container profiles to include */
+  containerProfiles: unknown[];
+  /** All custom tools to include */
+  customTools: unknown[];
+}
+
+/**
+ * Serialize a record, converting dates to ISO strings
+ */
+export function serializeRecord<T>(record: T): T {
+  if (record === null || record === undefined) {
+    return record;
+  }
+
+  if (record instanceof Date) {
+    return record.toISOString() as unknown as T;
+  }
+
+  if (Array.isArray(record)) {
+    return record.map(item => serializeRecord(item)) as unknown as T;
+  }
+
+  if (typeof record === 'object') {
+    const entries = Object.entries(record as Record<string, unknown>).map(([key, value]) => [
+      key,
+      serializeRecord(value),
+    ]);
+    return Object.fromEntries(entries) as T;
+  }
+
+  return record;
+}
+
+/**
+ * Generate a normalized filename for an archive
+ */
+export function generateArchiveFilename(name: string, timestamp: string, suffix = 'agent'): string {
+  const normalizedName = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const normalizedTimestamp = timestamp.replace(/[:.]/g, '-');
+  return `${normalizedName}-${suffix}-${normalizedTimestamp}.zip`;
+}
+
+/**
+ * Build a ZIP archive for a single agent
+ *
+ * Archive structure:
+ * - defaults/metadata.json
+ * - defaults/agents/user-agents.json
+ * - defaults/browsers/browser-profiles.json
+ * - defaults/containers/container-profiles.json
+ * - defaults/desktop-apps/desktop-app-profiles.json (optional)
+ * - defaults/tools/custom-tools.json
+ * - defaults/tools/directories/ (if custom tools have files)
+ */
+export function buildSingleAgentArchive(input: AgentArchiveInput): AgentArchive {
+  const {
+    agent,
+    browserProfiles = [],
+    containerProfiles = [],
+    desktopAppProfiles = [],
+    customTools = [],
+  } = input;
+
+  const now = new Date().toISOString();
+
+  const metadata: AgentArchiveMetadata = {
+    generatedAt: now,
+    agentId: agent.id,
+    agentName: agent.name ?? agent.id,
+    counts: {
+      agents: 1,
+      browserProfiles: browserProfiles.length,
+      containerProfiles: containerProfiles.length,
+      desktopAppProfiles: desktopAppProfiles.length,
+      customTools: customTools.length,
+      toolDirectoriesIncluded: false,
+    },
+  };
+
+  const zip = input.zip ?? new AdmZip();
+
+  // Helper to write JSON to zip
+  const writeJson = (entryName: string, value: unknown) => {
+    zip.addFile(entryName, Buffer.from(JSON.stringify(value, null, 2), 'utf8'));
+  };
+
+  writeJson('defaults/metadata.json', metadata);
+  writeJson('defaults/agents/user-agents.json', [serializeRecord(agent)]);
+  writeJson('defaults/browsers/browser-profiles.json', serializeRecord(browserProfiles));
+  writeJson('defaults/containers/container-profiles.json', serializeRecord(containerProfiles));
+  writeJson('defaults/desktop-apps/desktop-app-profiles.json', serializeRecord(desktopAppProfiles));
+  writeJson('defaults/tools/custom-tools.json', serializeRecord(customTools));
+
+  const filename = generateArchiveFilename(agent.name ?? agent.id, now);
+
+  return {
+    buffer: zip.toBuffer(),
+    filename,
+    metadata,
+    uploadedAt: now,
+  };
+}
+
+/**
+ * Build a ZIP archive containing all defaults (multiple agents)
+ */
+export function buildDefaultsArchive(input: DefaultsArchiveInput): AgentArchive {
+  const { agents, browserProfiles, containerProfiles, customTools } = input;
+
+  const now = new Date().toISOString();
+
+  const metadata: AgentArchiveMetadata = {
+    generatedAt: now,
+    counts: {
+      agents: agents.length,
+      browserProfiles: browserProfiles.length,
+      containerProfiles: containerProfiles.length,
+      customTools: customTools.length,
+      toolDirectoriesIncluded: false,
+    },
+  };
+
+  const zip = new AdmZip();
+
+  // Helper to write JSON to zip
+  const writeJson = (entryName: string, value: unknown) => {
+    zip.addFile(entryName, Buffer.from(JSON.stringify(value, null, 2), 'utf8'));
+  };
+
+  writeJson('defaults/metadata.json', metadata);
+  writeJson('defaults/agents/user-agents.json', serializeRecord(agents));
+  writeJson('defaults/browsers/browser-profiles.json', serializeRecord(browserProfiles));
+  writeJson('defaults/containers/container-profiles.json', serializeRecord(containerProfiles));
+  writeJson('defaults/tools/custom-tools.json', serializeRecord(customTools));
+
+  const filename = generateArchiveFilename('aglit-defaults', now, '');
+
+  return {
+    buffer: zip.toBuffer(),
+    filename: filename.replace('--', '-'), // Fix double dash from empty suffix
+    metadata,
+    uploadedAt: now,
+  };
+}
+
+/**
+ * Update metadata in an existing zip to mark tool directories as included
+ */
+export function updateArchiveMetadata(zip: AdmZip, metadata: AgentArchiveMetadata): void {
+  zip.updateFile('defaults/metadata.json', Buffer.from(JSON.stringify(metadata, null, 2), 'utf8'));
+}
+
+/**
+ * Build a ZIP archive for a published agent (with bundled profiles)
+ *
+ * This is a convenience wrapper for published agents that have their
+ * profiles defined alongside the agent configuration.
+ */
+export function buildAgentArchive(published: PublishedAgent): AgentArchive {
+  const { agent, profiles, customTools = [] } = published;
+
+  return buildSingleAgentArchive({
+    agent,
+    browserProfiles: profiles.browserProfile ? [profiles.browserProfile] : [],
+    containerProfiles: profiles.terminalProfile ? [profiles.terminalProfile] : [],
+    desktopAppProfiles: profiles.desktopAppProfile ? [profiles.desktopAppProfile] : [],
+    customTools,
+  });
+}
+
+/**
+ * Extract publishable agent info from a published agent
+ *
+ * This creates the JSON metadata that will be displayed on the web page
+ * and stored separately from the ZIP archive.
+ */
+export function extractPublishableInfo(
+  published: PublishedAgent,
+  ownerId: string
+): PublishableAgentInfo {
+  const { agent, profiles } = published;
+
+  const now = new Date().toISOString();
+
+  return {
+    agentId: agent.id,
+    name: agent.name ?? agent.id,
+    shortDescription: agent.shortDescription,
+    systemPrompt: agent.systemPrompt,
+    toolIds: agent.toolIds ?? [],
+    examplePhrases:
+      agent.examplePhrases?.map(phrase =>
+        typeof phrase === 'string' ? { phrase } : { phrase: phrase.phrase }
+      ) ?? [],
+    categories: agent.categories ?? [],
+    securityConfig: agent.securityConfig
+      ? {
+          browserProfileId: agent.securityConfig.browserProfileId,
+          terminalProfileId: agent.securityConfig.terminalProfileId,
+          desktopAppProfileId: agent.securityConfig.desktopAppProfileId,
+        }
+      : undefined,
+    browserProfile: profiles.browserProfile
+      ? {
+          name: profiles.browserProfile.name ?? 'Browser Profile',
+          description: profiles.browserProfile.description,
+          allowedOrigins: profiles.browserProfile.settings?.securitySettings?.allowedOrigins,
+        }
+      : undefined,
+    terminalProfile: profiles.terminalProfile
+      ? {
+          name: profiles.terminalProfile.name ?? 'Terminal Profile',
+          description: profiles.terminalProfile.description,
+        }
+      : undefined,
+    desktopAppProfile: profiles.desktopAppProfile
+      ? {
+          name: profiles.desktopAppProfile.name ?? 'Desktop App Profile',
+          description: profiles.desktopAppProfile.description,
+        }
+      : undefined,
+    uploadedAt: now,
+    ownerId,
+    version: agent.version ?? 1,
+    platform: process.platform,
+  };
+}

@@ -476,10 +476,10 @@ export class PushNotificationService {
     toolName: string,
     toolReason?: string
   ): Promise<PushNotificationDeliveryResult[]> {
-    // Format: "<agent name> wants to use <tool name> to <tool reason>"
+    // Format: "<agent name> wants to use: <tool name>. Reason: <tool reason>"
     const body = toolReason
-      ? `${agentName} wants to use ${toolName} to ${toolReason}`
-      : `${agentName} wants to use ${toolName}`;
+      ? `${agentName} wants to use: ${toolName}. Reason: ${toolReason}`
+      : `${agentName} wants to use: ${toolName}`;
 
     const payload: PushNotificationPayload = {
       type: 'tool_approval_required',
@@ -492,7 +492,7 @@ export class PushNotificationService {
         toolExecutionId,
         toolName,
         toolReason,
-        deepLink: `aglit://session/${agentId}/${sessionId}?approval=${toolExecutionId}`,
+        deepLink: `aglit-ai://session/${agentId}/${sessionId}`,
       },
     };
 
@@ -534,7 +534,7 @@ export class PushNotificationService {
         agentId,
         agentName,
         sessionId,
-        deepLink: `aglit://session/${agentId}/${sessionId}`,
+        deepLink: `aglit-ai://session/${agentId}/${sessionId}`,
       },
     };
 
@@ -559,7 +559,7 @@ export class PushNotificationService {
         agentId,
         agentName,
         sessionId,
-        deepLink: `aglit://session/${agentId}/${sessionId}`,
+        deepLink: `aglit-ai://session/${agentId}/${sessionId}`,
       },
     };
 

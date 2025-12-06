@@ -246,17 +246,16 @@ async function registerDeviceWithBackend(
 }
 
 // Parse deep link URL to extract navigation target
-// Format: aglit://session/{agentId}/{sessionId}?approval={toolExecutionId}
+// Format: aglit-ai://session/{agentId}/{sessionId}
 type DeepLinkTarget = {
   agentId: string;
   sessionId: string;
-  approvalId?: string;
 } | null;
 
 function parseDeepLink(url: string): DeepLinkTarget {
   try {
-    // Handle aglit:// scheme
-    if (!url.startsWith('aglit://')) {
+    // Handle aglit-ai:// scheme
+    if (!url.startsWith('aglit-ai://')) {
       return null;
     }
 
@@ -264,18 +263,20 @@ function parseDeepLink(url: string): DeepLinkTarget {
     const parsed = Linking.parse(url);
     const pathParts = (parsed.path || '').split('/').filter(Boolean);
 
-    // Expected: session/{agentId}/{sessionId}
-    if (pathParts[0] !== 'session' || pathParts.length < 3) {
-      console.log('[DeepLink] Invalid path format:', parsed.path);
+    // In aglit-ai://session/agentId/sessionId, Linking.parse() treats:
+    // - "session" as the hostname
+    // - "agentId/sessionId" as the path
+    // So we check hostname for "session" and expect 2 path parts
+    if (parsed.hostname !== 'session' || pathParts.length < 2) {
+      console.log('[DeepLink] Invalid format:', { hostname: parsed.hostname, path: parsed.path });
       return null;
     }
 
-    const agentId = pathParts[1];
-    const sessionId = pathParts[2];
-    const approvalId = (parsed.queryParams?.approval as string) || undefined;
+    const agentId = pathParts[0];
+    const sessionId = pathParts[1];
 
-    console.log('[DeepLink] Parsed:', { agentId, sessionId, approvalId });
-    return { agentId, sessionId, approvalId };
+    console.log('[DeepLink] Parsed:', { agentId, sessionId });
+    return { agentId, sessionId };
   } catch (error) {
     console.error('[DeepLink] Failed to parse URL:', error);
     return null;
@@ -1082,12 +1083,17 @@ export default function App(): JSX.Element {
     // Handle notification tap (when app is in background/killed)
     notificationResponseListenerRef.current = Notifications.addNotificationResponseReceivedListener(
       response => {
-        console.log('[Notifications] Response received:', response);
-        const data = response.notification.request.content.data as
-          | { deepLink?: string }
-          | undefined;
-        if (data?.deepLink) {
-          handleDeepLink(data.deepLink);
+        console.log('[Notifications] Response received:', JSON.stringify(response, null, 2));
+        // On iOS, custom APNs data is in trigger.payload, not content.data
+        const trigger = response.notification.request.trigger as { payload?: { deepLink?: string } } | undefined;
+        const contentData = response.notification.request.content.data as { deepLink?: string } | undefined;
+        const deepLink = trigger?.payload?.deepLink || contentData?.deepLink;
+        console.log('[Notifications] Extracted deepLink:', deepLink);
+        if (deepLink) {
+          console.log('[Notifications] Found deepLink, navigating:', deepLink);
+          handleDeepLink(deepLink);
+        } else {
+          console.log('[Notifications] No deepLink found in notification');
         }
       }
     );
@@ -1109,12 +1115,17 @@ export default function App(): JSX.Element {
     // Check for notification that opened the app (while killed)
     void Notifications.getLastNotificationResponseAsync().then(response => {
       if (response) {
-        console.log('[Notifications] Last response (app was killed):', response);
-        const data = response.notification.request.content.data as
-          | { deepLink?: string }
-          | undefined;
-        if (data?.deepLink) {
-          handleDeepLink(data.deepLink);
+        console.log('[Notifications] Last response (app was killed):', JSON.stringify(response, null, 2));
+        // On iOS, custom APNs data is in trigger.payload, not content.data
+        const trigger = response.notification.request.trigger as { payload?: { deepLink?: string } } | undefined;
+        const contentData = response.notification.request.content.data as { deepLink?: string } | undefined;
+        const deepLink = trigger?.payload?.deepLink || contentData?.deepLink;
+        console.log('[Notifications] Last response deepLink:', deepLink);
+        if (deepLink) {
+          console.log('[Notifications] Found deepLink in last response:', deepLink);
+          handleDeepLink(deepLink);
+        } else {
+          console.log('[Notifications] No deepLink in last response');
         }
       }
     });

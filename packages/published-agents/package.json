@@ -1,0 +1,25 @@
+{
+  "name": "@aglit-ai/published-agents",
+  "version": "1.0.0",
+  "description": "Published agent configurations for Aglit AI",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "deploy": "node --loader ts-node/esm scripts/deploy.ts",
+    "deploy:dev": "AGLIT_ENV=development node --loader ts-node/esm scripts/deploy.ts",
+    "deploy:prod": "AGLIT_ENV=production node --loader ts-node/esm scripts/deploy.ts"
+  },
+  "dependencies": {
+    "@aglit-ai/types": "workspace:*",
+    "adm-zip": "^0.5.10"
+  },
+  "devDependencies": {
+    "@types/adm-zip": "^0.5.5",
+    "@types/node": "^20.0.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.0.0"
+  }
+}
