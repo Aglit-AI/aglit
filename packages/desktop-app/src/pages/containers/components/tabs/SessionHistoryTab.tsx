@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { LiveStream, TerminalFrame } from '@aglit-ai/types';
 import { History as HistoryIcon, Terminal, Timer, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
-import { LiveStreamWindow } from '../../../../components/chat/live-stream/LiveStreamWindow';
 import api from '../../../../hooks/api';
 
 interface ContainerProfile {
@@ -72,7 +70,6 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const commandHistoryCache = useRef<Map<string, TerminalCommandHistoryEntry[]>>(new Map());
-  const [commandSummaries, setCommandSummaries] = useState<Record<string, string>>({});
 
   const activeSessionCount = useMemo(
     () => sessions.filter(session => session.status === 'active').length,
@@ -213,20 +210,6 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
   }, [item.id, item.isActive, loadSessionHistory]);
 
   useEffect(() => {
-    setCommandSummaries(prev => {
-      let changed = false;
-      const next = { ...prev };
-      for (const session of sessions) {
-        if (!next[session.id]) {
-          next[session.id] = session.command || 'Terminal session';
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [sessions]);
-
-  useEffect(() => {
     let cancelled = false;
     const fetchHistories = async () => {
       const pending = sessions.filter(
@@ -251,25 +234,6 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
 
           const entries = Array.isArray(response?.history) ? response!.history : [];
           commandHistoryCache.current.set(session.id, entries);
-
-          const summaryText =
-            entries.length > 0
-              ? entries
-                  .slice(-8)
-                  .map(entry => {
-                    const command = entry.command || '';
-                    const cwd = entry.workingDirectory ? ` (${entry.workingDirectory})` : '';
-                    return `$ ${command}${cwd}`;
-                  })
-                  .join('\n')
-              : session.command || 'Terminal session';
-
-          setCommandSummaries(prev => {
-            if (prev[session.id] === summaryText) {
-              return prev;
-            }
-            return { ...prev, [session.id]: summaryText };
-          });
         } catch (error) {
           if (!cancelled) {
             console.error(`Failed to prefetch command history for ${session.id}:`, error);
@@ -437,7 +401,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
               Loading sessions…
             </div>
           ) : sessions.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-neutral-200/80 bg-neutral-50/80 px-6 py-10 text-center text-sm text-neutral-500 dark:border-neutral-700/60 dark:bg-neutral-900/30 dark:text-neutral-400">
+            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-neutral-200/80 bg-neutral-50/80 px-6 py-10 text-center text-sm text-neutral-500 dark:border-slate-700/60 dark:bg-slate-900/30 dark:text-neutral-400">
               <Terminal size={28} />
               <div>
                 <div className="text-sm font-medium text-neutral-700 dark:text-neutral-200">
@@ -453,7 +417,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
               {Object.entries(sessionsByFolder).map(([folder, folderSessions]) => (
                 <div key={folder} className="space-y-3">
                   <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-neutral-100 text-base text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-neutral-100 text-base text-neutral-600 dark:bg-slate-800 dark:text-slate-300">
                       📁
                     </span>
                     <span className="text-sm font-medium normal-case text-neutral-700 dark:text-neutral-200">
@@ -464,40 +428,6 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                   <div className="space-y-3">
                     {folderSessions.map(session => {
                       const isHistoryInteractive = session.historyAvailable;
-                      const summaryText =
-                        commandSummaries[session.id] ?? session.command ?? 'Terminal session';
-                      const startTimestamp = session.startTime
-                        ? new Date(session.startTime).getTime()
-                        : Date.now();
-                      const activityTimestamp = session.lastActivity
-                        ? new Date(session.lastActivity).getTime()
-                        : startTimestamp;
-
-                      const terminalFrame: TerminalFrame = {
-                        type: 'terminal',
-                        text: summaryText,
-                        format: 'ansi',
-                        timestamp: activityTimestamp,
-                      };
-
-                      const streamEvent: LiveStream = {
-                        streamId: `${session.id}:terminal`,
-                        appId: 'terminal',
-                        appName: 'Terminal',
-                        windowId: session.folder ?? '~',
-                        windowName:
-                          session.status === 'active'
-                            ? 'Active Terminal Session'
-                            : 'Terminal Session',
-                        timestamp: startTimestamp,
-                        createdAt: startTimestamp,
-                        updatedAt: activityTimestamp,
-                        frames: summaryText ? [terminalFrame] : [],
-                        annotations: [],
-                        status: session.status === 'active' ? 'running' : 'ended',
-                        sessionId: session.id,
-                        agentId: 'root-agent',
-                      };
 
                       return (
                         <article
@@ -516,14 +446,14 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                               void handleViewHistory(session.id);
                             }
                           }}
-                          className={`flex flex-col gap-4 rounded-xl border border-neutral-200/70 bg-white/80 p-4 shadow-sm transition-colors dark:border-neutral-700/70 dark:bg-neutral-900/70 sm:flex-row sm:items-center sm:justify-between ${isHistoryInteractive ? 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400 hover:border-sky-300 hover:shadow-md dark:hover:border-sky-500/40' : ''}`}
+                          className={`flex flex-col gap-4 rounded-xl border border-neutral-200/70 bg-white/80 p-4 shadow-sm transition-colors dark:border-slate-700/70 dark:bg-slate-900/70 sm:flex-row sm:items-center sm:justify-between ${isHistoryInteractive ? 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400 hover:border-sky-300 hover:shadow-md dark:hover:border-sky-500/40' : ''}`}
                         >
                           <div className="flex flex-1 items-start gap-3">
                             <div
                               className={`flex h-10 w-10 items-center justify-center rounded-xl ${
                                 session.status === 'active'
                                   ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300'
-                                  : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'
+                                  : 'bg-neutral-100 text-neutral-600 dark:bg-slate-800 dark:text-slate-300'
                               }`}
                             >
                               <Terminal className="h-5 w-5" />
@@ -582,14 +512,6 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                               ) : null}
                             </div>
                           </div>
-
-                          <div className="mt-4 w-full sm:mt-0 sm:max-w-[320px]">
-                            <LiveStreamWindow
-                              event={streamEvent}
-                              variant="preview"
-                              showControls={false}
-                            />
-                          </div>
                         </article>
                       );
                     })}
@@ -602,7 +524,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                   <button
                     onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
                     disabled={currentPage === 1}
-                    className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                    className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                   >
                     Previous
                   </button>
@@ -612,7 +534,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                   <button
                     onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
                     disabled={currentPage === totalPages}
-                    className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                    className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                   >
                     Next
                   </button>
@@ -628,7 +550,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
         description="Quick stats that show how heavily this profile is used."
       >
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70">
+          <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-slate-700/70 dark:bg-slate-900/70">
             <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
               Total sessions
             </div>
@@ -636,7 +558,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
               {sessions.length}
             </div>
           </div>
-          <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70">
+          <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-slate-700/70 dark:bg-slate-900/70">
             <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
               Active sessions
             </div>
@@ -677,7 +599,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
               {historyError}
             </div>
           ) : historyEntries.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-neutral-300/70 bg-neutral-50/80 p-6 text-center text-sm text-neutral-500 dark:border-neutral-700/60 dark:bg-neutral-900/30 dark:text-neutral-400">
+            <div className="rounded-xl border border-dashed border-neutral-300/70 bg-neutral-50/80 p-6 text-center text-sm text-neutral-500 dark:border-slate-700/60 dark:bg-slate-900/30 dark:text-neutral-400">
               No commands recorded for this session yet.
             </div>
           ) : (
@@ -694,7 +616,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                 return (
                   <div
                     key={entry.id}
-                    className="rounded-xl border border-neutral-200/70 bg-white/90 p-4 shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70"
+                    className="rounded-xl border border-neutral-200/70 bg-white/90 p-4 shadow-sm dark:border-slate-700/70 dark:bg-slate-900/70"
                   >
                     <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-500 dark:text-neutral-400">
                       <span className="font-medium text-neutral-700 dark:text-neutral-200">
@@ -704,7 +626,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                         {entry.workingDirectory}
                       </span>
                       {durationLabel ? (
-                        <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-500 dark:bg-neutral-800 dark:text-neutral-300">
+                        <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-500 dark:bg-slate-800 dark:text-slate-300">
                           {durationLabel}
                         </span>
                       ) : null}
@@ -721,7 +643,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                         <span className="text-sky-300">$</span> {entry.command}
                       </div>
                       {entry.output ? (
-                        <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-neutral-100 px-3 py-2 text-xs text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
+                        <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-neutral-100 px-3 py-2 text-xs text-neutral-700 dark:bg-slate-800 dark:text-slate-200">
                           {entry.output}
                         </pre>
                       ) : null}
@@ -745,7 +667,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                 setHistorySessionId(null);
                 setHistoryError(null);
               }}
-              className="rounded-xl border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-600 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              className="rounded-xl border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-600 hover:bg-neutral-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               Close
             </button>

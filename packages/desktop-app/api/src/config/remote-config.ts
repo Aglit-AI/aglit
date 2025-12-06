@@ -67,9 +67,8 @@ function normalizeBaseUrl(url: string): string {
   return trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed;
 }
 
-const CLOUDFLARED_BINARY_NAMES = process.platform === 'win32'
-  ? ['cloudflared.exe', 'cloudflared']
-  : ['cloudflared'];
+const CLOUDFLARED_BINARY_NAMES =
+  process.platform === 'win32' ? ['cloudflared.exe', 'cloudflared'] : ['cloudflared'];
 
 function resolveTunnelBinaryCandidates(): string[] {
   const candidates = new Set<string>();
@@ -209,4 +208,19 @@ export function getDomainSuffix(): string {
 
 export function getManagementApiBaseUrl(): string {
   return getRemoteInfraConfig().managementApiUrl;
+}
+
+/**
+ * Get the agent store base URL from environment.
+ * Used for publishing and importing agents.
+ * Defaults to https://store.aglit.ai in production.
+ */
+export function getAgentStoreBaseUrl(): string {
+  const envUrl = process.env.AGLIT_AGENT_STORE_URL || process.env.VITE_AGENT_STORE_URL;
+  if (envUrl) {
+    return normalizeBaseUrl(envUrl);
+  }
+  // Default to store subdomain of configured domain
+  const config = getRemoteInfraConfig();
+  return `https://store.${config.domainRoot}`;
 }

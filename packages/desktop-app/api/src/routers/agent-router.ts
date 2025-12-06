@@ -10,9 +10,9 @@ import {
   AgentToolContext,
   ApiKey,
   CompareVersionsResponse,
+  FINALIZE_TOOL_ID,
   Provider,
 } from '@aglit-ai/types';
-import multer from 'multer';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { buildSystemPromptWithAssets } from '../services/agent/agent-system-prompt-service';
 import { readAgentMemories } from '../services/agent/agent-memory-storage';
@@ -123,10 +123,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const warmSessionManager = container.resolve(WarmSessionManager);
   const evaluationStorageService = container.resolve(EvaluationStorageService);
   const agentSyncService = container.resolve(AgentSyncService);
-  const defaultSyncUpload = multer({
-    storage: multer.memoryStorage(),
-    limits: { fileSize: 50 * 1024 * 1024 },
-  });
 
   const normalizeProvider = (provider: string | undefined): Provider | undefined => {
     if (!provider) return undefined;
@@ -277,6 +273,12 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         ...(agent.toolIdToAgentSpecificToolContext || {}),
       };
 
+      // Ensure finalize tool is always available to all agents
+      const toolIds = agent.toolIds || [];
+      const toolIdsWithFinalize = toolIds.includes(FINALIZE_TOOL_ID as any)
+        ? toolIds
+        : [...toolIds, FINALIZE_TOOL_ID];
+
       // Enhance agent with remote access status from RemoteAccessService
       const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agent.id);
 
@@ -286,6 +288,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       // Return agent with embedded tools data, remote access status, and example phrases
       const agentWithTools = {
         ...agent,
+        toolIds: toolIdsWithFinalize,
         tools: agentTools,
         toolIdToAgentSpecificToolContext,
         remoteAccessEnabled: remoteMapping?.enabled || false,
@@ -1578,45 +1581,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
     }
   };
 
-  const exportDefaultsHandler = async (_req: Request, res: Response) => {
-    try {
-      const archive = await agentSyncService.exportDefaultsArchive();
-      res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', `attachment; filename="${archive.filename}"`);
-      res.send(archive.buffer);
-    } catch (error) {
-      console.error('❌ [AgentRouter] Failed to export defaults archive:', error);
-      res.status(500).json({ error: 'Failed to export defaults' });
-    }
-  };
-
-  const importDefaultsHandler = async (req: Request, res: Response) => {
-    try {
-      await new Promise<void>((resolve, reject) => {
-        defaultSyncUpload.single('defaults')(req, res, err => {
-          if (err) {
-            reject(err);
-          } else {
-            resolve();
-          }
-        });
-      });
-
-      if (!req.file?.buffer) {
-        res.status(400).json({ error: 'No defaults file uploaded' });
-        return;
-      }
-
-      const result = await agentSyncService.importDefaultsArchive(req.file.buffer);
-      res.json({ success: true, counts: result.counts });
-    } catch (error) {
-      console.error('❌ [AgentRouter] Failed to import defaults archive:', error);
-      const message =
-        error instanceof Error ? error.message : 'Failed to import defaults. See logs for details.';
-      res.status(400).json({ error: message });
-    }
-  };
-
   const publishLocalAgentHandler = async (req: Request, res: Response) => {
     const { agentId } = req.params;
     try {
@@ -1687,19 +1651,9 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       handler: getAllAgentStatusesHandler,
     },
     {
-      path: '/default-sync',
-      method: 'GET',
-      handler: exportDefaultsHandler,
-    },
-    {
       path: '/import',
       method: 'POST',
       handler: importPublishedAgentHandler,
-    },
-    {
-      path: '/default-sync',
-      method: 'POST',
-      handler: importDefaultsHandler,
     },
     {
       path: '/',

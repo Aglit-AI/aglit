@@ -146,95 +146,105 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   // Show mode toggle only in full variant when both mode and onModeChange are provided
   const showModeToggle = !isPreview && mode != null && onModeChange != null;
 
+  // In interact mode, always show as "live" regardless of actual status
+  const isInteractMode = mode === 'interact';
+  const showAsLive = isRunning || isInteractMode;
+
   // Derive default subtitle from status if not provided
+  // In interact mode, always show "Live Stream" to indicate active interaction
   const displaySubtitle =
-    subtitle ?? (isRunning ? 'Live preview' : isError ? 'Error' : 'Session ended');
+    subtitle ??
+    (isInteractMode
+      ? 'Live Stream'
+      : isRunning
+        ? 'Live preview'
+        : isError
+          ? 'Error'
+          : 'Session ended');
 
   // Header classes based on variant
   const headerClasses = isPreview
     ? 'flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0 rounded-t-xl'
-    : 'flex items-start justify-between border-b border-slate-800/70 px-4 py-3 cursor-default select-none rounded-t-2xl';
+    : 'flex flex-col border-b border-slate-800/70 px-4 py-3 cursor-default select-none rounded-t-2xl';
 
   // Use appIcon from props, or try to get it from stream
   const displayIcon = appIcon ?? stream?.appIcon;
 
   return (
     <div className={headerClasses}>
-      <div className="flex min-w-0 flex-1 items-center gap-1.5" style={{ maxWidth: '66.67%' }}>
-        {/* App icon */}
-        {displayIcon && (
-          <img
-            src={displayIcon}
-            alt=""
-            className={`${isPreview ? 'h-4 w-4' : 'h-5 w-5'} shrink-0 object-contain`}
-          />
-        )}
-        {/* Traffic light controls temporarily disabled
-        {showControls && !isPreview && (
-          <WindowControlButtons onClose={onClose} onMinimize={onMinimize} onExpand={onExpand} />
-        )}
-        */}
-        {isPreview ? (
-          // Preview: single line with non-truncated app ID and left-truncated window title
-          <span className="flex items-center gap-1 min-w-0 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
-            {parsedAppId && (
-              <>
-                <span className="shrink-0">{parsedAppId}</span>
-                <span className="shrink-0 text-slate-400">:</span>
-              </>
+      {isPreview ? (
+        // Preview: single row layout
+        <>
+          <div className="flex min-w-0 flex-1 items-center gap-1.5" style={{ maxWidth: '85%' }}>
+            {displayIcon && (
+              <img src={displayIcon} alt="" className="h-4 w-4 shrink-0 object-contain" />
             )}
-            <span className="truncate-start min-w-0">{parsedWindowTitle}</span>
-          </span>
-        ) : (
-          // Full: title + subtitle stacked (ml-3 removed since traffic lights are disabled)
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <p
-                className="flex flex-1 items-center gap-1 text-left text-xs font-semibold uppercase tracking-[0.18em] text-slate-200"
-                title={title}
-              >
-                {parsedAppId && (
-                  <>
-                    <span className="shrink-0">{parsedAppId}</span>
-                    <span className="shrink-0 text-slate-400">:</span>
-                  </>
-                )}
-                <span className="truncate-start min-w-0">{parsedWindowTitle}</span>
-                {!isPreview && stream && (
-                  <span className="ml-1 shrink-0">
-                    <LiveStreamDebugButton stream={stream} browserProfileId={browserProfileId} />
-                  </span>
-                )}
-              </p>
-            </div>
-            {displaySubtitle && (
-              <p className="text-[10px] uppercase tracking-[0.14em] text-slate-400">
-                {displaySubtitle}
-              </p>
-            )}
+            <span className="flex items-center gap-1 min-w-0 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
+              {parsedAppId && (
+                <>
+                  <span className="shrink-0">{parsedAppId}</span>
+                  <span className="shrink-0 text-slate-400">:</span>
+                </>
+              )}
+              <span className="truncate-start min-w-0">{parsedWindowTitle}</span>
+            </span>
           </div>
-        )}
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        {/* Mode toggle (full variant only, when props provided) */}
-        {showModeToggle && (
-          <ModeToggle
-            mode={mode!}
-            onModeChange={onModeChange!}
-            supportsInteract={supportsInteract}
-          />
-        )}
-        {isRunning && (
-          <span
-            className={`${isPreview ? 'h-1.5 w-1.5' : 'h-2 w-2'} rounded-full bg-green-500 animate-pulse`}
-          />
-        )}
-        {isError && (
-          <span className={`${isPreview ? 'h-1.5 w-1.5' : 'h-2 w-2'} rounded-full bg-red-500`} />
-        )}
-        {rightContent}
-        {/* X close button removed - dialog handles close now */}
-      </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {showAsLive && <span className="h-1.5 w-1.5 rounded-full bg-green-500 animate-pulse" />}
+            {isError && !isInteractMode && <span className="h-1.5 w-1.5 rounded-full bg-red-500" />}
+            {rightContent}
+          </div>
+        </>
+      ) : (
+        // Full: two row layout - title row then subtitle row
+        <>
+          {/* Title row */}
+          <div className="flex items-center justify-between w-full">
+            <p
+              className="flex items-center gap-1.5 text-left text-xs font-semibold uppercase tracking-[0.18em] text-slate-200 min-w-0"
+              title={title}
+            >
+              {displayIcon && (
+                <img src={displayIcon} alt="" className="h-5 w-5 shrink-0 object-contain" />
+              )}
+              {parsedAppId && (
+                <>
+                  <span className="shrink-0">{parsedAppId}</span>
+                  <span className="shrink-0 text-slate-400">:</span>
+                </>
+              )}
+              <span className="truncate-start min-w-0">{parsedWindowTitle}</span>
+              {stream && (
+                <span className="shrink-0">
+                  <LiveStreamDebugButton stream={stream} browserProfileId={browserProfileId} />
+                </span>
+              )}
+            </p>
+            <div className="flex shrink-0 items-center gap-2">
+              {showAsLive && <span className="h-2 w-2 rounded-full bg-green-500 animate-pulse" />}
+              {isError && !isInteractMode && <span className="h-2 w-2 rounded-full bg-red-500" />}
+              {rightContent}
+            </div>
+          </div>
+          {/* Subtitle row */}
+          {(displaySubtitle || showModeToggle) && (
+            <div className="flex items-center justify-between w-full">
+              {displaySubtitle && (
+                <p className="text-[10px] uppercase tracking-[0.14em] text-slate-400">
+                  {displaySubtitle}
+                </p>
+              )}
+              {showModeToggle && (
+                <ModeToggle
+                  mode={mode!}
+                  onModeChange={onModeChange!}
+                  supportsInteract={supportsInteract}
+                />
+              )}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 });

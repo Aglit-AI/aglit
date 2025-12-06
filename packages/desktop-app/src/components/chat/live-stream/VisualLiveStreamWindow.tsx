@@ -476,7 +476,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
    * Uses VisualFrame metadata (viewport/capture dimensions, offsets, and device pixel ratio)
    * so interactions line up even when the image is scaled down.
    */
-const convertToImageCoordinates = useCallback(
+  const convertToImageCoordinates = useCallback(
     (clientX: number, clientY: number): InteractionCoordinateSet | null => {
       const frame = currentFrame;
       const image = mediaElementRef.current;
@@ -591,11 +591,7 @@ const convertToImageCoordinates = useCallback(
       }
 
       const screenPoint =
-        coordSet.screen ??
-        coordSet.display ??
-        coordSet.window ??
-        coordSet.viewport ??
-        null;
+        coordSet.screen ?? coordSet.display ?? coordSet.window ?? coordSet.viewport ?? null;
 
       if (streamType === 'browser') {
         return {
@@ -872,44 +868,84 @@ const convertToImageCoordinates = useCallback(
   // Update frame rate when mode changes
   // Increase capture frame rate when interact mode is enabled
   // Interact mode: 2 FPS (500ms interval) for smoother interaction feedback
-  // Only call when interact toggle is ON - no need to reset when turning off
-  const isStreamRunning = status === 'running';
-
   useEffect(() => {
-    // Only call capture-settings when interact mode is enabled
-    if (!isInteractive || !hasInteractionContext || !sessionId || !windowId || !isStreamRunning)
-      return;
+    // Start interactive capture when interact mode is enabled
+    if (!isInteractive || !hasInteractionContext || !sessionId || !agentId) return;
 
-    const path =
-      streamType === 'browser'
-        ? `/chats/${sessionId}/live-streams/browser/capture-settings`
-        : `/chats/${sessionId}/live-streams/desktop/capture-settings`;
-
-    // For browser: increase capture rate AND enable faster frame broadcasts
-    // For desktop: increase capture interval and enable faster frame broadcasts
-    const body =
-      streamType === 'browser'
-        ? { everyNthFrame: 1, interactiveMode: true }
-        : { windowId, intervalMs: 500, interactiveMode: true, agentId };
-
-    api.call({ method: 'POST', path, body }).catch(() => {
-      // Silently ignore - capture session may have stopped due to inactivity
-    });
-
-    // Cleanup: Reset to default rate when interact mode is disabled
-    return () => {
-      if (isStreamRunning) {
-        const resetBody =
-          streamType === 'browser'
-            ? { everyNthFrame: 3, interactiveMode: false }
-            : { windowId, intervalMs: 2000, interactiveMode: false, agentId };
-
-        api.call({ method: 'POST', path, body: resetBody }).catch(() => {
-          // Ignore cleanup errors
-        });
+    const startInteractiveCapture = async () => {
+      if (streamType === 'browser') {
+        // For browser: update capture settings with faster frame rate
+        if (!windowId) return;
+        const path = `/chats/${sessionId}/live-streams/browser/capture-settings`;
+        await api
+          .call({
+            method: 'POST',
+            path,
+            body: { everyNthFrame: 1, interactiveMode: true },
+          })
+          .catch(() => {
+            // Screencast may not be active - that's okay, user can still interact
+          });
+      } else if (streamType === 'desktop') {
+        // For desktop: start interactive capture (bypasses session-active check)
+        const displayId = desktopDisplayId ?? 1;
+        const startPath = `/chats/${sessionId}/live-streams/desktop/start-interactive-capture`;
+        await api
+          .call({
+            method: 'POST',
+            path: startPath,
+            body: { displayId, agentId, intervalMs: 500 },
+          })
+          .catch(err => {
+            console.warn(
+              '[VisualLiveStreamWindow] Failed to start desktop interactive capture:',
+              err
+            );
+          });
+      } else if (streamType === 'app' && appId && windowIdNum != null) {
+        // For app: start interactive capture (bypasses session-active check)
+        const startPath = `/chats/${sessionId}/live-streams/app/start-interactive-capture`;
+        await api
+          .call({
+            method: 'POST',
+            path: startPath,
+            body: { bundleId: appId, windowId: windowIdNum, agentId, intervalMs: 500 },
+          })
+          .catch(err => {
+            console.warn('[VisualLiveStreamWindow] Failed to start app interactive capture:', err);
+          });
       }
     };
-  }, [isInteractive, hasInteractionContext, sessionId, windowId, streamType, isStreamRunning]);
+
+    startInteractiveCapture();
+
+    // Cleanup: Reset to default rate when interact mode is disabled or component unmounts
+    return () => {
+      if (streamType === 'browser' && windowId) {
+        const path = `/chats/${sessionId}/live-streams/browser/capture-settings`;
+        api
+          .call({
+            method: 'POST',
+            path,
+            body: { everyNthFrame: 3, interactiveMode: false },
+          })
+          .catch(() => {});
+      }
+      // For desktop/app, the interactive capture will automatically stop when the stream is
+      // no longer in interactive mode - no explicit cleanup needed as the capture loop
+      // handles this via the interactiveStreams set
+    };
+  }, [
+    isInteractive,
+    hasInteractionContext,
+    sessionId,
+    windowId,
+    streamType,
+    agentId,
+    desktopDisplayId,
+    appId,
+    windowIdNum,
+  ]);
 
   // ============================================================================
   // Zoom and Pan Handlers (for full variant, non-interactive mode)
@@ -942,11 +978,13 @@ const convertToImageCoordinates = useCallback(
 
   const handlePanStart = useCallback(
     (e: MouseEvent<HTMLDivElement>) => {
-      if (!isZoomEnabled || e.button !== 0) return;
+      // Only allow panning when zoomed in (zoom > 1)
+      if (!isZoomEnabled || zoom <= 1 || e.button !== 0) return;
+      e.preventDefault();
       setIsPanning(true);
       setPanStart({ x: e.clientX - panPosition.x, y: e.clientY - panPosition.y });
     },
-    [isZoomEnabled, panPosition]
+    [isZoomEnabled, zoom, panPosition]
   );
 
   const handlePanMove = useCallback(
@@ -964,13 +1002,13 @@ const convertToImageCoordinates = useCallback(
     setIsPanning(false);
   }, []);
 
-  // Reset zoom when frame changes (in non-interactive mode)
+  // Reset pan when frame changes (in non-interactive mode), but only at default zoom
+  // This prevents frustrating pan resets when zoomed in on a live stream
   useEffect(() => {
-    if (!isInteractive) {
-      // Keep zoom when scrubbing timeline, but reset pan
+    if (!isInteractive && zoom === 1) {
       setPanPosition({ x: 0, y: 0 });
     }
-  }, [currentFrameIndex, isInteractive]);
+  }, [currentFrameIndex, isInteractive, zoom]);
 
   // Container classes based on variant
   // Full variant: max-h-[85vh] ensures it fits in viewport, flex-col for proper layout
@@ -1099,16 +1137,16 @@ const convertToImageCoordinates = useCallback(
           mediaContainerRef.current = el;
           interactiveContainerRef.current = el;
         }}
-        className={`${isPreview ? 'cursor-pointer' : 'min-h-[200px] flex-1'} ${isInteractive ? 'cursor-crosshair' : isZoomEnabled ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
+        className={`${isPreview ? 'cursor-pointer' : 'min-h-[200px] flex-1'} ${isInteractive ? 'cursor-crosshair' : isZoomEnabled && zoom > 1 ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
         style={isPreview ? { height: `${previewBodyHeight}px` } : undefined}
         onClick={isPreview ? onExpand : isInteractive ? handleClick : undefined}
         onDoubleClick={isInteractive ? handleDoubleClick : undefined}
         onContextMenu={isInteractive ? handleContextMenu : undefined}
         onWheel={isInteractive ? handleWheel : isZoomEnabled ? handleZoomWheel : undefined}
-        onMouseDown={isZoomEnabled ? handlePanStart : undefined}
-        onMouseMove={isZoomEnabled ? handlePanMove : undefined}
-        onMouseUp={isZoomEnabled ? handlePanEnd : undefined}
-        onMouseLeave={isZoomEnabled ? handlePanEnd : undefined}
+        onMouseDown={isZoomEnabled && zoom > 1 ? handlePanStart : undefined}
+        onMouseMove={isPanning ? handlePanMove : undefined}
+        onMouseUp={isPanning ? handlePanEnd : undefined}
+        onMouseLeave={isPanning ? handlePanEnd : undefined}
         onKeyDown={isInteractive ? handleKeyDown : undefined}
         tabIndex={isInteractive ? 0 : undefined}
         role={isInteractive ? 'application' : undefined}

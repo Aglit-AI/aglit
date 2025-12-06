@@ -89,5 +89,6 @@ export default defineConfig(({ mode }) => ({
   },
   optimizeDeps: {
     include: ['@aglit-ai/types'],
+    force: true, // Always re-optimize deps to prevent stale cache issues
   },
 }));

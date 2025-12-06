@@ -517,13 +517,13 @@ export class PlaywrightBrowserProvider {
     @inject('SessionManager') private sessionManager: SessionManager,
     @inject('LiveStreamControllerService')
     private readonly liveStreamControllerService: LiveStreamController,
-    @inject(WindowManagementService) private readonly windowManagementService: WindowManagementService
+    @inject(WindowManagementService)
+    private readonly windowManagementService: WindowManagementService
   ) {
     this.storageManager = storageManager;
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
     this.idleCheckInterval = setInterval(() => this.checkIdleSessions(), 60_000);
     this.idleCheckInterval.unref();
-
   }
 
   private checkIdleSessions(): void {
@@ -535,8 +535,7 @@ export class PlaywrightBrowserProvider {
     }
   }
 
-  private suspendSession(session: BrowserSession): void {
-  }
+  private suspendSession(session: BrowserSession): void {}
 
   private normalizeBrowserId(browserId: string | undefined): string {
     if (typeof browserId !== 'string') {
@@ -865,7 +864,10 @@ export class PlaywrightBrowserProvider {
         appIcon: fallbackIcon,
       };
     } catch (error) {
-      console.warn('⚠️ [BrowserService] Failed to enumerate windows for Playwright session:', error);
+      console.warn(
+        '⚠️ [BrowserService] Failed to enumerate windows for Playwright session:',
+        error
+      );
     }
     return fallbackIdentity;
   }
@@ -875,71 +877,8 @@ export class PlaywrightBrowserProvider {
     return normalizedName && normalizedName.length > 0 ? normalizedName : 'Browser';
   }
 
-  /**
-   * Ensure browser stream is initialized with proper identity before annotations.
-   * This creates the live stream entry so annotations don't create placeholder streams.
-   */
-  private async ensureBrowserStreamInitialized(
-    session: BrowserSession,
-    title?: string
-  ): Promise<void> {
-    const streamId = deriveBrowserStreamId(session.sessionId, {
-      browserId: session.browserId,
-    });
-
-    // Check if stream already exists
-    try {
-      const allStreams = this.liveStreamControllerService.getStreamState?.(
-        session.agentId,
-        session.sessionId
-      );
-      if (allStreams && allStreams[streamId]) {
-        return; // Stream already initialized
-      }
-    } catch {
-      // Continue to create stream if check fails
-    }
-
-    const now = Date.now();
-
-    // Resolve window identity for proper appId/appName
-    const identity = await this.resolveChromiumWindowIdentity(session, {
-      fallbackWindowName: title,
-    });
-
-    const streamEvent = {
-      streamId,
-      sessionId: session.sessionId,
-      agentId: session.agentId,
-      appId: identity.appId || WELL_KNOWN_APP_IDS.BROWSER,
-      windowId: identity.desktopWindowId || session.browserId,
-      appName: identity.appName || 'Browser',
-      windowName: identity.windowName || title || 'Browser',
-      appIcon: identity.appIcon ?? null,
-      timestamp: now,
-      status: 'running' as const,
-    };
-
-    try {
-      await this.liveStreamControllerService.publishEvent(
-        session.agentId,
-        session.sessionId,
-        streamEvent
-      );
-      await this.liveStreamControllerService.persistStreamSnapshot({
-        agentId: session.agentId,
-        sessionId: session.sessionId,
-        streamId,
-        streamType: 'browser',
-        snapshot: { ...streamEvent, updatedAt: now, frames: [] },
-      });
-      console.log(
-        `🎥 [BrowserService] Browser stream initialized: ${streamId} (${identity.appName})`
-      );
-    } catch (error) {
-      console.warn('⚠️ [BrowserService] Failed to initialize browser stream:', error);
-    }
-  }
+  // Live streaming is now handled globally by ToolExecutionStreamingInterceptor
+  // which starts window recording based on tool result metadata (browserId, appId, etc.)
 
   private findSession(
     sessionId: string,
@@ -1821,7 +1760,8 @@ export class PlaywrightBrowserProvider {
   private async acquireDebuggingPort(internalSessionId: string): Promise<number> {
     return PlaywrightBrowserProvider.runWithPortLock(async () => {
       let port = PlaywrightBrowserProvider.nextAvailablePort;
-      const maxAttempts = PlaywrightBrowserProvider.MAX_DEBUG_PORT - PlaywrightBrowserProvider.REMOTE_DEBUG_PORT + 1;
+      const maxAttempts =
+        PlaywrightBrowserProvider.MAX_DEBUG_PORT - PlaywrightBrowserProvider.REMOTE_DEBUG_PORT + 1;
 
       for (let attempts = 0; attempts < maxAttempts; attempts++) {
         if (port > PlaywrightBrowserProvider.MAX_DEBUG_PORT) {
@@ -1885,7 +1825,10 @@ export class PlaywrightBrowserProvider {
     this.sessionPorts.delete(internalSessionId);
 
     if (port < PlaywrightBrowserProvider.nextAvailablePort) {
-      PlaywrightBrowserProvider.nextAvailablePort = Math.max(port, PlaywrightBrowserProvider.REMOTE_DEBUG_PORT);
+      PlaywrightBrowserProvider.nextAvailablePort = Math.max(
+        port,
+        PlaywrightBrowserProvider.REMOTE_DEBUG_PORT
+      );
     }
   }
 
@@ -1905,8 +1848,14 @@ export class PlaywrightBrowserProvider {
 
   private getRandomizedViewportSize(): { width: number; height: number } {
     const jitter = (range: number) => Math.round((Math.random() - 0.5) * range);
-    const width = Math.max(1024, PlaywrightBrowserProvider.DEFAULT_WINDOW_BOUNDS.width + jitter(180));
-    const height = Math.max(720, PlaywrightBrowserProvider.DEFAULT_WINDOW_BOUNDS.height + jitter(160));
+    const width = Math.max(
+      1024,
+      PlaywrightBrowserProvider.DEFAULT_WINDOW_BOUNDS.width + jitter(180)
+    );
+    const height = Math.max(
+      720,
+      PlaywrightBrowserProvider.DEFAULT_WINDOW_BOUNDS.height + jitter(160)
+    );
     return { width, height };
   }
 
@@ -3089,8 +3038,8 @@ app.on('window-all-closed', () => {
       // Save basic page data including screenshot (network logs captured asynchronously)
       await this.saveBasicPageMetadata(session, sessionPath, url);
 
-      // Initialize browser stream for live streaming and annotations
-      await this.ensureBrowserStreamInitialized(session, title);
+      // Live streaming is now handled by ToolExecutionStreamingInterceptor
+      // which automatically starts window recording based on tool result metadata
 
       // Reduced verbosity: navigation success
 
@@ -4848,7 +4797,11 @@ Remember: This data persists until the browser session is closed. Use it to unde
     if (!session) {
       return null;
     }
-    const sessionPath = this.getSessionFolderPath(session.sessionId, session.agentId, session.browserId);
+    const sessionPath = this.getSessionFolderPath(
+      session.sessionId,
+      session.agentId,
+      session.browserId
+    );
     const scriptsDir = path.join(sessionPath, 'scripts');
     await fs.promises.mkdir(scriptsDir, { recursive: true });
     const filename = this.sanitizeScriptFileName(scriptInfo);
@@ -5612,7 +5565,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     const screenshotTimeout =
-      PlaywrightBrowserProvider.SCREENSHOT_TIMEOUT_MS > 0 ? PlaywrightBrowserProvider.SCREENSHOT_TIMEOUT_MS : undefined;
+      PlaywrightBrowserProvider.SCREENSHOT_TIMEOUT_MS > 0
+        ? PlaywrightBrowserProvider.SCREENSHOT_TIMEOUT_MS
+        : undefined;
 
     // Playwright doesn't support webp natively, use jpeg and we'll convert to webp manually
     const screenshotOptions: Parameters<Page['screenshot']>[0] = {
@@ -6788,14 +6743,12 @@ Remember: This data persists until the browser session is closed. Use it to unde
         await newPage.waitForTimeout(Math.max(implicitWaitMs, 250));
       }
 
-      // Capture screenshot after click (from the currently active page)
-      const screenshotPath = await this.captureScreenshot(sessionId);
+      // Screenshot capture is now handled by ToolExecutionStreamingInterceptor via WindowRecordingService
 
       return {
         success: true,
         action: 'click',
         coordinates: { x, y },
-        screenshot: screenshotPath ? path.basename(screenshotPath) : undefined,
         currentUrl: session.page.url(),
         newTabOpened: pagesCountAfter > pagesCountBefore,
         totalTabs: pagesCountAfter,
@@ -8319,15 +8272,15 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const networkRequestsPath = path.join(sessionPath, 'network-requests');
     await fs.promises.mkdir(networkRequestsPath, { recursive: true });
 
+    // Screenshot capture is now handled by ToolExecutionStreamingInterceptor via WindowRecordingService
     await Promise.all([
       this.saveCurrentConsoleLogs(session, sessionPath),
       this.saveUserActions(session, sessionPath),
-      this.captureScreenshot(session.sessionId, sessionPath),
       this.savePageHtmlSnapshot(session, path.join(sessionPath, 'index.html')),
     ]);
 
     console.log(
-      `📄 [BrowserService] Saved current page data: console-logs.json, user-actions.json, screenshots, and refreshed network-requests/ artifacts.`
+      `📄 [BrowserService] Saved current page data: console-logs.json, user-actions.json, and refreshed network-requests/ artifacts.`
     );
   }
 
@@ -8360,10 +8313,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
     );
 
     // Save organized historical data
+    // Screenshot capture is now handled by ToolExecutionStreamingInterceptor via WindowRecordingService
     const [traceZipPath] = await Promise.all([
       this.saveNetworkRequests(session, capturePath),
       this.saveConsoleLogs(session, capturePath),
-      this.captureScreenshot(sessionId, capturePath),
     ]);
 
     // Generate analysis guide (keep claude.md)

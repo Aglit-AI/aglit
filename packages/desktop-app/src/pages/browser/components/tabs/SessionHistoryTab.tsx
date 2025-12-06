@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import { Clock, Earth as Globe, PlayCircle, Timer, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
-import { LiveStreamWindow } from '../../../../components/chat/live-stream/LiveStreamWindow';
 import api from '../../../../hooks/api';
 import { resolveSessionAssetSrc } from '../../../../utils/sessionAssetUtils';
 
@@ -42,14 +40,6 @@ interface SessionHistoryTabProps {
   item: BrowserProfile;
   onProfileStateChange?: () => void | Promise<void>;
 }
-
-const extractLiveStreamIdFromPath = (path?: string | null): string | null => {
-  if (typeof path !== 'string' || path.trim().length === 0) {
-    return null;
-  }
-  const match = path.match(/live-streams\/([^/]+)/i);
-  return match ? match[1] : null;
-};
 
 const deriveLatestFrameThumbnailPath = (path?: string | null): string | undefined => {
   if (typeof path !== 'string' || path.trim().length === 0) {
@@ -401,7 +391,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
               Loading sessions…
             </div>
           ) : sessions.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-neutral-200/80 bg-neutral-50/80 px-6 py-10 text-center text-sm text-neutral-500 dark:border-neutral-700/60 dark:bg-neutral-900/30 dark:text-neutral-400">
+            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-neutral-200/80 bg-neutral-50/80 px-6 py-10 text-center text-sm text-neutral-500 dark:border-slate-700/60 dark:bg-slate-900/30 dark:text-neutral-400">
               <Clock size={28} />
               <div>
                 <div className="text-sm font-medium text-neutral-700 dark:text-neutral-200">
@@ -417,7 +407,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
               {Object.entries(sessionsByFolder).map(([folder, folderSessions]) => (
                 <div key={folder} className="space-y-3">
                   <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-neutral-100 text-base text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-neutral-100 text-base text-neutral-600 dark:bg-slate-800 dark:text-slate-300">
                       📁
                     </span>
                     <span className="text-sm font-medium normal-case text-neutral-700 dark:text-neutral-200">
@@ -427,50 +417,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
 
                   <div className="space-y-3">
                     {folderSessions.map(session => {
-                      const thumbnailUrl = session.thumbnailPath
-                        ? (resolveSessionAssetSrc([session.thumbnailPath]) ?? session.thumbnailPath)
-                        : null;
                       const hasRecording = Boolean(session.recordingPath);
-                      const derivedStreamId =
-                        session.streamId ??
-                        extractLiveStreamIdFromPath(session.recordingPath) ??
-                        extractLiveStreamIdFromPath(session.thumbnailPath) ??
-                        `${session.id}-browser`;
-                      const startTimestamp = session.startTime
-                        ? new Date(session.startTime).getTime()
-                        : Date.now();
-                      const endTimestamp = session.endTime
-                        ? new Date(session.endTime).getTime()
-                        : startTimestamp;
-
-                      const visualFrame: VisualFrame | null = thumbnailUrl
-                        ? {
-                            type: 'visual',
-                            path: thumbnailUrl,
-                            timestamp: endTimestamp,
-                          }
-                        : null;
-
-                      const streamEvent: LiveStream | null = hasRecording
-                        ? {
-                            streamId: derivedStreamId,
-                            appId: 'browser',
-                            appName: 'Browser',
-                            windowId: session.url ?? '',
-                            windowName:
-                              session.status === 'active'
-                                ? 'Active Browser Session'
-                                : 'Browser Session',
-                            timestamp: startTimestamp,
-                            createdAt: startTimestamp,
-                            updatedAt: endTimestamp,
-                            frames: visualFrame ? [visualFrame] : [],
-                            annotations: [],
-                            status: session.status === 'active' ? 'running' : 'ended',
-                            sessionId: session.id,
-                            agentId: 'root-agent',
-                          }
-                        : null;
 
                       return (
                         <article
@@ -489,14 +436,14 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                               handleViewRecording(session);
                             }
                           }}
-                          className={`flex flex-col gap-4 rounded-xl border border-neutral-200/70 bg-white/80 p-4 shadow-sm transition-colors dark:border-neutral-700/70 dark:bg-neutral-900/70 sm:flex-row sm:items-center sm:justify-between ${hasRecording ? 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400 hover:border-sky-300 hover:shadow-md dark:hover:border-sky-500/40' : ''}`}
+                          className={`flex flex-col gap-4 rounded-xl border border-neutral-200/70 bg-white/80 p-4 shadow-sm transition-colors dark:border-slate-700/70 dark:bg-slate-900/70 sm:flex-row sm:items-center sm:justify-between ${hasRecording ? 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400 hover:border-sky-300 hover:shadow-md dark:hover:border-sky-500/40' : ''}`}
                         >
                           <div className="flex flex-1 items-start gap-3">
                             <div
                               className={`flex h-10 w-10 items-center justify-center rounded-xl ${
                                 session.status === 'active'
                                   ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300'
-                                  : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'
+                                  : 'bg-neutral-100 text-neutral-600 dark:bg-slate-800 dark:text-slate-300'
                               }`}
                             >
                               <Globe className="h-5 w-5" />
@@ -514,18 +461,6 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                               <div className="font-mono text-sm text-sky-600 dark:text-sky-400">
                                 {session.url}
                               </div>
-                              {thumbnailUrl ? (
-                                <div className="pt-2">
-                                  <div className="flex h-20 w-36 items-center justify-center rounded-lg border border-neutral-200/70 bg-black/70 p-1 dark:border-neutral-700/70">
-                                    <img
-                                      src={thumbnailUrl}
-                                      alt="Session thumbnail"
-                                      className="max-h-full max-w-full object-contain"
-                                      loading="lazy"
-                                    />
-                                  </div>
-                                </div>
-                              ) : null}
                             </div>
                           </div>
 
@@ -553,15 +488,6 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                               ) : null}
                             </div>
                           </div>
-                          {streamEvent ? (
-                            <div className="mt-4 w-full sm:mt-0 sm:max-w-[320px]">
-                              <LiveStreamWindow
-                                event={streamEvent}
-                                variant="preview"
-                                showControls={false}
-                              />
-                            </div>
-                          ) : null}
                         </article>
                       );
                     })}
@@ -574,7 +500,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                   <button
                     onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
                     disabled={currentPage === 1}
-                    className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                    className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                   >
                     Previous
                   </button>
@@ -584,7 +510,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                   <button
                     onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
                     disabled={currentPage === totalPages}
-                    className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                    className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                   >
                     Next
                   </button>
@@ -600,7 +526,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
         description="Quick stats to understand how frequently this profile runs."
       >
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70">
+          <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-slate-700/70 dark:bg-slate-900/70">
             <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
               Total sessions
             </div>
@@ -608,7 +534,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
               {totalSessionsCount}
             </div>
           </div>
-          <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70">
+          <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-slate-700/70 dark:bg-slate-900/70">
             <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
               Active sessions
             </div>
@@ -616,7 +542,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
               {activeSessionCount}
             </div>
           </div>
-          <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70">
+          <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-slate-700/70 dark:bg-slate-900/70">
             <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
               Completed sessions
             </div>
@@ -664,7 +590,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
               </video>
             </div>
           ) : !recordingError && recordingDialog ? (
-            <div className="rounded-xl border border-dashed border-neutral-300/70 bg-neutral-50/80 p-6 text-center text-sm text-neutral-500 dark:border-neutral-700/60 dark:bg-neutral-900/30 dark:text-neutral-400">
+            <div className="rounded-xl border border-dashed border-neutral-300/70 bg-neutral-50/80 p-6 text-center text-sm text-neutral-500 dark:border-slate-700/60 dark:bg-slate-900/30 dark:text-neutral-400">
               Recording preview unavailable for this session.
             </div>
           ) : null}
@@ -676,7 +602,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                 setRecordingDialog(null);
                 setRecordingError(null);
               }}
-              className="rounded-xl border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-600 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              className="rounded-xl border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-600 hover:bg-neutral-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               Close
             </button>

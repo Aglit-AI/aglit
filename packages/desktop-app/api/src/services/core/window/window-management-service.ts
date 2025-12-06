@@ -65,6 +65,47 @@ export class WindowManagementService implements IWindowManagementService {
     return this.impl.getWindowById(windowId);
   }
 
+  /**
+   * Resolve a window by ID, falling back to bundleId enumeration if direct lookup fails.
+   * Useful when the provided windowId may be from a different ID space (e.g., AppleScript
+   * window IDs vs CGWindowNumbers).
+   *
+   * @param windowId - The window ID to look up (optional)
+   * @param bundleId - If provided, falls back to enumerating windows by bundleId when direct lookup fails
+   */
+  async resolveWindow(
+    windowId: string | number | undefined,
+    bundleId?: string
+  ): Promise<EnumeratedWindow | null> {
+    // Try direct lookup first
+    if (windowId !== undefined && windowId !== null) {
+      const direct = await this.impl.getWindowById(windowId);
+      if (direct) {
+        return direct;
+      }
+    }
+
+    // Fall back to enumerating windows by bundleId if provided
+    if (!bundleId) {
+      return null;
+    }
+
+    const windows = await this.impl.enumerateWindows({ bundleId });
+    if (!windows.length) {
+      return null;
+    }
+
+    // Prefer frontmost window
+    const frontmost = windows.find(w => w.isFrontmost);
+    if (frontmost) {
+      return frontmost;
+    }
+
+    // Fall back to first on-screen window
+    const onScreen = windows.find(w => w.isOnScreen);
+    return onScreen ?? windows[0] ?? null;
+  }
+
   async getWindowIdentity(windowId: string | number): Promise<WindowIdentity | null> {
     return this.impl.getWindowIdentity(windowId);
   }
@@ -88,7 +129,6 @@ export class WindowManagementService implements IWindowManagementService {
   clearAppIconCache(): void {
     this.impl.clearAppIconCache();
   }
-
 }
 
 // =============================================================================

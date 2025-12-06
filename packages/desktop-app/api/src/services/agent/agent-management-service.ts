@@ -2005,32 +2005,46 @@ export class AgentManagementService {
         });
       }
 
-    // Check if agent mode (autoApproveTools) is enabled for this session
-    let sessionAutoApprove = false;
-    if (sessionPath) {
-      const sessionConfig = readSessionConfig(sessionPath);
-      if (sessionConfig?.autoApproveTools === true) {
-        sessionAutoApprove = true;
-        verboseLog(
-          `🤖 [AgentManagementService] Agent mode enabled - bypassing approval for tool: ${toolName}`
+      // Check if agent mode (autoApproveTools) is enabled for this session
+      let sessionAutoApprove = false;
+      if (sessionPath) {
+        const sessionConfig = readSessionConfig(sessionPath);
+        console.log(`🤖 [AgentManagementService] Tool approval check for: ${toolName}`, {
+          sessionPath,
+          autoApproveTools: sessionConfig?.autoApproveTools,
+          requiresApproval,
+        });
+        if (sessionConfig?.autoApproveTools === true) {
+          sessionAutoApprove = true;
+          console.log(
+            `🤖 [AgentManagementService] Agent mode enabled - bypassing approval for tool: ${toolName}`
+          );
+        }
+      } else {
+        console.log(
+          `🤖 [AgentManagementService] No sessionPath for tool approval check: ${toolName}`
         );
       }
-    }
 
-    let pendingToolExecutionIdFromApproval: string | null = null;
-    if (requiresApproval && !approvalBypassed && !sessionAutoApprove) {
-      const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
-      const toolDisplayName = tool.displayName || toolName;
-      const streamIdentityHints = await this.resolvePendingApprovalStreamIdentity({
-        agentId,
-        sessionId: requestSessionId,
-        toolName,
-        resolvedToolId,
-        args,
-      });
-      const pendingEntry: PendingApprovalEntry = {
-        toolExecutionId: crypto.randomUUID(),
-        agentId,
+      let pendingToolExecutionIdFromApproval: string | null = null;
+      if (requiresApproval && !approvalBypassed && !sessionAutoApprove) {
+        console.log(`⏸️ [AgentManagementService] Entering approval flow for: ${toolName}`, {
+          requiresApproval,
+          approvalBypassed,
+          sessionAutoApprove,
+        });
+        const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
+        const toolDisplayName = tool.displayName || toolName;
+        const streamIdentityHints = await this.resolvePendingApprovalStreamIdentity({
+          agentId,
+          sessionId: requestSessionId,
+          toolName,
+          resolvedToolId,
+          args,
+        });
+        const pendingEntry: PendingApprovalEntry = {
+          toolExecutionId: crypto.randomUUID(),
+          agentId,
           toolName,
           toolDisplayName,
           resolvedToolId,
@@ -2069,22 +2083,38 @@ export class AgentManagementService {
           // Instead, we poll for approval and return the result directly.
 
           // Send push notification for tool approval
+          // Re-check session config before sending notification to handle race conditions
+          // where autoApproveTools was enabled after our initial check
+          const latestConfig = sessionPath ? readSessionConfig(sessionPath) : null;
+          const skipPushNotification = latestConfig?.autoApproveTools === true;
+
           const toolDisplayName = tool.displayName || toolName;
-          console.log(`🔔 [AgentManagementService] Tool approval notification:`, {
-            toolId: tool.id,
-            toolName,
-            toolDisplayName,
-            hasDisplayName: !!tool.displayName,
-            toolReason: normalizedToolReason,
-          });
-          await this.sendToolApprovalPushNotification(
-            agentId,
-            agentConfig.name || 'Agent',
-            requestSessionId,
-            pendingEntry.toolExecutionId,
-            toolDisplayName,
-            normalizedToolReason ?? undefined
-          );
+          if (skipPushNotification) {
+            console.log(
+              `🔕 [AgentManagementService] Skipping push notification - agent mode enabled:`,
+              {
+                toolName,
+                toolDisplayName,
+                sessionPath,
+              }
+            );
+          } else {
+            console.log(`🔔 [AgentManagementService] Tool approval notification:`, {
+              toolId: tool.id,
+              toolName,
+              toolDisplayName,
+              hasDisplayName: !!tool.displayName,
+              toolReason: normalizedToolReason,
+            });
+            await this.sendToolApprovalPushNotification(
+              agentId,
+              agentConfig.name || 'Agent',
+              requestSessionId,
+              pendingEntry.toolExecutionId,
+              toolDisplayName,
+              normalizedToolReason ?? undefined
+            );
+          }
         }
 
         verboseLog('⏸️ [AgentManagementService] Tool execution paused pending approval:', {
@@ -2186,8 +2216,7 @@ export class AgentManagementService {
         `🔧 [AgentManagementService] Starting tool execution: ${toolName} (timeout: ${timeoutLabel})`
       );
 
-    toolExecutionIdForNonStreaming =
-      pendingToolExecutionIdFromApproval ?? crypto.randomUUID();
+      toolExecutionIdForNonStreaming = pendingToolExecutionIdFromApproval ?? crypto.randomUUID();
       toolStartTimeMs = Date.now();
       const toolExecutionId = toolExecutionIdForNonStreaming;
       const toolStartIso = new Date(toolStartTimeMs).toISOString();
@@ -3076,7 +3105,8 @@ export class AgentManagementService {
 
       // Try to update existing entry (e.g., pending approval) in place, otherwise append
       const wasUpdated =
-        existingStartData && updateConversationLogEntry(conversationLogPath, toolUseId, toolLogEntry);
+        existingStartData &&
+        updateConversationLogEntry(conversationLogPath, toolUseId, toolLogEntry);
       if (!wasUpdated) {
         fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
       }
@@ -3145,9 +3175,7 @@ export class AgentManagementService {
                 displayName: pendingEntry.toolDisplayName,
               }
             : {}),
-          ...(pendingEntry.resolvedToolId
-            ? { resolvedToolId: pendingEntry.resolvedToolId }
-            : {}),
+          ...(pendingEntry.resolvedToolId ? { resolvedToolId: pendingEntry.resolvedToolId } : {}),
         },
       };
 
@@ -3766,8 +3794,7 @@ export class AgentManagementService {
     if (!sessionId) {
       return;
     }
-    const pendingApprovals =
-      this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+    const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
     if (pendingApprovals.length === 0) {
       return;
     }
@@ -4043,14 +4070,11 @@ export class AgentManagementService {
 
     const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
     if (pendingApprovals.length > 0) {
-      verboseLog(
-        '⏸️ [AgentManagementService] Deferring auto-continue until approvals resolve',
-        {
-          agentId,
-          sessionId,
-          pendingCount: pendingApprovals.length,
-        }
-      );
+      verboseLog('⏸️ [AgentManagementService] Deferring auto-continue until approvals resolve', {
+        agentId,
+        sessionId,
+        pendingCount: pendingApprovals.length,
+      });
       this.deferredAutoContinueRequests.set(sessionId, {
         agentId,
         sessionId,
@@ -4302,7 +4326,7 @@ export class AgentManagementService {
       appIcon:
         typeof matchedStream.appIcon === 'string' || matchedStream.appIcon === null
           ? matchedStream.appIcon
-          : identity.appIcon ?? null,
+          : (identity.appIcon ?? null),
     };
   }
 
@@ -4317,5 +4341,4 @@ export class AgentManagementService {
     const segments = trimmed.split('__').filter(Boolean);
     return segments.length > 0 ? segments[segments.length - 1] : trimmed;
   }
-
 }

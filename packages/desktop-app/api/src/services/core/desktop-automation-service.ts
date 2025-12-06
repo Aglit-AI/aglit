@@ -153,8 +153,7 @@ const deriveStreamIdentity = async (
     baseIdentity.appIcon = target.cachedWindowInfo.appIcon;
   }
 
-  const candidateAppName =
-    target.cachedWindowInfo?.appName?.trim() ?? target.appName?.trim();
+  const candidateAppName = target.cachedWindowInfo?.appName?.trim() ?? target.appName?.trim();
   const candidateWindowName =
     target.cachedWindowInfo?.windowName?.trim() ??
     target.windowName?.trim() ??
@@ -222,6 +221,8 @@ export class DesktopService {
   private readonly streamLastActivity = new Map<string, number>();
   private readonly pausedDesktopStreams = new Set<string>();
   private readonly alwaysOnDesktopStreams = new Set<string>();
+  // Streams in interactive mode (bypass session-active checks for user interaction)
+  private readonly interactiveStreams = new Set<string>();
   // Per-stream capture interval override (key: streamKey, value: intervalMs)
   private readonly streamCaptureIntervals = new Map<string, number>();
   private readonly captureCache = new Map<
@@ -407,16 +408,11 @@ export class DesktopService {
       if (params.captureTarget?.type === 'app') {
         await this.refreshAppCaptureTargetMetadata(params.captureTarget, { force: true });
       }
-      const identity = await deriveStreamIdentity(
-        params.captureTarget,
-        streamType,
-        params.label,
-        { windowManager: this.windowManagementService }
-      );
+      const identity = await deriveStreamIdentity(params.captureTarget, streamType, params.label, {
+        windowManager: this.windowManagementService,
+      });
       if (!identity?.appId || !identity.windowId) {
-        throw new Error(
-          `[DesktopService] Unable to derive stream identity for ${params.streamId}`
-        );
+        throw new Error(`[DesktopService] Unable to derive stream identity for ${params.streamId}`);
       }
 
       // Publish event without frame text - the UI will show a loading spinner
@@ -449,7 +445,6 @@ export class DesktopService {
           agentId: params.agentId,
         },
       });
-
     }
 
     if (params.captureTarget) {
@@ -529,9 +524,6 @@ export class DesktopService {
         captureTarget: { type: 'display', displayId: primaryDisplay.id },
         alwaysOn: options?.alwaysOn ?? true,
       });
-      console.log(
-        `🎥 [DesktopService] Auto-started desktop stream for session ${sessionId} on display ${primaryDisplay.id}`
-      );
       return streamId;
     } catch (error) {
       console.warn(
@@ -684,8 +676,7 @@ export class DesktopService {
 
     const metadataRecord = (metadata ?? {}) as Record<string, unknown>;
     const displayBounds = normalizeDisplayBounds(metadataRecord['displayBounds']);
-    const viewportWidth =
-      toFiniteNumber(metadataRecord['viewportWidth']) ?? displayBounds?.width;
+    const viewportWidth = toFiniteNumber(metadataRecord['viewportWidth']) ?? displayBounds?.width;
     const viewportHeight =
       toFiniteNumber(metadataRecord['viewportHeight']) ?? displayBounds?.height;
     const captureWidth = toFiniteNumber(metadataRecord['captureWidth']);
@@ -693,10 +684,8 @@ export class DesktopService {
     const devicePixelRatio = toFiniteNumber(metadataRecord['devicePixelRatio']);
     const scrollX = toFiniteNumber(metadataRecord['scrollX']);
     const scrollY = toFiniteNumber(metadataRecord['scrollY']);
-    const offsetX =
-      toFiniteNumber(metadataRecord['offsetX']) ?? (displayBounds?.x ?? undefined);
-    const offsetY =
-      toFiniteNumber(metadataRecord['offsetY']) ?? (displayBounds?.y ?? undefined);
+    const offsetX = toFiniteNumber(metadataRecord['offsetX']) ?? displayBounds?.x ?? undefined;
+    const offsetY = toFiniteNumber(metadataRecord['offsetY']) ?? displayBounds?.y ?? undefined;
 
     // Build frame entry for the live stream window's frame list (VisualFrame type)
     const frameEntry: VisualFrame = {
@@ -908,9 +897,7 @@ export class DesktopService {
     const pausableTargets = targets.filter(key => !this.alwaysOnDesktopStreams.has(key));
 
     if (!pausableTargets.length) {
-      verboseLog(
-        `⏸️  [DesktopService] No pause-eligible desktop streams for session ${sessionId}`
-      );
+      verboseLog(`⏸️  [DesktopService] No pause-eligible desktop streams for session ${sessionId}`);
       return;
     }
 
@@ -929,9 +916,7 @@ export class DesktopService {
    */
   async resumeDesktopStreamsForSession(agentId: string, sessionId: string): Promise<void> {
     const prefix = `${agentId}:${sessionId}:`;
-    const pausedKeys = Array.from(this.pausedDesktopStreams).filter(key =>
-      key.startsWith(prefix)
-    );
+    const pausedKeys = Array.from(this.pausedDesktopStreams).filter(key => key.startsWith(prefix));
 
     if (!pausedKeys.length) {
       verboseLog(
@@ -963,6 +948,96 @@ export class DesktopService {
         label,
       });
     }
+  }
+
+  /**
+   * Start or restart an interactive capture for a desktop/app stream.
+   * This bypasses the session-active check so users can interact with resources
+   * even after the agent session has ended.
+   */
+  async startInteractiveCapture(params: {
+    agentId: string;
+    sessionId: string;
+    streamId: string;
+    streamType: 'desktop' | 'app';
+    captureTarget: DesktopStreamCaptureTarget;
+    label?: string;
+    intervalMs?: number;
+  }): Promise<{ success: boolean; message?: string }> {
+    if (!this.desktopCapturerService || !this.liveStreamControllerService) {
+      return { success: false, message: 'Capture services not available' };
+    }
+
+    const { agentId, sessionId, streamId, streamType, captureTarget } = params;
+    const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+    const label =
+      params.label ??
+      (captureTarget.type === 'display'
+        ? `Display ${captureTarget.displayId}`
+        : (captureTarget.bundleId ?? 'App'));
+
+    try {
+      // Clear stopped status and mark as active for interactive mode
+      this.activeDesktopStreams.add(key);
+      this.interactiveStreams.add(key); // Mark as interactive to bypass session-active checks
+      this.desktopStreamCaptureTargets.set(key, captureTarget);
+      this.desktopStreamLabels.set(key, label);
+      this.streamLastActivity.set(key, Date.now());
+
+      // Set faster capture interval for interactive mode
+      const intervalMs = params.intervalMs ?? 500; // 2 FPS for interactive mode
+      this.streamCaptureIntervals.set(key, intervalMs);
+
+      // Refresh app metadata if needed
+      if (captureTarget.type === 'app') {
+        await this.refreshAppCaptureTargetMetadata(captureTarget, { force: true });
+      }
+
+      // Stop any existing capture loop before starting a new one
+      await this.stopDesktopCaptureForStream(key);
+
+      // Start capture loop
+      void this.startDesktopStreamCaptureLoop({
+        agentId,
+        sessionId,
+        streamId,
+        streamType,
+        label,
+      });
+
+      // Enable interactive mode for faster frame broadcasts
+      this.liveStreamControllerService.setInteractiveMode(agentId, sessionId, streamId, true);
+
+      console.log(
+        `✅ [DesktopService] Started interactive capture for ${streamId} (${intervalMs}ms interval)`
+      );
+      return { success: true };
+    } catch (error) {
+      console.error('❌ [DesktopService] Failed to start interactive capture:', error);
+      return { success: false, message: error instanceof Error ? error.message : 'Unknown error' };
+    }
+  }
+
+  /**
+   * Stop interactive capture mode for a stream.
+   * This removes the interactive flag and resets the capture interval.
+   */
+  stopInteractiveCapture(params: { agentId: string; sessionId: string; streamId: string }): void {
+    const { agentId, sessionId, streamId } = params;
+    const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+
+    // Remove interactive mode flag
+    this.interactiveStreams.delete(key);
+
+    // Reset capture interval to default
+    this.streamCaptureIntervals.delete(key);
+
+    // Disable interactive mode in live stream controller
+    if (this.liveStreamControllerService) {
+      this.liveStreamControllerService.setInteractiveMode(agentId, sessionId, streamId, false);
+    }
+
+    console.log(`🔄 [DesktopService] Stopped interactive capture for ${streamId}`);
   }
 
   /**
@@ -1315,7 +1390,10 @@ export class DesktopService {
       );
       return true;
     } catch (error) {
-      console.warn(`⚠️ [DesktopService] Failed to seed stream ${params.streamId} from cache:`, error);
+      console.warn(
+        `⚠️ [DesktopService] Failed to seed stream ${params.streamId} from cache:`,
+        error
+      );
       return false;
     }
   }
@@ -1399,9 +1477,11 @@ export class DesktopService {
   }): Promise<void> {
     const key = this.getDesktopStreamKey(params.agentId, params.sessionId, params.streamId);
     const isAlwaysOn = this.alwaysOnDesktopStreams.has(key);
+    const isInteractive = this.interactiveStreams.has(key);
 
     // Check if session is still active - stop capturing if session ended
-    if (!isSessionActive(params.sessionId)) {
+    // Interactive streams bypass this check so users can continue interacting
+    if (!isInteractive && !isSessionActive(params.sessionId)) {
       console.log(
         `🛑 [DesktopService] Capture loop exiting for ${params.streamId} (session no longer active)`
       );
@@ -1454,7 +1534,8 @@ export class DesktopService {
           this.desktopStreamCaptureLoopHandles.delete(key);
           return;
         }
-        if (!isSessionActive(params.sessionId)) {
+        // Interactive streams bypass session-active check
+        if (!this.interactiveStreams.has(key) && !isSessionActive(params.sessionId)) {
           console.log(
             `🛑 [DesktopService] Skipping capture restart for ${params.streamId} (session inactive)`
           );
@@ -1743,10 +1824,6 @@ export class DesktopService {
       hostPath,
       metadata: metadataForPublish,
     });
-
-    console.log(
-      `📸 [DesktopService] Captured ${params.streamType} frame for ${params.streamId} → ${hostPath}`
-    );
 
     return { hostPath, timestamp };
   }
@@ -2322,9 +2399,7 @@ export class DesktopService {
       try {
         await execAsync(`which ${terminal}`);
         if (terminal === 'xterm') {
-          await execAsync(
-            `${terminal} -e bash -lc ${JSON.stringify(shellPayload)}`
-          );
+          await execAsync(`${terminal} -e bash -lc ${JSON.stringify(shellPayload)}`);
         } else {
           await execAsync(
             `${terminal} --working-directory="${expandedWorkingDir}" -e bash -lc ${JSON.stringify(shellPayload)}`
@@ -2411,6 +2486,20 @@ export class DesktopService {
       return await this.automation.closeApplication(bundleId, force);
     }
     throw new Error('closeApplication is not supported on this platform');
+  }
+
+  /**
+   * Close a specific window by ID within an application
+   */
+  async closeWindow(bundleId: string, windowId: number | string): Promise<void> {
+    if (automationHasMethod(this.automation, 'closeWindow')) {
+      return await this.automation.closeWindow(bundleId, windowId);
+    }
+    // Fallback: close the entire application
+    console.warn(
+      `⚠️ [DesktopService] closeWindow not implemented, falling back to closeApplication`
+    );
+    return await this.closeApplication(bundleId, false);
   }
 
   async listRunningApplications(): Promise<RunningApplicationInfo[] | null> {

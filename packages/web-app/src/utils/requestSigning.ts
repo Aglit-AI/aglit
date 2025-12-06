@@ -120,8 +120,6 @@ export async function storeKeyPair(
   });
 
   db.close();
-
-  console.log(`[RequestSigning] Stored keypair for session ${sessionId}`);
 }
 
 /**
@@ -275,7 +273,6 @@ export async function deleteSigningKey(sessionId: string): Promise<void> {
   });
 
   db.close();
-  console.log(`[RequestSigning] Deleted signing key for session ${sessionId}`);
 }
 
 /**
@@ -304,7 +301,6 @@ export async function deleteAllSigningKeysForUser(userEmail: string): Promise<vo
   });
 
   db.close();
-  console.log(`[RequestSigning] Deleted all signing keys for user ${userEmail}`);
 }
 
 /**

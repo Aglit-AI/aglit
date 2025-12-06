@@ -422,7 +422,6 @@ export function RemoteChatPage() {
     }
     const bridge = (window as any).ReactNativeWebView;
     if (bridge && typeof bridge.postMessage === 'function') {
-      console.log('[RemoteChatPage] Posting mobileBackTapped to React Native WebView');
       bridge.postMessage(JSON.stringify({ type: 'mobileBackTapped' }));
       return;
     }
@@ -439,9 +438,6 @@ export function RemoteChatPage() {
     } catch {
       // Ignore URL parsing errors
     }
-    console.log(
-      '[RemoteChatPage] ReactNativeWebView bridge not found, falling back to history.back()'
-    );
     window.history.back();
   }, []);
 
@@ -679,15 +675,9 @@ export function RemoteChatPage() {
         if (ed25519Supported) {
           try {
             generatedKeyPair = await generateKeyPair();
-            console.log('[RemoteChat] Generated Ed25519 keypair for request signing');
-          } catch (keyGenError) {
+          } catch {
             // Non-fatal: continue without request signing
-            console.warn('[RemoteChat] Failed to generate signing keypair:', keyGenError);
           }
-        } else {
-          console.log(
-            '[RemoteChat] Ed25519 not supported in this browser, skipping request signing'
-          );
         }
 
         const headers: Record<string, string> = {

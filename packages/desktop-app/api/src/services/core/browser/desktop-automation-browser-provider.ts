@@ -490,18 +490,7 @@ interface DesktopAutomationBrowserSession {
   consoleLogs: BrowserProviderConsoleLogEntry[];
   userActions: Array<{ timestamp: number; action: string; value?: string; url?: string }>;
   networkLogs: BrowserProviderNetworkLogEntry[]; // Parsed network logs from Chrome net-log
-  // Live stream state
-  liveStream?: {
-    streamId: string;
-    intervalId: NodeJS.Timeout;
-  };
   navigationTimeoutMs?: number;
-}
-
-interface VisualFrame {
-  type: 'visual';
-  path: string;
-  timestamp: number;
 }
 
 @singleton()
@@ -532,14 +521,21 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
 
   private assertTabSupport(session: DesktopAutomationBrowserSession): void {
     if (session.browserType !== 'chrome') {
-      throw new Error('Browser tab management is currently only supported for Chrome desktop sessions.');
+      throw new Error(
+        'Browser tab management is currently only supported for Chrome desktop sessions.'
+      );
     }
     if (typeof session.windowId !== 'number') {
-      throw new Error('Browser window handle is not available for this session yet. Re-run navigate to continue.');
+      throw new Error(
+        'Browser window handle is not available for this session yet. Re-run navigate to continue.'
+      );
     }
   }
 
-  private parseTabEnumerationPayload(raw: string): { activeIndex: number; tabs: DesktopTabEntry[] } {
+  private parseTabEnumerationPayload(raw: string): {
+    activeIndex: number;
+    tabs: DesktopTabEntry[];
+  } {
     if (!raw) {
       return { activeIndex: 0, tabs: [] };
     }
@@ -581,7 +577,12 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
     return { activeIndex, tabs };
   }
 
-  private parseTabOperationPayload(raw: string): { index: number; url: string; title: string; remaining?: number } {
+  private parseTabOperationPayload(raw: string): {
+    index: number;
+    url: string;
+    title: string;
+    remaining?: number;
+  } {
     if (!raw) {
       throw new Error('Browser did not respond to tab command.');
     }
@@ -707,7 +708,11 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
     };
   }
 
-  async triggerDownload(sessionId: string, url: string, options?: { newTab?: boolean }): Promise<{ success: boolean }> {
+  async triggerDownload(
+    sessionId: string,
+    url: string,
+    options?: { newTab?: boolean }
+  ): Promise<{ success: boolean }> {
     const session = this.getSessionOrThrow(sessionId);
     if (options?.newTab) {
       await this.createNewTab(sessionId, url);
@@ -824,7 +829,7 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
       networkLogging: true, // Available via Chrome --log-net-log flag
       consoleLogging: true, // Via injected script
       tracing: false,
-      liveStreaming: true, // Enabled via periodic screenshot capture
+      liveStreaming: true, // Enabled via ToolExecutionStreamingInterceptor
       multipleTabs: true,
       cookiesManagement: false, // Not easily available
       headless: false,
@@ -862,9 +867,8 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
       if (stdout) details.push(`stdout: ${stdout}`);
       if (code !== undefined) details.push(`exit code: ${code}`);
 
-      const errorMessage = details.length > 0
-        ? `${baseMessage} (${details.join(', ')})`
-        : baseMessage;
+      const errorMessage =
+        details.length > 0 ? `${baseMessage} (${details.join(', ')})` : baseMessage;
 
       console.error(`❌ [DesktopAutomationBrowserProvider] AppleScript error: ${errorMessage}`);
       throw new Error(`AppleScript execution failed: ${errorMessage}`);
@@ -924,36 +928,26 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
 
   private async deriveWindowIdentity(
     sessionId: string,
-    windowId?: number | string
+    appleScriptWindowId?: number | string,
+    bundleId?: string
   ): Promise<string> {
-    if (typeof windowId !== 'undefined' && windowId !== null) {
-      try {
-        const windowInfo = await this.windowManager.getWindowById(windowId);
-        if (windowInfo?.id && typeof windowInfo.id === 'string') {
-          const trimmed = windowInfo.id.trim();
-          if (trimmed.length > 0) {
-            return trimmed;
-          }
-        }
-      } catch (error) {
-        console.warn(
-          `⚠️ [DesktopAutomationBrowserProvider] Failed to resolve window identity via WindowManagementService:`,
-          error
-        );
-      }
-
-      if (typeof windowId === 'string') {
-        const trimmed = windowId.trim();
+    // Use resolveWindow which handles AppleScript ID to CGWindowNumber translation
+    try {
+      const windowInfo = await this.windowManager.resolveWindow(appleScriptWindowId, bundleId);
+      if (windowInfo?.id && typeof windowInfo.id === 'string') {
+        const trimmed = windowInfo.id.trim();
         if (trimmed.length > 0) {
-          return trimmed.startsWith('window:') ? trimmed : `window:${trimmed}`;
+          return trimmed;
         }
       }
-
-      if (typeof windowId === 'number' && Number.isFinite(windowId)) {
-        return `window:${windowId}:0`;
-      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [DesktopAutomationBrowserProvider] Failed to resolve window identity:`,
+        error
+      );
     }
 
+    // Last resort fallback
     return `window:${sessionId}`;
   }
 
@@ -1032,13 +1026,16 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
       );
     }
 
-    console.log(`🍎 [DesktopAutomationBrowserProvider] Created new ${browserType} window with ID ${windowId}`);
+    console.log(
+      `🍎 [DesktopAutomationBrowserProvider] Created new ${browserType} window with ID ${windowId}`
+    );
 
     // Wait a moment for the window to appear in the system window list
     await new Promise(resolve => setTimeout(resolve, 500));
 
-    // Create new session
-    const browserIdentity = await this.deriveWindowIdentity(sessionId, windowId);
+    // Create new session - resolve the CGWindowNumber from the AppleScript window ID
+    const bundleId = this.getBrowserBundleId(browserType);
+    const browserIdentity = await this.deriveWindowIdentity(sessionId, windowId, bundleId);
 
     const session: DesktopAutomationBrowserSession = {
       sessionId,
@@ -1078,7 +1075,9 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
       if (session && session.windowId) {
         // Existing session - navigate in the existing window
         windowId = session.windowId;
-        console.log(`🍎 [DesktopAutomationBrowserProvider] Navigating in existing window ${windowId}`);
+        console.log(
+          `🍎 [DesktopAutomationBrowserProvider] Navigating in existing window ${windowId}`
+        );
 
         // Activate browser and navigate
         await this.runAppleScript(commands.activate());
@@ -1116,21 +1115,8 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
 
       await this.registerWindowStreamIdentity(session);
 
-      // Start live stream if not already running and agentId is available
-      // IMPORTANT: Await this so the stream exists before navigate returns,
-      // otherwise browser tool annotations will create a duplicate stream
-      if (
-        options?.enableLiveStream !== false &&
-        !session.liveStream &&
-        session.agentId &&
-        session.agentId !== 'unknown'
-      ) {
-        try {
-          await this.startLiveStream(session);
-        } catch (error) {
-          console.warn('⚠️ [DesktopAutomationBrowserProvider] Failed to start live stream:', error);
-        }
-      }
+      // Live streaming is now handled by ToolExecutionStreamingInterceptor
+      // which automatically starts window recording based on tool result metadata
 
       return {
         sessionId,
@@ -1166,7 +1152,9 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
   ): Promise<BrowserProviderNavigationResult> {
     const browserType: OSABrowserType = 'chrome';
 
-    console.log(`📡 [DesktopAutomationBrowserProvider] Starting navigation with network logging for: ${url}`);
+    console.log(
+      `📡 [DesktopAutomationBrowserProvider] Starting navigation with network logging for: ${url}`
+    );
 
     // Setup net-log path
     const userDataPath = PathManager.getUserDataPath();
@@ -1175,7 +1163,9 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
     try {
       fs.mkdirSync(netLogDir, { recursive: true });
       netLogPath = path.join(netLogDir, 'network.json');
-      console.log(`📡 [DesktopAutomationBrowserProvider] Network log will be saved to: ${netLogPath}`);
+      console.log(
+        `📡 [DesktopAutomationBrowserProvider] Network log will be saved to: ${netLogPath}`
+      );
     } catch (err) {
       const errorMessage = `Failed to create net-log directory: ${err}`;
       console.error(`❌ [DesktopAutomationBrowserProvider] ${errorMessage}`);
@@ -1192,7 +1182,9 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
       // Step 1: Quit Chrome if it's running (required for --log-net-log to work)
       const isRunning = await this.isBrowserRunning('chrome');
       if (isRunning) {
-        console.log(`📡 [DesktopAutomationBrowserProvider] Quitting Chrome to enable network logging...`);
+        console.log(
+          `📡 [DesktopAutomationBrowserProvider] Quitting Chrome to enable network logging...`
+        );
         await this.runAppleScript(`tell application "Google Chrome" to quit`);
         // Wait for Chrome to fully quit
         await new Promise(resolve => setTimeout(resolve, 1500));
@@ -1228,7 +1220,9 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
         };
       }
 
-      console.log(`📡 [DesktopAutomationBrowserProvider] Chrome launched with net-log, window ID: ${windowId}`);
+      console.log(
+        `📡 [DesktopAutomationBrowserProvider] Chrome launched with net-log, window ID: ${windowId}`
+      );
 
       // Step 4: Wait for page to load
       await this.waitForPageLoad(browserType, 30000, windowId);
@@ -1238,7 +1232,8 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
       const currentUrl = await this.runAppleScript(commands.getUrl(windowId));
       const title = await this.runAppleScript(commands.getTitle(windowId));
 
-      const browserIdentity = await this.deriveWindowIdentity(sessionId, windowId);
+      const bundleId = this.getBrowserBundleId(browserType);
+      const browserIdentity = await this.deriveWindowIdentity(sessionId, windowId, bundleId);
 
       // Step 6: Create session
       const session: DesktopAutomationBrowserSession = {
@@ -1278,20 +1273,13 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
         windowId: browserIdentity,
         netLogPath,
       };
-      if (
-        options?.enableLiveStream !== false &&
-        session.agentId &&
-        session.agentId !== 'unknown' &&
-        !session.liveStream
-      ) {
-        void this.startLiveStream(session).catch(error => {
-          console.warn('⚠️ [DesktopAutomationBrowserProvider] Failed to start live stream:', error);
-        });
-      }
+      // Live streaming is now handled by ToolExecutionStreamingInterceptor
       return result;
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      console.error(`❌ [DesktopAutomationBrowserProvider] Navigate with network logs failed: ${errorMessage}`);
+      console.error(
+        `❌ [DesktopAutomationBrowserProvider] Navigate with network logs failed: ${errorMessage}`
+      );
       return {
         sessionId,
         success: false,
@@ -1618,7 +1606,9 @@ for _ in 1...${clickCount} {
         const session = this.sessions.get(sessionId);
         if (session && session.browserType === 'chrome' && !session.jsAccessVerified) {
           try {
-            console.log('🍎 [DesktopAutomationBrowserProvider] Attempting to auto-enable Chrome JS access...');
+            console.log(
+              '🍎 [DesktopAutomationBrowserProvider] Attempting to auto-enable Chrome JS access...'
+            );
             const enabled = await this.enableChromeJavaScriptAccess();
             if (enabled) {
               session.jsAccessVerified = true;
@@ -1655,7 +1645,9 @@ for _ in 1...${clickCount} {
   /**
    * Ensure Chrome JavaScript access is enabled for a session
    */
-  private async ensureChromeJavaScriptAccessForSession(session: DesktopAutomationBrowserSession): Promise<void> {
+  private async ensureChromeJavaScriptAccessForSession(
+    session: DesktopAutomationBrowserSession
+  ): Promise<void> {
     if (session.jsAccessVerified) return;
 
     try {
@@ -1667,11 +1659,15 @@ for _ in 1...${clickCount} {
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       if (errorMessage.includes('JavaScript through AppleScript is turned off')) {
-        console.log('🍎 [DesktopAutomationBrowserProvider] Chrome JS access disabled, attempting to enable...');
+        console.log(
+          '🍎 [DesktopAutomationBrowserProvider] Chrome JS access disabled, attempting to enable...'
+        );
         const enabled = await this.enableChromeJavaScriptAccess();
         if (enabled) {
           session.jsAccessVerified = true;
-          console.log('✅ [DesktopAutomationBrowserProvider] Chrome JS access enabled successfully');
+          console.log(
+            '✅ [DesktopAutomationBrowserProvider] Chrome JS access enabled successfully'
+          );
         } else {
           console.warn('⚠️ [DesktopAutomationBrowserProvider] Failed to enable Chrome JS access');
         }
@@ -1906,10 +1902,7 @@ for _ in 1...${clickCount} {
       return;
     }
 
-    // Stop live stream if active
-    if (session.liveStream) {
-      await this.stopLiveStream(session);
-    }
+    // Live stream cleanup is handled by ToolExecutionStreamingInterceptor
 
     // If we have net-log enabled, we need to gracefully quit Chrome to flush the log
     // But only if this is the only session using net-log
@@ -1931,7 +1924,10 @@ for _ in 1...${clickCount} {
           `📡 [DesktopAutomationBrowserProvider] Chrome quit - net-log should be saved to: ${session.netLogPath}`
         );
       } catch (error) {
-        console.warn(`⚠️ [DesktopAutomationBrowserProvider] Failed to quit Chrome for net-log flush:`, error);
+        console.warn(
+          `⚠️ [DesktopAutomationBrowserProvider] Failed to quit Chrome for net-log flush:`,
+          error
+        );
       }
     } else if (session.windowId && session.browserType === 'chrome') {
       // Close just the Chrome window if we have a windowId
@@ -1939,7 +1935,9 @@ for _ in 1...${clickCount} {
         const commands = BROWSER_COMMANDS[session.browserType];
         const closeScript = commands.closeWindow(session.windowId);
         await this.runAppleScript(closeScript);
-        console.log(`🍎 [DesktopAutomationBrowserProvider] Closed Chrome window ${session.windowId}`);
+        console.log(
+          `🍎 [DesktopAutomationBrowserProvider] Closed Chrome window ${session.windowId}`
+        );
       } catch (error) {
         // Window may have been manually closed by user, just log and continue
         console.warn(
@@ -2010,160 +2008,8 @@ for _ in 1...${clickCount} {
     }
   }
 
-  /** Start live streaming for a session using periodic screenshot capture */
-  async startLiveStream(session: DesktopAutomationBrowserSession): Promise<void> {
-    if (session.liveStream) return;
-    const liveStreamController = this.getLiveStreamControllerService();
-    if (!liveStreamController) return;
-
-    const streamId = buildBrowserStreamId(session.sessionId, {
-      browserId: session.browserId,
-    });
-    const now = Date.now();
-    try {
-      const streamEvent = {
-        streamId,
-        sessionId: session.sessionId,
-        agentId: session.agentId,
-        appId: BROWSER_BUNDLE_IDS[session.browserType],
-        windowId: session.browserId,
-        appName: this.getBrowserAppName(session.browserType),
-        windowName: session.currentTitle || this.getBrowserAppName(session.browserType),
-        timestamp: now,
-        status: 'running' as const,
-      };
-      await liveStreamController.publishEvent(session.agentId, session.sessionId, streamEvent);
-      await liveStreamController.persistStreamSnapshot({
-        agentId: session.agentId,
-        sessionId: session.sessionId,
-        streamId,
-        streamType: 'browser',
-        snapshot: { ...streamEvent, updatedAt: now, frames: [] },
-      });
-
-      const intervalId = setInterval(() => {
-        void this.captureAndPublishFrame(session, streamId).catch(() => {});
-      }, 2000);
-      session.liveStream = { streamId, intervalId };
-      void this.captureAndPublishFrame(session, streamId).catch(() => {});
-      console.log(`🎥 [DesktopAutomationBrowserProvider] Live stream started for session ${session.sessionId}`);
-    } catch (error) {
-      console.warn(`⚠️ [DesktopAutomationBrowserProvider] Failed to start live stream:`, error);
-    }
-  }
-
-  private async stopLiveStream(session: DesktopAutomationBrowserSession): Promise<void> {
-    if (!session.liveStream) return;
-    const { streamId, intervalId } = session.liveStream;
-    session.liveStream = undefined;
-    clearInterval(intervalId);
-
-    const liveStreamController = this.getLiveStreamControllerService();
-    if (liveStreamController) {
-      await liveStreamController.publishEvent(session.agentId, session.sessionId, {
-        streamId,
-        sessionId: session.sessionId,
-        agentId: session.agentId,
-        appId: BROWSER_BUNDLE_IDS[session.browserType],
-        windowId: session.browserId,
-        timestamp: Date.now(),
-        status: 'ended',
-      });
-    }
-    console.log(`🎥 [DesktopAutomationBrowserProvider] Live stream stopped for session ${session.sessionId}`);
-  }
-
-  private async captureAndPublishFrame(session: DesktopAutomationBrowserSession, streamId: string): Promise<void> {
-    const liveStreamController = this.getLiveStreamControllerService();
-    const streamStateRepository = this.getStreamStateRepository();
-    if (!liveStreamController || !streamStateRepository) return;
-
-    try {
-      const timestamp = Date.now();
-      const framesDir = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        session.agentId,
-        'sessions',
-        session.sessionId,
-        'browsers',
-        `browser-${session.browserId}`,
-        'live-stream',
-        'browser',
-        streamId
-      );
-      fs.mkdirSync(framesDir, { recursive: true });
-
-      const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.jpg`;
-      const framePath = path.join(framesDir, filename);
-
-      // For OSA sessions, capture the browser window without bringing it to focus
-      // Silently skip frames if the window cannot be captured (e.g., not visible, minimized)
-      // Only bring the browser to focus when a tool is actually used, not during periodic capture
-
-      const captureTarget = await this.resolveCaptureTarget(session, true);
-      if (!captureTarget) {
-        return;
-      }
-
-      try {
-        const targetWindowId = captureTarget.windowId ?? session.windowId ?? undefined;
-        await this.desktopCapturer.captureWindowScreenshot(
-          {
-            id: targetWindowId,
-            numericId: this.parseWindowNumericId(targetWindowId) ?? undefined,
-            bundleId: captureTarget.appId,
-            appName: captureTarget.appName,
-            title: captureTarget.windowName,
-            bounds: captureTarget.bounds,
-          },
-          framePath,
-          {
-            format: 'jpeg',
-            quality: 85,
-            allowFocus: false,
-          }
-        );
-      } catch {
-        return;
-      }
-
-      if (!fs.existsSync(framePath) || fs.statSync(framePath).size === 0) {
-        if (fs.existsSync(framePath)) fs.unlinkSync(framePath);
-        // Silently skip empty captures
-        return;
-      }
-
-      // Update page info
-      try {
-        const commands = BROWSER_COMMANDS[session.browserType];
-        session.currentUrl = await this.runAppleScript(commands.getUrl(session.windowId));
-        session.currentTitle = await this.runAppleScript(commands.getTitle(session.windowId));
-      } catch {}
-
-      const assetPath = `aglit-ai://session/agents/${session.agentId}/sessions/${session.sessionId}/browsers/browser-${session.browserId}/live-stream/browser/${encodeURIComponent(streamId)}/${filename}`;
-      const frameEntry: VisualFrame = { type: 'visual', path: assetPath, timestamp };
-
-      const bundleId = BROWSER_BUNDLE_IDS[session.browserType];
-      const appName = BROWSER_APP_NAMES[session.browserType];
-
-      streamStateRepository.updateStream(session.agentId, session.sessionId, streamId, {
-        updatedAt: timestamp,
-        url: session.currentUrl,
-        frames: [frameEntry],
-      });
-      await liveStreamController.publishEvent(session.agentId, session.sessionId, {
-        streamId,
-        sessionId: session.sessionId,
-        agentId: session.agentId,
-        appId: bundleId,
-        windowId: session.browserId,
-        timestamp,
-        status: 'running',
-        frames: [frameEntry],
-      });
-    } catch {}
-  }
+  // Live streaming is now handled globally by ToolExecutionStreamingInterceptor
+  // which starts window recording based on tool result metadata (browserId, appId, etc.)
 
   /**
    * List all browser sessions for a given agent
@@ -2271,7 +2117,10 @@ for _ in 1...${clickCount} {
       }
       return false;
     } catch (error) {
-      console.error('❌ [DesktopAutomationBrowserProvider] Failed to enable Chrome JS access:', error);
+      console.error(
+        '❌ [DesktopAutomationBrowserProvider] Failed to enable Chrome JS access:',
+        error
+      );
       return false;
     }
   }

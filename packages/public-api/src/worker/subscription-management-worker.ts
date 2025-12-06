@@ -23,6 +23,7 @@ type Variables = {
 
 interface Env {
   USER_REGISTRY: KVNamespace;
+  EMAIL_TO_USER_ID: KVNamespace;
   USER_SESSIONS: KVNamespace;
   SUBSCRIPTION_REGISTRY: KVNamespace;
   ENTERPRISE_SEATS?: KVNamespace;
@@ -42,14 +43,15 @@ const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
 // Initialize services middleware
 app.use('*', async (c, next) => {
-  const userService = new UserInformationService(c.env.USER_REGISTRY);
+  const userService = new UserInformationService(c.env.USER_REGISTRY, c.env.EMAIL_TO_USER_ID);
   const authService = new AuthorizationService(c.env.USER_SESSIONS);
   const subscriptionService = new SubscriptionService(
     c.env.SUBSCRIPTION_REGISTRY,
     c.env.STRIPE_SECRET_KEY,
     c.env,
     c.env.USER_REGISTRY,
-    c.env.ENTERPRISE_SEATS
+    c.env.ENTERPRISE_SEATS,
+    c.env.EMAIL_TO_USER_ID
   );
 
   c.set('userService', userService);

@@ -49,9 +49,9 @@ import { Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
 import { ChatDialog } from './chat/dialog/ChatDialog';
-import { DependencySetupCard, ProviderSetupCard } from './settings/SetupStatusCard';
-import { SidebarNavButton, type SidebarIcon } from './sidebar/SidebarNavButton';
+import { ProviderSetupCard } from './settings/SetupStatusCard';
 import { SidebarCollapsibleSection } from './sidebar/SidebarCollapsibleSection';
+import { type SidebarIcon, SidebarNavButton } from './sidebar/SidebarNavButton';
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -97,10 +97,15 @@ export function Sidebar({
       useAgentStatusStore.getState().refreshAllAgents(agentIds);
     }
   }, [agentIds]);
-  const { isOpen: showUserModal, openSettings, closeSettings } = useSettingsStore();
-  const [settingsTab, setSettingsTab] = React.useState<
-    'anywhere' | 'subscription' | 'provider' | 'dependencies' | 'updates' | 'data'
-  >('anywhere');
+  const { isOpen: showUserModal, openSettings, closeSettings, defaultTab } = useSettingsStore();
+  const [settingsTab, setSettingsTab] = React.useState<'account' | 'system'>(defaultTab);
+
+  // Sync settings tab when modal opens with a specific tab
+  React.useEffect(() => {
+    if (showUserModal) {
+      setSettingsTab(defaultTab);
+    }
+  }, [showUserModal, defaultTab]);
   const [_canonicalProvider, setProvider] = React.useState<Provider>('claude');
   const [savedModel, setSavedModel] = React.useState<string | null>(null);
   const [builderAccessEnabled, setBuilderAccessEnabled] = React.useState(false);
@@ -110,7 +115,7 @@ export function Sidebar({
   const [providerSetupStatus, setProviderSetupStatus] = React.useState<ProviderSetupStatus | null>(
     null
   );
-  const [dependencySetupStatus, setDependencySetupStatus] =
+  const [_dependencySetupStatus, setDependencySetupStatus] =
     React.useState<DependencySetupStatus | null>(null);
   const [isLoadingSetupStatus, setIsLoadingSetupStatus] = React.useState(false);
   const providerSetupStatusRef = React.useRef<ProviderSetupStatus | null>(null);
@@ -197,8 +202,6 @@ export function Sidebar({
         throw new Error('Failed to get OAuth URL from server');
       }
 
-      console.log('🔐 Opening OAuth URL:', response.authUrl);
-
       // Open OAuth URL in system browser
       if (window.electronAPI?.openExternal) {
         await window.electronAPI.openExternal(response.authUrl);
@@ -237,8 +240,6 @@ export function Sidebar({
         throw new Error('Failed to get Apple OAuth URL from server');
       }
 
-      console.log('🍎 Opening Apple OAuth URL:', response.authUrl);
-
       // Open OAuth URL in system browser
       // Apple Sign In flow goes through the web app which handles the callback
       if (window.electronAPI?.openExternal) {
@@ -261,7 +262,6 @@ export function Sidebar({
 
     const poll = async () => {
       if (attempts >= maxAttempts) {
-        console.log('⏰ OAuth polling timeout');
         setIsSigningIn(false);
         return;
       }
@@ -276,13 +276,12 @@ export function Sidebar({
         if (response.user) {
           const user = response.user;
 
-          console.log('✅ OAuth completed - authenticated user:', user.email);
           setUser(user);
           setIsSigningIn(false);
           return;
         }
-      } catch (error) {
-        console.log('🔐 No user cookie found yet, continuing to poll...');
+      } catch {
+        // No user cookie found yet, continuing to poll
       }
 
       attempts++;
@@ -385,7 +384,6 @@ export function Sidebar({
       });
 
       setUser(null);
-      console.log('✅ User signed out successfully');
     } catch (error) {
       console.error('Sign out failed:', error);
       // Clear local state anyway
@@ -547,7 +545,6 @@ export function Sidebar({
       if (typeof response?.requireTwoFactor === 'boolean') {
         setBuilderAccessTwoFactorEnabled(response.requireTwoFactor);
       }
-      console.log(`✅ ${enabled ? 'Enabled' : 'Disabled'} anywhere access for all agents`);
     } catch (error: any) {
       console.error('❌ Failed to update anywhere access:', error);
       alert(error.message || 'Failed to update anywhere access');
@@ -581,7 +578,6 @@ export function Sidebar({
       } else {
         setBuilderAccessTwoFactorEnabled(enabled);
       }
-      console.log(`✅ Updated anywhere access 2FA: ${enabled ? 'enabled' : 'disabled'}`);
     } catch (error: any) {
       console.error('❌ Failed to update anywhere access 2FA:', error);
       alert(error.message || 'Failed to update two-factor requirement');
@@ -654,8 +650,14 @@ export function Sidebar({
       title: 'Active remote sessions and 2FA approvals',
     },
     {
+      view: 'apps',
+      label: 'Apps',
+      Icon: Puzzle,
+      title: 'Desktop app access and permissions',
+    },
+    {
       view: 'browser',
-      label: 'Browser',
+      label: 'Browsers',
       Icon: Earth,
       title: 'Browser sessions and automation',
     },
@@ -901,7 +903,7 @@ export function Sidebar({
 
           <div className={`${collapsed ? 'px-1 pb-4' : 'px-1 pb-4'}`}>
             <button
-              onClick={openSettings}
+              onClick={() => openSettings()}
               className={`w-full overflow-hidden rounded-2xl border border-white/20 bg-white/85 text-slate-900 transition-all duration-200 hover:bg-white/95 hover:text-slate-900 ${collapsed ? 'flex justify-center p-2' : 'flex items-center gap-2 px-1.5 py-2.5'} dark:border-white/10 dark:bg-slate-950/70 dark:text-slate-200 dark:hover:bg-slate-900/70 dark:hover:text-white`}
               title={collapsed ? 'Settings' : undefined}
             >
@@ -1058,12 +1060,8 @@ export function Sidebar({
           {/* Settings Tabs */}
           <div className="flex border-b border-blue-400/30 overflow-x-auto">
             {[
-              { id: 'anywhere' as const, label: 'Anywhere Access' },
-              { id: 'subscription' as const, label: 'Subscription' },
-              { id: 'provider' as const, label: 'AI Provider' },
-              { id: 'dependencies' as const, label: 'Dependencies' },
-              { id: 'updates' as const, label: 'Updates' },
-              { id: 'data' as const, label: 'Data' },
+              { id: 'account' as const, label: 'Account' },
+              { id: 'system' as const, label: 'System' },
             ].map(tab => (
               <button
                 key={tab.id}
@@ -1080,84 +1078,79 @@ export function Sidebar({
           </div>
 
           <div className="max-h-[50vh] overflow-y-auto pr-1 pt-4">
-            {/* Anywhere Access Tab */}
-            {settingsTab === 'anywhere' && (
-              <div className="space-y-4">
-                <p className="text-sm text-blue-100/70">
-                  Allow agents to run from the web and mobile apps using secure remote access.
-                </p>
-                <p className="text-sm text-blue-100">
-                  Status:{' '}
-                  <span className="font-semibold">
-                    {builderAccessEnabled ? 'Enabled' : 'Disabled'}
-                  </span>
-                </p>
-                {builderAccessEnabled && (
-                  <div className="flex items-center justify-between gap-3 rounded-xl border border-blue-500/30 bg-blue-500/10 px-3 py-3">
-                    <div className="space-y-1">
-                      <p className="text-xs font-semibold text-blue-100">
-                        Two-factor security {builderAccessTwoFactorEnabled ? 'enabled' : 'disabled'}
-                      </p>
-                      <p className="text-[11px] text-blue-100/70">
-                        {builderAccessTwoFactorEnabled
-                          ? 'New mobile and web sessions must verify with a one-time code.'
-                          : 'Remote clients connect without entering a 2FA code.'}
+            {/* Account Tab (Anywhere Access + Subscription + Data) */}
+            {settingsTab === 'account' && (
+              <div className="space-y-3">
+                {/* Anywhere Access Section */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center justify-between mb-3">
+                    <div>
+                      <p className="text-sm font-medium text-slate-100">Anywhere Access</p>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        Run agents from web and mobile. Free trial for 2 weeks.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleAnywhereTwoFactorToggle(!builderAccessTwoFactorEnabled)}
-                      disabled={isSavingBuilderAccess}
-                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition
-                        ${builderAccessTwoFactorEnabled ? 'bg-emerald-500/80' : 'bg-slate-500/50'} disabled:cursor-not-allowed disabled:opacity-60`}
-                    >
-                      <span
-                        className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-                          builderAccessTwoFactorEnabled ? 'translate-x-5' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
+                    {user ? (
+                      <button
+                        type="button"
+                        onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
+                        disabled={isSavingBuilderAccess}
+                        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition
+                          ${builderAccessEnabled ? 'bg-emerald-500/80' : 'bg-slate-600/50'} disabled:cursor-not-allowed disabled:opacity-60`}
+                      >
+                        <span
+                          className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                            builderAccessEnabled ? 'translate-x-5' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+                    ) : (
+                      <span className="text-xs text-slate-500">Sign in required</span>
+                    )}
                   </div>
-                )}
-                {user ? (
-                  <button
-                    type="button"
-                    onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
-                    disabled={isSavingBuilderAccess}
-                    className="px-4 py-2 text-xs font-medium text-blue-100 bg-blue-500/20 hover:bg-blue-500/30 border border-blue-400/40 rounded-lg transition-colors"
-                  >
-                    {builderAccessEnabled ? 'Disable Anywhere Access' : 'Enable Anywhere Access'}
-                  </button>
-                ) : (
-                  <p className="text-xs text-slate-400">
-                    Sign in to enable Anywhere Access for your agents.
-                  </p>
-                )}
-              </div>
-            )}
+                  {builderAccessEnabled && (
+                    <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-600/30 bg-slate-700/30 px-3 py-2.5">
+                      <div>
+                        <p className="text-xs font-medium text-slate-200">Two-factor security</p>
+                        <p className="text-[11px] text-slate-400">
+                          {builderAccessTwoFactorEnabled
+                            ? 'Verify new sessions with a code'
+                            : 'Connect without 2FA verification'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleAnywhereTwoFactorToggle(!builderAccessTwoFactorEnabled)
+                        }
+                        disabled={isSavingBuilderAccess}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
+                          ${builderAccessTwoFactorEnabled ? 'bg-emerald-500/80' : 'bg-slate-600/50'} disabled:cursor-not-allowed disabled:opacity-60`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                            builderAccessTwoFactorEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  )}
+                </div>
 
-            {/* Subscription Tab */}
-            {settingsTab === 'subscription' && (
-              <div className="space-y-4">
-                {user ? (
-                  <>
-                    <p className="text-sm font-medium text-blue-100">
-                      {subscription.plan === 'Free'
-                        ? 'Free Plan'
-                        : subscription.plan === 'Pro'
-                          ? 'Pro Plan'
-                          : subscription.plan === 'Business'
-                            ? 'Business Plan'
-                            : subscription.plan === 'Enterprise'
-                              ? 'Enterprise Plan'
-                              : 'Current Plan'}
-                    </p>
-                    <p className="text-sm text-blue-100/70">
-                      {subscription.plan === 'Free'
-                        ? 'Upgrade to unlock premium features and rights to commercialize.'
-                        : 'Includes MCP publishing, enhanced sharing, and pro support.'}
-                    </p>
-                    {subscription.plan !== 'Enterprise' && (
+                {/* Subscription Section */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-slate-100">Subscription</p>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        {user
+                          ? subscription.plan === 'Free'
+                            ? 'Free Plan'
+                            : `${subscription.plan} Plan`
+                          : 'Sign in to manage'}
+                      </p>
+                    </div>
+                    {user && subscription.plan !== 'Enterprise' && (
                       <UpgradePlanDialog
                         currentTier={
                           subscription.plan === 'Free'
@@ -1171,117 +1164,17 @@ export function Sidebar({
                         currentPlan={subscription.plan}
                         size="sm"
                         variant="primary-light"
-                        className="px-4 py-2 text-xs font-medium text-blue-100 bg-blue-500/20 hover:bg-blue-500/30 border border-blue-400/40 rounded-lg transition-colors shine-button"
+                        className="px-3 py-1.5 text-xs font-medium text-blue-100 bg-blue-500/20 hover:bg-blue-500/30 border border-blue-400/40 rounded-lg transition-colors"
                       >
                         Upgrade
                       </UpgradePlanDialog>
                     )}
-                  </>
-                ) : (
-                  <p className="text-sm text-blue-100/70">
-                    Sign in to manage your subscription and unlock premium features.
-                  </p>
-                )}
-              </div>
-            )}
+                  </div>
+                </div>
 
-            {/* AI Provider Tab */}
-            {settingsTab === 'provider' && (
-              <ProviderSetupCard
-                providerStatus={providerSetupStatus}
-                savedModel={savedModel}
-                isLoading={isLoadingSetupStatus}
-                onOpenStep={openSetupStepper}
-              />
-            )}
-
-            {/* Dependencies Tab */}
-            {settingsTab === 'dependencies' && (
-              <DependencySetupCard
-                dependencyStatus={dependencySetupStatus}
-                isLoading={isLoadingSetupStatus}
-                onOpenStep={openSetupStepper}
-              />
-            )}
-
-            {/* Updates Tab */}
-            {settingsTab === 'updates' && (
-              <div className="space-y-4">
-                {isElectron ? (
-                  <>
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-medium text-blue-100">
-                          Aglit AI v{appVersion || '0.4.0'}
-                        </p>
-                        <p className="text-sm text-blue-100/70">
-                          {updateStatus.updateDownloaded
-                            ? 'Update ready to install'
-                            : updateStatus.isDownloading
-                              ? 'Downloading update...'
-                              : updateStatus.isChecking
-                                ? 'Checking for updates...'
-                                : updateStatus.version
-                                  ? `Update available: v${updateStatus.version}`
-                                  : 'Application is up to date'}
-                        </p>
-                      </div>
-                      {updateStatus.updateDownloaded && (
-                        <CheckCircle size={16} className="text-green-400 flex-shrink-0" />
-                      )}
-                    </div>
-                    {!updateStatus.updateDownloaded && (
-                      <button
-                        onClick={
-                          updateStatus.version
-                            ? () => {
-                                window.electronAPI?.updater?.downloadUpdate?.();
-                              }
-                            : handleCheckForUpdates
-                        }
-                        disabled={
-                          isCheckingUpdates || updateStatus.isChecking || updateStatus.isDownloading
-                        }
-                        className={`px-4 py-2 text-xs font-medium text-white rounded-lg transition-all flex items-center gap-1.5 ${
-                          updateStatus.version
-                            ? 'bg-gradient-to-r from-blue-600 via-purple-600 to-pink-600 hover:from-blue-700 hover:via-purple-700 hover:to-pink-700 shadow-lg'
-                            : 'bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400'
-                        }`}
-                      >
-                        <Download
-                          size={12}
-                          className={
-                            isCheckingUpdates ||
-                            updateStatus.isChecking ||
-                            updateStatus.isDownloading
-                              ? 'animate-pulse'
-                              : ''
-                          }
-                        />
-                        {isCheckingUpdates || updateStatus.isChecking
-                          ? 'Checking...'
-                          : updateStatus.isDownloading
-                            ? 'Downloading...'
-                            : updateStatus.version
-                              ? 'Update'
-                              : 'Check for Updates'}
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  <p className="text-sm text-blue-100/70">
-                    Desktop app required to manage updates.
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Data Management Tab */}
-            {settingsTab === 'data' && (
-              <div className="space-y-4">
-                {/* Data Section */}
-                <div className="space-y-3 rounded-2xl border border-slate-600/40 bg-slate-900/60 p-4">
-                  <p className="text-sm font-semibold text-slate-100">Data</p>
+                {/* Data Management Section */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4 space-y-2.5">
+                  <p className="text-sm font-medium text-slate-100">Data Management</p>
                   <button
                     onClick={async () => {
                       if (
@@ -1316,7 +1209,7 @@ export function Sidebar({
                         }
                       }
                     }}
-                    className="w-full px-4 py-2 text-xs font-medium text-slate-100 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
+                    className="w-full px-3 py-2 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
                   >
                     Delete All Sessions
                   </button>
@@ -1324,10 +1217,92 @@ export function Sidebar({
                     type="button"
                     onClick={handleDeleteAccount}
                     disabled={isDeletingAccount}
-                    className="w-full rounded-lg border border-red-400/40 bg-red-500/30 px-4 py-2 text-xs font-semibold text-red-50 transition-colors hover:bg-red-500/40 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="w-full rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {isDeletingAccount ? 'Deleting account…' : 'Delete Account'}
                   </button>
+                </div>
+              </div>
+            )}
+
+            {/* System Tab (AI Provider + Updates) */}
+            {settingsTab === 'system' && (
+              <div className="space-y-3">
+                {/* AI Provider Section */}
+                <ProviderSetupCard
+                  providerStatus={providerSetupStatus}
+                  savedModel={savedModel}
+                  isLoading={isLoadingSetupStatus}
+                  onOpenStep={openSetupStepper}
+                />
+
+                {/* Updates Section */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-slate-100">Updates</p>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        {isElectron
+                          ? `v${appVersion || '0.4.0'} - ${
+                              updateStatus.updateDownloaded
+                                ? 'Ready to install'
+                                : updateStatus.isDownloading
+                                  ? 'Downloading...'
+                                  : updateStatus.isChecking
+                                    ? 'Checking...'
+                                    : updateStatus.version
+                                      ? `v${updateStatus.version} available`
+                                      : 'Up to date'
+                            }`
+                          : 'Desktop app required'}
+                      </p>
+                    </div>
+                    {isElectron && (
+                      <>
+                        {updateStatus.updateDownloaded ? (
+                          <CheckCircle size={18} className="text-green-400" />
+                        ) : (
+                          <button
+                            onClick={
+                              updateStatus.version
+                                ? () => {
+                                    window.electronAPI?.updater?.downloadUpdate?.();
+                                  }
+                                : handleCheckForUpdates
+                            }
+                            disabled={
+                              isCheckingUpdates ||
+                              updateStatus.isChecking ||
+                              updateStatus.isDownloading
+                            }
+                            className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 ${
+                              updateStatus.version
+                                ? 'text-white bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700'
+                                : 'text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40'
+                            } disabled:opacity-50`}
+                          >
+                            <Download
+                              size={12}
+                              className={
+                                isCheckingUpdates ||
+                                updateStatus.isChecking ||
+                                updateStatus.isDownloading
+                                  ? 'animate-pulse'
+                                  : ''
+                              }
+                            />
+                            {isCheckingUpdates || updateStatus.isChecking
+                              ? 'Checking'
+                              : updateStatus.isDownloading
+                                ? 'Downloading'
+                                : updateStatus.version
+                                  ? 'Update'
+                                  : 'Check'}
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
             )}

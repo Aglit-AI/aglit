@@ -19,6 +19,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execSync } from 'node:child_process';
 import type { PublishableAgentInfo } from '@aglit-ai/types';
 import { buildAgentArchive, extractPublishableInfo } from '../dist/archive-builder.js';
 import { PUBLISHED_AGENTS } from '../dist/index.js';
@@ -44,93 +45,108 @@ interface DeployResult {
 }
 
 /**
- * Get the local wrangler KV storage path for development
+ * Get the public-api directory path
  */
-function getLocalKVPath(): string {
-  const publicApiDir = path.resolve(__dirname, '../../public-api');
-  // Wrangler dev stores KV data in .wrangler/state/dev/v3/kv/<namespace-id>
-  return path.join(publicApiDir, '.wrangler', 'state', 'dev', 'v3', 'kv', USER_REGISTRY_KV_ID);
+function getPublicApiDir(): string {
+  return path.resolve(__dirname, '../../public-api');
+}
+
+/**
+ * Run wrangler KV command to put a value
+ */
+function wranglerKVPut(key: string, value: string | Buffer, isFile = false): void {
+  const publicApiDir = getPublicApiDir();
+  const tempFile = path.join(publicApiDir, '.temp-kv-value');
+
+  try {
+    // Write value to temp file
+    if (Buffer.isBuffer(value)) {
+      fs.writeFileSync(tempFile, value);
+    } else {
+      fs.writeFileSync(tempFile, value, 'utf8');
+    }
+
+    // Use wrangler to put the value with same persist path as dev server
+    execSync(
+      `npx wrangler kv key put --binding USER_REGISTRY --local --persist-to .wrangler/state/dev "${key}" --path "${tempFile}"`,
+      { cwd: publicApiDir, stdio: 'pipe' }
+    );
+  } finally {
+    // Clean up temp file
+    if (fs.existsSync(tempFile)) {
+      fs.unlinkSync(tempFile);
+    }
+  }
 }
 
 /**
  * Deploy agent archive to local wrangler KV (development)
  */
-async function deployArchiveToLocal(agentId: string, archive: Buffer, filename: string): Promise<DeployResult> {
-  const kvPath = getLocalKVPath();
-
-  // Ensure the KV directory exists
-  fs.mkdirSync(kvPath, { recursive: true });
-
+async function deployArchiveToLocal(
+  agentId: string,
+  archive: Buffer,
+  filename: string
+): Promise<DeployResult> {
   const ownerId = process.env.AGLIT_USER_ID || DEFAULT_OWNER_ID;
   const key = `${AGENT_ARCHIVE_PREFIX}${ownerId}:${agentId}`;
 
-  // Wrangler KV local storage uses a specific format
-  // Each key is stored as a file with the key name (URL-encoded)
-  const encodedKey = encodeURIComponent(key);
-  const dataPath = path.join(kvPath, encodedKey);
+  try {
+    wranglerKVPut(key, archive, true);
+    console.log(`  📦 Archive key: ${key}`);
 
-  // Write the archive buffer
-  fs.writeFileSync(dataPath, archive);
-
-  // Write metadata as a separate .meta file
-  const metadata = {
-    contentType: 'application/zip',
-    uploadedAt: new Date().toISOString(),
-    size: archive.length,
-    filename,
-  };
-  fs.writeFileSync(`${dataPath}.meta`, JSON.stringify(metadata, null, 2));
-
-  console.log(`  📁 Archive: ${dataPath}`);
-
-  return {
-    agentId,
-    success: true,
-    message: 'Archive deployed to local KV',
-    shareUrl: `http://localhost:8787/api/users/${ownerId}/agents/${agentId}`,
-  };
+    return {
+      agentId,
+      success: true,
+      message: 'Archive deployed to local KV via wrangler',
+      shareUrl: `http://localhost:8787/api/users/${ownerId}/agents/${agentId}`,
+    };
+  } catch (error) {
+    return {
+      agentId,
+      success: false,
+      message: `Failed to deploy archive: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
 }
 
 /**
  * Deploy agent info JSON to local wrangler KV (development)
  */
-async function deployInfoToLocal(agentId: string, info: PublishableAgentInfo): Promise<DeployResult> {
-  const kvPath = getLocalKVPath();
-
-  // Ensure the KV directory exists
-  fs.mkdirSync(kvPath, { recursive: true });
-
+async function deployInfoToLocal(
+  agentId: string,
+  info: PublishableAgentInfo
+): Promise<DeployResult> {
   const ownerId = process.env.AGLIT_USER_ID || DEFAULT_OWNER_ID;
   const key = `${AGENT_INFO_PREFIX}${ownerId}:${agentId}`;
 
-  const encodedKey = encodeURIComponent(key);
-  const dataPath = path.join(kvPath, encodedKey);
+  try {
+    const infoJson = JSON.stringify(info);
+    wranglerKVPut(key, infoJson);
+    console.log(`  📄 Info key: ${key}`);
 
-  // Write the info JSON
-  const infoJson = JSON.stringify(info, null, 2);
-  fs.writeFileSync(dataPath, infoJson);
-
-  // Write metadata as a separate .meta file
-  const metadata = {
-    uploadedAt: info.uploadedAt,
-    agentName: info.name,
-  };
-  fs.writeFileSync(`${dataPath}.meta`, JSON.stringify(metadata, null, 2));
-
-  console.log(`  📁 Info: ${dataPath}`);
-
-  return {
-    agentId,
-    success: true,
-    message: 'Info deployed to local KV',
-    pageUrl: `http://localhost:5173/users/${ownerId}/agents/${agentId}`,
-  };
+    return {
+      agentId,
+      success: true,
+      message: 'Info deployed to local KV via wrangler',
+      pageUrl: `http://localhost:5173/users/${ownerId}/agents/${agentId}`,
+    };
+  } catch (error) {
+    return {
+      agentId,
+      success: false,
+      message: `Failed to deploy info: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
 }
 
 /**
  * Deploy agent archive to production Cloudflare KV
  */
-async function deployArchiveToProduction(agentId: string, archive: Buffer, filename: string): Promise<DeployResult> {
+async function deployArchiveToProduction(
+  agentId: string,
+  archive: Buffer,
+  filename: string
+): Promise<DeployResult> {
   const apiToken = process.env.CLOUDFLARE_API_TOKEN;
   if (!apiToken) {
     return {
@@ -156,7 +172,7 @@ async function deployArchiveToProduction(agentId: string, archive: Buffer, filen
     const response = await fetch(url, {
       method: 'PUT',
       headers: {
-        'Authorization': `Bearer ${apiToken}`,
+        Authorization: `Bearer ${apiToken}`,
         'Content-Type': 'application/octet-stream',
       },
       body: archive,
@@ -176,7 +192,7 @@ async function deployArchiveToProduction(agentId: string, archive: Buffer, filen
     await fetch(metadataUrl, {
       method: 'PUT',
       headers: {
-        'Authorization': `Bearer ${apiToken}`,
+        Authorization: `Bearer ${apiToken}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(metadata),
@@ -202,7 +218,10 @@ async function deployArchiveToProduction(agentId: string, archive: Buffer, filen
 /**
  * Deploy agent info JSON to production Cloudflare KV
  */
-async function deployInfoToProduction(agentId: string, info: PublishableAgentInfo): Promise<DeployResult> {
+async function deployInfoToProduction(
+  agentId: string,
+  info: PublishableAgentInfo
+): Promise<DeployResult> {
   const apiToken = process.env.CLOUDFLARE_API_TOKEN;
   if (!apiToken) {
     return {
@@ -223,7 +242,7 @@ async function deployInfoToProduction(agentId: string, info: PublishableAgentInf
     const response = await fetch(url, {
       method: 'PUT',
       headers: {
-        'Authorization': `Bearer ${apiToken}`,
+        Authorization: `Bearer ${apiToken}`,
         'Content-Type': 'application/json',
       },
       body: infoJson,
@@ -243,7 +262,7 @@ async function deployInfoToProduction(agentId: string, info: PublishableAgentInf
     await fetch(metadataUrl, {
       method: 'PUT',
       headers: {
-        'Authorization': `Bearer ${apiToken}`,
+        Authorization: `Bearer ${apiToken}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -284,11 +303,14 @@ async function main() {
 
   const results: DeployResult[] = [];
 
+  // Resolve the tools directory relative to this script
+  const toolsDir = path.resolve(__dirname, '../src/tools');
+
   for (const [agentId, published] of Object.entries(PUBLISHED_AGENTS)) {
     console.log(`📦 Building archive for: ${agentId}`);
 
-    // Build archive
-    const archive = buildAgentArchive(published);
+    // Build archive with tool directories
+    const archive = buildAgentArchive(published, toolsDir);
     console.log(`   Archive size: ${(archive.buffer.length / 1024).toFixed(2)} KB`);
     console.log(`   Filename: ${archive.filename}`);
 

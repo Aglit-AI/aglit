@@ -12,7 +12,9 @@ SMP="${SMP:-4}"
 RDP_PORT="${RDP_PORT:-3390}"
 WINRM_PORT="${WINRM_PORT:-55985}"
 MONITOR_PORT="${MONITOR_PORT:-55565}"
+HTTP_PORT="${HTTP_PORT:-58080}"
 HOST_SHARE_DIR="${HOST_SHARE_DIR:-$(cd "${SCRIPT_DIR}/../.." && pwd)}"
+ENABLE_SMB="${ENABLE_SMB:-0}"
 host_os="$(uname -s)"
 host_arch="$(uname -m)"
 
@@ -78,8 +80,14 @@ else
   fi
 fi
 
+# Build network options with optional SMB
+SMB_OPT=""
+if [[ "${ENABLE_SMB}" == "1" ]]; then
+  SMB_OPT=",smb=${HOST_SHARE_DIR}"
+fi
+
 NET_OPTS=(
-  -netdev user,id=net0,hostfwd=tcp::"${RDP_PORT}"-:3389,hostfwd=tcp::"${WINRM_PORT}"-:5985,smb="${HOST_SHARE_DIR}"
+  -netdev "user,id=net0,hostfwd=tcp::${RDP_PORT}-:3389,hostfwd=tcp::${WINRM_PORT}-:5985,hostfwd=tcp::${HTTP_PORT}-:8080${SMB_OPT}"
   -device e1000-82545em,netdev=net0
 )
 
@@ -104,7 +112,7 @@ echo "Starting Windows VM..."
   -drive file="${DISK_PATH}",if=ide,format=qcow2,media=disk \
   -device ich9-intel-hda -device hda-duplex \
   -usb -device usb-tablet \
-  -vga qxl \
+  -vga std \
   "${NET_OPTS[@]}" \
   -display default \
   -monitor telnet:127.0.0.1:"${MONITOR_PORT}",server,nowait \

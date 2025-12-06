@@ -139,3 +139,6 @@ export * from './remote-access-routes';
 
 // Agent validation utilities
 export * from './validation/agent-validation';
+
+// Tool validation utilities
+export * from './validation/tool-validation';

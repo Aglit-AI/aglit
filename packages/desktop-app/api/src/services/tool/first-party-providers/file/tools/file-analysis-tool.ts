@@ -38,11 +38,11 @@ interface ImageAnalysisArgs {
 
 export class ImageAnalysisTool {
   get name(): string {
-    return 'p1_image_analyze';
+    return 'p1_system_image_analyze';
   }
 
   get id(): string {
-    return 'p1_image_analyze';
+    return 'p1_system_image_analyze';
   }
 
   get displayName(): string {
@@ -374,7 +374,7 @@ export class ImageAnalysisTool {
   }): string {
     const sections: string[] = [];
     sections.push(
-      'You are being invoked via `p1_image_analyze`. Use the embedded image data below to answer the user query. ' +
+      'You are being invoked via `p1_system_image_analyze`. Use the embedded image data below to answer the user query. ' +
         'If the information is insufficient, explicitly say so.'
     );
     sections.push(`User query:\n${params.query}`);
@@ -545,7 +545,11 @@ export class ImageAnalysisTool {
       // Priority 2: Deltas (isDelta: true)
 
       // Gemini message_delta
-      if (parsed.type === 'message_delta' && parsed.delta && typeof parsed.delta.text === 'string') {
+      if (
+        parsed.type === 'message_delta' &&
+        parsed.delta &&
+        typeof parsed.delta.text === 'string'
+      ) {
         return { content: parsed.delta.text, isDelta: true };
       }
 
@@ -568,11 +572,13 @@ export class ImageAnalysisTool {
       // Generic Delta Fields
       if (parsed.delta) {
         if (typeof parsed.delta === 'string') return { content: parsed.delta, isDelta: true };
-        if (typeof parsed.delta.text === 'string') return { content: parsed.delta.text, isDelta: true };
+        if (typeof parsed.delta.text === 'string')
+          return { content: parsed.delta.text, isDelta: true };
       }
 
       if (typeof parsed.text === 'string') return { content: parsed.text, isDelta: true };
-      if (typeof parsed.completion === 'string') return { content: parsed.completion, isDelta: true };
+      if (typeof parsed.completion === 'string')
+        return { content: parsed.completion, isDelta: true };
 
       // Priority 3: Legacy/Fallbacks (Assume Delta or Complete based on field?)
       // "payload.message" from old Codex - assuming complete for safety
@@ -588,14 +594,14 @@ export class ImageAnalysisTool {
       };
 
       if (Array.isArray(parsed.output)) parsed.output.forEach(collect);
-      if (parsed.message && Array.isArray(parsed.message.content)) parsed.message.content.forEach(collect);
+      if (parsed.message && Array.isArray(parsed.message.content))
+        parsed.message.content.forEach(collect);
       if (Array.isArray(parsed.content)) parsed.content.forEach(collect);
 
       if (segments.length > 0) {
         // If we found content in arrays, treat as complete replacement (usually how these formats work)
         return { content: segments.join('\n'), isDelta: false };
       }
-
     } catch {
       // ignore non-JSON lines
     }

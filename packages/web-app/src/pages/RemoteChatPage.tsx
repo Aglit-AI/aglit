@@ -45,13 +45,9 @@ const RemoteChatPage = () => {
     }
     const bridge = (window as any).ReactNativeWebView;
     if (bridge && typeof bridge.postMessage === 'function') {
-      console.log('[RemoteChatPage] Posting mobileBackTapped to React Native WebView');
       bridge.postMessage(JSON.stringify({ type: 'mobileBackTapped' }));
       return;
     }
-    console.log(
-      '[RemoteChatPage] ReactNativeWebView bridge not found, falling back to history.back()'
-    );
     window.history.back();
   }, []);
 

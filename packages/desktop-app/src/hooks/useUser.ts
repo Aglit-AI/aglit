@@ -41,7 +41,6 @@ export function useAllTools() {
       setError(null);
 
       // Always get all available tools from the system
-      console.log('🔧 [useAllTools] Getting all available tools from system');
       const path = '/user/tools';
       const response = await api.call<AllToolsResponse>({
         method: 'GET',
@@ -175,13 +174,11 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
         });
         // /oauth/user returns 204 with empty body when not authenticated
         if (!userResponse?.user) {
-          console.log('ℹ️ [Subscription Sync] Skipping - no user session');
           set({ isLoading: false });
           return;
         }
-      } catch (authError: any) {
+      } catch {
         // Not authenticated, skip subscription check silently
-        console.log('ℹ️ [Subscription Sync] Skipping - user not authenticated');
         set({ isLoading: false });
         return;
       }
@@ -212,13 +209,8 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
       const isUserNotFound =
         error?.message?.includes('HTTP 404') || error?.message?.includes('User Not Found');
 
-      if (isAuthError) {
-        console.log('ℹ️ [Subscription Sync] Skipping - authentication required');
-      } else if (isUserNotFound) {
-        // User account not synced to backend yet - treat as free tier
-        console.log('ℹ️ [Subscription Sync] User account not synced to backend yet');
-      } else {
-        console.error('❌ [Subscription Sync] Failed to sync subscription status:', error);
+      if (!isAuthError && !isUserNotFound) {
+        console.error('Failed to sync subscription status:', error);
       }
       // Don't update tier on error to avoid downgrading unexpectedly
     } finally {
@@ -242,12 +234,9 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
     // Clear any existing localStorage data for user-context
     try {
       localStorage.removeItem('user-context');
-      console.log('🧹 [Subscription] Cleared localStorage user-context data');
-    } catch (error) {
-      console.warn('⚠️ [Subscription] Failed to clear localStorage:', error);
+    } catch {
+      // Ignore localStorage errors
     }
-
-    console.log('🧹 [Subscription] Cleared subscription data');
   },
 }));
 

@@ -25,8 +25,8 @@ import api from '../hooks/api';
 import { useToast } from '../hooks/useToast';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { ActiveSessionEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
-import { stripPastedTags } from './chat/PastedContentInput';
 import { Dialog } from './Dialog';
+import { stripPastedTags } from './chat/PastedContentInput';
 
 // ActivePausedAction type for tool approvals
 interface ActivePausedAction {
@@ -243,19 +243,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       if (!sessionId) {
         return;
       }
-      try {
-        const encodedSessionId = encodeURIComponent(sessionId);
-        const agentQuery = agentId ? `?agentId=${encodeURIComponent(agentId)}` : '';
-        const result = await api.call<{ success: boolean }>({
-          method: 'POST',
-          path: `/chats/${encodedSessionId}/stop${agentQuery}`,
-        });
-        if (!result?.success) {
-          throw new Error('Session cancellation reported failure');
-        }
-      } catch (error) {
-        console.warn('⚠️ Failed to cancel provider session via API:', error);
-        throw error;
+      const encodedSessionId = encodeURIComponent(sessionId);
+      const agentQuery = agentId ? `?agentId=${encodeURIComponent(agentId)}` : '';
+      const result = await api.call<{ success: boolean }>({
+        method: 'POST',
+        path: `/chats/${encodedSessionId}/stop${agentQuery}`,
+      });
+      if (!result?.success) {
+        throw new Error('Session cancellation reported failure');
       }
     },
     []
@@ -681,8 +676,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         } else {
           setSearchResults([]);
         }
-      } catch (error) {
-        console.warn('Search failed:', error);
+      } catch {
         setSearchResults([]);
       } finally {
         setIsSearching(false);
@@ -926,8 +920,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   >
                     <div className="flex flex-col gap-1">
                       <div className="flex items-start gap-2">
-                        {summary.hasPendingApproval &&
-                        !summary.sessionContext?.autoApproveTools ? (
+                        {summary.hasPendingApproval && !summary.sessionContext?.autoApproveTools ? (
                           <AlertTriangle
                             size={14}
                             className="mt-[2px] flex-shrink-0 text-amber-300"
@@ -1018,8 +1011,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         <div className="space-y-3 text-sm text-slate-200">
           <p>
             This immediately cancels every running session, aborts in-flight tool executions, clears
-            pending approvals, and stops all live streams (browser/desktop/terminal captures). Are you
-            sure you want to continue?
+            pending approvals, and stops all live streams (browser/desktop/terminal captures). Are
+            you sure you want to continue?
           </p>
           <div className="flex justify-end gap-2 text-xs">
             <button

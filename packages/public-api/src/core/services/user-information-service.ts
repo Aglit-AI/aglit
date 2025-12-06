@@ -18,9 +18,13 @@ import type { KVNamespace } from '@cloudflare/workers-types';
 
 export class UserInformationService {
   private kv: KVNamespace;
+  private emailToUserIdKv: KVNamespace;
 
-  constructor(kv: KVNamespace) {
+  constructor(kv: KVNamespace, emailToUserIdKv?: KVNamespace) {
     this.kv = kv;
+    // If EMAIL_TO_USER_ID KV is not provided, fall back to using the main KV
+    // with the legacy 'user_email:' prefix (for backwards compatibility during migration)
+    this.emailToUserIdKv = emailToUserIdKv ?? kv;
   }
 
   /**
@@ -74,12 +78,12 @@ export class UserInformationService {
     };
 
     // Store user record and lookups concurrently to minimise round trips
-    // - user:{internalId} -> full user record (primary storage)
-    // - user_email:{email} -> internalId (lookup by email)
-    // - user_public:{publicUserId} -> internalId (lookup by public userId)
+    // - user:{internalId} -> full user record (primary storage) in USER_REGISTRY
+    // - {email} -> internalId in EMAIL_TO_USER_ID KV
+    // - user_public:{publicUserId} -> internalId (lookup by public userId) in USER_REGISTRY
     await Promise.all([
       this.kv.put(`user:${user.id}`, JSON.stringify(user)),
-      this.kv.put(`user_email:${email}`, user.id),
+      this.emailToUserIdKv.put(email, user.id),
       this.kv.put(`user_public:${publicUserId}`, user.id),
     ]);
 
@@ -144,7 +148,7 @@ export class UserInformationService {
    * Automatically migrates users without a public userId.
    */
   async getUserByEmail(email: string): Promise<User | null> {
-    const internalId = await this.kv.get(`user_email:${email}`, 'text');
+    const internalId = await this.emailToUserIdKv.get(email, 'text');
 
     if (!internalId) {
       return null;
@@ -238,8 +242,8 @@ export class UserInformationService {
 
     if (request.email && request.email !== existingUser.email) {
       persistOperations.push(
-        this.kv.delete(`user_email:${existingUser.email}`),
-        this.kv.put(`user_email:${request.email}`, userId)
+        this.emailToUserIdKv.delete(existingUser.email),
+        this.emailToUserIdKv.put(request.email, userId)
       );
     }
 
@@ -261,7 +265,7 @@ export class UserInformationService {
     // Delete user data and all lookup mappings concurrently
     const deleteOperations: Promise<unknown>[] = [
       this.kv.delete(`user:${internalId}`),
-      this.kv.delete(`user_email:${existingUser.email}`),
+      this.emailToUserIdKv.delete(existingUser.email),
     ];
 
     // Clean up public userId mapping if it exists

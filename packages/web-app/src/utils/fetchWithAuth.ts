@@ -48,9 +48,6 @@ export const clearAglitCookies = (): void => {
   const { hostname } = window.location;
   const domain = hostname.endsWith('aglit.ai') ? '.aglit.ai' : undefined;
 
-  console.log('[clearAglitCookies] Clearing cookies with domain:', domain);
-  console.log('[clearAglitCookies] Cookies before clearing:', document.cookie);
-
   for (const name of cookieNames) {
     // Clear with domain (for production)
     if (domain) {
@@ -59,9 +56,6 @@ export const clearAglitCookies = (): void => {
     // Also clear without domain (for localhost and fallback)
     document.cookie = `${name}=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT`;
   }
-
-  console.log('[clearAglitCookies] Cookies after clearing:', document.cookie);
-  console.log('[clearAglitCookies] Cleared all Aglit cookies');
 };
 
 /**
@@ -131,12 +125,6 @@ export function setupGlobalFetchInterceptor(): void {
 
     if (needsCsrf) {
       const csrfToken = readCookie('aglit_csrf_token');
-      console.log('[Fetch Interceptor] Method:', method, 'Needs CSRF:', needsCsrf);
-      console.log(
-        '[Fetch Interceptor] CSRF token from cookie:',
-        csrfToken ? 'present' : 'NOT FOUND'
-      );
-      console.log('[Fetch Interceptor] All cookies:', document.cookie);
 
       if (csrfToken) {
         // Clone or create init object to add CSRF header
@@ -147,11 +135,6 @@ export function setupGlobalFetchInterceptor(): void {
           ...init,
           headers,
         };
-        console.log('[Fetch Interceptor] Added X-AGLIT-CSRF header');
-      } else {
-        console.warn(
-          '[Fetch Interceptor] No CSRF token found in cookies - request will likely fail with 403'
-        );
       }
     }
 
@@ -164,9 +147,6 @@ export function setupGlobalFetchInterceptor(): void {
       const autoRedirect = shouldAutoRedirectOn401();
 
       if (!autoRedirect) {
-        console.warn(
-          `[Global Fetch Interceptor] Received ${response.status} on non-app host, skipping auto redirect`
-        );
         return response;
       }
 
@@ -182,14 +162,10 @@ export function setupGlobalFetchInterceptor(): void {
 
       if (response.status === 403 && isUserEndpoint) {
         // 403 on /users/me/* endpoints indicates account was deleted
-        console.warn(
-          '[Global Fetch Interceptor] Account no longer exists (403), redirecting to login'
-        );
         redirectToLogin();
       } else if (isAuthCheckEndpoint) {
         // For /users/me, always redirect on 401
         // This handles the case where user visits app.aglit.ai without being logged in
-        console.warn('[Global Fetch Interceptor] Auth check failed (401), redirecting to login');
         redirectToLogin();
       } else {
         // For other endpoints, check delay to prevent redirect during active auth flow
@@ -197,9 +173,6 @@ export function setupGlobalFetchInterceptor(): void {
         const isWithinInitialDelay = timeSinceLoad < INITIAL_AUTH_DELAY_MS;
 
         if (!isWithinInitialDelay) {
-          console.warn(
-            `[Global Fetch Interceptor] Received ${response.status} ${response.statusText}, redirecting to login`
-          );
           redirectToLogin();
         }
       }
@@ -207,6 +180,4 @@ export function setupGlobalFetchInterceptor(): void {
 
     return response;
   };
-
-  console.log('[fetchWithAuth] Global fetch interceptor installed');
 }

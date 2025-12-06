@@ -217,11 +217,6 @@ export function clearAllAgentConfigCache(): void {
 export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityMode) {
   return async (req: RemoteAccessRequest, res: Response, next: NextFunction) => {
     const requestId = (req as any).requestId || Math.random().toString(36).substr(2, 9);
-    const startTime = Date.now();
-    const originalUrl = (req as any).originalUrl || req.url || req.path || '';
-    console.log(
-      `🔎 [RemoteAccessSec] [${requestId}] Begin ${mode} security for ${req.method} ${originalUrl}`
-    );
 
     const requiredType: 'mcp' | 'public-chat' | 'user-chat' =
       mode === 'mcp-oauth' ? 'mcp' : mode === 'remote-chat' ? 'public-chat' : 'user-chat';
@@ -294,16 +289,10 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             if (cloudflareEmail && (authMode === 'oauth' || authMode === 'oauth-token')) {
               // OAuth-authenticated users are always allowed for user-chat
               hasUserChat = true;
-              console.log(
-                `✅ [RemoteAccessSec] [${requestId}] OAuth-authenticated request from ${cloudflareEmail} - bypassing Anywhere Access check`
-              );
             } else {
               try {
                 const systemSettingsService = container.resolve(SystemSettingsService);
                 hasUserChat = await systemSettingsService.isAnywhereAccessEnabled();
-                console.log(
-                  `✅ [RemoteAccessSec] [${requestId}] System-level anywhere access check for ${remoteUserEmail}: ${hasUserChat}`
-                );
               } catch (lookupError) {
                 console.warn(
                   `⚠️ [RemoteAccessSec] [${requestId}] Failed to check system anywhere access for ${remoteUserEmail}:`,
@@ -362,16 +351,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           ((req as any)?.cookies?.['aglit_remote_session'] as string | undefined)?.trim();
 
         if (token) {
-          const verifyStart = Date.now();
-          console.log(
-            `🔐 [RemoteAccessSec] [${requestId}] Verifying remote user token for ${remoteUserEmail} on agent ${agentId}`
-          );
           const verifiedUser = await verifyGoogleAccessToken(token);
-          console.log(
-            `🔐 [RemoteAccessSec] [${requestId}] Remote user token ${
-              verifiedUser ? 'verified' : 'invalid'
-            } in ${Date.now() - verifyStart}ms for agent ${agentId}`
-          );
           if (!verifiedUser) {
             console.warn(
               `🚫 [RemoteAccessSec] [${requestId}] Invalid Google OAuth token for remote user request on agent: ${agentId}`
@@ -535,19 +515,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       // Step 5: Attach agent info to request and proceed
       req.agentId = agentId;
       req.agent = agent;
-
-      const duration = Date.now() - startTime;
-      console.log(
-        `✅ [RemoteAccessSec] [${requestId}] Security checks passed for ${agentId} (${mode}) in ${duration}ms`
-      );
-
       next();
     } catch (error) {
-      const duration = Date.now() - startTime;
-      console.error(
-        `❌ [RemoteAccessSec] [${requestId}] Security middleware error after ${duration}ms:`,
-        error
-      );
+      console.error(`❌ [RemoteAccessSec] [${requestId}] Security middleware error:`, error);
       return res.status(500).json({
         error: 'Internal Server Error',
         message: 'Security validation failed',

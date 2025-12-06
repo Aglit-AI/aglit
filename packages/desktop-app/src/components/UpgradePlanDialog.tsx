@@ -124,19 +124,8 @@ export function UpgradePlanDialog({
     if (isAuthenticated) {
       try {
         await syncNow();
-        console.log('📊 [UpgradePlanDialog] Current subscription plan after sync:', currentPlan);
-      } catch (error: any) {
-        // Check if it's an authentication error
-        const isAuthError =
-          error?.message?.includes('ACCESS_TOKEN_EXPIRED') ||
-          error?.message?.includes('HTTP 401') ||
-          error?.message?.includes('Unauthorized');
-
-        if (isAuthError) {
-          console.log('ℹ️ [UpgradePlanDialog] Authentication required for subscription sync');
-        } else {
-          console.warn('Failed to sync subscription status:', error);
-        }
+      } catch {
+        // Ignore sync errors - subscription status will use cached data
       }
     }
   };
@@ -222,7 +211,6 @@ export function UpgradePlanDialog({
     const quantity = parsedSeatQuantity;
 
     try {
-      console.log('➕ [UpgradePlanDialog] Adding enterprise seats:', quantity);
       setIsProcessingCheckout(true);
       setCheckoutPlan('Enterprise Seats');
 
@@ -258,12 +246,10 @@ export function UpgradePlanDialog({
         return;
       }
 
-      console.error('No checkout URL returned for seat top-up:', response);
       alert(
         response.message || response.error || 'Failed to create checkout session. Please try again.'
       );
     } catch (error: any) {
-      console.error('Failed to create seat top-up checkout:', error);
       const isAuthExpired =
         error?.error === 'ACCESS_TOKEN_EXPIRED' ||
         error?.error === 'NO_ACCESS_TOKEN' ||
@@ -271,11 +257,10 @@ export function UpgradePlanDialog({
         (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
 
       if (isAuthExpired) {
-        console.log('🔒 Authentication expired during seat top-up, triggering sign-in');
         try {
           await signIn();
-        } catch (signInError) {
-          console.error('Sign-in failed:', signInError);
+        } catch {
+          // Sign-in failed or cancelled
         }
       } else {
         alert(error?.message || 'Failed to add seats. Please try again.');
@@ -501,9 +486,6 @@ To manage payment methods or cancel your subscription, please contact support@ag
                       className="w-full mt-auto flex items-center justify-center gap-2"
                       onClick={async () => {
                         try {
-                          console.log(
-                            `🔄 [UpgradePlanDialog] Attempting to upgrade from ${currentPlan} to ${plan.id}`
-                          );
                           setIsProcessingCheckout(true);
                           setCheckoutPlan(plan.name);
 
@@ -552,13 +534,10 @@ To manage payment methods or cancel your subscription, please contact support@ag
                             (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
 
                           if (isAuthExpired) {
-                            console.log('🔒 Authentication expired, triggering sign-in');
-                            // Clear any cached auth state and trigger re-authentication
                             try {
                               await signIn();
-                              // Dialog will remain open, user can retry after signing in
-                            } catch (signInError) {
-                              console.error('Sign-in failed:', signInError);
+                            } catch {
+                              // Sign-in failed or cancelled
                             }
                           } else {
                             // Handle other errors
@@ -579,9 +558,6 @@ To manage payment methods or cancel your subscription, please contact support@ag
                       className="w-full mt-auto flex items-center justify-center gap-2"
                       onClick={async () => {
                         try {
-                          console.log(
-                            `🔽 [UpgradePlanDialog] Attempting to downgrade from ${currentPlan} to ${plan.id}`
-                          );
                           setIsProcessingCheckout(true);
                           setCheckoutPlan(plan.name);
 
@@ -629,11 +605,10 @@ To manage payment methods or cancel your subscription, please contact support@ag
                             (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
 
                           if (isAuthExpired) {
-                            console.log('🔒 Authentication expired, triggering sign-in');
                             try {
                               await signIn();
-                            } catch (signInError) {
-                              console.error('Sign-in failed:', signInError);
+                            } catch {
+                              // Sign-in failed or cancelled
                             }
                           } else {
                             alert(error?.message || 'Failed to create checkout. Please try again.');

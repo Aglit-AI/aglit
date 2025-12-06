@@ -5,7 +5,10 @@
  * for remote access via web and mobile apps.
  */
 
-export { CRYPTO_ACCOUNTANT_AGENT, CRYPTO_ACCOUNTANT_PROFILE_IDS } from './agents/crypto-accountant.js';
+export {
+  CRYPTO_ACCOUNTANT_AGENT,
+  CRYPTO_ACCOUNTANT_PROFILE_IDS,
+} from './agents/crypto-accountant.js';
 export {
   CRYPTO_ACCOUNTANT_PROFILES,
   BLOCKCHAIN_SANDBOX_BROWSER_PROFILE,
@@ -30,6 +33,14 @@ export {
 // Export list of all published agents
 import { CRYPTO_ACCOUNTANT_AGENT } from './agents/crypto-accountant.js';
 import { CRYPTO_ACCOUNTANT_PROFILES } from './profiles/crypto-accountant-profiles.js';
+import { CRYPTO_ACCOUNTANT_CUSTOM_TOOLS } from './tools/crypto-accountant-tools.js';
+
+// Re-export custom tools
+export {
+  CRYPTO_ACCOUNTANT_CUSTOM_TOOLS,
+  GET_SATOSHI_TRANSACTIONS_TOOL,
+} from './tools/crypto-accountant-tools.js';
+export type { CustomToolRecord } from './tools/crypto-accountant-tools.js';
 
 export interface PublishedAgent {
   agent: typeof CRYPTO_ACCOUNTANT_AGENT;
@@ -41,6 +52,6 @@ export const PUBLISHED_AGENTS: Record<string, PublishedAgent> = {
   'crypto-accountant-agent': {
     agent: CRYPTO_ACCOUNTANT_AGENT,
     profiles: CRYPTO_ACCOUNTANT_PROFILES,
-    customTools: [],
+    customTools: CRYPTO_ACCOUNTANT_CUSTOM_TOOLS,
   },
 };

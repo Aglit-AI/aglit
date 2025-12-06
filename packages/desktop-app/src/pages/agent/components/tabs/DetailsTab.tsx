@@ -6,6 +6,7 @@ import { ChevronDown, Plus, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Agent } from '../../../../stores/agentStore';
+import { useSettingsStore } from '../../../../stores/settingsStore';
 import { getAssetPath } from '../../../../utils/assets';
 
 interface AgentDetailsFormData {
@@ -47,6 +48,10 @@ export function DetailsTab({
 }: DetailsTabProps) {
   const isSystemAgent = item?.categories?.includes('System') ?? false;
   const [providerMenuOpen, setProviderMenuOpen] = React.useState(false);
+  const { openSettings } = useSettingsStore();
+
+  // System agents always use system default; other agents use system default if provider is 'system'
+  const isUsingSystemDefault = isSystemAgent || formData.provider === 'system';
   const [examplePhrasesPage, setExamplePhrasesPage] = React.useState(1);
   const EXAMPLE_PHRASES_PER_PAGE = 5;
 
@@ -186,7 +191,7 @@ export function DetailsTab({
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                Default Provider
+                Provider
               </label>
               <div className="relative mt-1">
                 <button
@@ -285,15 +290,37 @@ export function DetailsTab({
                 )}
               </div>
               <p className="mt-2 text-xs text-slate-400">
-                {formData.provider === 'system'
-                  ? 'Uses the system default provider.'
-                  : `Overrides system default (${providerDisplayLabel(systemProvider)}).`}
+                {isUsingSystemDefault ? (
+                  <>
+                    Uses{' '}
+                    <button
+                      type="button"
+                      onClick={() => openSettings('system')}
+                      className="text-sky-400 hover:text-sky-300 hover:underline"
+                    >
+                      system default
+                    </button>{' '}
+                    ({providerDisplayLabel(systemProvider)}).
+                  </>
+                ) : (
+                  <>
+                    Overrides{' '}
+                    <button
+                      type="button"
+                      onClick={() => openSettings('system')}
+                      className="text-sky-400 hover:text-sky-300 hover:underline"
+                    >
+                      system default
+                    </button>{' '}
+                    ({providerDisplayLabel(systemProvider)}).
+                  </>
+                )}
               </p>
             </div>
 
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                Default Model
+                Model
               </label>
               <input
                 type="text"

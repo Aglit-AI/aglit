@@ -528,6 +528,53 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
+  /**
+   * Shuts down all remote access resources including agent tunnels and gateway proxies.
+   * Should be called during app shutdown to prevent orphaned processes.
+   */
+  public async shutdown(): Promise<void> {
+    this.log('🛑 [RemoteAccess] Shutting down all remote access resources...');
+
+    // Stop all agent heartbeats
+    for (const [agentId, interval] of this.agentHeartbeats) {
+      clearInterval(interval);
+      this.log(`🛑 [RemoteAccess] Stopped heartbeat for agent ${agentId}`);
+    }
+    this.agentHeartbeats.clear();
+
+    // Shut down all agent tunnels
+    await this.shutdownAllAgentTunnels();
+
+    // Shut down gateway proxies
+    try {
+      if (this.remoteTunnelService) {
+        await this.remoteTunnelService.shutdownGatewayProxy();
+        this.log('🛑 [RemoteAccess] Gateway proxy shut down');
+      }
+    } catch (error) {
+      this.log(
+        `⚠️ [RemoteAccess] Failed to shutdown gateway proxy: ${
+          error instanceof Error ? error.message : error
+        }`
+      );
+    }
+
+    try {
+      if (this.remoteChatGatewayService) {
+        await this.remoteChatGatewayService.shutdownProxy();
+        this.log('🛑 [RemoteAccess] Chat gateway proxy shut down');
+      }
+    } catch (error) {
+      this.log(
+        `⚠️ [RemoteAccess] Failed to shutdown chat gateway proxy: ${
+          error instanceof Error ? error.message : error
+        }`
+      );
+    }
+
+    this.log('✅ [RemoteAccess] All remote access resources shut down');
+  }
+
   private ensureWorkerModeEnabled(context: string): boolean {
     if (!this.workerModeEnabled) {
       this.log(`ℹ️ [RemoteAccess] Worker mode disabled; skipping ${context}`);

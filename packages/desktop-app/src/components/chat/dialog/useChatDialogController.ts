@@ -1573,7 +1573,8 @@ export function useChatDialogController({
         }
 
         if (
-          (!mergedEntry.appIcon || (typeof mergedEntry.appIcon === 'string' && mergedEntry.appIcon.trim().length === 0)) &&
+          (!mergedEntry.appIcon ||
+            (typeof mergedEntry.appIcon === 'string' && mergedEntry.appIcon.trim().length === 0)) &&
           storeEntry?.appIcon
         ) {
           mergedEntry = {
@@ -2711,9 +2712,12 @@ export function useChatDialogController({
               ...prev,
               messages: [...prev.messages, finalAssistantMessage],
               lastActivity: new Date(),
-              followUpSuggestions: Array.isArray(followUpSuggestions) && followUpSuggestions.length > 0
-                ? followUpSuggestions.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
-                : undefined,
+              followUpSuggestions:
+                Array.isArray(followUpSuggestions) && followUpSuggestions.length > 0
+                  ? followUpSuggestions.filter(
+                      (s): s is string => typeof s === 'string' && s.trim().length > 0
+                    )
+                  : undefined,
             };
           });
         } else if (Array.isArray(followUpSuggestions) && followUpSuggestions.length > 0) {
@@ -2723,7 +2727,9 @@ export function useChatDialogController({
             return {
               ...prev,
               lastActivity: new Date(),
-              followUpSuggestions: followUpSuggestions.filter((s): s is string => typeof s === 'string' && s.trim().length > 0),
+              followUpSuggestions: followUpSuggestions.filter(
+                (s): s is string => typeof s === 'string' && s.trim().length > 0
+              ),
             };
           });
         }
@@ -2910,10 +2916,12 @@ export function useChatDialogController({
               ? (toolData.metadata as Record<string, unknown>)
               : {}) || {};
           metadata.isExecuting = true;
-          const resolvedToolName = toolData.toolName || toolData.name || previous?.toolName || 'tool';
-          const resolvedDisplayName: string = typeof toolData.displayName === 'string' && toolData.displayName
-            ? toolData.displayName
-            : (previous?.displayName || resolvedToolName);
+          const resolvedToolName =
+            toolData.toolName || toolData.name || previous?.toolName || 'tool';
+          const resolvedDisplayName: string =
+            typeof toolData.displayName === 'string' && toolData.displayName
+              ? toolData.displayName
+              : previous?.displayName || resolvedToolName;
           return {
             id: executionId,
             toolName: resolvedToolName,
@@ -3006,9 +3014,10 @@ export function useChatDialogController({
             (toolData.metadata?.requiresApproval as boolean) === true;
 
           const fallbackToolName = toolData.toolName || toolData.name || 'tool';
-          const fallbackDisplayName: string = typeof toolData.displayName === 'string' && toolData.displayName
-            ? toolData.displayName
-            : fallbackToolName;
+          const fallbackDisplayName: string =
+            typeof toolData.displayName === 'string' && toolData.displayName
+              ? toolData.displayName
+              : fallbackToolName;
           const baseRecord: ToolExecutionRecord = previous ?? {
             id: executionId,
             toolName: fallbackToolName,
@@ -3056,15 +3065,10 @@ export function useChatDialogController({
       }
 
       if (event.type === 'paused_action_created') {
-        if (ENABLE_SESSION_DEBUG_LOGS) {
-          sessionDebugLog(() => [
-            '📥 [ChatDialogController] Received paused_action_created SSE event:',
-            {
-              event,
-              sessionId: trackedSessionId,
-            },
-          ]);
-        }
+        console.log('📥 [ChatDialogController] Received paused_action_created SSE event:', {
+          eventData: event.data,
+          sessionId: trackedSessionId,
+        });
         if (!event.data || typeof event.data !== 'object') {
           console.warn('⚠️ [ChatDialogController] paused_action_created with invalid data:', event);
           return;
@@ -3088,15 +3092,13 @@ export function useChatDialogController({
           ]);
         }
         if (sessionEndedRef.current) {
-          if (ENABLE_SESSION_DEBUG_LOGS) {
-            sessionDebugLog(() => [
-              '⏭️ [ChatDialogController] Ignoring paused_action_created after session ended',
-              {
-                actionId: pausedAction.id,
-                sessionId: trackedSessionId,
-              },
-            ]);
-          }
+          console.log(
+            '⏭️ [ChatDialogController] Ignoring paused_action_created after session ended:',
+            {
+              actionId: pausedAction.id,
+              sessionId: trackedSessionId,
+            }
+          );
           return;
         }
         setPendingToolApproval(pausedAction);
@@ -3116,12 +3118,10 @@ export function useChatDialogController({
         }
 
         if (shownApprovalNotificationsRef.current.has(approvalId)) {
-          if (ENABLE_SESSION_DEBUG_LOGS) {
-            sessionDebugLog(() => [
-              '🔕 [ChatDialogController] Skipping duplicate notification for approval:',
-              approvalId,
-            ]);
-          }
+          console.log(
+            '🔕 [ChatDialogController] Skipping duplicate notification for approval:',
+            approvalId
+          );
           return;
         }
         shownApprovalNotificationsRef.current.add(approvalId);
@@ -3133,15 +3133,15 @@ export function useChatDialogController({
 
         if (window.electronAPI?.showNotification) {
           // Electron desktop app
-          if (ENABLE_SESSION_DEBUG_LOGS) {
-            sessionDebugLog(() => [
-              '📢 [ChatDialogController] Requesting desktop notification:',
-              {
-                title: notificationTitle,
-                body: notificationBody,
-              },
-            ]);
-          }
+          // Note: On macOS, notifications may not show as banners when the app is focused.
+          // They still go to Notification Center but won't appear as alerts.
+          const isWindowFocused = document.hasFocus();
+          console.log('📢 [ChatDialogController] Requesting desktop notification:', {
+            title: notificationTitle,
+            body: notificationBody,
+            approvalId,
+            isWindowFocused,
+          });
           window.electronAPI
             .showNotification({
               title: notificationTitle,
@@ -3149,20 +3149,10 @@ export function useChatDialogController({
               silent: false,
             })
             .then(result => {
-              if (ENABLE_SESSION_DEBUG_LOGS) {
-                sessionDebugLog(() => [
-                  '📢 [ChatDialogController] Notification result:',
-                  result,
-                ]);
-              }
+              console.log('📢 [ChatDialogController] Notification result:', result);
             })
             .catch(error => {
-              if (ENABLE_SESSION_DEBUG_LOGS) {
-                sessionDebugLog(() => [
-                  '📢 [ChatDialogController] Notification error:',
-                  error,
-                ]);
-              }
+              console.error('📢 [ChatDialogController] Notification error:', error);
             });
         } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
           // Web browser with permission granted - create notification with click handler
@@ -3193,6 +3183,13 @@ export function useChatDialogController({
                 notification.close();
               };
             }
+          });
+        } else {
+          // No notification API available
+          console.log('🔕 [ChatDialogController] No notification API available:', {
+            hasElectronAPI: !!window.electronAPI?.showNotification,
+            hasWebNotification: typeof Notification !== 'undefined',
+            webPermission: typeof Notification !== 'undefined' ? Notification.permission : 'N/A',
           });
         }
 

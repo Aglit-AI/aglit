@@ -17,11 +17,13 @@ routes = [
   # Push notification relay routes
   { pattern = "app.aglit.ai/api/push/*", zone_name = "aglit.ai" },
   # Anywhere Access chat routes
-{ pattern = "app.aglit.ai/chat*", zone_name = "aglit.ai" },
-{ pattern = "app.aglit.ai/remote-access/*", zone_name = "aglit.ai" },
-{ pattern = "app.aglit.ai/agents/*", zone_name = "aglit.ai" },
-# Apple Sign In callback (Apple POSTs form data here)
-{ pattern = "app.aglit.ai/auth/apple/callback", zone_name = "aglit.ai" }
+  { pattern = "app.aglit.ai/chat*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/remote-access/*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/agents/*", zone_name = "aglit.ai" },
+  # Apple Sign In callback (Apple POSTs form data here)
+  { pattern = "app.aglit.ai/auth/apple/callback", zone_name = "aglit.ai" },
+  # Agent Store routes (store.aglit.ai)
+  { pattern = "store.aglit.ai/*", zone_name = "aglit.ai" }
 ]
 
 [assets]
@@ -68,6 +70,18 @@ id = "4124fec10b344c7faf0a7c7236bd7d17"
 [[kv_namespaces]]
 binding = "SUBSCRIPTION_REGISTRY"
 id = "8b7cbaf8212d47cfa5841df12e3f057f"
+
+# Agent Store KV - stores agent archives, metadata, and index
+# Keys: agent-archive:{userId}:{agentId}, agent-info:{userId}:{agentId}, agent-index:{agentId}
+[[kv_namespaces]]
+binding = "AGENT_STORE"
+id = "dec161853df14bf9845976e24d824604"
+
+# Email to User ID mapping - internal lookup for OAuth flows
+# Keys: {normalizedEmail} -> internalUserId
+[[kv_namespaces]]
+binding = "EMAIL_TO_USER_ID"
+id = "a3b06746c2b44d8b88d8b332e29cd792"
 
 # Enable observability logs
 [observability]

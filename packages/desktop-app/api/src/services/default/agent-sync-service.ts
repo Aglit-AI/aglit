@@ -3,8 +3,8 @@ import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { inject, singleton } from 'tsyringe';
-import { getManagementApiBaseUrl } from '../../config/remote-config';
+import { delay, inject, singleton } from 'tsyringe';
+import { getManagementApiBaseUrl, getAgentStoreBaseUrl } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
 import {
   OAuthStorageHelper,
@@ -23,7 +23,6 @@ import {
 } from '@aglit-ai/types';
 import {
   buildSingleAgentArchive,
-  buildDefaultsArchive,
   serializeRecord,
   type AgentArchive,
 } from '@aglit-ai/published-agents';
@@ -33,22 +32,6 @@ import { BrowserProfileService } from '../profile/browser-profile-service';
 import { TerminalProfileService } from '../profile/terminal-profile-service';
 import { LocalToolsProviderService } from '../tool/local-tools-provider-service';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { PathManager } from '../../utils/path-manager';
-
-interface DefaultArchiveResult {
-  buffer: Buffer;
-  filename: string;
-  metadata: {
-    generatedAt: string;
-    counts: {
-      agents: number;
-      browserProfiles: number;
-      containerProfiles: number;
-      customTools: number;
-      toolDirectoriesIncluded: boolean;
-    };
-  };
-}
 
 export type DefaultAssetType = 'agents' | 'browsers' | 'containers' | 'tools';
 
@@ -93,9 +76,11 @@ export class AgentSyncService {
   }
 
   constructor(
+    @inject(delay(() => AgentManagementService))
     private readonly agentManagementService: AgentManagementService,
-    private readonly browserProfileService: BrowserProfileService,
-    private readonly terminalProfileService: TerminalProfileService,
+    @inject(BrowserProfileService) private readonly browserProfileService: BrowserProfileService,
+    @inject(TerminalProfileService) private readonly terminalProfileService: TerminalProfileService,
+    @inject(LocalToolsProviderService)
     private readonly localToolsProviderService: LocalToolsProviderService,
     @inject('StorageManager') private readonly storageManager: FileStorageManager
   ) {}
@@ -311,7 +296,10 @@ export class AgentSyncService {
     }
   }
 
-  private async restoreToolDirectoriesFromArchive(zip: AdmZip): Promise<void> {
+  private async restoreToolDirectoriesFromArchive(
+    zip: AdmZip,
+    importPrefix?: string
+  ): Promise<void> {
     const hasToolEntries = zip
       .getEntries()
       .some(entry => entry.entryName.startsWith('defaults/tools/directories/'));
@@ -327,7 +315,20 @@ export class AgentSyncService {
         const targetRoot = this.storageManager.getFullFilePath(['tools'], {
           ensureDirectory: true,
         });
-        await this.copyDirectory(extractedRoot, targetRoot);
+
+        // If we have an import prefix, copy tools to prefixed subdirectories
+        if (importPrefix) {
+          const toolDirs = await fsPromises.readdir(extractedRoot, { withFileTypes: true });
+          for (const toolDir of toolDirs) {
+            if (!toolDir.isDirectory()) continue;
+            const prefixedToolId = `${importPrefix}${toolDir.name}`;
+            const sourcePath = path.join(extractedRoot, toolDir.name);
+            const targetPath = path.join(targetRoot, prefixedToolId);
+            await this.copyDirectory(sourcePath, targetPath);
+          }
+        } else {
+          await this.copyDirectory(extractedRoot, targetRoot);
+        }
       }
     } catch (error) {
       console.warn('⚠️ [AgentSync] Failed to restore custom tool directories:', error);
@@ -336,24 +337,124 @@ export class AgentSyncService {
     }
   }
 
-  private sanitizeAgentForImport(agent: AgentConfig): AgentConfig {
+  /**
+   * Generates a unique prefix for imported resources to avoid conflicts.
+   * Format: imported:{agentId}:
+   */
+  private generateImportPrefix(agentId: string): string {
+    // Use short version of agent ID for the prefix (agent IDs are UUIDs)
+    const shortAgent = agentId.slice(0, 12);
+    return `imported:${shortAgent}:`;
+  }
+
+  /**
+   * Prefixes a resource ID for import, preserving null/undefined values.
+   */
+  private prefixResourceId(id: string | undefined, prefix: string): string | undefined {
+    if (!id) return id;
+    return `${prefix}${id}`;
+  }
+
+  /**
+   * Adds [Imported] prefix to a name, preserving original if already prefixed.
+   */
+  private prefixResourceName(name: string | undefined): string {
+    if (!name) return '[Imported] Unnamed';
+    if (name.startsWith('[Imported]')) return name;
+    return `[Imported] ${name}`;
+  }
+
+  private sanitizeAgentForImport(
+    agent: AgentConfig,
+    importPrefix: string,
+    importSource: { agentId: string; sourceUrl?: string }
+  ): AgentConfig {
     const clone = serializeRecord(agent);
+
     delete (clone as any).id;
     delete (clone as any).version;
     delete (clone as any).createdAt;
     delete (clone as any).updatedAt;
     delete (clone as any).deletedAt;
+
+    // Add [Imported] prefix to name
+    clone.name = this.prefixResourceName(clone.name);
+
+    // Update security config with prefixed profile IDs
+    if (clone.securityConfig) {
+      clone.securityConfig = {
+        ...clone.securityConfig,
+        browserProfileId: this.prefixResourceId(
+          clone.securityConfig.browserProfileId,
+          importPrefix
+        ),
+        terminalProfileId: this.prefixResourceId(
+          clone.securityConfig.terminalProfileId,
+          importPrefix
+        ),
+        desktopAppProfileId: this.prefixResourceId(
+          clone.securityConfig.desktopAppProfileId,
+          importPrefix
+        ),
+      };
+    }
+
+    // Add import source tracking
+    clone.importSource = {
+      agentId: importSource.agentId,
+      importedAt: new Date().toISOString(),
+      sourceUrl: importSource.sourceUrl,
+    };
+
     return clone;
   }
 
-  private async importAgentsFromArchive(zipBuffer: Buffer): Promise<AgentConfig[]> {
+  /**
+   * Parse import URL to extract agent ID.
+   * Store format: https://store.aglit.ai/agents/{agentId}
+   */
+  private parseImportUrl(url: string): { agentId: string } | null {
+    try {
+      const parsed = new URL(url);
+      const match = parsed.pathname.match(/^\/agents\/([^/]+)\/?$/);
+      if (match) {
+        return { agentId: match[1] };
+      }
+    } catch {
+      // Not a valid URL, try parsing as path
+      const match = url.match(/^\/agents\/([^/]+)\/?$/);
+      if (match) {
+        return { agentId: match[1] };
+      }
+    }
+    return null;
+  }
+
+  private async importAgentsFromArchive(
+    zipBuffer: Buffer,
+    sourceUrl?: string
+  ): Promise<AgentConfig[]> {
     const zip = new AdmZip(zipBuffer);
-    await this.restoreToolDirectoriesFromArchive(zip);
+
+    // Parse source URL to get agent ID for import prefix
+    const parsed = sourceUrl ? this.parseImportUrl(sourceUrl) : null;
+    const sourceAgentId = parsed?.agentId || 'unknown';
+    const importPrefix = this.generateImportPrefix(sourceAgentId);
+
+    // Restore tool directories with prefixed paths
+    await this.restoreToolDirectoriesFromArchive(zip, importPrefix);
+
+    // Import profiles from archive with prefixed IDs
+    await this.importProfilesFromArchive(zip, importPrefix);
+
     const parsedAgents = await this.createAgentsFromZip(zipBuffer);
     const createdAgents: AgentConfig[] = [];
 
     for (const agent of parsedAgents) {
-      const sanitized = this.sanitizeAgentForImport(agent);
+      const sanitized = this.sanitizeAgentForImport(agent, importPrefix, {
+        agentId: sourceAgentId,
+        sourceUrl,
+      });
       const created = await this.agentManagementService.createAgent({
         ...(sanitized as Omit<AgentConfig, 'id'> & { id?: string }),
       });
@@ -363,51 +464,82 @@ export class AgentSyncService {
     return createdAgents;
   }
 
-  private async writeJsonFile(targetPath: string, payload: unknown): Promise<void> {
-    await fsPromises.mkdir(path.dirname(targetPath), { recursive: true });
-    await fsPromises.writeFile(targetPath, JSON.stringify(payload, null, 2), 'utf8');
-  }
+  /**
+   * Import browser profiles, terminal profiles, and desktop app profiles from archive
+   * with prefixed IDs and [Imported] names.
+   */
+  private async importProfilesFromArchive(zip: AdmZip, importPrefix: string): Promise<void> {
+    // Import browser profiles
+    const browserEntry = zip.getEntry('defaults/browsers/browser-profiles.json');
+    if (browserEntry) {
+      try {
+        const profiles = JSON.parse(browserEntry.getData().toString('utf8'));
+        if (Array.isArray(profiles)) {
+          for (const profile of profiles) {
+            if (!profile?.id) continue;
+            const prefixedId = `${importPrefix}${profile.id}`;
+            const prefixedName = this.prefixResourceName(profile.name);
 
-  async exportDefaultsArchive(): Promise<DefaultArchiveResult> {
-    await this.agentManagementService.getAllAgents(true).catch(() => undefined);
-
-    const [agents, browserProfiles, containerProfiles, customTools] = await Promise.all([
-      this.collectAgents(),
-      this.collectBrowserProfiles(),
-      this.collectContainerProfiles(),
-      this.collectCustomTools(),
-    ]);
-
-    // Build the base archive using the shared builder
-    const archive = buildDefaultsArchive({
-      agents,
-      browserProfiles,
-      containerProfiles,
-      customTools,
-    });
-
-    // Add tool directories if they exist (desktop-app specific feature)
-    const toolsRoot = this.storageManager.getFullFilePath(['tools'], { ensureParent: false });
-    if (toolsRoot && fs.existsSync(toolsRoot)) {
-      const zip = new AdmZip(archive.buffer);
-      zip.addLocalFolder(toolsRoot, 'defaults/tools/directories');
-      archive.metadata.counts.toolDirectoriesIncluded = true;
-      zip.updateFile(
-        'defaults/metadata.json',
-        Buffer.from(JSON.stringify(archive.metadata, null, 2), 'utf8')
-      );
-      return {
-        buffer: zip.toBuffer(),
-        filename: archive.filename,
-        metadata: archive.metadata,
-      };
+            // Store browser profile with prefixed ID and name
+            await this.storageManager.put('browser-profiles', prefixedId, {
+              ...profile,
+              id: prefixedId,
+              name: prefixedName,
+            });
+          }
+        }
+      } catch (error) {
+        console.warn('⚠️ [AgentSync] Failed to import browser profiles:', error);
+      }
     }
 
-    return {
-      buffer: archive.buffer,
-      filename: archive.filename,
-      metadata: archive.metadata,
-    };
+    // Import terminal/container profiles
+    const containerEntry = zip.getEntry('defaults/containers/container-profiles.json');
+    if (containerEntry) {
+      try {
+        const profiles = JSON.parse(containerEntry.getData().toString('utf8'));
+        if (Array.isArray(profiles)) {
+          for (const profile of profiles) {
+            if (!profile?.id) continue;
+            const prefixedId = `${importPrefix}${profile.id}`;
+            const prefixedName = this.prefixResourceName(profile.name);
+
+            // Store container profile with prefixed ID and name
+            await this.storageManager.put('terminal-profiles', prefixedId, {
+              ...profile,
+              id: prefixedId,
+              name: prefixedName,
+            });
+          }
+        }
+      } catch (error) {
+        console.warn('⚠️ [AgentSync] Failed to import container profiles:', error);
+      }
+    }
+
+    // Import desktop app profiles
+    const desktopEntry = zip.getEntry('defaults/desktop-apps/desktop-app-profiles.json');
+    if (desktopEntry) {
+      try {
+        const profiles = JSON.parse(desktopEntry.getData().toString('utf8'));
+        if (Array.isArray(profiles)) {
+          for (const profile of profiles) {
+            if (!profile?.id) continue;
+            const prefixedId = `${importPrefix}${profile.id}`;
+            const prefixedName = this.prefixResourceName(profile.name);
+
+            // Store desktop app profile with prefixed ID and name
+            await this.storageManager.put('desktop-app-profiles', prefixedId, {
+              ...profile,
+              id: prefixedId,
+              name: prefixedName,
+            });
+          }
+        }
+      } catch (error) {
+        console.warn('⚠️ [AgentSync] Failed to import desktop app profiles:', error);
+      }
+    }
   }
 
   async createAgentsFromZip(zipBuffer: Buffer): Promise<AgentConfig[]> {
@@ -478,7 +610,10 @@ export class AgentSyncService {
     const validationResult = validateAgentInfo(agentInfo);
 
     if (!validationResult.valid) {
-      console.warn(`⚠️ [AgentSync] Agent info validation failed for ${agentId}:`, validationResult.errors);
+      console.warn(
+        `⚠️ [AgentSync] Agent info validation failed for ${agentId}:`,
+        validationResult.errors
+      );
       // Still return success for the archive, but log the validation failure
       return {
         userId,
@@ -571,13 +706,25 @@ export class AgentSyncService {
       resolvedUrl = this.buildAgentArchiveUrl(options.ownerId, options.agentId);
     }
 
-    const { accessToken } = await this.resolveAuthContext();
+    // Get access token if available (for user-owned agents), but don't fail if not available
+    // System-owned agents can be downloaded without auth
+    let accessToken: string | undefined;
+    try {
+      const authContext = await this.resolveAuthContext();
+      accessToken = authContext.accessToken;
+    } catch {
+      // No auth available - may still work for system-owned agents
+    }
+
     const fetch = await this.fetchPromise;
+    const headers: Record<string, string> = {};
+    if (accessToken) {
+      headers['Authorization'] = `Bearer ${accessToken}`;
+    }
+
     const response = await fetch(resolvedUrl, {
       method: 'GET',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
+      headers,
     });
 
     if (!response.ok) {
@@ -591,78 +738,30 @@ export class AgentSyncService {
       throw new Error(message || 'Failed to download agent archive.');
     }
 
+    // Validate content type before attempting to parse as ZIP
+    const contentType = response.headers.get('content-type') || '';
+    if (
+      !contentType.includes('application/zip') &&
+      !contentType.includes('application/octet-stream')
+    ) {
+      // Try to get error message from response body
+      const text = await response.text();
+      let errorMessage = 'Server returned unexpected content type';
+      try {
+        const json = JSON.parse(text);
+        errorMessage = json?.message || json?.error || errorMessage;
+      } catch {
+        if (text.length < 200) {
+          errorMessage = text || errorMessage;
+        }
+      }
+      throw new Error(
+        `${errorMessage} (expected ZIP archive, got ${contentType || 'unknown type'})`
+      );
+    }
+
     const arrayBuffer = await response.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
-    return this.importAgentsFromArchive(buffer);
-  }
-
-  async importDefaultsArchive(zipBuffer: Buffer) {
-    const workspaceRoot = PathManager.findWorkspaceRoot();
-    if (!workspaceRoot) {
-      throw new Error('Workspace root not found. Import is only supported in local development.');
-    }
-
-    const zip = new AdmZip(zipBuffer);
-    const generatedDir = path.join(
-      workspaceRoot,
-      'packages',
-      'types',
-      'src',
-      'defaults',
-      'generated'
-    );
-
-    const readJsonEntry = (entryName: string) => {
-      const entry = zip.getEntry(entryName);
-      if (!entry) return null;
-      try {
-        return JSON.parse(entry.getData().toString('utf8'));
-      } catch (error) {
-        throw new Error(
-          `Invalid JSON in ${entryName}: ${error instanceof Error ? error.message : error}`
-        );
-      }
-    };
-
-    const agents = readJsonEntry('defaults/agents/user-agents.json') ?? [];
-    const browsers = readJsonEntry('defaults/browsers/browser-profiles.json') ?? [];
-    const containers = readJsonEntry('defaults/containers/container-profiles.json') ?? [];
-    const tools = readJsonEntry('defaults/tools/custom-tools.json') ?? [];
-
-    await Promise.all([
-      this.writeJsonFile(path.join(generatedDir, 'agents.generated.json'), agents),
-      this.writeJsonFile(path.join(generatedDir, 'browser-profiles.generated.json'), browsers),
-      this.writeJsonFile(path.join(generatedDir, 'container-profiles.generated.json'), containers),
-      this.writeJsonFile(path.join(generatedDir, 'tools.generated.json'), tools),
-    ]);
-
-    const toolDirectoriesPrefix = 'defaults/tools/directories/';
-    const toolEntries = zip
-      .getEntries()
-      .filter(
-        entry =>
-          entry.entryName.startsWith(toolDirectoriesPrefix) &&
-          !entry.isDirectory &&
-          entry.entryName.length > toolDirectoriesPrefix.length
-      );
-
-    if (toolEntries.length > 0) {
-      const toolsRoot = this.storageManager.getFullFilePath(['tools'], { ensureDirectory: true });
-      for (const entry of toolEntries) {
-        const relativePath = entry.entryName.slice(toolDirectoriesPrefix.length);
-        const destination = path.join(toolsRoot, relativePath);
-        await fsPromises.mkdir(path.dirname(destination), { recursive: true });
-        await fsPromises.writeFile(destination, entry.getData());
-      }
-    }
-
-    return {
-      counts: {
-        agents: Array.isArray(agents) ? agents.length : 0,
-        browserProfiles: Array.isArray(browsers) ? browsers.length : 0,
-        containerProfiles: Array.isArray(containers) ? containers.length : 0,
-        customTools: Array.isArray(tools) ? tools.length : 0,
-      },
-    };
+    return this.importAgentsFromArchive(buffer, resolvedUrl);
   }
 }

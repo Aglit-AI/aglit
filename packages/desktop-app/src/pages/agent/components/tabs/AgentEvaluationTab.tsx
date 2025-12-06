@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { SessionConversation, Provider as SessionProvider } from '@aglit-ai/types';
+
 import { ChatDialog } from '../../../../components/chat/dialog/ChatDialog';
 import api from '../../../../hooks/api';
 import { Agent } from '../../../../stores/agentStore';
@@ -139,7 +140,6 @@ export function AgentEvaluation({
 
     const fetchEvaluations = async () => {
       try {
-        console.log('[AgentEvaluation] Fetching evaluations for agent:', agent.id);
         const data = await api.call<{
           evaluations: any[];
           summary?: { total: number; unaddressed: number; addressed: number };
@@ -147,7 +147,6 @@ export function AgentEvaluation({
           method: 'GET',
           path: `/agents/${agent.id}/evaluations?includeAddressed=true`,
         });
-        console.log('[AgentEvaluation] Received evaluation data:', data);
         setEvaluationData({
           evaluations: data.evaluations || [],
           summary: data.summary || { total: 0, unaddressed: 0, addressed: 0 },
@@ -162,11 +161,8 @@ export function AgentEvaluation({
                 path: `/chats/${evaluation.metadata.sessionId}/errors?agentId=${evaluation.metadata.agentId}`,
               });
               errorsMap[evaluation.id] = errorData;
-            } catch (error) {
-              console.warn(
-                `[AgentEvaluation] Failed to fetch errors for session ${evaluation.metadata.sessionId}:`,
-                error
-              );
+            } catch {
+              // Ignore errors fetching session errors
             }
           }
         }
@@ -180,15 +176,7 @@ export function AgentEvaluation({
   }, [agent?.id]);
 
   const evaluationEntries = useMemo(() => {
-    console.log(
-      '[AgentEvaluation] Building evaluation entries. Agent ID:',
-      agent?.id,
-      'Evaluation data:',
-      evaluationData
-    );
-
     if (!agent?.id || !evaluationData?.evaluations) {
-      console.log('[AgentEvaluation] No data available - returning empty array');
       return [] as EvaluationEntry[];
     }
 
@@ -394,8 +382,6 @@ export function AgentEvaluation({
       });
     });
 
-    console.log('[AgentEvaluation] Built', entries.length, 'evaluation entries');
-
     // TODO: Repalce with new data structures
     // chats
     //   .filter(chat => {
@@ -457,13 +443,6 @@ export function AgentEvaluation({
       const dateB = b.completedAt ? new Date(b.completedAt).getTime() : 0;
       return dateB - dateA;
     });
-
-    console.log(
-      `AgentEvaluation: Found ${entries.length} evaluation entries for agent ${agent.id}`
-    );
-    if (entries.length > 0) {
-      console.log('First entry:', entries[0]);
-    }
 
     return entries;
   }, [agent?.id, evaluationData, sessionErrors]);

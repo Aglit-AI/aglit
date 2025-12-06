@@ -1844,9 +1844,8 @@ async function initializeServices() {
       const browserService = container.resolve<BrowserService>(BrowserService);
       container.registerInstance('BrowserService', browserService);
 
-      const desktopAppProfileService = container.resolve<DesktopAppProfileService>(
-        DesktopAppProfileService
-      );
+      const desktopAppProfileService =
+        container.resolve<DesktopAppProfileService>(DesktopAppProfileService);
       container.registerInstance('DesktopAppProfileService', desktopAppProfileService);
 
       // Initialize and register WindowRecordingService
@@ -1871,8 +1870,10 @@ async function initializeServices() {
       const { TerminalBacklogService } = await import(
         '../api/src/services/core/terminal/terminal-backlog-service'
       );
-      const terminalSecurityService = container.resolve<InstanceType<typeof TerminalSecurityService>>(TerminalSecurityService);
-      const terminalBacklogService = container.resolve<InstanceType<typeof TerminalBacklogService>>(TerminalBacklogService);
+      const terminalSecurityService =
+        container.resolve<InstanceType<typeof TerminalSecurityService>>(TerminalSecurityService);
+      const terminalBacklogService =
+        container.resolve<InstanceType<typeof TerminalBacklogService>>(TerminalBacklogService);
       container.registerInstance('TerminalSecurityService', terminalSecurityService);
       container.registerInstance('TerminalBacklogService', terminalBacklogService);
 
@@ -1948,9 +1949,8 @@ async function initializeServices() {
       container.registerInstance(AgentManagementService, agentManagementService);
       console.log('✅ Agent management service initialized and agents loaded from disk');
 
-      const desktopAppSecurityService = container.resolve<DesktopAppSecurityService>(
-        DesktopAppSecurityService
-      );
+      const desktopAppSecurityService =
+        container.resolve<DesktopAppSecurityService>(DesktopAppSecurityService);
       container.registerInstance('DesktopAppSecurityService', desktopAppSecurityService);
 
       const allAgentIds = agentManagementService.getAllAgentIds();
@@ -2451,8 +2451,20 @@ async function initializeServices() {
       const taskService = container.resolve<TaskService>(TaskService);
       const taskScheduler = container.resolve(TaskSchedulerService);
       taskScheduler.start();
-      app?.on?.('before-quit', () => {
+      app?.on?.('before-quit', async () => {
+        console.log('🛑 [App] Shutting down services...');
         taskScheduler.stop();
+
+        // Shut down remote access resources (gateway proxies, tunnels, heartbeats)
+        try {
+          const remoteAccessService = container.resolve(RemoteAccessService);
+          await remoteAccessService.shutdown();
+        } catch (error) {
+          console.warn(
+            '⚠️ [App] Failed to shutdown remote access service:',
+            error instanceof Error ? error.message : error
+          );
+        }
       });
       const taskRouter = createTaskRouter({
         taskService,
@@ -3121,13 +3133,9 @@ async function initializeServices() {
 
               // Normalize to strings to avoid invalid payloads (e.g., objects/buffers)
               const normalizedTitle =
-                typeof title === 'string' && title.trim().length > 0
-                  ? title
-                  : 'Aglit AI';
+                typeof title === 'string' && title.trim().length > 0 ? title : 'Aglit AI';
               const normalizedBody =
-                typeof body === 'string' && body.trim().length > 0
-                  ? body
-                  : 'Message completed';
+                typeof body === 'string' && body.trim().length > 0 ? body : 'Message completed';
 
               // Check if notifications are supported
               if (!Notification.isSupported()) {
@@ -3223,7 +3231,10 @@ async function initializeServices() {
                 return { success: true };
               } catch (error) {
                 console.error('⚠️ [Main] Failed to show edit context menu:', error);
-                return { success: false, error: error instanceof Error ? error.message : String(error) };
+                return {
+                  success: false,
+                  error: error instanceof Error ? error.message : String(error),
+                };
               }
             }
           );
@@ -4331,6 +4342,38 @@ async function handleDeepLink(url: string): Promise<void> {
 
   try {
     const parsed = new URL(url);
+
+    // Handle agent import: aglit-ai://agents/{agentId}
+    // URL could be aglit-ai://agents/xxx or aglit-ai:///agents/xxx
+    const agentMatch =
+      parsed.pathname.match(/^\/?agents\/([^/]+)\/?$/) ||
+      (parsed.host === 'agents' && parsed.pathname.match(/^\/?([^/]+)\/?$/));
+    if (parsed.host === 'agents' || agentMatch) {
+      let agentId: string | null = null;
+
+      if (agentMatch) {
+        agentId = agentMatch[1];
+      } else if (parsed.host === 'agents') {
+        // aglit-ai://agents/xxx format (host is 'agents')
+        const parts = parsed.pathname.split('/').filter(Boolean);
+        if (parts.length >= 1) {
+          agentId = parts[0];
+        }
+      }
+
+      if (agentId) {
+        console.log(`🤖 [DeepLink] Agent import requested - agentId: ${agentId}`);
+
+        // Focus main window and navigate to agent import
+        if (mainWindow) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.focus();
+          // Send event to renderer to handle agent import
+          mainWindow.webContents.send('deep-link-agent-import', { agentId });
+        }
+        return;
+      }
+    }
 
     // Handle OAuth callback: aglit-ai://oauth/apple/callback?apple_id_token=...
     if (

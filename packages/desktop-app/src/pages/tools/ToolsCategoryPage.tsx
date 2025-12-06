@@ -14,11 +14,14 @@ import {
   Code,
   Copy,
   FileText,
+  Earth as Globe,
   History,
+  Monitor,
   Play,
   Plus,
   Shield,
   SlidersHorizontal,
+  Terminal as TerminalIcon,
   Trash2,
 } from 'lucide-react';
 
@@ -290,6 +293,34 @@ const isSystemTool = (tool: ToolListItem): boolean => {
   return false;
 };
 
+// Tool type icons with colors matching the web app
+const TOOL_TYPE_ICONS: Record<ToolTypeTag, React.ReactNode> = {
+  Browser: <Globe className="h-4 w-4 text-blue-400" />,
+  Terminal: <TerminalIcon className="h-4 w-4 text-green-400" />,
+  App: <Monitor className="h-4 w-4 text-purple-400" />,
+};
+
+/**
+ * Get the icon for a tool based on its type/provider
+ */
+const getToolTypeIcon = (tool: ToolListItem): React.ReactNode => {
+  const providerKey = getFirstPartyProviderKey(tool);
+  if (providerKey) {
+    const tag = normalizeToToolTypeTag(providerKey);
+    return TOOL_TYPE_ICONS[tag];
+  }
+  // Fallback based on categories
+  const categories = tool.categories ?? [];
+  for (const cat of categories) {
+    const normalized = (cat ?? '').toLowerCase();
+    if (normalized.includes('browser')) return TOOL_TYPE_ICONS.Browser;
+    if (normalized.includes('terminal') || normalized.includes('shell'))
+      return TOOL_TYPE_ICONS.Terminal;
+    if (normalized.includes('app') || normalized.includes('desktop')) return TOOL_TYPE_ICONS.App;
+  }
+  return TOOL_TYPE_ICONS.App; // Default
+};
+
 // Returns a default category string for creating new tools
 const resolveDefaultCategoryForPage = (pageCategory: ToolsPageCategory): string => {
   switch (pageCategory) {
@@ -366,6 +397,7 @@ const createExtendedTool = (
     description,
     createdAt,
     tags: tagsWithFallback,
+    icon: overrides.icon ?? getToolTypeIcon(tool),
   } as ExtendedToolListItem;
 
   return merged;
@@ -400,11 +432,7 @@ const parseJsonMaybe = (value?: string) => {
 
   try {
     return JSON.parse(trimmed);
-  } catch (error) {
-    console.warn(
-      'Unable to parse JSON string for tool enhancement prompt, returning raw text.',
-      error
-    );
+  } catch {
     return trimmed;
   }
 };
@@ -1039,8 +1067,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         TOOL_SESSION_STORAGE_KEY,
         JSON.stringify(toolSessionIdsRef.current)
       );
-    } catch (error) {
-      console.warn('[ToolsPage] Failed to persist tool session ids:', error);
+    } catch {
+      // Ignore localStorage errors
     }
   }, []);
 
@@ -1056,8 +1084,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
           toolSessionIdsRef.current = parsed as Record<string, string>;
         }
       }
-    } catch (error) {
-      console.warn('[ToolsPage] Failed to load persisted tool session ids:', error);
+    } catch {
+      // Ignore localStorage errors
     }
   }, []);
 
@@ -1223,11 +1251,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         'Session context: this is the current tool configuration the user is editing. Use it as the reference when proposing changes.',
         prettyJson(contextPayload),
       ].join('\n\n');
-    } catch (error) {
-      console.warn(
-        '⚠️ [ToolsCategoryPage] Failed to serialize tool context for builder session:',
-        error
-      );
+    } catch {
       return null;
     }
   }, [selectedTool, detailsFormData, formState, currentMeta, getBuilderCategoryForTool]);
@@ -1808,16 +1832,13 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
     try {
       // Immediately save to backend to get a real ID
-      console.log('[handleCreateTool] Sending payload:', payload);
       const data: any = await api.call({
         method: 'POST',
         path: '/user/tools',
         body: payload,
       });
-      console.log('[handleCreateTool] Received response:', data);
 
       const savedTool = ToolBuilderService.mapCustomTool(data as CustomToolApiModel);
-      console.log('[handleCreateTool] Mapped tool:', savedTool);
 
       const metadataSessionId =
         savedTool.metadata && typeof savedTool.metadata === 'object'
@@ -1843,11 +1864,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         createdTimestamp
       );
 
-      console.log('[handleCreateTool] Adding tool to state:', extendedSavedTool);
       setTools(prev => {
-        console.log('[handleCreateTool] Previous tools:', prev.length);
         const newTools = [extendedSavedTool, ...prev].sort(ToolBuilderService.sortTools);
-        console.log('[handleCreateTool] New tools:', newTools.length);
         return newTools;
       });
       setSelectedToolId(extendedSavedTool.id);
@@ -2222,27 +2240,15 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   };
 
   const handleCombinedSave = async () => {
-    console.log('[handleCombinedSave] Starting save...', {
-      hasDetailsChanges,
-      hasChanges,
-      selectedTool: selectedTool?.id,
-      detailsFormData,
-      formState,
-    });
-
     // Save details if there are changes
     if (hasDetailsChanges) {
-      console.log('[handleCombinedSave] Calling handleDetailsSave...');
       await handleDetailsSave();
     }
 
     // Save tools if there are changes
     if (hasChanges) {
-      console.log('[handleCombinedSave] Calling handleSave...');
       await handleSave();
     }
-
-    console.log('[handleCombinedSave] Save complete');
   };
 
   const handleCombinedRevert = async () => {
@@ -2269,17 +2275,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     sessionId?: string
   ) => {
     const invocationName = tool.id;
-    console.log(
-      'Executing tool:',
-      invocationName,
-      `(${tool.displayName || tool.name || tool.id})`,
-      'with params:',
-      parameters,
-      'browser profile:',
-      browserProfileId,
-      'container profile:',
-      containerProfileId
-    );
 
     try {
       // Use root agent to execute the tool

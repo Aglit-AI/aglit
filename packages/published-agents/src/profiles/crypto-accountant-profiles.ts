@@ -13,8 +13,7 @@ export const BLOCKCHAIN_SANDBOX_BROWSER_PROFILE = {
   id: CRYPTO_ACCOUNTANT_PROFILE_IDS.browserProfile,
   slug: 'blockchain-sandbox',
   name: 'Blockchain Explorer Sandbox',
-  description:
-    'Restricted to major blockchain explorers for cryptocurrency research and analysis.',
+  description: 'Restricted to major blockchain explorers for cryptocurrency research and analysis.',
   version: 1,
   settings: {
     securitySettings: {
@@ -61,6 +60,11 @@ export const SESSION_HOME_READONLY_TERMINAL_PROFILE = {
   description: 'A terminal environment with read-only access to the session home directory.',
   version: 1,
   settings: {
+    securitySettings: {
+      allowedReadDirectories: ['${session}', '${workspace}'],
+      allowedWriteDirectories: ['${session}'],
+      allowedCommands: ['ls', 'cat', 'head', 'tail', 'grep', 'find', 'wc', 'pwd', 'echo'],
+    },
     metadata: {
       managed: true,
       categories: ['Default'],

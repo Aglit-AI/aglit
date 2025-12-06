@@ -21,6 +21,7 @@ import { useToastStore } from './hooks/useToast';
 import { useSubscriptionSync } from './hooks/useUser';
 import { HomePage } from './pages/HomePage';
 import { AgentsPage } from './pages/agent/AgentsPage';
+import { AppsPage } from './pages/apps/AppsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
 import { SecuritySessionsPage } from './pages/security/SecuritySessionsPage';
@@ -96,6 +97,8 @@ export default function App() {
         return '/tools/mcps';
       case 'security-sessions':
         return '/security/sessions';
+      case 'apps':
+        return '/apps';
       case 'browser':
         return '/browser';
       case 'container':
@@ -166,6 +169,25 @@ export default function App() {
 
   // Subscription sync
   const { syncNow } = useSubscriptionSync();
+
+  const setPendingAgentImport = usePageStore(state => state.setPendingAgentImport);
+
+  // Handle agent import deep links (aglit-ai://agents/{agentId})
+  useEffect(() => {
+    if (!isDesktop) return;
+
+    const electronAPI = (window as any).electronAPI;
+    if (!electronAPI?.onAgentImport) return;
+
+    const cleanup = electronAPI.onAgentImport((data: { agentId: string }) => {
+      console.log('🤖 [App] Agent import deep link received:', data);
+      // Store the pending import and navigate to agents page
+      setPendingAgentImport(data);
+      setCurrentView('agents');
+    });
+
+    return cleanup;
+  }, [isDesktop, setPendingAgentImport, setCurrentView]);
 
   const findEditableElement = useCallback((target: EventTarget | null): HTMLElement | null => {
     if (!(target instanceof HTMLElement)) {
@@ -784,6 +806,11 @@ export default function App() {
                     {currentView === 'security-sessions' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <SecuritySessionsPage />
+                      </div>
+                    )}
+                    {currentView === 'apps' && (
+                      <div className="absolute inset-0 animate-page-transition">
+                        <AppsPage />
                       </div>
                     )}
                     {currentView === 'browser' && (

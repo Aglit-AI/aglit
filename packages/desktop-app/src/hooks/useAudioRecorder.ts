@@ -65,7 +65,6 @@ export function useAudioRecorder(): UseAudioRecorderResult {
 
       mediaRecorder.start();
       setRecordingState('recording');
-      console.log('🎤 Recording started');
     } catch (err: any) {
       console.error('❌ Failed to start recording:', err);
       setError(err.message || 'Failed to access microphone');
@@ -95,7 +94,6 @@ export function useAudioRecorder(): UseAudioRecorderResult {
         mediaRecorderRef.current = null;
         chunksRef.current = [];
 
-        console.log('🎤 Recording stopped, blob size:', blob.size);
         resolve(blob);
       };
 
@@ -118,7 +116,6 @@ export function useAudioRecorder(): UseAudioRecorderResult {
     chunksRef.current = [];
     setRecordingState('idle');
     setError(null);
-    console.log('🎤 Recording cancelled');
   }, []);
 
   const setProcessing = useCallback(() => {

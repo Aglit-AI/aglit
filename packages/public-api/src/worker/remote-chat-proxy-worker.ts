@@ -24,6 +24,7 @@ type AuthenticatedUser = {
 
 interface RemoteChatEnv {
   USER_REGISTRY: KVNamespace;
+  EMAIL_TO_USER_ID: KVNamespace;
   USER_TUNNELS: KVNamespace;
   USER_SESSIONS: KVNamespace;
   ENVIRONMENT: string;
@@ -1009,7 +1010,7 @@ const respondWithError = (c: HonoRequestContext, content: ErrorPageContent, nonc
 const createScopedServiceMiddleware = (): MiddlewareHandler => {
   return async (c, next) => {
     const env = getRemoteEnv(c);
-    const userService = new UserInformationService(env.USER_REGISTRY);
+    const userService = new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID);
     const authService = new AuthorizationService(env.USER_SESSIONS);
     c.set('userService', userService);
     c.set('authService', authService);

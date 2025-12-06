@@ -159,7 +159,6 @@ const isRemoteChatEnv = (): boolean => {
 const loadAgentsFromBackend = async (): Promise<Agent[]> => {
   // Skip loading in remote chat mode - agent config is injected
   if (isRemoteChatEnv()) {
-    console.log('[AgentStore] Remote chat mode detected, skipping agent list load');
     return [];
   }
 

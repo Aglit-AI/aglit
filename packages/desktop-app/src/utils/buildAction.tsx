@@ -8,7 +8,12 @@ interface BuildActionOptions {
   disabled?: boolean;
   loading?: boolean;
   onClick: () => void;
+  /** Tooltip shown when button is disabled */
+  disabledTooltip?: string;
 }
+
+/** Default tooltip for system default profiles */
+export const SYSTEM_DEFAULT_TOOLTIP = "Can't edit system defaults";
 
 /**
  * Helper to create a consistently styled "Build" action button
@@ -20,6 +25,7 @@ export function createBuildAction({
   disabled = false,
   loading = false,
   onClick,
+  disabledTooltip = SYSTEM_DEFAULT_TOOLTIP,
 }: BuildActionOptions): ActionConfig {
   return {
     id,
@@ -30,5 +36,6 @@ export function createBuildAction({
     disabled,
     loading,
     onClick,
+    tooltip: disabled ? disabledTooltip : undefined,
   };
 }

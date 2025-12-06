@@ -4,7 +4,7 @@ import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
-import React, { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   AgentAsset,
@@ -16,12 +16,10 @@ import {
   Provider,
   SessionConversation,
   ToolName,
-  normalizeProviderInput,
-} from '@aglit-ai/types';
-import {
   filterExamplePhrasesByTags,
   normalizeExamplePhrase,
   normalizeExamplePhraseList,
+  normalizeProviderInput,
 } from '@aglit-ai/types';
 import {
   BookOpen,
@@ -30,7 +28,6 @@ import {
   Copy,
   DownloadCloud,
   MessageSquare,
-  Plug,
   Plus,
   Settings,
   Share2,
@@ -71,6 +68,7 @@ import { useAllTools } from '../../hooks/useUser';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import type { Agent } from '../../stores/agentStore';
 import { useAgentStore } from '../../stores/agentStore';
+import { usePageStore } from '../../stores/pageStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { MCPTool } from '../../types/toolTypes';
 import { generateDefaultAgentName } from '../../utils/agentName';
@@ -79,7 +77,6 @@ import { ToolTestModal } from '../tools/ToolTestModal';
 import { PublishConfiguratorDialog } from './components/shared/PublishConfiguratorDialog';
 import { PublishModal } from './components/shared/PublishModal';
 import { AgentEvaluation } from './components/tabs/AgentEvaluationTab';
-import { ConnectorsTab } from './components/tabs/ConnectorsTab';
 import { DetailsTab } from './components/tabs/DetailsTab';
 import { PublishingTab } from './components/tabs/PublishingTab';
 import { SecurityTab } from './components/tabs/SecurityTab';
@@ -392,15 +389,6 @@ const shouldHideAgent = (_agent: Agent | AgentConfig | undefined | null): boolea
 
 const MAX_TOOL_TIMEOUT_SECONDS = 1800;
 
-interface ConnectorsTabContentProps {
-  item: Agent;
-  onLaunchAgent: (agentId: string, message?: string) => void;
-}
-
-const ConnectorsTabContent = ({ item, onLaunchAgent }: ConnectorsTabContentProps) => (
-  <ConnectorsTab item={item as any} onLaunchAgent={onLaunchAgent} />
-);
-
 interface PublishingTabContentProps {
   onOpenPublishDialog: () => void;
   onPublishLocalAgent: () => void;
@@ -414,6 +402,9 @@ interface PublishingTabContentProps {
   onOpenPublicChatUrl: () => void;
   copiedPublicChatUrl: boolean;
   agentId?: string | null;
+  // Connectors props
+  item: Agent;
+  onLaunchAgent: (agentId: string, message?: string) => void;
 }
 
 const PublishingTabContent = ({
@@ -429,6 +420,8 @@ const PublishingTabContent = ({
   onOpenPublicChatUrl,
   copiedPublicChatUrl,
   agentId,
+  item,
+  onLaunchAgent,
 }: PublishingTabContentProps) => (
   <PublishingTab
     onOpenPublishDialog={onOpenPublishDialog}
@@ -443,6 +436,8 @@ const PublishingTabContent = ({
     onOpenPublicChatUrl={onOpenPublicChatUrl}
     copiedPublicChatUrl={copiedPublicChatUrl}
     agentId={agentId}
+    agent={item as any}
+    onLaunchAgent={onLaunchAgent}
   />
 );
 
@@ -520,6 +515,10 @@ export function AgentsPage() {
   const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConfig);
   const setAgentAssets = useAgentStore(state => state.setAgentAssets);
 
+  // Pending agent import from deep link
+  const pendingAgentImport = usePageStore(state => state.pendingAgentImport);
+  const setPendingAgentImport = usePageStore(state => state.setPendingAgentImport);
+
   // Count agents by category
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -562,13 +561,23 @@ export function AgentsPage() {
     const start = performance.now();
     const mapped = filteredBackendAgents.map(agent => {
       const { tags: _unusedTags, toolIds, ...rest } = agent;
-      const categoryTags = (agent.categories || [])
+      const categoryTags: Array<{ id: string; name: string; color?: string }> = (
+        agent.categories || []
+      )
         .filter(category => category !== 'Default') // Don't show Default as a badge
         .map(category => ({
           id: category,
           name: category,
-          color: undefined,
         }));
+
+      // Add "Imported" badge for imported agents
+      if (agent.importSource) {
+        categoryTags.unshift({
+          id: 'imported',
+          name: 'Imported',
+          color: 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300',
+        });
+      }
 
       return {
         ...rest,
@@ -726,8 +735,7 @@ export function AgentsPage() {
         'Session context: this is the current agent configuration the user is editing. Use it as the source of truth when proposing changes.',
         serialized,
       ].join('\n\n');
-    } catch (error) {
-      console.warn('⚠️ [AgentsPage] Failed to serialize agent context for session init:', error);
+    } catch {
       return null;
     }
   }, [current]);
@@ -793,11 +801,6 @@ export function AgentsPage() {
   const prevApprovalStateRef = useRef<boolean | null>(null);
   const prevReasonStateRef = useRef<boolean | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
-  const [isExportingDefaults, setIsExportingDefaults] = useState(false);
-  const [isImportingDefaults, setIsImportingDefaults] = useState(false);
-  const defaultsFileInputRef = useRef<HTMLInputElement | null>(null);
-  const isDefaultsActionBusy = isExportingDefaults || isImportingDefaults;
-  const isDevEnvironment = import.meta.env.DEV;
 
   // Derived state for save-related variables
   const saveLoading = saveStatus === 'saving';
@@ -878,6 +881,21 @@ export function AgentsPage() {
   const [isLocalPublishLoading, setIsLocalPublishLoading] = useState(false);
   const [isLocalUnpublishLoading, setIsLocalUnpublishLoading] = useState(false);
   const [localPublishStates, setLocalPublishStates] = useState<Record<string, boolean>>({});
+
+  // Get the agent store URL from environment
+  const agentStoreUrl = import.meta.env.VITE_AGENT_STORE_URL || 'https://store.aglit.ai';
+
+  // Handle pending agent import from deep link (aglit-ai://agents/{agentId})
+  useEffect(() => {
+    if (pendingAgentImport) {
+      const { agentId } = pendingAgentImport;
+      // Use configured store URL - no user ID prefix since agent IDs are UUIDs
+      const importUrlValue = `${agentStoreUrl}/agents/${agentId}`;
+      setImportUrl(importUrlValue);
+      setShowImportDialog(true);
+      setPendingAgentImport(null);
+    }
+  }, [pendingAgentImport, setPendingAgentImport, agentStoreUrl]);
 
   const serverPortHint = useMemo(() => {
     if (typeof window !== 'undefined') {
@@ -1058,28 +1076,29 @@ export function AgentsPage() {
     let normalizedUrl: string | null = null;
     try {
       const parsed = new URL(downloadUrl);
-      if (parsed.protocol !== 'https:') {
+
+      // Allow https in production, http for localhost in dev
+      const isLocalDev = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+      if (parsed.protocol !== 'https:' && !(isLocalDev && parsed.protocol === 'http:')) {
         throw new Error('Only https:// links are supported.');
       }
 
-      if (parsed.hostname !== 'app.aglit.ai') {
-        throw new Error('Only app.aglit.ai download links are allowed.');
+      // Allow store.aglit.ai or localhost for dev
+      const isValidHost = parsed.hostname === 'store.aglit.ai' || isLocalDev;
+      if (!isValidHost) {
+        throw new Error('Only store.aglit.ai download links are allowed.');
       }
 
+      // Parse /agents/<agent-id> format
       const pathSegments = parsed.pathname.replace(/\/+$/, '').split('/').filter(Boolean);
-      if (
-        pathSegments.length !== 4 ||
-        pathSegments[0] !== 'users' ||
-        pathSegments[2] !== 'agents' ||
-        !pathSegments[1] ||
-        !pathSegments[3]
-      ) {
-        throw new Error(
-          'Download URL must match https://app.aglit.ai/users/<user-id>/agents/<agent-id>.'
-        );
+      if (pathSegments.length !== 2 || pathSegments[0] !== 'agents' || !pathSegments[1]) {
+        throw new Error('Download URL must match https://store.aglit.ai/agents/<agent-id>.');
       }
 
-      normalizedUrl = `https://app.aglit.ai/users/${pathSegments[1]}/agents/${pathSegments[3]}`;
+      const agentId = pathSegments[1];
+      normalizedUrl = isLocalDev
+        ? `http://${parsed.host}/agents/${agentId}`
+        : `https://store.aglit.ai/agents/${agentId}`;
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'Invalid download URL. Please check the format.';
@@ -1172,7 +1191,12 @@ export function AgentsPage() {
 
     setIsLocalPublishLoading(true);
     try {
-      const response = await api.call<{ success: boolean; shareUrl?: string; pageUrl?: string; userId?: string }>({
+      const response = await api.call<{
+        success: boolean;
+        shareUrl?: string;
+        pageUrl?: string;
+        userId?: string;
+      }>({
         method: 'POST',
         path: `/agents/${current.id}/publish/local`,
       });
@@ -1321,6 +1345,11 @@ export function AgentsPage() {
       };
     }
   }, []);
+
+  // Fetch system default provider on mount so it reflects actual user setting
+  useEffect(() => {
+    fetchPreferredProvider();
+  }, [fetchPreferredProvider]);
 
   useEffect(() => {
     if (!pendingNavigation) {
@@ -2339,92 +2368,6 @@ export function AgentsPage() {
     [applyAgentBuilderSessionContext, current, fetchPreferredProvider, isSystemAgent, toast]
   );
 
-  const handleExportDefaults = useCallback(async () => {
-    setIsExportingDefaults(true);
-    try {
-      const response = await api.call<Response>({
-        method: 'GET',
-        path: '/agents/default-sync',
-        rawResponse: true,
-      });
-
-      if (!(response instanceof Response)) {
-        throw new Error('Unexpected response type');
-      }
-
-      if (!response.ok) {
-        const text = await response.text();
-        throw new Error(text || 'Failed to generate defaults package');
-      }
-
-      const blob = await response.blob();
-      const disposition = response.headers.get('content-disposition') || '';
-      const filenameMatch = disposition.match(/filename\*?=(?:UTF-8'')?("?)([^";]+)\1/i);
-      let filename = `aglit-defaults-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`;
-      if (filenameMatch) {
-        try {
-          filename = decodeURIComponent(filenameMatch[2]);
-        } catch {
-          filename = filenameMatch[2];
-        }
-      }
-
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
-      toast.success('Exported defaults package.');
-    } catch (error) {
-      console.error('❌ [AgentsPage] Failed to export defaults:', error);
-      const message =
-        error instanceof Error && error.message ? error.message : 'Failed to export defaults.';
-      toast.error(message);
-    } finally {
-      setIsExportingDefaults(false);
-    }
-  }, [toast]);
-
-  const handleImportDefaultsClick = useCallback(() => {
-    defaultsFileInputRef.current?.click();
-  }, []);
-
-  const handleDefaultsFileChange = useCallback(
-    async (event: ChangeEvent<HTMLInputElement>) => {
-      const file = event.target.files?.[0];
-      if (!file) {
-        return;
-      }
-      setIsImportingDefaults(true);
-      try {
-        const formData = new FormData();
-        formData.append('defaults', file);
-        await api.call({
-          method: 'POST',
-          path: '/agents/default-sync',
-          body: formData,
-          isFormData: true,
-        });
-        toast.success('Imported defaults package.');
-        void refetchAgents();
-      } catch (error) {
-        console.error('❌ [AgentsPage] Failed to import defaults:', error);
-        const message =
-          error instanceof Error && error.message ? error.message : 'Failed to import defaults.';
-        toast.error(message);
-      } finally {
-        setIsImportingDefaults(false);
-        if (event.target) {
-          event.target.value = '';
-        }
-      }
-    },
-    [refetchAgents, toast]
-  );
-
   const handleTestTool = useCallback((tool: MCPTool) => {
     openToolTestModal(tool);
   }, []);
@@ -2554,29 +2497,6 @@ export function AgentsPage() {
         })),
       },
     ];
-    if (isDevEnvironment) {
-      baseActions.push({
-        id: 'manage-defaults',
-        label: current.isDefault ? 'Update Default' : 'Create Default',
-        variant: 'secondary',
-        size: 'md',
-        icon: <Copy size={16} />,
-        onClick: handleExportDefaults,
-        loading: isDefaultsActionBusy,
-        dropdownActions: [
-          {
-            id: 'export-defaults',
-            label: 'Export defaults zip',
-            onClick: handleExportDefaults,
-          },
-          {
-            id: 'import-defaults',
-            label: 'Import defaults zip',
-            onClick: handleImportDefaultsClick,
-          },
-        ],
-      });
-    }
     return baseActions;
   }, [
     current,
@@ -2586,10 +2506,6 @@ export function AgentsPage() {
     builderUpdateExamplePhrases,
     isSystemAgent,
     currentAgentStatus,
-    handleExportDefaults,
-    handleImportDefaultsClick,
-    isDefaultsActionBusy,
-    isDevEnvironment,
   ]);
 
   // Footer actions configuration
@@ -2678,22 +2594,14 @@ export function AgentsPage() {
         },
       },
       {
-        id: 'connectors',
-        label: 'Connectors',
-        icon: <Plug size={16} />,
-        component: ConnectorsTabContent,
-        statusIndicator: connectorsOnline ? renderTabOnlineIndicator() : undefined,
-        additionalProps: {
-          onLaunchAgent: handleLaunchAgent,
-        },
-      },
-      {
         id: 'publishing',
         label: 'Publishing',
         icon: <Share2 size={16} />,
         component: PublishingTabContent,
         statusIndicator:
-          isRemoteChatPublished || hasLocalAgentPublish ? renderTabOnlineIndicator() : undefined,
+          isRemoteChatPublished || hasLocalAgentPublish || connectorsOnline
+            ? renderTabOnlineIndicator()
+            : undefined,
         additionalProps: {
           onOpenPublishDialog: handleOpenPublishDialog,
           onPublishLocalAgent: handleLocalAgentPublish,
@@ -2707,6 +2615,7 @@ export function AgentsPage() {
           onOpenPublicChatUrl: handleOpenUrl,
           copiedPublicChatUrl: copiedUrl,
           agentId: current?.id ?? null,
+          onLaunchAgent: handleLaunchAgent,
         },
       },
       {
@@ -2808,14 +2717,6 @@ export function AgentsPage() {
 
   return (
     <div className="h-full">
-      <input
-        ref={defaultsFileInputRef}
-        type="file"
-        accept=".zip"
-        className="hidden"
-        onChange={handleDefaultsFileChange}
-      />
-
       <SearchListLayout selectedId={currentAgentId} onBack={() => setCurrentAgent(null)}>
         <SearchList
           items={filteredAgents}

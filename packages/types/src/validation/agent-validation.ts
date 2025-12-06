@@ -5,7 +5,15 @@
  * Used by both public-api and desktop-app to ensure consistent security.
  */
 
-import type { AgentAsset, AgentExamplePhrase, AgentConfigReference } from '../generated/agent-interface';
+import type {
+  AgentAsset,
+  AgentExamplePhrase,
+  AgentConfigReference,
+} from '../generated/agent-interface';
+import {
+  validateToolId as validateToolIdFormat,
+  MAX_TOOL_ID_LENGTH as TOOL_ID_MAX_LENGTH,
+} from './tool-validation';
 
 export interface AgentValidationError {
   field: string;
@@ -27,6 +35,11 @@ export interface PublishableProfileSummary {
   name: string;
   description?: string;
   allowedOrigins?: string[]; // Only for browser profiles
+  allowedAppIds?: string[]; // Only for desktop app profiles
+  // Terminal/container profile fields
+  allowedCommands?: string[];
+  allowedReadDirectories?: string[];
+  allowedWriteDirectories?: string[];
 }
 
 /**
@@ -40,9 +53,7 @@ export interface PublishableAgentInfo
     | 'name'
     | 'shortDescription'
     | 'systemPrompt'
-    | 'toolIds'
     | 'categories'
-    | 'assets'
     | 'provider'
     | 'model'
     | 'startDirectory'
@@ -50,6 +61,10 @@ export interface PublishableAgentInfo
   > {
   /** Agent identifier (maps to AgentConfigReference.id) */
   agentId: string;
+  /** Tool IDs the agent can use (optional for publishable info) */
+  toolIds?: string[];
+  /** Assets without URI for security - only metadata is exposed */
+  assets?: PublishableAsset[];
   /** Example phrases for using the agent */
   examplePhrases?: AgentExamplePhrase[];
   /** Security profile IDs */
@@ -77,7 +92,7 @@ const MAX_AGENT_ID_LENGTH = 128;
 const MAX_NAME_LENGTH = 256;
 const MAX_SHORT_DESCRIPTION_LENGTH = 500;
 const MAX_SYSTEM_PROMPT_LENGTH = 50000;
-const MAX_TOOL_ID_LENGTH = 128;
+// Note: Tool ID length is imported from tool-validation.ts (TOOL_ID_MAX_LENGTH = 50)
 const MAX_TOOL_COUNT = 200;
 const MAX_EXAMPLE_PHRASE_LENGTH = 50;
 const MAX_EXAMPLE_COUNT = 20;
@@ -310,14 +325,24 @@ export function validateAgentInfo(info: Partial<PublishableAgentInfo>): AgentVal
   );
   if (systemPromptError) errors.push(systemPromptError);
 
-  // Tool IDs
+  // Tool IDs - validate format (p1_, custom_, mcp_ prefixes with Go-like naming)
   if (info.toolIds) {
     const toolErrors = validateStringArray(
       info.toolIds,
       'toolIds',
-      MAX_TOOL_ID_LENGTH,
+      TOOL_ID_MAX_LENGTH,
       MAX_TOOL_COUNT,
-      (value, i) => validateIdentifier(value, `toolIds[${i}]`, MAX_TOOL_ID_LENGTH, false)
+      (value, i) => {
+        const result = validateToolIdFormat(value);
+        if (!result.valid) {
+          return {
+            field: `toolIds[${i}]`,
+            message: result.error || 'Invalid tool ID format',
+            code: 'INVALID_FORMAT' as const,
+          };
+        }
+        return null;
+      }
     );
     errors.push(...toolErrors);
   }
@@ -361,15 +386,30 @@ export function validateAgentInfo(info: Partial<PublishableAgentInfo>): AgentVal
     const { browserProfileId, terminalProfileId, desktopAppProfileId } = info.securityConfig;
 
     if (browserProfileId) {
-      const err = validateIdentifier(browserProfileId, 'browserProfileId', MAX_AGENT_ID_LENGTH, false);
+      const err = validateIdentifier(
+        browserProfileId,
+        'browserProfileId',
+        MAX_AGENT_ID_LENGTH,
+        false
+      );
       if (err) errors.push(err);
     }
     if (terminalProfileId) {
-      const err = validateIdentifier(terminalProfileId, 'terminalProfileId', MAX_AGENT_ID_LENGTH, false);
+      const err = validateIdentifier(
+        terminalProfileId,
+        'terminalProfileId',
+        MAX_AGENT_ID_LENGTH,
+        false
+      );
       if (err) errors.push(err);
     }
     if (desktopAppProfileId) {
-      const err = validateIdentifier(desktopAppProfileId, 'desktopAppProfileId', MAX_AGENT_ID_LENGTH, false);
+      const err = validateIdentifier(
+        desktopAppProfileId,
+        'desktopAppProfileId',
+        MAX_AGENT_ID_LENGTH,
+        false
+      );
       if (err) errors.push(err);
     }
   }
@@ -449,7 +489,10 @@ export function validateAgentInfo(info: Partial<PublishableAgentInfo>): AgentVal
   };
 
   if (info.shortDescription) {
-    sanitized.shortDescription = sanitizeString(info.shortDescription, MAX_SHORT_DESCRIPTION_LENGTH);
+    sanitized.shortDescription = sanitizeString(
+      info.shortDescription,
+      MAX_SHORT_DESCRIPTION_LENGTH
+    );
   }
   if (info.systemPrompt) {
     sanitized.systemPrompt = sanitizeString(info.systemPrompt, MAX_SYSTEM_PROMPT_LENGTH);
@@ -458,7 +501,9 @@ export function validateAgentInfo(info: Partial<PublishableAgentInfo>): AgentVal
     sanitized.toolIds = info.toolIds.map(t => t.trim()).filter(t => t);
   }
   if (info.categories) {
-    sanitized.categories = info.categories.map(c => sanitizeString(c, MAX_CATEGORY_LENGTH)).filter(c => c);
+    sanitized.categories = info.categories
+      .map(c => sanitizeString(c, MAX_CATEGORY_LENGTH))
+      .filter(c => c);
   }
   if (info.examplePhrases) {
     sanitized.examplePhrases = info.examplePhrases
@@ -487,6 +532,15 @@ export function validateAgentInfo(info: Partial<PublishableAgentInfo>): AgentVal
       description: info.terminalProfile.description
         ? sanitizeString(info.terminalProfile.description, MAX_PROFILE_DESCRIPTION_LENGTH)
         : undefined,
+      allowedCommands: info.terminalProfile.allowedCommands?.slice(0, MAX_ORIGINS_COUNT),
+      allowedReadDirectories: info.terminalProfile.allowedReadDirectories?.slice(
+        0,
+        MAX_ORIGINS_COUNT
+      ),
+      allowedWriteDirectories: info.terminalProfile.allowedWriteDirectories?.slice(
+        0,
+        MAX_ORIGINS_COUNT
+      ),
     };
   }
   if (info.desktopAppProfile) {
@@ -495,6 +549,7 @@ export function validateAgentInfo(info: Partial<PublishableAgentInfo>): AgentVal
       description: info.desktopAppProfile.description
         ? sanitizeString(info.desktopAppProfile.description, MAX_PROFILE_DESCRIPTION_LENGTH)
         : undefined,
+      allowedAppIds: info.desktopAppProfile.allowedAppIds?.slice(0, MAX_ORIGINS_COUNT),
     };
   }
   if (info.version !== undefined) {
@@ -528,9 +583,27 @@ export function extractPublishableInfo(
     startDirectory?: string;
   },
   profiles: {
-    browserProfile?: { name: string; description?: string; settings?: { securitySettings?: { allowedOrigins?: string[] } } };
-    terminalProfile?: { name: string; description?: string };
-    desktopAppProfile?: { name: string; description?: string };
+    browserProfile?: {
+      name: string;
+      description?: string;
+      settings?: { securitySettings?: { allowedOrigins?: string[] } };
+    };
+    terminalProfile?: {
+      name: string;
+      description?: string;
+      settings?: {
+        securitySettings?: {
+          allowedCommands?: string[];
+          allowedReadDirectories?: string[];
+          allowedWriteDirectories?: string[];
+        };
+      };
+    };
+    desktopAppProfile?: {
+      name: string;
+      description?: string;
+      settings?: { securitySettings?: { allowedAppIds?: string[] } };
+    };
   },
   ownerId: string,
   platform?: 'darwin' | 'linux' | 'win32' | string
@@ -599,12 +672,18 @@ export function extractPublishableInfo(
     info.terminalProfile = {
       name: profiles.terminalProfile.name,
       description: profiles.terminalProfile.description,
+      allowedCommands: profiles.terminalProfile.settings?.securitySettings?.allowedCommands,
+      allowedReadDirectories:
+        profiles.terminalProfile.settings?.securitySettings?.allowedReadDirectories,
+      allowedWriteDirectories:
+        profiles.terminalProfile.settings?.securitySettings?.allowedWriteDirectories,
     };
   }
   if (profiles.desktopAppProfile) {
     info.desktopAppProfile = {
       name: profiles.desktopAppProfile.name,
       description: profiles.desktopAppProfile.description,
+      allowedAppIds: profiles.desktopAppProfile.settings?.securitySettings?.allowedAppIds,
     };
   }
 

@@ -6,8 +6,8 @@ const SubscriptionCancelledPage: React.FC = () => {
     const interval = setInterval(() => {
       try {
         window.close();
-      } catch (error) {
-        console.log('Could not close window:', error);
+      } catch {
+        // Ignore close errors
       }
     }, 3000);
 
@@ -18,8 +18,8 @@ const SubscriptionCancelledPage: React.FC = () => {
   const handleClose = () => {
     try {
       window.close();
-    } catch (error) {
-      console.log('Could not close window:', error);
+    } catch {
+      // Ignore close errors
     }
   };
 

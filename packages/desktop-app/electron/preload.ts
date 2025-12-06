@@ -262,6 +262,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('oauth-error', listener);
     return () => ipcRenderer.removeListener('oauth-error', listener);
   },
+
+  // Agent import deep link callback (aglit-ai://agents/{agentId})
+  onAgentImport: (callback: (data: { agentId: string }) => void): (() => void) => {
+    const listener = (_event: any, data: { agentId: string }) => callback(data);
+    ipcRenderer.on('deep-link-agent-import', listener);
+    return () => ipcRenderer.removeListener('deep-link-agent-import', listener);
+  },
 });
 
 // Also expose as api for backward compatibility

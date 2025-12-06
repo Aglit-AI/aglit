@@ -96,14 +96,13 @@ export function useAuth(): UseAuthResult {
             });
             if (userResponse.user) {
               const user = userResponse.user;
-              console.log('✅ OAuth completed - authenticated user:', user.email);
               setUser(user);
               setIsAuthResolved(true);
               setIsSigningIn(false);
               return;
             }
-          } catch (error) {
-            console.log('🔐 No user cookie found yet, continuing to poll...');
+          } catch {
+            // No user cookie found yet, continuing to poll
           }
 
           // Continue polling every 2 seconds for up to 2 minutes
@@ -157,14 +156,13 @@ export function useAuth(): UseAuthResult {
             });
             if (userResponse.user) {
               const user = userResponse.user;
-              console.log('✅ Apple OAuth completed - authenticated user:', user.email);
               setUser(user);
               setIsAuthResolved(true);
               setIsSigningIn(false);
               return;
             }
-          } catch (error) {
-            console.log('🍎 No user found yet, continuing to poll for Apple Sign In...');
+          } catch {
+            // No user found yet, continuing to poll for Apple Sign In
           }
 
           // Continue polling every 2 seconds for up to 2 minutes
@@ -196,7 +194,6 @@ export function useAuth(): UseAuthResult {
       setIsAuthResolved(true);
       // Clear subscription data from localStorage
       clearSubscriptionData();
-      console.log('✅ User signed out and subscription data cleared');
     } catch (error) {
       console.error('Sign out failed:', error);
       // Clear local state anyway
@@ -232,8 +229,7 @@ export function useAuth(): UseAuthResult {
       return;
     }
 
-    const removeCompleteListener = electronAPI.onOAuthComplete(data => {
-      console.log('✅ OAuth complete via deep link:', data.provider);
+    const removeCompleteListener = electronAPI.onOAuthComplete(_data => {
       setIsSigningIn(false);
       checkAuth(); // Refresh user data
     });

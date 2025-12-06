@@ -15,13 +15,6 @@ import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
 
 import { BoundingBox, ImageAnnotator } from '../../../../utils/image-annotator';
-import { AgentManagementService } from '../../../agent/agent-management-service';
-import {
-  findAssetInAgent,
-  getAssetCacheDirectory,
-  resolveAssetUri,
-} from '../../../agent/agent-system-prompt-service';
-import { PdfConversionService } from '../../../asset/pdf-conversion-service';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { sanitizeStreamId } from '../../../live-stream/stream-snapshot-service';
@@ -33,8 +26,6 @@ export class AssetProvider {
   requiresAuth = false;
 
   constructor(
-    @inject('AgentManagementService') private agentService: AgentManagementService,
-    @inject('PdfConversionService') private pdfConversionService: PdfConversionService,
     @inject('StorageManager') private storageManager: FileStorageManager,
     @inject(LiveStreamControllerService)
     private liveStreamControllerService: LiveStreamControllerService
@@ -42,95 +33,6 @@ export class AssetProvider {
 
   getTools(): ProviderTool[] {
     const tools: ProviderTool[] = [
-      {
-        id: 'p1_asset_cite_from_asset',
-        name: 'p1_asset_cite_from_asset',
-        displayName: 'Cite from Asset',
-        description:
-          'Create a visual citation from a PDF or document asset. Highlights specific regions on a page with bounding boxes. The annotated image will be displayed to the user, showing exactly where the cited content appears in the source document. Use this tool when you need to reference specific passages or sections and want to provide visual proof of the citation.',
-        shortDescription: 'Create visual citation with highlights from asset',
-        categories: ['Asset', 'Citation'],
-        providerId: 'p1',
-        providerType: 'p1',
-        providerName: 'asset',
-        requiresAuth: false,
-        autoExecute: true,
-        inputSchema: {
-          type: 'object',
-          properties: {
-            assetId: {
-              type: 'string',
-              description:
-                'The label or URI of the asset to cite from (e.g., "Bible" or "bible.pdf"). This should match an asset defined in the agent configuration.',
-            },
-            pageNumber: {
-              type: 'number',
-              description:
-                'The page number containing the citation (1-indexed). For PDFs, this is the actual page number in the document.',
-            },
-            boundingBoxes: {
-              type: 'array',
-              description:
-                'Array of bounding boxes to highlight on the page. Each box marks a specific region of interest (like a verse or paragraph). Coordinates should be normalized (0-1) where 0,0 is top-left and 1,1 is bottom-right.',
-              items: {
-                type: 'object',
-                properties: {
-                  x: {
-                    type: 'number',
-                    description: 'X coordinate (0-1, normalized from left edge)',
-                  },
-                  y: {
-                    type: 'number',
-                    description: 'Y coordinate (0-1, normalized from top edge)',
-                  },
-                  width: {
-                    type: 'number',
-                    description: 'Width of the box (0-1, normalized)',
-                  },
-                  height: {
-                    type: 'number',
-                    description: 'Height of the box (0-1, normalized)',
-                  },
-                  label: {
-                    type: 'string',
-                    description:
-                      'Optional label to display above the box (e.g., "Luke 21:2" or "Verse 3")',
-                  },
-                  color: {
-                    type: 'string',
-                    description:
-                      'Optional color for the box (hex code like "#FF0000" or named color)',
-                  },
-                },
-                required: ['x', 'y', 'width', 'height'],
-              },
-              minItems: 1,
-            },
-            citationContext: {
-              type: 'string',
-              description:
-                'Text explanation of what is being cited. This provides context for the user about why this citation is relevant to their query.',
-            },
-          },
-          required: ['assetId', 'pageNumber', 'boundingBoxes', 'citationContext'],
-        },
-        outputSchema: {
-          type: 'object',
-          properties: {
-            success: { type: 'boolean' },
-            message: { type: 'string' },
-            imagePath: { type: 'string', description: 'Path to the annotated image' },
-            imageDataUrl: {
-              type: 'string',
-              description: 'Base64 data URL of the annotated image',
-            },
-            metadata: {
-              type: 'object',
-              description: 'Additional citation metadata',
-            },
-          },
-        },
-      },
       {
         id: 'p1_asset_annotate_asset',
         name: 'p1_asset_annotate_asset',
@@ -223,8 +125,6 @@ export class AssetProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     switch (toolName) {
-      case 'p1_asset_cite_from_asset':
-        return this.citeFromAsset(args, context);
       case 'p1_asset_annotate_asset':
         return this.annotateSessionAsset(args, context);
 
@@ -233,155 +133,6 @@ export class AssetProvider {
     }
   }
 
-  private async citeFromAsset(
-    args: Record<string, any>,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    try {
-      const { assetId, pageNumber, boundingBoxes, citationContext } = args;
-
-      if (!context?.agentId) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'Error: No agent context available. Cannot access assets without agent information.',
-            },
-          ],
-          isError: true,
-        };
-      }
-
-      // Fetch agent configuration to get asset info
-      const agent = await this.agentService.getAgent(context.agentId);
-      if (!agent) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: `Error: Agent ${context.agentId} not found.`,
-            },
-          ],
-          isError: true,
-        };
-      }
-
-      // Find the asset in the agent's configuration
-      const asset = findAssetInAgent(agent, assetId);
-      if (!asset) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: `Error: Asset "${assetId}" not found in agent configuration. Available assets: ${agent.assets?.map(a => a.label).join(', ') || 'none'}`,
-            },
-          ],
-          isError: true,
-        };
-      }
-
-      // Resolve asset path
-      const assetPath = resolveAssetUri(context.agentId, asset.uri);
-      if (!fs.existsSync(assetPath)) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: `Error: Asset file not found at ${assetPath}`,
-            },
-          ],
-          isError: true,
-        };
-      }
-
-      // Check if it's a PDF
-      const isPdf = assetPath.toLowerCase().endsWith('.pdf');
-      let sourceImagePath: string;
-
-      if (isPdf) {
-        // Convert PDF page to image
-        const cacheDir = getAssetCacheDirectory(context.agentId, path.basename(assetPath));
-        const pageInfo = await this.pdfConversionService.getOrCreatePageCache(
-          assetPath,
-          pageNumber,
-          cacheDir,
-          { format: 'png', dpi: 200 }
-        );
-        sourceImagePath = pageInfo.imagePath;
-      } else {
-        // For image files, use directly
-        sourceImagePath = assetPath;
-      }
-
-      // Annotate the image with bounding boxes
-      const annotator = new ImageAnnotator();
-      const annotatedImagePath = await annotator.annotateImage(sourceImagePath, boundingBoxes, {
-        boxColor: '#FF4444',
-        boxThickness: 4,
-        labelFontSize: 18,
-      });
-
-      // Convert to base64 data URL for streaming
-      const imageDataUrl = await annotator.imageToBase64DataUrl(annotatedImagePath);
-
-      // Stream the image to the frontend if streamUpdate is available
-      if (context?.streamUpdate) {
-        context.streamUpdate('asset_image_stream', {
-          type: 'citation',
-          assetId,
-          assetLabel: asset.label,
-          pageNumber,
-          imagePath: annotatedImagePath,
-          imageDataUrl,
-          citationContext,
-          boundingBoxes,
-          timestamp: new Date().toISOString(),
-        });
-      }
-
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `✅ Citation created successfully!\n\n**Source:** ${asset.label} (Page ${pageNumber})\n\n**Context:** ${citationContext}\n\n**Highlights:** ${boundingBoxes.length} region(s) marked\n\nThe annotated image has been displayed above with the cited regions highlighted.`,
-          },
-          {
-            type: 'image',
-            data: imageDataUrl,
-            mimeType: 'image/png',
-          },
-        ],
-        isError: false,
-        _meta: {
-          toolName: 'cite_from_asset',
-          asset: {
-            id: assetId,
-            label: asset.label,
-            type: asset.type,
-            uri: asset.uri,
-          },
-          citation: {
-            pageNumber,
-            boundingBoxes,
-            context: citationContext,
-            imagePath: annotatedImagePath,
-          },
-          timestamp: new Date().toISOString(),
-        },
-      };
-    } catch (error) {
-      console.error('[AssetProvider] Error in citeFromAsset:', error);
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Error creating citation: ${error instanceof Error ? error.message : String(error)}`,
-          },
-        ],
-        isError: true,
-      };
-    }
-  }
   private normalizeSessionAssetPath(
     assetPath: string,
     context?: ToolExecutionContext
