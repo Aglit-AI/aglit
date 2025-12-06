@@ -319,21 +319,6 @@ type BuildShortcut = {
   onPress: () => void;
 };
 
-type ToolBuilderType = 'browser' | 'shell' | 'app' | 'mcp';
-
-type ToolBuilderOption = {
-  id: ToolBuilderType;
-  title: string;
-  description: string;
-  icon: LucideIcon;
-  accentColor: string;
-  backgroundColor: string;
-  borderColor: string;
-  tags: string[];
-  chatTitle: string;
-  contextId: RootAgentContextId;
-};
-
 type ActiveChatTarget = {
   agentId: string;
   title: string;
@@ -345,6 +330,7 @@ type ActiveChatTarget = {
 const ROOT_AGENT_CONTEXT_IDS = {
   agentBuilder: 'agent_builder' as RootAgentContextId,
   taskBuilder: 'task_builder' as RootAgentContextId,
+  toolBuilder: 'tool_builder' as RootAgentContextId,
   toolBuilderShell: 'tool_builder_shell' as RootAgentContextId,
   toolBuilderBrowser: 'tool_builder_browser' as RootAgentContextId,
   toolBuilderApp: 'tool_builder_app' as RootAgentContextId,
@@ -779,7 +765,6 @@ export default function App(): JSX.Element {
   const sseRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [showNavDrawer, setShowNavDrawer] = useState(false);
-  const [showToolBuilderModal, setShowToolBuilderModal] = useState(false);
   const [activeChat, setActiveChat] = useState<ActiveChatTarget | null>(null);
   const [chatReady, setChatReady] = useState(false);
   const [infoModal, setInfoModal] = useState<{ title: string; url: string } | null>(null);
@@ -1952,15 +1937,6 @@ true;
     [cancelPendingChatSchedule, flushPendingChatTarget]
   );
 
-  const openToolBuilderSelector = useCallback(() => {
-    setShowNavDrawer(false);
-    setShowToolBuilderModal(true);
-  }, [setShowNavDrawer, setShowToolBuilderModal]);
-
-  const closeToolBuilderSelector = useCallback(() => {
-    setShowToolBuilderModal(false);
-  }, []);
-
   const createRootAgentChatTarget = useCallback(
     (
       contextId: RootAgentContextId,
@@ -1994,9 +1970,8 @@ true;
 
   const queueActiveChat = useCallback(
     (target: ActiveChatTarget) => {
-      const hadOverlay = showNavDrawer || showToolBuilderModal || showAccountDrawer;
+      const hadOverlay = showNavDrawer || showAccountDrawer;
       setShowNavDrawer(false);
-      setShowToolBuilderModal(false);
       setShowAccountDrawer(false);
       console.log('[chat] queue target', {
         agentId: target.agentId,
@@ -2020,7 +1995,6 @@ true;
       cancelPendingChatSchedule,
       showAccountDrawer,
       showNavDrawer,
-      showToolBuilderModal,
     ]
   );
 
@@ -2029,19 +2003,11 @@ true;
     if (!pending) {
       return;
     }
-    if (showNavDrawer || showToolBuilderModal || showAccountDrawer) {
+    if (showNavDrawer || showAccountDrawer) {
       return;
     }
     scheduleChatActivation(pending, CHAT_OPEN_FALLBACK_DELAY_MS);
-  }, [showNavDrawer, showToolBuilderModal, showAccountDrawer, scheduleChatActivation]);
-
-  const handleToolBuilderSelect = useCallback(
-    (option: ToolBuilderOption) => {
-      const target = createRootAgentChatTarget(option.contextId, option.chatTitle);
-      queueActiveChat(target);
-    },
-    [createRootAgentChatTarget, queueActiveChat]
-  );
+  }, [showNavDrawer, showAccountDrawer, scheduleChatActivation]);
 
   const clearRefreshTimer = useCallback(() => {
     if (refreshTimeoutRef.current) {
@@ -3329,60 +3295,6 @@ true;
     }
   }, [chatFetchLimit, hasSession, isRestoringSession, loadAgents, loadChats]);
 
-  const toolBuilderOptions = useMemo<ToolBuilderOption[]>(
-    () => [
-      {
-        id: 'browser',
-        title: 'Browser Tool',
-        description: 'Automate web apps with recordings or scripted flows.',
-        icon: Globe,
-        accentColor: '#38bdf8',
-        backgroundColor: 'rgba(56, 189, 248, 0.12)',
-        borderColor: 'rgba(56, 189, 248, 0.35)',
-        tags: ['Web', 'Recordings'],
-        chatTitle: 'Browser Tool Builder',
-        contextId: ROOT_AGENT_CONTEXT_IDS.toolBuilderBrowser,
-      },
-      {
-        id: 'shell',
-        title: 'Shell Tool',
-        description: 'Wrap scripts or CLI programs into reusable automations.',
-        icon: Terminal,
-        accentColor: '#34d399',
-        backgroundColor: 'rgba(52, 211, 153, 0.12)',
-        borderColor: 'rgba(52, 211, 153, 0.35)',
-        tags: ['CLI', 'APIs'],
-        chatTitle: 'Shell Script Tool Builder',
-        contextId: ROOT_AGENT_CONTEXT_IDS.toolBuilderShell,
-      },
-      {
-        id: 'app',
-        title: 'App Tool',
-        description: 'Automate native macOS applications end-to-end.',
-        icon: Smartphone,
-        accentColor: '#c084fc',
-        backgroundColor: 'rgba(192, 132, 252, 0.12)',
-        borderColor: 'rgba(192, 132, 252, 0.35)',
-        tags: ['Desktop', 'Native'],
-        chatTitle: 'App Tool Builder',
-        contextId: ROOT_AGENT_CONTEXT_IDS.toolBuilderApp,
-      },
-      {
-        id: 'mcp',
-        title: 'Integrate with MCP',
-        description: 'Connect Model Context Protocol servers to share tools across agents.',
-        icon: Plug,
-        accentColor: '#f97316',
-        backgroundColor: 'rgba(249, 115, 22, 0.12)',
-        borderColor: 'rgba(249, 115, 22, 0.35)',
-        tags: ['Integrations', 'APIs'],
-        chatTitle: 'MCP Tool Builder',
-        contextId: ROOT_AGENT_CONTEXT_IDS.toolBuilderMcp,
-      },
-    ],
-    []
-  );
-
   const buildShortcuts = useMemo<BuildShortcut[]>(
     () => [
       {
@@ -3400,7 +3312,10 @@ true;
         title: BUILDER_SHORTCUT_COPY['build-tools'].title,
         description: BUILDER_SHORTCUT_COPY['build-tools'].description,
         icon: Wrench,
-        onPress: openToolBuilderSelector,
+        onPress: () =>
+          queueActiveChat(
+            createRootAgentChatTarget(ROOT_AGENT_CONTEXT_IDS.toolBuilder, 'Tool Builder')
+          ),
       },
       {
         key: 'build-tasks',
@@ -3439,7 +3354,7 @@ true;
           ),
       },
     ],
-    [createRootAgentChatTarget, openToolBuilderSelector, queueActiveChat]
+    [createRootAgentChatTarget, queueActiveChat]
   );
 
   const homeBuildShortcuts = useMemo(() => {
@@ -4105,97 +4020,6 @@ true;
     );
   };
 
-  const renderToolBuilderModal = () => {
-    const isTabletDevice = isTablet();
-    const sheetHeight = Math.min(
-      windowHeight * (isTabletDevice ? 0.7 : 0.9),
-      isTabletDevice ? 650 : 600
-    );
-    return (
-      <SlideOver
-        visible={showToolBuilderModal}
-        onClose={closeToolBuilderSelector}
-        side="bottom"
-        height={sheetHeight}
-        scrimColor="rgba(2, 12, 32, 0.8)"
-      >
-        <View
-          style={[
-            styles.toolBuilderCard,
-            { maxHeight: sheetHeight, paddingBottom: Platform.OS === 'ios' ? 40 : 28 },
-          ]}
-        >
-          <View style={styles.toolBuilderHandle} />
-          <View style={styles.toolBuilderHeaderRow}>
-            <View style={styles.toolBuilderHeaderText}>
-              <Text style={styles.toolBuilderTitle}>Choose a tool type</Text>
-              <Text style={styles.toolBuilderSubtitle}>
-                Pick how you want to build your tool. We will launch the matching builder instantly.
-              </Text>
-            </View>
-            <TouchableOpacity style={styles.menuCloseButton} onPress={closeToolBuilderSelector}>
-              <X size={22} color="#94a3b8" strokeWidth={2.2} />
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView
-            style={styles.toolBuilderScroll}
-            contentContainerStyle={styles.toolBuilderList}
-            showsVerticalScrollIndicator={false}
-          >
-            {toolBuilderOptions.map(option => {
-              const Icon = option.icon;
-              return (
-                <TouchableOpacity
-                  key={option.id}
-                  activeOpacity={0.92}
-                  onPress={() => handleToolBuilderSelect(option)}
-                  style={[
-                    styles.toolBuilderOption,
-                    { borderColor: option.borderColor, backgroundColor: option.backgroundColor },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.toolBuilderIconWrap,
-                      {
-                        borderColor: option.borderColor,
-                        backgroundColor: 'rgba(15, 23, 42, 0.95)',
-                      },
-                    ]}
-                  >
-                    <Icon size={20} color={option.accentColor} strokeWidth={2.2} />
-                  </View>
-                  <View style={styles.toolBuilderContent}>
-                    <Text style={styles.toolBuilderOptionTitle}>{option.title}</Text>
-                    <Text style={styles.toolBuilderOptionDescription}>{option.description}</Text>
-                    <View style={styles.toolBuilderTagsRow}>
-                      {option.tags.map(tag => (
-                        <View
-                          key={tag}
-                          style={[styles.toolBuilderTag, { borderColor: option.borderColor }]}
-                        >
-                          <Text style={[styles.toolBuilderTagLabel, { color: option.accentColor }]}>
-                            {tag}
-                          </Text>
-                        </View>
-                      ))}
-                    </View>
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-
-          <Text style={styles.toolBuilderFooterText}>
-            Shell tools cover general automation. Browser tools handle web apps. App tools control
-            native macOS apps. MCP integrations connect existing services across every agent.
-          </Text>
-        </View>
-      </SlideOver>
-    );
-  };
-
   const renderChatModal = () => (
     <Modal
       visible={!!activeChat && !!chatSource}
@@ -4726,7 +4550,6 @@ true;
         </ScrollView>
       </View>
 
-      {renderToolBuilderModal()}
       {renderNavigationDrawer()}
       {renderAccountDrawer()}
       {renderChatModal()}

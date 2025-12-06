@@ -1,6 +1,19 @@
 import { memo } from 'react';
 
-import { Camera, Code, ExternalLink, Globe, MousePointer, Scroll, Type } from 'lucide-react';
+import {
+  Camera,
+  CheckCircle,
+  Code,
+  Download,
+  ExternalLink,
+  File,
+  Globe,
+  Loader2,
+  MousePointer,
+  Scroll,
+  Type,
+  XCircle,
+} from 'lucide-react';
 
 import { CodePreview } from '../live-stream/CodePreview';
 import { ScreenshotPreview } from './screenshot-preview';
@@ -237,3 +250,208 @@ export const BrowserSnapshotPreview = memo(
   )
 );
 BrowserSnapshotPreview.displayName = 'BrowserSnapshotPreview';
+
+interface BrowserDownloadPreviewProps {
+  url: string;
+  fileName?: string;
+  reason?: string;
+  streamId?: string;
+  filePath?: string;
+  isError?: boolean;
+  errorMessage?: string;
+}
+
+export const BrowserDownloadPreview = memo(
+  ({
+    url,
+    fileName,
+    reason,
+    streamId,
+    filePath,
+    isError,
+    errorMessage,
+  }: BrowserDownloadPreviewProps) => (
+    <div className="space-y-3">
+      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        <Download size={16} />
+        <span className="font-medium">Download File</span>
+      </div>
+      {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
+      <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-3">
+        <div className="flex items-start gap-2 text-sm">
+          <span className="text-slate-500 shrink-0">URL:</span>
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-mono text-blue-300 hover:text-blue-200 underline break-all"
+          >
+            {url}
+          </a>
+        </div>
+        {fileName && (
+          <div className="flex items-center gap-2 text-sm">
+            <File size={14} className="text-slate-500 shrink-0" />
+            <span className="text-slate-500">File:</span>
+            <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
+              {fileName}
+            </code>
+          </div>
+        )}
+        {filePath && (
+          <div className="flex items-center gap-2 text-sm">
+            <span className="text-slate-500">Path:</span>
+            <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs break-all">
+              {filePath}
+            </code>
+          </div>
+        )}
+        {streamId && (
+          <div className="flex items-center gap-2 text-sm">
+            <span className="text-slate-500">Stream ID:</span>
+            <code className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-xs">
+              {streamId}
+            </code>
+          </div>
+        )}
+      </div>
+      {isError && errorMessage && (
+        <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-3">
+          <div className="flex items-center gap-2 text-rose-300 text-sm">
+            <XCircle size={14} />
+            <span>{errorMessage}</span>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+);
+BrowserDownloadPreview.displayName = 'BrowserDownloadPreview';
+
+interface BrowserCheckDownloadProgressPreviewProps {
+  streamId: string;
+  status?: 'running' | 'completed' | 'error';
+  progress?: number;
+  fileName?: string;
+  filePath?: string;
+  totalBytes?: number;
+  downloadedBytes?: number;
+  errorMessage?: string;
+}
+
+export const BrowserCheckDownloadProgressPreview = memo(
+  ({
+    streamId,
+    status,
+    progress,
+    fileName,
+    filePath,
+    totalBytes,
+    downloadedBytes,
+    errorMessage,
+  }: BrowserCheckDownloadProgressPreviewProps) => {
+    const statusIcon =
+      status === 'completed' ? (
+        <CheckCircle size={16} className="text-emerald-400" />
+      ) : status === 'error' ? (
+        <XCircle size={16} className="text-rose-400" />
+      ) : (
+        <Loader2 size={16} className="text-blue-400 animate-spin" />
+      );
+
+    const statusColor =
+      status === 'completed'
+        ? 'text-emerald-300'
+        : status === 'error'
+          ? 'text-rose-300'
+          : 'text-blue-300';
+
+    const statusBorderColor =
+      status === 'completed'
+        ? 'border-emerald-500/40'
+        : status === 'error'
+          ? 'border-rose-500/40'
+          : 'border-blue-500/40';
+
+    const formatBytes = (bytes: number): string => {
+      if (bytes === 0) return '0 B';
+      const k = 1024;
+      const sizes = ['B', 'KB', 'MB', 'GB'];
+      const i = Math.floor(Math.log(bytes) / Math.log(k));
+      return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
+    };
+
+    return (
+      <div className="space-y-3">
+        <div className={`flex items-center gap-2 ${statusColor}`}>
+          {statusIcon}
+          <span className="font-medium">
+            {status === 'completed'
+              ? 'Download Complete'
+              : status === 'error'
+                ? 'Download Failed'
+                : 'Download Progress'}
+          </span>
+        </div>
+        <div
+          className={`rounded-lg border ${statusBorderColor} bg-slate-900/60 px-4 py-3 space-y-3`}
+        >
+          {fileName && (
+            <div className="flex items-center gap-2 text-sm">
+              <File size={14} className="text-slate-500 shrink-0" />
+              <span className="text-slate-300 font-medium">{fileName}</span>
+            </div>
+          )}
+          <div className="flex items-center gap-2 text-sm">
+            <span className="text-slate-500">Stream ID:</span>
+            <code className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-xs">
+              {streamId}
+            </code>
+          </div>
+          {status === 'running' && progress !== undefined && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-slate-400">Progress</span>
+                <span className="text-blue-300 font-medium">{progress}%</span>
+              </div>
+              <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-blue-500 rounded-full transition-all duration-300"
+                  style={{ width: `${progress}%` }}
+                />
+              </div>
+              {downloadedBytes !== undefined && totalBytes !== undefined && totalBytes > 0 && (
+                <div className="text-xs text-slate-500 text-center">
+                  {formatBytes(downloadedBytes)} / {formatBytes(totalBytes)}
+                </div>
+              )}
+            </div>
+          )}
+          {status === 'completed' && filePath && (
+            <div className="flex items-start gap-2 text-sm">
+              <span className="text-slate-500 shrink-0">Saved to:</span>
+              <code className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-xs break-all">
+                {filePath}
+              </code>
+            </div>
+          )}
+          {status === 'completed' && downloadedBytes !== undefined && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-slate-500">Size:</span>
+              <span className="text-emerald-300">{formatBytes(downloadedBytes)}</span>
+            </div>
+          )}
+        </div>
+        {status === 'error' && errorMessage && (
+          <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-3">
+            <div className="flex items-start gap-2 text-rose-300 text-sm">
+              <XCircle size={14} className="shrink-0 mt-0.5" />
+              <span>{errorMessage}</span>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+);
+BrowserCheckDownloadProgressPreview.displayName = 'BrowserCheckDownloadProgressPreview';

@@ -473,18 +473,25 @@ export class PushNotificationService {
     agentName: string,
     sessionId: string,
     toolExecutionId: string,
-    toolName: string
+    toolName: string,
+    toolReason?: string
   ): Promise<PushNotificationDeliveryResult[]> {
+    // Format: "<agent name> wants to use <tool name> to <tool reason>"
+    const body = toolReason
+      ? `${agentName} wants to use ${toolName} to ${toolReason}`
+      : `${agentName} wants to use ${toolName}`;
+
     const payload: PushNotificationPayload = {
       type: 'tool_approval_required',
       title: 'Tool Approval Required',
-      body: `${agentName} needs your approval to use ${toolName}.`,
+      body,
       data: {
         agentId,
         agentName,
         sessionId,
         toolExecutionId,
         toolName,
+        toolReason,
         deepLink: `aglit://session/${agentId}/${sessionId}?approval=${toolExecutionId}`,
       },
     };
@@ -494,18 +501,35 @@ export class PushNotificationService {
 
   /**
    * Send a session completed notification
+   *
+   * Title: "Aglit Assistant responded to "<user message>""
+   * Body: The final answer from finalize_task
    */
   async sendSessionCompletedNotification(
     userEmail: string,
     agentId: string,
     agentName: string,
     sessionId: string,
-    summary?: string
+    finalMessage: string,
+    initialUserMessage: string
   ): Promise<PushNotificationDeliveryResult[]> {
+    // Truncate user message for title (keep it readable)
+    const MAX_TITLE_USER_MSG_LENGTH = 50;
+    const truncatedUserMsg = initialUserMessage.length > MAX_TITLE_USER_MSG_LENGTH
+      ? `${initialUserMessage.slice(0, MAX_TITLE_USER_MSG_LENGTH)}…`
+      : initialUserMessage;
+    const title = `${agentName} responded to "${truncatedUserMsg}"`;
+
+    // Truncate finalMessage for notification body (iOS limits to ~178 chars visible)
+    const MAX_BODY_LENGTH = 150;
+    const body = finalMessage.length > MAX_BODY_LENGTH
+      ? `${finalMessage.slice(0, MAX_BODY_LENGTH)}…`
+      : finalMessage;
+
     const payload: PushNotificationPayload = {
       type: 'session_completed',
-      title: `${agentName} finished`,
-      body: summary ?? 'Your conversation has completed successfully.',
+      title,
+      body,
       data: {
         agentId,
         agentName,

@@ -19,7 +19,7 @@ import type {
   ToolExecutionRecord,
   VisualFrame,
 } from '@aglit-ai/types';
-import { deriveStreamTitle } from '@aglit-ai/types';
+import { deriveStreamTitle, deriveToolIcon } from '@aglit-ai/types';
 import {
   AlertCircle,
   AlertTriangle,
@@ -45,12 +45,8 @@ import {
 } from '../../utils/sessionAssetUtils';
 import { Dialog } from '../Dialog';
 import MarkdownRenderer from '../MarkdownRenderer';
-import {
-  FormattedToolRequestAndResponse,
-  hasFormattedView,
-} from './FormattedToolRequestAndResponse';
 import { stripPastedTags } from './PastedContentInput';
-import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
+import { ToolDetailDialog } from './ToolDetailDialog';
 import { canonicalizeToolIdentifier, normalizeToolIdentifier } from './toolIdentifiers';
 
 const preserveCodexMarkerText = (text: string): string => {
@@ -118,11 +114,13 @@ const resolveToolAppIcon = (
   execution: ToolExecutionRecord,
   pendingApproval?: SessionPausedAction | null
 ): string | null => {
+  // 1. Check explicit appIcon in metadata
   const metadataIcon = extractAppIcon(execution.metadata as Record<string, unknown> | undefined);
   if (metadataIcon) {
     return metadataIcon;
   }
 
+  // 2. Check result metadata
   const resultMeta =
     execution.result &&
     typeof execution.result === 'object' &&
@@ -135,6 +133,7 @@ const resolveToolAppIcon = (
     return resultIcon;
   }
 
+  // 3. Check pending approval tool
   const pendingIcon =
     pendingApproval &&
     pendingApproval.tool &&
@@ -142,7 +141,12 @@ const resolveToolAppIcon = (
     'appIcon' in pendingApproval.tool
       ? extractAppIcon(pendingApproval.tool as Record<string, unknown>)
       : null;
-  return pendingIcon;
+  if (pendingIcon) {
+    return pendingIcon;
+  }
+
+  // 4. Derive icon from tool name as fallback
+  return deriveToolIcon(execution.toolName);
 };
 
 const TOOL_PREVIEW_BLACKLIST = new Set<string>([
@@ -534,6 +538,10 @@ interface ChatTimelineProps {
   wasSessionManuallyStopped: boolean;
   liveStreams: LiveStream[];
   resolveStreamById?: (streamId: string) => LiveStream | null;
+  /** Whether agent mode (auto-approve tools) is enabled */
+  isAgentModeEnabled?: boolean;
+  /** Callback to toggle agent mode - shows warning dialog when enabling */
+  onToggleAgentMode?: () => void;
 }
 
 type AssistantChainMessage = SessionConversation['messages'][number] & {
@@ -1178,33 +1186,6 @@ const resolveToolId = (execution: ToolExecutionRecord): string => {
 const isBrowserToolExecution = (execution: ToolExecutionRecord): boolean =>
   resolveToolId(execution).includes('p1_browser_');
 
-const formatToolName = (toolName: string): string => {
-  // Parse tool names like "first-party_terminal_type" or "p1_desktop_click"
-  // Format as "Provider: Tool name" (e.g., "Terminal: Type", "Browser: Click")
-
-  const parts = toolName.split('_');
-
-  // Need at least 3 parts: party_provider_tool
-  if (parts.length < 3) {
-    // Fallback to original name if pattern doesn't match
-    return toolName;
-  }
-
-  // Skip the party part (first-party, 1p, etc.) and get provider and tool name
-  const provider = parts[1];
-  const toolParts = parts.slice(2); // Everything after provider
-
-  // Capitalize first letter of provider
-  const formattedProvider = provider.charAt(0).toUpperCase() + provider.slice(1);
-
-  // Capitalize each word in tool name and join with space
-  const formattedTool = toolParts
-    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
-
-  return `${formattedProvider}: ${formattedTool}`;
-};
-
 const TOOL_REASON_KEYS = ['x_aglit_ai_tool_reason', 'toolReason', 'reason', 'description', 'note'];
 
 const extractReasonString = (value: unknown): string | null => {
@@ -1604,8 +1585,6 @@ const MessageItem = memo(
     const totalUserLines = userLines.length;
     const shouldScrollUser = isUserMessage && totalUserLines > 5;
 
-    // Truncate message to one line if requested (for intermediate chain messages)
-    const isTruncated = truncateToOneLine && messageText.includes('\n');
     const truncatedMessageText = truncateToOneLine
       ? messageText.split('\n')[0] || messageText
       : messageText;
@@ -1613,23 +1592,33 @@ const MessageItem = memo(
     const truncatedPlainText = decodeCodexMarkersForPlainText(truncatedMessageText);
     const hiddenUserLineCount = shouldScrollUser ? Math.max(totalUserLines - 5, 0) : 0;
 
-    // Determine assistant message styling based on session state
-    // 1. Finalized message (from p1_system_finalize_task): White normal text
-    // 2. Gradient glow: Session is actively running (not finished)
-    // 3. Greyed/italic: Session was manually stopped, synthetic, or non-finalized messages in active session
-    // 4. White normal: Session finished naturally (legacy behavior)
-    const isFinalized = Boolean((message as any)?.finalized);
+    // Determine assistant message styling based on messageType and session state
+    // messageType: 'thought' = LLM direct output (gradient while streaming, static otherwise)
+    // messageType: 'message' = Final answer from p1_system_finalize_task (white text, no animation)
+    // If messageType is not set, default to 'thought' for assistant messages
+    const messageType = (message as any)?.messageType as 'thought' | 'message' | undefined;
+    const isThought = isAssistantMessage && messageType !== 'message';
+    const isFinalMessage = isAssistantMessage && messageType === 'message';
+
+    // Gradient glow: Only for the latest thought while session is actively streaming
     const shouldGlow = Boolean(
-      isAssistantMessage && isLatestAssistant && isSessionActive && !isFinalized
+      isThought && isLatestAssistant && isSessionActive && !isFinalMessage
     );
+
+    // Thinking style (italic, slightly greyed): Previous thoughts or when session stopped
     const showAssistantThinkingStyle =
-      isAssistantMessage &&
-      !isFinalized &&
+      isThought &&
+      !isFinalMessage &&
       (wasSessionManuallyStopped ||
         isSyntheticAssistant ||
-        (isSessionActive && !isLatestAssistant));
-    const assistantTextBaseClass = isFinalized
-      ? 'text-white text-sm' // Finalized messages get clean white text
+        (isSessionActive && !isLatestAssistant) ||
+        (!isSessionActive && !shouldGlow)); // Static thoughts when session is not active
+
+    // Final message: clean white text
+    // Thought (streaming): gradient glow with italic
+    // Thought (static): slightly greyed italic
+    const assistantTextBaseClass = isFinalMessage
+      ? 'text-white text-sm' // Final message gets clean white text
       : showAssistantThinkingStyle
         ? 'text-slate-200/85 text-sm italic'
         : 'text-slate-100 text-sm';
@@ -1645,10 +1634,13 @@ const MessageItem = memo(
       ? stripCodexBoldWrapper(truncatedPlainText)
       : truncatedPlainText;
 
-    // Debug logging for gradient issue
-    if (isAssistantMessage && shouldGlow) {
-      console.log('🎨 [MessageItem] Applying gradient to message:', {
+    // Debug logging for message styling
+    if (isAssistantMessage && (shouldGlow || isFinalMessage)) {
+      console.log('🎨 [MessageItem] Message styling:', {
         messageContent: messageText.substring(0, 50),
+        messageType: messageType ?? 'thought (default)',
+        isThought,
+        isFinalMessage,
         isLatestAssistant,
         isSessionActive,
         shouldGlow,
@@ -1793,22 +1785,6 @@ const MessageItem = memo(
                   ) : (
                     truncatedDisplayText
                   )}
-                  {isTruncated && (
-                    <span className="inline-flex items-center gap-0.5 ml-1 align-middle">
-                      <span
-                        className="inline-block h-1 w-1 rounded-full bg-slate-400 animate-bounce"
-                        style={{ animationDelay: '0ms', animationDuration: '1s' }}
-                      />
-                      <span
-                        className="inline-block h-1 w-1 rounded-full bg-slate-400 animate-bounce"
-                        style={{ animationDelay: '150ms', animationDuration: '1s' }}
-                      />
-                      <span
-                        className="inline-block h-1 w-1 rounded-full bg-slate-400 animate-bounce"
-                        style={{ animationDelay: '300ms', animationDuration: '1s' }}
-                      />
-                    </span>
-                  )}
                 </div>
               ) : hasMarkdown(messageText) && !isThinkingAssistant ? (
                 <MarkdownRenderer
@@ -1930,7 +1906,9 @@ const MessageItem = memo(
                       : null;
                     const displayName =
                       resolveToolDisplayName(tool, pendingToolApproval) ||
-                      formatToolName(tool.toolName || 'Tool');
+                      tool.displayName ||
+                      tool.toolName ||
+                      'Tool';
                     const pillTitle = matchesPendingApproval
                       ? 'Approval Required - Click to review'
                       : streamTitle || displayName;
@@ -2126,6 +2104,8 @@ export const ChatTimeline = memo(function ChatTimeline({
   wasSessionManuallyStopped,
   liveStreams,
   resolveStreamById,
+  isAgentModeEnabled,
+  onToggleAgentMode,
 }: ChatTimelineProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const updateIsAtBottomRef = useRef<() => void>(() => {});
@@ -2138,12 +2118,19 @@ export const ChatTimeline = memo(function ChatTimeline({
     useState<AssistantChainDialogPayload | null>(null);
   const [assistantDialogTargetKey, setAssistantDialogTargetKey] = useState<string | null>(null);
   const [showRawResponse, setShowRawResponse] = useState(false);
-  const [toolDialogTab, setToolDialogTab] = useState<'formatted' | 'json' | 'stream'>('formatted');
   const assistantDialogOpenRef = useRef(false);
+  const assistantDialogScrollRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const isOpen = Boolean(assistantDialogPayload);
     if (isOpen && !assistantDialogOpenRef.current) {
       onAssistantDialogOpen?.();
+      // Scroll to bottom when dialog opens
+      requestAnimationFrame(() => {
+        if (assistantDialogScrollRef.current) {
+          assistantDialogScrollRef.current.scrollTop =
+            assistantDialogScrollRef.current.scrollHeight;
+        }
+      });
     }
     assistantDialogOpenRef.current = isOpen;
   }, [assistantDialogPayload, onAssistantDialogOpen]);
@@ -2308,40 +2295,65 @@ export const ChatTimeline = memo(function ChatTimeline({
     examplePhraseCount > visibleExampleCount && exampleOffset > 0 && maxExampleOffset > 0;
   const canStepNext = examplePhraseCount > visibleExampleCount && exampleOffset < maxExampleOffset;
 
-  const compactCarouselRef = useRef<HTMLDivElement | null>(null);
   const [compactCarouselPageIndex, setCompactCarouselPageIndex] = useState(0);
+  const carouselCleanupRef = useRef<(() => void) | null>(null);
 
   // Calculate number of pages (groups of 3)
   const swipeablePageCount = Math.ceil(trimmedExamplePhrases.length / 3);
 
-  // Track scroll position to update dot indicator (page-based)
-  useEffect(() => {
-    const node = compactCarouselRef.current;
-    if (!node || trimmedExamplePhrases.length <= 3) {
-      return;
-    }
-    const handleScroll = () => {
-      // Calculate current page based on scroll position
-      const scrollLeft = node.scrollLeft;
-      const scrollWidth = node.scrollWidth - node.clientWidth;
+  // Use callback ref to set up scroll listener when element mounts
+  const compactCarouselRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      // Cleanup previous listener if any
+      if (carouselCleanupRef.current) {
+        carouselCleanupRef.current();
+        carouselCleanupRef.current = null;
+      }
 
-      if (scrollWidth <= 0) {
-        setCompactCarouselPageIndex(0);
+      if (!node || trimmedExamplePhrases.length <= 3) {
         return;
       }
 
-      // Calculate which page we're on based on scroll percentage
-      const scrollPercent = scrollLeft / scrollWidth;
-      const pageIndex = Math.round(scrollPercent * (swipeablePageCount - 1));
-      setCompactCarouselPageIndex(Math.min(pageIndex, swipeablePageCount - 1));
-    };
+      const handleScroll = () => {
+        const pages = node.children;
+        if (pages.length === 0) {
+          setCompactCarouselPageIndex(0);
+          return;
+        }
 
-    // Also run once on mount to set initial state
-    handleScroll();
+        const containerRect = node.getBoundingClientRect();
+        const containerCenter = containerRect.left + containerRect.width / 2;
 
-    node.addEventListener('scroll', handleScroll, { passive: true });
-    return () => node.removeEventListener('scroll', handleScroll);
-  }, [trimmedExamplePhrases.length, swipeablePageCount, isNarrowWidth]);
+        let closestPageIndex = 0;
+        let closestDistance = Infinity;
+
+        for (let i = 0; i < pages.length; i++) {
+          const pageRect = pages[i].getBoundingClientRect();
+          const pageCenter = pageRect.left + pageRect.width / 2;
+          const distance = Math.abs(pageCenter - containerCenter);
+
+          if (distance < closestDistance) {
+            closestDistance = distance;
+            closestPageIndex = i;
+          }
+        }
+
+        setCompactCarouselPageIndex(closestPageIndex);
+      };
+
+      // Initial calculation
+      handleScroll();
+
+      // Set up scroll listener
+      node.addEventListener('scroll', handleScroll, { passive: true });
+
+      // Store cleanup function
+      carouselCleanupRef.current = () => {
+        node.removeEventListener('scroll', handleScroll);
+      };
+    },
+    [trimmedExamplePhrases.length]
+  );
 
   // Memoize the select handler to prevent re-renders of child buttons
   const handlePhraseSelect = useCallback(
@@ -2350,6 +2362,16 @@ export const ChatTimeline = memo(function ChatTimeline({
     },
     [onExamplePhraseSelect]
   );
+
+  // Handler for selecting a random phrase (dev mode only)
+  const handleRandomPhraseSelect = useCallback(() => {
+    if (trimmedExamplePhrases.length === 0) return;
+    const randomIndex = Math.floor(Math.random() * trimmedExamplePhrases.length);
+    const randomPhrase = trimmedExamplePhrases[randomIndex];
+    onExamplePhraseSelect?.(randomPhrase);
+  }, [trimmedExamplePhrases, onExamplePhraseSelect]);
+
+  const isLocalDev = import.meta.env.DEV;
 
   const handleExamplePrev = useCallback(() => {
     if (examplePhraseCount <= visibleExampleCount) {
@@ -2583,10 +2605,8 @@ export const ChatTimeline = memo(function ChatTimeline({
     inDialog: boolean = false
   ): React.JSX.Element | null => {
     const isToolExpanded = forceExpanded || expandedTools.has(Number(toolKey));
-    const rawToolName = execution.toolName || 'Unnamed tool';
-    const formattedToolName = formatToolName(rawToolName);
-    const displayToolName =
-      formattedToolName.length > 28 ? `${formattedToolName.slice(0, 28)}…` : formattedToolName;
+    const rawToolName = execution.displayName || execution.toolName || 'Unnamed tool';
+    const displayToolName = rawToolName.length > 28 ? `${rawToolName.slice(0, 28)}…` : rawToolName;
     const rawArgs = execution.arguments as unknown;
     const hasDetailedArgs = (() => {
       if (rawArgs === null || rawArgs === undefined) {
@@ -3069,7 +3089,7 @@ export const ChatTimeline = memo(function ChatTimeline({
                         {expandedToolIndex === toolIdx ? '▼' : '▶'}
                       </span>
                       <span className="text-slate-200 group-hover:text-sky-300 transition-colors text-sm">
-                        {formatToolName(tool.toolName || 'Unnamed tool')}
+                        {tool.displayName || tool.toolName || 'Unnamed tool'}
                       </span>
                     </button>
 
@@ -3311,7 +3331,7 @@ export const ChatTimeline = memo(function ChatTimeline({
                   >
                     <Wrench size={11} className="text-slate-400" />
                     <span className="font-medium">
-                      {formatToolName(action.toolName || 'Tool').slice(0, 20)}
+                      {(action.displayName || action.toolName || 'Tool').slice(0, 20)}
                     </span>
                     {isExecuting && (
                       <span className="ml-1 flex items-center">
@@ -3335,10 +3355,8 @@ export const ChatTimeline = memo(function ChatTimeline({
     const execution: ToolExecutionRecord = item.data;
     const isToolExpanded = expandedTools.has(index);
     const isBrowserExecution = isBrowserToolExecution(execution);
-    const rawToolName = execution.toolName || 'Unnamed tool';
-    const formattedToolName = formatToolName(rawToolName);
-    const displayToolName =
-      formattedToolName.length > 28 ? `${formattedToolName.slice(0, 28)}…` : formattedToolName;
+    const rawToolName = execution.displayName || execution.toolName || 'Unnamed tool';
+    const displayToolName = rawToolName.length > 28 ? `${rawToolName.slice(0, 28)}…` : rawToolName;
     const rawArgs = execution.arguments as unknown;
     const hasDetailedArgs = (() => {
       if (rawArgs === null || rawArgs === undefined) {
@@ -3927,6 +3945,17 @@ export const ChatTimeline = memo(function ChatTimeline({
             ref={exampleCarouselContainerRef}
             className="mt-4 w-full max-w-2xl px-2 sm:px-0 mx-auto"
           >
+            {/* Dev mode: random phrase selector */}
+            {isLocalDev && trimmedExamplePhrases.length > 0 ? (
+              <button
+                type="button"
+                onClick={handleRandomPhraseSelect}
+                className="mb-3 w-full rounded-lg border border-amber-500/50 bg-amber-950/30 px-4 py-2 text-sm font-medium text-amber-300 hover:border-amber-400 hover:bg-amber-900/40"
+              >
+                Select random phrase (Local Dev)
+              </button>
+            ) : null}
+
             {useSwipeableCarousel ? (
               /* Swipeable horizontal carousel with dots - used when narrow or compact */
               /* Each "page" shows 3 phrases stacked vertically (rows) */
@@ -4096,7 +4125,10 @@ export const ChatTimeline = memo(function ChatTimeline({
           maxWidth="4xl"
           showCloseButton={true}
         >
-          <div className="flex max-h-[70vh] flex-col gap-4 overflow-y-auto pr-1">
+          <div
+            ref={assistantDialogScrollRef}
+            className="flex max-h-[70vh] flex-col gap-4 overflow-y-auto pr-1"
+          >
             {assistantDialogPayload.messages.map((chainMessage, chainIndex) => {
               const chainItem: ChatTimelineItem = {
                 type: 'message',
@@ -4143,129 +4175,29 @@ export const ChatTimeline = memo(function ChatTimeline({
       )}
 
       {/* Tool Detail Dialog */}
-      {selectedTool &&
-        (() => {
-          const showFormattedTab = hasFormattedView(selectedTool);
-          const hasStreamPreview = Boolean(
-            selectedToolPreview &&
-              !selectedToolPreview.suppressed &&
-              (selectedToolPreview.frameSrc || selectedToolPreview.streamLabel)
-          );
-          const showStreamTab = hasStreamPreview;
-          const effectiveTab = (() => {
-            if (toolDialogTab === 'formatted') {
-              if (showFormattedTab) {
-                return 'formatted';
-              }
-              if (showStreamTab) {
-                return 'stream';
-              }
-              return 'json';
-            }
-            if (toolDialogTab === 'stream') {
-              if (showStreamTab) {
-                return 'stream';
-              }
-              if (showFormattedTab) {
-                return 'formatted';
-              }
-              return 'json';
-            }
-            return 'json';
-          })();
-          const selectedToolTitle = formatToolName(selectedTool.toolName || 'Tool Execution');
-          const selectedToolReason = resolveFormattedToolReason(selectedTool, pendingToolApproval);
-
-          const dialogHeader = (
-            <div className="px-4 sm:px-8 py-4 sm:py-5 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
-              <div>
-                <h2 className="text-base sm:text-lg font-semibold text-slate-100">
-                  {selectedToolTitle}
-                </h2>
-                {selectedToolReason ? (
-                  <p className="mt-1 text-xs sm:text-sm text-slate-300/90">{selectedToolReason}</p>
-                ) : null}
-              </div>
-            </div>
-          );
-
-          return (
-            <Dialog
-              isOpen={true}
-              onClose={() => {
-                setSelectedTool(null);
-                setShowRawResponse(false);
-                setToolDialogTab('formatted');
-              }}
-              maxWidth="3xl"
-              showCloseButton={true}
-              headerContent={dialogHeader}
-            >
-              <div className="flex flex-col h-full">
-                {(showFormattedTab || showStreamTab) && (
-                  <div className="flex gap-1 border-b border-slate-700/60 mb-4">
-                    {showFormattedTab ? (
-                      <button
-                        type="button"
-                        onClick={() => setToolDialogTab('formatted')}
-                        className={`px-4 py-2 text-sm font-medium transition-colors ${
-                          effectiveTab === 'formatted'
-                            ? 'text-sky-300 border-b-2 border-sky-400'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        Formatted
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      onClick={() => setToolDialogTab('json')}
-                      className={`px-4 py-2 text-sm font-medium transition-colors ${
-                        effectiveTab === 'json'
-                          ? 'text-sky-300 border-b-2 border-sky-400'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      JSON
-                    </button>
-                    {showStreamTab ? (
-                      <button
-                        type="button"
-                        onClick={() => setToolDialogTab('stream')}
-                        className={`px-4 py-2 text-sm font-medium transition-colors ${
-                          effectiveTab === 'stream'
-                            ? 'text-sky-300 border-b-2 border-sky-400'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        Stream Snapshot
-                      </button>
-                    ) : null}
-                  </div>
-                )}
-
-                {/* Tab Content */}
-                <div className="flex-1 min-h-0 overflow-y-auto">
-                  {effectiveTab === 'formatted' ? (
-                    <FormattedToolRequestAndResponse execution={selectedTool} showResponse={true} />
-                  ) : effectiveTab === 'stream' ? (
-                    selectedToolPreview && hasStreamPreview ? (
-                      <ToolLiveStreamPreview
-                        frameSrc={selectedToolPreview.frameSrc}
-                        overlay={selectedToolPreview.overlay}
-                        streamLabel={selectedToolPreview.streamLabel ?? undefined}
-                        streamIcon={selectedToolPreview.streamIcon ?? undefined}
-                        emptyLabel="Waiting for the latest stream frame…"
-                      />
-                    ) : null
-                  ) : (
-                    renderSingleTool(selectedTool, 'dialog-tool', true, true)
-                  )}
-                </div>
-              </div>
-            </Dialog>
-          );
-        })()}
+      {selectedTool && (
+        <ToolDetailDialog
+          execution={selectedTool}
+          onClose={() => {
+            setSelectedTool(null);
+            setShowRawResponse(false);
+          }}
+          toolReason={resolveFormattedToolReason(selectedTool, pendingToolApproval)}
+          streamPreview={
+            selectedToolPreview && !selectedToolPreview.suppressed
+              ? {
+                  frameSrc: selectedToolPreview.frameSrc,
+                  overlay: selectedToolPreview.overlay,
+                  streamLabel: selectedToolPreview.streamLabel,
+                  streamIcon: selectedToolPreview.streamIcon,
+                }
+              : null
+          }
+          formatTimestamp={formatTimestamp}
+          isAgentModeEnabled={isAgentModeEnabled}
+          onToggleAgentMode={onToggleAgentMode}
+        />
+      )}
     </Fragment>
   );
 });

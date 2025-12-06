@@ -19,7 +19,7 @@ import {
 } from '@aglit-ai/types';
 import os from 'os';
 import path from 'path';
-import { updateSessionProfiles } from '../chat/chat-history-service';
+import { readSessionConfig, updateSessionProfiles } from '../chat/chat-history-service';
 import {
   clearUserCancelledFlag,
   emitEventToSession,
@@ -87,6 +87,51 @@ class ToolExecutionCancelledError extends Error {
     this.name = 'ToolExecutionCancelledError';
   }
 }
+
+/**
+ * Updates an existing entry in conversation.jsonl by tool_use_id.
+ * Returns true if entry was found and updated, false otherwise.
+ */
+const updateConversationLogEntry = (
+  conversationLogPath: string,
+  toolUseId: string,
+  updatedEntry: Record<string, any>
+): boolean => {
+  try {
+    if (!fs.existsSync(conversationLogPath)) {
+      return false;
+    }
+    const content = fs.readFileSync(conversationLogPath, 'utf-8');
+    const lines = content.split('\n');
+    let foundIndex = -1;
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      try {
+        const entry = JSON.parse(line);
+        if (entry.tool_use_id === toolUseId) {
+          foundIndex = i;
+          break;
+        }
+      } catch {
+        // Skip unparseable lines
+      }
+    }
+
+    if (foundIndex === -1) {
+      return false;
+    }
+
+    // Update the entry in place
+    lines[foundIndex] = JSON.stringify(updatedEntry);
+    fs.writeFileSync(conversationLogPath, lines.join('\n'), 'utf-8');
+    return true;
+  } catch (error) {
+    console.warn('⚠️ [AgentManagementService] Failed to update conversation log entry:', error);
+    return false;
+  }
+};
 
 @singleton()
 export class AgentManagementService {
@@ -1859,9 +1904,11 @@ export class AgentManagementService {
       // Use the tool's stable ID (the id field) to check agent access
       const stableId = tool.id;
 
-      // Check if tool is in agent's static configuration (bypass for root-agent)
+      // Check if tool is in agent's static configuration (bypass for root-agent and finalize tool)
       const hasStaticAccess =
-        agenttoolIds.includes(stableId as ToolId) || agentId === ROOT_AGENT_ID;
+        agenttoolIds.includes(stableId as ToolId) ||
+        agentId === ROOT_AGENT_ID ||
+        isFinalizationTool(stableId);
 
       if (!hasStaticAccess) {
         const errorResponse = {
@@ -1958,8 +2005,20 @@ export class AgentManagementService {
         });
       }
 
+    // Check if agent mode (autoApproveTools) is enabled for this session
+    let sessionAutoApprove = false;
+    if (sessionPath) {
+      const sessionConfig = readSessionConfig(sessionPath);
+      if (sessionConfig?.autoApproveTools === true) {
+        sessionAutoApprove = true;
+        verboseLog(
+          `🤖 [AgentManagementService] Agent mode enabled - bypassing approval for tool: ${toolName}`
+        );
+      }
+    }
+
     let pendingToolExecutionIdFromApproval: string | null = null;
-    if (requiresApproval && !approvalBypassed) {
+    if (requiresApproval && !approvalBypassed && !sessionAutoApprove) {
       const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
       const toolDisplayName = tool.displayName || toolName;
       const streamIdentityHints = await this.resolvePendingApprovalStreamIdentity({
@@ -2016,13 +2075,15 @@ export class AgentManagementService {
             toolName,
             toolDisplayName,
             hasDisplayName: !!tool.displayName,
+            toolReason: normalizedToolReason,
           });
           await this.sendToolApprovalPushNotification(
             agentId,
             agentConfig.name || 'Agent',
             requestSessionId,
             pendingEntry.toolExecutionId,
-            toolDisplayName
+            toolDisplayName,
+            normalizedToolReason ?? undefined
           );
         }
 
@@ -2133,6 +2194,7 @@ export class AgentManagementService {
       const hideToolExecutionFromConversation = this.shouldHideToolExecutionFromConversation(_meta);
 
       const toolSource = _meta?.source === 'user' ? 'user' : 'automation';
+      const toolDisplayName = tool.displayName || toolName;
       const baseMetadata: Record<string, unknown> = {
         provider: 'mcp',
         agentId,
@@ -2142,7 +2204,9 @@ export class AgentManagementService {
         isExecuting: true,
         hiddenFromConversation: hideToolExecutionFromConversation,
         source: toolSource,
-        displayName: tool.displayName,
+        // Include both field names for compatibility - UI checks toolDisplayName first
+        toolDisplayName,
+        displayName: toolDisplayName,
         resolvedToolId: tool.id,
       };
       baseMetadataForNonStreaming = baseMetadata;
@@ -2174,6 +2238,7 @@ export class AgentManagementService {
       emitToolEvent('tool_start', {
         id: toolExecutionId,
         toolName,
+        toolDisplayName,
         arguments: args,
         timestamp: toolStartIso,
         metadata: { ...baseMetadata },
@@ -3009,9 +3074,15 @@ export class AgentManagementService {
         ...hiddenFlags,
       };
 
-      // Append to conversation.jsonl
-      fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
-      verboseLog(`📝 [AgentManagementService] Logged MCP tool to conversation.jsonl: ${toolName}`);
+      // Try to update existing entry (e.g., pending approval) in place, otherwise append
+      const wasUpdated =
+        existingStartData && updateConversationLogEntry(conversationLogPath, toolUseId, toolLogEntry);
+      if (!wasUpdated) {
+        fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
+      }
+      verboseLog(
+        `📝 [AgentManagementService] ${wasUpdated ? 'Updated' : 'Logged'} MCP tool to conversation.jsonl: ${toolName}`
+      );
 
       const mergedMetadata = {
         ...(existingStartData?.metadata ?? {}),
@@ -3141,15 +3212,22 @@ export class AgentManagementService {
    *
    * Does NOT send notifications for:
    * - User-cancelled sessions (manually stopped by the user)
+   *
+   * @param agentId - Agent identifier
+   * @param agentName - Agent display name
+   * @param sessionId - Session identifier
+   * @param finalMessage - The final message from finalize_task tool (notification body)
+   * @param initialUserMessage - The first user message in the session (for notification title)
    */
   public async sendSessionCompletedPushNotification(
     agentId: string,
     agentName: string,
     sessionId: string,
-    success: boolean
+    finalMessage: string,
+    initialUserMessage: string
   ): Promise<void> {
     console.log(
-      `🔔 [AgentManagementService] sendSessionCompletedPushNotification called: agent=${agentId}, session=${sessionId}, success=${success}`
+      `🔔 [AgentManagementService] sendSessionCompletedPushNotification called: agent=${agentId}, session=${sessionId}, hasFinalMessage=${!!finalMessage}`
     );
 
     // Check if this was a user-cancelled session - don't send notifications for manual stops
@@ -3174,14 +3252,13 @@ export class AgentManagementService {
     }
 
     try {
-      // Always send "completed" notification - we only reach here for natural completions
-      // (user-cancelled sessions are filtered above)
       const results = await this.pushNotificationService.sendSessionCompletedNotification(
         userEmail,
         agentId,
         agentName,
         sessionId,
-        success ? undefined : 'Session ended with errors'
+        finalMessage,
+        initialUserMessage
       );
 
       console.log(`🔔 [AgentManagementService] Push notification results:`, results);
@@ -3206,7 +3283,8 @@ export class AgentManagementService {
     agentName: string,
     sessionId: string,
     toolExecutionId: string,
-    toolName: string
+    toolName: string,
+    toolReason?: string
   ): Promise<void> {
     if (!this.pushNotificationService) {
       verboseLog('🔔 [AgentManagementService] Push notification service not available');
@@ -3227,7 +3305,8 @@ export class AgentManagementService {
         agentName,
         sessionId,
         toolExecutionId,
-        toolName
+        toolName,
+        toolReason
       );
 
       const successCount = results.filter(r => r.success).length;

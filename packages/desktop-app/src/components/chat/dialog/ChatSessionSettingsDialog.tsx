@@ -1,11 +1,21 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 
+import type { Provider } from '@aglit-ai/types';
 import { Switch } from '@headlessui/react';
 import { Download } from 'lucide-react';
 
+import { getAssetPath } from '../../../utils/assets';
 import { Dialog } from '../../Dialog';
 import { stripPastedTags } from '../PastedContentInput';
+
+const PROVIDER_LOGOS: Record<Provider, string> = {
+  claude: getAssetPath('anthropic.png'),
+  codex: getAssetPath('chat-gpt.png'),
+  gemini: getAssetPath('google.png'),
+  qwen: getAssetPath('qwen.png'),
+  mock: getAssetPath('logo.png'),
+};
 
 export type ChatSessionSettingsTab = 'details' | 'session' | 'tools' | 'profiles';
 /** @deprecated Use ChatSessionSettingsTab instead */
@@ -20,6 +30,8 @@ export interface SessionConfigSummary {
 
 interface ToolSummaryItem {
   name: string;
+  displayName: string;
+  icon: string | null;
   count: number;
 }
 
@@ -243,9 +255,21 @@ export function ChatSessionSettingsDialog({
       </div>
       <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
         <span className="text-slate-400">Provider</span>
-        <span className="font-semibold text-slate-100">
-          {sessionConfigSummary.provider ?? 'Unknown'}
-        </span>
+        <div className="flex items-center gap-2">
+          {sessionConfigSummary.provider &&
+            PROVIDER_LOGOS[sessionConfigSummary.provider as Provider] && (
+              <div className="h-5 w-5 rounded bg-white/90 p-0.5 flex items-center justify-center">
+                <img
+                  src={PROVIDER_LOGOS[sessionConfigSummary.provider as Provider]}
+                  alt={sessionConfigSummary.provider}
+                  className="h-full w-full object-contain"
+                />
+              </div>
+            )}
+          <span className="font-semibold text-slate-100">
+            {sessionConfigSummary.provider ?? 'Unknown'}
+          </span>
+        </div>
       </div>
       <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
         <span className="text-slate-400">Model</span>
@@ -283,7 +307,38 @@ export function ChatSessionSettingsDialog({
           <ul className="divide-y divide-slate-800/70">
             {toolSummary.map(item => (
               <li key={item.name} className="flex items-center justify-between px-3 py-2">
-                <span className="font-semibold text-slate-100">{item.name}</span>
+                <div className="flex items-center gap-2.5">
+                  {item.icon ? (
+                    <img
+                      src={item.icon}
+                      alt=""
+                      className="h-5 w-5 rounded object-cover"
+                    />
+                  ) : (
+                    <div className="h-5 w-5 rounded bg-slate-700/60 flex items-center justify-center">
+                      <svg
+                        className="h-3 w-3 text-slate-400"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
+                        />
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+                        />
+                      </svg>
+                    </div>
+                  )}
+                  <span className="font-semibold text-slate-100">{item.displayName}</span>
+                </div>
                 <span className="text-xs text-slate-400">
                   {item.count} run{item.count === 1 ? '' : 's'}
                 </span>

@@ -145,13 +145,27 @@ const buildDefaultDeviceLabel = (): string => {
 /**
  * Detect if we're running inside a React Native WebView.
  * This must be computed synchronously to avoid race conditions with error rendering.
+ * Checks both the ReactNativeWebView bridge and the client=mobile query param.
  */
 const detectMobileEmbed = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
+  // Check for ReactNativeWebView bridge
   const bridge = (window as any).ReactNativeWebView;
-  return typeof bridge?.postMessage === 'function';
+  if (typeof bridge?.postMessage === 'function') {
+    return true;
+  }
+  // Fallback: check for client=mobile query param
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('client') === 'mobile') {
+      return true;
+    }
+  } catch {
+    // Ignore URL parsing errors
+  }
+  return false;
 };
 
 /**
@@ -344,8 +358,7 @@ export function RemoteChatPage() {
     if (typeof window === 'undefined') {
       return;
     }
-    const bridge = (window as any).ReactNativeWebView;
-    const isMobile = typeof bridge?.postMessage === 'function';
+    const isMobile = detectMobileEmbed();
     const isInIframe = window.parent && window.parent !== window;
     setIsMobileEmbed(isMobile);
     setIsEmbedded(isMobile || isInIframe);
@@ -412,6 +425,19 @@ export function RemoteChatPage() {
       console.log('[RemoteChatPage] Posting mobileBackTapped to React Native WebView');
       bridge.postMessage(JSON.stringify({ type: 'mobileBackTapped' }));
       return;
+    }
+    // Check if we're in mobile via query param - if so, don't fall back to history.back()
+    // as that would navigate to a web page instead of closing the modal
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('client') === 'mobile') {
+        console.warn(
+          '[RemoteChatPage] Mobile client detected but ReactNativeWebView bridge not found. Cannot navigate back.'
+        );
+        return;
+      }
+    } catch {
+      // Ignore URL parsing errors
     }
     console.log(
       '[RemoteChatPage] ReactNativeWebView bridge not found, falling back to history.back()'

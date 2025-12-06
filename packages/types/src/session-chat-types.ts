@@ -134,7 +134,14 @@ export interface SessionMessage {
   toolUseId?: string; // Links to specific tool execution
   hidden?: boolean; // Whether message should be hidden by default
   attachments?: SessionMessageAttachment[];
-  /** True if this is the finalized message from p1_system_finalize_task */
+  /**
+   * Message type for rendering:
+   * - 'thought': LLM direct output (shown with gradient effect while streaming)
+   * - 'message': Final answer from p1_system_finalize_task (white text, no animation)
+   * If not specified, defaults to 'thought' for assistant messages
+   */
+  messageType?: 'thought' | 'message';
+  /** @deprecated Use messageType instead. True if this is the finalized message. */
   finalized?: boolean;
   /** Unique identifier for this message */
   id?: string;
@@ -177,7 +184,7 @@ export interface ToolExecutionRecord {
   filePath: string; // Path to the JSON file
   duration?: number; // Execution time in milliseconds (if available)
   toolExecutionContext?: ToolExecutionContext; // Execution state context
-  displayName?: string; // Human-friendly tool name if available
+  displayName: string; // Human-friendly tool name for UI display
   metadata?: Record<string, any>; // Additional metadata captured during execution
   fullToolData?: any; // Original tool-use payload for debugging/JSON view
   requiresApproval?: boolean; // Whether this tool requires user approval before execution
@@ -273,6 +280,8 @@ export interface ConversationLogEntry {
     exitCode?: number; // Exit code for completed sessions
     duration?: number; // Duration in milliseconds
     attachments?: SessionMessageAttachment[];
+    /** Message type: 'thought' for LLM output, 'message' for final answer */
+    messageType?: 'thought' | 'message';
   };
 }
 

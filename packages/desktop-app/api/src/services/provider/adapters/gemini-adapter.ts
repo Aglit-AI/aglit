@@ -1444,6 +1444,19 @@ export class GeminiAdapter implements ProviderAdapter {
       return { handled: true };
     }
 
+    // Handle error events from Gemini CLI
+    if (event.type === 'error' && event.error) {
+      const message =
+        typeof event.error === 'string'
+          ? event.error
+          : event.error.message || JSON.stringify(event.error);
+
+      // Output the actual error from Gemini
+      appendAssistantOutput(`\n⚠️ Gemini error: ${message}\n`);
+      this.finalizeStreamState(context.sessionId, context, { clear: true });
+      return { handled: true };
+    }
+
     return null;
   }
 
@@ -1453,7 +1466,10 @@ export class GeminiAdapter implements ProviderAdapter {
     const assistantOutput = context.getAssistantOutput()?.trim();
     let assistantResponse: string | undefined;
 
-    if (!assistantOutput) {
+    // Don't show error messages if the process was killed (user stopped the session)
+    const wasKilled = context.exitSignal != null;
+
+    if (!assistantOutput && !wasKilled) {
       const stderr = runtime.stderrBuffer.trim();
       const stdout = runtime.stdoutBuffer.trim();
       const combined = [stderr, stdout].filter(Boolean).join('\n').trim();

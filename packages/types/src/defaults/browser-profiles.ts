@@ -77,6 +77,47 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
     },
   },
   {
+    id: DEFAULT_BROWSER_PROFILE_IDS.BLOCKCHAIN_SANDBOX,
+    slug: 'blockchain-sandbox',
+    name: 'Blockchain Explorer Sandbox',
+    description:
+      'Restricted to major blockchain explorers for cryptocurrency research and analysis.',
+    version: 1,
+    settings: {
+      securitySettings: {
+        allowedOrigins: [
+          'https://*.blockchain.com/*',
+          'https://*.etherscan.io/*',
+          'https://*.blockchair.com/*',
+          'https://*.btc.com/*',
+          'https://*.blockcypher.com/*',
+          'https://*.blockstream.info/*',
+          'https://blockchain.com/*',
+          'https://etherscan.io/*',
+          'https://blockchair.com/*',
+          'https://btc.com/*',
+          'https://blockcypher.com/*',
+          'https://blockstream.info/*',
+        ],
+      },
+      metadata: {
+        managed: true,
+        categories: ['Default', 'Finance', 'Cryptocurrency'],
+      },
+      networkAccessControls: {
+        allowAllByDefault: false,
+        allowedDomains: [
+          'blockchain.com',
+          'etherscan.io',
+          'blockchair.com',
+          'btc.com',
+          'blockcypher.com',
+          'blockstream.info',
+        ],
+      },
+    },
+  },
+  {
     id: DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
     slug: 'global',
     name: 'No Sandbox',

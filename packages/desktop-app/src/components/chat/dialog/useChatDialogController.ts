@@ -692,10 +692,12 @@ const buildConversationFromEvents = (
         const isResultError =
           event.phase === 'error' || Boolean(event.errorText) || resultIsErrorFlag;
 
+        const toolName =
+          (event.payload?.toolName as string) || (event.payload?.name as string) || 'tool';
         const baseRecord: ToolExecutionRecord = {
           id: executionId,
-          toolName:
-            (event.payload?.toolName as string) || (event.payload?.name as string) || 'tool',
+          toolName,
+          displayName: (event.payload?.displayName as string) || toolName,
           arguments: (event.payload?.arguments as Record<string, any>) ?? {},
           result: event.result ?? null,
           isError: isResultError,
@@ -801,9 +803,11 @@ const buildConversationFromEvents = (
               approvalStatus: action.status,
             };
           } else {
+            const pausedToolName = action.tool?.name ?? 'tool';
             toolExecutions.push({
               id: actionId,
-              toolName: action.tool?.name ?? 'tool',
+              toolName: pausedToolName,
+              displayName: action.tool?.displayName ?? pausedToolName,
               arguments: (action.tool?.arguments as Record<string, any>) ?? {},
               result: null,
               isError: false,
@@ -850,6 +854,7 @@ const buildConversationFromEvents = (
     const pendingRecord: ToolExecutionRecord = {
       id,
       toolName,
+      displayName: (payload.displayName as string) || toolName,
       arguments: (payload.arguments as Record<string, any>) ?? {},
       result: null,
       isError: false,
@@ -2697,7 +2702,7 @@ export function useChatDialogController({
             content: finalMessage.trim(),
             timestamp: new Date(),
             id: crypto.randomUUID(),
-            finalized: true, // Mark this as the finalized message
+            messageType: 'message', // Final answer from finalize tool (not a 'thought')
           };
 
           setCurrentSession(prev => {
@@ -2905,9 +2910,14 @@ export function useChatDialogController({
               ? (toolData.metadata as Record<string, unknown>)
               : {}) || {};
           metadata.isExecuting = true;
+          const resolvedToolName = toolData.toolName || toolData.name || previous?.toolName || 'tool';
+          const resolvedDisplayName: string = typeof toolData.displayName === 'string' && toolData.displayName
+            ? toolData.displayName
+            : (previous?.displayName || resolvedToolName);
           return {
             id: executionId,
-            toolName: toolData.toolName || toolData.name || previous?.toolName || 'tool',
+            toolName: resolvedToolName,
+            displayName: resolvedDisplayName,
             arguments: (toolData.arguments as Record<string, any>) ?? previous?.arguments ?? {},
             result: previous?.result ?? null,
             isError: previous?.isError ?? false,
@@ -2995,9 +3005,14 @@ export function useChatDialogController({
             toolData.requiresApproval === true ||
             (toolData.metadata?.requiresApproval as boolean) === true;
 
+          const fallbackToolName = toolData.toolName || toolData.name || 'tool';
+          const fallbackDisplayName: string = typeof toolData.displayName === 'string' && toolData.displayName
+            ? toolData.displayName
+            : fallbackToolName;
           const baseRecord: ToolExecutionRecord = previous ?? {
             id: executionId,
-            toolName: toolData.toolName || toolData.name || 'tool',
+            toolName: fallbackToolName,
+            displayName: fallbackDisplayName,
             arguments: (toolData.arguments as Record<string, any>) ?? {},
             result: null,
             isError: false,
