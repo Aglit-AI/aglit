@@ -17,7 +17,7 @@ import type {
   SessionMessage,
   SessionMessageAttachment,
   SessionPausedAction,
-  SessionQueuedMessage,
+  SessionTodoItem,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { REMOTE_ACCESS_ROUTES } from '@aglit-ai/types';
@@ -1145,7 +1145,7 @@ type ChatDialogController = {
   streamPreferences: StreamPreferences;
   reconnectSession: () => Promise<void>;
   handleQueueMessage: () => Promise<void>;
-  queuedMessages: SessionQueuedMessage[];
+  queuedMessages: SessionTodoItem[];
   queuedPendingCount: number;
   queueing: boolean;
   wasManuallyStoppedSession: boolean;
@@ -1273,7 +1273,7 @@ export function useChatDialogController({
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [approvingToolId, setApprovingToolId] = useState<string | null>(null);
   const [rejectingToolId, setRejectingToolId] = useState<string | null>(null);
-  const [queuedMessages, setQueuedMessages] = useState<SessionQueuedMessage[]>([]);
+  const [queuedMessages, setQueuedMessages] = useState<SessionTodoItem[]>([]);
   const [queuedPendingCount, setQueuedPendingCount] = useState<number>(0);
   const [queueSubmitting, setQueueSubmitting] = useState(false);
   const sessionEndedRef = useRef(false);
@@ -1341,34 +1341,42 @@ export function useChatDialogController({
       try {
         // Use context-aware path: IPC routes don't have remote-access prefix
         const isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI;
-        const basePath = `/chats/${encodeURIComponent(activeSessionId)}/queue`;
+        // Fetch from the todos endpoint which includes proof of completion
+        const basePath = `/chats/${encodeURIComponent(activeSessionId)}/todos`;
         const path = isElectron
           ? `${basePath}?agentId=${encodeURIComponent(agentId)}`
-          : `${REMOTE_ACCESS_ROUTES.user.chatQueue.replace(
-              ':sessionId',
-              encodeURIComponent(activeSessionId)
-            )}?agentId=${encodeURIComponent(agentId)}`;
+          : `${
+              REMOTE_ACCESS_ROUTES.user.chatTodos?.replace(
+                ':sessionId',
+                encodeURIComponent(activeSessionId)
+              ) ?? basePath
+            }?agentId=${encodeURIComponent(agentId)}`;
         const response = await api.call<{
-          queued?: SessionQueuedMessage[];
-          pendingCount?: number;
+          todos?: SessionTodoItem[];
+          summary?: {
+            total: number;
+            pending: number;
+            inProgress: number;
+            completed: number;
+            notPossible: number;
+          };
         } | null>({
           method: 'GET',
           path,
         });
 
         const items =
-          response && Array.isArray((response as any).queued)
-            ? ((response as any).queued as SessionQueuedMessage[])
+          response && Array.isArray((response as any).todos)
+            ? ((response as any).todos as SessionTodoItem[])
             : [];
-        const pendingCount =
-          response && typeof (response as any).pendingCount === 'number'
-            ? (response as any).pendingCount
-            : items.filter(item => item.status === 'pending').length;
+        const pendingCount = response?.summary
+          ? (response.summary.pending ?? 0) + (response.summary.inProgress ?? 0)
+          : items.filter(item => item.status === 'pending' || item.status === 'in_progress').length;
 
         setQueuedMessages(items);
         setQueuedPendingCount(pendingCount);
       } catch (error) {
-        console.warn('⚠️ [ChatDialog] Failed to refresh queued messages:', error);
+        console.warn('⚠️ [ChatDialog] Failed to refresh todos:', error);
       }
     },
     [agentId, api]
@@ -2656,16 +2664,20 @@ export function useChatDialogController({
 
       recordServerTiming(event, trackedSessionId);
 
-      if (event.type === 'queued_messages_updated') {
+      if (event.type === 'queued_messages_updated' || event.type === 'todos_updated') {
         const payload = (event as Record<string, any>)?.data ?? {};
         const items = Array.isArray(payload?.items)
-          ? (payload.items as SessionQueuedMessage[])
-          : undefined;
+          ? (payload.items as SessionTodoItem[])
+          : Array.isArray(payload?.todos)
+            ? (payload.todos as SessionTodoItem[])
+            : undefined;
         if (items) {
           setQueuedMessages(items);
         }
-        if (typeof payload?.pendingCount === 'number') {
-          setQueuedPendingCount(payload.pendingCount as number);
+        const pendingCount = payload?.pendingCount ?? payload?.summary?.pending ?? null;
+        const inProgressCount = payload?.summary?.inProgress ?? 0;
+        if (typeof pendingCount === 'number') {
+          setQueuedPendingCount(pendingCount + inProgressCount);
         }
         return;
       }

@@ -61,7 +61,10 @@ export type {
 
 export {
   FINALIZE_TOOL_ID,
+  TODO_TOOL_IDS,
+  ALWAYS_ENABLED_TOOL_IDS,
   isFinalizationTool,
+  isAlwaysEnabledTool,
   SYSTEM_TOOLS,
   // Tool category icons
   TOOL_ICON_BROWSER,
@@ -126,7 +129,7 @@ export type {
   DeleteUserResponse,
 } from './user-types';
 
-// Session-based chat history types
+// Session-based chat history types (includes todo types)
 export * from './session-chat-types';
 
 // Live stream + interaction types

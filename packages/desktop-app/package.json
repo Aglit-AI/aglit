@@ -62,7 +62,7 @@
     "test": "NODE_OPTIONS='--max-old-space-size=8192' jest",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
-    "test:integration": "npx jest --config='{\"preset\": \"ts-jest\", \"testEnvironment\": \"node\", \"testMatch\": [\"**/tests/integration/**/*.+(ts|tsx|js)\"], \"testTimeout\": 330000, \"moduleFileExtensions\": [\"ts\", \"tsx\", \"js\", \"jsx\", \"json\"], \"transform\": {\"^.+\\\\.(ts|tsx)$\": \"ts-jest\"}}' ../../tests/integration/",
+    "test:integration": "jest --config ../../tests/integration/jest.config.js",
     "test:e2e": "playwright test ../../tests/e2e/resume-debug.spec.ts --headed --config=../../playwright-browser.config.ts",
     "test:e2e:connect": "playwright test ../../tests/e2e/connect-to-dev.spec.ts --headed",
     "test:e2e:electron": "playwright test ../../tests/e2e/enhanced-debug.spec.ts --headed",

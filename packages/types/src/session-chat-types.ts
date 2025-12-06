@@ -147,13 +147,72 @@ export interface SessionMessage {
   id?: string;
 }
 
-export interface SessionQueuedMessage {
+/**
+ * Type of item in the session todo list
+ */
+export type SessionTodoItemType = 'message' | 'todo';
+
+/**
+ * Status for session todo items
+ */
+export type SessionTodoItemStatus =
+  | 'pending'
+  | 'processing'
+  | 'in_progress'
+  | 'completed'
+  | 'not_possible';
+
+/**
+ * Proof that a todo was completed.
+ * Since tools already include frames (visual/terminal) in their result._meta.latestFrame,
+ * proof is simply a reference to a ToolExecutionRecord. The UI can reuse ToolDetailDialog
+ * to display the proof, including any frames captured during execution.
+ */
+export interface SessionTodoProof {
+  /** Tool execution ID (ToolExecutionRecord.id) */
+  toolExecutionId: string;
+  /** Tool name for display */
+  toolName: string;
+  /** Human-readable display name for the tool */
+  displayName?: string;
+  /** Timestamp when the proof was captured (ms since epoch) */
+  timestamp: number;
+  /** Human-readable description of how this proves completion */
+  description?: string;
+  /** Whether the tool execution was successful */
+  success?: boolean;
+}
+
+/**
+ * A session todo item - can be a queued message or a task.
+ * All items are displayed in FIFO order with their proof of completion.
+ */
+export interface SessionTodoItem {
   id: string;
   content: string;
-  status: 'pending' | 'processing';
+  status: SessionTodoItemStatus;
   createdAt: string; // ISO timestamp
   updatedAt: string; // ISO timestamp
+  completedAt?: string; // ISO timestamp - when completed or marked not_possible
   metadata?: Record<string, unknown>;
+  /**
+   * Type of item: 'message' (queued follow-up) or 'todo' (task to complete)
+   * Defaults to 'message' for backwards compatibility
+   */
+  type?: SessionTodoItemType;
+  /**
+   * Proof that the item was completed (for status='completed').
+   * References a ToolExecutionRecord which contains any frames/results.
+   */
+  proof?: SessionTodoProof;
+  /**
+   * Reason why the task cannot be completed (for status='not_possible')
+   */
+  reasonNotPossible?: string;
+  /**
+   * Order index for FIFO sorting
+   */
+  order?: number;
 }
 
 /**

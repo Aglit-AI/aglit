@@ -1399,6 +1399,84 @@ export function clearFinalizedFlag(sessionId: string): void {
 }
 
 /**
+ * Options for invoking a session via the internal HTTP endpoint.
+ * This ensures proper registration in activeProviderInvocations.
+ */
+export interface InvokeSessionOptions {
+  agentId: string;
+  sessionId: string;
+  provider: Provider;
+  query: string;
+  model?: string | null;
+  suppressUserMessageLog?: boolean;
+  recordUserMessage?: boolean;
+  isRecoverySession?: boolean;
+}
+
+/**
+ * Invoke a session via the internal HTTP endpoint.
+ * This ensures the invocation goes through provider-request-handler which:
+ * 1. Registers the process in activeProviderInvocations
+ * 2. Sets up proper event handling
+ * 3. Emits all the correct SSE events
+ *
+ * Use this instead of calling startInvocation directly to ensure proper registration.
+ */
+export async function invokeSession(options: InvokeSessionOptions): Promise<boolean> {
+  const {
+    agentId,
+    sessionId,
+    provider,
+    query,
+    model = null,
+    suppressUserMessageLog = false,
+    recordUserMessage = true,
+    isRecoverySession = false,
+  } = options;
+
+  const internalPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+
+  try {
+    const response = await fetch(
+      `http://localhost:${internalPort}/chats/${encodeURIComponent(agentId)}/stream`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+        },
+        body: JSON.stringify({
+          provider,
+          query,
+          sessionId,
+          model,
+          suppressUserMessageLog,
+          recordUserMessage,
+          isRecoverySession,
+        }),
+      }
+    );
+
+    if (!response.ok || !response.body) {
+      console.error(`[invokeSession] Failed with status ${response.status}`);
+      return false;
+    }
+
+    // Drain the SSE stream - events are handled by the SSE endpoint
+    const reader = response.body.getReader();
+    while (true) {
+      const { done } = await reader.read();
+      if (done) break;
+    }
+
+    return true;
+  } catch (error) {
+    console.error('[invokeSession] Error:', error);
+    return false;
+  }
+}
+
+/**
  * Get and increment the restart attempt count for a session.
  * Returns the current attempt number (1-indexed).
  */
@@ -1557,6 +1635,23 @@ export class ChatOrchestratorService {
     }
   }
 
+  /**
+   * @internal Low-level method that spawns a provider process.
+   *
+   * ⚠️ WARNING: This method does NOT register the process in activeProviderInvocations!
+   * Unregistered processes become orphans that continue polling for tools indefinitely.
+   *
+   * For most use cases, use the `invokeSession()` helper function instead, which:
+   * - Goes through the HTTP endpoint and handles registration automatically
+   * - Sets up proper event handling
+   * - Emits all correct SSE events
+   *
+   * Only use this method directly if you're:
+   * 1. The provider-request-handler (which handles registration separately)
+   * 2. Creating short-lived analysis processes that don't need tracking
+   *
+   * If you must use this directly, call registerProviderInvocation() afterward!
+   */
   async startInvocation(request: ProviderInvocationRequest): Promise<ProviderInvocationHandle> {
     const endTotalTiming = timeStart(`startInvocation (${request.provider})`);
     const { agentId, sessionId, sessionPath, workingDirectory, additionalEnv } = request;
@@ -2062,18 +2157,23 @@ export class ChatOrchestratorService {
               `[Current Task]\n\n` +
               `${continuationMessage}`;
 
-            await this.startInvocation({
-              provider,
+            // Use invokeSession helper which goes through provider-request-handler
+            // This ensures proper registration in activeProviderInvocations
+            const success = await invokeSession({
               agentId,
               sessionId,
-              sessionPath,
-              prompt: fullPrompt,
-              model: request.model,
-              agentConfig,
-              providerArgs: request.providerArgs,
-              additionalEnv: request.additionalEnv,
-              workingDirectory: request.workingDirectory,
+              provider,
+              query: fullPrompt,
+              model: request.model ?? null,
+              suppressUserMessageLog: true,
+              recordUserMessage: false,
+              isRecoverySession: true,
             });
+
+            if (!success) {
+              throw new Error('Recovery invocation failed');
+            }
+
             console.log(
               `✅ [ChatOrchestratorService] Restarted session ${sessionId} for finalization steering`
             );
@@ -2093,7 +2193,11 @@ export class ChatOrchestratorService {
             clearFinalizedFlag(sessionId);
           }
         });
-      } else if (code === 0 && !wasSessionFinalized(sessionId) && !wasSessionUserCancelled(sessionId)) {
+      } else if (
+        code === 0 &&
+        !wasSessionFinalized(sessionId) &&
+        !wasSessionUserCancelled(sessionId)
+      ) {
         console.warn(
           `⚠️ [ChatOrchestratorService] Session ${sessionId} exited without finalizing ` +
             `(max restart attempts reached)`

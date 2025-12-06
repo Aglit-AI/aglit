@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import { AgentToolContext } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS, AgentToolContext, isAlwaysEnabledTool } from '@aglit-ai/types';
 import { Filter, Search } from 'lucide-react';
 
 import { MCPTool } from '../../../../types/toolTypes';
@@ -10,11 +10,11 @@ import { ToolConfigureDialog } from './ToolConfigureDialog';
 import { ToolsPagination } from './ToolsPagination';
 
 // System tools that are mandatory and cannot be disabled
-const SYSTEM_TOOLS = [
+const MANDATORY_TOOL_IDS = new Set<string>([
   'get_system_prompt',
   'p1_system_get_system_prompt',
-  'p1_system_finalize_task',
-];
+  ...ALWAYS_ENABLED_TOOL_IDS,
+]);
 
 interface AgentToolSelectionProps {
   tools: MCPTool[];
@@ -284,7 +284,11 @@ export function AgentToolSelection({
                     }}
                     onToolContextChange={context => onToolContextChange(tool.id, context)}
                     getToolDisplayName={getToolDisplayName}
-                    isMandatory={SYSTEM_TOOLS.includes(tool.id) || SYSTEM_TOOLS.includes(tool.name)}
+                    isMandatory={
+                      MANDATORY_TOOL_IDS.has(tool.id) ||
+                      MANDATORY_TOOL_IDS.has(tool.name) ||
+                      isAlwaysEnabledTool(tool.id)
+                    }
                     disabled={disabled}
                     requireApproval={requireApproval}
                     onViewTool={onViewTool ? () => onViewTool(tool) : undefined}

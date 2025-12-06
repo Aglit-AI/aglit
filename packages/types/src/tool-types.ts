@@ -159,9 +159,28 @@ export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 // The finalize tool ID - always available to all agents
 export const FINALIZE_TOOL_ID = 'p1_system_finalize_task' as const;
 
+// Todo tools - always available to all agents
+export const TODO_TOOL_IDS = [
+  'p1_system_add_todos',
+  'p1_system_mark_todo_done',
+  'p1_system_view_todos',
+] as const;
+
+export type TodoToolId = (typeof TODO_TOOL_IDS)[number];
+
+/** All always-enabled core tools that cannot be disabled by agent configuration */
+export const ALWAYS_ENABLED_TOOL_IDS = [FINALIZE_TOOL_ID, ...TODO_TOOL_IDS] as const;
+
+export type AlwaysEnabledToolId = (typeof ALWAYS_ENABLED_TOOL_IDS)[number];
+
 /** Check if a tool ID is the finalization tool */
 export function isFinalizationTool(toolId: string): boolean {
   return toolId === FINALIZE_TOOL_ID;
+}
+
+/** Check if a tool ID is always enabled (cannot be disabled) */
+export function isAlwaysEnabledTool(toolId: string): boolean {
+  return (ALWAYS_ENABLED_TOOL_IDS as readonly string[]).includes(toolId);
 }
 
 // =============================================================================

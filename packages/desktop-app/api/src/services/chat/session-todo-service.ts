@@ -1,0 +1,428 @@
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
+import { inject, singleton } from 'tsyringe';
+
+import type {
+  SessionTodoItem,
+  SessionTodoItemStatus,
+  SessionTodoItemType,
+  SessionTodoProof,
+} from '@aglit-ai/types';
+
+import { SessionManager } from '../core/session-manager';
+
+interface TodoListFile {
+  items: SessionTodoItem[];
+  nextOrder: number;
+}
+
+const TODO_FILENAME = 'todo-list.json';
+
+/**
+ * Summary of todo list status
+ */
+export interface TodoListSummary {
+  total: number;
+  pending: number;
+  inProgress: number;
+  processing: number;
+  completed: number;
+  notPossible: number;
+  allResolved: boolean;
+  unresolvedIds: string[];
+  unresolvedItems: Array<{
+    id: string;
+    content: string;
+    status: SessionTodoItemStatus;
+    type?: SessionTodoItemType;
+    order?: number;
+  }>;
+}
+
+/**
+ * Result of checking if session can be finalized
+ */
+export interface TodoCompletionCheck {
+  canFinalize: boolean;
+  summary: TodoListSummary;
+  error?: string;
+  unresolvedMessage?: string;
+}
+
+/**
+ * Service for managing session todo items.
+ * Handles both queued messages (type='message') and tasks (type='todo').
+ * All items are displayed in FIFO order with proof of completion.
+ */
+@singleton()
+export class SessionTodoService {
+  constructor(@inject('SessionManager') private sessionManager: SessionManager) {}
+
+  private getTodoPath(agentId: string, sessionId: string): string {
+    const sessionPath = this.sessionManager.getSessionPath(agentId, sessionId);
+    return path.join(sessionPath, TODO_FILENAME);
+  }
+
+  private async loadTodoList(todoPath: string): Promise<TodoListFile> {
+    try {
+      await fs.promises.mkdir(path.dirname(todoPath), { recursive: true });
+    } catch (error) {
+      console.warn('⚠️ [SessionTodo] Failed to ensure todo directory:', error);
+    }
+
+    try {
+      const data = await fs.promises.readFile(todoPath, 'utf-8');
+      const parsed = JSON.parse(data) as TodoListFile;
+      if (!parsed || !Array.isArray(parsed.items)) {
+        return { items: [], nextOrder: 0 };
+      }
+      return {
+        items: parsed.items,
+        nextOrder: parsed.nextOrder ?? parsed.items.length,
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn('⚠️ [SessionTodo] Failed to load todo file:', error);
+      }
+      return { items: [], nextOrder: 0 };
+    }
+  }
+
+  private async saveTodoList(todoPath: string, todoList: TodoListFile): Promise<void> {
+    const serialized = JSON.stringify(todoList, null, 2);
+    await fs.promises.writeFile(todoPath, serialized, 'utf-8');
+  }
+
+  /**
+   * List all items in FIFO order
+   */
+  async list(agentId: string, sessionId: string): Promise<SessionTodoItem[]> {
+    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoList = await this.loadTodoList(todoPath);
+    return todoList.items.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  }
+
+  /**
+   * Add a queued message (legacy API for backwards compatibility)
+   */
+  async enqueue(
+    agentId: string,
+    sessionId: string,
+    content: string,
+    metadata?: Record<string, unknown>
+  ): Promise<{ item: SessionTodoItem; items: SessionTodoItem[] }> {
+    return this.addItem(agentId, sessionId, content, 'message', metadata);
+  }
+
+  /**
+   * Add a todo item
+   */
+  async addTodo(
+    agentId: string,
+    sessionId: string,
+    content: string,
+    metadata?: Record<string, unknown>
+  ): Promise<{ item: SessionTodoItem; items: SessionTodoItem[] }> {
+    return this.addItem(agentId, sessionId, content, 'todo', metadata);
+  }
+
+  /**
+   * Add multiple todo items at once
+   */
+  async addTodos(
+    agentId: string,
+    sessionId: string,
+    contents: string[]
+  ): Promise<{ addedItems: SessionTodoItem[]; allItems: SessionTodoItem[] }> {
+    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoList = await this.loadTodoList(todoPath);
+    const now = new Date().toISOString();
+    const addedItems: SessionTodoItem[] = [];
+
+    for (const content of contents) {
+      const trimmed = content.trim();
+      if (!trimmed) continue;
+
+      const item: SessionTodoItem = {
+        id: crypto.randomUUID(),
+        content: trimmed,
+        status: 'pending',
+        type: 'todo',
+        createdAt: now,
+        updatedAt: now,
+        order: todoList.nextOrder++,
+      };
+
+      todoList.items.push(item);
+      addedItems.push(item);
+    }
+
+    await this.saveTodoList(todoPath, todoList);
+
+    return {
+      addedItems,
+      allItems: todoList.items.sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
+    };
+  }
+
+  /**
+   * Add a single item (internal)
+   */
+  private async addItem(
+    agentId: string,
+    sessionId: string,
+    content: string,
+    type: SessionTodoItemType,
+    metadata?: Record<string, unknown>
+  ): Promise<{ item: SessionTodoItem; items: SessionTodoItem[] }> {
+    const trimmed = content.trim();
+    if (!trimmed) {
+      throw new Error('Content must be non-empty');
+    }
+
+    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoList = await this.loadTodoList(todoPath);
+    const now = new Date().toISOString();
+
+    const item: SessionTodoItem = {
+      id: crypto.randomUUID(),
+      content: trimmed,
+      status: 'pending',
+      type,
+      createdAt: now,
+      updatedAt: now,
+      order: todoList.nextOrder++,
+      ...(metadata ? { metadata } : {}),
+    };
+
+    todoList.items.push(item);
+    await this.saveTodoList(todoPath, todoList);
+
+    return {
+      item,
+      items: todoList.items.sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
+    };
+  }
+
+  /**
+   * Claim next pending message for processing (legacy API)
+   */
+  async claimNextPending(agentId: string, sessionId: string): Promise<SessionTodoItem | null> {
+    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoList = await this.loadTodoList(todoPath);
+
+    // Only claim message-type items
+    const index = todoList.items.findIndex(
+      item => item.status === 'pending' && (item.type === 'message' || !item.type)
+    );
+    if (index === -1) {
+      return null;
+    }
+
+    const now = new Date().toISOString();
+    todoList.items[index] = {
+      ...todoList.items[index],
+      status: 'processing',
+      updatedAt: now,
+    };
+
+    await this.saveTodoList(todoPath, todoList);
+    return todoList.items[index];
+  }
+
+  /**
+   * Mark a message item as pending again (legacy API)
+   */
+  async markPending(agentId: string, sessionId: string, itemId: string): Promise<void> {
+    await this.updateStatus(agentId, sessionId, itemId, 'pending');
+  }
+
+  /**
+   * Mark a message item as completed and remove it (legacy API for messages)
+   */
+  async markCompleted(agentId: string, sessionId: string, itemId: string): Promise<void> {
+    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoList = await this.loadTodoList(todoPath);
+    const item = todoList.items.find(i => i.id === itemId);
+
+    // For messages, remove them when completed (original behavior)
+    if (item && (item.type === 'message' || !item.type)) {
+      todoList.items = todoList.items.filter(i => i.id !== itemId);
+      await this.saveTodoList(todoPath, todoList);
+    }
+  }
+
+  /**
+   * Mark a todo as in progress
+   */
+  async markInProgress(
+    agentId: string,
+    sessionId: string,
+    itemId: string
+  ): Promise<SessionTodoItem | null> {
+    return this.updateStatus(agentId, sessionId, itemId, 'in_progress');
+  }
+
+  /**
+   * Mark a todo as completed with proof (tool execution reference)
+   */
+  async markTodoDone(
+    agentId: string,
+    sessionId: string,
+    itemId: string,
+    proof: SessionTodoProof,
+    notes?: string
+  ): Promise<SessionTodoItem | null> {
+    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoList = await this.loadTodoList(todoPath);
+    const now = new Date().toISOString();
+
+    const item = todoList.items.find(i => i.id === itemId);
+    if (!item) return null;
+
+    item.status = 'completed';
+    item.updatedAt = now;
+    item.completedAt = now;
+    item.proof = proof;
+    if (notes) {
+      item.metadata = { ...item.metadata, notes };
+    }
+
+    await this.saveTodoList(todoPath, todoList);
+    return item;
+  }
+
+  /**
+   * Mark a todo as not possible with reason
+   */
+  async markNotPossible(
+    agentId: string,
+    sessionId: string,
+    itemId: string,
+    reason: string,
+    notes?: string
+  ): Promise<SessionTodoItem | null> {
+    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoList = await this.loadTodoList(todoPath);
+    const now = new Date().toISOString();
+
+    const item = todoList.items.find(i => i.id === itemId);
+    if (!item) return null;
+
+    item.status = 'not_possible';
+    item.updatedAt = now;
+    item.completedAt = now;
+    item.reasonNotPossible = reason;
+    if (notes) {
+      item.metadata = { ...item.metadata, notes };
+    }
+
+    await this.saveTodoList(todoPath, todoList);
+    return item;
+  }
+
+  /**
+   * Update item status
+   */
+  async updateStatus(
+    agentId: string,
+    sessionId: string,
+    itemId: string,
+    status: SessionTodoItemStatus
+  ): Promise<SessionTodoItem | null> {
+    const todoPath = this.getTodoPath(agentId, sessionId);
+    const todoList = await this.loadTodoList(todoPath);
+    const now = new Date().toISOString();
+
+    const item = todoList.items.find(i => i.id === itemId);
+    if (!item) return null;
+
+    item.status = status;
+    item.updatedAt = now;
+    if (status === 'completed' || status === 'not_possible') {
+      item.completedAt = now;
+    }
+
+    await this.saveTodoList(todoPath, todoList);
+    return item;
+  }
+
+  /**
+   * Get a specific item by ID
+   */
+  async getItem(
+    agentId: string,
+    sessionId: string,
+    itemId: string
+  ): Promise<SessionTodoItem | null> {
+    const items = await this.list(agentId, sessionId);
+    return items.find(i => i.id === itemId) || null;
+  }
+
+  /**
+   * Get summary of todo list status
+   */
+  async getSummary(agentId: string, sessionId: string): Promise<TodoListSummary> {
+    const items = await this.list(agentId, sessionId);
+
+    const pending = items.filter(i => i.status === 'pending');
+    const inProgress = items.filter(i => i.status === 'in_progress');
+    const processing = items.filter(i => i.status === 'processing');
+    const completed = items.filter(i => i.status === 'completed');
+    const notPossible = items.filter(i => i.status === 'not_possible');
+
+    // Unresolved = pending, in_progress, or processing
+    const unresolvedItems = [...pending, ...inProgress, ...processing];
+
+    return {
+      total: items.length,
+      pending: pending.length,
+      inProgress: inProgress.length,
+      processing: processing.length,
+      completed: completed.length,
+      notPossible: notPossible.length,
+      allResolved: unresolvedItems.length === 0,
+      unresolvedIds: unresolvedItems.map(i => i.id),
+      unresolvedItems: unresolvedItems.map(i => ({
+        id: i.id,
+        content: i.content,
+        status: i.status,
+        type: i.type,
+        order: i.order,
+      })),
+    };
+  }
+
+  /**
+   * Check if session can be finalized (all todos resolved)
+   */
+  async checkCanFinalize(agentId: string, sessionId: string): Promise<TodoCompletionCheck> {
+    const summary = await this.getSummary(agentId, sessionId);
+
+    // Filter to only todo-type items for finalization check
+    const items = await this.list(agentId, sessionId);
+    const todoItems = items.filter(i => i.type === 'todo');
+    const unresolvedTodos = todoItems.filter(
+      i => i.status === 'pending' || i.status === 'in_progress'
+    );
+
+    if (unresolvedTodos.length === 0) {
+      return {
+        canFinalize: true,
+        summary,
+      };
+    }
+
+    const unresolvedList = unresolvedTodos
+      .map((item, idx) => `${idx + 1}. [${item.status}] ${item.content} (id: ${item.id})`)
+      .join('\n');
+
+    return {
+      canFinalize: false,
+      summary,
+      error: `Cannot finalize: ${unresolvedTodos.length} todo(s) are not resolved.`,
+      unresolvedMessage: `The following todos must be completed or marked as not possible before finalizing:\n\n${unresolvedList}\n\nUse p1_system_mark_todo_done to mark each todo as completed (with proof via tool execution) or provide a reason why it cannot be done.`,
+    };
+  }
+}

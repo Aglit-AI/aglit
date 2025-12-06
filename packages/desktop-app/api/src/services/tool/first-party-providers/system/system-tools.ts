@@ -22,6 +22,7 @@ import {
   getToolsUsedCount,
   killProcessBySessionId,
 } from '../../../chat/chat-orchestrator-service';
+import { SessionTodoService } from '../../../chat/session-todo-service';
 import { SessionManager } from '../../../core/session-manager';
 import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
 import { TaskService } from '../../../task/task-service';
@@ -31,13 +32,16 @@ import {
   deriveProviderMetadata,
 } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
+import { AddTodosTool } from './tools/add-todos';
 import { CreateChatTool } from './tools/create-chat-tool';
 import { CreateChatsTool } from './tools/create-chats-tool';
 import { CreateOrUpdateTaskTool } from './tools/create-or-update-task';
 import { DeleteTaskTool } from './tools/delete-task-tool';
 import { ListTasksTool } from './tools/list-tasks-tool';
+import { MarkTodoDoneTool } from './tools/mark-todo-done';
 import { SpeakTool } from './tools/speak-tool';
 import { ViewTaskTool } from './tools/view-task-tool';
+import { ViewTodosTool } from './tools/view-todos';
 import { WaitTool } from './tools/wait-tool';
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 
@@ -72,6 +76,10 @@ export class SystemToolsProvider {
   private viewTaskTool: ViewTaskTool;
   private createOrUpdateTaskTool: CreateOrUpdateTaskTool;
   private deleteTaskTool: DeleteTaskTool;
+  // Todo tools
+  private addTodosTool: AddTodosTool;
+  private markTodoDoneTool: MarkTodoDoneTool;
+  private viewTodosTool: ViewTodosTool;
 
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
@@ -80,7 +88,8 @@ export class SystemToolsProvider {
     @inject(ChatOrchestratorService) private sessionOrchestrator: ChatOrchestratorService,
     @inject(RemoteMcpSessionService) private remoteMcpSessionService: RemoteMcpSessionService,
     @inject(TaskService) private readonly taskService: TaskService,
-    @inject(ChatHistoryService) private readonly chatHistoryService: ChatHistoryService
+    @inject(ChatHistoryService) private readonly chatHistoryService: ChatHistoryService,
+    @inject(SessionTodoService) private readonly sessionTodoService: SessionTodoService
   ) {
     this.speakTool = new SpeakTool();
     this.createChatTool = new CreateChatTool(
@@ -98,6 +107,10 @@ export class SystemToolsProvider {
     this.viewTaskTool = new ViewTaskTool(this.taskService);
     this.createOrUpdateTaskTool = new CreateOrUpdateTaskTool(this.taskService);
     this.deleteTaskTool = new DeleteTaskTool(this.taskService);
+    // Initialize todo tools
+    this.addTodosTool = new AddTodosTool(this.sessionTodoService);
+    this.markTodoDoneTool = new MarkTodoDoneTool(this.sessionTodoService);
+    this.viewTodosTool = new ViewTodosTool(this.sessionTodoService);
   }
 
   getTools(): ProviderTool[] {
@@ -172,8 +185,14 @@ export class SystemToolsProvider {
       },
     };
 
+    // Todo tools
+    const todoTools = [this.addTodosTool, this.markTodoDoneTool, this.viewTodosTool].map(tool =>
+      this.toProviderTool(tool)
+    );
+
     const tools: ProviderTool[] = [
       ...taskTools,
+      ...todoTools,
       this.toProviderTool(this.createChatTool),
       this.toProviderTool(this.createChatsTool),
       {
@@ -249,6 +268,30 @@ export class SystemToolsProvider {
 
       case 'p1_system_wait':
         return this.waitTool.execute(args, context);
+
+      // ────────────────────────────────────────────
+      // TODO TOOLS
+      // ────────────────────────────────────────────
+      case 'p1_system_add_todos': {
+        const result = await this.addTodosTool.execute(args, context);
+        // Emit event to update UI
+        if (context?.sessionId) {
+          void this.emitTodosUpdated(context.agentId, context.sessionId);
+        }
+        return result;
+      }
+
+      case 'p1_system_mark_todo_done': {
+        const result = await this.markTodoDoneTool.execute(args, context);
+        // Emit event to update UI
+        if (context?.sessionId) {
+          void this.emitTodosUpdated(context.agentId, context.sessionId);
+        }
+        return result;
+      }
+
+      case 'p1_system_view_todos':
+        return this.viewTodosTool.execute(args, context);
 
       // ────────────────────────────────────────────
       // REMOTE MCP ONLY TOOLS
@@ -486,6 +529,28 @@ export class SystemToolsProvider {
     };
   }
 
+  /**
+   * Emit todos_updated event to notify UI of changes
+   */
+  private async emitTodosUpdated(agentId?: string, sessionId?: string): Promise<void> {
+    if (!agentId || !sessionId) return;
+
+    try {
+      const todos = await this.sessionTodoService.list(agentId, sessionId);
+      const summary = await this.sessionTodoService.getSummary(agentId, sessionId);
+
+      emitEventToSession(sessionId, {
+        type: 'todos_updated',
+        data: {
+          todos,
+          summary,
+        },
+      });
+    } catch (error) {
+      console.warn('⚠️ [SystemTools] Failed to emit todos_updated event:', error);
+    }
+  }
+
   private async finalizeTask(
     args: Record<string, any>,
     context?: ToolExecutionContext
@@ -503,9 +568,33 @@ export class SystemToolsProvider {
       } = args;
       const followUpInput = camelFollowUpInput ?? (legacyFollowUpInput as unknown);
       // subscores is optional - use directly if provided as object, otherwise empty
-      const resolvedSubscores = subscores && typeof subscores === 'object' && !Array.isArray(subscores)
-        ? (subscores as Record<string, unknown>)
-        : null;
+      const resolvedSubscores =
+        subscores && typeof subscores === 'object' && !Array.isArray(subscores)
+          ? (subscores as Record<string, unknown>)
+          : null;
+
+      // Check if all todos are resolved before allowing finalization
+      if (context?.agentId && context?.sessionId) {
+        const todoCheck = await this.sessionTodoService.checkCanFinalize(
+          context.agentId,
+          context.sessionId
+        );
+
+        if (!todoCheck.canFinalize) {
+          return {
+            content: [
+              {
+                type: 'text',
+                text:
+                  todoCheck.unresolvedMessage ||
+                  todoCheck.error ||
+                  'Cannot finalize: unresolved todos remain.',
+              },
+            ],
+            isError: true,
+          };
+        }
+      }
 
       // Validate required fields
       if (!finalMessage || typeof finalMessage !== 'string' || finalMessage.trim().length === 0) {
@@ -552,7 +641,10 @@ export class SystemToolsProvider {
         // This ensures the final response is the finalize task's message, not the last reasoning output
         // messageType: 'message' distinguishes this from 'thought' (LLM direct output)
         if (context.agentId) {
-          const { conversationLogPath } = this.ensureSessionPaths(context.agentId, context.sessionId);
+          const { conversationLogPath } = this.ensureSessionPaths(
+            context.agentId,
+            context.sessionId
+          );
           const finalizedLogEntry = {
             role: 'assistant',
             content: finalMessage.trim(),
@@ -563,7 +655,11 @@ export class SystemToolsProvider {
             },
           };
           try {
-            fs.appendFileSync(conversationLogPath, JSON.stringify(finalizedLogEntry) + '\n', 'utf-8');
+            fs.appendFileSync(
+              conversationLogPath,
+              JSON.stringify(finalizedLogEntry) + '\n',
+              'utf-8'
+            );
             console.log(`📝 [SystemTools] Persisted finalized message to conversation log`);
           } catch (error) {
             console.warn('⚠️ [SystemTools] Failed to persist finalized message:', error);
@@ -629,7 +725,9 @@ export class SystemToolsProvider {
       if (context?.sessionId) {
         const sessionIdToKill = context.sessionId;
         setTimeout(() => {
-          console.log(`🛑 [SystemTools] Terminating session ${sessionIdToKill} after finalize_task`);
+          console.log(
+            `🛑 [SystemTools] Terminating session ${sessionIdToKill} after finalize_task`
+          );
           killProcessBySessionId(sessionIdToKill);
         }, 1000);
       }

@@ -206,6 +206,16 @@ export abstract class ChatInvocationTool extends BaseTool {
     fs.appendFileSync(logPath, JSON.stringify(payload) + '\n', 'utf-8');
   }
 
+  /**
+   * Invoke a provider synchronously and capture its response.
+   *
+   * ⚠️ NOTE: This uses startInvocation directly without registering in activeProviderInvocations.
+   * This is intentional for short-lived synchronous invocations that:
+   * 1. Capture the response immediately
+   * 2. Clean up the handle in the finally block
+   *
+   * For long-running sessions that need proper tracking, use invokeSession() instead.
+   */
   protected async invokeProvider(params: {
     provider: ProviderIdentifier;
     agentId: string;
@@ -218,6 +228,7 @@ export abstract class ChatInvocationTool extends BaseTool {
       mimeType: string;
     };
   }): Promise<string> {
+    // Using startInvocation directly (not invokeSession) because we need to capture stdout
     const handle = await this.sessionOrchestrator.startInvocation({
       provider: params.provider,
       agentId: params.agentId,

@@ -24,6 +24,7 @@ export const REMOTE_ACCESS_ROUTES = {
     agents: `${REMOTE_ACCESS_USER_API_PREFIX}/agents`,
     chats: `${REMOTE_ACCESS_USER_API_PREFIX}/chats`,
     chatQueue: `${REMOTE_ACCESS_USER_API_PREFIX}/chats/:sessionId/queue`,
+    chatTodos: `${REMOTE_ACCESS_USER_API_PREFIX}/chats/:sessionId/todos`,
     activeChatsStream: `${REMOTE_ACCESS_USER_API_PREFIX}/chats/active/stream`,
     stopChat: `${REMOTE_ACCESS_USER_API_PREFIX}/chats/:sessionId/stop`,
   },

@@ -5,7 +5,7 @@ import {
   InitializeRequestSchema,
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import { FINALIZE_TOOL_ID } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS } from '@aglit-ai/types';
 import * as crypto from 'crypto';
 import { Router } from 'express';
 import { container } from 'tsyringe';
@@ -154,7 +154,9 @@ function isManagedTunnelHost(hostname: string): boolean {
  * - Reuses sessions when possible
  * - Never returns "Server not initialized" (we mark transports as initialized)
  */
-export async function createRemoteAccessMCPHttpRouter(_config: MCPRouterConfig = {}): Promise<Router> {
+export async function createRemoteAccessMCPHttpRouter(
+  _config: MCPRouterConfig = {}
+): Promise<Router> {
   console.log('🚀 [MCP Router] Creating MCP router with OAuth 2.1 authentication using MCP SDK');
 
   // Resolve services from DI container
@@ -701,8 +703,10 @@ export async function createRemoteAccessMCPHttpRouter(_config: MCPRouterConfig =
             const resolved = await toolsProviderService.findTool(toolId);
             canonicalAgentTools.add(resolved?.name ?? toolId);
           }
-          // Always include finalize tool for all agents
-          canonicalAgentTools.add(FINALIZE_TOOL_ID);
+          // Always include core tools that cannot be disabled (finalize, todo tools)
+          for (const alwaysEnabledToolId of ALWAYS_ENABLED_TOOL_IDS) {
+            canonicalAgentTools.add(alwaysEnabledToolId);
+          }
 
           const tools = availableTools
             .filter((tool: any) => canonicalAgentTools.has(tool.name))

@@ -167,6 +167,8 @@ export async function analyzeImageAttachment(params: AnalyzeParams): Promise<str
   });
 
   try {
+    // Using startInvocation directly (not invokeSession) because we need to capture stdout.
+    // This is a short-lived synchronous invocation that cleans up in the finally block.
     const handle = await orchestrator.startInvocation({
       provider,
       agentId: params.agentId,
@@ -335,7 +337,8 @@ function extractAssistantLine(line: string): { content: string; isDelta: boolean
     // Generic Delta Fields
     if (parsed.delta) {
       if (typeof parsed.delta === 'string') return { content: parsed.delta, isDelta: true };
-      if (typeof parsed.delta.text === 'string') return { content: parsed.delta.text, isDelta: true };
+      if (typeof parsed.delta.text === 'string')
+        return { content: parsed.delta.text, isDelta: true };
     }
 
     if (typeof parsed.text === 'string') return { content: parsed.text, isDelta: true };
@@ -349,7 +352,8 @@ function extractAssistantLine(line: string): { content: string; isDelta: boolean
     };
 
     if (Array.isArray(parsed.output)) parsed.output.forEach(collect);
-    if (parsed.message && Array.isArray(parsed.message.content)) parsed.message.content.forEach(collect);
+    if (parsed.message && Array.isArray(parsed.message.content))
+      parsed.message.content.forEach(collect);
     if (Array.isArray(parsed.content)) parsed.content.forEach(collect);
 
     if (segments.length > 0) {
