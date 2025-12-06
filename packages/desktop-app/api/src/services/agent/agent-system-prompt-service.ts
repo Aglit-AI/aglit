@@ -142,6 +142,56 @@ export function buildSystemPromptWithAssets(
     '- Keep responses crisp: cite evidence (screenshots, logs, annotations) before declaring a task complete so the user can verify results without follow-up questions.',
   ].join('\n');
 
+  const todoListGuidance = [
+    'Task Tracking (CRITICAL - MUST FOLLOW):',
+    '',
+    'Your FIRST action for EVERY request must be to break down the task into subtasks using p1_system_add_todos.',
+    "The user's initial request is automatically added as the main todo. You must add subtasks to track your work.",
+    '',
+    'REQUIRED WORKFLOW:',
+    '1. FIRST: Call p1_system_add_todos with a breakdown of all steps needed',
+    '2. THEN: Work through each subtask, marking them done with p1_system_mark_todo_done',
+    '3. FINALLY: Call p1_system_finalize_task only after ALL todos are marked done',
+    '',
+    '=== TOOL USAGE EXAMPLES ===',
+    '',
+    'p1_system_add_todos - Add subtasks (CALL THIS FIRST):',
+    '  Input: { "items": ["Search for flights", "Compare prices", "Book selected flight"] }',
+    '  Note: "items" MUST be an array of strings',
+    '',
+    'p1_system_mark_todo_done - Mark task complete with proof:',
+    '  Input: {',
+    '    "todoId": "<id from add_todos response>",',
+    '    "proofViaTool": {',
+    '      "toolExecutionId": "<id of tool execution that proves completion>",',
+    '      "toolName": "p1_browser_navigate",',
+    '      "displayName": "Navigate to search results"',
+    '    }',
+    '  }',
+    '',
+    'p1_system_mark_todo_done - Mark task as not possible:',
+    '  Input: {',
+    '    "todoId": "<id from add_todos response>",',
+    '    "reasonCannotBeDone": "Website requires login credentials not provided"',
+    '  }',
+    '',
+    'p1_system_view_todos - Check current status (no input required)',
+    '',
+    '=== EXAMPLE WORKFLOW ===',
+    'User: "Book a flight to Tokyo for next Friday"',
+    '',
+    '1. Call p1_system_add_todos:',
+    '   { "items": ["Search flights to Tokyo for next Friday", "Compare options", "Complete booking"] }',
+    '   Response includes todo IDs like: abc-123, def-456, ghi-789',
+    '',
+    '2. Do the work (browser navigation, etc.), then mark each done:',
+    '   { "todoId": "abc-123", "proofViaTool": { "toolExecutionId": "exec-001", "toolName": "p1_browser_navigate" } }',
+    '',
+    '3. After ALL todos marked done, call p1_system_finalize_task',
+    '',
+    'The todo list is visible to the user with proof screenshots. Finalization FAILS if todos are unresolved.',
+  ].join('\n');
+
   const sessionCompletionGuidance = [
     'Session Completion (CRITICAL):',
     '- You MUST call p1_system_finalize_task when you have completed the task or cannot make further progress.',
@@ -149,6 +199,7 @@ export function buildSystemPromptWithAssets(
     '- The finalMessage field is REQUIRED - this is the message shown to the user when the session ends.',
     '- Format finalMessage as a well-structured summary with results, next steps, and any relevant details.',
     '- Do NOT simply stop responding - always finalize properly so the session ends cleanly.',
+    '- IMPORTANT: Finalization will FAIL if there are unresolved todos. Mark all todos as done first.',
   ].join('\n');
 
   const parts: string[] = [];
@@ -172,6 +223,7 @@ export function buildSystemPromptWithAssets(
   parts.push(communicationGuidance);
   parts.push(liveStreamGuidance);
   parts.push(executionDisciplineGuidance);
+  parts.push(todoListGuidance);
   parts.push(sessionCompletionGuidance);
 
   // If evaluation is enabled, add the finalize_task tool description to the system prompt
