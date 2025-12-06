@@ -15,11 +15,11 @@ export class DebuggerGetCallStackTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return 'p1_browser_debugger_get_call_stack';
+    return 'p1_browser-debugger_get_call_stack';
   }
 
   get name(): string {
-    return 'p1_browser_debugger_get_call_stack';
+    return 'p1_browser-debugger_get_call_stack';
   }
 
   get description(): string {
@@ -166,9 +166,9 @@ export class DebuggerGetCallStackTool extends BaseBrowserTool {
             ...frameLines,
             '',
             'Use the frameId with:',
-            '• p1_browser_debugger_evaluate - Evaluate in that frame',
-            '• p1_browser_debugger_get_scope_variables - Get variables',
-            '• p1_browser_debugger_restart_frame - Restart from frame',
+            '• p1_browser-debugger_evaluate - Evaluate in that frame',
+            '• p1_browser-debugger_get_scope_variables - Get variables',
+            '• p1_browser-debugger_restart_frame - Restart from frame',
           ].join('\n'),
         },
       ],

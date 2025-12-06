@@ -15,11 +15,11 @@ export class DebuggerListScriptsTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return 'p1_browser_debugger_list_scripts';
+    return 'p1_browser-debugger_list_scripts';
   }
 
   get name(): string {
-    return 'p1_browser_debugger_list_scripts';
+    return 'p1_browser-debugger_list_scripts';
   }
 
   get description(): string {
@@ -33,8 +33,8 @@ export class DebuggerListScriptsTool extends BaseBrowserTool {
       '- hasSourceMap: Whether the script has source maps',
       '',
       'Use the scriptId with:',
-      '- p1_browser_debugger_get_script_source to view the source code',
-      '- p1_browser_debugger_add_breakpoint to set breakpoints by scriptId',
+      '- p1_browser-debugger_get_script_source to view the source code',
+      '- p1_browser-debugger_add_breakpoint to set breakpoints by scriptId',
       '',
       'Note: Scripts are tracked as they load. If you need to see newly loaded scripts,',
       'refresh the page or trigger the code that loads them.',
@@ -112,7 +112,7 @@ export class DebuggerListScriptsTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: 'No active browser session found. Use p1_browser_navigate_with_debugger first.',
+              text: 'No active browser session found. Use p1_browser-debugger_navigate first.',
             },
           ],
           isError: true,
@@ -139,7 +139,7 @@ export class DebuggerListScriptsTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: 'No debugger session found. Use p1_browser_navigate_with_debugger to start a debugging session.',
+              text: 'No debugger session found. Use p1_browser-debugger_navigate to start a debugging session.',
             },
           ],
           isError: true,

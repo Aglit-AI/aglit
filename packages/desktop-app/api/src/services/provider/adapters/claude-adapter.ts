@@ -703,12 +703,21 @@ export class ClaudeAdapter implements ProviderAdapter {
     // This is critical because the server may run on different ports in dev vs production.
     const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
 
+    // Set MCP timeouts to effectively infinite (~100 years in milliseconds)
+    // This prevents Claude CLI from timing out on long-running MCP tool calls.
+    // Similar to how Codex uses tool_timeout_sec = 100 years.
+    // MCP_TIMEOUT = server startup timeout, MCP_TOOL_TIMEOUT = tool execution timeout
+    const mcpTimeoutMs = String(100 * 365 * 24 * 60 * 60 * 1000); // ~100 years
+
     const env: Record<string, string> = {
       CLAUDE_SESSION_PATH: context.sessionPath,
       CLAUDE_SESSION_ID: context.sessionId,
       CLAUDE_CODE_DEBUG_LOGS_DIR: debugLogPath,
       // Pass the server port so MCP stdio server connects to the right backend
       SERVER_PORT: serverPort,
+      // Set MCP timeouts to effectively infinite to allow long-running operations
+      MCP_TIMEOUT: mcpTimeoutMs,
+      MCP_TOOL_TIMEOUT: mcpTimeoutMs,
     };
 
     if (context.terminalProfileSummary) {

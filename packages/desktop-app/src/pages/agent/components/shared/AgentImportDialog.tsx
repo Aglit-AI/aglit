@@ -1,28 +1,25 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { AgentConfig } from '@aglit-ai/types';
-import { DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types/defaults/desktop-app-profiles';
+import { AgentConfig, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 import { Dialog, Transition } from '@headlessui/react';
 import {
-  AlertTriangle,
-  ArrowLeft,
-  Bot,
-  Clock,
-  Download,
-  FileText,
-  Globe,
-  Loader2,
-  MessageSquare,
-  Monitor,
-  MonitorPlay,
-  Shield,
-  ShieldAlert,
-  Terminal,
-  Wrench,
-  X,
+    AlertTriangle,
+    ArrowLeft,
+    Bot,
+    Clock,
+    Download,
+    FileText,
+    Globe,
+    Loader2,
+    MessageSquare,
+    Monitor,
+    Shield,
+    Terminal,
+    Wrench,
+    X,
 } from 'lucide-react';
 
-import { TrustWarningBanner } from './AgentPreviewCard';
+import { MarkdownRenderer } from '../../../../components/MarkdownRenderer';
 
 // Get the agent store URL from environment (e.g., https://store.aglit.ai or http://localhost:8788)
 const AGENT_STORE_URL = import.meta.env.VITE_AGENT_STORE_URL || 'https://store.aglit.ai';
@@ -70,17 +67,32 @@ function isValidImportUrl(url: string): boolean {
 type ImportStep = 'input' | 'preview' | 'importing' | 'success' | 'error';
 type PreviewTab = 'overview' | 'tools' | 'security';
 
+/** Profile data extracted from agent archive for preview display */
+interface ProfilesMap {
+  browserProfiles: Record<string, any>;
+  terminalProfiles: Record<string, any>;
+  desktopAppProfiles: Record<string, any>;
+}
+
+/** Result of fetching agent preview */
+interface PreviewResult {
+  agents: AgentConfig[];
+  profiles: ProfilesMap;
+}
+
 interface AgentImportDialogProps {
   /** Whether the dialog is open */
   isOpen: boolean;
   /** Callback when the dialog should close */
   onClose: () => void;
-  /** Callback to fetch agent preview from URL */
-  onFetchPreview: (url: string) => Promise<AgentConfig[]>;
+  /** Callback to fetch agent preview from URL - returns agents and profiles */
+  onFetchPreview: (url: string) => Promise<PreviewResult>;
   /** Callback to import the agent */
   onImport: (url: string) => Promise<AgentConfig[]>;
   /** Callback when import is successful */
   onImportSuccess?: (agents: AgentConfig[]) => void;
+  /** Initial URL to pre-fill (e.g., from deep link) */
+  initialUrl?: string;
 }
 
 // Built-in tool prefixes for categorization
@@ -91,7 +103,7 @@ const BUILTIN_PREFIXES = [
   'p1_desktop_',
   'p1_file_',
   'p1_image_',
-  'p1_js_debug_',
+  'p1_code-debugger_',
   'p1_system_',
   'p1_terminal_',
 ];
@@ -123,7 +135,6 @@ interface SecuritySummary {
   mode: 'real-machine' | 'unknown';
   hasBrowserProfile: boolean;
   hasTerminalProfile: boolean;
-  hasRemoteAccess: boolean;
   toolCount: number;
   autoExecuteCount: number;
   desktopProfileLabel: string;
@@ -141,7 +152,6 @@ function getSecuritySummary(agent: AgentConfig): SecuritySummary {
     mode: securityConfig?.mode || 'unknown',
     hasBrowserProfile: !!securityConfig?.browserProfileId,
     hasTerminalProfile: !!securityConfig?.terminalProfileId,
-    hasRemoteAccess: agent.remoteMcpEnabled || agent.remotePublicChatEnabled || false,
     toolCount: agent.toolIds?.length || 0,
     autoExecuteCount,
     desktopProfileLabel:
@@ -162,14 +172,27 @@ function TabbedAgentPreview({
   agent,
   activeTab,
   onTabChange,
+  profiles,
 }: {
   agent: AgentConfig;
   activeTab: PreviewTab;
   onTabChange: (tab: PreviewTab) => void;
+  profiles: ProfilesMap;
 }) {
   const security = useMemo(() => getSecuritySummary(agent), [agent]);
   const toolContexts = agent.toolIdToAgentSpecificToolContext || {};
   const TOOLS_PER_PAGE = 6;
+
+  // Get the actual profile data for display
+  const browserProfileId = agent.securityConfig?.browserProfileId;
+  const terminalProfileId = agent.securityConfig?.terminalProfileId;
+  const desktopAppProfileId = agent.securityConfig?.desktopAppProfileId;
+
+  const browserProfile = browserProfileId ? profiles.browserProfiles[browserProfileId] : null;
+  const terminalProfile = terminalProfileId ? profiles.terminalProfiles[terminalProfileId] : null;
+  const desktopAppProfile = desktopAppProfileId
+    ? profiles.desktopAppProfiles[desktopAppProfileId]
+    : null;
   const [toolsPage, setToolsPage] = useState(0);
 
   return (
@@ -196,13 +219,13 @@ function TabbedAgentPreview({
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-800">
+      <div className="flex gap-1 rounded-lg bg-sky-50 p-1 dark:bg-slate-800">
         <button
           onClick={() => onTabChange('overview')}
           className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
             activeTab === 'overview'
-              ? 'bg-white text-neutral-900 shadow-sm dark:bg-neutral-700 dark:text-white'
-              : 'text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200'
+              ? 'bg-white text-sky-700 shadow-sm dark:bg-slate-700 dark:text-sky-300'
+              : 'text-slate-500 hover:text-sky-600 dark:text-slate-400 dark:hover:text-sky-300'
           }`}
         >
           Overview
@@ -211,8 +234,8 @@ function TabbedAgentPreview({
           onClick={() => onTabChange('tools')}
           className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
             activeTab === 'tools'
-              ? 'bg-white text-neutral-900 shadow-sm dark:bg-neutral-700 dark:text-white'
-              : 'text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200'
+              ? 'bg-white text-sky-700 shadow-sm dark:bg-slate-700 dark:text-sky-300'
+              : 'text-slate-500 hover:text-sky-600 dark:text-slate-400 dark:hover:text-sky-300'
           }`}
         >
           Tools
@@ -224,8 +247,8 @@ function TabbedAgentPreview({
           onClick={() => onTabChange('security')}
           className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
             activeTab === 'security'
-              ? 'bg-white text-neutral-900 shadow-sm dark:bg-neutral-700 dark:text-white'
-              : 'text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200'
+              ? 'bg-white text-sky-700 shadow-sm dark:bg-slate-700 dark:text-sky-300'
+              : 'text-slate-500 hover:text-sky-600 dark:text-slate-400 dark:hover:text-sky-300'
           }`}
         >
           Security
@@ -233,54 +256,60 @@ function TabbedAgentPreview({
       </div>
 
       {/* Tab Content */}
-      <div className="rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-700 dark:bg-neutral-800/50">
+      <div className="rounded-lg border border-sky-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800/50">
         {/* Overview Tab */}
         {activeTab === 'overview' && (
           <div className="space-y-4">
-            {/* System Prompt Preview */}
-            {agent.systemPrompt && (
-              <div>
+            {/* System Prompt (2/3) and Example Phrases (1/3) side by side */}
+            <div className="grid grid-cols-3 gap-4">
+              {/* System Prompt - 2/3 width */}
+              <div className="col-span-2 flex flex-col">
                 <div className="flex items-center gap-2 mb-2">
-                  <FileText className="h-4 w-4 text-neutral-400" />
-                  <span className="text-sm font-medium text-neutral-700 dark:text-neutral-200">
+                  <FileText className="h-4 w-4 text-sky-500" />
+                  <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
                     System Prompt
                   </span>
                 </div>
-                <div className="rounded-lg bg-neutral-50 p-3 dark:bg-neutral-900 max-h-32 overflow-y-auto">
-                  <p className="text-xs text-neutral-600 dark:text-neutral-300 whitespace-pre-wrap line-clamp-6">
-                    {agent.systemPrompt.slice(0, 500)}
-                    {agent.systemPrompt.length > 500 && '...'}
+                {agent.systemPrompt ? (
+                  <div className="h-32 overflow-y-auto text-xs text-slate-600 dark:text-slate-300 pr-2">
+                    <MarkdownRenderer
+                      content={agent.systemPrompt}
+                      className="prose prose-xs prose-slate dark:prose-invert max-w-none break-words [&_p]:text-xs [&_p]:leading-relaxed [&_li]:text-xs [&_code]:text-[10px]"
+                    />
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400 dark:text-slate-500 italic">
+                    No system prompt configured
                   </p>
-                </div>
+                )}
               </div>
-            )}
 
-            {/* Example Phrases */}
-            {agent.examplePhrases && agent.examplePhrases.length > 0 && (
-              <div>
+              {/* Example Phrases - 1/3 width */}
+              <div className="col-span-1 flex flex-col">
                 <div className="flex items-center gap-2 mb-2">
-                  <MessageSquare className="h-4 w-4 text-neutral-400" />
-                  <span className="text-sm font-medium text-neutral-700 dark:text-neutral-200">
+                  <MessageSquare className="h-4 w-4 text-sky-500" />
+                  <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
                     Example Phrases
                   </span>
                 </div>
-                <div className="space-y-1">
-                  {agent.examplePhrases.slice(0, 3).map((phrase, idx) => (
-                    <div
-                      key={idx}
-                      className="text-xs text-neutral-600 dark:text-neutral-300 px-2 py-1.5 rounded bg-neutral-50 dark:bg-neutral-900"
-                    >
-                      {typeof phrase === 'string' ? phrase : phrase.phrase}
-                    </div>
-                  ))}
-                  {agent.examplePhrases.length > 3 && (
-                    <div className="text-xs text-neutral-400 pl-2">
-                      +{agent.examplePhrases.length - 3} more
-                    </div>
-                  )}
-                </div>
+                {agent.examplePhrases && agent.examplePhrases.length > 0 ? (
+                  <div className="h-32 overflow-y-auto space-y-1 pr-2">
+                    {agent.examplePhrases.map((phrase, idx) => (
+                      <p
+                        key={idx}
+                        className="text-xs text-slate-600 dark:text-slate-300 break-words"
+                      >
+                        {typeof phrase === 'string' ? phrase : phrase.phrase}
+                      </p>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400 dark:text-slate-500 italic">
+                    No example phrases
+                  </p>
+                )}
               </div>
-            )}
+            </div>
 
             {/* Categories */}
             {agent.categories && agent.categories.length > 0 && (
@@ -301,8 +330,8 @@ function TabbedAgentPreview({
         {/* Tools Tab */}
         {activeTab === 'tools' && (
           <div className="space-y-3">
-            <div className="flex items-center gap-2 text-neutral-500 dark:text-neutral-400 text-sm">
-              <Wrench className="h-4 w-4" />
+            <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400 text-sm">
+              <Wrench className="h-4 w-4 text-sky-500" />
               <span>{security.toolCount} tools available</span>
             </div>
             {agent.toolIds && agent.toolIds.length > 0 ? (
@@ -317,11 +346,11 @@ function TabbedAgentPreview({
                       return (
                         <div
                           key={toolId}
-                          className="flex items-center justify-between gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1.5 dark:border-neutral-700 dark:bg-neutral-900"
+                          className="flex items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-2 py-1.5 dark:border-slate-700 dark:bg-slate-900"
                         >
                           <div className="flex items-center gap-2 min-w-0">
-                            <Wrench className="h-3 w-3 flex-shrink-0 text-neutral-400" />
-                            <span className="text-xs text-neutral-700 dark:text-neutral-200 truncate">
+                            <Wrench className="h-3 w-3 flex-shrink-0 text-sky-500" />
+                            <span className="text-xs text-slate-700 dark:text-slate-200 truncate">
                               {displayName}
                             </span>
                           </div>
@@ -350,11 +379,11 @@ function TabbedAgentPreview({
                     <button
                       onClick={() => setToolsPage(Math.max(0, toolsPage - 1))}
                       disabled={toolsPage === 0}
-                      className="px-2 py-1 rounded text-xs font-medium disabled:opacity-40 bg-neutral-100 text-neutral-600 hover:bg-neutral-200 dark:bg-neutral-700 dark:text-neutral-300"
+                      className="px-2 py-1 rounded text-xs font-medium disabled:opacity-40 bg-sky-100 text-sky-700 hover:bg-sky-200 dark:bg-slate-700 dark:text-slate-300"
                     >
                       Previous
                     </button>
-                    <span className="text-xs text-neutral-400">
+                    <span className="text-xs text-slate-400">
                       {toolsPage + 1}/{Math.ceil(agent.toolIds.length / TOOLS_PER_PAGE)}
                     </span>
                     <button
@@ -367,7 +396,7 @@ function TabbedAgentPreview({
                         )
                       }
                       disabled={toolsPage >= Math.ceil(agent.toolIds.length / TOOLS_PER_PAGE) - 1}
-                      className="px-2 py-1 rounded text-xs font-medium disabled:opacity-40 bg-neutral-100 text-neutral-600 hover:bg-neutral-200 dark:bg-neutral-700 dark:text-neutral-300"
+                      className="px-2 py-1 rounded text-xs font-medium disabled:opacity-40 bg-sky-100 text-sky-700 hover:bg-sky-200 dark:bg-slate-700 dark:text-slate-300"
                     >
                       Next
                     </button>
@@ -375,7 +404,7 @@ function TabbedAgentPreview({
                 )}
               </>
             ) : (
-              <p className="text-sm text-neutral-500 dark:text-neutral-400">
+              <p className="text-sm text-slate-500 dark:text-slate-400">
                 No tools configured for this agent.
               </p>
             )}
@@ -390,92 +419,178 @@ function TabbedAgentPreview({
               <span>Security configuration</span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              {/* Execution Mode */}
-              <div className="flex items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-2 dark:border-neutral-700 dark:bg-neutral-900">
-                {security.mode === 'real-machine' ? (
-                  <ShieldAlert className="h-4 w-4 text-amber-500" />
-                ) : (
-                  <Shield className="h-4 w-4 text-neutral-400" />
+            {browserProfile || terminalProfile || desktopAppProfile ? (
+              <div className="space-y-3">
+                {/* Browser Profile */}
+                {browserProfile && (
+                  <div className="rounded-xl border border-neutral-200/70 bg-white/80 p-4 dark:border-slate-700/70 dark:bg-slate-900/70">
+                    <div className="flex items-center gap-2 mb-2">
+                      <Globe className="h-5 w-5 text-sky-500" />
+                      <span className="text-sm font-medium text-neutral-800 dark:text-white">
+                        Browser Profile
+                      </span>
+                    </div>
+                    {browserProfile.description && (
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-3">
+                        {browserProfile.description}
+                      </p>
+                    )}
+                    <div>
+                      <span className="text-[10px] font-medium uppercase tracking-wide text-neutral-400 dark:text-neutral-500 block mb-2">
+                        Allowed Origins
+                      </span>
+                      {browserProfile.settings?.securitySettings?.allowedOrigins?.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {browserProfile.settings.securitySettings.allowedOrigins.map(
+                            (origin: string, idx: number) => (
+                              <span
+                                key={idx}
+                                className="px-2 py-1 rounded bg-neutral-100 dark:bg-slate-800 text-xs text-neutral-700 dark:text-neutral-300 font-mono"
+                              >
+                                {origin}
+                              </span>
+                            )
+                          )}
+                        </div>
+                      ) : (
+                        <span className="px-2 py-1 rounded bg-amber-100 border border-amber-300 text-xs text-amber-700 dark:bg-amber-900/30 dark:border-amber-500/50 dark:text-amber-300">
+                          Has access to all websites (no restrictions)
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 )}
-                <div>
-                  <div className="text-[10px] text-neutral-400">Mode</div>
-                  <div
-                    className={`text-xs font-medium ${
-                      security.mode === 'real-machine'
-                        ? 'text-amber-600 dark:text-amber-400'
-                        : 'text-neutral-600 dark:text-neutral-300'
-                    }`}
-                  >
-                    {security.mode === 'real-machine' ? 'Real Machine' : 'Default'}
-                  </div>
-                </div>
-              </div>
 
-              {/* Browser Profile */}
-              <div className="flex items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-2 dark:border-neutral-700 dark:bg-neutral-900">
-                <Globe
-                  className={`h-4 w-4 ${security.hasBrowserProfile ? 'text-blue-500' : 'text-neutral-400'}`}
-                />
-                <div>
-                  <div className="text-[10px] text-neutral-400">Browser</div>
-                  <div className="text-xs font-medium text-neutral-600 dark:text-neutral-300">
-                    {security.hasBrowserProfile ? 'Configured' : 'Default'}
+                {/* Terminal/Container Profile */}
+                {terminalProfile && (
+                  <div className="rounded-xl border border-neutral-200/70 bg-white/80 p-4 dark:border-slate-700/70 dark:bg-slate-900/70">
+                    <div className="flex items-center gap-2 mb-2">
+                      <Terminal className="h-5 w-5 text-green-500" />
+                      <span className="text-sm font-medium text-neutral-800 dark:text-white">
+                        Container Profile
+                      </span>
+                    </div>
+                    {terminalProfile.description && (
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-3">
+                        {terminalProfile.description}
+                      </p>
+                    )}
+                    <div className="space-y-3">
+                      {/* Allowed Commands */}
+                      {terminalProfile.settings?.securitySettings?.allowedCommands?.length > 0 && (
+                        <div>
+                          <span className="text-[10px] font-medium uppercase tracking-wide text-neutral-400 dark:text-neutral-500 block mb-1">
+                            Allowed Commands
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {terminalProfile.settings.securitySettings.allowedCommands.map(
+                              (cmd: string, idx: number) => (
+                                <span
+                                  key={idx}
+                                  className="px-2 py-0.5 rounded bg-neutral-100 dark:bg-slate-800 text-xs text-green-700 dark:text-green-400 font-mono"
+                                >
+                                  {cmd}
+                                </span>
+                              )
+                            )}
+                          </div>
+                        </div>
+                      )}
+                      {/* Read Directories */}
+                      {terminalProfile.settings?.securitySettings?.allowedReadDirectories?.length >
+                        0 && (
+                        <div>
+                          <span className="text-[10px] font-medium uppercase tracking-wide text-neutral-400 dark:text-neutral-500 block mb-1">
+                            Read Access
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {terminalProfile.settings.securitySettings.allowedReadDirectories.map(
+                              (dir: string, idx: number) => (
+                                <span
+                                  key={idx}
+                                  className="px-2 py-0.5 rounded bg-neutral-100 dark:bg-slate-800 text-xs text-neutral-700 dark:text-neutral-300 font-mono"
+                                >
+                                  {dir}
+                                </span>
+                              )
+                            )}
+                          </div>
+                        </div>
+                      )}
+                      {/* Write Directories */}
+                      {terminalProfile.settings?.securitySettings?.allowedWriteDirectories?.length >
+                        0 && (
+                        <div>
+                          <span className="text-[10px] font-medium uppercase tracking-wide text-neutral-400 dark:text-neutral-500 block mb-1">
+                            Write Access
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {terminalProfile.settings.securitySettings.allowedWriteDirectories.map(
+                              (dir: string, idx: number) => (
+                                <span
+                                  key={idx}
+                                  className="px-2 py-0.5 rounded bg-neutral-100 dark:bg-slate-800 text-xs text-amber-700 dark:text-amber-400 font-mono"
+                                >
+                                  {dir}
+                                </span>
+                              )
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              </div>
+                )}
 
-              {/* Terminal Profile */}
-              <div className="flex items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-2 dark:border-neutral-700 dark:bg-neutral-900">
-                <Terminal
-                  className={`h-4 w-4 ${security.hasTerminalProfile ? 'text-purple-500' : 'text-neutral-400'}`}
-                />
-                <div>
-                  <div className="text-[10px] text-neutral-400">Terminal</div>
-                  <div className="text-xs font-medium text-neutral-600 dark:text-neutral-300">
-                    {security.hasTerminalProfile ? 'Configured' : 'Default'}
+                {/* Desktop App Profile */}
+                {desktopAppProfile && (
+                  <div className="rounded-xl border border-neutral-200/70 bg-white/80 p-4 dark:border-slate-700/70 dark:bg-slate-900/70">
+                    <div className="flex items-center gap-2 mb-2">
+                      <Monitor className="h-5 w-5 text-purple-500" />
+                      <span className="text-sm font-medium text-neutral-800 dark:text-white">
+                        Allowed Apps
+                      </span>
+                    </div>
+                    {desktopAppProfile.description && (
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-3">
+                        {desktopAppProfile.description}
+                      </p>
+                    )}
+                    <div>
+                      {desktopAppProfile.allowedAppIds?.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {desktopAppProfile.allowedAppIds.map((appId: string, idx: number) => (
+                            <span
+                              key={idx}
+                              className="px-2 py-1 rounded bg-neutral-100 dark:bg-slate-800 text-xs text-neutral-700 dark:text-neutral-300"
+                            >
+                              {appId}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="px-2 py-1 rounded bg-amber-100 border border-amber-300 text-xs text-amber-700 dark:bg-amber-900/30 dark:border-amber-500/50 dark:text-amber-300">
+                          Has access to all desktop applications (no restrictions)
+                        </span>
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
-
-              {/* Desktop Profile */}
-              <div className="flex items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-2 dark:border-neutral-700 dark:bg-neutral-900">
-                <Monitor
-                  className={`h-4 w-4 ${!security.desktopProfileIsDefault ? 'text-emerald-500' : 'text-neutral-400'}`}
-                />
-                <div>
-                  <div className="text-[10px] text-neutral-400">Desktop</div>
-                  <div className="text-xs font-medium text-neutral-600 dark:text-neutral-300 truncate">
-                    {security.desktopProfileLabel}
-                  </div>
-                </div>
+            ) : (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-500/50 dark:bg-amber-900/30">
+                <p className="text-sm text-amber-700 dark:text-amber-300">
+                  No security profiles configured. This agent may have unrestricted access to
+                  browser, terminal, and desktop applications.
+                </p>
               </div>
-
-              {/* Remote Access */}
-              <div className="flex items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-2 dark:border-neutral-700 dark:bg-neutral-900">
-                <MonitorPlay
-                  className={`h-4 w-4 ${security.hasRemoteAccess ? 'text-orange-500' : 'text-neutral-400'}`}
-                />
-                <div>
-                  <div className="text-[10px] text-neutral-400">Remote</div>
-                  <div
-                    className={`text-xs font-medium ${
-                      security.hasRemoteAccess
-                        ? 'text-orange-600 dark:text-orange-400'
-                        : 'text-neutral-600 dark:text-neutral-300'
-                    }`}
-                  >
-                    {security.hasRemoteAccess ? 'Enabled' : 'Disabled'}
-                  </div>
-                </div>
-              </div>
-            </div>
+            )}
 
             {/* Auto-execute Warning */}
             {security.autoExecuteCount > 0 && (
-              <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-800 dark:bg-amber-950/30">
+              <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 dark:border-amber-500/60 dark:bg-amber-900/30">
                 <Clock className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-600 dark:text-amber-400" />
-                <div className="text-xs text-amber-700 dark:text-amber-300">
+                <div className="text-xs text-amber-700 dark:text-amber-200">
                   <span className="font-medium">{security.autoExecuteCount} tool(s)</span> are
                   configured to auto-execute without approval.
                 </div>
@@ -501,10 +616,16 @@ export function AgentImportDialog({
   onFetchPreview,
   onImport,
   onImportSuccess,
+  initialUrl,
 }: AgentImportDialogProps) {
   const [step, setStep] = useState<ImportStep>('input');
   const [importUrl, setImportUrl] = useState('');
   const [previewAgents, setPreviewAgents] = useState<AgentConfig[]>([]);
+  const [previewProfiles, setPreviewProfiles] = useState<ProfilesMap>({
+    browserProfiles: {},
+    terminalProfiles: {},
+    desktopAppProfiles: {},
+  });
   const [importedAgents, setImportedAgents] = useState<AgentConfig[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -514,10 +635,22 @@ export function AgentImportDialog({
   // Track if we've already attempted auto-fetch for this URL
   const lastAutoFetchedUrl = useRef<string>('');
 
+  // Populate importUrl from initialUrl when dialog opens with a pre-filled URL
+  useEffect(() => {
+    if (isOpen && initialUrl && initialUrl.trim()) {
+      setImportUrl(initialUrl.trim());
+    }
+  }, [isOpen, initialUrl]);
+
   const resetState = useCallback(() => {
     setStep('input');
     setImportUrl('');
     setPreviewAgents([]);
+    setPreviewProfiles({
+      browserProfiles: {},
+      terminalProfiles: {},
+      desktopAppProfiles: {},
+    });
     setImportedAgents([]);
     setError(null);
     setLoading(false);
@@ -553,11 +686,12 @@ export function AgentImportDialog({
       setError(null);
 
       try {
-        const agents = await onFetchPreview(normalizedUrl);
+        const { agents, profiles } = await onFetchPreview(normalizedUrl);
         if (!agents || agents.length === 0) {
           throw new Error('No agents found in the import package');
         }
         setPreviewAgents(agents);
+        setPreviewProfiles(profiles);
         setStep('preview');
         // Update the URL to the normalized version
         setImportUrl(normalizedUrl);
@@ -639,20 +773,20 @@ export function AgentImportDialog({
               leaveFrom="opacity-100 scale-100"
               leaveTo="opacity-0 scale-95"
             >
-              <Dialog.Panel className="w-full max-w-2xl transform rounded-2xl bg-white shadow-2xl transition-all dark:bg-neutral-900">
+              <Dialog.Panel className="w-full max-w-2xl transform rounded-2xl bg-white shadow-2xl transition-all dark:bg-slate-900">
                 {/* Header */}
-                <div className="flex items-center justify-between border-b border-neutral-200 px-6 py-4 dark:border-neutral-700">
+                <div className="flex items-center justify-between border-b border-sky-200 px-6 py-4 dark:border-slate-700">
                   <div className="flex items-center gap-2">
                     {step === 'preview' && (
                       <button
                         onClick={handleBack}
-                        className="rounded-lg p-1.5 text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-700 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
+                        className="rounded-lg p-1.5 text-slate-500 transition hover:bg-sky-100 hover:text-sky-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-sky-300"
                         title="Back to URL input"
                       >
                         <ArrowLeft className="h-5 w-5" />
                       </button>
                     )}
-                    <Dialog.Title className="text-lg font-semibold text-neutral-900 dark:text-white">
+                    <Dialog.Title className="text-lg font-semibold text-slate-900 dark:text-white">
                       {step === 'input' && 'Import Agent'}
                       {step === 'preview' && 'Review Agent'}
                       {step === 'importing' && 'Importing Agent...'}
@@ -662,7 +796,7 @@ export function AgentImportDialog({
                   </div>
                   <button
                     onClick={handleClose}
-                    className="rounded-lg p-2 text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-700 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
+                    className="rounded-lg p-2 text-slate-500 transition hover:bg-sky-100 hover:text-sky-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-sky-300"
                   >
                     <X className="h-5 w-5" />
                   </button>
@@ -673,7 +807,7 @@ export function AgentImportDialog({
                   {/* Step 1: URL Input */}
                   {step === 'input' && (
                     <div className="space-y-4">
-                      <p className="text-sm text-neutral-600 dark:text-neutral-300">
+                      <p className="text-sm text-slate-600 dark:text-slate-300">
                         Enter the URL of the agent you want to import. This could be a shared agent
                         link or a direct download URL.
                       </p>
@@ -681,7 +815,7 @@ export function AgentImportDialog({
                       <div>
                         <label
                           htmlFor="import-url"
-                          className="block text-sm font-medium text-neutral-700 dark:text-neutral-200"
+                          className="block text-sm font-medium text-slate-700 dark:text-slate-200"
                         >
                           Import URL
                         </label>
@@ -694,7 +828,7 @@ export function AgentImportDialog({
                             setError(null);
                           }}
                           placeholder={`${AGENT_STORE_URL}/agents/...`}
-                          className="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-4 py-2.5 text-sm text-neutral-900 placeholder-neutral-400 transition focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100 dark:placeholder-neutral-500 dark:focus:border-sky-400"
+                          className="mt-1 w-full rounded-lg border border-sky-300 bg-white px-4 py-2.5 text-sm text-slate-900 placeholder-slate-400 transition focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-sky-400"
                           onKeyDown={e => {
                             if (e.key === 'Enter' && !loading) {
                               handleFetchPreview();
@@ -716,17 +850,25 @@ export function AgentImportDialog({
                   {step === 'preview' && previewAgents.length > 0 && (
                     <div className="space-y-4">
                       {/* URL display */}
-                      <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-800/50">
-                        <div className="text-xs text-neutral-500 dark:text-neutral-400">
+                      <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800/50">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
                           Import URL
                         </div>
-                        <div className="text-sm text-neutral-700 dark:text-neutral-200 truncate">
+                        <div className="text-sm text-slate-700 dark:text-slate-200 truncate">
                           {importUrl}
                         </div>
                       </div>
 
-                      {/* Security Warning */}
-                      <TrustWarningBanner />
+                      {/* Tabbed Preview for each agent */}
+                      {previewAgents.map((agent, index) => (
+                        <TabbedAgentPreview
+                          key={agent.id || index}
+                          agent={agent}
+                          activeTab={previewTab}
+                          onTabChange={setPreviewTab}
+                          profiles={previewProfiles}
+                        />
+                      ))}
 
                       {/* Risk Acknowledgment Checkbox */}
                       <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 dark:border-amber-800 dark:bg-amber-950/30">
@@ -743,16 +885,6 @@ export function AgentImportDialog({
                         </span>
                       </label>
 
-                      {/* Tabbed Preview for each agent */}
-                      {previewAgents.map((agent, index) => (
-                        <TabbedAgentPreview
-                          key={agent.id || index}
-                          agent={agent}
-                          activeTab={previewTab}
-                          onTabChange={setPreviewTab}
-                        />
-                      ))}
-
                       {/* Error display in preview */}
                       {error && (
                         <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300">
@@ -767,7 +899,7 @@ export function AgentImportDialog({
                   {step === 'importing' && (
                     <div className="flex flex-col items-center justify-center py-12">
                       <Loader2 className="h-10 w-10 animate-spin text-sky-500" />
-                      <p className="mt-4 text-sm text-neutral-600 dark:text-neutral-300">
+                      <p className="mt-4 text-sm text-slate-600 dark:text-slate-300">
                         Importing agent and related resources...
                       </p>
                     </div>
@@ -777,13 +909,13 @@ export function AgentImportDialog({
                   {step === 'success' && (
                     <div className="space-y-4">
                       <div className="flex flex-col items-center justify-center py-8">
-                        <div className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-900/30">
-                          <Download className="h-8 w-8 text-emerald-600 dark:text-emerald-400" />
+                        <div className="flex h-16 w-16 items-center justify-center rounded-full bg-sky-100 dark:bg-sky-900/30">
+                          <Download className="h-8 w-8 text-sky-600 dark:text-sky-400" />
                         </div>
-                        <h3 className="mt-4 text-lg font-semibold text-neutral-900 dark:text-white">
+                        <h3 className="mt-4 text-lg font-semibold text-slate-900 dark:text-white">
                           Agent Imported Successfully
                         </h3>
-                        <p className="mt-2 text-center text-sm text-neutral-600 dark:text-neutral-300">
+                        <p className="mt-2 text-center text-sm text-slate-600 dark:text-slate-300">
                           {importedAgents.length === 1
                             ? `"${importedAgents[0]?.name || 'Unnamed Agent'}" has been added to your agents.`
                             : `${importedAgents.length} agents have been added to your library.`}
@@ -791,15 +923,15 @@ export function AgentImportDialog({
                       </div>
 
                       {importedAgents.length > 0 && (
-                        <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-700 dark:bg-neutral-800/50">
-                          <h4 className="text-sm font-medium text-neutral-700 dark:text-neutral-200">
+                        <div className="rounded-lg border border-sky-200 bg-sky-50 p-4 dark:border-slate-700 dark:bg-slate-800/50">
+                          <h4 className="text-sm font-medium text-slate-700 dark:text-slate-200">
                             Imported Agents:
                           </h4>
                           <ul className="mt-2 space-y-1">
                             {importedAgents.map((agent, index) => (
                               <li
                                 key={agent.id || index}
-                                className="text-sm text-neutral-600 dark:text-neutral-300"
+                                className="text-sm text-slate-600 dark:text-slate-300"
                               >
                                 {agent.name || 'Unnamed Agent'}
                               </li>
@@ -816,7 +948,7 @@ export function AgentImportDialog({
                       <div className="flex h-16 w-16 items-center justify-center rounded-full bg-red-100 dark:bg-red-900/30">
                         <AlertTriangle className="h-8 w-8 text-red-600 dark:text-red-400" />
                       </div>
-                      <h3 className="mt-4 text-lg font-semibold text-neutral-900 dark:text-white">
+                      <h3 className="mt-4 text-lg font-semibold text-slate-900 dark:text-white">
                         Import Failed
                       </h3>
                       <p className="mt-2 text-center text-sm text-red-600 dark:text-red-400">
@@ -827,12 +959,12 @@ export function AgentImportDialog({
                 </div>
 
                 {/* Footer */}
-                <div className="flex items-center justify-end gap-3 border-t border-neutral-200 px-6 py-4 dark:border-neutral-700">
+                <div className="flex items-center justify-end gap-3 border-t border-sky-200 px-6 py-4 dark:border-slate-700">
                   {step === 'input' && (
                     <>
                       <button
                         onClick={handleClose}
-                        className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-sm font-medium text-neutral-700 transition hover:bg-neutral-50 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                        className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                       >
                         Cancel
                       </button>
@@ -860,14 +992,14 @@ export function AgentImportDialog({
                     <>
                       <button
                         onClick={handleBack}
-                        className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-sm font-medium text-neutral-700 transition hover:bg-neutral-50 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                        className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                       >
                         Back
                       </button>
                       <button
                         onClick={handleConfirmImport}
                         disabled={!riskAcknowledged}
-                        className="flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                        className="flex items-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
                         title={
                           !riskAcknowledged
                             ? 'Please acknowledge the security warning above'
@@ -893,7 +1025,7 @@ export function AgentImportDialog({
                     <>
                       <button
                         onClick={handleClose}
-                        className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-sm font-medium text-neutral-700 transition hover:bg-neutral-50 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                        className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                       >
                         Close
                       </button>

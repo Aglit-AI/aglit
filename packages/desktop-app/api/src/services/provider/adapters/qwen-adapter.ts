@@ -213,11 +213,11 @@ export class QwenAdapter implements ProviderAdapter {
       // Add flags first, then positional prompt at the end
       const hasOutputFormat = this.hasFlag(cliArgs, '-o', '--output-format');
       if (!hasOutputFormat) {
-        // Use stream-json for real-time streaming of chain-of-thought and tool use
+        // Use stream-json for real-time streaming of chain-of-thought and tool use (requires Qwen 0.4.0+)
         cliArgs.push('--output-format', 'stream-json');
       }
 
-      // Include partial messages to see streaming text deltas
+      // Include partial messages to see streaming text deltas (requires Qwen 0.4.0+)
       if (!cliArgs.includes('--include-partial-messages')) {
         cliArgs.push('--include-partial-messages');
       }
@@ -618,11 +618,19 @@ export class QwenAdapter implements ProviderAdapter {
     // This is critical because the server may run on different ports in dev vs production.
     const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
 
+    // Set MCP timeouts to effectively infinite (~100 years in milliseconds)
+    // This prevents Qwen CLI from timing out on long-running MCP tool calls.
+    // MCP_TIMEOUT = server startup timeout, MCP_TOOL_TIMEOUT = tool execution timeout
+    const mcpTimeoutMs = String(100 * 365 * 24 * 60 * 60 * 1000); // ~100 years
+
     const env: Record<string, string> = {
       QWEN_SESSION_PATH: context.sessionPath,
       QWEN_SESSION_ID: context.sessionId,
       // Pass the server port so MCP stdio server connects to the right backend
       SERVER_PORT: serverPort,
+      // Set MCP timeouts to effectively infinite to allow long-running operations
+      MCP_TIMEOUT: mcpTimeoutMs,
+      MCP_TOOL_TIMEOUT: mcpTimeoutMs,
     };
 
     if (context.terminalProfileSummary) {

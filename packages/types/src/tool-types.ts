@@ -208,7 +208,7 @@ export const TOOL_ICON_ASSET =
   'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwRjE3MkEiLz48cGF0aCBkPSJNMzIgMTRMMTIgMjZ2MTJsMjAgMTIgMjAtMTJWMjZMMzIgMTR6IiBzdHJva2U9IiNGQkJGMjQiIHN0cm9rZS13aWR0aD0iMyIgZmlsbD0iIzFFMjkzQiIvPjxwYXRoIGQ9Ik0xMiAyNmwyMCAxMiAyMC0xMk0zMiAzOHYxMiIgc3Ryb2tlPSIjRkJCRjI0IiBzdHJva2Utd2lkdGg9IjMiLz48L3N2Zz4=';
 
 /** JS Debug tool icon (code brackets with play) */
-export const TOOL_ICON_JS_DEBUG =
+export const TOOL_ICON_CODE_DEBUGGER =
   'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwRjE3MkEiLz48cGF0aCBkPSJNMjAgMThsLTggMTQgOCAxNCIgc3Ryb2tlPSIjRkJCRjI0IiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxwYXRoIGQ9Ik00NCAxOGw4IDE0LTggMTQiIHN0cm9rZT0iI0ZCQkYyNCIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNMjggNDRsMTItOCIgc3Ryb2tlPSIjRkJCRjI0IiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==';
 
 /** Map of tool category to icon */
@@ -222,7 +222,7 @@ export const TOOL_CATEGORY_ICONS: Record<string, string> = {
   image: TOOL_ICON_IMAGE,
   debugger: TOOL_ICON_DEBUGGER,
   asset: TOOL_ICON_ASSET,
-  js_debug: TOOL_ICON_JS_DEBUG,
+  'code-debugger': TOOL_ICON_CODE_DEBUGGER,
 };
 
 /**
@@ -280,7 +280,7 @@ export function deriveToolIcon(toolName?: string | null): string | null {
   }
 
   // JS Debug tools
-  if (normalized.startsWith('p1_js_debug_') || normalized.includes('debug')) {
+  if (normalized.startsWith('p1_code-debugger_') || normalized.includes('debug')) {
     return TOOL_ICON_DEBUGGER;
   }
 

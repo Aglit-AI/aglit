@@ -14,7 +14,7 @@ import {
 } from '../../../chat/chat-orchestrator-service';
 import { PathManager } from '../../../../utils/path-manager';
 import { formatFileSize, inferMimeTypeFromPath } from '../file/file-tool-service';
-import { readSessionConfig } from '../../../chat/chat-history-service';
+import { SystemSettingsService } from '../../../system-settings-service';
 
 export const TARGET_IMAGE_BYTES = 30 * 1024; // Keep attachments ≤30KB to protect Codex context windows
 
@@ -42,26 +42,32 @@ interface AnalyzeParams {
   imagePath: string;
 }
 
-export function resolveModelForSession(
+export async function resolveModelForSession(
   agentConfig: AgentConfig | null | undefined,
-  sessionPath: string
-): string | null {
-  const sessionConfig = readSessionConfig(sessionPath);
-  const sessionModel =
-    typeof sessionConfig?.model === 'string' && sessionConfig.model.trim().length > 0
-      ? sessionConfig.model.trim()
-      : null;
-
-  if (sessionModel) {
-    return sessionModel;
-  }
-
+  _sessionPath: string
+): Promise<string | null> {
+  // Model precedence: agentConfig.model > systemDefaultModel
+  // We deliberately ignore sessionConfig.model because it may contain stale values
+  // from when the session was initialized. The source of truth is always system settings.
   const agentModel =
     typeof agentConfig?.model === 'string' && agentConfig.model.trim().length > 0
       ? agentConfig.model.trim()
       : null;
 
-  return agentModel;
+  if (agentModel) {
+    return agentModel;
+  }
+
+  // Read current model from system settings
+  try {
+    const systemSettingsService = container.resolve(SystemSettingsService);
+    const settings = await systemSettingsService.getSettings();
+    return typeof settings.model === 'string' && settings.model.trim().length > 0
+      ? settings.model.trim()
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function prepareImageAttachment(
@@ -146,7 +152,7 @@ export async function analyzeImageAttachment(params: AnalyzeParams): Promise<str
   const provider = (agentConfig?.provider as ProviderIdentifier | undefined) || 'claude';
   const sessionPath = await ensureSessionDirectory(params.agentId, params.sessionId);
   const mimeType = inferMimeTypeFromPath(params.imagePath) || 'image/png';
-  const model = resolveModelForSession(agentConfig, sessionPath);
+  const model = await resolveModelForSession(agentConfig, sessionPath);
 
   const imageAttachment = {
     path: params.imagePath,

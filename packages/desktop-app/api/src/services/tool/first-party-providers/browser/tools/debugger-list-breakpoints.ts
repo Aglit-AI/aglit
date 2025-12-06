@@ -15,11 +15,11 @@ export class DebuggerListBreakpointsTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return 'p1_browser_debugger_list_breakpoints';
+    return 'p1_browser-debugger_list_breakpoints';
   }
 
   get name(): string {
-    return 'p1_browser_debugger_list_breakpoints';
+    return 'p1_browser-debugger_list_breakpoints';
   }
 
   get description(): string {
@@ -27,7 +27,7 @@ export class DebuggerListBreakpointsTool extends BaseBrowserTool {
       'List all active breakpoints in the current debugging session.',
       '',
       'Returns breakpoint IDs, locations, and any conditions.',
-      'Use the breakpointId with p1_browser_debugger_remove_breakpoint to remove them.',
+      'Use the breakpointId with p1_browser-debugger_remove_breakpoint to remove them.',
     ].join('\n');
   }
 
@@ -110,7 +110,7 @@ export class DebuggerListBreakpointsTool extends BaseBrowserTool {
         content: [
           {
             type: 'text',
-            text: 'No breakpoints set. Use p1_browser_debugger_add_breakpoint to add one.',
+            text: 'No breakpoints set. Use p1_browser-debugger_add_breakpoint to add one.',
           },
         ],
         isError: false,

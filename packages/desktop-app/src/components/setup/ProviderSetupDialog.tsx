@@ -65,6 +65,8 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     const providerChanged = providerSelection !== provider;
     if (providerChanged) {
       setProviderModelInput('');
+      // Mark model as modified so refresh() doesn't overwrite our cleared value
+      setUserModifiedModel(true);
     }
     setUserModifiedProvider(true);
     setProviderSelection(provider);
@@ -255,13 +257,10 @@ function ProviderStep({
       case 'gemini':
         return [
           '',
+          'gemini-3.0-pro',
           'gemini-2.5-pro',
           'gemini-2.5-flash',
           'gemini-2.5-flash-lite',
-          'gemini-3.0-pro',
-          'gemini-1.5-pro',
-          'gemini-1.5-flash',
-          'gemini-1.5-flash-8b',
         ];
       case 'qwen':
         return ['', 'coder-model', 'vision-model'];

@@ -1165,6 +1165,11 @@ export class GeminiAdapter implements ProviderAdapter {
     const sessionHomeDir = this.getSessionHomeDir(context.sessionPath);
     const sessionConfigDir = this.getSessionConfigDir(context.sessionPath);
 
+    // Set MCP timeouts to effectively infinite (~100 years in milliseconds)
+    // This prevents Gemini CLI from timing out on long-running MCP tool calls.
+    // MCP_TIMEOUT = server startup timeout, MCP_TOOL_TIMEOUT = tool execution timeout
+    const mcpTimeoutMs = String(100 * 365 * 24 * 60 * 60 * 1000); // ~100 years
+
     const env: Record<string, string> = {
       GEMINI_SESSION_PATH: context.sessionPath,
       GEMINI_SESSION_ID: context.sessionId,
@@ -1175,6 +1180,9 @@ export class GeminiAdapter implements ProviderAdapter {
       GEMINI_SESSION_HOME: sessionHomeDir,
       GEMINI_HOST_CONFIG_DIR: path.join(os.homedir(), '.gemini'),
       HOME: sessionHomeDir,
+      // Set MCP timeouts to effectively infinite to allow long-running operations
+      MCP_TIMEOUT: mcpTimeoutMs,
+      MCP_TOOL_TIMEOUT: mcpTimeoutMs,
     };
 
     if (context.terminalProfileSummary) {

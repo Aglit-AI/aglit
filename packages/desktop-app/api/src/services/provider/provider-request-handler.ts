@@ -25,6 +25,7 @@ import {
   getActiveProviderInvocations,
   ProviderInvocationHandle,
   registerProviderInvocation,
+  setSessionAutoApproveTools,
   unregisterProviderInvocation,
 } from '../chat/chat-orchestrator-service';
 import type { ChatQueueService } from '../chat/chat-queue-service';
@@ -241,12 +242,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             : agentConfig?.provider
         ) ?? systemDefaultProvider ?? 'claude';
 
+      // Model precedence: agentConfig.model > systemDefaultModel
+      // We deliberately ignore sessionConfig.model because it may contain stale values
+      // from when the session was initialized. The source of truth is always system settings.
+      const systemDefaultModel = await getSystemDefaultModel();
       const modelFromConfig =
-        typeof sessionConfig?.model === 'string' && sessionConfig.model.trim().length > 0
-          ? sessionConfig.model.trim()
-          : typeof agentConfig?.model === 'string' && agentConfig.model.trim().length > 0
-            ? agentConfig.model.trim()
-            : undefined;
+        typeof agentConfig?.model === 'string' && agentConfig.model.trim().length > 0
+          ? agentConfig.model.trim()
+          : systemDefaultModel ?? undefined;
 
       const queueResponse = await fetchImpl(
         `http://localhost:${internalPort}/chats/${encodeURIComponent(agentId)}/stream`,
@@ -504,22 +507,41 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       // Append session context, if any
+      // Also extract autoApproveTools (agent mode) to cache for tool approval checks
       const sessionConfigPath = path.join(sessionPath, 'session-config.json');
       let sessionContextValue: string | null = null;
+      let sessionAutoApproveTools: boolean | undefined;
 
       if (fs.existsSync(sessionConfigPath)) {
         try {
           const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
-          const parsed = JSON.parse(rawConfig) as { context?: string | null };
+          const parsed = JSON.parse(rawConfig) as {
+            context?: string | null;
+            autoApproveTools?: boolean;
+          };
           if (typeof parsed.context === 'string') {
             sessionContextValue = parsed.context;
           } else if (parsed.context === null) {
             sessionContextValue = null;
           }
+          // Extract autoApproveTools (agent mode) from session config
+          if (typeof parsed.autoApproveTools === 'boolean') {
+            sessionAutoApproveTools = parsed.autoApproveTools;
+          }
         } catch (configError) {
           console.warn(
             '⚠️ [ProviderInvocationRouter] Failed to read existing session-config.json:',
             configError
+          );
+        }
+      }
+
+      // Cache autoApproveTools status for fast lookups during tool approval checks
+      if (sessionAutoApproveTools !== undefined) {
+        setSessionAutoApproveTools(actualSessionId, sessionAutoApproveTools);
+        if (sessionAutoApproveTools) {
+          console.log(
+            `🤖 [ProviderInvocationRouter] Agent mode enabled for session ${actualSessionId}`
           );
         }
       }
@@ -877,6 +899,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               agentName: agentConfig?.name,
               title: String(query || agentConfig?.name || 'Session'),
               provider: effectiveProviderForAgent,
+              autoApproveTools: sessionAutoApproveTools,
             });
 
             let jsonLineBuffer = '';
@@ -1074,22 +1097,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 });
               }
 
-              safeWrite({
-                type: 'session_stop',
-                success,
-                exitCode: code ?? 0,
-                signal,
-                duration,
-                sessionId: actualSessionId,
-                agentId,
-                status: 'ended',
-              });
-
-              // NOTE: Push notifications for session completion are now sent from the
-              // finalize_task tool, which has access to the final message to use as
-              // the notification body. This avoids sending generic "completed" messages.
-
-              unregisterProviderInvocation(registryStreamId);
+              // NOTE: We no longer emit session_stop here. The p1_system_finalize_task tool
+              // is responsible for properly ending sessions with session_finalized event.
+              // If the provider exits without calling finalize, the ChatOrchestratorService
+              // will restart it to steer it toward proper finalization (up to 3 attempts).
+              // The ChatOrchestratorService onExit handler will emit session_stop when appropriate.
 
               void finalizeQueuedMessage(success ? 'completed' : 'failed').finally(() => {
                 cleanupResources();

@@ -146,11 +146,144 @@ app.use('*', async (c, next) => {
   const isAgentsPath = path.startsWith('/agents/') && !path.startsWith('/api/');
 
   if (isStoreSubdomain || isAgentsPath) {
-    // Forward to store app
+    // Check if this is a request for agent info API (ends with /info)
+    if (path.endsWith('/info')) {
+      return storeApp.fetch(c.req.raw, c.env);
+    }
+
+    // Check if this is an HTML page request (browser/crawler) vs API request
+    const acceptHeader = c.req.header('Accept') || '';
+    const isHtmlRequest = acceptHeader.includes('text/html');
+
+    // Extract agent ID from path: /agents/{agentId}
+    const agentIdMatch = path.match(/^\/agents\/([^/]+)$/);
+    const agentId = agentIdMatch?.[1];
+
+    // For HTML requests to agent pages, inject OG meta tags
+    if (isHtmlRequest && agentId) {
+      try {
+        // Fetch agent info for OG tags
+        const infoUrl = new URL(`/agents/${agentId}/info`, c.req.url);
+        const infoResponse = await storeApp.fetch(
+          new Request(infoUrl.toString()),
+          c.env
+        );
+
+        let agentName = agentId;
+        let agentDescription = 'Download this AI agent from the Aglit AI Agent Store';
+        let agentCategories: string[] = [];
+
+        if (infoResponse.ok) {
+          const agentInfo = await infoResponse.json() as {
+            name?: string;
+            shortDescription?: string;
+            categories?: string[];
+          };
+          if (agentInfo.name) agentName = agentInfo.name;
+          if (agentInfo.shortDescription) agentDescription = agentInfo.shortDescription;
+          if (agentInfo.categories) agentCategories = agentInfo.categories;
+        }
+
+        // Determine base URL for the HTML template
+        const storeBaseUrl =
+          c.env.ENVIRONMENT === 'development' || hostname.includes('localhost')
+            ? 'http://localhost:7173'
+            : 'https://store.aglit.ai';
+
+        // Fetch the base HTML from Cloudflare Pages (or local dev server)
+        const baseHtmlResponse = await fetch(storeBaseUrl, {
+          headers: { Accept: 'text/html' },
+        });
+
+        if (!baseHtmlResponse.ok) {
+          // Fall back to store app
+          return storeApp.fetch(c.req.raw, c.env);
+        }
+
+        const baseHtml = await baseHtmlResponse.text();
+
+        // Build the OG meta tags
+        const ogUrl = `https://store.aglit.ai/agents/${agentId}`;
+        const ogTitle = `${agentName} | Aglit AI Agent Store`;
+        const ogDescription = agentDescription;
+        const ogKeywords = ['AI agent', agentName, ...agentCategories].join(', ');
+
+        // Replace static OG tags with dynamic ones
+        let modifiedHtml = baseHtml
+          // Update title
+          .replace(
+            /<title>[^<]*<\/title>/,
+            `<title>${escapeHtml(ogTitle)}</title>`
+          )
+          // Update meta description
+          .replace(
+            /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/,
+            `<meta name="description" content="${escapeHtml(ogDescription)}" />`
+          )
+          // Update meta keywords
+          .replace(
+            /<meta\s+name="keywords"\s+content="[^"]*"\s*\/?>/,
+            `<meta name="keywords" content="${escapeHtml(ogKeywords)}" />`
+          )
+          // Update OG URL
+          .replace(
+            /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/,
+            `<meta property="og:url" content="${escapeHtml(ogUrl)}" />`
+          )
+          // Update OG title
+          .replace(
+            /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/,
+            `<meta property="og:title" content="${escapeHtml(ogTitle)}" />`
+          )
+          // Update OG description
+          .replace(
+            /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/,
+            `<meta property="og:description" content="${escapeHtml(ogDescription)}" />`
+          )
+          // Update Twitter title
+          .replace(
+            /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/,
+            `<meta name="twitter:title" content="${escapeHtml(ogTitle)}" />`
+          )
+          // Update Twitter description
+          .replace(
+            /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/,
+            `<meta name="twitter:description" content="${escapeHtml(ogDescription)}" />`
+          )
+          // Update canonical URL
+          .replace(
+            /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/,
+            `<link rel="canonical" href="${escapeHtml(ogUrl)}" />`
+          );
+
+        return new Response(modifiedHtml, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'public, max-age=300',
+          },
+        });
+      } catch (error) {
+        console.error('Failed to inject OG tags:', error);
+        // Fall through to store app on error
+      }
+    }
+
+    // Forward to store app for API requests
     return storeApp.fetch(c.req.raw, c.env);
   }
   return next();
 });
+
+// Helper function to escape HTML entities
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
 
 // Mount service-specific workers with their path prefixes
 app.route('/api/users', userManagementApp);

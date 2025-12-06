@@ -9,6 +9,8 @@
  */
 
 import AdmZip from 'adm-zip';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import type { AgentConfig, PublishableAgentInfo } from '@aglit-ai/types';
 import type { PublishedAgent } from './index.js';
 
@@ -240,9 +242,6 @@ export function buildAgentArchive(published: PublishedAgent, toolsDir?: string):
 
   // Add tool directories if provided
   if (toolsDir) {
-    const fs = require('fs');
-    const path = require('path');
-
     if (fs.existsSync(toolsDir)) {
       // Add each tool directory under defaults/tools/directories/published-agents/<tool-id>/
       const toolDirs = fs.readdirSync(toolsDir).filter((name: string) => {

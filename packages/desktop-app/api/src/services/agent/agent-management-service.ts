@@ -24,6 +24,7 @@ import {
   clearUserCancelledFlag,
   emitEventToSession,
   getActiveProviderInvocations,
+  getSessionAutoApproveTools,
   markSessionFinalized,
   setSessionPendingApproval,
   wasSessionUserCancelled,
@@ -1009,6 +1010,15 @@ export class AgentManagementService {
       return agentWithExampleTags;
     }
 
+    // If root agent has explicit toolIds configured, respect them instead of
+    // injecting all first-party tools. This allows the root agent to use
+    // meta-tools (list, get, execute, finalize) for dynamic tool discovery.
+    const existingToolIds = agentWithExampleTags.toolIds;
+    if (Array.isArray(existingToolIds) && existingToolIds.length > 0) {
+      return agentWithExampleTags;
+    }
+
+    // Legacy behavior: if toolIds is empty, hydrate with all first-party tools
     const provider = this.toolsProviderService;
     if (!provider) {
       return agentWithExampleTags;
@@ -1027,15 +1037,6 @@ export class AgentManagementService {
       });
 
       const toolIds = Array.from(new Set(firstPartyTools.map(tool => tool.id as ToolId))).sort();
-      const existing = Array.isArray(agentWithExampleTags.toolIds)
-        ? agentWithExampleTags.toolIds
-        : [];
-      const unchanged =
-        existing.length === toolIds.length && existing.every((id, index) => id === toolIds[index]);
-
-      if (unchanged) {
-        return agentWithExampleTags;
-      }
 
       return {
         ...agentWithExampleTags,
@@ -2006,8 +2007,37 @@ export class AgentManagementService {
       }
 
       // Check if agent mode (autoApproveTools) is enabled for this session
+      // First check in-memory cache for active sessions (fast path), then fall back to disk
       let sessionAutoApprove = false;
-      if (sessionPath) {
+      if (requestSessionId) {
+        // Fast path: check in-memory cache first
+        const cachedAutoApprove = getSessionAutoApproveTools(requestSessionId);
+        if (cachedAutoApprove === true) {
+          sessionAutoApprove = true;
+          console.log(
+            `🤖 [AgentManagementService] Agent mode enabled (from cache) - bypassing approval for tool: ${toolName}`
+          );
+        } else if (cachedAutoApprove === undefined && sessionPath) {
+          // Fall back to disk if not in cache (session might not be active yet)
+          const sessionConfig = readSessionConfig(sessionPath);
+          console.log(`🤖 [AgentManagementService] Tool approval check for: ${toolName}`, {
+            sessionPath,
+            autoApproveTools: sessionConfig?.autoApproveTools,
+            requiresApproval,
+          });
+          if (sessionConfig?.autoApproveTools === true) {
+            sessionAutoApprove = true;
+            console.log(
+              `🤖 [AgentManagementService] Agent mode enabled (from disk) - bypassing approval for tool: ${toolName}`
+            );
+          }
+        } else if (cachedAutoApprove === false) {
+          console.log(
+            `🤖 [AgentManagementService] Agent mode disabled (from cache) for tool: ${toolName}`
+          );
+        }
+      } else if (sessionPath) {
+        // No sessionId but have sessionPath - read from disk
         const sessionConfig = readSessionConfig(sessionPath);
         console.log(`🤖 [AgentManagementService] Tool approval check for: ${toolName}`, {
           sessionPath,
@@ -2017,21 +2047,29 @@ export class AgentManagementService {
         if (sessionConfig?.autoApproveTools === true) {
           sessionAutoApprove = true;
           console.log(
-            `🤖 [AgentManagementService] Agent mode enabled - bypassing approval for tool: ${toolName}`
+            `🤖 [AgentManagementService] Agent mode enabled (from disk) - bypassing approval for tool: ${toolName}`
           );
         }
       } else {
         console.log(
-          `🤖 [AgentManagementService] No sessionPath for tool approval check: ${toolName}`
+          `🤖 [AgentManagementService] No sessionId/sessionPath for tool approval check: ${toolName}`
         );
       }
 
       let pendingToolExecutionIdFromApproval: string | null = null;
-      if (requiresApproval && !approvalBypassed && !sessionAutoApprove) {
+      // User-initiated tools (e.g., user typing in terminal live stream) bypass approval
+      const userInitiated = args.__userInitiated === true;
+      if (userInitiated) {
+        console.log(
+          `✅ [AgentManagementService] Bypassing approval for user-initiated tool: ${toolName}`
+        );
+      }
+      if (requiresApproval && !approvalBypassed && !sessionAutoApprove && !userInitiated) {
         console.log(`⏸️ [AgentManagementService] Entering approval flow for: ${toolName}`, {
           requiresApproval,
           approvalBypassed,
           sessionAutoApprove,
+          userInitiated,
         });
         const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
         const toolDisplayName = tool.displayName || toolName;
@@ -2083,10 +2121,22 @@ export class AgentManagementService {
           // Instead, we poll for approval and return the result directly.
 
           // Send push notification for tool approval
-          // Re-check session config before sending notification to handle race conditions
-          // where autoApproveTools was enabled after our initial check
-          const latestConfig = sessionPath ? readSessionConfig(sessionPath) : null;
-          const skipPushNotification = latestConfig?.autoApproveTools === true;
+          // Re-check autoApproveTools before sending notification to handle race conditions
+          // where agent mode was enabled after our initial check
+          // Check in-memory cache first (faster), then fall back to disk
+          let skipPushNotification = false;
+          if (requestSessionId) {
+            const latestCachedAutoApprove = getSessionAutoApproveTools(requestSessionId);
+            if (latestCachedAutoApprove === true) {
+              skipPushNotification = true;
+            } else if (latestCachedAutoApprove === undefined && sessionPath) {
+              const latestConfig = readSessionConfig(sessionPath);
+              skipPushNotification = latestConfig?.autoApproveTools === true;
+            }
+          } else if (sessionPath) {
+            const latestConfig = readSessionConfig(sessionPath);
+            skipPushNotification = latestConfig?.autoApproveTools === true;
+          }
 
           const toolDisplayName = tool.displayName || toolName;
           if (skipPushNotification) {
@@ -2332,9 +2382,12 @@ export class AgentManagementService {
         //   contextAgentId: executionContext.agentId,
         //   contextSessionId: executionContext.sessionId,
         // });
+        // Strip internal flags from args before passing to the tool
+        const cleanedArgs = { ...args };
+        delete cleanedArgs.__userInitiated;
         const executionPromise = toolsProviderService.executeTool(
           toolName, // Use toolName which is the full tool ID
-          args,
+          cleanedArgs,
           executionContext
         );
         const racePromises: Array<Promise<CallToolResult>> = [executionPromise];
@@ -3370,6 +3423,13 @@ export class AgentManagementService {
   }
 
   async approvePendingTool(agentId: string, toolExecutionId: string): Promise<CallToolResult> {
+    // IMPORTANT: Check for active poller BEFORE consuming the approval to avoid race condition.
+    // When consumePendingApproval is called, it notifies the resolver in waitForApprovalResolution.
+    // The poller then starts unwinding and unregisters itself from activePollers in its finally block.
+    // If we check hasActivePoller after consuming, the poller may have already unregistered,
+    // causing us to execute the tool here even though executeAgentTool will also execute it.
+    const hasActivePollerBeforeConsume = this.toolApprovalService.hasActivePoller(toolExecutionId);
+
     const entry = this.toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'approved',
       resolvedAt: new Date().toISOString(),
@@ -3407,10 +3467,6 @@ export class AgentManagementService {
     // Check if we have an SSE response stored for this approval
     const sseResponse = this.sseResponseRegistry.get(toolExecutionId);
 
-    // Check if there's an active poller (waitForApprovalResolution) waiting for this approval
-    // If so, that path will handle execution - we should NOT execute here to avoid duplicates
-    const hasActivePoller = this.toolApprovalService.hasActivePoller(toolExecutionId);
-
     verboseLog(
       '▶️ [AgentManagementService] Paused action approved, executing tool in background:',
       {
@@ -3421,13 +3477,15 @@ export class AgentManagementService {
         hasSSEResponse: !!sseResponse,
         sseResponseWritableEnded: sseResponse?.writableEnded,
         timeoutSeconds: toolTimeoutSeconds ?? null,
-        hasActivePoller,
-        skipExecution: hasActivePoller,
+        hasActivePoller: hasActivePollerBeforeConsume,
+        skipExecution: hasActivePollerBeforeConsume,
       }
     );
 
     // If there's an active poller, skip execution here - the polling path will handle it
-    if (hasActivePoller) {
+    // NOTE: We use hasActivePollerBeforeConsume which was checked BEFORE consumePendingApproval
+    // to avoid race conditions where the poller unregisters after being notified
+    if (hasActivePollerBeforeConsume) {
       verboseLog(
         '⏭️ [AgentManagementService] Skipping tool execution - active poller will handle it:',
         { toolExecutionId, toolName: resolvedToolId }
@@ -3477,7 +3535,10 @@ export class AgentManagementService {
       try {
         // Fetch tool metadata for display name
         tool = await toolsProviderService.findTool(resolvedToolId);
-        const executionPromise = toolsProviderService.executeTool(resolvedToolId, toolArgs, {
+        // Strip internal flags from args before passing to the tool
+        const cleanedToolArgs = { ...toolArgs };
+        delete cleanedToolArgs.__userInitiated;
+        const executionPromise = toolsProviderService.executeTool(resolvedToolId, cleanedToolArgs, {
           agentId,
           sessionId,
           timeoutMs: toolTimeoutMs ?? undefined,

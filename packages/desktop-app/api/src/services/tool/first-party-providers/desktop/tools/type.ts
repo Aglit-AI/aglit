@@ -39,8 +39,9 @@ App-specific notes:
 - Hex escape sequences (\\xNN) are NOT supported (AppleScript limitation)
 - For autocomplete-heavy apps (FreeCAD, Xcode, VS Code): Use dismissAutocomplete parameter or <Escape> in text
 - Increase delay parameter (50-100ms) to slow typing and reduce autocomplete triggers
+- Set submit_command=true to automatically press Enter after typing (for commands/forms)
 
-Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
+Example: {"bundleId": "com.apple.Terminal", "text": "ls -la", "submit_command": true}`;
   }
 
   get shortDescription(): string {
@@ -85,6 +86,12 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
           type: 'boolean',
           description:
             'Automatically press Escape before and after typing to dismiss autocomplete popups (useful for CAD software, IDEs, code editors like FreeCAD, Xcode, VS Code)',
+          default: false,
+        },
+        submit_command: {
+          type: 'boolean',
+          description:
+            'Set to true to automatically press Enter after typing (appends \\r). Use for executing commands or submitting forms. Defaults to false.',
           default: false,
         },
         reason: {
@@ -144,7 +151,11 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
       }
 
       const bundleId: string = args.bundleId;
-      const text = args.text;
+      const submitCommand = args.submit_command === true;
+      // Append \r to execute the command when submit_command is true
+      const text = submitCommand && !args.text.endsWith('\\r') && !args.text.endsWith('\r')
+        ? args.text + '\r'
+        : args.text;
       const reason = extractReasonFromArgs(args, '');
       const delay = args.delay || 0;
       const dismissAutocomplete = args.dismissAutocomplete ?? false;

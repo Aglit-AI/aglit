@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
 
-import type { AgentConfig } from '@aglit-ai/types';
-import { DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types/defaults/desktop-app-profiles';
+import { AgentConfig, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 import {
   AlertTriangle,
   Bot,

@@ -43,9 +43,9 @@ function run(command, options = {}) {
   }
 }
 
-// Load environment variables from .env.local
+// Load environment variables from root .env.development
 function loadEnvFile() {
-  const envPath = path.join(__dirname, '..', '.env.local');
+  const envPath = path.join(__dirname, '..', '..', '..', '.env.development');
   if (fs.existsSync(envPath)) {
     const envContent = fs.readFileSync(envPath, 'utf8');
     envContent.split('\n').forEach(line => {
@@ -53,12 +53,14 @@ function loadEnvFile() {
       if (match) {
         const key = match[1].trim();
         const value = match[2].trim();
-        process.env[key] = value;
+        if (!process.env[key]) {
+          process.env[key] = value;
+        }
       }
     });
-    log('Loaded environment from .env.local');
+    log('Loaded environment from .env.development');
   } else {
-    log('No .env.local file found - using environment variables');
+    log('No .env.development file found - using environment variables');
   }
 }
 
@@ -119,8 +121,8 @@ function submitIOS() {
   log('Submitting iOS app to App Store...');
 
   if (!process.env.ASC_APP_ID) {
-    error('ASC_APP_ID not set in .env.local - skipping iOS submission');
-    error('Create your app in App Store Connect first, then add ASC_APP_ID to .env.local');
+    error('ASC_APP_ID not set in .env.development - skipping iOS submission');
+    error('Create your app in App Store Connect first, then add ASC_APP_ID to .env.development');
     return;
   }
 
@@ -133,7 +135,7 @@ function submitAndroid() {
 
   if (!process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH) {
     error('GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH not set - skipping Android submission');
-    error('Set up Google Play service account and add the key path to .env.local');
+    error('Set up Google Play service account and add the key path to .env.development');
     return;
   }
 

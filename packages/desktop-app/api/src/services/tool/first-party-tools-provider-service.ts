@@ -1,5 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
+import { incrementToolsUsedCount } from '../chat/chat-orchestrator-service';
 import {
   ProviderDescriptor,
   ProviderTool,
@@ -48,6 +49,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     appbuilder: 'System',
     apple: 'App',
     browser: 'Browser',
+    'browser-debug': 'Browser',
+    'browser-debugger': 'Browser',
     browserbuilder: 'System',
     chatbuilder: 'System',
     containerbuilder: 'System',
@@ -55,6 +58,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     file: 'System',
     terminal: 'Shell',
     mobile: 'App',
+    'js-debug': 'Shell',
+    'code-debugger': 'Shell',
     // 'osa-browser': 'Browser', // Removed - OSA browser is now integrated into the unified BrowserProvider
   };
 
@@ -73,6 +78,9 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     const providerLoaders: ProviderLoader[] = [
       async () =>
         (await import('./first-party-providers/browser/browser-provider')).BrowserProvider,
+      async () =>
+        (await import('./first-party-providers/browser-debug/browser-debug-provider'))
+          .BrowserDebugProvider,
       async () => (await import('./first-party-providers/app/apple/apple-provider')).AppleProvider,
       async () =>
         (await import('./first-party-providers/desktop/desktop-provider')).DesktopProvider,
@@ -303,6 +311,11 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     const actualProviderId = this.toolToProviderId.get(toolName);
     if (!actualProviderId) {
       throw new Error(`No provider registered for tool ${toolName}`);
+    }
+
+    // Track tool usage for session metrics
+    if (context?.sessionId) {
+      incrementToolsUsedCount(context.sessionId);
     }
 
     return tool.execute(args, context || {});

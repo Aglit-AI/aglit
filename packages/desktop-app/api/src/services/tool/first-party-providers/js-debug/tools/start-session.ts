@@ -12,7 +12,7 @@ export class StartJsDebugSessionTool extends BaseJsDebugTool {
   }
 
   get id(): string {
-    return 'p1_js_debug_start_session';
+    return 'p1_code-debugger_start_session';
   }
 
   get description(): string {
@@ -53,7 +53,7 @@ export class StartJsDebugSessionTool extends BaseJsDebugTool {
       await this.jsDebugService.markDebuggerEnabled(agentId, sessionId, streamId);
     }
 
-    const attachCommand = `Call tool p1_js_debug_attach with inspectPort=${inspectPort}`;
+    const attachCommand = `Call tool p1_code-debugger_attach with inspectPort=${inspectPort}`;
     const sampleNodeCommand = `node --inspect-brk=${inspectPort} your-app.js`;
 
     const instructions = [
@@ -61,8 +61,8 @@ export class StartJsDebugSessionTool extends BaseJsDebugTool {
       '',
       'Next steps:',
       `1. Launch your Node process with inspector enabled, e.g.:\n   ${sampleNodeCommand}`,
-      `2. Once the process is waiting on the debugger, call p1_js_debug_attach with:\n   ${attachCommand}`,
-      '3. Set breakpoints with p1_js_debug_add_breakpoint and resume execution with p1_js_debug_resume.',
+      `2. Once the process is waiting on the debugger, call p1_code-debugger_attach with:\n   ${attachCommand}`,
+      '3. Set breakpoints with p1_code-debugger_add_breakpoint and resume execution with p1_code-debugger_resume.',
     ];
 
     if (!streamId) {

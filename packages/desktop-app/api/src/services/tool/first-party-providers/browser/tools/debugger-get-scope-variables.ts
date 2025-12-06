@@ -15,18 +15,18 @@ export class DebuggerGetScopeVariablesTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return 'p1_browser_debugger_get_scope_variables';
+    return 'p1_browser-debugger_get_scope_variables';
   }
 
   get name(): string {
-    return 'p1_browser_debugger_get_scope_variables';
+    return 'p1_browser-debugger_get_scope_variables';
   }
 
   get description(): string {
     return [
       'Get variables in a scope when execution is paused.',
       '',
-      'First use p1_browser_debugger_get_call_stack to see the available frames.',
+      'First use p1_browser-debugger_get_call_stack to see the available frames.',
       "Then provide a scopeObjectId from one of the frame's scopeChain entries.",
       '',
       'If no scopeObjectId is provided, returns variables from the local scope',

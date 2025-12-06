@@ -15,11 +15,11 @@ export class DebuggerAddBreakpointTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return 'p1_browser_debugger_add_breakpoint';
+    return 'p1_browser-debugger_add_breakpoint';
   }
 
   get name(): string {
-    return 'p1_browser_debugger_add_breakpoint';
+    return 'p1_browser-debugger_add_breakpoint';
   }
 
   get description(): string {
@@ -31,9 +31,9 @@ export class DebuggerAddBreakpointTool extends BaseBrowserTool {
       '2. Script ID + line number (more precise, but only for current session)',
       '',
       'When execution reaches the breakpoint, it will pause and you can:',
-      '- Inspect variables with p1_browser_debugger_get_scope_variables',
-      '- View call stack with p1_browser_debugger_get_call_stack',
-      '- Evaluate expressions with p1_browser_debugger_evaluate',
+      '- Inspect variables with p1_browser-debugger_get_scope_variables',
+      '- View call stack with p1_browser-debugger_get_call_stack',
+      '- Evaluate expressions with p1_browser-debugger_evaluate',
       '- Step through code with step_over/step_into/step_out',
       '',
       'Conditional breakpoints: Use the condition parameter to only pause',
@@ -134,7 +134,7 @@ export class DebuggerAddBreakpointTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: 'No active browser session found. Use p1_browser_navigate_with_debugger first.',
+              text: 'No active browser session found. Use p1_browser-debugger_navigate first.',
             },
           ],
           isError: true,
@@ -150,7 +150,7 @@ export class DebuggerAddBreakpointTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: 'No debugger session found. Use p1_browser_navigate_with_debugger first.',
+              text: 'No debugger session found. Use p1_browser-debugger_navigate first.',
             },
           ],
           isError: true,
@@ -199,8 +199,8 @@ export class DebuggerAddBreakpointTool extends BaseBrowserTool {
             conditionNote ? `Condition: ${args.condition}` : '',
             '',
             'Execution will pause when this line is reached.',
-            'Use p1_browser_debugger_list_breakpoints to see all breakpoints.',
-            'Use p1_browser_debugger_remove_breakpoint to remove it.',
+            'Use p1_browser-debugger_list_breakpoints to see all breakpoints.',
+            'Use p1_browser-debugger_remove_breakpoint to remove it.',
           ]
             .filter(Boolean)
             .join('\n'),

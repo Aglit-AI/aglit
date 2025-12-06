@@ -148,6 +148,10 @@ export interface TerminalSession {
   privacyMode: 'standard' | 'private';
   lastDeliveredEventIndex?: number;
   lastDeliveredCommandIndex?: number;
+  /** Whether the terminal is in alternate screen mode (vim, emacs, less, htop, etc.) */
+  alternateScreenActive?: boolean;
+  /** Terminal title set via OSC escape sequences (e.g., "vim - file.txt", "htop", "man bash") */
+  terminalTitle?: string;
   lastViewTimestamp?: Date;
   terminalSequence?: number;
   streamContextCache?: {
@@ -2690,6 +2694,25 @@ This README is generated once per session and provides guidance for analyzing te
 
     pty.onData(data => {
       this.notifyRawStreamSubscribers(session.terminalId, data);
+
+      // Detect alternate screen mode (vim, emacs, less, htop, nano, etc.)
+      // Enter: \x1b[?1049h or \x1b[?47h  Exit: \x1b[?1049l or \x1b[?47l
+      if (data.includes('\x1b[?1049h') || data.includes('\x1b[?47h')) {
+        session.alternateScreenActive = true;
+        verboseLog(`📺 [TerminalService] Alternate screen activated, title: ${session.terminalTitle || 'unknown'}`);
+      } else if (data.includes('\x1b[?1049l') || data.includes('\x1b[?47l')) {
+        session.alternateScreenActive = false;
+        verboseLog('📺 [TerminalService] Alternate screen deactivated');
+      }
+
+      // Parse OSC title sequences: \x1b]0;TITLE\x07 or \x1b]2;TITLE\x07
+      // Also handles BEL (\x07) or ST (\x1b\\) as terminators
+      const titleMatch = data.match(/\x1b\](?:0|1|2);([^\x07\x1b]*?)(?:\x07|\x1b\\)/);
+      if (titleMatch && titleMatch[1]) {
+        session.terminalTitle = titleMatch[1].trim();
+        verboseLog(`📺 [TerminalService] Terminal title: "${session.terminalTitle}"`);
+      }
+
       // Normalize once and pass to both methods to avoid duplicate processing
       const normalized = this.normalizeTerminalChunk(data);
       if (!normalized) {

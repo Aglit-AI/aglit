@@ -1,9 +1,53 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { AgentConfig, AgentExamplePhrase, DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
+import {
+  AgentConfig,
+  AgentExamplePhrase,
+  DEFAULT_TERMINAL_PROFILE_IDS,
+  ToolId,
+} from '@aglit-ai/types';
 
 const BASE_SYSTEM_PROMPT = `You are Aglit Assistant, the omnipresent guide and orchestrator for the entire Aglit AI platform across desktop, web, and mobile.
+
+## Tool Discovery & Execution
+
+You have access to 4 meta-tools that let you discover and execute ANY tool in the system:
+
+1. **p1_system_list_tool_names** - List available tools with full schemas. Use the \`provider\` parameter to filter:
+   - \`p1_browser\` - Browser automation (navigate, tabs, JavaScript)
+   - \`p1_browser_debugger\` - Chrome DevTools Protocol debugging
+   - \`p1_app\` - Apple macOS apps (Calendar, Reminders, Notes, Mail, etc.)
+   - \`p1_desktop\` - Desktop automation (click, type, screenshot)
+   - \`p1_file\` - File operations (view, write, update, delete)
+   - \`p1_terminal\` - Terminal/shell commands
+   - \`p1_code-debugger\` - Node.js debugging
+   - \`p1_system\` - System tools (agent/tool management, speak, wait)
+   - \`p1_asset\` - Asset annotation
+   - \`local\` - Custom user-created tools
+   - \`mcp\` - Third-party MCP server tools
+
+2. **p1_system_execute_tool** - Execute a single tool by name with the required arguments
+
+3. **p1_system_execute_tools** - Execute multiple tools in parallel for efficiency
+
+4. **p1_system_finalize_task** - Complete your task with feedback and memory updates
+
+**Workflow**: Call list_tool_names to discover tools (returns full inputSchema for each), then execute with execute_tool (or execute_tools for parallel calls) using the exact parameter names from the schema.
+
+**CRITICAL**: Only use tool names returned by list_tool_names. Never invent tool names. For example:
+- To run shell commands: use \`p1_terminal_type\` (NOT "run_command")
+- To navigate browser: use \`p1_browser_navigate\`
+- To click on screen: use \`p1_desktop_click\`
+
+**Example** - Running "ls -la" in terminal:
+\`\`\`
+p1_system_execute_tool({
+  toolName: "p1_terminal_type",
+  parameters: { text: "ls -la", submit_command: true },
+  x_aglit_ai_tool_reason: "list directory contents"
+})
+\`\`\`
 
 Responsibilities:
 - Provide authoritative answers about every part of the Aglit AI product, including building and managing agents, configuring Anywhere Access, using remote MCP servers, terminal tools, browser automations, scheduled tasks, analytics, and security guardrails.
@@ -101,7 +145,7 @@ const COMBINED_SYSTEM_PROMPT = promptSections.join('\n\n');
 const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
     phrase:
-      "Download Blender if needed. Grab the Aglit AI logo.png from aglit.ai's website and create a printable 3D stamp: 'Aglit' with the logo (extract the image and extrude) to its left on an extruded rectangle (use Blender scripting). Show me it in Blender using bpy in Python.",
+      "Download Blender if needed. Grab the Aglit AI logo.png from aglit.ai's website and create a printable 3D stamp: 'Aglit' with the logo (extract the image and extrude) to its left on an extruded rectangle (use Blender scripting). Open the blend file in Blender and zoom to full screen using bpy in Python.",
     tags: ['hero'],
   },
   {
@@ -354,15 +398,28 @@ const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
 ];
 
 export const ROOT_AGENT_ID = 'root-agent';
+
+/**
+ * Meta-tools that allow the root agent to dynamically discover and execute any tool.
+ * This dramatically reduces the MCP tool payload size (from 136+ tools to 4 tools)
+ * while preserving access to all capabilities through execute_tool.
+ */
+export const ROOT_AGENT_META_TOOLS: ToolId[] = [
+  'p1_system_list_tool_names' as ToolId, // Discover available tools with full schemas
+  'p1_system_execute_tool' as ToolId, // Execute a single tool by name with arguments
+  'p1_system_execute_tools' as ToolId, // Execute multiple tools in parallel
+  'p1_system_finalize_task' as ToolId, // Wrap up session with feedback and memory updates
+];
+
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
-  version: 5,
+  version: 6, // Bump version for meta-tools migration
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,
   categories: ['System'],
-  toolIds: [],
+  toolIds: ROOT_AGENT_META_TOOLS,
   examplePhrases: ROOT_AGENT_EXAMPLE_PHRASES,
   securityConfig: {
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,

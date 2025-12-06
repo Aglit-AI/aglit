@@ -15,18 +15,18 @@ export class DebuggerGetScriptSourceTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return 'p1_browser_debugger_get_script_source';
+    return 'p1_browser-debugger_get_script_source';
   }
 
   get name(): string {
-    return 'p1_browser_debugger_get_script_source';
+    return 'p1_browser-debugger_get_script_source';
   }
 
   get description(): string {
     return [
       'Get the source code of a JavaScript file by its script ID.',
       '',
-      'Use p1_browser_debugger_list_scripts first to get the script IDs.',
+      'Use p1_browser-debugger_list_scripts first to get the script IDs.',
       '',
       'Returns the full source code of the script. For large files,',
       'you can specify startLine and endLine to get a specific range.',
@@ -64,7 +64,7 @@ export class DebuggerGetScriptSourceTool extends BaseBrowserTool {
         },
         scriptId: {
           type: 'string',
-          description: 'Script ID from p1_browser_debugger_list_scripts',
+          description: 'Script ID from p1_browser-debugger_list_scripts',
         },
         startLine: {
           type: 'number',
@@ -105,7 +105,7 @@ export class DebuggerGetScriptSourceTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: 'scriptId is required. Use p1_browser_debugger_list_scripts to find script IDs.',
+              text: 'scriptId is required. Use p1_browser-debugger_list_scripts to find script IDs.',
             },
           ],
           isError: true,
@@ -127,7 +127,7 @@ export class DebuggerGetScriptSourceTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: 'No active browser session found. Use p1_browser_navigate_with_debugger first.',
+              text: 'No active browser session found. Use p1_browser-debugger_navigate first.',
             },
           ],
           isError: true,
@@ -154,7 +154,7 @@ export class DebuggerGetScriptSourceTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: 'No debugger session found. Use p1_browser_navigate_with_debugger first.',
+              text: 'No debugger session found. Use p1_browser-debugger_navigate first.',
             },
           ],
           isError: true,

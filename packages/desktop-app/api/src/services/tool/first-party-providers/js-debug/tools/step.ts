@@ -12,7 +12,7 @@ export class StepJsDebugTool extends BaseJsDebugTool {
   }
 
   get id(): string {
-    return 'p1_js_debug_step';
+    return 'p1_code-debugger_step';
   }
 
   get description(): string {

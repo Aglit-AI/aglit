@@ -15,11 +15,11 @@ export class DebuggerResumeTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return 'p1_browser_debugger_resume';
+    return 'p1_browser-debugger_resume';
   }
 
   get name(): string {
-    return 'p1_browser_debugger_resume';
+    return 'p1_browser-debugger_resume';
   }
 
   get description(): string {

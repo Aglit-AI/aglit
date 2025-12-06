@@ -1,13 +1,113 @@
 import React from 'react';
 
-import type { AgentAsset, AgentExamplePhrase, Provider } from '@aglit-ai/types';
+import type { AgentAsset, AgentExamplePhrase, ImportSource, Provider } from '@aglit-ai/types';
 import { providerDisplayLabel } from '@aglit-ai/types';
-import { ChevronDown, Plus, X } from 'lucide-react';
+import { ChevronDown, ExternalLink, Plus, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Agent } from '../../../../stores/agentStore';
+import { AgentVersions } from '../shared/AgentVersions';
 import { useSettingsStore } from '../../../../stores/settingsStore';
 import { getAssetPath } from '../../../../utils/assets';
+
+/** Dialog showing import source details */
+function ImportSourceDialog({
+  isOpen,
+  onClose,
+  importSource,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  importSource: ImportSource;
+}) {
+  if (!isOpen) return null;
+
+  const formatDate = (isoDate: string) => {
+    try {
+      return new Date(isoDate).toLocaleString();
+    } catch {
+      return isoDate;
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
+      <div className="mx-4 w-full max-w-md rounded-2xl border border-slate-700/60 bg-slate-900 p-6 shadow-xl">
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-lg font-semibold text-slate-100">Import Source</h3>
+          <button
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200 transition-colors"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="space-y-4">
+          <div>
+            <label className="block text-xs font-medium uppercase tracking-wide text-slate-500 mb-1">
+              Imported At
+            </label>
+            <p className="text-sm text-slate-300">{formatDate(importSource.importedAt)}</p>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium uppercase tracking-wide text-slate-500 mb-1">
+              Original Agent ID
+            </label>
+            <p className="text-sm text-slate-300 font-mono break-all">{importSource.agentId}</p>
+          </div>
+
+          {importSource.sourceUrl && (
+            <div>
+              <label className="block text-xs font-medium uppercase tracking-wide text-slate-500 mb-1">
+                Source URL
+              </label>
+              <a
+                href={importSource.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-sm text-sky-400 hover:text-sky-300 break-all"
+              >
+                {importSource.sourceUrl}
+                <ExternalLink size={14} />
+              </a>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-6 flex justify-end">
+          <button
+            onClick={onClose}
+            className="rounded-xl border border-slate-700/60 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700 transition-colors"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Imported pill badge - shows import source when clicked */
+function ImportedPill({
+  importSource,
+  onShowDetails,
+}: {
+  importSource: ImportSource;
+  onShowDetails: () => void;
+}) {
+  return (
+    <button
+      onClick={onShowDetails}
+      className="inline-flex items-center gap-1 rounded-full border border-amber-500/50 bg-amber-950/30 px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-amber-300 hover:bg-amber-950/50 hover:border-amber-500/70 transition-colors cursor-pointer"
+      title={`Imported from ${importSource.sourceUrl || 'external source'}`}
+    >
+      <ExternalLink size={10} />
+      Imported
+    </button>
+  );
+}
 
 interface AgentDetailsFormData {
   name: string;
@@ -48,6 +148,7 @@ export function DetailsTab({
 }: DetailsTabProps) {
   const isSystemAgent = item?.categories?.includes('System') ?? false;
   const [providerMenuOpen, setProviderMenuOpen] = React.useState(false);
+  const [showImportSourceDialog, setShowImportSourceDialog] = React.useState(false);
   const { openSettings } = useSettingsStore();
 
   // System agents always use system default; other agents use system default if provider is 'system'
@@ -122,9 +223,17 @@ export function DetailsTab({
       >
         <div className="space-y-4">
           <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-              Name
-            </label>
+            <div className="flex items-center gap-2">
+              <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                Name
+              </label>
+              {item.importSource && (
+                <ImportedPill
+                  importSource={item.importSource}
+                  onShowDetails={() => setShowImportSourceDialog(true)}
+                />
+              )}
+            </div>
             <input
               type="text"
               className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
@@ -587,6 +696,22 @@ export function DetailsTab({
           rows={8}
         />
       </DetailSectionCard>
+
+      <DetailSectionCard
+        title="Version History"
+        description="Review previous drafts of this agent and compare changes between versions."
+      >
+        <AgentVersions agent={item} />
+      </DetailSectionCard>
+
+      {/* Import Source Dialog */}
+      {item.importSource && (
+        <ImportSourceDialog
+          isOpen={showImportSourceDialog}
+          onClose={() => setShowImportSourceDialog(false)}
+          importSource={item.importSource}
+        />
+      )}
     </div>
   );
 }

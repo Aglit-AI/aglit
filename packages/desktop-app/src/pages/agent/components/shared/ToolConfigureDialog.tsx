@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { AgentTool, AgentToolContext } from '@aglit-ai/types';
-import { AlertCircle, Code2, Lock, Shield, Tag, X } from 'lucide-react';
+import { Code2, FileText, Lock, Shield, Tag, X } from 'lucide-react';
 
 import { Dialog } from '../../../../components/Dialog';
 import { GradientButton } from '../../../../components/GradientButton';
@@ -18,9 +18,10 @@ interface ToolConfigureDialogProps {
   currentAgentId?: string;
   defaultRequireApproval?: boolean;
   defaultRequireReason?: boolean;
+  readOnly?: boolean;
 }
 
-type TabType = 'schema' | 'approval';
+type TabType = 'description' | 'schema' | 'approval';
 
 export function ToolConfigureDialog({
   isOpen,
@@ -33,11 +34,14 @@ export function ToolConfigureDialog({
   currentAgentId,
   defaultRequireApproval = false,
   defaultRequireReason = false,
+  readOnly = false,
 }: ToolConfigureDialogProps) {
-  const [activeTab, setActiveTab] = useState<TabType>('schema');
+  const [activeTab, setActiveTab] = useState<TabType>('description');
   const [localToolContext, setLocalToolContext] = useState<AgentToolContext>({});
-  const [schemaText, setSchemaText] = useState('');
-  const [schemaError, setSchemaError] = useState<string | null>(null);
+  const [toolDescriptionOverride, setToolDescriptionOverride] = useState('');
+  const [fieldDescriptionOverrides, setFieldDescriptionOverrides] = useState<
+    Record<string, string>
+  >({});
   const [approvalRequired, setApprovalRequired] = useState<boolean>(defaultRequireApproval);
   const [reasonRequired, setReasonRequired] = useState<boolean>(defaultRequireReason);
   const [reasonText, setReasonText] = useState<string>('');
@@ -250,35 +254,11 @@ export function ToolConfigureDialog({
     [deepClone, toolContext.toolMetadata, tool]
   );
 
-  const applySchemaToContext = useCallback(
-    (schema: Record<string, unknown> | undefined) => {
-      setLocalToolContext(prev => {
-        const metadata = createMetadataSkeleton(prev.toolMetadata);
-
-        if (!metadata) {
-          return prev;
-        }
-
-        if (schema) {
-          metadata.inputSchema = schema;
-        } else if (metadata.inputSchema) {
-          delete metadata.inputSchema;
-        }
-
-        return {
-          ...prev,
-          toolMetadata: metadata,
-        };
-      });
-    },
-    [createMetadataSkeleton]
-  );
-
   const initializeState = useCallback(() => {
     if (!tool) {
       setLocalToolContext({});
-      setSchemaText('');
-      setSchemaError(null);
+      setToolDescriptionOverride('');
+      setFieldDescriptionOverrides({});
       setApprovalRequired(defaultRequireApproval);
       setReasonRequired(defaultRequireReason);
       setReasonText('');
@@ -309,10 +289,21 @@ export function ToolConfigureDialog({
       ? deepClone(toolContext.toolMetadata)
       : undefined;
 
-    const schemaSource =
-      metadataSource?.inputSchema ?? tool.inputSchema ?? toolContext.toolMetadata?.inputSchema;
-
     const initialAutoExecute = toolContext.autoExecute ?? !approvalFlag;
+
+    // Extract description overrides from metadata
+    const existingToolDesc =
+      metadataSource?.description && metadataSource.description !== tool.description
+        ? metadataSource.description
+        : '';
+    const existingFieldOverrides: Record<string, string> = {};
+    const metaProps = (metadataSource?.inputSchema as any)?.properties || {};
+    const toolProps = (tool.inputSchema as any)?.properties || {};
+    for (const key of Object.keys(metaProps)) {
+      if (metaProps[key]?.description && metaProps[key].description !== toolProps[key]?.description) {
+        existingFieldOverrides[key] = metaProps[key].description;
+      }
+    }
 
     setLocalToolContext({
       customDescription: toolContext.customDescription || '',
@@ -324,12 +315,12 @@ export function ToolConfigureDialog({
       delegateTargets: delegationTargets,
     });
 
-    setSchemaText(schemaSource ? JSON.stringify(schemaSource, null, 2) : '');
-    setSchemaError(null);
+    setToolDescriptionOverride(existingToolDesc);
+    setFieldDescriptionOverrides(existingFieldOverrides);
     setApprovalRequired(approvalFlag);
     setReasonRequired(reasonFlag);
     setReasonText(reasonValue);
-    setActiveTab('schema');
+    setActiveTab('description');
   }, [
     tool,
     toolContext,
@@ -345,23 +336,16 @@ export function ToolConfigureDialog({
     }
   }, [isOpen, initializeState]);
 
-  const handleSchemaBlur = useCallback(() => {
-    const raw = schemaText.trim();
-    if (!raw) {
-      setSchemaError(null);
-      applySchemaToContext(undefined);
-      return;
-    }
-
-    try {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      setSchemaError(null);
-      applySchemaToContext(parsed);
-    } catch (error) {
-      void error;
-      setSchemaError('Input schema must be valid JSON.');
-    }
-  }, [schemaText, applySchemaToContext]);
+  const handleFieldDescriptionChange = (key: string, value: string) => {
+    setFieldDescriptionOverrides(prev => {
+      if (!value.trim()) {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      }
+      return { ...prev, [key]: value };
+    });
+  };
 
   const handleFixedInputChange = (key: string, value: any) => {
     setLocalToolContext(prev => ({
@@ -412,6 +396,99 @@ export function ToolConfigureDialog({
   const inputSchema = tool?.inputSchema;
   const fixedInputs = localToolContext.fixedInputs || {};
 
+  const renderDescriptionTab = () => (
+    <div className="space-y-6">
+      {/* Tool Overview */}
+      <section className="rounded-xl border border-blue-800/40 bg-blue-950/20 p-5">
+        <div className="space-y-4">
+          <div>
+            <h3 className="text-sm font-semibold text-sky-300 mb-2">Description</h3>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              {tool?.description || 'No description available for this tool.'}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4 pt-3 border-t border-blue-800/30">
+            <div>
+              <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                Provider
+              </span>
+              <p className="text-sm text-slate-300 mt-0.5">{tool?.providerId || 'custom'}</p>
+            </div>
+            <div>
+              <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                Tool ID
+              </span>
+              <p className="text-sm text-slate-300 mt-0.5 font-mono">{tool?.id}</p>
+            </div>
+          </div>
+
+          {tool?.category && (
+            <div className="pt-3 border-t border-blue-800/30">
+              <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                Category
+              </span>
+              <p className="text-sm text-slate-300 mt-0.5">{tool.category}</p>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Security Information */}
+      {tool?.security && (
+        <section className="rounded-xl border border-amber-800/40 bg-amber-950/20 p-5">
+          <div className="flex items-start gap-3">
+            <Shield size={18} className="text-amber-400 mt-0.5 flex-shrink-0" />
+            <div>
+              <h3 className="text-sm font-semibold text-amber-300 mb-1">Security</h3>
+              <p className="text-sm text-slate-400">
+                This tool has security configurations. Review the approval settings tab for more
+                control.
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Input Schema Preview */}
+      {tool?.inputSchema &&
+        typeof tool.inputSchema === 'object' &&
+        'properties' in tool.inputSchema &&
+        Object.keys((tool.inputSchema as any).properties || {}).length > 0 && (
+          <section className="rounded-xl border border-blue-800/40 bg-blue-950/20 p-5">
+            <h3 className="text-sm font-semibold text-sky-300 mb-3">Parameters</h3>
+            <div className="space-y-2">
+              {Object.entries((tool.inputSchema as any).properties || {}).map(
+                ([key, schema]: [string, any]) => (
+                  <div
+                    key={key}
+                    className="flex items-start gap-3 rounded-lg border border-blue-800/30 bg-blue-950/30 px-3 py-2"
+                  >
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium text-slate-200">{key}</span>
+                        <span className="text-xs text-blue-400 font-mono">
+                          {schema.type || 'any'}
+                        </span>
+                        {(tool.inputSchema as any).required?.includes(key) && (
+                          <span className="text-[10px] font-medium uppercase text-rose-400">
+                            required
+                          </span>
+                        )}
+                      </div>
+                      {schema.description && (
+                        <p className="text-xs text-slate-400 mt-0.5">{schema.description}</p>
+                      )}
+                    </div>
+                  </div>
+                )
+              )}
+            </div>
+          </section>
+        )}
+    </div>
+  );
+
   const handleApprovalToggle = useCallback(() => {
     setApprovalRequired(prev => {
       const next = !prev;
@@ -442,12 +519,11 @@ export function ToolConfigureDialog({
 
   const renderSchemaTab = () => (
     <div className="space-y-6">
-      <section className="space-y-3">
+      <section className="rounded-xl border border-blue-800/40 bg-blue-950/20 p-5 space-y-4">
         <div>
-          <h3 className="text-sm font-semibold text-sky-700 dark:text-sky-300">Tool Guidance</h3>
-          <p className="text-xs text-slate-400 dark:text-neutral-400">
-            Provide supplemental instructions or categorization to help the model decide when to use
-            this tool.
+          <h3 className="text-sm font-semibold text-sky-300">Model Guidance</h3>
+          <p className="text-xs text-slate-400 mt-1">
+            Hints and instructions to help the model understand when and how to use this tool.
           </p>
         </div>
 
@@ -460,13 +536,18 @@ export function ToolConfigureDialog({
             }))
           }
           rows={3}
-          className="w-full rounded-lg border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-200 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
+          readOnly={readOnly}
+          className={`w-full rounded-lg border px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-2 ${
+            readOnly
+              ? 'border-blue-800/30 bg-blue-950/10 text-slate-500 cursor-not-allowed'
+              : 'border-blue-700/50 bg-blue-950/40 text-slate-200 focus:border-blue-400 focus:ring-blue-500/40'
+          }`}
           placeholder="Describe how the agent should use this tool…"
         />
 
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 dark:text-neutral-400">
+            <label className="block text-xs font-medium uppercase tracking-wide text-slate-500">
               Category
             </label>
             <input
@@ -478,25 +559,36 @@ export function ToolConfigureDialog({
                   category: event.target.value,
                 }))
               }
-              className="mt-1 w-full rounded-lg border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-200 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
+              readOnly={readOnly}
+              className={`mt-1.5 w-full rounded-lg border px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-2 ${
+                readOnly
+                  ? 'border-blue-800/30 bg-blue-950/10 text-slate-500 cursor-not-allowed'
+                  : 'border-blue-700/50 bg-blue-950/40 text-slate-200 focus:border-blue-400 focus:ring-blue-500/40'
+              }`}
               placeholder={tool?.providerId || 'Category…'}
             />
           </div>
           <div>
-            <label className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-slate-400 dark:text-neutral-400">
+            <label className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-slate-500">
               <Tag size={12} className="text-sky-500" />
               Tags
             </label>
             <input
               type="text"
               onKeyDown={event => {
+                if (readOnly) return;
                 if (event.key === 'Enter') {
                   event.preventDefault();
                   handleAddTag(event.currentTarget.value);
                   event.currentTarget.value = '';
                 }
               }}
-              className="mt-1 w-full rounded-lg border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-200 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
+              readOnly={readOnly}
+              className={`mt-1.5 w-full rounded-lg border px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-2 ${
+                readOnly
+                  ? 'border-blue-800/30 bg-blue-950/10 text-slate-500 cursor-not-allowed'
+                  : 'border-blue-700/50 bg-blue-950/40 text-slate-200 focus:border-blue-400 focus:ring-blue-500/40'
+              }`}
               placeholder="Press Enter to add tag"
             />
             {localToolContext.tags && localToolContext.tags.length > 0 && (
@@ -504,13 +596,13 @@ export function ToolConfigureDialog({
                 {localToolContext.tags.map((tag, index) => (
                   <span
                     key={tag}
-                    className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2 py-1 text-xs text-sky-700 dark:border-sky-600/70 dark:bg-sky-900/30 dark:text-sky-200"
+                    className="inline-flex items-center gap-1 rounded-full border border-sky-500/50 bg-sky-950/30 px-2 py-1 text-xs text-sky-300"
                   >
                     {tag}
                     <button
                       type="button"
                       onClick={() => handleRemoveTag(index)}
-                      className="rounded-full p-0.5 text-sky-500 hover:bg-sky-100 hover:text-sky-700 dark:hover:bg-sky-800"
+                      className="rounded-full p-0.5 text-sky-400 hover:bg-sky-900/50 hover:text-sky-200"
                     >
                       <X size={12} />
                     </button>
@@ -523,19 +615,17 @@ export function ToolConfigureDialog({
       </section>
 
       {isDelegateTool && (
-        <section className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/80 p-4 dark:border-sky-600/60 dark:bg-sky-900/30">
+        <section className="rounded-xl border border-blue-800/40 bg-blue-950/20 p-5 space-y-4">
           <div>
-            <h3 className="text-sm font-semibold text-sky-700 dark:text-sky-200">
-              Delegate Targets
-            </h3>
-            <p className="text-xs text-slate-400 dark:text-neutral-400">
+            <h3 className="text-sm font-semibold text-sky-300">Delegate Targets</h3>
+            <p className="text-xs text-slate-400 mt-1">
               Choose which agents this tool can delegate work to. The selected order determines the
               attempted sequence.
             </p>
           </div>
 
           {delegateOptions.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-sky-200 px-3 py-6 text-center text-sm text-sky-700/80 dark:border-sky-600/70 dark:text-sky-200">
+            <div className="rounded-lg border border-dashed border-blue-800/40 px-3 py-6 text-center text-sm text-slate-400">
               No additional agents are available for delegation yet.
             </div>
           ) : (
@@ -549,23 +639,23 @@ export function ToolConfigureDialog({
                 return (
                   <label
                     key={option.id}
-                    className={`flex items-start gap-3 rounded-lg border px-3 py-2 transition-colors ${
+                    className={`flex items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors cursor-pointer ${
                       isSelected
-                        ? 'border-sky-400 bg-slate-950/60 shadow-sm dark:border-sky-600 dark:bg-sky-900/40'
-                        : 'border-sky-200 bg-slate-950/60/70 hover:border-sky-300 dark:border-sky-700 dark:bg-sky-900/10 dark:hover:border-sky-600'
+                        ? 'border-sky-500/50 bg-sky-950/30 shadow-sm'
+                        : 'border-blue-800/40 bg-blue-950/30 hover:border-blue-600/50'
                     }`}
                   >
                     <input
                       type="checkbox"
-                      className="mt-1 h-4 w-4 rounded border-sky-300 text-sky-600 focus:ring-sky-400 dark:border-sky-600 dark:bg-sky-900"
+                      className="mt-0.5 h-4 w-4 rounded border-blue-700 text-sky-500 focus:ring-sky-400 bg-blue-950/50 disabled:opacity-50 disabled:cursor-not-allowed"
                       checked={isSelected}
                       onChange={() => handleDelegateTargetToggle(option)}
-                      disabled={!isSelected && isCurrentAgent}
+                      disabled={readOnly || (!isSelected && isCurrentAgent)}
                     />
-                    <div className="text-sm text-slate-200 dark:text-neutral-100">
+                    <div className="text-sm text-slate-200">
                       {option.name}
                       {isCurrentAgent && !isSelected && (
-                        <p className="text-xs text-slate-400 dark:text-neutral-400">
+                        <p className="text-xs text-slate-500 mt-0.5">
                           The current agent cannot be added as a delegation target.
                         </p>
                       )}
@@ -577,161 +667,220 @@ export function ToolConfigureDialog({
           )}
 
           {localToolContext.delegateTargets && localToolContext.delegateTargets.length > 0 && (
-            <div className="pt-2 text-xs text-slate-400 dark:text-neutral-400">
+            <div className="pt-2 border-t border-blue-800/30 text-xs text-slate-400">
               Execution order:{' '}
-              {localToolContext.delegateTargets.map(target => target.name).join(' → ')}
+              <span className="text-sky-300">
+                {localToolContext.delegateTargets.map(target => target.name).join(' → ')}
+              </span>
             </div>
           )}
         </section>
       )}
 
-      <section className="space-y-3">
-        <div className="flex items-center gap-2">
-          <Code2 size={16} className="text-sky-500" />
-          <h3 className="text-sm font-semibold text-sky-700 dark:text-sky-300">
-            Input Schema Override
-          </h3>
-        </div>
-        <p className="text-xs text-slate-400 dark:text-neutral-400">
-          Provide a JSON schema to refine or replace the default parameters for this tool. Leave
-          blank to fall back to the provider's schema.
-        </p>
-        <textarea
-          value={schemaText}
-          onChange={event => setSchemaText(event.target.value)}
-          onBlur={handleSchemaBlur}
-          rows={12}
-          spellCheck={false}
-          className="w-full rounded-lg border border-slate-700/60 bg-slate-950/50 px-3 py-2 font-mono text-xs text-slate-200 shadow-inner focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:focus:ring-neutral-600"
-          placeholder={`{
-  "type": "object",
-  "properties": {
-    "example": {
-      "type": "string"
-    }
-  }
-}`}
-        />
-        {schemaError && (
-          <div className="flex items-center gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-900/20 dark:text-rose-200">
-            <AlertCircle size={14} />
-            {schemaError}
+      <section className="rounded-xl border border-blue-800/40 bg-blue-950/20 p-5 space-y-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <Code2 size={16} className="text-sky-500" />
+            <h3 className="text-sm font-semibold text-sky-300">Description Overrides</h3>
           </div>
-        )}
+          <p className="text-xs text-slate-400 mt-1">
+            Override tool or field descriptions to give the model better guidance. Leave blank to
+            use defaults.
+          </p>
+        </div>
+
+        {/* Tool description override */}
+        <div>
+          <label className="block text-xs font-medium uppercase tracking-wide text-slate-500 mb-1.5">
+            Tool Description
+          </label>
+          <textarea
+            value={toolDescriptionOverride}
+            onChange={event => setToolDescriptionOverride(event.target.value)}
+            rows={2}
+            readOnly={readOnly}
+            className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 ${
+              readOnly
+                ? 'border-blue-800/30 bg-blue-950/10 text-slate-500 cursor-not-allowed'
+                : 'border-blue-700/50 bg-blue-950/40 text-slate-200 focus:border-blue-400 focus:ring-blue-500/40'
+            }`}
+            placeholder={tool?.description || 'Override tool description...'}
+          />
+        </div>
+
+        {/* Field description overrides */}
+        {tool?.inputSchema &&
+          typeof tool.inputSchema === 'object' &&
+          'properties' in tool.inputSchema &&
+          Object.keys((tool.inputSchema as any).properties || {}).length > 0 && (
+            <div className="space-y-3">
+              <label className="block text-xs font-medium uppercase tracking-wide text-slate-500">
+                Field Descriptions
+              </label>
+              {Object.entries((tool.inputSchema as any).properties || {}).map(
+                ([key, schema]: [string, any]) => (
+                  <div key={key} className="rounded-lg border border-blue-800/30 bg-blue-950/30 p-3">
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <span className="text-sm font-medium text-slate-200">{key}</span>
+                      <span className="text-xs text-blue-400 font-mono">{schema.type || 'any'}</span>
+                    </div>
+                    {schema.description && (
+                      <p className="text-xs text-slate-500 mb-2">
+                        Default: {schema.description}
+                      </p>
+                    )}
+                    <input
+                      type="text"
+                      value={fieldDescriptionOverrides[key] || ''}
+                      onChange={event => handleFieldDescriptionChange(key, event.target.value)}
+                      readOnly={readOnly}
+                      className={`w-full rounded-lg border px-3 py-1.5 text-sm focus:outline-none focus:ring-2 ${
+                        readOnly
+                          ? 'border-blue-800/30 bg-blue-950/10 text-slate-500 cursor-not-allowed'
+                          : 'border-blue-700/50 bg-blue-950/40 text-slate-200 focus:border-blue-400 focus:ring-blue-500/40'
+                      }`}
+                      placeholder="Override description..."
+                    />
+                  </div>
+                )
+              )}
+            </div>
+          )}
       </section>
 
       {inputSchema && inputSchema.properties && Object.keys(inputSchema.properties).length > 0 && (
-        <section className="space-y-3">
-          <div className="flex items-center gap-2">
-            <Lock size={14} className="text-slate-400 dark:text-neutral-400" />
-            <h3 className="text-sm font-medium text-slate-100 dark:text-neutral-50">
-              Fixed Inputs
-            </h3>
+        <section className="rounded-xl border border-blue-800/40 bg-blue-950/20 p-5 space-y-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <Lock size={14} className="text-sky-500" />
+              <h3 className="text-sm font-semibold text-sky-300">Fixed Inputs</h3>
+            </div>
+            <p className="text-xs text-slate-400 mt-1">
+              Populate a field to hardcode its value. When set, this value is always used regardless
+              of what the model attempts to pass. Clear the field to let the model control it.
+            </p>
+            <p className="text-xs text-amber-400/80 mt-2">
+              Template variables like <code className="px-1 py-0.5 rounded bg-amber-950/40 font-mono text-[11px]">{'${session.context.userId}'}</code> will
+              be substituted with real values from the session context.
+            </p>
           </div>
-          <p className="text-xs text-slate-400 dark:text-neutral-400">
-            Pin parameters to specific values when this agent calls the tool.
-          </p>
-          <div className="space-y-4">
+          <div className="space-y-3">
             {Object.entries(inputSchema.properties).map(
               ([paramKey, paramSchema]: [string, any]) => {
-                const isFixed = Object.prototype.hasOwnProperty.call(fixedInputs, paramKey);
                 const rawValue = fixedInputs[paramKey];
                 const currentValue =
                   typeof rawValue === 'object' && rawValue !== null
                     ? JSON.stringify(rawValue)
                     : String(rawValue ?? '');
+                const hasValue = currentValue !== '' && currentValue !== 'undefined';
 
                 return (
-                  <div
-                    key={paramKey}
-                    className="rounded-lg border border-slate-700/60 bg-slate-950/60 p-4 shadow-sm dark:border-neutral-700 dark:bg-neutral-900"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium text-slate-100 dark:text-neutral-100">
-                          {paramKey}
+                  <div key={paramKey} className="rounded-lg border border-blue-800/30 bg-blue-950/30 p-3">
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <span className="text-sm font-medium text-slate-200">{paramKey}</span>
+                      <span className="text-xs text-blue-400 font-mono">{paramSchema.type || 'any'}</span>
+                      {inputSchema.required?.includes(paramKey) && (
+                        <span className="rounded-full border border-rose-500/50 bg-rose-950/30 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-rose-300">
+                          Required
                         </span>
-                        {inputSchema.required?.includes(paramKey) && (
-                          <span className="rounded-full border border-red-300 bg-red-50 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-red-600 dark:border-red-900/60 dark:bg-red-900/30 dark:text-red-200">
-                            Required
-                          </span>
-                        )}
-                        {isFixed && (
-                          <span className="rounded-full border border-neutral-300 bg-neutral-100 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-slate-400 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
-                            Locked
-                          </span>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isFixed) {
-                            handleRemoveFixedInput(paramKey);
-                          } else {
-                            handleFixedInputChange(paramKey, '');
-                          }
-                        }}
-                        className="rounded-full border border-neutral-300 px-3 py-1 text-xs font-medium text-slate-200 transition-colors hover:border-neutral-400 hover:bg-slate-900/40 dark:border-neutral-600 dark:text-neutral-200 dark:hover:border-neutral-500 hover:bg-slate-900/40"
-                      >
-                        {isFixed ? 'Remove lock' : 'Lock value'}
-                      </button>
+                      )}
+                      {hasValue && (
+                        <span className="rounded-full border border-emerald-500/50 bg-emerald-950/30 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-emerald-300">
+                          Fixed
+                        </span>
+                      )}
                     </div>
                     {paramSchema.description && (
-                      <p className="mt-2 text-xs text-slate-400 dark:text-neutral-400">
-                        {paramSchema.description}
-                      </p>
+                      <p className="text-xs text-slate-500 mb-2">{paramSchema.description}</p>
                     )}
-                    {isFixed && (
-                      <div className="mt-3">
-                        {paramSchema.type === 'boolean' ? (
-                          <select
-                            value={currentValue.toString()}
-                            onChange={event =>
-                              handleFixedInputChange(paramKey, event.target.value === 'true')
-                            }
-                            className="w-full rounded-lg border border-neutral-300 bg-slate-950/60 px-3 py-2 text-sm text-slate-200 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
-                          >
-                            <option value="false">false</option>
-                            <option value="true">true</option>
-                          </select>
-                        ) : paramSchema.type === 'number' ? (
-                          <input
-                            type="number"
-                            value={currentValue}
-                            onChange={event =>
-                              handleFixedInputChange(
-                                paramKey,
-                                Number.isNaN(Number(event.target.value))
-                                  ? 0
-                                  : Number(event.target.value)
-                              )
-                            }
-                            className="w-full rounded-lg border border-neutral-300 bg-slate-950/60 px-3 py-2 text-sm text-slate-200 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
-                            placeholder="Number value…"
-                          />
-                        ) : paramSchema.enum ? (
-                          <select
-                            value={currentValue}
-                            onChange={event => handleFixedInputChange(paramKey, event.target.value)}
-                            className="w-full rounded-lg border border-neutral-300 bg-slate-950/60 px-3 py-2 text-sm text-slate-200 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
-                          >
-                            <option value="">Select value…</option>
-                            {paramSchema.enum.map((option: any) => (
-                              <option key={option} value={option}>
-                                {option}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <textarea
-                            value={currentValue}
-                            onChange={event => handleFixedInputChange(paramKey, event.target.value)}
-                            rows={3}
-                            className="w-full rounded-lg border border-neutral-300 bg-slate-950/60 px-3 py-2 text-sm text-slate-200 shadow-sm focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-300 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:ring-neutral-600"
-                            placeholder="Fixed value…"
-                          />
-                        )}
-                      </div>
+                    {paramSchema.type === 'boolean' ? (
+                      <select
+                        value={hasValue ? currentValue : ''}
+                        onChange={event => {
+                          const val = event.target.value;
+                          if (val === '') {
+                            handleRemoveFixedInput(paramKey);
+                          } else {
+                            handleFixedInputChange(paramKey, val === 'true');
+                          }
+                        }}
+                        disabled={readOnly}
+                        className={`w-full rounded-lg border px-3 py-1.5 text-sm focus:outline-none focus:ring-2 ${
+                          readOnly
+                            ? 'border-blue-800/30 bg-blue-950/20 text-slate-500 cursor-not-allowed'
+                            : 'border-blue-700/50 bg-blue-950/40 text-slate-200 focus:border-blue-400 focus:ring-blue-500/40'
+                        }`}
+                      >
+                        <option value="">Not fixed (model decides)</option>
+                        <option value="false">false</option>
+                        <option value="true">true</option>
+                      </select>
+                    ) : paramSchema.type === 'number' ? (
+                      <input
+                        type="text"
+                        value={currentValue === 'undefined' ? '' : currentValue}
+                        onChange={event => {
+                          const val = event.target.value.trim();
+                          if (val === '') {
+                            handleRemoveFixedInput(paramKey);
+                          } else {
+                            const num = Number(val);
+                            handleFixedInputChange(paramKey, Number.isNaN(num) ? val : num);
+                          }
+                        }}
+                        readOnly={readOnly}
+                        className={`w-full rounded-lg border px-3 py-1.5 text-sm focus:outline-none focus:ring-2 ${
+                          readOnly
+                            ? 'border-blue-800/30 bg-blue-950/20 text-slate-500 cursor-not-allowed'
+                            : 'border-blue-700/50 bg-blue-950/40 text-slate-200 focus:border-blue-400 focus:ring-blue-500/40'
+                        }`}
+                        placeholder="Leave empty for model to decide"
+                      />
+                    ) : paramSchema.enum ? (
+                      <select
+                        value={currentValue}
+                        onChange={event => {
+                          const val = event.target.value;
+                          if (val === '') {
+                            handleRemoveFixedInput(paramKey);
+                          } else {
+                            handleFixedInputChange(paramKey, val);
+                          }
+                        }}
+                        disabled={readOnly}
+                        className={`w-full rounded-lg border px-3 py-1.5 text-sm focus:outline-none focus:ring-2 ${
+                          readOnly
+                            ? 'border-blue-800/30 bg-blue-950/20 text-slate-500 cursor-not-allowed'
+                            : 'border-blue-700/50 bg-blue-950/40 text-slate-200 focus:border-blue-400 focus:ring-blue-500/40'
+                        }`}
+                      >
+                        <option value="">Not fixed (model decides)</option>
+                        {paramSchema.enum.map((option: any) => (
+                          <option key={option} value={option}>
+                            {option}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        value={currentValue === 'undefined' ? '' : currentValue}
+                        onChange={event => {
+                          const val = event.target.value;
+                          if (val === '') {
+                            handleRemoveFixedInput(paramKey);
+                          } else {
+                            handleFixedInputChange(paramKey, val);
+                          }
+                        }}
+                        readOnly={readOnly}
+                        className={`w-full rounded-lg border px-3 py-1.5 text-sm focus:outline-none focus:ring-2 ${
+                          readOnly
+                            ? 'border-blue-800/30 bg-blue-950/20 text-slate-500 cursor-not-allowed'
+                            : 'border-blue-700/50 bg-blue-950/40 text-slate-200 focus:border-blue-400 focus:ring-blue-500/40'
+                        }`}
+                        placeholder="Leave empty for model to decide"
+                      />
                     )}
                   </div>
                 );
@@ -746,12 +895,12 @@ export function ToolConfigureDialog({
   const renderApprovalTab = () => (
     <div className="space-y-6">
       <section className="space-y-4">
-        <div className="rounded-2xl border border-slate-800/60 bg-slate-950/40 p-4">
+        <div className="rounded-xl border border-blue-800/40 bg-blue-950/20 p-5">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h3 className="text-sm font-semibold text-slate-100">Approval for Risky Tools</h3>
-              <p className="text-xs text-slate-400">
-                Pause execution and request a human approval before this tool runs when it could
+              <h3 className="text-sm font-semibold text-sky-300">Require Approval</h3>
+              <p className="text-xs text-slate-400 mt-1">
+                Pause execution and request human approval before this tool runs when it could
                 modify files, access production data, or trigger new agents.
               </p>
             </div>
@@ -759,16 +908,19 @@ export function ToolConfigureDialog({
               type="button"
               role="switch"
               aria-checked={approvalRequired}
-              onClick={handleApprovalToggle}
-              className={`relative inline-flex h-6 w-11 items-center rounded-full border border-transparent transition ${
-                approvalRequired
-                  ? 'bg-emerald-500 text-white shadow-sm'
-                  : 'bg-slate-800/80 text-slate-400'
+              onClick={readOnly ? undefined : handleApprovalToggle}
+              disabled={readOnly}
+              className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full border border-transparent transition ${
+                readOnly
+                  ? 'cursor-not-allowed opacity-50 bg-blue-900/40'
+                  : approvalRequired
+                    ? 'bg-sky-500 shadow-sm'
+                    : 'bg-blue-900/60'
               }`}
             >
               <span
-                className={`inline-block h-5 w-5 transform rounded-full bg-slate-950/70 shadow transition ${
-                  approvalRequired ? 'translate-x-5' : 'translate-x-1'
+                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                  approvalRequired ? 'translate-x-5' : 'translate-x-0.5'
                 }`}
               />
             </button>
@@ -776,36 +928,37 @@ export function ToolConfigureDialog({
         </div>
 
         <div
-          className={`rounded-2xl border p-4 transition ${
+          className={`rounded-xl border p-5 transition ${
             approvalRequired
-              ? 'border-slate-700/70 bg-slate-950/40'
-              : 'border-dashed border-slate-800/70 bg-slate-950/20 opacity-80'
+              ? 'border-blue-800/40 bg-blue-950/20'
+              : 'border-dashed border-blue-800/30 bg-blue-950/10 opacity-60'
           }`}
         >
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-sm font-semibold text-slate-100">Ask for a reason</p>
-              <p className="text-xs text-slate-400">
-                Collect a short explanation from the model whenever it asks for approval.
+              <p className="text-sm font-semibold text-sky-300">Ask for a Reason</p>
+              <p className="text-xs text-slate-400 mt-1">
+                Collect a short explanation from the model whenever it requests approval.
               </p>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={reasonRequired}
-              aria-disabled={!approvalRequired}
-              onClick={handleReasonToggle}
-              className={`relative inline-flex h-6 w-11 items-center rounded-full border border-transparent transition ${
-                !approvalRequired
-                  ? 'cursor-not-allowed bg-slate-800/60 text-slate-500'
+              aria-disabled={!approvalRequired || readOnly}
+              onClick={readOnly ? undefined : handleReasonToggle}
+              disabled={readOnly}
+              className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full border border-transparent transition ${
+                readOnly || !approvalRequired
+                  ? 'cursor-not-allowed bg-blue-900/30 opacity-50'
                   : reasonRequired
-                    ? 'bg-emerald-500 text-white shadow-sm'
-                    : 'bg-slate-800/80 text-slate-400'
+                    ? 'bg-sky-500 shadow-sm'
+                    : 'bg-blue-900/60'
               }`}
             >
               <span
-                className={`inline-block h-5 w-5 transform rounded-full bg-slate-950/70 shadow transition ${
-                  reasonRequired ? 'translate-x-5' : 'translate-x-1'
+                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                  reasonRequired ? 'translate-x-5' : 'translate-x-0.5'
                 }`}
               />
             </button>
@@ -814,9 +967,13 @@ export function ToolConfigureDialog({
           <textarea
             value={reasonText}
             onChange={event => setReasonText(event.target.value)}
-            disabled={!approvalRequired || !reasonRequired}
+            disabled={!approvalRequired || !reasonRequired || readOnly}
             rows={4}
-            className="mt-3 w-full rounded-xl border border-slate-800/70 bg-slate-950/70 px-3 py-2 text-sm text-slate-100 shadow-sm transition focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-500/40 disabled:cursor-not-allowed disabled:border-slate-800/60 disabled:bg-slate-900/40 disabled:text-slate-500"
+            className={`mt-4 w-full rounded-lg border px-3 py-2 text-sm shadow-sm transition focus:outline-none focus:ring-2 ${
+              !approvalRequired || !reasonRequired || readOnly
+                ? 'cursor-not-allowed border-blue-800/30 bg-blue-950/10 text-slate-500'
+                : 'border-blue-700/50 bg-blue-950/40 text-slate-100 focus:border-blue-400 focus:ring-blue-500/40'
+            }`}
             placeholder="Explain what kind of justification the model should provide…"
           />
         </div>
@@ -825,27 +982,33 @@ export function ToolConfigureDialog({
   );
 
   const handleSave = () => {
-    const raw = schemaText.trim();
-    let parsedSchema: Record<string, unknown> | undefined;
-
-    if (raw) {
-      try {
-        parsedSchema = JSON.parse(raw) as Record<string, unknown>;
-        setSchemaError(null);
-      } catch (error) {
-        void error;
-        setSchemaError('Input schema must be valid JSON.');
-        setActiveTab('schema');
-        return;
-      }
-    }
-
     const metadata = createMetadataSkeleton(localToolContext.toolMetadata);
+
+    // Apply description overrides to metadata
     if (metadata) {
-      if (parsedSchema) {
-        metadata.inputSchema = parsedSchema;
-      } else {
-        delete metadata.inputSchema;
+      // Override tool description if provided
+      if (toolDescriptionOverride.trim()) {
+        metadata.description = toolDescriptionOverride.trim();
+      } else if (tool?.description) {
+        metadata.description = tool.description;
+      }
+
+      // Apply field description overrides
+      const hasFieldOverrides = Object.keys(fieldDescriptionOverrides).length > 0;
+      if (hasFieldOverrides && tool?.inputSchema) {
+        const baseSchema = deepClone(tool.inputSchema) as any;
+        if (!baseSchema.properties) {
+          baseSchema.properties = {};
+        }
+        for (const [key, desc] of Object.entries(fieldDescriptionOverrides)) {
+          if (desc.trim() && baseSchema.properties[key]) {
+            baseSchema.properties[key] = {
+              ...baseSchema.properties[key],
+              description: desc.trim(),
+            };
+          }
+        }
+        metadata.inputSchema = baseSchema;
       }
     }
 
@@ -879,8 +1042,13 @@ export function ToolConfigureDialog({
 
   const tabs = [
     {
+      id: 'description' as TabType,
+      name: 'Overview',
+      icon: <FileText size={14} className="text-sky-500" />,
+    },
+    {
       id: 'schema' as TabType,
-      name: 'Input Schema',
+      name: 'Customization',
       icon: <Code2 size={14} className="text-sky-500" />,
     },
     {
@@ -900,16 +1068,7 @@ export function ToolConfigureDialog({
     >
       {tool && (
         <>
-          <div className="mb-6 space-y-2">
-            {tool.description && (
-              <p className="text-sm text-slate-400 dark:text-neutral-400">{tool.description}</p>
-            )}
-            <p className="text-xs text-neutral-400 dark:text-slate-400">
-              Provider: {tool.providerId || 'custom'} · ID: {tool.id}
-            </p>
-          </div>
-
-          <div className="border-b border-slate-700/60 dark:border-neutral-700 -mx-6 mb-6">
+          <div className="border-b border-blue-800/40 dark:border-blue-700/40 -mx-6 mb-6">
             <nav className="flex space-x-8 px-6">
               {tabs.map(tab => (
                 <button
@@ -929,28 +1088,34 @@ export function ToolConfigureDialog({
           </div>
 
           <div className="max-h-[420px] space-y-4 overflow-y-auto pr-1">
-            {activeTab === 'schema' ? renderSchemaTab() : renderApprovalTab()}
+            {activeTab === 'description' && renderDescriptionTab()}
+            {activeTab === 'schema' && renderSchemaTab()}
+            {activeTab === 'approval' && renderApprovalTab()}
           </div>
 
-          <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <button
-              type="button"
-              onClick={handleReset}
-              className="inline-flex items-center justify-center rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-neutral-400 hover:bg-slate-900/40 dark:border-neutral-700 dark:text-neutral-200 dark:hover:border-neutral-600 hover:bg-slate-900/40"
-            >
-              Reset to saved
-            </button>
-            <div className="flex gap-2">
+          <div className="mt-6 flex flex-col gap-3 border-t border-blue-800/30 pt-6 sm:flex-row sm:items-center sm:justify-between">
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={handleReset}
+                className="inline-flex items-center justify-center rounded-lg border border-blue-700/50 px-4 py-2 text-sm font-medium text-slate-300 transition hover:border-blue-500 hover:bg-blue-950/40"
+              >
+                Reset to saved
+              </button>
+            )}
+            <div className={`flex gap-2 ${readOnly ? 'ml-auto' : ''}`}>
               <button
                 type="button"
                 onClick={onClose}
-                className="inline-flex items-center justify-center rounded-lg border border-transparent px-4 py-2 text-sm font-medium text-slate-400 transition hover:bg-slate-900/40 dark:text-neutral-300 hover:bg-slate-900/40"
+                className="inline-flex items-center justify-center rounded-lg border border-transparent px-4 py-2 text-sm font-medium text-slate-400 transition hover:bg-blue-950/40"
               >
-                Cancel
+                {readOnly ? 'Close' : 'Cancel'}
               </button>
-              <GradientButton variant="primary" onClick={handleSave}>
-                Save changes
-              </GradientButton>
+              {!readOnly && (
+                <GradientButton variant="primary" onClick={handleSave}>
+                  Save changes
+                </GradientButton>
+              )}
             </div>
           </div>
         </>

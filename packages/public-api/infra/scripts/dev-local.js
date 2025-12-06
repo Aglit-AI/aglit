@@ -303,6 +303,29 @@ function startWorker(worker) {
   return child;
 }
 
+function deployPublishedAgents() {
+  if (isProdMode) {
+    // Skip in production mode - don't overwrite production data
+    return;
+  }
+
+  console.log(`${GREEN}Deploying published agents to local KV...${RESET}`);
+  const publishedAgentsDir = path.resolve(__dirname, '..', '..', '..', 'published-agents');
+
+  try {
+    // Build and deploy published agents
+    execSync('pnpm run build && AGLIT_ENV=development pnpm run deploy', {
+      cwd: publishedAgentsDir,
+      stdio: 'pipe',
+      env: { ...process.env, AGLIT_ENV: 'development' },
+    });
+    console.log(`${GREEN}✓ Published agents deployed to local KV${RESET}`);
+  } catch (error) {
+    console.log(`${YELLOW}Warning: Failed to deploy published agents: ${error.message}${RESET}`);
+    console.log(`${YELLOW}Run 'pnpm run deploy' in packages/published-agents manually${RESET}`);
+  }
+}
+
 async function main() {
   loadEnvironment();
 
@@ -325,6 +348,9 @@ async function main() {
     console.log('');
   } else {
     console.log('Using local in-memory KV storage (persisted to .wrangler/state/dev)');
+    console.log('');
+    // Deploy published agents to local KV
+    deployPublishedAgents();
     console.log('');
   }
   console.log('Press Ctrl+C to stop all workers.');

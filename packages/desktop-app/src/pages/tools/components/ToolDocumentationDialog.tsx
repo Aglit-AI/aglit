@@ -13,6 +13,8 @@ export type ToolDocumentationSection = 'shell-tools' | 'mcp-tools';
 type DocTabId =
   | 'overview'
   | 'browser'
+  | 'browser-debugger'
+  | 'code-debugger'
   | 'terminal'
   | 'app'
   | 'desktop'
@@ -23,6 +25,8 @@ type DocTabId =
 const DOC_TABS: Array<{ id: DocTabId; label: string; devOnly?: boolean }> = [
   { id: 'overview', label: 'Overview' },
   { id: 'browser', label: 'Browser API' },
+  { id: 'browser-debugger', label: 'Browser Debugger' },
+  { id: 'code-debugger', label: 'Code Debugger' },
   { id: 'terminal', label: 'Terminal API' },
   { id: 'app', label: 'App API' },
   { id: 'desktop', label: 'Desktop API' },
@@ -33,6 +37,8 @@ const DOC_TABS: Array<{ id: DocTabId; label: string; devOnly?: boolean }> = [
 
 // Provider categories for categorizing tools
 const BROWSER_PROVIDERS = new Set(['browser']);
+const BROWSER_DEBUGGER_PROVIDERS = new Set(['browser-debugger']);
+const CODE_DEBUGGER_PROVIDERS = new Set(['code-debugger', 'js-debug']);
 const TERMINAL_PROVIDERS = new Set(['terminal', 'shell']);
 const APP_PROVIDERS = new Set(['app', 'apple', 'google']);
 const DESKTOP_PROVIDERS = new Set(['desktop']);
@@ -60,7 +66,7 @@ interface ToolDocumentationDialogProps {
 }
 
 interface ExtendedToolInfo extends ToolListItem {
-  category: 'browser' | 'terminal' | 'app' | 'desktop' | 'file' | 'mcp' | 'system' | 'other';
+  category: 'browser' | 'browser-debugger' | 'code-debugger' | 'terminal' | 'app' | 'desktop' | 'file' | 'mcp' | 'system' | 'other';
 }
 
 // Extract first-party provider key from tool ID (e.g., p1_browser_navigate -> browser)
@@ -105,6 +111,8 @@ function getToolCategory(tool: ToolListItem): ExtendedToolInfo['category'] {
 
   // Check first-party provider key first (most reliable)
   if (providerKey) {
+    if (BROWSER_DEBUGGER_PROVIDERS.has(providerKey)) return 'browser-debugger';
+    if (CODE_DEBUGGER_PROVIDERS.has(providerKey)) return 'code-debugger';
     if (BROWSER_PROVIDERS.has(providerKey)) return 'browser';
     if (TERMINAL_PROVIDERS.has(providerKey)) return 'terminal';
     if (DESKTOP_PROVIDERS.has(providerKey)) return 'desktop';
@@ -375,6 +383,8 @@ export function ToolDocumentationDialog({
   // Categorize tools
   const categorizedTools = useMemo(() => {
     const browser: ToolListItem[] = [];
+    const browserDebugger: ToolListItem[] = [];
+    const codeDebugger: ToolListItem[] = [];
     const terminal: ToolListItem[] = [];
     const app: ToolListItem[] = [];
     const desktop: ToolListItem[] = [];
@@ -387,6 +397,12 @@ export function ToolDocumentationDialog({
       switch (category) {
         case 'browser':
           browser.push(tool);
+          break;
+        case 'browser-debugger':
+          browserDebugger.push(tool);
+          break;
+        case 'code-debugger':
+          codeDebugger.push(tool);
           break;
         case 'terminal':
           terminal.push(tool);
@@ -410,7 +426,7 @@ export function ToolDocumentationDialog({
       }
     }
 
-    return { browser, terminal, app, desktop, file, system, other };
+    return { browser, browserDebugger, codeDebugger, terminal, app, desktop, file, system, other };
   }, [tools]);
 
   // Update tab counts (filter out dev-only tabs in production)
@@ -419,6 +435,8 @@ export function ToolDocumentationDialog({
     return DOC_TABS.filter(tab => !tab.devOnly || isDevMode).map(tab => {
       let count = 0;
       if (tab.id === 'browser') count = categorizedTools.browser.length;
+      else if (tab.id === 'browser-debugger') count = categorizedTools.browserDebugger.length;
+      else if (tab.id === 'code-debugger') count = categorizedTools.codeDebugger.length;
       else if (tab.id === 'terminal') count = categorizedTools.terminal.length;
       else if (tab.id === 'app') count = categorizedTools.app.length;
       else if (tab.id === 'desktop') count = categorizedTools.desktop.length;
@@ -439,6 +457,8 @@ export function ToolDocumentationDialog({
       const tabMap: Record<string, DocTabId> = {
         'shell-tools': 'terminal',
         browser: 'browser',
+        'browser-debugger': 'browser-debugger',
+        'code-debugger': 'code-debugger',
         terminal: 'terminal',
         app: 'app',
         desktop: 'desktop',
@@ -646,6 +666,32 @@ export function ToolDocumentationDialog({
                 capture. Click on a tool to see its schema and example.
               </p>
               {renderToolList(categorizedTools.browser, 'No browser tools available')}
+            </section>
+          </>
+        )}
+
+        {activeTab === 'browser-debugger' && (
+          <>
+            <section>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">Browser Debugger APIs</h3>
+              <p className="mb-4 text-slate-400">
+                JavaScript debugging tools using Chrome DevTools Protocol. Set breakpoints, step
+                through code, inspect variables, and evaluate expressions in browser sessions.
+              </p>
+              {renderToolList(categorizedTools.browserDebugger, 'No browser debugger tools available')}
+            </section>
+          </>
+        )}
+
+        {activeTab === 'code-debugger' && (
+          <>
+            <section>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">Code Debugger APIs</h3>
+              <p className="mb-4 text-slate-400">
+                Node.js debugging tools using V8 Inspector Protocol. Attach to running processes, set
+                breakpoints, step through code, inspect call stacks, and evaluate expressions.
+              </p>
+              {renderToolList(categorizedTools.codeDebugger, 'No code debugger tools available')}
             </section>
           </>
         )}

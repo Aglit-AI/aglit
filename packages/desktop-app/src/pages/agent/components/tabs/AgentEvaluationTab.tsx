@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { SessionConversation, Provider as SessionProvider } from '@aglit-ai/types';
+import { SessionConversation, Provider } from '@aglit-ai/types';
+import { BarChart3 } from 'lucide-react';
 
 import { ChatDialog } from '../../../../components/chat/dialog/ChatDialog';
 import api from '../../../../hooks/api';
@@ -35,6 +36,16 @@ export type EvaluationEntry = {
   subscores?: Record<string, any>;
   sessionId?: string;
   agentId?: string;
+  provider?: Provider;
+  model?: string;
+  /** Number of chain-of-thought steps in the session */
+  thinkingChainCount?: number;
+  /** Number of tools executed in the session */
+  toolsUsedCount?: number;
+  /** Session duration in seconds */
+  sessionDurationSeconds?: number;
+  /** Whether session was stopped by user */
+  stoppedByUser?: boolean;
 };
 
 const TRY_AGAIN_MESSAGE = 'Replay';
@@ -95,10 +106,10 @@ export function AgentEvaluation({
   const [detailsSession, setDetailsSession] = useState<SessionConversation | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
-  const [detailsTab, setDetailsTab] = useState<'request' | 'scores' | 'tools'>('request');
+  const [detailsTab, setDetailsTab] = useState<'overview' | 'request' | 'scores' | 'errors'>('overview');
   const [retryDialogOpen, setRetryDialogOpen] = useState(false);
   const [retryAgentId, setRetryAgentId] = useState<string | null>(null);
-  const [retryProvider, setRetryProvider] = useState<SessionProvider>('codex');
+  const [retryProvider, setRetryProvider] = useState<Provider>('codex');
   const [retryInitialSession, setRetryInitialSession] = useState<SessionConversation | null>(null);
   const [retryDialogKey, setRetryDialogKey] = useState(0);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
@@ -379,6 +390,12 @@ export function AgentEvaluation({
         subscores: metadata?.subscores,
         sessionId: metadata?.sessionId,
         agentId: metadata?.agentId,
+        provider: metadata?.provider,
+        model: metadata?.model,
+        thinkingChainCount: metadata?.thinkingChainCount,
+        toolsUsedCount: metadata?.toolsUsedCount,
+        sessionDurationSeconds: metadata?.sessionDurationSeconds,
+        stoppedByUser: metadata?.stoppedByUser,
       });
     });
 
@@ -535,6 +552,9 @@ export function AgentEvaluation({
     return scoreTrend.slice(startIndex, endIndex);
   }, [scoreTrend, evaluationPage, evaluationPageSize]);
 
+  // Time range state for filtering
+  const [timeRange, setTimeRange] = useState<'7d' | '30d' | '90d' | 'all'>('30d');
+
   // Calculate weighted average trend data for line chart (aggregated by day)
   const trendData = useMemo(() => {
     const scoredEntries = scoreTrend.filter(
@@ -542,8 +562,20 @@ export function AgentEvaluation({
     );
     if (scoredEntries.length === 0) return [];
 
+    // Filter by time range
+    const now = new Date();
+    const filteredEntries = scoredEntries.filter(entry => {
+      if (timeRange === 'all') return true;
+      const entryDate = entry.completedAt ? new Date(entry.completedAt) : new Date();
+      const daysAgo = (now.getTime() - entryDate.getTime()) / (1000 * 60 * 60 * 24);
+      const rangeDays = timeRange === '7d' ? 7 : timeRange === '30d' ? 30 : 90;
+      return daysAgo <= rangeDays;
+    });
+
+    if (filteredEntries.length === 0) return [];
+
     // Sort by completion time to create chronological trend
-    const chronological = [...scoredEntries].sort((a, b) => {
+    const chronological = [...filteredEntries].sort((a, b) => {
       const dateA = a.completedAt ? new Date(a.completedAt).getTime() : 0;
       const dateB = b.completedAt ? new Date(b.completedAt).getTime() : 0;
       return dateA - dateB;
@@ -577,6 +609,14 @@ export function AgentEvaluation({
       const weightedAverage = totalWeight > 0 ? weightedSum / totalWeight : 0;
       const date = new Date(dayKey);
 
+      // Collect unique providers and models for this day
+      const providersSet = new Set<string>();
+      const modelsSet = new Set<string>();
+      entries.forEach(e => {
+        if (e.provider) providersSet.add(e.provider);
+        if (e.model) modelsSet.add(e.model);
+      });
+
       return {
         date: dayKey,
         weightedAverage,
@@ -585,6 +625,8 @@ export function AgentEvaluation({
         dateObj: date,
         // Use the most recent entry's metadata for display
         latestEntry: entries[entries.length - 1],
+        providers: Array.from(providersSet),
+        models: Array.from(modelsSet),
       };
     });
 
@@ -593,6 +635,7 @@ export function AgentEvaluation({
 
     const windowSize = 3; // Moving average window for daily data
     const trends = [];
+    let previousVersion: string | undefined;
 
     for (let i = 0; i < dailyEntries.length; i++) {
       const start = Math.max(0, i - windowSize + 1);
@@ -610,11 +653,21 @@ export function AgentEvaluation({
 
       const weightedAverage = totalWeight > 0 ? weightedSum / totalWeight : 0;
       const currentDay = dailyEntries[i];
+      const currentVersion = currentDay.latestEntry.agentVersion || 'Unknown';
+
+      // Detect version change for vertical marker
+      const isVersionChange = previousVersion !== undefined && previousVersion !== currentVersion;
+      previousVersion = currentVersion;
 
       const dateStr = currentDay.dateObj.toLocaleDateString('en-US', {
         month: 'short',
         day: 'numeric',
       });
+
+      // Build provider+model key for grouping
+      const providerModel = currentDay.latestEntry.provider && currentDay.latestEntry.model
+        ? `${currentDay.latestEntry.provider}/${currentDay.latestEntry.model}`
+        : currentDay.latestEntry.provider || currentDay.latestEntry.model || 'Unknown';
 
       trends.push({
         x: i,
@@ -624,17 +677,21 @@ export function AgentEvaluation({
         dateLabel: dateStr,
         actualScore: Math.round(currentDay.weightedAverage * 100),
         summary: `${currentDay.count} evaluation${currentDay.count > 1 ? 's' : ''} completed`,
-        agentVersion: currentDay.latestEntry.agentVersion || 'Unknown',
+        agentVersion: currentVersion,
         reportNumber: i + 1,
         evaluationsCount: currentDay.count,
+        isVersionChange,
+        providerModel,
+        providers: currentDay.providers,
+        models: currentDay.models,
       });
     }
 
     return trends;
-  }, [scoreTrend]);
+  }, [scoreTrend, timeRange]);
 
-  // Color mapping for different versions
-  const versionColors = useMemo(() => {
+  // Color mapping for different provider+model combinations
+  const providerModelColors = useMemo(() => {
     const colors = [
       'rgb(34, 197, 94)', // Green (default)
       'rgb(59, 130, 246)', // Blue
@@ -646,28 +703,40 @@ export function AgentEvaluation({
       'rgb(236, 72, 153)', // Pink
     ];
 
-    const versions = [
-      ...new Set(trendData.map(point => point.agentVersion).filter(Boolean)),
+    const providerModels = [
+      ...new Set(trendData.map(point => point.providerModel).filter(Boolean)),
     ].sort();
     const colorMap: Record<string, string> = {};
 
-    versions.forEach((version, index) => {
-      colorMap[version] = colors[index % colors.length];
+    providerModels.forEach((pm, index) => {
+      colorMap[pm] = colors[index % colors.length];
     });
 
     return colorMap;
   }, [trendData]);
 
-  // Get unique versions for creating separate lines
-  const uniqueVersions = useMemo(() => {
-    return [...new Set(trendData.map(point => point.agentVersion))].sort();
+  // Get unique provider+model combinations for creating separate lines
+  const uniqueProviderModels = useMemo(() => {
+    return [...new Set(trendData.map(point => point.providerModel))].sort();
   }, [trendData]);
 
-  // Prepare data for Recharts with version-specific data points
+  // Get version change points for vertical markers
+  const versionChangePoints = useMemo(() => {
+    return trendData
+      .filter(point => point.isVersionChange)
+      .map(point => ({
+        x: point.x,
+        date: point.date,
+        dateLabel: point.dateLabel,
+        version: point.agentVersion,
+      }));
+  }, [trendData]);
+
+  // Prepare data for Recharts with provider+model-specific data points
   const chartData = useMemo(() => {
     if (trendData.length === 0) return [];
 
-    // Create a unified data structure where each point has all possible version values
+    // Create a unified data structure where each point has all possible provider+model values
     const result = trendData.map((point, idx) => {
       const base: Record<string, any> = {
         name: point.dateLabel,
@@ -675,13 +744,17 @@ export function AgentEvaluation({
         fullDate: point.date ? new Date(point.date).toLocaleDateString() : 'Unknown',
         summary: point.summary,
         x: idx,
+        isVersionChange: point.isVersionChange,
+        agentVersion: point.agentVersion,
+        providers: point.providers,
+        models: point.models,
       };
 
-      // Add version-specific score fields
-      uniqueVersions.forEach(version => {
-        if (point.agentVersion === version) {
-          base[`score_${version.replace(/\./g, '_')}`] = point.score;
-          base[`actualScore_${version.replace(/\./g, '_')}`] = point.actualScore;
+      // Add provider+model-specific score fields
+      uniqueProviderModels.forEach(pm => {
+        if (point.providerModel === pm) {
+          base[`score_${pm.replace(/[.\/]/g, '_')}`] = point.score;
+          base[`actualScore_${pm.replace(/[.\/]/g, '_')}`] = point.actualScore;
         }
       });
 
@@ -689,13 +762,52 @@ export function AgentEvaluation({
     });
 
     return result;
-  }, [trendData, uniqueVersions]);
+  }, [trendData, uniqueProviderModels]);
+
+  // Calculate session metrics averages
+  const sessionMetrics = useMemo(() => {
+    const entriesWithMetrics = scoreTrend.filter(
+      entry => entry.thinkingChainCount !== undefined ||
+               entry.toolsUsedCount !== undefined ||
+               entry.sessionDurationSeconds !== undefined
+    );
+
+    if (entriesWithMetrics.length === 0) {
+      return null;
+    }
+
+    const thinkingChainEntries = entriesWithMetrics.filter(e => typeof e.thinkingChainCount === 'number');
+    const toolsUsedEntries = entriesWithMetrics.filter(e => typeof e.toolsUsedCount === 'number');
+    const durationEntries = entriesWithMetrics.filter(e => typeof e.sessionDurationSeconds === 'number');
+    const stoppedEntries = scoreTrend.filter(e => e.stoppedByUser === true);
+
+    const avgThinkingChain = thinkingChainEntries.length > 0
+      ? thinkingChainEntries.reduce((sum, e) => sum + (e.thinkingChainCount ?? 0), 0) / thinkingChainEntries.length
+      : null;
+
+    const avgToolsUsed = toolsUsedEntries.length > 0
+      ? toolsUsedEntries.reduce((sum, e) => sum + (e.toolsUsedCount ?? 0), 0) / toolsUsedEntries.length
+      : null;
+
+    const avgDurationSeconds = durationEntries.length > 0
+      ? durationEntries.reduce((sum, e) => sum + (e.sessionDurationSeconds ?? 0), 0) / durationEntries.length
+      : null;
+
+    return {
+      avgThinkingChain,
+      avgToolsUsed,
+      avgDurationSeconds,
+      totalSessions: scoreTrend.length,
+      stoppedSessions: stoppedEntries.length,
+      completedSessions: scoreTrend.length - stoppedEntries.length,
+    };
+  }, [scoreTrend]);
 
   const handleCloseDetails = () => {
     setDetailsOpen(false);
     setDetailsEntry(null);
     setDetailsSession(null);
-    setDetailsTab('request');
+    setDetailsTab('overview');
     setDetailsError(null);
   };
 
@@ -714,6 +826,12 @@ export function AgentEvaluation({
         activeTab={detailsTab}
         onTabChange={tab => setDetailsTab(tab)}
         onClose={handleCloseDetails}
+        onOpenChat={entry => {
+          if (entry.sessionId && entry.agentId) {
+            handleCloseDetails();
+            void handleViewSession(entry.sessionId, entry.agentId);
+          }
+        }}
       />
 
       {viewerOpen && selectedSession ? (
@@ -761,7 +879,36 @@ export function AgentEvaluation({
   );
 
   if (!hasEvaluationEntries) {
-    return <>{dialogs}</>;
+    return (
+      <>
+        {dialogs}
+        <div className="flex flex-col items-center justify-center py-16 px-6">
+          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-800/60 ring-1 ring-slate-700/50 mb-6">
+            <BarChart3 className="h-8 w-8 text-slate-500" />
+          </div>
+          <h3 className="text-lg font-semibold text-slate-200 mb-2">
+            No evaluations yet
+          </h3>
+          <p className="text-sm text-slate-400 text-center max-w-md mb-6">
+            Evaluations will appear here once your agent completes sessions. Each session is automatically scored based on task completion, tool usage, and overall performance.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 w-full max-w-2xl">
+            <div className="rounded-xl bg-slate-900/50 ring-1 ring-slate-700/40 p-4 text-center">
+              <p className="text-2xl font-semibold text-sky-100 mb-1">0</p>
+              <p className="text-xs text-slate-500">Total Sessions</p>
+            </div>
+            <div className="rounded-xl bg-slate-900/50 ring-1 ring-slate-700/40 p-4 text-center">
+              <p className="text-2xl font-semibold text-sky-100 mb-1">—</p>
+              <p className="text-xs text-slate-500">Avg Score</p>
+            </div>
+            <div className="rounded-xl bg-slate-900/50 ring-1 ring-slate-700/40 p-4 text-center">
+              <p className="text-2xl font-semibold text-sky-100 mb-1">—</p>
+              <p className="text-xs text-slate-500">Completion Rate</p>
+            </div>
+          </div>
+        </div>
+      </>
+    );
   }
 
   return (
@@ -771,9 +918,71 @@ export function AgentEvaluation({
         <EvaluationTrendCard
           agentName={agent.name ?? 'Agent'}
           chartData={chartData}
-          uniqueVersions={uniqueVersions}
-          versionColors={versionColors}
+          uniqueProviderModels={uniqueProviderModels}
+          providerModelColors={providerModelColors}
+          versionChangePoints={versionChangePoints}
+          timeRange={timeRange}
+          onTimeRangeChange={setTimeRange}
         />
+
+        {sessionMetrics && (
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="bg-slate-900/70 ring-1 ring-slate-700/50 rounded-xl p-4">
+              <p className="text-xs text-slate-400 font-medium mb-1">
+                Avg Chain of Thought
+              </p>
+              <p className="text-2xl font-semibold text-sky-100">
+                {sessionMetrics.avgThinkingChain !== null
+                  ? sessionMetrics.avgThinkingChain.toFixed(1)
+                  : '—'}
+              </p>
+              <p className="text-xs text-slate-500 mt-1">
+                reasoning steps
+              </p>
+            </div>
+            <div className="bg-slate-900/70 ring-1 ring-slate-700/50 rounded-xl p-4">
+              <p className="text-xs text-slate-400 font-medium mb-1">
+                Avg Tools Used
+              </p>
+              <p className="text-2xl font-semibold text-sky-100">
+                {sessionMetrics.avgToolsUsed !== null
+                  ? sessionMetrics.avgToolsUsed.toFixed(1)
+                  : '—'}
+              </p>
+              <p className="text-xs text-slate-500 mt-1">
+                tool executions
+              </p>
+            </div>
+            <div className="bg-slate-900/70 ring-1 ring-slate-700/50 rounded-xl p-4">
+              <p className="text-xs text-slate-400 font-medium mb-1">
+                Avg Session Duration
+              </p>
+              <p className="text-2xl font-semibold text-sky-100">
+                {sessionMetrics.avgDurationSeconds !== null
+                  ? sessionMetrics.avgDurationSeconds >= 60
+                    ? `${(sessionMetrics.avgDurationSeconds / 60).toFixed(1)}m`
+                    : `${Math.round(sessionMetrics.avgDurationSeconds)}s`
+                  : '—'}
+              </p>
+              <p className="text-xs text-slate-500 mt-1">
+                per session
+              </p>
+            </div>
+            <div className="bg-slate-900/70 ring-1 ring-slate-700/50 rounded-xl p-4">
+              <p className="text-xs text-slate-400 font-medium mb-1">
+                Completion Rate
+              </p>
+              <p className="text-2xl font-semibold text-sky-100">
+                {sessionMetrics.totalSessions > 0
+                  ? `${Math.round((sessionMetrics.completedSessions / sessionMetrics.totalSessions) * 100)}%`
+                  : '—'}
+              </p>
+              <p className="text-xs text-slate-500 mt-1">
+                {sessionMetrics.completedSessions}/{sessionMetrics.totalSessions} sessions
+              </p>
+            </div>
+          </div>
+        )}
 
         <EvaluationFeedbackTable
           entries={paginatedEvaluations}
@@ -783,11 +992,6 @@ export function AgentEvaluation({
           pageSize={evaluationPageSize}
           onPageChange={page => setEvaluationPage(page)}
           onOpenDetails={handleOpenDetails}
-          onViewSession={entry => {
-            if (entry.sessionId && entry.agentId) {
-              void handleViewSession(entry.sessionId, entry.agentId);
-            }
-          }}
         />
       </div>
     </>

@@ -15,11 +15,11 @@ export class DebuggerPauseOnExceptionsTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return 'p1_browser_debugger_pause_on_exceptions';
+    return 'p1_browser-debugger_pause_on_exceptions';
   }
 
   get name(): string {
-    return 'p1_browser_debugger_pause_on_exceptions';
+    return 'p1_browser-debugger_pause_on_exceptions';
   }
 
   get description(): string {

@@ -24,7 +24,6 @@ import {
 import {
   BookOpen,
   Bot,
-  Clock,
   Copy,
   DownloadCloud,
   MessageSquare,
@@ -39,7 +38,6 @@ import {
 
 import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { Dialog } from '../../components/Dialog';
-import { GradientButton } from '../../components/GradientButton';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import {
   ActionConfig,
@@ -74,6 +72,7 @@ import { MCPTool } from '../../types/toolTypes';
 import { generateDefaultAgentName } from '../../utils/agentName';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ToolTestModal } from '../tools/ToolTestModal';
+import { AgentImportDialog } from './components/shared/AgentImportDialog';
 import { PublishConfiguratorDialog } from './components/shared/PublishConfiguratorDialog';
 import { PublishModal } from './components/shared/PublishModal';
 import { AgentEvaluation } from './components/tabs/AgentEvaluationTab';
@@ -81,7 +80,6 @@ import { DetailsTab } from './components/tabs/DetailsTab';
 import { PublishingTab } from './components/tabs/PublishingTab';
 import { SecurityTab } from './components/tabs/SecurityTab';
 import { ToolsTab } from './components/tabs/ToolsTab';
-import { VersionsTab } from './components/tabs/VersionsTab';
 
 type AgentCategoryTab =
   | 'all'
@@ -155,6 +153,14 @@ const sanitizeAgentAssets = (assets: AgentAsset[] | undefined | null): AgentAsse
   return normalized;
 };
 
+// Helper to check if a value is "empty" for comparison purposes
+const isEmptyValue = (val: unknown): boolean => {
+  if (val === undefined || val === null || val === '') return true;
+  if (Array.isArray(val) && val.length === 0) return true;
+  if (typeof val === 'object' && val !== null && Object.keys(val).length === 0) return true;
+  return false;
+};
+
 const serializeSecurityConfig = (config: AgentSecurityConfig | null | undefined) => {
   if (!config) {
     return 'null';
@@ -162,10 +168,16 @@ const serializeSecurityConfig = (config: AgentSecurityConfig | null | undefined)
 
   const normalized = { ...config } as Record<string, unknown>;
   Object.keys(normalized).forEach(key => {
-    if (normalized[key] === undefined) {
+    // Remove undefined, null, empty strings, empty arrays, and empty objects
+    if (isEmptyValue(normalized[key])) {
       delete normalized[key];
     }
   });
+
+  // If all values were empty, treat as null
+  if (Object.keys(normalized).length === 0) {
+    return 'null';
+  }
 
   return JSON.stringify(
     Object.keys(normalized)
@@ -186,7 +198,8 @@ const normalizeSecurityConfig = (
 
   const normalized = { ...config } as Record<string, unknown>;
   Object.keys(normalized).forEach(key => {
-    if (normalized[key] === undefined) {
+    // Remove undefined, null, empty strings, empty arrays, and empty objects
+    if (isEmptyValue(normalized[key])) {
       delete normalized[key];
     }
   });
@@ -355,8 +368,6 @@ const SecurityTabContent = ({
     securityConfigOverride={securityConfigOverride}
   />
 );
-
-const VersionsTabContent = ({ item }: { item: Agent }) => <VersionsTab item={item} />;
 
 interface EvaluationTabContentProps {
   item: Agent;
@@ -792,6 +803,7 @@ export function AgentsPage() {
   const [toolIdToAgentSpecificToolContext, settoolIdToAgentSpecificToolContext] = useState<
     Partial<Record<string, AgentToolContext>>
   >({});
+  const [isFormInitialized, setIsFormInitialized] = useState(false);
   const [toolApprovalRequired, setToolApprovalRequired] = useState<boolean>(true);
   const [toolReasonRequired, setToolReasonRequired] = useState<boolean>(true);
   const [toolTimeoutSeconds, setToolTimeoutSeconds] = useState<number | null>(
@@ -817,7 +829,7 @@ export function AgentsPage() {
 
   // Check if tools selection has changed from saved state
   const hasToolsChanges = useMemo(() => {
-    if (!agentConfig) return false;
+    if (!agentConfig || !isFormInitialized) return false;
 
     const currentSelectedTools = Object.entries(selected)
       .filter(([, isSelected]) => Boolean(isSelected))
@@ -842,26 +854,79 @@ export function AgentsPage() {
     const memoryChanged = memoryEnabled !== savedMemoryEnabled;
 
     return toolsChanged || evaluationToggleChanged || timeoutChanged || memoryChanged;
-  }, [selected, agentConfig, evaluationToolsEnabled, toolTimeoutSeconds, memoryEnabled]);
+  }, [selected, agentConfig, evaluationToolsEnabled, toolTimeoutSeconds, memoryEnabled, isFormInitialized]);
 
   // Check if tool contexts have changed
   const hasToolContextChanges = useMemo(() => {
-    if (!agentConfig) return false;
+    if (!agentConfig || !isFormInitialized) return false;
     const savedContexts = agentConfig.toolIdToAgentSpecificToolContext || {};
     const currentContexts = toolIdToAgentSpecificToolContext;
 
-    // Check if contexts are different
-    return JSON.stringify(savedContexts) !== JSON.stringify(currentContexts);
-  }, [toolIdToAgentSpecificToolContext, agentConfig]);
+    // Helper to check if a value is "empty" (null, undefined, empty string, empty array, empty object)
+    const isEmpty = (val: unknown): boolean => {
+      if (val === undefined || val === null || val === '') return true;
+      if (Array.isArray(val) && val.length === 0) return true;
+      if (typeof val === 'object' && val !== null && Object.keys(val).length === 0) return true;
+      return false;
+    };
+
+    // Normalize for comparison: sort keys and handle undefined/empty values
+    const normalizeContext = (ctx: Partial<Record<string, AgentToolContext>>) => {
+      const sorted: Record<string, AgentToolContext> = {};
+      const keys = Object.keys(ctx).sort();
+      for (const key of keys) {
+        const value = ctx[key];
+        if (value && typeof value === 'object' && Object.keys(value).length > 0) {
+          // Sort inner keys too for consistent comparison
+          const innerSorted: AgentToolContext = {};
+          const innerKeys = Object.keys(value).sort();
+          for (const innerKey of innerKeys) {
+            const innerValue = (value as Record<string, unknown>)[innerKey];
+            // Skip empty values (null, undefined, '', [], {})
+            if (!isEmpty(innerValue)) {
+              // Recursively normalize nested objects (like fixedInputs)
+              if (typeof innerValue === 'object' && innerValue !== null && !Array.isArray(innerValue)) {
+                const nestedSorted: Record<string, unknown> = {};
+                const nestedKeys = Object.keys(innerValue).sort();
+                let hasNonEmptyNested = false;
+                for (const nestedKey of nestedKeys) {
+                  const nestedVal = (innerValue as Record<string, unknown>)[nestedKey];
+                  if (!isEmpty(nestedVal)) {
+                    nestedSorted[nestedKey] = nestedVal;
+                    hasNonEmptyNested = true;
+                  }
+                }
+                if (hasNonEmptyNested) {
+                  (innerSorted as Record<string, unknown>)[innerKey] = nestedSorted;
+                }
+              } else {
+                (innerSorted as Record<string, unknown>)[innerKey] = innerValue;
+              }
+            }
+          }
+          if (Object.keys(innerSorted).length > 0) {
+            sorted[key] = innerSorted;
+          }
+        }
+      }
+      return sorted;
+    };
+
+    const normalizedSaved = normalizeContext(savedContexts);
+    const normalizedCurrent = normalizeContext(currentContexts);
+
+    return JSON.stringify(normalizedSaved) !== JSON.stringify(normalizedCurrent);
+  }, [toolIdToAgentSpecificToolContext, agentConfig, isFormInitialized]);
 
   const hasUnsavedChanges = hasToolsChanges || hasToolContextChanges;
 
   const hasSecurityChanges = useMemo(() => {
+    if (!isFormInitialized) return false;
     const persistedConfig = normalizeSecurityConfig(agentConfig?.securityConfig);
     return (
       serializeSecurityConfig(securityConfigDraft) !== serializeSecurityConfig(persistedConfig)
     );
-  }, [agentConfig?.securityConfig, securityConfigDraft]);
+  }, [agentConfig?.securityConfig, securityConfigDraft, isFormInitialized]);
 
   // Settings modal state
   const [_showSettingsModal, _setShowSettingsModal] = useState(false);
@@ -877,7 +942,6 @@ export function AgentsPage() {
   const [docsTab, setDocsTab] = useState<'overview' | 'apis'>('overview');
   const [detailActiveTab, setDetailActiveTab] = useState<string | null>(null);
   const [importUrl, setImportUrl] = useState('');
-  const [isImportingAgent, setIsImportingAgent] = useState(false);
   const [isLocalPublishLoading, setIsLocalPublishLoading] = useState(false);
   const [isLocalUnpublishLoading, setIsLocalUnpublishLoading] = useState(false);
   const [localPublishStates, setLocalPublishStates] = useState<Record<string, boolean>>({});
@@ -1049,6 +1113,63 @@ export function AgentsPage() {
     setImportUrl('');
   }, []);
 
+  // Preview handler - fetches and parses agent without importing
+  const handleFetchPreview = useCallback(async (url: string) => {
+    const response = await api.call<{
+      success: boolean;
+      agents?: AgentConfig[];
+      profiles?: {
+        browserProfiles: Record<string, any>;
+        terminalProfiles: Record<string, any>;
+        desktopAppProfiles: Record<string, any>;
+      };
+    }>({
+      method: 'POST',
+      path: '/agents/preview',
+      body: { url },
+    });
+    if (!response?.agents || response.agents.length === 0) {
+      throw new Error('No agents found in the import package');
+    }
+    return {
+      agents: response.agents,
+      profiles: response.profiles ?? {
+        browserProfiles: {},
+        terminalProfiles: {},
+        desktopAppProfiles: {},
+      },
+    };
+  }, []);
+
+  // Import handler - actually imports the agent
+  const handleImportAgent = useCallback(async (url: string): Promise<AgentConfig[]> => {
+    const response = await api.call<{ success: boolean; agents?: AgentConfig[] }>({
+      method: 'POST',
+      path: '/agents/import',
+      body: { url },
+    });
+    if (!response?.agents) {
+      throw new Error('Failed to import agent');
+    }
+    return response.agents;
+  }, []);
+
+  // Callback when import succeeds
+  const handleImportSuccess = useCallback(
+    async (agents: AgentConfig[]) => {
+      await refetchAgents();
+      if (agents.length > 0) {
+        setCurrentAgent(agents[0].id);
+      }
+      toast.success(
+        agents.length > 0
+          ? `Imported ${agents.length} agent${agents.length === 1 ? '' : 's'}.`
+          : 'Import complete.'
+      );
+    },
+    [refetchAgents, setCurrentAgent, toast]
+  );
+
   const handleOpenAgentDocs = useCallback(() => {
     setShowAgentDocs(true);
   }, []);
@@ -1065,76 +1186,6 @@ export function AgentsPage() {
     },
     [setCurrentAgent]
   );
-
-  const handleImportSubmit = useCallback(async () => {
-    const downloadUrl = importUrl.trim();
-    if (!downloadUrl) {
-      toast.error('Provide a download URL to import.');
-      return;
-    }
-
-    let normalizedUrl: string | null = null;
-    try {
-      const parsed = new URL(downloadUrl);
-
-      // Allow https in production, http for localhost in dev
-      const isLocalDev = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
-      if (parsed.protocol !== 'https:' && !(isLocalDev && parsed.protocol === 'http:')) {
-        throw new Error('Only https:// links are supported.');
-      }
-
-      // Allow store.aglit.ai or localhost for dev
-      const isValidHost = parsed.hostname === 'store.aglit.ai' || isLocalDev;
-      if (!isValidHost) {
-        throw new Error('Only store.aglit.ai download links are allowed.');
-      }
-
-      // Parse /agents/<agent-id> format
-      const pathSegments = parsed.pathname.replace(/\/+$/, '').split('/').filter(Boolean);
-      if (pathSegments.length !== 2 || pathSegments[0] !== 'agents' || !pathSegments[1]) {
-        throw new Error('Download URL must match https://store.aglit.ai/agents/<agent-id>.');
-      }
-
-      const agentId = pathSegments[1];
-      normalizedUrl = isLocalDev
-        ? `http://${parsed.host}/agents/${agentId}`
-        : `https://store.aglit.ai/agents/${agentId}`;
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Invalid download URL. Please check the format.';
-      toast.error(message);
-      return;
-    }
-
-    setIsImportingAgent(true);
-    try {
-      const response = await api.call<{ success: boolean; agents?: AgentConfig[] }>({
-        method: 'POST',
-        path: '/agents/import',
-        body: { url: normalizedUrl },
-      });
-
-      await refetchAgents();
-      const importedAgents = response?.agents ?? [];
-      if (importedAgents.length > 0) {
-        setCurrentAgent(importedAgents[0].id);
-      }
-
-      toast.success(
-        importedAgents.length > 0
-          ? `Imported ${importedAgents.length} agent${importedAgents.length === 1 ? '' : 's'}.`
-          : 'Import complete.'
-      );
-      handleCloseImportDialog();
-    } catch (error) {
-      console.error('❌ [AgentsPage] Failed to import agent:', error);
-      const message =
-        error instanceof Error ? error.message : 'Failed to import agent. Please try again.';
-      toast.error(message);
-    } finally {
-      setIsImportingAgent(false);
-    }
-  }, [handleCloseImportDialog, importUrl, refetchAgents, setCurrentAgent, toast]);
 
   // Import button as a header action (not primary)
   const importHeaderAction = useMemo(
@@ -1436,7 +1487,7 @@ export function AgentsPage() {
   const detailsComparisonSource = agentConfig ?? current;
 
   const hasDetailsChanges = useMemo(() => {
-    if (!detailsComparisonSource) return false;
+    if (!detailsComparisonSource || !isFormInitialized) return false;
 
     const sanitizedCurrentExamplePhrases = sanitizeExamplePhrases(
       detailsFormData.examplePhrases || []
@@ -1453,8 +1504,8 @@ export function AgentsPage() {
       systemPrompt: detailsFormData.systemPrompt || '',
       shortDescription: detailsFormData.shortDescription || '',
       picture: detailsFormData.picture || '',
-      categories: [...(detailsFormData.categories || [])],
-      startDirectory: detailsFormData.startDirectory.trim(),
+      categories: [...(detailsFormData.categories || [])].sort(),
+      startDirectory: (detailsFormData.startDirectory || '').trim(),
       examplePhrases: sanitizedCurrentExamplePhrases,
       assets: sanitizedCurrentAssets,
     };
@@ -1464,7 +1515,7 @@ export function AgentsPage() {
       systemPrompt: detailsComparisonSource.systemPrompt || '',
       shortDescription: detailsComparisonSource.shortDescription || '',
       picture: detailsComparisonSource.picture || '',
-      categories: [...(detailsComparisonSource.categories || [])],
+      categories: [...(detailsComparisonSource.categories || [])].sort(),
       startDirectory: detailsComparisonSource.startDirectory
         ? detailsComparisonSource.startDirectory.trim()
         : '',
@@ -1484,7 +1535,7 @@ export function AgentsPage() {
     }
 
     return JSON.stringify(currentSnapshot) !== JSON.stringify(savedSnapshot);
-  }, [detailsComparisonSource, detailsFormData, resolvedExamplePhrases]);
+  }, [detailsComparisonSource, detailsFormData, resolvedExamplePhrases, isFormInitialized]);
 
   // Combined unsaved changes state (after all useState declarations)
   const hasAnyUnsavedChangesPlaceholder =
@@ -1494,6 +1545,42 @@ export function AgentsPage() {
     hasAnyUnsavedChangesPlaceholder ||
     detailsSaveStatus === 'saving' ||
     securitySaveStatus === 'saving';
+
+  // Debug: log which change flags are true
+  useEffect(() => {
+    if (hasAnyUnsavedChanges && isFormInitialized) {
+      console.log('[AgentsPage] Unsaved changes detected:', {
+        hasToolsChanges,
+        hasToolContextChanges,
+        hasDetailsChanges,
+        hasSecurityChanges,
+        isFormInitialized,
+      });
+      // Log detailed context comparison if that's the culprit
+      if (hasToolContextChanges && agentConfig) {
+        console.log('[AgentsPage] Tool context comparison:', {
+          saved: agentConfig.toolIdToAgentSpecificToolContext,
+          current: toolIdToAgentSpecificToolContext,
+        });
+      }
+      if (hasSecurityChanges && agentConfig) {
+        console.log('[AgentsPage] Security config comparison:', {
+          saved: agentConfig.securityConfig,
+          draft: securityConfigDraft,
+        });
+      }
+    }
+  }, [
+    hasAnyUnsavedChanges,
+    hasToolsChanges,
+    hasToolContextChanges,
+    hasDetailsChanges,
+    hasSecurityChanges,
+    isFormInitialized,
+    agentConfig,
+    toolIdToAgentSpecificToolContext,
+    securityConfigDraft,
+  ]);
 
   useUnsavedChangesGuard(
     'agents-page',
@@ -1838,6 +1925,9 @@ export function AgentsPage() {
   }, [toolReasonRequired, toolApprovalRequired, syncReasonFlag]);
 
   useEffect(() => {
+    // Reset initialization flag when agent changes
+    setIsFormInitialized(false);
+
     if (!agentConfig || agentLoading || !currentAgentId) return;
 
     // Extract tool names from the agent config
@@ -1852,6 +1942,16 @@ export function AgentsPage() {
 
     // Set agent-specific tool context from consolidated field
     settoolIdToAgentSpecificToolContext(agentConfig.toolIdToAgentSpecificToolContext || {});
+
+    // Set memory enabled state
+    setMemoryEnabled(agentConfig.memoryEnabled !== false);
+
+    // Set tool timeout
+    const timeoutFromConfig =
+      agentConfig.toolTimeoutSeconds === undefined
+        ? DEFAULT_TOOL_TIMEOUT_SECONDS
+        : (agentConfig.toolTimeoutSeconds ?? null);
+    setToolTimeoutSeconds(timeoutFromConfig);
 
     // Set details form data
     setDetailsFormData({
@@ -1883,6 +1983,10 @@ export function AgentsPage() {
     if (agentConfig.startDirectory !== undefined) {
       setAgentStartDirectory(currentAgentId, agentConfig.startDirectory);
     }
+
+    // Mark form as initialized after all data is loaded
+    // Use setTimeout to ensure state updates have been processed
+    setTimeout(() => setIsFormInitialized(true), 0);
   }, [
     currentAgentId,
     agentConfig,
@@ -2633,12 +2737,6 @@ export function AgentsPage() {
         },
       },
       {
-        id: 'versions',
-        label: 'Versions',
-        icon: <Clock size={16} />,
-        component: VersionsTabContent,
-      },
-      {
         id: 'evaluations',
         label: 'Evaluations',
         icon: <MessageSquare size={16} />,
@@ -3138,49 +3236,14 @@ export function AgentsPage() {
       )}
 
       {/* Import Agent Dialog */}
-      <Dialog
+      <AgentImportDialog
         isOpen={showImportDialog}
         onClose={handleCloseImportDialog}
-        title="Import Agent"
-        maxWidth="lg"
-      >
-        <div className="space-y-4 text-slate-200">
-          <p className="text-sm text-slate-300">
-            Paste the public download URL that another user shared with you. The agent (and its
-            related settings) will be imported into your workspace.
-          </p>
-          <div className="space-y-2">
-            <label htmlFor="import-url" className="text-xs uppercase tracking-wide text-slate-400">
-              Agent download URL
-            </label>
-            <input
-              id="import-url"
-              type="url"
-              value={importUrl}
-              onChange={event => setImportUrl(event.target.value)}
-              placeholder="https://example.com/my-agent.zip"
-              className="w-full rounded-lg border border-slate-700/70 bg-slate-900/50 px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-400"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={handleCloseImportDialog}
-              className="rounded-lg border border-slate-600/60 px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-800/70"
-            >
-              Cancel
-            </button>
-            <GradientButton
-              variant="primary"
-              onClick={handleImportSubmit}
-              disabled={!importUrl.trim() || isImportingAgent}
-            >
-              <DownloadCloud size={16} />
-              {isImportingAgent ? 'Importing…' : 'Import'}
-            </GradientButton>
-          </div>
-        </div>
-      </Dialog>
+        onFetchPreview={handleFetchPreview}
+        onImport={handleImportAgent}
+        onImportSuccess={handleImportSuccess}
+        initialUrl={importUrl}
+      />
 
       {/* Publish Modal */}
       <PublishModal

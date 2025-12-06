@@ -10,7 +10,7 @@ export class ResumeJsDebugTool extends BaseJsDebugTool {
   }
 
   get id(): string {
-    return 'p1_js_debug_resume';
+    return 'p1_code-debugger_resume';
   }
 
   get description(): string {

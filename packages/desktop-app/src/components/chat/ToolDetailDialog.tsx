@@ -336,11 +336,39 @@ function ToolDetailDialogComponent({
           )}
         </div>
 
-        {/* Approval hint */}
+        {/* Approval hint with view toggle */}
         {isApprovalMode && (
-          <p className="mt-4 text-xs text-slate-400">
-            Configure per-agent tool approvals from Agents → Tools, or enable Agent Mode in Session Settings.
-          </p>
+          <div className="mt-4 flex items-center justify-between gap-4">
+            <p className="text-xs text-slate-400">
+              Configure per-agent tool approvals from Agents → Tools, or enable Agent Mode in Session Settings.
+            </p>
+            <div className="flex items-center gap-1 bg-slate-800/60 rounded-lg p-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowJson(false)}
+                className={`flex items-center gap-1.5 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
+                  !showJson
+                    ? 'bg-sky-500/20 text-sky-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <FileText size={12} />
+                Formatted
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowJson(true)}
+                className={`flex items-center gap-1.5 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
+                  showJson
+                    ? 'bg-sky-500/20 text-sky-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Code size={12} />
+                JSON
+              </button>
+            </div>
+          </div>
         )}
 
         {/* Approval buttons - only shown in approval mode */}

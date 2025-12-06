@@ -272,7 +272,7 @@ export function AgentToolSelection({
                     isSelected={selectedTools[tool.id]}
                     toolContext={toolIdToAgentSpecificToolContext[tool.id]}
                     showTestButtons={showTestButtons}
-                    showConfigureButton={!disabled}
+                    showConfigureButton={true}
                     onToggle={() => onToggleTool(tool.id)}
                     onTestTool={() => {
                       if (showTestButtons) {
@@ -323,6 +323,7 @@ export function AgentToolSelection({
         currentAgentId={currentAgentId}
         defaultRequireApproval={requireApproval}
         defaultRequireReason={requireReason}
+        readOnly={disabled}
       />
     </div>
   );

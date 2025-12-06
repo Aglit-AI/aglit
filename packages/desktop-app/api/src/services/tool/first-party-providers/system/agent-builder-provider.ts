@@ -18,21 +18,18 @@ import { BaseAgentBuilderTool } from './base-agent-builder-tool';
 // Import individual tool classes
 import { ChatHistoryService } from '../../../chat/chat-history-service';
 import { ClearEvaluationTool } from './tools/clear-evaluation';
-import { CloneAgentTool } from './tools/clone-agent';
-import { CreateAgentTool } from './tools/create-agent';
-import { CreateToolTool } from './tools/create-tool';
+import { CreateOrUpdateAgentTool } from './tools/create-or-update-agent';
+import { CreateOrUpdateToolTool } from './tools/create-or-update-tool';
 import { ExecuteToolTool } from './tools/execute-tool';
+import { ExecuteToolsTool } from './tools/execute-tools';
 import { GetAgentTool } from './tools/get-agent';
 import { GetEvaluationTool } from './tools/get-evaluation';
-import { GetToolDetailsTool } from './tools/get-tool-details';
 import { IntegrateWithMcpTool } from './tools/integrate-with-mcp';
 import { ListAgentsTool } from './tools/list-agents';
 import { ListToolNamesTool } from './tools/list-tool-names';
 import { SearchMcpServersTool } from './tools/search-mcp-servers';
 import { TestAgentTool } from './tools/test-agent';
 import { TestToolTool } from './tools/test-tool';
-import { UpdateAgentTool } from './tools/update-agent';
-import { UpdateToolTool } from './tools/update-tool';
 import { ViewSessionTool } from './tools/view-session';
 
 const ensureObjectSchema = (
@@ -77,15 +74,12 @@ export class AgentBuilderProvider {
     // Register all agent builder tools dynamically
     this.registerTools([
       ListToolNamesTool,
-      GetToolDetailsTool,
       ExecuteToolTool,
-      CreateAgentTool,
-      CloneAgentTool,
-      UpdateAgentTool,
+      ExecuteToolsTool,
+      CreateOrUpdateAgentTool,
       ListAgentsTool,
       GetAgentTool,
-      CreateToolTool,
-      UpdateToolTool,
+      CreateOrUpdateToolTool,
       TestToolTool,
       TestAgentTool,
       ViewSessionTool,
@@ -181,6 +175,7 @@ export class AgentBuilderProvider {
         providerType,
         providerName,
         requiresAuth: false,
+        autoExecute: tool.autoExecute,
         inputSchema: ensureObjectSchema(tool.inputSchema),
         outputSchema: tool.outputSchema ? ensureObjectSchema(tool.outputSchema) : undefined,
       };

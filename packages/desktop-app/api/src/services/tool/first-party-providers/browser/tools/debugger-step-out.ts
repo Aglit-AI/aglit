@@ -15,11 +15,11 @@ export class DebuggerStepOutTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return 'p1_browser_debugger_step_out';
+    return 'p1_browser-debugger_step_out';
   }
 
   get name(): string {
-    return 'p1_browser_debugger_step_out';
+    return 'p1_browser-debugger_step_out';
   }
 
   get description(): string {

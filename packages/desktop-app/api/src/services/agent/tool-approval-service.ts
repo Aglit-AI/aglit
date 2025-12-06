@@ -211,11 +211,12 @@ export class ToolApprovalService {
 
   /**
    * Wait for a pending approval to be resolved (approved or rejected).
-   * Polls the approval status at the specified interval until resolved or timeout.
+   * Uses a resolver callback pattern to receive the actual resolution status,
+   * avoiding race conditions where the entry might be consumed before polling sees it.
    *
    * @param toolExecutionId - The ID of the pending approval to wait for
-   * @param options - Configuration options for polling
-   * @returns The resolved approval entry, or undefined if not found or timed out
+   * @param options - Configuration options
+   * @returns The resolved approval entry with actual status (approved/rejected/aborted)
    */
   async waitForApprovalResolution(
     toolExecutionId: string,
@@ -224,54 +225,61 @@ export class ToolApprovalService {
       abortSignal?: AbortSignal;
     } = {}
   ): Promise<{ status: 'approved' | 'rejected' | 'aborted'; entry?: PendingApprovalEntry }> {
-    const { pollIntervalMs = 500 } = options;
-
     // Register as active poller so approvePendingTool knows not to execute
     this.activePollers.add(toolExecutionId);
 
     try {
-      while (true) {
-        // Check for abort signal
-        if (options.abortSignal?.aborted) {
-          return { status: 'aborted' };
-        }
+      // Check if already resolved (entry consumed before we started waiting)
+      const existingEntry = this.pendingApprovals.get(toolExecutionId);
+      if (!existingEntry) {
+        // Entry was already consumed - this shouldn't normally happen, but treat as aborted
+        console.warn(
+          `⚠️ [ToolApprovalService] waitForApprovalResolution called for non-existent entry: ${toolExecutionId}`
+        );
+        return { status: 'aborted' };
+      }
 
-        const entry = this.pendingApprovals.get(toolExecutionId);
+      // If already resolved (shouldn't happen normally), return immediately
+      if (existingEntry.status === 'approved') {
+        return { status: 'approved', entry: existingEntry };
+      }
+      if (existingEntry.status === 'rejected') {
+        return { status: 'rejected', entry: existingEntry };
+      }
 
-        // If entry doesn't exist, it was consumed (approved/rejected)
-        if (!entry) {
-          // The entry was consumed by approve/reject handler
-          return { status: 'approved' }; // Caller should check actual result from approve handler
-        }
+      // Register a resolver to receive the actual resolution when it happens
+      // This avoids the race condition where polling might miss the status change
+      const resolutionPromise = new Promise<PendingApprovalEntry>((resolve, reject) => {
+        this.approvalResolvers.set(toolExecutionId, { resolve, reject });
 
-        // Check if status changed (shouldn't happen since we consume on resolution, but handle it)
-        if (entry.status === 'approved') {
-          return { status: 'approved', entry };
+        // Handle abort signal
+        if (options.abortSignal) {
+          options.abortSignal.addEventListener(
+            'abort',
+            () => {
+              this.approvalResolvers.delete(toolExecutionId);
+              reject(new Error('Aborted'));
+            },
+            { once: true }
+          );
         }
-        if (entry.status === 'rejected') {
-          return { status: 'rejected', entry };
-        }
+      });
 
-        // Still pending - wait and poll again
-        await new Promise<void>((resolve, reject) => {
-          const timeout = setTimeout(resolve, pollIntervalMs);
-          if (options.abortSignal) {
-            options.abortSignal.addEventListener(
-              'abort',
-              () => {
-                clearTimeout(timeout);
-                reject(new Error('Aborted'));
-              },
-              { once: true }
-            );
-          }
-        }).catch(() => {
-          // Aborted - will be handled in next iteration
-        });
+      try {
+        const resolvedEntry = await resolutionPromise;
+        return {
+          status: resolvedEntry.status as 'approved' | 'rejected',
+          entry: resolvedEntry,
+        };
+      } catch (error) {
+        // Aborted via signal
+        return { status: 'aborted' };
       }
     } finally {
-      // Always unregister when done polling
+      // Always unregister when done
       this.activePollers.delete(toolExecutionId);
+      // Clean up resolver if still registered (e.g., on abort)
+      this.approvalResolvers.delete(toolExecutionId);
     }
   }
 }
