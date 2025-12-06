@@ -27,6 +27,7 @@ import {
   deriveStreamTitle,
   normalizeProviderInput,
   providerDisplayLabel,
+  resolveToolIcon,
 } from '@aglit-ai/types';
 import { Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
@@ -47,15 +48,10 @@ import { AppPickerDialog, type CapturedScreenshot } from '../AppPickerDialog';
 import { ChatFollowUpPanel } from '../ChatFollowUpPanel';
 import { ChatPublishDialog } from '../ChatPublishDialog';
 import { ChatTimeline, type ChatTimelineItem } from '../ChatTimeline';
-import {
-  FormattedToolRequestAndResponse,
-  hasFormattedView,
-} from '../FormattedToolRequestAndResponse';
 import { stripPastedTags } from '../PastedContentInput';
 import { LiveStreamDock } from '../live-stream/LiveStreamDock';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
-import { TerminalStreamView } from '../live-stream/TerminalStreamView';
-import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
+import { ToolDetailDialog } from '../ToolDetailDialog';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { ChatDialogHeader } from './ChatDialogHeader';
 import {
@@ -1145,7 +1141,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     null
   );
   const [dismissedApprovalId, setDismissedApprovalId] = useState<string | null>(null);
-  const [approvalDetailsTab, setApprovalDetailsTab] = useState<'request' | 'stream'>('request');
   const autoApprovedToolsRef = useRef<Set<string>>(new Set());
   const { error: showError } = useToast();
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -1195,13 +1190,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (dismissedApprovalId !== null) {
         setDismissedApprovalId(null);
       }
-      setApprovalDetailsTab('request');
       return;
     }
     if (dismissedApprovalId && dismissedApprovalId !== effectivePendingApprovalId) {
       setDismissedApprovalId(null);
     }
-    setApprovalDetailsTab('request');
   }, [dismissedApprovalId, effectivePendingApprovalId]);
 
   const timelineStreamResolver = useMemo(() => {
@@ -1213,12 +1206,43 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const toolSummary = useMemo(() => {
     const executions = currentSession?.toolExecutions ?? [];
-    const counts = new Map<string, number>();
+    const toolData = new Map<
+      string,
+      { name: string; displayName: string; icon: string | null; count: number }
+    >();
+
     executions.forEach(exec => {
       const name = exec?.toolName ?? 'Unknown Tool';
-      counts.set(name, (counts.get(name) ?? 0) + 1);
+
+      // Extract displayName from various sources
+      const metadata = exec?.metadata as Record<string, unknown> | undefined;
+      const metadataDisplayName =
+        typeof metadata?.toolDisplayName === 'string' && metadata.toolDisplayName.trim().length > 0
+          ? metadata.toolDisplayName.trim()
+          : null;
+      const execDisplayName =
+        typeof exec?.displayName === 'string' && exec.displayName.trim().length > 0
+          ? exec.displayName.trim()
+          : null;
+      const displayName = metadataDisplayName ?? execDisplayName ?? name;
+
+      // Use shared utility to resolve icon
+      const icon = resolveToolIcon(name, metadata, exec?.result);
+
+      const existing = toolData.get(name);
+      if (existing) {
+        existing.count += 1;
+        // Keep the first icon/displayName we found (or update if we didn't have one)
+        if (!existing.icon && icon) existing.icon = icon;
+        if (existing.displayName === name && displayName !== name) {
+          existing.displayName = displayName;
+        }
+      } else {
+        toolData.set(name, { name, displayName, icon, count: 1 });
+      }
     });
-    return Array.from(counts.entries()).map(([name, count]) => ({ name, count }));
+
+    return Array.from(toolData.values());
   }, [currentSession?.toolExecutions]);
 
   useEffect(() => {
@@ -2752,6 +2776,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 onAssistantDialogOpen={
                   sessionIdForStreams ? () => void reconnectSession() : undefined
                 }
+                isAgentModeEnabled={autoApproveTools}
+                onToggleAgentMode={() => {
+                  if (autoApproveTools) {
+                    void handleAutoApproveChange(false);
+                  } else {
+                    setShowApproveAllWarning(true);
+                  }
+                }}
               />
             </div>
           </div>
@@ -3140,32 +3172,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </Dialog>
   );
 
-  const formatToolName = (toolName: string): string => {
-    // Parse tool names like "first-party_terminal_type" or "p1_desktop_click"
-    // Format as "Provider: Tool name" (e.g., "Terminal: Type", "Browser: Click")
-    const parts = toolName.split('_');
-
-    // Need at least 3 parts: party_provider_tool
-    if (parts.length < 3) {
-      // Fallback to original name if pattern doesn't match
-      return toolName;
-    }
-
-    // Skip the party part (first-party, 1p, etc.) and get provider and tool name
-    const provider = parts[1];
-    const toolParts = parts.slice(2); // Everything after provider
-
-    // Capitalize first letter of provider
-    const formattedProvider = provider.charAt(0).toUpperCase() + provider.slice(1);
-
-    // Capitalize each word in tool name and join with space
-    const formattedTool = toolParts
-      .map(part => part.charAt(0).toUpperCase() + part.slice(1))
-      .join(' ');
-
-    return `${formattedProvider}: ${formattedTool}`;
-  };
-
   const shouldShowApprovalDialog = Boolean(
     effectivePendingApproval &&
       !autoApproveTools &&
@@ -3315,229 +3321,72 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setStickyPendingApproval(null);
   }, [effectivePendingApprovalId]);
 
+  // Build mock execution for approval dialog
+  const approvalMockExecution = useMemo<ToolExecutionRecord | null>(() => {
+    if (!effectivePendingApproval) return null;
+    const pendingTool = effectivePendingApproval.tool;
+    const pendingArguments =
+      pendingTool && pendingTool.arguments && typeof pendingTool.arguments === 'object'
+        ? (pendingTool.arguments as Record<string, any>)
+        : null;
+    if (!pendingArguments) return null;
+    const toolName =
+      pendingTool?.name ?? pendingTool?.resolvedId ?? pendingTool?.displayName ?? 'pending_tool';
+    return {
+      id: effectivePendingApproval.id,
+      toolName,
+      displayName: pendingTool?.displayName ?? toolName,
+      arguments: pendingArguments,
+      result: null,
+      isError: false,
+      timestamp: effectivePendingApproval.createdAt,
+      filePath: '',
+      metadata: {
+        resolvedToolId: pendingTool?.resolvedId ?? pendingTool?.name ?? pendingTool?.displayName,
+      },
+    };
+  }, [effectivePendingApproval]);
+
   const approvalDialog =
-    effectivePendingApproval && shouldShowApprovalDialog ? (
-      <Dialog
-        isOpen
+    effectivePendingApproval && shouldShowApprovalDialog && approvalMockExecution ? (
+      <ToolDetailDialog
+        execution={approvalMockExecution}
+        pendingApproval={effectivePendingApproval}
         onClose={handleCloseApprovalDialog}
-        maxWidth="lg"
-        showCloseButton
-        headerContent={
-          <div className="px-4 sm:px-8 py-4 sm:py-5 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
-            <div className="flex items-start justify-between gap-3">
-              <h2 className="text-base sm:text-lg font-semibold text-slate-100">
-                {formattedApprovalReason || 'Tool Approval Required'}
-              </h2>
-              <button
-                type="button"
-                className="group inline-flex items-center gap-2 rounded-xl border border-slate-600/70 bg-slate-900/30 px-3.5 py-2 text-[11px] font-semibold text-slate-100 transition hover:bg-slate-800/70"
-                onClick={() => setShowApproveAllWarning(true)}
-              >
-                <span className="assistant-text-glow text-[11px] font-semibold leading-none whitespace-nowrap">
-                  Agent Mode
-                </span>
-                <svg
-                  className="h-3.5 w-3.5 text-slate-200 transition-transform group-hover:translate-x-0.5"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth={1.6}
-                >
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-                </svg>
-              </button>
-            </div>
-          </div>
+        toolReason={formattedApprovalReason}
+        streamPreview={
+          approvalPreview && !approvalPreview.suppressed
+            ? {
+                frameSrc: approvalPreview.frameSrc,
+                overlay: approvalPreview.overlay,
+                streamLabel: approvalPreview.streamLabel,
+                streamIcon: approvalPreview.streamIcon,
+              }
+            : null
         }
-      >
-        <div className="flex flex-col max-h-[70vh]">
-          {/* Scrollable content area */}
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-4 text-sm text-blue-50/90">
-            <div className="space-y-1">
-              <p className="text-xs uppercase tracking-wide text-blue-200/70">Tool</p>
-              <p className="text-base font-semibold text-white">
-                {effectivePendingApproval.tool?.displayName ??
-                  formatToolName(
-                    effectivePendingApproval.tool?.name ??
-                      effectivePendingApproval.tool?.resolvedId ??
-                      'Tool Request'
-                  )}
-              </p>
-            </div>
-            {(() => {
-              const hasStreamPreview =
-                Boolean(approvalPreview) &&
-                !approvalPreview?.suppressed &&
-                Boolean(approvalPreview?.streamId);
-
-              const pendingTool = effectivePendingApproval.tool;
-              const pendingArguments =
-                pendingTool && pendingTool.arguments && typeof pendingTool.arguments === 'object'
-                  ? (pendingTool.arguments as Record<string, any>)
-                  : null;
-              const mockExecution: ToolExecutionRecord | null = pendingArguments
-                ? {
-                    id: effectivePendingApproval.id,
-                    toolName:
-                      pendingTool?.name ??
-                      pendingTool?.resolvedId ??
-                      pendingTool?.displayName ??
-                      'pending_tool',
-                    arguments: pendingArguments,
-                    result: null,
-                    isError: false,
-                    timestamp: effectivePendingApproval.createdAt,
-                    filePath: '',
-                    metadata: {
-                      resolvedToolId:
-                        pendingTool?.resolvedId ?? pendingTool?.name ?? pendingTool?.displayName,
-                    },
-                  }
-                : null;
-
-              const requestContent = (
-                <>
-                  {mockExecution ? (
-                    hasFormattedView(mockExecution) ? (
-                      <FormattedToolRequestAndResponse
-                        execution={mockExecution}
-                        showResponse={false}
-                      />
-                    ) : (
-                      <details className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 text-xs text-slate-200">
-                        <summary className="cursor-pointer text-sm font-semibold text-slate-100">
-                          Arguments
-                        </summary>
-                        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
-                          {JSON.stringify(effectivePendingApproval.tool?.arguments ?? {}, null, 2)}
-                        </pre>
-                      </details>
-                    )
-                  ) : null}
-                  <p className="text-xs text-slate-300/80">
-                    Hint: configure per-agent tool approvals from the Agents &gt; Tools tab, or open
-                    Session Settings to auto-approve every tool in this chat with Agent Mode.
-                  </p>
-                </>
-              );
-
-              const streamContent =
-                hasStreamPreview && approvalPreview ? (
-                  <ToolLiveStreamPreview
-                    frameSrc={approvalPreview.frameSrc}
-                    overlay={approvalPreview.overlay}
-                    streamLabel={approvalPreview.streamLabel ?? undefined}
-                    streamIcon={approvalPreview.streamIcon ?? undefined}
-                    headerVariant={approvalPreview.frameSrc ? 'default' : 'compact'}
-                    emptyLabel={
-                      approvalPreview.terminalTextRaw ? null : 'Waiting for live stream frame…'
-                    }
-                    footer={
-                      approvalPreview.terminalTextRaw ? (
-                        <div className="space-y-2">
-                          <p className="text-[11px] uppercase tracking-wide text-slate-300/70">
-                            Terminal Stream
-                          </p>
-                          <div className="rounded-lg border border-slate-800/70 bg-slate-950/60">
-                            <TerminalStreamView
-                              content={approvalPreview.terminalTextRaw}
-                              variant="compact"
-                              showHeader={false}
-                              autoScroll
-                              streamId={approvalPreview.streamId ?? undefined}
-                              style={{ height: 96 }}
-                              disableScroll
-                            />
-                          </div>
-                        </div>
-                      ) : undefined
-                    }
-                  />
-                ) : null;
-
-              const showTabs = Boolean(
-                hasStreamPreview &&
-                  (approvalPreview?.frameSrc ||
-                    approvalPreview?.streamLabel ||
-                    approvalPreview?.terminalText)
-              );
-
-              return (
-                <>
-                  {showTabs ? (
-                    <div className="flex gap-1 border-b border-slate-700/60 mb-4">
-                      <button
-                        type="button"
-                        onClick={() => setApprovalDetailsTab('request')}
-                        className={`px-4 py-2 text-sm font-medium transition-colors ${
-                          approvalDetailsTab === 'request'
-                            ? 'text-sky-300 border-b-2 border-sky-400'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        Request
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setApprovalDetailsTab('stream')}
-                        className={`px-4 py-2 text-sm font-medium transition-colors ${
-                          approvalDetailsTab === 'stream'
-                            ? 'text-sky-300 border-b-2 border-sky-400'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        Live Stream Snapshot
-                      </button>
-                    </div>
-                  ) : null}
-                  <div className="space-y-4">
-                    {showTabs && approvalDetailsTab === 'stream' ? streamContent : requestContent}
-                  </div>
-                </>
-              );
-            })()}
-          </div>
-          {/* Fixed footer with buttons */}
-          <div className="flex-shrink-0 pt-4 border-t border-slate-700/40 mt-4 space-y-3">
-            <div className="mx-auto flex w-full max-w-lg items-center justify-between gap-3">
-              <button
-                type="button"
-                className="basis-1/2 rounded-lg border border-slate-600/60 px-4 py-2 text-center text-sm text-slate-200 hover:bg-slate-800/60 disabled:opacity-60"
-                onClick={() => {
-                  if (!pendingToolApproval) {
-                    return;
-                  }
-                  setShowRejectReasonDialog(true);
-                }}
-                disabled={
-                  !pendingToolApproval ||
-                  approvalLoadingState.isApproving ||
-                  approvalLoadingState.isRejecting
-                }
-              >
-                {approvalLoadingState.isRejecting ? 'Rejecting…' : 'Reject'}
-              </button>
-              <button
-                type="button"
-                className="basis-1/2 rounded-lg border border-emerald-500/50 bg-emerald-500/20 px-4 py-2 text-center text-sm font-semibold text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-60"
-                onClick={() => {
-                  if (!pendingToolApproval) {
-                    return;
-                  }
-                  void handleApproveTool(pendingToolApproval.id);
-                }}
-                disabled={
-                  approvalLoadingState.isApproving ||
-                  approvalLoadingState.isRejecting ||
-                  !pendingToolApproval
-                }
-              >
-                {approvalLoadingState.isApproving ? 'Approving…' : 'Approve'}
-              </button>
-            </div>
-          </div>
-        </div>
-      </Dialog>
+        onApprove={() => {
+          if (pendingToolApproval) {
+            void handleApproveTool(pendingToolApproval.id);
+          }
+        }}
+        onReject={() => {
+          if (pendingToolApproval) {
+            setShowRejectReasonDialog(true);
+          }
+        }}
+        isApproving={approvalLoadingState.isApproving}
+        isRejecting={approvalLoadingState.isRejecting}
+        isAgentModeEnabled={autoApproveTools}
+        onToggleAgentMode={() => {
+          if (autoApproveTools) {
+            // Disable agent mode directly (no warning needed)
+            void handleAutoApproveChange(false);
+          } else {
+            // Show warning dialog before enabling agent mode
+            setShowApproveAllWarning(true);
+          }
+        }}
+      />
     ) : null;
 
   const approvalDialogReminder =
@@ -3563,7 +3412,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       onClose={() => setShowApproveAllWarning(false)}
       title="Agent Mode?"
       maxWidth="md"
-      zIndex={100002}
+      zIndex={100010}
     >
       <div className="space-y-4 text-sm text-blue-50/90">
         <div className="rounded-lg border border-sky-500/35 bg-sky-500/10 p-3">

@@ -31,9 +31,27 @@ export type {
   RunningApplicationInfo,
 } from './window-management-interface';
 
+// Re-export tool category icons from @aglit-ai/types
+// This centralizes all icon management (native app icons + tool category icons)
+export {
+  TOOL_ICON_BROWSER,
+  TOOL_ICON_TERMINAL,
+  TOOL_ICON_DESKTOP,
+  TOOL_ICON_FILE,
+  TOOL_ICON_APP,
+  TOOL_ICON_SYSTEM,
+  TOOL_ICON_IMAGE,
+  TOOL_ICON_DEBUGGER,
+  TOOL_ICON_ASSET,
+  TOOL_ICON_JS_DEBUG,
+  TOOL_CATEGORY_ICONS,
+  deriveToolIcon,
+  resolveToolIcon,
+} from '@aglit-ai/types';
+
 const execFileAsync = promisify(execFile);
 
-const WINDOW_CACHE_TTL_MS = 5000;
+const WINDOW_CACHE_TTL_MS = 30000; // 30 second cache for window enumeration
 const windowCache = new Map<string, { timestamp: number; data: EnumeratedWindow[] }>();
 const pendingEnumerations = new Map<string, Promise<EnumeratedWindow[]>>();
 
@@ -404,6 +422,22 @@ async function enumerateWindowsLinux(filter: WindowFilter): Promise<EnumeratedWi
 
 export async function getWindowById(windowId: string | number): Promise<EnumeratedWindow | null> {
   const target = normalizeWindowIdInput(windowId);
+
+  // First check if we have a valid cached result
+  const filterKey = JSON.stringify({});
+  const cached = windowCache.get(filterKey);
+  const now = Date.now();
+
+  if (cached && now - cached.timestamp < WINDOW_CACHE_TTL_MS) {
+    // Try to find the window in the cache
+    const cachedWindow = cached.data.find(window => windowMatchesId(window, target));
+    if (cachedWindow) {
+      return cachedWindow;
+    }
+    // Window not found in cache - refresh to see if it appeared
+  }
+
+  // Enumerate windows (uses cache internally if still valid)
   const windows = await enumerateWindows();
   return windows.find(window => windowMatchesId(window, target)) || null;
 }

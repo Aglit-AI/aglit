@@ -114,6 +114,22 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
     }
   };
 
+  const getSystemDefaultProvider = async (): Promise<Provider | null> => {
+    if (!systemSettingsService) {
+      return null;
+    }
+    try {
+      const settings = await systemSettingsService.getSettings();
+      return normalizeProvider(settings.provider) ?? null;
+    } catch (error) {
+      console.warn(
+        '⚠️ [ProviderInvocationRouter] Failed to load system default provider:',
+        error instanceof Error ? error.message : error
+      );
+      return null;
+    }
+  };
+
   const broadcastQueueState = async (agentId: string, sessionId: string) => {
     try {
       const items = await sessionQueueService.list(agentId, sessionId);
@@ -186,12 +202,15 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
       const sessionConfig = readSessionConfig(sessionPath);
       const agentConfig = await agentManagementService.getAgent(agentId).catch(() => null);
 
+      // Get system default provider as ultimate fallback (instead of hardcoding 'claude')
+      const systemDefaultProvider = await getSystemDefaultProvider();
+
       const providerFromConfig =
         normalizeProvider(
           typeof sessionConfig?.provider === 'string'
             ? sessionConfig.provider
             : agentConfig?.provider
-        ) ?? 'claude';
+        ) ?? systemDefaultProvider ?? 'claude';
 
       const modelFromConfig =
         typeof sessionConfig?.model === 'string' && sessionConfig.model.trim().length > 0
@@ -747,6 +766,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 const metadata = {
                   provider: effectiveProviderForAgent,
                   mode: 'one-shot',
+                  messageType: 'thought', // LLM direct output is considered a "thought"
                   ...(options?.metadata ?? {}),
                 };
 
@@ -988,6 +1008,9 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               const duration = Date.now() - startTime;
               const success = !code || code === 0;
 
+              // Set exit signal on context so adapter can distinguish user-initiated stops
+              adapterContext.exitSignal = signal;
+
               let assistantResponse: string | undefined;
               try {
                 const processResult = adapter.handleProcessExit?.(adapterContext);
@@ -1067,14 +1090,9 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 }
               }
 
-              // Send push notification for session completion
-              const agentName = agentConfig?.name || agentId;
-              void agentManagementService.sendSessionCompletedPushNotification(
-                agentId,
-                agentName,
-                actualSessionId,
-                success
-              );
+              // NOTE: Push notifications for session completion are now sent from the
+              // finalize_task tool, which has access to the final message to use as
+              // the notification body. This avoids sending generic "completed" messages.
 
               unregisterProviderInvocation(registryStreamId);
 

@@ -9,6 +9,8 @@ import {
   AppScrollPreview,
   AppTypePreview,
   AppViewPreview,
+  BrowserCheckDownloadProgressPreview,
+  BrowserDownloadPreview,
   BrowserJavaScriptPreview,
   BrowserNavigatePreview,
   DesktopClickPreview,
@@ -118,6 +120,8 @@ const TOOLS_WITH_FORMATTED_VIEW = new Set<string>([
   'p1_browser_navigate',
   'p1_browser_open_tab',
   'p1_browser_execute_javascript',
+  'p1_browser_download_file',
+  'p1_browser_check_download_progress',
   'p1_desktop_view',
   'p1_desktop_click',
   'p1_desktop_scroll',
@@ -295,6 +299,57 @@ function FormattedToolRequestAndResponseComponent({
           reason={args.reason}
           result={meta?.result as string | undefined}
           error={meta?.error as string | undefined}
+        />
+      );
+    }
+
+    case 'p1_browser_download_file': {
+      const meta = (
+        result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
+      ) as Record<string, unknown> | undefined;
+      const isError =
+        (result && typeof result === 'object' && (result as Record<string, unknown>).isError) ===
+        true;
+      const errorText =
+        result && typeof result === 'object'
+          ? ((result as Record<string, unknown>).content as Array<{ type: string; text: string }>)
+              ?.find(c => c.type === 'text')
+              ?.text?.replace(/^❌\s*/, '')
+          : undefined;
+      return (
+        <BrowserDownloadPreview
+          url={args.url || ''}
+          fileName={(meta?.fileName as string | undefined) || args.file_name}
+          reason={args.reason || args.x_aglit_ai_tool_reason}
+          streamId={meta?.streamId as string | undefined}
+          filePath={meta?.filePath as string | undefined}
+          isError={isError}
+          errorMessage={isError ? errorText : undefined}
+        />
+      );
+    }
+
+    case 'p1_browser_check_download_progress': {
+      const meta = (
+        result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
+      ) as Record<string, unknown> | undefined;
+      const isError =
+        (result && typeof result === 'object' && (result as Record<string, unknown>).isError) ===
+        true;
+      const errorText =
+        isError && result && typeof result === 'object'
+          ? ((result as Record<string, unknown>).content as Array<{ type: string; text: string }>)
+              ?.find(c => c.type === 'text')
+              ?.text?.replace(/^❌\s*/, '')
+          : undefined;
+      return (
+        <BrowserCheckDownloadProgressPreview
+          streamId={args.streamId || (meta?.streamId as string) || ''}
+          status={meta?.status as 'running' | 'completed' | 'error' | undefined}
+          progress={meta?.progress as number | undefined}
+          fileName={meta?.fileName as string | undefined}
+          filePath={meta?.filePath as string | undefined}
+          errorMessage={errorText}
         />
       );
     }

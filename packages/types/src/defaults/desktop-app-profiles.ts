@@ -1,5 +1,6 @@
 export const DEFAULT_DESKTOP_APP_PROFILE_IDS = {
   ALL_APPS_AND_DESKTOP: 'desktop-app-profile-all-access',
+  BROWSER_ONLY: 'desktop-app-profile-browser-only',
 } as const;
 
 export type DefaultDesktopAppProfileId =
@@ -41,6 +42,22 @@ export const MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS: ReadonlyArray<ManagedDeskt
       settings: {
         securitySettings: {
           allowedAppIds: ['*', 'desktop'],
+        },
+        metadata: {
+          managed: true,
+          categories: ['Default'],
+        },
+      },
+    },
+    {
+      id: DEFAULT_DESKTOP_APP_PROFILE_IDS.BROWSER_ONLY,
+      slug: 'browser-only',
+      name: 'Browser Only',
+      description: 'Restricts desktop automation to browser applications only.',
+      version: 1,
+      settings: {
+        securitySettings: {
+          allowedAppIds: ['browser'],
         },
         metadata: {
           managed: true,

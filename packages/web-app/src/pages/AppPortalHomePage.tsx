@@ -14,7 +14,6 @@ import {
 } from '@aglit-ai/types';
 
 import { LogoBadge } from '../components/LogoBadge';
-import { ToolBuilderModal, type ToolBuilderType } from '../components/ToolBuilderModal';
 import {
   ArrowRight,
   Bot,
@@ -140,24 +139,14 @@ export function AppPortalHomePage() {
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [hasRemoteAccess, setHasRemoteAccess] = useState(false);
-  const [showToolBuilderModal, setShowToolBuilderModal] = useState(false);
 
   const builderContextIds = useMemo(
     () => ({
       agents: ROOT_AGENT_CONTEXT_IDS.agentBuilder,
       tasks: ROOT_AGENT_CONTEXT_IDS.taskBuilder,
+      tools: ROOT_AGENT_CONTEXT_IDS.toolBuilder,
       browsers: ROOT_AGENT_CONTEXT_IDS.browserProfile,
       containers: ROOT_AGENT_CONTEXT_IDS.containerProfile,
-    }),
-    []
-  );
-
-  const toolTypeContextMap = useMemo<Record<ToolBuilderType, RootAgentContextId>>(
-    () => ({
-      browser: ROOT_AGENT_CONTEXT_IDS.toolBuilderBrowser,
-      shell: ROOT_AGENT_CONTEXT_IDS.toolBuilderShell,
-      app: ROOT_AGENT_CONTEXT_IDS.toolBuilderApp,
-      mcp: ROOT_AGENT_CONTEXT_IDS.toolBuilderMcp,
     }),
     []
   );
@@ -239,23 +228,6 @@ export function AppPortalHomePage() {
     window.location.assign(url.toString());
   }, []);
 
-  const handleOpenToolBuilder = useCallback(() => {
-    setShowToolBuilderModal(true);
-  }, [setShowToolBuilderModal]);
-
-  const handleSelectToolBuilder = useCallback(
-    (type: ToolBuilderType) => {
-      const contextId = toolTypeContextMap[type];
-      setShowToolBuilderModal(false);
-      if (!contextId) {
-        console.warn('[AppPortal] Missing tool builder context for', type);
-        return;
-      }
-      openBuilderChat(contextId);
-    },
-    [openBuilderChat, toolTypeContextMap, setShowToolBuilderModal]
-  );
-
   const buildShortcuts: BuildShortcut[] = useMemo(
     () => [
       {
@@ -270,7 +242,7 @@ export function AppPortalHomePage() {
         title: BUILDER_SHORTCUT_COPY['build-tools'].title,
         description: BUILDER_SHORTCUT_COPY['build-tools'].description,
         icon: Wrench,
-        onPress: handleOpenToolBuilder,
+        onPress: () => openBuilderChat(builderContextIds.tools),
       },
       {
         key: 'build-tasks',
@@ -294,7 +266,7 @@ export function AppPortalHomePage() {
         onPress: () => openBuilderChat(builderContextIds.containers),
       },
     ],
-    [builderContextIds, handleOpenToolBuilder, openBuilderChat]
+    [builderContextIds, openBuilderChat]
   );
 
   const homeBuildShortcuts = useMemo(() => {
@@ -1772,12 +1744,6 @@ export function AppPortalHomePage() {
           </div>
         </footer>
       </div>
-
-      <ToolBuilderModal
-        isOpen={showToolBuilderModal}
-        onClose={() => setShowToolBuilderModal(false)}
-        onSelect={handleSelectToolBuilder}
-      />
 
       {renderNavDrawer()}
       {renderAccountDrawer()}

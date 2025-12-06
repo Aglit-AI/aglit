@@ -625,9 +625,11 @@ ${toolsList}
               | 'rejected'
               | undefined;
             const provider = (entryMetadata?.provider || '').toLowerCase();
+            const entryToolName = entry.tool_name || 'unknown';
             const toolRecord: ToolExecutionRecord = {
               id: entry.tool_use_id || `tool-${Date.now()}`,
-              toolName: entry.tool_name || 'unknown',
+              toolName: entryToolName,
+              displayName: (entryMetadata?.displayName as string) || entryToolName,
               arguments: entry.arguments || {},
               result: entry.content || '',
               isError: entry.is_error || false,
@@ -729,30 +731,19 @@ ${toolsList}
 
             const executionId = toolRecord.id;
             const existingIndex = executionId ? indexById.get(executionId) : undefined;
-            const isFinalStatus =
-              toolRecord.approvalStatus && toolRecord.approvalStatus !== 'pending';
 
             if (existingIndex !== undefined) {
+              // Duplicate entry found - replace with newer data (shouldn't happen with in-place updates)
+              // Keep basic merge logic for backwards compatibility with old sessions
               const existing = executions[existingIndex];
-              const existingIsFinal =
-                existing.approvalStatus && existing.approvalStatus !== 'pending';
-
-              if (
-                isFinalStatus ||
-                (!existingIsFinal && toolRecord.result && toolRecord.result !== 'PENDING_APPROVAL')
-              ) {
-                executions[existingIndex] = {
-                  ...existing,
-                  ...toolRecord,
-                  approvalStatus: toolRecord.approvalStatus ?? existing.approvalStatus,
-                  result: toolRecord.result ?? existing.result,
-                  isError: toolRecord.isError,
-                } as ToolExecutionRecord;
-
-                if (executionId) {
-                  indexById.set(executionId, existingIndex);
-                }
-              }
+              executions[existingIndex] = {
+                ...existing,
+                ...toolRecord,
+                metadata: {
+                  ...(existing.metadata as Record<string, any> | undefined),
+                  ...(toolRecord.metadata as Record<string, any> | undefined),
+                },
+              } as ToolExecutionRecord;
             } else {
               executions.push(toolRecord);
               if (executionId) {
@@ -886,11 +877,14 @@ ${toolsList}
               });
             });
           }
+          // Extract messageType from metadata ('thought' or 'message')
+          const messageType = entry.metadata?.messageType as 'thought' | 'message' | undefined;
           const message: SessionMessage = {
             role: entry.role,
             content: entry.content,
             timestamp: new Date(entry.timestamp),
             toolUseId: entry.metadata?.toolUse,
+            ...(messageType ? { messageType } : {}),
           };
           if (attachments.length > 0) {
             message.attachments = attachments;

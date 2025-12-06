@@ -165,92 +165,92 @@ const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
   {
     phrase: 'Create a shell tool that zips project logs and uploads them to S3.',
-    tags: ['create', 'tool_builder_shell', 'help'],
+    tags: ['create', 'tool_builder', 'tool_builder_shell', 'help'],
   },
   {
     phrase: 'Automate releasing our CLI: tag git, push, and publish to npm.',
-    tags: ['create', 'tool_builder_shell', 'help'],
+    tags: ['create', 'tool_builder', 'tool_builder_shell', 'help'],
   },
   {
     phrase: 'Create a shell script to backup databases',
-    tags: ['update', 'tool_builder_shell', 'help'],
+    tags: ['update', 'tool_builder', 'tool_builder_shell', 'help'],
   },
   {
     phrase: 'Build a tool to process log files with grep and awk',
-    tags: ['update', 'tool_builder_shell', 'help'],
+    tags: ['update', 'tool_builder', 'tool_builder_shell', 'help'],
   },
   {
     phrase: 'Make a shell script that monitors disk usage',
-    tags: ['update', 'tool_builder_shell', 'help'],
+    tags: ['update', 'tool_builder', 'tool_builder_shell', 'help'],
   },
   {
     phrase: 'Create a tool that captures the latest release notes from our app dashboard.',
-    tags: ['create', 'tool_builder_browser', 'help'],
+    tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
   },
   {
     phrase: 'Record my manual workflow for pulling sales metrics and turn it into a reusable tool.',
-    tags: ['create', 'tool_builder_browser', 'help'],
+    tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
   },
   {
     phrase: 'Build a browser tool that files triage tasks in Linear based on a CSV of issues.',
-    tags: ['create', 'tool_builder_browser', 'help'],
+    tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
   },
   {
     phrase: 'Create a tool to scrape Hacker News trending posts',
-    tags: ['update', 'tool_builder_browser', 'help'],
+    tags: ['update', 'tool_builder', 'tool_builder_browser', 'help'],
   },
   {
     phrase:
       'Open a browser, watch what I do, and create a tool to get the latest stock prices from yahoo news',
-    tags: ['update', 'tool_builder_browser', 'help'],
+    tags: ['update', 'tool_builder', 'tool_builder_browser', 'help'],
   },
   {
     phrase: 'Make a tool to check flight prices on Google Flights',
-    tags: ['update', 'tool_builder_browser', 'help'],
+    tags: ['update', 'tool_builder', 'tool_builder_browser', 'help'],
   },
   {
     phrase:
       'Create an app tool that opens Figma, exports the current file, and uploads it to Slack.',
-    tags: ['create', 'tool_builder_app', 'help'],
+    tags: ['create', 'tool_builder', 'tool_builder_app', 'help'],
   },
   {
     phrase:
       'Record a shortcut that launches Notes, creates a daily journal entry, and timestamps it.',
-    tags: ['create', 'tool_builder_app', 'help'],
+    tags: ['create', 'tool_builder', 'tool_builder_app', 'help'],
   },
   {
     phrase: 'Create a tool to mark all scheduled reminders as complete',
-    tags: ['update', 'tool_builder_app', 'help'],
+    tags: ['update', 'tool_builder', 'tool_builder_app', 'help'],
   },
   {
     phrase: 'Build a tool to extract recent emails from Mail',
-    tags: ['update', 'tool_builder_app', 'help'],
+    tags: ['update', 'tool_builder', 'tool_builder_app', 'help'],
   },
   {
     phrase: 'Make a tool to add events to Calendar',
-    tags: ['update', 'tool_builder_app', 'help'],
+    tags: ['update', 'tool_builder', 'tool_builder_app', 'help'],
   },
   {
     phrase: 'Find an MCP server that exposes GitHub issues and wire it into our workspace.',
-    tags: ['create', 'tool_builder_mcp', 'help'],
+    tags: ['create', 'tool_builder', 'tool_builder_mcp', 'help'],
   },
   {
     phrase:
       'Set up an MCP integration so agents can read product specs from Notion. Use https://mcp.notion.com/mcp',
-    tags: ['create', 'tool_builder_mcp', 'help'],
+    tags: ['create', 'tool_builder', 'tool_builder_mcp', 'help'],
   },
   {
     phrase:
       'Connect the Notion MCP server so agents can search meeting notes. Use https://mcp.notion.com/mcp',
-    tags: ['update', 'tool_builder_mcp', 'help'],
+    tags: ['update', 'tool_builder', 'tool_builder_mcp', 'help'],
   },
   {
     phrase: 'Find an MCP integration that can post updates to Slack.',
-    tags: ['update', 'tool_builder_mcp', 'help'],
+    tags: ['update', 'tool_builder', 'tool_builder_mcp', 'help'],
   },
   {
     phrase: 'Audit which MCP servers we already have and what tools they expose.',
-    tags: ['update', 'tool_builder_mcp', 'help'],
+    tags: ['update', 'tool_builder', 'tool_builder_mcp', 'help'],
   },
   {
     phrase: 'Audit this profile and lock it down to *.company.com domains.',
@@ -308,6 +308,36 @@ const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
     phrase: 'What MCP servers are available for Slack?',
     tags: ['mcp_tool_integrator', 'help'],
+  },
+  {
+    phrase:
+      'At 11PM PST every day, have the Aglit Assistant agent look for dead code in the ~/Projects/monorepo package and submit a PR on Github on the dead code removal.',
+    tags: ['task_builder', 'create', 'help'],
+  },
+  {
+    phrase:
+      'At 10PM, create a journal entry on Notion. Attach photos I took today with the location and time and ask me for a quick summary of what I did today.',
+    tags: ['task_builder', 'create', 'help'],
+  },
+  {
+    phrase:
+      'Every week day at 9AM, find the price of Nvidia and send me news on why it changed prices.',
+    tags: ['task_builder', 'create', 'help'],
+  },
+  {
+    phrase:
+      'Create a nightly task at 10PM PST that finds my unstarted Linear tickets and summarizes what needs attention.',
+    tags: ['task_builder', 'create', 'help'],
+  },
+  {
+    phrase:
+      'Every Monday at 8AM, pull my Google Calendar events for the week and text me a daily schedule summary.',
+    tags: ['task_builder', 'create', 'help'],
+  },
+  {
+    phrase:
+      'At 6PM daily, check my inbox for unread emails from VIPs and create a reminder for anything urgent.',
+    tags: ['task_builder', 'create', 'help'],
   },
   {
     phrase: 'How do I create an agent?',

@@ -926,7 +926,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   >
                     <div className="flex flex-col gap-1">
                       <div className="flex items-start gap-2">
-                        {summary.hasPendingApproval ? (
+                        {summary.hasPendingApproval &&
+                        !summary.sessionContext?.autoApproveTools ? (
                           <AlertTriangle
                             size={14}
                             className="mt-[2px] flex-shrink-0 text-amber-300"

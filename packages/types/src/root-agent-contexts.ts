@@ -3,6 +3,7 @@ export const ROOT_AGENT_ID = 'root-agent';
 export type RootAgentContextId =
   | 'agent_builder'
   | 'task_builder'
+  | 'tool_builder'
   | 'tool_builder_shell'
   | 'tool_builder_browser'
   | 'tool_builder_app'
@@ -60,6 +61,18 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
     defaultInitialMessage:
       'Create a nightly task at 10PM PST that finds my unstarted Linear tickets and summarizes what needs attention.',
     examplePhraseTagFilter: 'task_builder',
+  },
+  tool_builder: {
+    id: 'tool_builder',
+    label: 'Tool Builder',
+    sessionContext: join([
+      '# Tool Builder Context',
+      'Help the user create custom tools for their agents. Tools can be shell scripts, browser automations, native app automations, or MCP integrations.',
+      'Ask clarifying questions to understand what the user wants to automate, then guide them through building the appropriate tool type. Use the relevant tool builder APIs based on the automation type needed.',
+      'For shell tools: wrap CLI programs, scripts, or APIs. For browser tools: record or script web application flows. For app tools: automate native macOS applications. For MCP: discover and integrate Model Context Protocol servers.',
+    ]),
+    defaultInitialMessage: 'Help me create a new tool for my agents.',
+    examplePhraseTagFilter: 'tool_builder',
   },
   tool_builder_shell: {
     id: 'tool_builder_shell',

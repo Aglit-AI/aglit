@@ -1,14 +1,16 @@
 import { AgentConfig, ToolId } from '../../agent-types';
 import { DEFAULT_BROWSER_PROFILE_IDS } from '../browser-profiles';
+import { DEFAULT_DESKTOP_APP_PROFILE_IDS } from '../desktop-app-profiles';
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '../terminal-profiles';
 
 const CRYPTO_ACCOUNTANT_BROWSER_PROFILE_ID = DEFAULT_BROWSER_PROFILE_IDS.BLOCKCHAIN_SANDBOX;
 const CRYPTO_ACCOUNTANT_TERMINAL_PROFILE_ID = DEFAULT_TERMINAL_PROFILE_IDS.SESSION_HOME_READ_ONLY;
+const CRYPTO_ACCOUNTANT_DESKTOP_APP_PROFILE_ID = DEFAULT_DESKTOP_APP_PROFILE_IDS.BROWSER_ONLY;
 
 export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
   id: 'crypto-accountant-agent',
   name: 'Crypto Accountant',
-  version: 2,
+  version: 3,
   shortDescription:
     'Cryptocurrency accountant for tracking transactions, analyzing portfolios, calculating taxes, and generating financial reports from blockchain data',
   examplePhrases: [
@@ -90,6 +92,7 @@ export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
   securityConfig: {
     browserProfileId: CRYPTO_ACCOUNTANT_BROWSER_PROFILE_ID,
     terminalProfileId: CRYPTO_ACCOUNTANT_TERMINAL_PROFILE_ID,
+    desktopAppProfileId: CRYPTO_ACCOUNTANT_DESKTOP_APP_PROFILE_ID,
   },
   toolIds: [
     // Asset annotation for proof

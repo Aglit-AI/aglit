@@ -33,6 +33,7 @@ import { LiveStreamControllerService } from '../live-stream/live-stream-controll
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
 import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-service';
+import type { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import type {
   ProviderAdapter,
@@ -101,6 +102,10 @@ interface ProviderInvocationRegistryEntry {
   finalized?: boolean;
   /** True when session is waiting for user approval (tool or permission) */
   hasPendingApproval?: boolean;
+  /** Count of assistant turns (thoughts) in this invocation */
+  thinkingChainCount?: number;
+  /** Maximum thinking chain length configured for this agent */
+  maxThinkingChain?: number | null;
 }
 
 const activeProviderInvocations = new Map<string, ProviderInvocationRegistryEntry>();
@@ -197,7 +202,9 @@ const buildStartBody = (entry?: ProviderInvocationRegistryEntry): string => {
   return `Please avoid using this computer while the ${agentDisplay} agent completes the task.`;
 };
 
-const ensureDefaultDesktopStreamForSession = (entry: ProviderInvocationRegistryEntry): void => {
+const ensureDefaultDesktopStreamForSession = async (
+  entry: ProviderInvocationRegistryEntry
+): Promise<void> => {
   if (!entry.sessionId || !entry.agentId) {
     return;
   }
@@ -208,6 +215,41 @@ const ensureDefaultDesktopStreamForSession = (entry: ProviderInvocationRegistryE
     if (!desktopService) {
       return;
     }
+
+    // Check if agent has desktop access before starting stream
+    const agentManagementService = container.isRegistered('AgentManagementService')
+      ? container.resolve<AgentManagementService>('AgentManagementService')
+      : null;
+    const desktopAppProfileService = container.isRegistered('DesktopAppProfileService')
+      ? container.resolve<DesktopAppProfileService>('DesktopAppProfileService')
+      : null;
+
+    if (agentManagementService && desktopAppProfileService) {
+      try {
+        const agentConfig = await agentManagementService.getAgent(entry.agentId);
+        const desktopAppProfileId = agentConfig?.securityConfig?.desktopAppProfileId;
+        const allowedAppIds = await desktopAppProfileService.getAllowedAppIds(desktopAppProfileId);
+
+        // Skip desktop stream if agent doesn't have desktop access (* or 'desktop')
+        const hasDesktopAccess =
+          allowedAppIds.includes('*') ||
+          allowedAppIds.some(id => id.toLowerCase() === 'desktop');
+
+        if (!hasDesktopAccess) {
+          console.log(
+            `ℹ️ [ChatOrchestratorService] Skipping desktop stream for session ${entry.sessionId} - agent ${entry.agentId} has no desktop access`
+          );
+          return;
+        }
+      } catch (accessCheckError) {
+        // If we can't check access, proceed with starting stream (fail open)
+        console.warn(
+          `⚠️ [ChatOrchestratorService] Failed to check desktop access for ${entry.agentId}, proceeding with stream:`,
+          accessCheckError
+        );
+      }
+    }
+
     void desktopService
       .ensureDefaultDesktopStream(entry.agentId, entry.sessionId, { alwaysOn: true })
       .catch(error => {
@@ -229,7 +271,7 @@ const notifySessionStart = (entry: ProviderInvocationRegistryEntry) => {
     return;
   }
 
-  ensureDefaultDesktopStreamForSession(entry);
+  void ensureDefaultDesktopStreamForSession(entry);
 
   if (notifiedSessions.has(entry.sessionId)) {
     return;
@@ -872,6 +914,82 @@ export function isSessionFinalized(sessionId: string): boolean {
   for (const entry of activeProviderInvocations.values()) {
     if (entry.sessionId === sessionId) {
       return entry.finalized === true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Increment the thinking chain count for a session and check if it exceeds the limit.
+ * Returns the new count, or null if session not found.
+ * If the limit is exceeded, returns { count, exceeded: true, terminated: true } after killing the session.
+ */
+export function incrementThinkingChain(
+  sessionId: string
+): { count: number; exceeded: boolean; terminated: boolean } | null {
+  for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    if (entry.sessionId === sessionId) {
+      const newCount = (entry.thinkingChainCount ?? 0) + 1;
+      entry.thinkingChainCount = newCount;
+
+      const maxLimit = entry.maxThinkingChain;
+      if (typeof maxLimit === 'number' && maxLimit > 0 && newCount >= maxLimit) {
+        console.log(
+          `⚠️ [ProviderInvocationRegistry] Session ${sessionId} exceeded max thinking chain limit (${newCount}/${maxLimit}). Terminating.`
+        );
+
+        // Emit a warning event before terminating
+        const warningEvent = {
+          type: 'thinking_chain_limit_exceeded',
+          message: `Session terminated: exceeded maximum thinking chain limit of ${maxLimit} turns`,
+          count: newCount,
+          limit: maxLimit,
+          timestamp: new Date().toISOString(),
+        };
+
+        if (typeof entry.writeEvent === 'function') {
+          try {
+            entry.writeEvent(warningEvent);
+          } catch (err) {
+            console.warn(
+              '⚠️ [ProviderInvocationRegistry] Failed to emit thinking chain limit event:',
+              err
+            );
+          }
+        }
+
+        // Terminate the session
+        killProviderInvocation(streamId, 'SIGTERM');
+
+        return { count: newCount, exceeded: true, terminated: true };
+      }
+
+      return { count: newCount, exceeded: false, terminated: false };
+    }
+  }
+  return null;
+}
+
+/**
+ * Get the current thinking chain count for a session.
+ */
+export function getThinkingChainCount(sessionId: string): number {
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId === sessionId) {
+      return entry.thinkingChainCount ?? 0;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Set the max thinking chain limit for a session (called during registration).
+ */
+export function setMaxThinkingChain(sessionId: string, maxLimit: number | null | undefined): boolean {
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId === sessionId) {
+      entry.maxThinkingChain = maxLimit;
+      return true;
     }
   }
   return false;

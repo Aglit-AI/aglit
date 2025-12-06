@@ -875,6 +875,72 @@ export class PlaywrightBrowserProvider {
     return normalizedName && normalizedName.length > 0 ? normalizedName : 'Browser';
   }
 
+  /**
+   * Ensure browser stream is initialized with proper identity before annotations.
+   * This creates the live stream entry so annotations don't create placeholder streams.
+   */
+  private async ensureBrowserStreamInitialized(
+    session: BrowserSession,
+    title?: string
+  ): Promise<void> {
+    const streamId = deriveBrowserStreamId(session.sessionId, {
+      browserId: session.browserId,
+    });
+
+    // Check if stream already exists
+    try {
+      const allStreams = this.liveStreamControllerService.getStreamState?.(
+        session.agentId,
+        session.sessionId
+      );
+      if (allStreams && allStreams[streamId]) {
+        return; // Stream already initialized
+      }
+    } catch {
+      // Continue to create stream if check fails
+    }
+
+    const now = Date.now();
+
+    // Resolve window identity for proper appId/appName
+    const identity = await this.resolveChromiumWindowIdentity(session, {
+      fallbackWindowName: title,
+    });
+
+    const streamEvent = {
+      streamId,
+      sessionId: session.sessionId,
+      agentId: session.agentId,
+      appId: identity.appId || WELL_KNOWN_APP_IDS.BROWSER,
+      windowId: identity.desktopWindowId || session.browserId,
+      appName: identity.appName || 'Browser',
+      windowName: identity.windowName || title || 'Browser',
+      appIcon: identity.appIcon ?? null,
+      timestamp: now,
+      status: 'running' as const,
+    };
+
+    try {
+      await this.liveStreamControllerService.publishEvent(
+        session.agentId,
+        session.sessionId,
+        streamEvent
+      );
+      await this.liveStreamControllerService.persistStreamSnapshot({
+        agentId: session.agentId,
+        sessionId: session.sessionId,
+        streamId,
+        streamType: 'browser',
+        snapshot: { ...streamEvent, updatedAt: now, frames: [] },
+      });
+      console.log(
+        `🎥 [BrowserService] Browser stream initialized: ${streamId} (${identity.appName})`
+      );
+    } catch (error) {
+      console.warn('⚠️ [BrowserService] Failed to initialize browser stream:', error);
+    }
+  }
+
   private findSession(
     sessionId: string,
     agentId?: string,
@@ -3022,6 +3088,9 @@ app.on('window-all-closed', () => {
 
       // Save basic page data including screenshot (network logs captured asynchronously)
       await this.saveBasicPageMetadata(session, sessionPath, url);
+
+      // Initialize browser stream for live streaming and annotations
+      await this.ensureBrowserStreamInitialized(session, title);
 
       // Reduced verbosity: navigation success
 

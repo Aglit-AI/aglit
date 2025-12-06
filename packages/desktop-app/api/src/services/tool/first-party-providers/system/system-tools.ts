@@ -17,7 +17,9 @@ import { EvaluationStorageService } from '../../../agent/evaluation-storage-serv
 import {
   ChatOrchestratorService,
   emitEventToSession,
+  killProcessBySessionId,
 } from '../../../chat/chat-orchestrator-service';
+import { ChatHistoryService } from '../../../chat/chat-history-service';
 import { SessionManager } from '../../../core/session-manager';
 import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
 import { TaskService } from '../../../task/task-service';
@@ -77,7 +79,8 @@ export class SystemToolsProvider {
     @inject('SessionManager') private sessionManager: SessionManager,
     @inject(ChatOrchestratorService) private sessionOrchestrator: ChatOrchestratorService,
     @inject(RemoteMcpSessionService) private remoteMcpSessionService: RemoteMcpSessionService,
-    @inject(TaskService) private readonly taskService: TaskService
+    @inject(TaskService) private readonly taskService: TaskService,
+    @inject(ChatHistoryService) private readonly chatHistoryService: ChatHistoryService
   ) {
     this.speakTool = new SpeakTool();
     this.createChatTool = new CreateChatTool(
@@ -549,6 +552,28 @@ export class SystemToolsProvider {
         console.log(
           `🏁 [SystemTools] Session ${context.sessionId} finalized with message (${finalMessage.length} chars)`
         );
+
+        // Persist the finalized message to conversation.jsonl so it appears in chat history
+        // This ensures the final response is the finalize task's message, not the last reasoning output
+        // messageType: 'message' distinguishes this from 'thought' (LLM direct output)
+        if (context.agentId) {
+          const { conversationLogPath } = this.ensureSessionPaths(context.agentId, context.sessionId);
+          const finalizedLogEntry = {
+            role: 'assistant',
+            content: finalMessage.trim(),
+            timestamp: new Date().toISOString(),
+            metadata: {
+              messageType: 'message', // Final answer from finalize tool (not a 'thought')
+              followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
+            },
+          };
+          try {
+            fs.appendFileSync(conversationLogPath, JSON.stringify(finalizedLogEntry) + '\n', 'utf-8');
+            console.log(`📝 [SystemTools] Persisted finalized message to conversation log`);
+          } catch (error) {
+            console.warn('⚠️ [SystemTools] Failed to persist finalized message:', error);
+          }
+        }
       }
 
       const followUpProvided =
@@ -572,6 +597,41 @@ export class SystemToolsProvider {
       const targetAgentId = (context?.agentId || 'unknown').toString();
       const targetAgent = await this.agentService.getAgent(targetAgentId).catch(() => null);
       const memorySettingEnabled = targetAgent?.memoryEnabled !== false;
+
+      // Send push notification for session completion with the final message
+      if (context?.sessionId && targetAgentId !== 'unknown') {
+        const agentName = targetAgent?.name || targetAgentId;
+        // Look up the first user message for the notification title
+        let initialUserMessage: string | undefined;
+        try {
+          const conversation = await this.chatHistoryService.getConversationById(
+            context.sessionId,
+            targetAgentId
+          );
+          const firstUserMsg = conversation?.messages?.find(m => m.role === 'user');
+          if (firstUserMsg?.content) {
+            initialUserMessage = firstUserMsg.content;
+          }
+        } catch (err) {
+          console.warn('[SystemTools] Failed to look up initial user message:', err);
+        }
+        // Only send notification if we have the user message
+        if (initialUserMessage) {
+          void this.agentService.sendSessionCompletedPushNotification(
+            targetAgentId,
+            agentName,
+            context.sessionId,
+            finalMessage.trim(),
+            initialUserMessage
+          );
+        }
+      }
+
+      // Terminate the session after finalization
+      if (context?.sessionId) {
+        console.log(`🛑 [SystemTools] Terminating session ${context.sessionId} after finalize_task`);
+        killProcessBySessionId(context.sessionId);
+      }
 
       console.log('📝 [SYSTEM] Finalize task:', {
         sessionId: context?.sessionId,
@@ -652,7 +712,7 @@ export class SystemToolsProvider {
             summary,
             feedback,
             overallScore: normalizedScore,
-            subscores: Object.keys(normalizedSubscores).length > 0 ? normalizedSubscores : undefined,
+            subscores: resolvedSubscores ?? undefined,
             agentId: context?.agentId,
             sessionId: context?.sessionId,
             timestamp: evaluationEntry.createdAt,

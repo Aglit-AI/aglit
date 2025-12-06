@@ -19,6 +19,10 @@ const CONTEXT_FALLBACKS: Record<
       'Create a nightly task at 10PM PST that finds my unstarted Linear tickets and summarizes what needs attention.',
     exampleTag: 'task_builder',
   },
+  tool_builder: {
+    defaultMessage: 'Help me create a new tool for my agents.',
+    exampleTag: 'tool_builder',
+  },
   tool_builder_shell: {
     defaultMessage: 'Create a shell tool that zips project logs and uploads them to S3.',
     exampleTag: 'tool_builder_shell',
@@ -115,6 +119,7 @@ export const resolveRootAgentContext = (
 export const ROOT_AGENT_CONTEXT_IDS = {
   agentBuilder: 'agent_builder' as RootAgentContextId,
   taskBuilder: 'task_builder' as RootAgentContextId,
+  toolBuilder: 'tool_builder' as RootAgentContextId,
   toolBuilderShell: 'tool_builder_shell' as RootAgentContextId,
   toolBuilderBrowser: 'tool_builder_browser' as RootAgentContextId,
   toolBuilderApp: 'tool_builder_app' as RootAgentContextId,

@@ -5,6 +5,7 @@ import {
   InitializeRequestSchema,
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
+import { FINALIZE_TOOL_ID } from '@aglit-ai/types';
 import * as crypto from 'crypto';
 import { Router } from 'express';
 import { container } from 'tsyringe';
@@ -700,6 +701,8 @@ export async function createRemoteAccessMCPHttpRouter(_config: MCPRouterConfig =
             const resolved = await toolsProviderService.findTool(toolId);
             canonicalAgentTools.add(resolved?.name ?? toolId);
           }
+          // Always include finalize tool for all agents
+          canonicalAgentTools.add(FINALIZE_TOOL_ID);
 
           const tools = availableTools
             .filter((tool: any) => canonicalAgentTools.has(tool.name))

@@ -55,12 +55,29 @@ export type {
   BackgroundToolOutput,
   ToolExecutionOptions,
   SystemTool,
-  FinalizationTool,
   GoogleContact,
   ContactSearchResult,
 } from './tool-types';
 
-export { FINALIZATION_TOOLS, isFinalizationTool, SYSTEM_TOOLS } from './tool-types';
+export {
+  FINALIZE_TOOL_ID,
+  isFinalizationTool,
+  SYSTEM_TOOLS,
+  // Tool category icons
+  TOOL_ICON_BROWSER,
+  TOOL_ICON_TERMINAL,
+  TOOL_ICON_DESKTOP,
+  TOOL_ICON_FILE,
+  TOOL_ICON_APP,
+  TOOL_ICON_SYSTEM,
+  TOOL_ICON_IMAGE,
+  TOOL_ICON_DEBUGGER,
+  TOOL_ICON_ASSET,
+  TOOL_ICON_JS_DEBUG,
+  TOOL_CATEGORY_ICONS,
+  deriveToolIcon,
+  resolveToolIcon,
+} from './tool-types';
 
 // Tool-specific types
 export * from './tools/auth';

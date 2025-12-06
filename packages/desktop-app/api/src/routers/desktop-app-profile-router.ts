@@ -126,12 +126,34 @@ export function createDesktopAppProfileRouter(
     }
   };
 
-  const router = baseRouter.getRawRouter();
-  router.get('/', listProfilesHandler);
-  router.get('/:profileId', getProfileHandler);
-  router.post('/', createProfileHandler);
-  router.put('/:profileId', updateProfileHandler);
-  router.delete('/:profileId', deleteProfileHandler);
+  // Register routes using registerRoutes() so they're available via both REST and IPC
+  baseRouter.registerRoutes([
+    {
+      path: '/',
+      method: 'GET',
+      handler: listProfilesHandler,
+    },
+    {
+      path: '/:profileId',
+      method: 'GET',
+      handler: getProfileHandler,
+    },
+    {
+      path: '/',
+      method: 'POST',
+      handler: createProfileHandler,
+    },
+    {
+      path: '/:profileId',
+      method: 'PUT',
+      handler: updateProfileHandler,
+    },
+    {
+      path: '/:profileId',
+      method: 'DELETE',
+      handler: deleteProfileHandler,
+    },
+  ]);
 
   return baseRouter.getRouter();
 }

@@ -1024,35 +1024,11 @@ export class LiveStreamControllerService implements LiveStreamController {
     const streamExisted = Boolean(currentStream);
 
     if (!currentStream) {
-      verboseLog(
-        `[LiveStreamControllerService] Stream ${resolvedStreamId} not found; creating metadata placeholder for annotation`
+      // Stream should already exist - warn if annotation arrives before stream is created
+      console.warn(
+        `⚠️ [LiveStreamControllerService] Stream ${resolvedStreamId} not found for annotation - stream should be created before annotations. Skipping annotation.`
       );
-
-      const inferredStreamType = fallbackStreamType ?? this.inferStreamType(resolvedStreamId);
-      const windowTitle =
-        typeof toolResult._meta?.windowTitle === 'string' && toolResult._meta.windowTitle.trim()
-          ? toolResult._meta.windowTitle.trim()
-          : null;
-
-      // Create placeholder stream with empty frames array
-      currentStream = {
-        streamId: resolvedStreamId,
-        streamType: inferredStreamType,
-        title:
-          windowTitle ||
-          `${inferredStreamType.charAt(0).toUpperCase() + inferredStreamType.slice(1)} Stream`,
-        status: 'running',
-        updatedAt: Date.now(),
-        recordingPath: null,
-        thumbnailPath: null,
-        // Empty frames array - frames will be populated as they arrive
-        frames: [],
-        interaction: null,
-        recording: null,
-      } as any;
-
-      // Persist placeholder immediately so future updates have a streamType
-      this.streamStateRepository.updateStream(agentId, sessionId, resolvedStreamId, currentStream);
+      return;
     }
 
     // Skip duplicate annotations - check last annotation's toolReason
@@ -1817,48 +1793,16 @@ export class LiveStreamControllerService implements LiveStreamController {
       return candidates[0];
     };
 
-    if (normalizedToolId.startsWith('p1_browser_')) {
-      const result = pickLatest(stream => stream.appId === WELL_KNOWN_APP_IDS.BROWSER);
-      if (result) {
-        return result;
+    // If we have a specific streamId hint, use that directly
+    if (hints.streamId) {
+      const exactMatch = streams.find(stream => stream.streamId === hints.streamId);
+      if (exactMatch) {
+        return exactMatch;
       }
     }
 
-    if (normalizedToolId.startsWith('p1_terminal_')) {
-      const result = pickLatest(stream => stream.appId === WELL_KNOWN_APP_IDS.TERMINAL);
-      if (result) {
-        return result;
-      }
-    }
-
-    if (normalizedToolId.startsWith('p1_desktop_')) {
-      const result = pickLatest(stream => stream.appId === WELL_KNOWN_APP_IDS.DESKTOP);
-      if (result) {
-        return result;
-      }
-    }
-
-    if (normalizedToolId.startsWith('p1_app_')) {
-      if (hints.appId) {
-        const match = pickLatest(
-          stream =>
-            typeof stream.appId === 'string' &&
-            stream.appId.toLowerCase() === hints.appId?.toLowerCase()
-        );
-        if (match) {
-          return match;
-        }
-      }
-      const result = pickLatest(
-        stream =>
-          stream.appId !== WELL_KNOWN_APP_IDS.DESKTOP && stream.appId !== WELL_KNOWN_APP_IDS.BROWSER
-      );
-      if (result) {
-        return result;
-      }
-    }
-
-    return pickLatest(() => true);
+    // No stream ID hint means no stream to show
+    return null;
   }
 
   private getStreamUpdatedAt(stream: LiveStream): number {

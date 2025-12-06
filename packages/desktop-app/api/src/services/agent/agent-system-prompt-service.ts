@@ -71,9 +71,8 @@ export function buildSystemPromptWithAssets(
   const assetsSection = formatAgentAssetsForPrompt(agent.assets);
   const memoriesSection = formatMemoriesForSystemPrompt(memories);
 
-  // Check if evaluation tool is enabled
-  const EVALUATION_TOOL_ID = 'p1_system_finalize_task';
-  const hasEvaluationEnabled = agent.toolIds?.includes(EVALUATION_TOOL_ID) ?? false;
+  // Finalize tool is always available for all agents
+  const hasEvaluationEnabled = true;
 
   // Check if memory tools are enabled
   const memoryEnabled = agent.memoryEnabled !== false;

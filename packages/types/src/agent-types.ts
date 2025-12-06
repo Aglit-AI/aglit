@@ -231,10 +231,23 @@ export interface AgentConfig
   toolTimeoutSeconds?: number | null;
 
   /**
+   * Maximum size (in bytes) for tool response content before truncation.
+   * Defaults to 10KB (10240 bytes). Set to null for no limit.
+   */
+  maxToolResponseSize?: number | null;
+
+  /**
    * Allows this agent to store up to 5KB of cross-session memory via p1_system_finalize_task.
    * Set to false to disable memory rewrites for this agent.
    */
   memoryEnabled?: boolean;
+
+  /**
+   * Maximum number of assistant turns (thoughts) allowed before forcibly terminating the
+   * provider invocation. This prevents runaway sessions that waste quota. The counter
+   * resets when a user sends a new message. Defaults to 100. Set to null for no limit.
+   */
+  maxThinkingChain?: number | null;
 
   /** Security policy controlling what the agent is permitted to do. */
   securityConfig?: AgentSecurityConfig;

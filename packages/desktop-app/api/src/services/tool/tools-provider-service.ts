@@ -14,6 +14,10 @@ import {
 import { FirstPartyToolsProviderService } from './first-party-tools-provider-service';
 import { LocalToolsProviderService } from './local-tools-provider-service';
 import { ThirdPartyMcpToolsProviderService } from './third-party-mcp-tools-provider-service';
+import { AgentManagementService } from '../agent/agent-management-service';
+
+/** Default max tool response size in bytes (10KB) */
+const DEFAULT_MAX_TOOL_RESPONSE_SIZE = 10240;
 
 interface ProviderEntry {
   descriptor: ProviderDescriptor;
@@ -34,7 +38,9 @@ export class ToolsProviderService {
     @inject(delay(() => LocalToolsProviderService))
     private readonly localProvider: LocalToolsProviderService,
     @inject(ThirdPartyMcpToolsProviderService)
-    private readonly thirdPartyProvider: ThirdPartyMcpToolsProviderService
+    private readonly thirdPartyProvider: ThirdPartyMcpToolsProviderService,
+    @inject(delay(() => AgentManagementService))
+    private readonly agentManagementService: AgentManagementService
   ) {
     this.adapters = [
       { type: 'first-party', adapter: this.firstPartyProvider },
@@ -80,7 +86,120 @@ export class ToolsProviderService {
     const { entry } = await this.resolveProvider(parsed.providerId);
 
     // Execute the tool through the appropriate provider adapter
-    return entry.adapter.executeTool(entry.descriptor.originalId, toolId, args, context);
+    const result = await entry.adapter.executeTool(
+      entry.descriptor.originalId,
+      toolId,
+      args,
+      context
+    );
+
+    // Apply response size truncation if configured
+    return this.applyResponseSizeLimit(result, context);
+  }
+
+  /**
+   * Truncate tool response content if it exceeds the configured max size.
+   * Adds x_aglit_ai_tool_response_truncated: true to _meta when truncation occurs.
+   */
+  private async applyResponseSizeLimit(
+    result: CallToolResult,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    // Get max size from agent config or use default
+    let maxSize = DEFAULT_MAX_TOOL_RESPONSE_SIZE;
+
+    if (context?.agentId) {
+      try {
+        const agentConfig = await this.agentManagementService.getAgent(context.agentId);
+        if (agentConfig?.maxToolResponseSize !== undefined) {
+          // null means no limit
+          if (agentConfig.maxToolResponseSize === null) {
+            return result;
+          }
+          maxSize = agentConfig.maxToolResponseSize;
+        }
+      } catch {
+        // Use default if agent lookup fails
+      }
+    }
+
+    // Check if response needs truncation
+    if (!result.content || !Array.isArray(result.content)) {
+      return result;
+    }
+
+    // Calculate total content size
+    let totalSize = 0;
+    for (const item of result.content) {
+      if (item.type === 'text' && typeof item.text === 'string') {
+        totalSize += Buffer.byteLength(item.text, 'utf8');
+      }
+    }
+
+    if (totalSize <= maxSize) {
+      return result;
+    }
+
+    // Truncate content
+    const truncatedContent: Array<{ type: 'text'; text: string }> = [];
+    let remainingSize = maxSize;
+
+    for (const item of result.content) {
+      if (item.type === 'text' && typeof item.text === 'string') {
+        const itemSize = Buffer.byteLength(item.text, 'utf8');
+        if (itemSize <= remainingSize) {
+          truncatedContent.push(item as { type: 'text'; text: string });
+          remainingSize -= itemSize;
+        } else if (remainingSize > 0) {
+          // Truncate this item to fit remaining space
+          const truncatedText = this.truncateToByteLength(item.text, remainingSize);
+          truncatedContent.push({
+            type: 'text',
+            text: truncatedText + `\n\n[Response truncated: ${totalSize} bytes exceeded ${maxSize} byte limit]`,
+          });
+          remainingSize = 0;
+        }
+      } else {
+        // Keep non-text items (images, etc.)
+        truncatedContent.push(item as { type: 'text'; text: string });
+      }
+    }
+
+    // Return truncated result with indicator in _meta
+    return {
+      ...result,
+      content: truncatedContent,
+      _meta: {
+        ...(result as any)._meta,
+        x_aglit_ai_tool_response_truncated: true,
+        x_aglit_ai_original_size: totalSize,
+        x_aglit_ai_truncated_to: maxSize,
+      },
+    };
+  }
+
+  /**
+   * Truncate a string to fit within a byte length limit.
+   */
+  private truncateToByteLength(str: string, maxBytes: number): string {
+    const buf = Buffer.from(str, 'utf8');
+    if (buf.length <= maxBytes) {
+      return str;
+    }
+
+    // Binary search for the right character count
+    let low = 0;
+    let high = str.length;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (Buffer.byteLength(str.slice(0, mid), 'utf8') <= maxBytes) {
+        low = mid;
+      } else {
+        high = mid - 1;
+      }
+    }
+
+    return str.slice(0, low);
   }
 
   async getProvider(providerId: string) {

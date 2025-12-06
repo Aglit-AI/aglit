@@ -1,5 +1,4 @@
 import analyticsService from '@/analytics';
-import { ToolTypeSelectionDialog } from '@/components/ToolTypeSelectionDialog';
 import { ChatDialog } from '@/components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import api from '@/hooks/api';
@@ -34,14 +33,6 @@ import {
 
 const AGLIT_ASSISTANT_ID = ROOT_AGENT_ID;
 
-const TOOL_BUILDER_CONTEXT_IDS: Record<ToolBuilderType, RootAgentContextId> = {
-  browser: ROOT_AGENT_CONTEXT_IDS.toolBuilderBrowser,
-  shell: ROOT_AGENT_CONTEXT_IDS.toolBuilderShell,
-  app: ROOT_AGENT_CONTEXT_IDS.toolBuilderApp,
-  mcp: ROOT_AGENT_CONTEXT_IDS.toolBuilderMcp,
-};
-
-type ToolBuilderType = 'browser' | 'shell' | 'app' | 'mcp';
 
 interface HomePageProps {
   onNavigateToAgents?: () => void;
@@ -119,6 +110,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     const context = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.taskBuilder);
     return context.defaultInitialMessage || 'Create an automated task for me';
   }, []);
+  const toolBuilderDefaultPhrase = useMemo(() => {
+    const context = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.toolBuilder);
+    return context.defaultInitialMessage || 'Help me build a tool';
+  }, []);
   const agents = useAgentStore(state => state.agents);
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
   const openSettings = useSettingsStore(state => state.openSettings);
@@ -148,10 +143,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         model: preferredModelRef.current,
       };
     }
-  }, []);
-  const [showToolTypeDialog, setShowToolTypeDialog] = useState(false);
-  const openBuildToolDialog = useCallback(() => {
-    setShowToolTypeDialog(true);
   }, []);
   const [showChatDialog, setShowChatDialog] = useState(false);
   const [sessionAgentId, setSessionAgentId] = useState('');
@@ -234,35 +225,26 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     }
   }, [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider, taskBuilderDefaultPhrase]);
 
-  const handleToolBuilderSelection = useCallback(
-    async (type: ToolBuilderType) => {
-      setShowToolTypeDialog(false);
-      const contextId = TOOL_BUILDER_CONTEXT_IDS[type];
-
-      try {
-        const { provider, model } = await fetchPreferredProvider();
-        setSessionProvider(provider);
-        setSessionModel(model);
-      } catch (error) {
-        console.error(
-          '❌ [HomePage] Failed to resolve provider for tool builder selection:',
-          error
-        );
-        setSessionProvider(preferredProviderRef.current);
-        setSessionModel(preferredProviderRef.current);
-      }
-
+  const openBuildToolDialog = useCallback(async () => {
+    try {
+      const { provider, model } = await fetchPreferredProvider();
+      setSessionProvider(provider);
+      setSessionModel(model);
       setSessionAgentId(AGLIT_ASSISTANT_ID);
-      applyRootAgentContext(contextId, 'Help me build a tool');
-      setSessionInitialSession(null);
+      applyRootAgentContext(ROOT_AGENT_CONTEXT_IDS.toolBuilder, toolBuilderDefaultPhrase);
       setSessionInitialMessage('');
+      setSessionInitialSession(null);
       setSessionAutoLaunch(false);
       setChatDialogKey(prev => prev + 1);
       setShowChatDialog(true);
-      console.log('handleToolBuilderSelection', { type, contextId });
-    },
-    [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider]
-  );
+      console.log('openBuildToolDialog', { agentId: AGLIT_ASSISTANT_ID });
+    } catch (error) {
+      console.error('❌ [HomePage] Failed to open tool builder:', error);
+      setSessionProvider(preferredProviderRef.current);
+      setSessionModel(preferredModelRef.current);
+      applyRootAgentContext(ROOT_AGENT_CONTEXT_IDS.toolBuilder, toolBuilderDefaultPhrase);
+    }
+  }, [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider, toolBuilderDefaultPhrase]);
 
   // Memoized callbacks for ChatDialog to prevent unnecessary re-renders
   const handleSessionClose = useCallback(() => {
@@ -454,7 +436,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     <div className="relative flex h-full flex-col overflow-y-auto bg-slate-950 text-slate-100">
       {/* Background gradient matching web app */}
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-slate-950 via-slate-900/90 to-slate-950" />
-      <div className="pointer-events-none absolute inset-x-0 top-[-30%] h-[480px] bg-[radial-gradient(ellipse_at_center,rgba(56,189,248,0.25),transparent_65%)] opacity-50 blur-3xl" />
 
       {/* Grid overlay */}
       <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(rgba(56,189,248,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.03)_1px,transparent_1px)] bg-[size:100px_100px] [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)]" />
@@ -598,9 +579,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   agent={agent}
                   onLaunchAgent={handleLaunchAgent}
                   onNavigateToAgent={handleNavigateToAgent}
-                  examplePhraseTagFilter={
-                    agent.id === AGLIT_ASSISTANT_ID ? ('hero' as const) : undefined
-                  }
+                  examplePhraseTagFilter={undefined}
                 />
               ))}
             </div>
@@ -612,9 +591,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                     agent={agent}
                     onLaunchAgent={handleLaunchAgent}
                     onNavigateToAgent={handleNavigateToAgent}
-                    examplePhraseTagFilter={
-                      agent.id === AGLIT_ASSISTANT_ID ? ('hero' as const) : undefined
-                    }
+                    examplePhraseTagFilter={undefined}
                   />
                 </div>
               ))}
@@ -645,12 +622,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           </button>
         </section>
       </div>
-
-      <ToolTypeSelectionDialog
-        isOpen={showToolTypeDialog}
-        onClose={() => setShowToolTypeDialog(false)}
-        onSelectType={handleToolBuilderSelection}
-      />
 
       {/* Session Dialog */}
       {showChatDialog && Boolean(sessionAgentId) && (

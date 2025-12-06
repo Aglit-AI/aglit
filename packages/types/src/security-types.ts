@@ -151,6 +151,7 @@ export interface PushNotificationPayload {
     sessionId?: string;
     toolExecutionId?: string;
     toolName?: string;
+    toolReason?: string;
     deepLink?: string;
   };
 }

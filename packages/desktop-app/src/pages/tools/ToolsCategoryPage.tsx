@@ -80,9 +80,9 @@ const TOOL_BUILDER_CONTEXT_IDS_BY_CATEGORY: Record<
   'builtin' | 'custom' | 'mcp',
   RootAgentContextId
 > = {
-  builtin: ROOT_AGENT_CONTEXT_IDS.toolBuilderBrowser,
-  custom: ROOT_AGENT_CONTEXT_IDS.toolBuilderShell,
-  mcp: ROOT_AGENT_CONTEXT_IDS.toolBuilderMcp,
+  builtin: ROOT_AGENT_CONTEXT_IDS.toolBuilder,
+  custom: ROOT_AGENT_CONTEXT_IDS.toolBuilder,
+  mcp: ROOT_AGENT_CONTEXT_IDS.toolBuilder,
 };
 
 const TOOL_BUILDER_LABEL_BY_CATEGORY: Record<'builtin' | 'custom' | 'mcp', string> = {

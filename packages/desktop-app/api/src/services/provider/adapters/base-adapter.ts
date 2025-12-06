@@ -66,6 +66,12 @@ export interface AdapterInvocationContext {
   requestAbortDueToToolError: (toolName?: string) => void;
   verboseLog: (...args: Parameters<typeof console.log>) => void;
   runtimeState: Record<string, unknown>;
+  /**
+   * The signal that terminated the process, if any.
+   * Set when the process is killed (e.g., SIGTERM when user stops the session).
+   * Null if the process exited normally.
+   */
+  exitSignal?: NodeJS.Signals | null;
 }
 
 export interface InvocationStartPayload {
