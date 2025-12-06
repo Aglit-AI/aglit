@@ -13,8 +13,10 @@ import {
   Provider,
   SessionConversation,
   User as UserType,
+  getProviderLogoFile,
   normalizeProviderInput,
   normalizeSessionProvider,
+  providerDisplayLabel,
 } from '@aglit-ai/types';
 import {
   Bot,
@@ -43,13 +45,13 @@ import { useAgentStore } from '../stores/agentStore';
 import { View } from '../stores/pageStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSettingsStore } from '../stores/settingsStore';
+import { getAssetPath } from '../utils/assets';
 import { usePerformanceMonitor } from '../utils/performanceMonitor';
 import { useWhyDidYouUpdate } from '../utils/useWhyDidYouUpdate';
 import { Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
 import { ChatDialog } from './chat/dialog/ChatDialog';
-import { ProviderSetupCard } from './settings/SetupStatusCard';
 import { SidebarCollapsibleSection } from './sidebar/SidebarCollapsibleSection';
 import { type SidebarIcon, SidebarNavButton } from './sidebar/SidebarNavButton';
 
@@ -1078,79 +1080,94 @@ export function Sidebar({
           </div>
 
           <div className="max-h-[50vh] overflow-y-auto pr-1 pt-4">
-            {/* Account Tab (Anywhere Access + Subscription + Data) */}
+            {/* Account Tab */}
             {settingsTab === 'account' && (
               <div className="space-y-3">
-                {/* Anywhere Access Section */}
-                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
-                  <div className="flex items-center justify-between mb-3">
-                    <div>
-                      <p className="text-sm font-medium text-slate-100">Anywhere Access</p>
-                      <p className="text-xs text-slate-400 mt-0.5">
-                        Run agents from web and mobile. Free trial for 2 weeks.
-                      </p>
+                {/* Row 1: Anywhere Access + Subscription */}
+                <div className="grid grid-cols-2 gap-3">
+                  {/* Anywhere Access Card */}
+                  <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                    <div className="flex items-center gap-2.5 mb-3">
+                      <div className="w-8 h-8 rounded-lg bg-slate-700/50 flex items-center justify-center">
+                        <Earth size={16} className="text-slate-300" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-slate-100">Anywhere Access</p>
+                        <p className="text-[11px] text-slate-400 truncate">Web & mobile</p>
+                      </div>
                     </div>
                     {user ? (
-                      <button
-                        type="button"
-                        onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
-                        disabled={isSavingBuilderAccess}
-                        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition
-                          ${builderAccessEnabled ? 'bg-emerald-500/80' : 'bg-slate-600/50'} disabled:cursor-not-allowed disabled:opacity-60`}
-                      >
-                        <span
-                          className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-                            builderAccessEnabled ? 'translate-x-5' : 'translate-x-1'
-                          }`}
-                        />
-                      </button>
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs text-slate-400">Enabled</span>
+                          <button
+                            type="button"
+                            onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
+                            disabled={isSavingBuilderAccess}
+                            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
+                              ${builderAccessEnabled ? 'bg-sky-500' : 'bg-slate-600/50'} disabled:cursor-not-allowed disabled:opacity-60`}
+                          >
+                            <span
+                              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                                builderAccessEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                              }`}
+                            />
+                          </button>
+                        </div>
+                        {builderAccessEnabled && (
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs text-slate-400">2FA Required</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleAnywhereTwoFactorToggle(!builderAccessTwoFactorEnabled)
+                              }
+                              disabled={isSavingBuilderAccess}
+                              className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
+                                ${builderAccessTwoFactorEnabled ? 'bg-sky-500' : 'bg-slate-600/50'} disabled:cursor-not-allowed disabled:opacity-60`}
+                            >
+                              <span
+                                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                                  builderAccessTwoFactorEnabled
+                                    ? 'translate-x-4'
+                                    : 'translate-x-0.5'
+                                }`}
+                              />
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     ) : (
-                      <span className="text-xs text-slate-500">Sign in required</span>
+                      <p className="text-[11px] text-slate-500">Sign in required</p>
                     )}
                   </div>
-                  {builderAccessEnabled && (
-                    <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-600/30 bg-slate-700/30 px-3 py-2.5">
-                      <div>
-                        <p className="text-xs font-medium text-slate-200">Two-factor security</p>
-                        <p className="text-[11px] text-slate-400">
-                          {builderAccessTwoFactorEnabled
-                            ? 'Verify new sessions with a code'
-                            : 'Connect without 2FA verification'}
+
+                  {/* Subscription Card */}
+                  <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                    <div className="flex items-center gap-2.5 mb-3">
+                      <div className="w-8 h-8 rounded-lg bg-slate-700/50 flex items-center justify-center">
+                        <svg
+                          className="w-4 h-4 text-slate-300"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={2}
+                            d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"
+                          />
+                        </svg>
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-slate-100">Subscription</p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {user ? `${subscription.plan} Plan` : 'Sign in'}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleAnywhereTwoFactorToggle(!builderAccessTwoFactorEnabled)
-                        }
-                        disabled={isSavingBuilderAccess}
-                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
-                          ${builderAccessTwoFactorEnabled ? 'bg-emerald-500/80' : 'bg-slate-600/50'} disabled:cursor-not-allowed disabled:opacity-60`}
-                      >
-                        <span
-                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                            builderAccessTwoFactorEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                          }`}
-                        />
-                      </button>
                     </div>
-                  )}
-                </div>
-
-                {/* Subscription Section */}
-                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-sm font-medium text-slate-100">Subscription</p>
-                      <p className="text-xs text-slate-400 mt-0.5">
-                        {user
-                          ? subscription.plan === 'Free'
-                            ? 'Free Plan'
-                            : `${subscription.plan} Plan`
-                          : 'Sign in to manage'}
-                      </p>
-                    </div>
-                    {user && subscription.plan !== 'Enterprise' && (
+                    {user && subscription.plan !== 'Enterprise' ? (
                       <UpgradePlanDialog
                         currentTier={
                           subscription.plan === 'Free'
@@ -1164,145 +1181,213 @@ export function Sidebar({
                         currentPlan={subscription.plan}
                         size="sm"
                         variant="primary-light"
-                        className="px-3 py-1.5 text-xs font-medium text-blue-100 bg-blue-500/20 hover:bg-blue-500/30 border border-blue-400/40 rounded-lg transition-colors"
+                        className="w-full px-3 py-1.5 text-xs font-medium text-slate-100 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
                       >
-                        Upgrade
+                        Upgrade Plan
                       </UpgradePlanDialog>
+                    ) : (
+                      <p className="text-[11px] text-slate-500">
+                        {user ? 'Enterprise plan' : 'Sign in to manage'}
+                      </p>
                     )}
                   </div>
                 </div>
 
-                {/* Data Management Section */}
-                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4 space-y-2.5">
-                  <p className="text-sm font-medium text-slate-100">Data Management</p>
-                  <button
-                    onClick={async () => {
-                      if (
-                        confirm(
-                          'Are you sure you want to delete all agent session data? This action cannot be undone.'
-                        )
-                      ) {
-                        try {
-                          const result = await api.call<{
-                            success: boolean;
-                            deletedCount: number;
-                            message: string;
-                          }>({
-                            method: 'DELETE',
-                            path: '/chats/all',
-                          });
+                {/* Row 2: Clear Sessions + Delete Account */}
+                <div className="grid grid-cols-2 gap-3">
+                  {/* Clear Session Data Card */}
+                  <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                    <div className="flex items-center gap-2.5 mb-3">
+                      <div className="w-8 h-8 rounded-lg bg-slate-700/50 flex items-center justify-center">
+                        <svg
+                          className="w-4 h-4 text-slate-300"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={2}
+                            d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                          />
+                        </svg>
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-slate-100">Session Data</p>
+                        <p className="text-[11px] text-slate-400 truncate">Clear local history</p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={async () => {
+                        if (
+                          confirm(
+                            'Are you sure you want to delete all agent session data? This action cannot be undone.'
+                          )
+                        ) {
+                          try {
+                            const result = await api.call<{
+                              success: boolean;
+                              deletedCount: number;
+                              message: string;
+                            }>({
+                              method: 'DELETE',
+                              path: '/chats/all',
+                            });
 
-                          if (result.success) {
-                            try {
-                              localStorage.clear();
-                              sessionStorage.clear();
-                            } catch (storageError) {
-                              console.warn('⚠️ Failed to clear browser storage:', storageError);
+                            if (result.success) {
+                              try {
+                                localStorage.clear();
+                                sessionStorage.clear();
+                              } catch (storageError) {
+                                console.warn('⚠️ Failed to clear browser storage:', storageError);
+                              }
+
+                              alert(`Successfully deleted ${result.deletedCount} session(s)`);
+                              window.location.reload();
                             }
-
-                            alert(`Successfully deleted ${result.deletedCount} session(s)`);
-                            window.location.reload();
+                          } catch (error) {
+                            console.error('Failed to delete sessions:', error);
+                            alert('Failed to delete session data. Please try again.');
                           }
-                        } catch (error) {
-                          console.error('Failed to delete sessions:', error);
-                          alert('Failed to delete session data. Please try again.');
                         }
-                      }
-                    }}
-                    className="w-full px-3 py-2 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
-                  >
-                    Delete All Sessions
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDeleteAccount}
-                    disabled={isDeletingAccount}
-                    className="w-full rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {isDeletingAccount ? 'Deleting account…' : 'Delete Account'}
-                  </button>
+                      }}
+                      className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
+                    >
+                      Clear All Sessions
+                    </button>
+                  </div>
+
+                  {/* Delete Account Card */}
+                  <div className="rounded-xl border border-red-500/20 bg-red-500/5 p-4">
+                    <div className="flex items-center gap-2.5 mb-3">
+                      <div className="w-8 h-8 rounded-lg bg-red-500/10 flex items-center justify-center">
+                        <svg
+                          className="w-4 h-4 text-red-400"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={2}
+                            d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
+                          />
+                        </svg>
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-slate-100">Delete Account</p>
+                        <p className="text-[11px] text-slate-400 truncate">Permanently remove</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleDeleteAccount}
+                      disabled={isDeletingAccount}
+                      className="w-full px-3 py-1.5 text-xs font-medium text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {isDeletingAccount ? 'Deleting…' : 'Delete Account'}
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
 
-            {/* System Tab (AI Provider + Updates) */}
+            {/* System Tab (AI Provider + Updates - 2 cards in a row) */}
             {settingsTab === 'system' && (
-              <div className="space-y-3">
-                {/* AI Provider Section */}
-                <ProviderSetupCard
-                  providerStatus={providerSetupStatus}
-                  savedModel={savedModel}
-                  isLoading={isLoadingSetupStatus}
-                  onOpenStep={openSetupStepper}
-                />
-
-                {/* Updates Section */}
+              <div className="grid grid-cols-2 gap-3">
+                {/* AI Provider Card */}
                 <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-sm font-medium text-slate-100">Updates</p>
-                      <p className="text-xs text-slate-400 mt-0.5">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-white/90 p-1 flex items-center justify-center">
+                      {providerSetupStatus?.provider ? (
+                        <img
+                          src={getAssetPath(
+                            getProviderLogoFile(providerSetupStatus.provider as Provider)
+                          )}
+                          alt={providerSetupStatus.provider}
+                          className="w-full h-full object-contain"
+                        />
+                      ) : (
+                        <Bot size={16} className="text-slate-500" />
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">AI Provider</p>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        {providerSetupStatus?.provider
+                          ? `${providerDisplayLabel(providerSetupStatus.provider as Provider)}: ${savedModel || 'default model'}`
+                          : 'Not configured'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => openSetupStepper('provider')}
+                    disabled={isLoadingSetupStatus}
+                    className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-50"
+                  >
+                    {providerSetupStatus?.provider ? 'Change Provider' : 'Setup Provider'}
+                  </button>
+                </div>
+
+                {/* Updates Card */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-slate-700/50 flex items-center justify-center">
+                      <Download size={16} className="text-slate-300" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">
+                        {isElectron ? `v${appVersion || '0.4.0'}` : 'Updates'}
+                      </p>
+                      <p className="text-[11px] text-slate-400 truncate">
                         {isElectron
-                          ? `v${appVersion || '0.4.0'} - ${
-                              updateStatus.updateDownloaded
-                                ? 'Ready to install'
-                                : updateStatus.isDownloading
-                                  ? 'Downloading...'
-                                  : updateStatus.isChecking
-                                    ? 'Checking...'
-                                    : updateStatus.version
-                                      ? `v${updateStatus.version} available`
-                                      : 'Up to date'
-                            }`
+                          ? updateStatus.updateDownloaded
+                            ? 'Ready to install'
+                            : updateStatus.isDownloading
+                              ? 'Downloading...'
+                              : updateStatus.isChecking
+                                ? 'Checking...'
+                                : updateStatus.version
+                                  ? `v${updateStatus.version} available`
+                                  : 'Up to date'
                           : 'Desktop app required'}
                       </p>
                     </div>
-                    {isElectron && (
-                      <>
-                        {updateStatus.updateDownloaded ? (
-                          <CheckCircle size={18} className="text-green-400" />
-                        ) : (
-                          <button
-                            onClick={
-                              updateStatus.version
-                                ? () => {
-                                    window.electronAPI?.updater?.downloadUpdate?.();
-                                  }
-                                : handleCheckForUpdates
-                            }
-                            disabled={
-                              isCheckingUpdates ||
-                              updateStatus.isChecking ||
-                              updateStatus.isDownloading
-                            }
-                            className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 ${
-                              updateStatus.version
-                                ? 'text-white bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700'
-                                : 'text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40'
-                            } disabled:opacity-50`}
-                          >
-                            <Download
-                              size={12}
-                              className={
-                                isCheckingUpdates ||
-                                updateStatus.isChecking ||
-                                updateStatus.isDownloading
-                                  ? 'animate-pulse'
-                                  : ''
-                              }
-                            />
-                            {isCheckingUpdates || updateStatus.isChecking
-                              ? 'Checking'
-                              : updateStatus.isDownloading
-                                ? 'Downloading'
-                                : updateStatus.version
-                                  ? 'Update'
-                                  : 'Check'}
-                          </button>
-                        )}
-                      </>
-                    )}
                   </div>
+                  {isElectron ? (
+                    updateStatus.updateDownloaded ? (
+                      <div className="flex items-center justify-center gap-1.5 text-xs text-green-400">
+                        <CheckCircle size={14} />
+                        <span>Ready to install</span>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={
+                          updateStatus.version
+                            ? () => {
+                                window.electronAPI?.updater?.downloadUpdate?.();
+                              }
+                            : handleCheckForUpdates
+                        }
+                        disabled={
+                          isCheckingUpdates || updateStatus.isChecking || updateStatus.isDownloading
+                        }
+                        className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-50"
+                      >
+                        {isCheckingUpdates || updateStatus.isChecking
+                          ? 'Checking...'
+                          : updateStatus.isDownloading
+                            ? 'Downloading...'
+                            : updateStatus.version
+                              ? 'Download Update'
+                              : 'Check for Updates'}
+                      </button>
+                    )
+                  ) : (
+                    <p className="text-[11px] text-slate-500 text-center">Desktop app required</p>
+                  )}
                 </div>
               </div>
             )}

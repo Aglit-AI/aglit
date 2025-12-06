@@ -232,6 +232,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       liveStreamStateService,
       liveStreamEventStore,
       sessionQueueService,
+      sessionTodoService,
       systemSettingsService,
     }
   );

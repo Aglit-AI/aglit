@@ -11,6 +11,7 @@ import {
   MANAGED_BROWSER_PROFILES,
   MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS,
   MANAGED_TERMINAL_PROFILES,
+  getProviderLogoFile,
 } from '@aglit-ai/types';
 import { Switch } from '@headlessui/react';
 import { Bot, Download, Globe, Monitor, Terminal } from 'lucide-react';
@@ -21,14 +22,6 @@ import { stripPastedTags } from '../PastedContentInput';
 import { ToolSummaryList } from '../shared/ToolSummaryRow';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 
-const PROVIDER_LOGOS: Record<Provider, string> = {
-  claude: getAssetPath('anthropic.png'),
-  codex: getAssetPath('chat-gpt.png'),
-  gemini: getAssetPath('google.png'),
-  qwen: getAssetPath('qwen.png'),
-  mock: getAssetPath('logo.png'),
-};
-
 /**
  * Get browser profile settings by ID
  */
@@ -37,9 +30,8 @@ function getBrowserProfileSettings(
 ): ManagedBrowserProfileDefinition | null {
   if (!profileId) return null;
   return (
-    MANAGED_BROWSER_PROFILES.find(
-      (p: ManagedBrowserProfileDefinition) => p.id === profileId
-    ) ?? null
+    MANAGED_BROWSER_PROFILES.find((p: ManagedBrowserProfileDefinition) => p.id === profileId) ??
+    null
   );
 }
 
@@ -51,9 +43,8 @@ function getTerminalProfileSettings(
 ): ManagedTerminalProfileDefinition | null {
   if (!profileId) return null;
   return (
-    MANAGED_TERMINAL_PROFILES.find(
-      (p: ManagedTerminalProfileDefinition) => p.id === profileId
-    ) ?? null
+    MANAGED_TERMINAL_PROFILES.find((p: ManagedTerminalProfileDefinition) => p.id === profileId) ??
+    null
   );
 }
 
@@ -150,7 +141,6 @@ export function ChatSessionSettingsDialog({
 }: ChatSessionSettingsDialogProps) {
   const tabs: { id: ChatSessionSettingsTab; label: string }[] = [
     { id: 'details', label: 'Details' },
-    { id: 'session', label: 'Session' },
     { id: 'tools', label: 'Tools' },
     { id: 'profiles', label: 'Profiles' },
   ];
@@ -191,8 +181,8 @@ export function ChatSessionSettingsDialog({
     ? { backgroundSize: '200% 200%', animation: 'assistant-shimmer 3s linear infinite' }
     : undefined;
 
-  const renderSettingsTab = () => (
-    <div className="space-y-3">
+  const renderDetailsTab = () => (
+    <div className="space-y-3 text-sm text-slate-200">
       {/* Chat name field */}
       {onSaveChatTitle ? (
         <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 overflow-hidden">
@@ -266,11 +256,8 @@ export function ChatSessionSettingsDialog({
           </div>
         </div>
       </div>
-    </div>
-  );
 
-  const renderSessionTab = () => (
-    <div className="space-y-2 text-sm text-slate-200">
+      {/* Session info rows */}
       <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
         <span className="text-slate-400 shrink-0">Session ID</span>
         <code className="font-mono text-xs text-slate-100 truncate flex-1 text-right">
@@ -295,31 +282,30 @@ export function ChatSessionSettingsDialog({
         </button>
       </div>
       <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
+        <span className="text-slate-400">Agent</span>
         <div className="flex items-center gap-2">
           <Bot className="h-4 w-4 text-cyan-400" />
-          <span className="text-slate-400">Agent</span>
+          <span className="font-semibold text-slate-100">
+            {sessionConfigSummary.agentName ?? 'Agent'}
+          </span>
         </div>
-        <span className="font-semibold text-slate-100">
-          {sessionConfigSummary.agentName ?? 'Agent'}
-        </span>
       </div>
       <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
+        <span className="text-slate-400">Provider</span>
         <div className="flex items-center gap-2">
-          {sessionConfigSummary.provider &&
-            PROVIDER_LOGOS[sessionConfigSummary.provider as Provider] && (
-              <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center">
-                <img
-                  src={PROVIDER_LOGOS[sessionConfigSummary.provider as Provider]}
-                  alt={sessionConfigSummary.provider}
-                  className="h-full w-full object-contain"
-                />
-              </div>
-            )}
-          <span className="text-slate-400">Provider</span>
+          {sessionConfigSummary.provider && (
+            <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center">
+              <img
+                src={getAssetPath(getProviderLogoFile(sessionConfigSummary.provider as Provider))}
+                alt={sessionConfigSummary.provider}
+                className="h-full w-full object-contain"
+              />
+            </div>
+          )}
+          <span className="font-semibold text-slate-100">
+            {sessionConfigSummary.provider ?? 'Unknown'}
+          </span>
         </div>
-        <span className="font-semibold text-slate-100">
-          {sessionConfigSummary.provider ?? 'Unknown'}
-        </span>
       </div>
       <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2">
         <span className="text-slate-400">Model</span>
@@ -561,8 +547,7 @@ export function ChatSessionSettingsDialog({
           </div>
         </div>
 
-        {activeTab === 'details' ? renderSettingsTab() : null}
-        {activeTab === 'session' ? renderSessionTab() : null}
+        {activeTab === 'details' || activeTab === 'session' ? renderDetailsTab() : null}
         {activeTab === 'tools' ? renderToolsTab() : null}
         {activeTab === 'profiles' ? renderProfilesTab() : null}
       </div>

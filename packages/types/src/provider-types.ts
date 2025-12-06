@@ -1,5 +1,27 @@
 export type Provider = 'claude' | 'codex' | 'gemini' | 'qwen' | 'mock';
 
+/**
+ * Map of provider to their logo asset filename.
+ * Consuming apps should resolve these filenames using their own asset utilities.
+ */
+export const PROVIDER_LOGO_FILES: Record<Provider, string> = {
+  claude: 'anthropic.png',
+  codex: 'chat-gpt.png',
+  gemini: 'google.png',
+  qwen: 'qwen.png',
+  mock: 'logo.png',
+};
+
+/**
+ * Get the logo filename for a provider
+ */
+export function getProviderLogoFile(provider: Provider | null | undefined): string {
+  if (!provider || !(provider in PROVIDER_LOGO_FILES)) {
+    return PROVIDER_LOGO_FILES.mock;
+  }
+  return PROVIDER_LOGO_FILES[provider];
+}
+
 export function normalizeProviderInput(value?: string | null): Provider | null {
   if (typeof value !== 'string') {
     return null;

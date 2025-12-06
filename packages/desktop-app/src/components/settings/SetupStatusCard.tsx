@@ -5,7 +5,7 @@ import {
   type SetupStepKey,
 } from '@/utils/setupChecks';
 
-import { Provider, providerDisplayLabel } from '@aglit-ai/types';
+import { getProviderLogoFile, providerDisplayLabel } from '@aglit-ai/types';
 import { Cpu, Loader2, Wrench } from 'lucide-react';
 
 import { SettingsCard, settingsCardButtonClass } from './SettingsCard';
@@ -24,14 +24,6 @@ interface ProviderSetupCardProps extends BaseCardProps {
 interface DependencySetupCardProps extends BaseCardProps {
   dependencyStatus: DependencySetupStatus | null;
 }
-
-const PROVIDER_LOGOS: Record<Provider, string> = {
-  claude: getAssetPath('anthropic.png'),
-  codex: getAssetPath('chat-gpt.png'),
-  gemini: getAssetPath('google.png'),
-  qwen: getAssetPath('qwen.png'),
-  mock: getAssetPath('logo.png'),
-};
 
 const StatusBadge = ({ ready, label }: { ready: boolean; label: string }) => (
   <span
@@ -60,9 +52,7 @@ export function ProviderSetupCard({
     providerStatus?.providerConfigured && providerStatus?.providerAuthenticated
   );
   const providerLabel = providerDisplayLabel(providerStatus?.provider ?? null);
-  const providerImage =
-    (providerStatus?.provider && PROVIDER_LOGOS[providerStatus.provider]) ||
-    getAssetPath('logo.png');
+  const providerImage = getAssetPath(getProviderLogoFile(providerStatus?.provider ?? null));
   const displayModel = providerStatus?.model ?? savedModel ?? null;
 
   return (

@@ -29,6 +29,7 @@ import {
   unregisterProviderInvocation,
 } from '../chat/chat-orchestrator-service';
 import type { ChatQueueService } from '../chat/chat-queue-service';
+import type { SessionTodoService } from '../chat/session-todo-service';
 import type { BrowserService } from '../core/browser/browser-automation-service';
 import type { WindowRecordingService } from '../core/window/window-recording-service';
 import type { DesktopService } from '../core/desktop-automation-service';
@@ -70,6 +71,7 @@ export interface ProviderRequestHandlerDependencies {
   liveStreamStateService: StreamStateRepository;
   liveStreamEventStore: LiveStreamEventStore;
   sessionQueueService: ChatQueueService;
+  sessionTodoService?: SessionTodoService;
   systemSettingsService?: SystemSettingsService;
 }
 
@@ -83,6 +85,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     // liveStreamStateService,
     // liveStreamEventStore,
     sessionQueueService,
+    sessionTodoService,
     systemSettingsService,
   } = deps;
 
@@ -240,7 +243,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           typeof sessionConfig?.provider === 'string'
             ? sessionConfig.provider
             : agentConfig?.provider
-        ) ?? systemDefaultProvider ?? 'claude';
+        ) ??
+        systemDefaultProvider ??
+        'claude';
 
       // Model precedence: agentConfig.model > systemDefaultModel
       // We deliberately ignore sessionConfig.model because it may contain stale values
@@ -249,7 +254,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const modelFromConfig =
         typeof agentConfig?.model === 'string' && agentConfig.model.trim().length > 0
           ? agentConfig.model.trim()
-          : systemDefaultModel ?? undefined;
+          : (systemDefaultModel ?? undefined);
 
       const queueResponse = await fetchImpl(
         `http://localhost:${internalPort}/chats/${encodeURIComponent(agentId)}/stream`,
@@ -694,6 +699,42 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             '⚠️ [ProviderInvocationRouter] Failed to log user message to conversation.jsonl:',
             error
           );
+        }
+
+        // Add initial user message as a todo item for new sessions
+        // This helps users track what they asked and see proof of completion
+        if (sessionTodoService && !hasConversationHistory) {
+          try {
+            // Create a concise todo from the user's request
+            const todoContent =
+              typeof query === 'string' && query.length > 200
+                ? `${query.slice(0, 197)}...`
+                : String(query);
+
+            const { addedItems, allItems } = await sessionTodoService.addTodos(
+              agentId,
+              actualSessionId,
+              [todoContent]
+            );
+
+            if (addedItems.length > 0) {
+              verboseLog(
+                `📋 [ProviderInvocationRouter] Created initial todo from user message (id: ${addedItems[0].id})`
+              );
+
+              // Emit todos_updated event so UI can display the new todo
+              const summary = await sessionTodoService.getSummary(agentId, actualSessionId);
+              emitEventToSession(actualSessionId, {
+                type: 'todos_updated',
+                data: { todos: allItems, summary },
+              });
+            }
+          } catch (todoError) {
+            console.warn(
+              '⚠️ [ProviderInvocationRouter] Failed to create initial todo from user message:',
+              todoError
+            );
+          }
         }
       } else {
         verboseLog(

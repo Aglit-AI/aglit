@@ -22,9 +22,12 @@ export class AddTodosTool extends BaseTool {
   }
 
   get description(): string {
-    return `Add one or more todo items to the session task list. Todos are displayed in FIFO order and remain visible even after completion (with their proof). Use this to track tasks that need to be completed before the session can be finalized.
+    return `Add one or more todo items to the session task list. Call this FIRST at the start of every task to break down what you will do.
 
-IMPORTANT: All todos must be marked as done (with proof) or marked as not possible before the session can be finalized with p1_system_finalize_task.`;
+USAGE: Pass an array of strings in the "items" field.
+Example: { "items": ["Step 1: Search for information", "Step 2: Analyze results", "Step 3: Provide summary"] }
+
+The todos are visible to the user and must all be marked as done (with proof) or not possible before the session can be finalized.`;
   }
 
   get shortDescription(): string {
@@ -42,10 +45,10 @@ IMPORTANT: All todos must be marked as done (with proof) or marked as not possib
         items: {
           type: 'array',
           description:
-            'Array of todo descriptions to add. Each item should be a clear, actionable task.',
+            'REQUIRED: An array of strings, where each string is a todo task. Example: ["Task 1", "Task 2", "Task 3"]. Must contain at least one item.',
           items: {
             type: 'string',
-            description: 'A single todo item description',
+            description: 'A single todo item description (string)',
           },
           minItems: 1,
         },
