@@ -64,6 +64,18 @@ export interface TerminalProfile {
     metadata?: TerminalProfileMetadata;
     [key: string]: any;
   };
+  /**
+   * Tracks the source if this profile was imported.
+   * When present, indicates the profile was imported from an external source.
+   */
+  importSource?: {
+    /** Original resource ID from the source archive */
+    agentId: string;
+    /** ISO timestamp when the profile was imported */
+    importedAt: string;
+    /** Original URL from which the archive was imported */
+    sourceUrl?: string;
+  };
 }
 
 // Terminal session information

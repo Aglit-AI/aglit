@@ -13,7 +13,10 @@ import {
   UpdateUserRequest,
   User,
   validateAgentInfo,
+  validateToolId,
+  validateToolName,
 } from '@aglit-ai/types';
+import { unzipSync } from 'fflate';
 import type { Context } from 'hono';
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
@@ -121,6 +124,94 @@ const AGENT_FILENAME_HEADER = 'x-aglit-agent-filename';
 // Apple mobile bundle ID - must match app.json and Info.plist
 // Loaded from env (APPLE_BUNDLE_ID in worker env), falls back to production value
 const getAppleMobileBundleId = (env: Env): string => env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
+
+/**
+ * Validate custom tools from an agent archive.
+ * Extracts defaults/tools/custom-tools.json and validates each tool's ID and name.
+ *
+ * @returns null if valid, or an array of validation errors
+ */
+function validateArchiveCustomTools(
+  archiveBuffer: ArrayBuffer
+): { field: string; message: string }[] | null {
+  try {
+    const files = unzipSync(new Uint8Array(archiveBuffer));
+
+    // Find custom-tools.json
+    const customToolsPath = 'defaults/tools/custom-tools.json';
+    const customToolsData = files[customToolsPath];
+
+    if (!customToolsData) {
+      // No custom tools in archive - that's fine
+      return null;
+    }
+
+    // Parse the JSON
+    let customTools: Array<{ id?: string; tool?: { id?: string; name?: string; normalizedName?: string } }>;
+    try {
+      const jsonStr = new TextDecoder().decode(customToolsData);
+      customTools = JSON.parse(jsonStr);
+    } catch {
+      return [{ field: 'custom-tools.json', message: 'Invalid JSON in custom-tools.json' }];
+    }
+
+    if (!Array.isArray(customTools)) {
+      return [{ field: 'custom-tools.json', message: 'custom-tools.json must be an array' }];
+    }
+
+    const errors: { field: string; message: string }[] = [];
+
+    for (let i = 0; i < customTools.length; i++) {
+      const record = customTools[i];
+
+      // Validate record ID (should be the tool's identifier)
+      if (record.id) {
+        const idResult = validateToolId(`custom_${record.id}`);
+        if (!idResult.valid) {
+          errors.push({
+            field: `customTools[${i}].id`,
+            message: idResult.error || 'Invalid tool ID format',
+          });
+        }
+      }
+
+      // Validate tool definition
+      if (record.tool) {
+        // Validate tool.id
+        if (record.tool.id) {
+          const toolIdResult = validateToolId(`custom_${record.tool.id}`);
+          if (!toolIdResult.valid) {
+            errors.push({
+              field: `customTools[${i}].tool.id`,
+              message: toolIdResult.error || 'Invalid tool ID format',
+            });
+          }
+        }
+
+        // Validate tool.name (normalized name should follow Go-like rules)
+        if (record.tool.normalizedName) {
+          const nameResult = validateToolName(record.tool.normalizedName);
+          if (!nameResult.valid) {
+            errors.push({
+              field: `customTools[${i}].tool.normalizedName`,
+              message: nameResult.error || 'Invalid tool name format',
+            });
+          }
+        }
+      }
+    }
+
+    return errors.length > 0 ? errors : null;
+  } catch (error) {
+    // If we can't parse the ZIP, return an error
+    return [
+      {
+        field: 'archive',
+        message: `Failed to parse archive: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      },
+    ];
+  }
+}
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -1571,6 +1662,19 @@ app.put('/:userId/agents/:agentId', requireAuth, async c => {
           message: `Agent archive exceeds the ${AGENT_ARCHIVE_MAX_BYTES / (1024 * 1024)}MB limit.`,
         },
         413
+      );
+    }
+
+    // Validate custom tools in the archive (tool IDs and names must follow Go-like naming rules)
+    const toolValidationErrors = validateArchiveCustomTools(archiveBuffer);
+    if (toolValidationErrors) {
+      return c.json(
+        {
+          error: 'Validation Failed',
+          message: 'Archive contains custom tools with invalid IDs or names.',
+          errors: toolValidationErrors,
+        },
+        400
       );
     }
 

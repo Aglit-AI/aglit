@@ -1,10 +1,12 @@
+import * as http from 'http';
 import { CallToolResult } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 /**
- * Tool for testing any available tool for validation purposes
- * Use this to actively test integrations before recommending them
+ * Tool for executing any available tool via the internal tools/execute endpoint.
+ * This routes the nested tool through the full execution pipeline (middleware, events, etc.)
+ * so the UI shows the actual tool being executed, not this wrapper.
  */
 export class ExecuteToolTool extends BaseAgentBuilderTool {
   get id(): string {
@@ -16,11 +18,38 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Test any available tool for validation purposes. Use this to actively test integrations before recommending them.';
+    return `Execute any available tool by name. This is the primary way to invoke tools like browser, terminal, desktop, file, and all other first-party tools.
+
+Usage:
+1. Use p1_system_list_tool_names to discover available tools (returns full schemas)
+2. Call this tool with toolName and parameters matching the tool's inputSchema
+
+Example - Navigate browser:
+{
+  "toolName": "p1_browser_navigate",
+  "parameters": {
+    "url": "https://example.com"
+  }
+}
+
+Example - Open terminal and run command:
+{
+  "toolName": "p1_terminal_open_terminal",
+  "parameters": {}
+}
+Then:
+{
+  "toolName": "p1_terminal_type",
+  "parameters": {
+    "text": "ls -la\\r"
+  }
+}
+
+IMPORTANT: The toolName goes at the TOP level, NOT inside parameters.`;
   }
 
   get shortDescription(): string {
-    return 'Test and validate available tools';
+    return 'Execute any available tool by name';
   }
 
   get categories(): string[] {
@@ -32,7 +61,7 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
   }
 
   get autoExecute(): boolean {
-    return false; // Write operation requires user approval
+    return true; // Nested tool will trigger its own approval workflow
   }
 
   get inputSchema() {
@@ -46,6 +75,11 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
         parameters: {
           type: 'object',
           description: 'Parameters to pass to the tool',
+        },
+        x_aglit_ai_tool_reason: {
+          type: 'string',
+          description:
+            'Brief explanation of why this tool is being executed (propagated to the nested tool)',
         },
         testContext: {
           type: 'object',
@@ -66,15 +100,90 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
   get outputSchema() {
     return {
       type: 'object' as const,
+      description: 'Verbatim response from the executed tool',
       properties: {
-        success: { type: 'boolean', description: 'Whether the tool executed successfully' },
-        result: { type: 'object', description: 'The tool execution result' },
-        executionTime: { type: 'number', description: 'Execution time in milliseconds' },
-        analysis: { type: 'string', description: 'Analysis of the execution result' },
-        errors: { type: 'array', description: 'Any errors that occurred' },
+        content: {
+          type: 'array',
+          description: 'Tool response content blocks',
+        },
+        isError: {
+          type: 'boolean',
+          description: 'Whether the tool execution resulted in an error',
+        },
       },
-      required: ['success', 'result', 'executionTime', 'analysis', 'errors'] as string[],
     };
+  }
+
+  /**
+   * Make an HTTP request to the internal tools/execute endpoint.
+   * This ensures the nested tool goes through the full execution pipeline.
+   */
+  private executeViaEndpoint(
+    agentId: string,
+    toolName: string,
+    toolArgs: Record<string, any>,
+    sessionId: string,
+    toolReason?: string
+  ): Promise<any> {
+    return new Promise((resolve, reject) => {
+      const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+      const requestBody = JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        params: {
+          name: toolName,
+          arguments: {
+            ...toolArgs,
+            ...(toolReason ? { x_aglit_ai_tool_reason: toolReason } : {}),
+          },
+        },
+        context: {
+          sessionId,
+          agentId,
+        },
+        _meta: {
+          sessionId,
+          conversationSessionId: sessionId,
+        },
+      });
+
+      const options: http.RequestOptions = {
+        hostname: 'localhost',
+        port: parseInt(serverPort, 10),
+        path: `/agents/${agentId}/tools/execute`,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(requestBody),
+        },
+      };
+
+      const req = http.request(options, res => {
+        let data = '';
+        res.on('data', chunk => {
+          data += chunk;
+        });
+        res.on('end', () => {
+          try {
+            const parsed = JSON.parse(data);
+            if (parsed.error) {
+              reject(new Error(parsed.error.message || 'Tool execution failed'));
+            } else {
+              resolve(parsed.result || parsed);
+            }
+          } catch {
+            reject(new Error(`Failed to parse response: ${data}`));
+          }
+        });
+      });
+
+      req.on('error', error => {
+        reject(error);
+      });
+
+      req.write(requestBody);
+      req.end();
+    });
   }
 
   async execute(
@@ -82,86 +191,53 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      const { toolName, parameters = {}, testContext } = args;
+      const { parameters = {}, x_aglit_ai_tool_reason } = args;
 
-      this.ensureToolsProviderService();
+      // Support toolName at top level OR inside parameters
+      // Some models incorrectly nest all args inside parameters
+      const effectiveToolName = args.toolName || parameters.toolName;
 
-      const tool = await this.findTool(toolName);
-      if (!tool) {
-        return this.createErrorResult(`Tool not found: ${toolName}`);
+      if (!effectiveToolName || typeof effectiveToolName !== 'string') {
+        return this.createErrorResult('toolName is required');
       }
 
-      this.logExecution('Executing tool for testing', {
-        toolName,
-        testDescription: testContext?.description,
-        expectedOutcome: testContext?.expectedOutcome,
+      // Support x_aglit_ai_tool_reason at top level OR inside parameters
+      // Some models incorrectly put the reason inside parameters
+      const effectiveReason =
+        x_aglit_ai_tool_reason ||
+        parameters.x_aglit_ai_tool_reason ||
+        parameters.reason;
+
+      // Clean up meta fields from parameters before passing to the inner tool
+      const cleanedParameters = { ...parameters };
+      delete cleanedParameters.x_aglit_ai_tool_reason;
+      delete cleanedParameters.reason;
+      delete cleanedParameters.toolName;
+
+      const sessionId = context?.sessionId || `execute-tool-${Date.now()}`;
+      const agentId = context?.agentId || 'root-agent';
+
+      this.logExecution('Proxying tool execution', {
+        toolName: effectiveToolName,
+        agentId,
+        sessionId,
       });
 
-      const startTime = Date.now();
-      let executionResult;
-      let success = false;
-      const errors: string[] = [];
-
-      try {
-        // Execute the tool with provided parameters
-        executionResult = await this.toolsProviderService!.executeTool(
-          tool.name, // Use tool.name which is the full tool ID
-          parameters,
-          {
-            ...context,
-            sessionId: context?.sessionId || 'test-execution',
-            agentId: 'root-agent',
-          }
-        );
-        success = !executionResult?.isError;
-      } catch (toolError: any) {
-        errors.push(toolError.message || 'Tool execution failed');
-        executionResult = {
-          content: [{ type: 'text', text: `Tool execution error: ${toolError.message}` }],
-          isError: true,
-        };
-      }
-
-      const executionTime = Date.now() - startTime;
-
-      // Analyze the execution result
-      let analysis = '';
-      if (success) {
-        const contentSize = JSON.stringify(executionResult).length;
-        analysis = `✅ Tool executed successfully in ${executionTime}ms. Result size: ${Math.round(contentSize / 1024)}KB.`;
-
-        if (testContext?.expectedOutcome) {
-          analysis += ` Expected: ${testContext.expectedOutcome}`;
-        }
-      } else {
-        analysis = `❌ Tool execution failed after ${executionTime}ms. Errors: ${errors.join(', ')}`;
-      }
-
-      const result = {
-        success,
-        result: executionResult,
-        executionTime,
-        analysis,
-        errors,
-        testContext: testContext || null,
-        toolInfo: {
-          name: tool.name,
-          categories: tool.categories || [],
-        },
-      };
-
-      this.logExecution('Tool execution test completed', {
-        success,
-        executionTime,
-        errors: errors.length,
-      });
-
-      return this.createSuccessResult(
-        result,
-        `Tool execution test results:\n\n${JSON.stringify(result, null, 2)}`
+      // Execute via the internal HTTP endpoint so it goes through the full pipeline
+      // This means the nested tool will emit its own tool_start/tool_complete events
+      // We just proxy the verbatim response back
+      const result = await this.executeViaEndpoint(
+        agentId,
+        effectiveToolName,
+        cleanedParameters,
+        sessionId,
+        effectiveReason
       );
-    } catch (error) {
-      return this.createErrorResult(`Failed to execute tool test: ${error}`);
+
+      // Return the verbatim response from the nested tool
+      return result as CallToolResult;
+    } catch (error: any) {
+      return this.createErrorResult(`Failed to execute tool: ${error.message || error}`);
     }
   }
 }

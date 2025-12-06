@@ -3,16 +3,7 @@ import { MCPTool } from '@/types/toolTypes';
 import React from 'react';
 
 import { AgentToolContext } from '@aglit-ai/types';
-import {
-  Check,
-  Earth as Globe,
-  Monitor,
-  Play,
-  Settings,
-  ShieldCheck,
-  ShieldOff,
-  Terminal,
-} from 'lucide-react';
+import { Check, Earth as Globe, Monitor, Play, Settings, Terminal } from 'lucide-react';
 
 // Get icon for tool based on categories/provider
 const getToolCategoryIcon = (tool: MCPTool): React.ReactNode => {
@@ -72,33 +63,15 @@ export function ToolCard({
   onToggle,
   onTestTool,
   onConfigureTool,
-  onToolContextChange,
+  onToolContextChange: _onToolContextChange,
   isMandatory = false,
   disabled = false,
   requireApproval: _requireApproval = false,
 }: ToolCardProps) {
-  // Approval is required when autoExecute is explicitly false
-  const approvalEnabled = toolContext?.autoExecute === false;
   const approvalActive = toolContext?.x_aglit_ai_requires_approval === true;
   const reasonValue = toolContext?.x_aglit_ai_tool_reason;
   const reasonHint =
     typeof reasonValue === 'string' && reasonValue.trim().length > 0 ? reasonValue.trim() : null;
-
-  const handleToggleApproval = () => {
-    if (approvalEnabled) {
-      // Disable approval - set autoExecute to true and remove approval flag
-      onToolContextChange({
-        autoExecute: true,
-        x_aglit_ai_requires_approval: undefined,
-      });
-    } else {
-      // Enable approval - set autoExecute to false and set approval flag
-      onToolContextChange({
-        autoExecute: false,
-        x_aglit_ai_requires_approval: true,
-      });
-    }
-  };
 
   const descriptionSections: string[] = [];
 
@@ -146,11 +119,6 @@ export function ToolCard({
             >
               {tool.displayName || tool.name}
             </h4>
-            {isMandatory && (
-              <span className="px-1.5 py-0.5 text-xs font-medium bg-blue-100 text-blue-700 rounded">
-                Required
-              </span>
-            )}
           </div>
         </div>
 
@@ -214,35 +182,12 @@ export function ToolCard({
                 Configure
               </button>
             )}
-            {!disabled && (
-              <button
-                onClick={e => {
-                  e.stopPropagation();
-                  handleToggleApproval();
-                }}
-                className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors ${
-                  approvalEnabled
-                    ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 hover:bg-amber-200 dark:hover:bg-amber-900/60'
-                    : 'bg-slate-900 text-slate-200 hover:bg-slate-800'
-                }`}
-                title={
-                  approvalEnabled ? 'Disable approval requirement' : 'Enable approval requirement'
-                }
-              >
-                {approvalEnabled ? (
-                  <>
-                    <ShieldCheck className="h-3 w-3" />
-                    Approval On
-                  </>
-                ) : (
-                  <>
-                    <ShieldOff className="h-3 w-3" />
-                    Approval Off
-                  </>
-                )}
-              </button>
-            )}
           </div>
+          {isMandatory && (
+            <span className="px-1.5 py-0.5 text-xs font-medium bg-blue-500/20 text-blue-300 border border-blue-400/30 rounded">
+              Required
+            </span>
+          )}
         </div>
       </div>
     </div>

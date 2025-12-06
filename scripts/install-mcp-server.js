@@ -87,21 +87,45 @@ class MCPServerInstaller {
   }
 
   /**
+   * Check if installed MCP server matches the source
+   */
+  isMCPServerUpToDate(sourcePath) {
+    if (!this.isMCPServerInstalled()) {
+      return false;
+    }
+    try {
+      const sourceStats = fs.statSync(sourcePath);
+      const targetStats = fs.statSync(this.targetPath);
+      // Compare file sizes as a quick check
+      if (sourceStats.size !== targetStats.size) {
+        return false;
+      }
+      // Compare modification times - if source is newer, update
+      if (sourceStats.mtimeMs > targetStats.mtimeMs) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Install MCP stdio server to stable location
    */
   async install() {
     try {
-      // Check if already installed
-      if (this.isMCPServerInstalled()) {
-        this.log('MCP stdio server already installed');
-        return true;
-      }
-
-      // Find bundled MCP server
+      // Find bundled MCP server first
       const sourcePath = this.findMCPStdioServer();
       if (!sourcePath) {
         this.warn('MCP stdio server not found, skipping installation');
         return false;
+      }
+
+      // Check if already up to date
+      if (this.isMCPServerUpToDate(sourcePath)) {
+        this.log('MCP stdio server already installed and up to date');
+        return true;
       }
 
       this.log(`Installing MCP stdio server from ${sourcePath}...`);

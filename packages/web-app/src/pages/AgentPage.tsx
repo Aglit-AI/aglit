@@ -6,20 +6,20 @@ import type { PublishableAgentInfo } from '@aglit-ai/types';
 
 import { LogoBadge } from '../components/LogoBadge';
 import {
-  ArrowLeft,
-  Bot,
-  Chrome,
-  FileText,
-  Globe,
-  HelpCircle,
-  Link,
-  MessageSquare,
-  Monitor,
-  Paperclip,
-  Settings,
-  Shield,
-  Terminal,
-  Wrench,
+    ArrowLeft,
+    Bot,
+    Chrome,
+    FileText,
+    Globe,
+    HelpCircle,
+    Link,
+    MessageSquare,
+    Monitor,
+    Paperclip,
+    Settings,
+    Shield,
+    Terminal,
+    Wrench,
 } from '../components/icons';
 import { STORE_BASE_URL } from '../config';
 import { useStartupSplash } from '../hooks/useStartupSplash';
@@ -37,7 +37,7 @@ const BUILTIN_PREFIXES = [
   'p1_desktop_',
   'p1_file_',
   'p1_image_',
-  'p1_js_debug_',
+  'p1_code-debugger_',
   'p1_system_',
   'p1_terminal_',
 ];

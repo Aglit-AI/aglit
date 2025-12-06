@@ -15,11 +15,11 @@ export class DebuggerRestartFrameTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return 'p1_browser_debugger_restart_frame';
+    return 'p1_browser-debugger_restart_frame';
   }
 
   get name(): string {
-    return 'p1_browser_debugger_restart_frame';
+    return 'p1_browser-debugger_restart_frame';
   }
 
   get description(): string {
@@ -27,7 +27,7 @@ export class DebuggerRestartFrameTool extends BaseBrowserTool {
       'Restart execution from a specific call frame.',
       '',
       'This allows you to re-execute a function from the beginning.',
-      'Use p1_browser_debugger_get_call_stack to see available frame IDs.',
+      'Use p1_browser-debugger_get_call_stack to see available frame IDs.',
       '',
       'Note: This rewinds execution but does not restore variable values',
       'to their original state. Side effects (like API calls) that already',
@@ -89,7 +89,7 @@ export class DebuggerRestartFrameTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: 'callFrameId is required. Use p1_browser_debugger_get_call_stack to find frame IDs.',
+              text: 'callFrameId is required. Use p1_browser-debugger_get_call_stack to find frame IDs.',
             },
           ],
           isError: true,

@@ -15,18 +15,18 @@ export class DebuggerRemoveBreakpointTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return 'p1_browser_debugger_remove_breakpoint';
+    return 'p1_browser-debugger_remove_breakpoint';
   }
 
   get name(): string {
-    return 'p1_browser_debugger_remove_breakpoint';
+    return 'p1_browser-debugger_remove_breakpoint';
   }
 
   get description(): string {
     return [
       'Remove a breakpoint by its ID.',
       '',
-      'Use p1_browser_debugger_list_breakpoints to see all active breakpoints and their IDs.',
+      'Use p1_browser-debugger_list_breakpoints to see all active breakpoints and their IDs.',
     ].join('\n');
   }
 

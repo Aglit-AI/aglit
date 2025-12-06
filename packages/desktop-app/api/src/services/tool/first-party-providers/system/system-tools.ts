@@ -14,12 +14,14 @@ import { AgentManagementService } from '../../../agent/agent-management-service'
 import { readAgentMemories, writeAgentMemories } from '../../../agent/agent-memory-storage';
 import { buildSystemPromptWithAssets } from '../../../agent/agent-system-prompt-service';
 import { EvaluationStorageService } from '../../../agent/evaluation-storage-service';
+import { ChatHistoryService } from '../../../chat/chat-history-service';
 import {
   ChatOrchestratorService,
   emitEventToSession,
+  getThinkingChainCount,
+  getToolsUsedCount,
   killProcessBySessionId,
 } from '../../../chat/chat-orchestrator-service';
-import { ChatHistoryService } from '../../../chat/chat-history-service';
 import { SessionManager } from '../../../core/session-manager';
 import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
 import { TaskService } from '../../../task/task-service';
@@ -31,11 +33,10 @@ import {
 import { BaseTool } from '../base-tool';
 import { CreateChatTool } from './tools/create-chat-tool';
 import { CreateChatsTool } from './tools/create-chats-tool';
-import { CreateTaskTool } from './tools/create-task-tool';
+import { CreateOrUpdateTaskTool } from './tools/create-or-update-task';
 import { DeleteTaskTool } from './tools/delete-task-tool';
 import { ListTasksTool } from './tools/list-tasks-tool';
 import { SpeakTool } from './tools/speak-tool';
-import { UpdateTaskTool } from './tools/update-task-tool';
 import { ViewTaskTool } from './tools/view-task-tool';
 import { WaitTool } from './tools/wait-tool';
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
@@ -69,8 +70,7 @@ export class SystemToolsProvider {
   private waitTool: WaitTool;
   private listTasksTool: ListTasksTool;
   private viewTaskTool: ViewTaskTool;
-  private createTaskTool: CreateTaskTool;
-  private updateTaskTool: UpdateTaskTool;
+  private createOrUpdateTaskTool: CreateOrUpdateTaskTool;
   private deleteTaskTool: DeleteTaskTool;
 
   constructor(
@@ -96,8 +96,7 @@ export class SystemToolsProvider {
     this.waitTool = new WaitTool();
     this.listTasksTool = new ListTasksTool(this.taskService);
     this.viewTaskTool = new ViewTaskTool(this.taskService);
-    this.createTaskTool = new CreateTaskTool(this.taskService);
-    this.updateTaskTool = new UpdateTaskTool(this.taskService);
+    this.createOrUpdateTaskTool = new CreateOrUpdateTaskTool(this.taskService);
     this.deleteTaskTool = new DeleteTaskTool(this.taskService);
   }
 
@@ -105,8 +104,7 @@ export class SystemToolsProvider {
     const taskTools = [
       this.listTasksTool,
       this.viewTaskTool,
-      this.createTaskTool,
-      this.updateTaskTool,
+      this.createOrUpdateTaskTool,
       this.deleteTaskTool,
     ].map(tool => this.toProviderTool(tool));
 
@@ -141,7 +139,7 @@ export class SystemToolsProvider {
           overallScore: {
             type: 'number',
             description:
-              'Overall score between 0-100 based on how well you were able to accomplish the task.',
+              'Overall score between 0-100 based on how well you were able to accomplish the task. If you did not have the sufficient tools, permissions, or had a constraint, mark the score lower.',
           },
           subscores: {
             type: 'object',
@@ -235,11 +233,8 @@ export class SystemToolsProvider {
       case 'p1_system_view_task':
         return this.viewTaskTool.execute(args, context);
 
-      case 'p1_system_create_task':
-        return this.createTaskTool.execute(args, context);
-
-      case 'p1_system_update_task':
-        return this.updateTaskTool.execute(args, context);
+      case 'p1_system_create_or_update_task':
+        return this.createOrUpdateTaskTool.execute(args, context);
 
       case 'p1_system_delete_task':
         return this.deleteTaskTool.execute(args, context);
@@ -651,10 +646,18 @@ export class SystemToolsProvider {
         followUpSuggestionCount: followUpSuggestions.length,
       });
 
+      // Gather session metrics
+      const thinkingChainCount = context?.sessionId ? getThinkingChainCount(context.sessionId) : 0;
+      const toolsUsedCount = context?.sessionId ? getToolsUsedCount(context.sessionId) : 0;
+
       const enrichedMetadata: Record<string, any> = {
         summary,
         agentId: context?.agentId,
         sessionId: context?.sessionId,
+        provider: context?.provider,
+        model: context?.model,
+        thinkingChainCount,
+        toolsUsedCount,
       };
 
       if (normalizedScore !== undefined) {

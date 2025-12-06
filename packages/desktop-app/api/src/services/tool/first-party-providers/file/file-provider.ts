@@ -13,6 +13,7 @@ import {
 
 // Import file-specific tools
 import { ImageAnalysisTool } from './tools/file-analysis-tool';
+import { FileAnnotateTool } from './tools/file-annotate-tool';
 import { FileDeleteTool } from './tools/file-delete';
 import { FileUpdateTool } from './tools/file-update-tool';
 import { FileWriteTool } from './tools/file-write-tool';
@@ -57,6 +58,7 @@ export class FileProvider implements FirstPartyToolProvider {
       ViewFileTool,
       FileDeleteTool,
       ImageAnalysisTool,
+      FileAnnotateTool,
     ]);
 
     logger.log(`📁 [FileProvider] Initialized with ${this.tools.size} file operation tools`);

@@ -10,7 +10,7 @@ export class GetJsDebugCallStackTool extends BaseJsDebugTool {
   }
 
   get id(): string {
-    return 'p1_js_debug_get_call_stack';
+    return 'p1_code-debugger_get_call_stack';
   }
 
   get description(): string {

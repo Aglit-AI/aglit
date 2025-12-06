@@ -41,6 +41,35 @@ export interface RemoteAgentDownloadOptions {
   agentId?: string;
 }
 
+/**
+ * Normalize agent store URLs to the canonical API endpoint.
+ * Handles various URL formats users might enter:
+ * - http://localhost:7173/agents/{agentId} (local store frontend on Vite port)
+ * - https://store.aglit.ai/agents/{agentId} (production store page)
+ * - Already-correct API URLs are passed through unchanged.
+ *
+ * For localhost URLs, we redirect to the configured store API (which may be
+ * on a different port, e.g., wrangler dev on 8788 vs Vite on 7173).
+ */
+function normalizeAgentStoreUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    // Match pattern: /agents/{agentId} (but not /api/agents/...)
+    const agentMatch = parsed.pathname.match(/^\/agents\/([^/]+)\/?$/);
+    if (agentMatch) {
+      const agentId = agentMatch[1];
+      // Convert to the canonical store API URL
+      const storeBase = getAgentStoreBaseUrl();
+      const normalizedUrl = `${storeBase}/agents/${agentId}`;
+      console.log(`[AgentSync] Normalized URL: ${url} -> ${normalizedUrl}`);
+      return normalizedUrl;
+    }
+  } catch {
+    // Invalid URL, return as-is
+  }
+  return url;
+}
+
 const getManagedDefaults = (type: DefaultAssetType): any[] => {
   switch (type) {
     case 'agents':
@@ -399,6 +428,10 @@ export class AgentSyncService {
       };
     }
 
+    // Strip remote access configs - never enabled by default on import
+    clone.remoteMcpEnabled = false;
+    clone.remotePublicChatEnabled = false;
+
     // Add import source tracking
     clone.importSource = {
       agentId: importSource.agentId,
@@ -444,8 +477,13 @@ export class AgentSyncService {
     // Restore tool directories with prefixed paths
     await this.restoreToolDirectoriesFromArchive(zip, importPrefix);
 
-    // Import profiles from archive with prefixed IDs
-    await this.importProfilesFromArchive(zip, importPrefix);
+    // Import profiles from archive with prefixed IDs and import source tracking
+    const importSource = {
+      agentId: sourceAgentId,
+      importedAt: new Date().toISOString(),
+      sourceUrl,
+    };
+    await this.importProfilesFromArchive(zip, importPrefix, importSource);
 
     const parsedAgents = await this.createAgentsFromZip(zipBuffer);
     const createdAgents: AgentConfig[] = [];
@@ -466,9 +504,13 @@ export class AgentSyncService {
 
   /**
    * Import browser profiles, terminal profiles, and desktop app profiles from archive
-   * with prefixed IDs and [Imported] names.
+   * with prefixed IDs, [Imported] names, and import source tracking.
    */
-  private async importProfilesFromArchive(zip: AdmZip, importPrefix: string): Promise<void> {
+  private async importProfilesFromArchive(
+    zip: AdmZip,
+    importPrefix: string,
+    importSource: { agentId: string; importedAt: string; sourceUrl?: string }
+  ): Promise<void> {
     // Import browser profiles
     const browserEntry = zip.getEntry('defaults/browsers/browser-profiles.json');
     if (browserEntry) {
@@ -480,11 +522,12 @@ export class AgentSyncService {
             const prefixedId = `${importPrefix}${profile.id}`;
             const prefixedName = this.prefixResourceName(profile.name);
 
-            // Store browser profile with prefixed ID and name
+            // Store browser profile with prefixed ID, name, and import source
             await this.storageManager.put('browser-profiles', prefixedId, {
               ...profile,
               id: prefixedId,
               name: prefixedName,
+              importSource,
             });
           }
         }
@@ -504,11 +547,12 @@ export class AgentSyncService {
             const prefixedId = `${importPrefix}${profile.id}`;
             const prefixedName = this.prefixResourceName(profile.name);
 
-            // Store container profile with prefixed ID and name
+            // Store container profile with prefixed ID, name, and import source
             await this.storageManager.put('terminal-profiles', prefixedId, {
               ...profile,
               id: prefixedId,
               name: prefixedName,
+              importSource,
             });
           }
         }
@@ -528,11 +572,12 @@ export class AgentSyncService {
             const prefixedId = `${importPrefix}${profile.id}`;
             const prefixedName = this.prefixResourceName(profile.name);
 
-            // Store desktop app profile with prefixed ID and name
+            // Store desktop app profile with prefixed ID, name, and import source
             await this.storageManager.put('desktop-app-profiles', prefixedId, {
               ...profile,
               id: prefixedId,
               name: prefixedName,
+              importSource,
             });
           }
         }
@@ -560,6 +605,74 @@ export class AgentSyncService {
         error instanceof Error ? error.message : 'Failed to parse agents from archive'
       );
     }
+  }
+
+  /**
+   * Extract profiles from archive for preview display.
+   * Returns profiles keyed by their ID for easy lookup.
+   */
+  extractProfilesFromZip(zipBuffer: Buffer): {
+    browserProfiles: Record<string, any>;
+    terminalProfiles: Record<string, any>;
+    desktopAppProfiles: Record<string, any>;
+  } {
+    const zip = new AdmZip(zipBuffer);
+    const browserProfiles: Record<string, any> = {};
+    const terminalProfiles: Record<string, any> = {};
+    const desktopAppProfiles: Record<string, any> = {};
+
+    // Extract browser profiles
+    const browserEntry = zip.getEntry('defaults/browsers/browser-profiles.json');
+    if (browserEntry) {
+      try {
+        const profiles = JSON.parse(browserEntry.getData().toString('utf8'));
+        if (Array.isArray(profiles)) {
+          for (const profile of profiles) {
+            if (profile?.id) {
+              browserProfiles[profile.id] = profile;
+            }
+          }
+        }
+      } catch {
+        // Ignore parse errors
+      }
+    }
+
+    // Extract terminal/container profiles
+    const containerEntry = zip.getEntry('defaults/containers/container-profiles.json');
+    if (containerEntry) {
+      try {
+        const profiles = JSON.parse(containerEntry.getData().toString('utf8'));
+        if (Array.isArray(profiles)) {
+          for (const profile of profiles) {
+            if (profile?.id) {
+              terminalProfiles[profile.id] = profile;
+            }
+          }
+        }
+      } catch {
+        // Ignore parse errors
+      }
+    }
+
+    // Extract desktop app profiles
+    const desktopEntry = zip.getEntry('defaults/desktop-apps/desktop-app-profiles.json');
+    if (desktopEntry) {
+      try {
+        const profiles = JSON.parse(desktopEntry.getData().toString('utf8'));
+        if (Array.isArray(profiles)) {
+          for (const profile of profiles) {
+            if (profile?.id) {
+              desktopAppProfiles[profile.id] = profile;
+            }
+          }
+        }
+      } catch {
+        // Ignore parse errors
+      }
+    }
+
+    return { browserProfiles, terminalProfiles, desktopAppProfiles };
   }
 
   async uploadAgent(agentId: string): Promise<{
@@ -695,7 +808,19 @@ export class AgentSyncService {
     }
   }
 
-  async downloadAgent(options: RemoteAgentDownloadOptions): Promise<AgentConfig[]> {
+  /**
+   * Preview an agent from a remote URL without importing.
+   * Downloads the archive, parses it, and returns the agent configs
+   * without saving anything to disk.
+   */
+  async previewAgent(options: RemoteAgentDownloadOptions): Promise<{
+    agents: AgentConfig[];
+    profiles: {
+      browserProfiles: Record<string, any>;
+      terminalProfiles: Record<string, any>;
+      desktopAppProfiles: Record<string, any>;
+    };
+  }> {
     const trimmedUrl = options.url?.trim();
     let resolvedUrl: string | null = trimmedUrl ?? null;
 
@@ -705,6 +830,9 @@ export class AgentSyncService {
       }
       resolvedUrl = this.buildAgentArchiveUrl(options.ownerId, options.agentId);
     }
+
+    // Normalize store URLs (e.g., localhost frontend) to canonical API endpoint
+    resolvedUrl = normalizeAgentStoreUrl(resolvedUrl);
 
     // Get access token if available (for user-owned agents), but don't fail if not available
     // System-owned agents can be downloaded without auth
@@ -717,7 +845,91 @@ export class AgentSyncService {
     }
 
     const fetch = await this.fetchPromise;
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = {
+      // Explicitly request ZIP to avoid HTML page response
+      Accept: 'application/zip, application/octet-stream',
+    };
+    if (accessToken) {
+      headers['Authorization'] = `Bearer ${accessToken}`;
+    }
+
+    const response = await fetch(resolvedUrl, {
+      method: 'GET',
+      headers,
+    });
+
+    if (!response.ok) {
+      let message: string | undefined;
+      try {
+        const payload = await response.json();
+        message = payload?.message || payload?.error;
+      } catch {
+        message = await response.text();
+      }
+      throw new Error(message || 'Failed to download agent archive.');
+    }
+
+    // Validate content type before attempting to parse as ZIP
+    const contentType = response.headers.get('content-type') || '';
+    if (
+      !contentType.includes('application/zip') &&
+      !contentType.includes('application/octet-stream')
+    ) {
+      // Try to get error message from response body
+      const text = await response.text();
+      let errorMessage = 'Server returned unexpected content type';
+      try {
+        const json = JSON.parse(text);
+        errorMessage = json?.message || json?.error || errorMessage;
+      } catch {
+        if (text.length < 200) {
+          errorMessage = text || errorMessage;
+        }
+      }
+      throw new Error(
+        `${errorMessage} (expected ZIP archive, got ${contentType || 'unknown type'})`
+      );
+    }
+
+    const arrayBuffer = await response.arrayBuffer();
+    const buffer = Buffer.from(arrayBuffer);
+
+    // Parse agents and profiles from the ZIP - don't import anything
+    const agents = await this.createAgentsFromZip(buffer);
+    const profiles = this.extractProfilesFromZip(buffer);
+
+    return { agents, profiles };
+  }
+
+  async downloadAgent(options: RemoteAgentDownloadOptions): Promise<AgentConfig[]> {
+    const trimmedUrl = options.url?.trim();
+    let resolvedUrl: string | null = trimmedUrl ?? null;
+
+    if (!resolvedUrl) {
+      if (!options.ownerId || !options.agentId) {
+        throw new Error('Provide a download URL or both ownerId and agentId.');
+      }
+      resolvedUrl = this.buildAgentArchiveUrl(options.ownerId, options.agentId);
+    }
+
+    // Normalize store URLs (e.g., localhost frontend) to canonical API endpoint
+    resolvedUrl = normalizeAgentStoreUrl(resolvedUrl);
+
+    // Get access token if available (for user-owned agents), but don't fail if not available
+    // System-owned agents can be downloaded without auth
+    let accessToken: string | undefined;
+    try {
+      const authContext = await this.resolveAuthContext();
+      accessToken = authContext.accessToken;
+    } catch {
+      // No auth available - may still work for system-owned agents
+    }
+
+    const fetch = await this.fetchPromise;
+    const headers: Record<string, string> = {
+      // Explicitly request ZIP to avoid HTML page response
+      Accept: 'application/zip, application/octet-stream',
+    };
     if (accessToken) {
       headers['Authorization'] = `Bearer ${accessToken}`;
     }

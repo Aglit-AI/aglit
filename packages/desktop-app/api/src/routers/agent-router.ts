@@ -1636,6 +1636,25 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
     }
   };
 
+  const previewPublishedAgentHandler = async (req: Request, res: Response) => {
+    const { url, ownerId, agentId } = (req.body ?? {}) as {
+      url?: string;
+      ownerId?: string;
+      agentId?: string;
+    };
+    try {
+      const { agents, profiles } = await agentSyncService.previewAgent({ url, ownerId, agentId });
+      res.json({ success: true, agents, profiles });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to preview agent from public API:', error);
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to preview agent archive. Please try again.';
+      res.status(400).json({ success: false, error: message });
+    }
+  };
+
   // No dynamic agent management needed
 
   // Register all routes
@@ -1654,6 +1673,11 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       path: '/import',
       method: 'POST',
       handler: importPublishedAgentHandler,
+    },
+    {
+      path: '/preview',
+      method: 'POST',
+      handler: previewPublishedAgentHandler,
     },
     {
       path: '/',

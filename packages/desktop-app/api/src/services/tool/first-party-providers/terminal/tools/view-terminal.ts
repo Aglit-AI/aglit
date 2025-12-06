@@ -663,30 +663,50 @@ Run another command or wait for more output before calling \`view_terminal\` aga
 
     const isTruncated = fullTerminalBuffer.length > maxChars;
 
+    // Build structured response
+    const terminalState = {
+      sessionId,
+      terminalId,
+      workingDirectory: session.workingDirectory,
+      status: session.isActive ? 'active' : 'inactive',
+      executionMode: session.executionMode,
+      // Alternate screen mode (vim, emacs, less, htop, etc.)
+      alternateScreenActive: session.alternateScreenActive || false,
+      terminalTitle: session.terminalTitle || null,
+      // Output info
+      output: terminalBuffer || '',
+      outputTruncated: isTruncated,
+      outputSource: bufferSource,
+      isDelta: !isFirstView,
+      bufferEntries: history.length,
+      eventCount: events.length,
+      timestamp: viewTimestamp.toISOString(),
+    };
+
+    // Add warning hint for alternate screen mode
+    let hint: string | null = null;
+    if (session.alternateScreenActive) {
+      const app = session.terminalTitle?.toLowerCase() || '';
+      if (app.includes('vim') || app.includes('nvim')) {
+        hint = 'Terminal is in vim. Press Escape then type :q! to quit without saving, or :wq to save and quit.';
+      } else if (app.includes('emacs')) {
+        hint = 'Terminal is in emacs. Press Ctrl+X then Ctrl+C to exit.';
+      } else if (app.includes('nano')) {
+        hint = 'Terminal is in nano. Press Ctrl+X to exit.';
+      } else if (app.includes('less') || app.includes('man')) {
+        hint = 'Terminal is in a pager. Press q to exit.';
+      } else if (app.includes('htop') || app.includes('top')) {
+        hint = 'Terminal is in htop/top. Press q to exit.';
+      } else {
+        hint = 'Terminal is in alternate screen mode (full-screen app). Common exits: q, :q, Ctrl+C, Ctrl+X, Escape.';
+      }
+    }
+
     const baseResult: CallToolResult = {
       content: [
         {
           type: 'text',
-          text: `**Headless Terminal Session${isFirstView ? '' : ' (new output)'}**
-
-Session ID \`${sessionId}\` | Terminal ID \`${terminalId}\`
-Working Directory: \`${session.workingDirectory}\`
-
-**${isFirstView ? 'Full Terminal Buffer' : 'New Output Since Last View'}**${
-            isTruncated ? ` - last ${MAX_TERMINAL_OUTPUT_LABEL}` : ''
-          } _(source: ${bufferSource})_:
-
-\`\`\`
-${terminalBuffer || '(terminal is empty)'}
-\`\`\`
-
-**Session Details:**
-- **Status:** ${session.isActive ? 'Active' : 'Inactive'}
-- **Execution Mode:** ${session.executionMode}
-- **Buffer Entries:** ${history.length}
-- **Event Count:** ${events.length}
-- **Characters Returned:** ${terminalBuffer.length}${isTruncated ? ' (truncated)' : ''}
-        - **Last Updated:** ${viewTimestamp.toISOString()}`,
+          text: JSON.stringify({ ...terminalState, hint }, null, 2),
         },
       ],
       isError: false,
@@ -702,6 +722,8 @@ ${terminalBuffer || '(terminal is empty)'}
         bufferSource,
         delta: !isFirstView,
         newBytes: terminalBuffer.length,
+        alternateScreenActive: session.alternateScreenActive || false,
+        terminalTitle: session.terminalTitle,
       },
     };
 

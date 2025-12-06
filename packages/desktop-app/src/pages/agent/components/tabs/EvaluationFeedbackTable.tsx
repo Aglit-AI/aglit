@@ -11,7 +11,6 @@ interface EvaluationFeedbackTableProps {
   pageSize: number;
   onPageChange: (page: number) => void;
   onOpenDetails: (entry: EvaluationEntry) => void;
-  onViewSession: (entry: EvaluationEntry) => void;
 }
 
 export function EvaluationFeedbackTable({
@@ -22,7 +21,6 @@ export function EvaluationFeedbackTable({
   pageSize,
   onPageChange,
   onOpenDetails,
-  onViewSession,
 }: EvaluationFeedbackTableProps) {
   const totalPages = Math.ceil(totalEntries / pageSize);
   const start = (page - 1) * pageSize + 1;
@@ -31,33 +29,46 @@ export function EvaluationFeedbackTable({
   return (
     <DetailSectionCard
       title="Evaluation Feedback"
-      description="Review feedback quickly and open detailed evaluation context."
+      description="Click a row to view detailed evaluation context."
     >
       <div className="overflow-x-auto rounded-2xl border border-slate-800/60 bg-slate-950/40">
         <table className="min-w-full text-sm text-slate-200">
           <thead className="bg-slate-900/60 text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">
             <tr>
               <th className="px-4 py-3 text-left font-semibold">Feedback</th>
+              <th className="px-4 py-3 text-left font-semibold">Score</th>
               <th className="px-4 py-3 text-left font-semibold">Timestamp</th>
-              <th className="px-4 py-3 text-left font-semibold">Agent Version</th>
-              <th className="px-4 py-3 text-left font-semibold">Actions</th>
+              <th className="px-4 py-3 text-left font-semibold">Version</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800/70">
             {entries.map(entry => {
-              const canOpenSession = Boolean(entry.sessionId && entry.agentId);
               return (
                 <tr
                   key={entry.id}
-                  className="bg-transparent transition-colors hover:bg-slate-900/50"
+                  onClick={() => onOpenDetails(entry)}
+                  className="bg-transparent transition-colors hover:bg-slate-900/50 cursor-pointer"
                 >
                   <td className="px-4 py-4 align-top text-xs text-slate-100 min-w-[280px] max-w-[520px]">
                     {entry.feedback ? (
-                      <div className="line-clamp-3 leading-relaxed whitespace-pre-wrap text-slate-200">
+                      <div className="line-clamp-2 leading-relaxed whitespace-pre-wrap text-slate-200">
                         {entry.feedback}
                       </div>
                     ) : (
                       <span className="text-slate-500">No feedback provided</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-4 align-top text-xs whitespace-nowrap">
+                    {typeof entry.score === 'number' ? (
+                      <span className={`font-medium ${
+                        entry.score >= 0.7 ? 'text-emerald-400' :
+                        entry.score >= 0.4 ? 'text-amber-400' :
+                        'text-red-400'
+                      }`}>
+                        {Math.round(entry.score * 100)}%
+                      </span>
+                    ) : (
+                      <span className="text-slate-500">—</span>
                     )}
                   </td>
                   <td className="px-4 py-4 align-top text-xs text-slate-400 whitespace-nowrap">
@@ -65,23 +76,6 @@ export function EvaluationFeedbackTable({
                   </td>
                   <td className="px-4 py-4 align-top text-xs text-slate-400 whitespace-nowrap">
                     {entry.agentVersion || versionFallback || 'v1.0'}
-                  </td>
-                  <td className="px-4 py-4 align-top">
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        onClick={() => onOpenDetails(entry)}
-                        className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-1.5 text-xs font-medium text-slate-100 transition hover:border-sky-400/60 hover:text-white"
-                      >
-                        Details
-                      </button>
-                      <button
-                        onClick={() => onViewSession(entry)}
-                        disabled={!canOpenSession}
-                        className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-1.5 text-xs font-medium text-slate-100 transition hover:border-sky-400/60 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        View
-                      </button>
-                    </div>
                   </td>
                 </tr>
               );

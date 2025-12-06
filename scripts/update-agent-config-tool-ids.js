@@ -51,7 +51,6 @@ const toolIdMapping = {
   'list_agents': 'p1_system_list_agents',
   'get_agent': 'p1_system_get_agent',
   'list_tool_names': 'p1_system_list_tool_names',
-  'get_tool_details': 'p1_system_get_tool_details',
   'execute_tool': 'p1_system_execute_tool',
   'clear_evaluation': 'p1_system_clear_evaluation',
   'get_evaluation': 'p1_system_get_evaluation',

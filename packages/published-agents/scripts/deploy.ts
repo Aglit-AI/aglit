@@ -31,9 +31,10 @@ const __dirname = path.dirname(__filename);
 
 // Configuration
 const CLOUDFLARE_ACCOUNT_ID = '8ccd8a0c0c37fbe50594937c55680004';
-const USER_REGISTRY_KV_ID = '5d7cc882e6d54b7ba1e6a108e79055e7';
+const AGENT_STORE_KV_ID = 'dec161853df14bf9845976e24d824604';
 const AGENT_ARCHIVE_PREFIX = 'agent-archive:';
 const AGENT_INFO_PREFIX = 'agent-info:';
+const AGENT_INDEX_PREFIX = 'agent-index:';
 const DEFAULT_OWNER_ID = '00000000-0000-0000-0000-000000000000'; // System owner for default agents
 
 interface DeployResult {
@@ -68,7 +69,7 @@ function wranglerKVPut(key: string, value: string | Buffer, isFile = false): voi
 
     // Use wrangler to put the value with same persist path as dev server
     execSync(
-      `npx wrangler kv key put --binding USER_REGISTRY --local --persist-to .wrangler/state/dev "${key}" --path "${tempFile}"`,
+      `npx wrangler kv key put --binding AGENT_STORE --local --persist-to .wrangler/state/dev "${key}" --path "${tempFile}"`,
       { cwd: publicApiDir, stdio: 'pipe' }
     );
   } finally {
@@ -117,18 +118,28 @@ async function deployInfoToLocal(
   info: PublishableAgentInfo
 ): Promise<DeployResult> {
   const ownerId = process.env.AGLIT_USER_ID || DEFAULT_OWNER_ID;
-  const key = `${AGENT_INFO_PREFIX}${ownerId}:${agentId}`;
+  const infoKey = `${AGENT_INFO_PREFIX}${ownerId}:${agentId}`;
+  const indexKey = `${AGENT_INDEX_PREFIX}${agentId}`;
 
   try {
+    // Deploy agent info
     const infoJson = JSON.stringify(info);
-    wranglerKVPut(key, infoJson);
-    console.log(`  📄 Info key: ${key}`);
+    wranglerKVPut(infoKey, infoJson);
+    console.log(`  📄 Info key: ${infoKey}`);
+
+    // Deploy agent index (agentId -> userId mapping for store lookups)
+    const indexJson = JSON.stringify({
+      userId: ownerId,
+      publishedAt: info.uploadedAt,
+    });
+    wranglerKVPut(indexKey, indexJson);
+    console.log(`  🔑 Index key: ${indexKey}`);
 
     return {
       agentId,
       success: true,
       message: 'Info deployed to local KV via wrangler',
-      pageUrl: `http://localhost:5173/users/${ownerId}/agents/${agentId}`,
+      pageUrl: `http://localhost:7173/agents/${agentId}`,
     };
   } catch (error) {
     return {
@@ -159,7 +170,7 @@ async function deployArchiveToProduction(
   const ownerId = process.env.AGLIT_USER_ID || DEFAULT_OWNER_ID;
   const key = `${AGENT_ARCHIVE_PREFIX}${ownerId}:${agentId}`;
 
-  const url = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${USER_REGISTRY_KV_ID}/values/${encodeURIComponent(key)}`;
+  const url = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${AGENT_STORE_KV_ID}/values/${encodeURIComponent(key)}`;
 
   const metadata = {
     contentType: 'application/zip',
@@ -188,7 +199,7 @@ async function deployArchiveToProduction(
     }
 
     // Also set the metadata
-    const metadataUrl = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${USER_REGISTRY_KV_ID}/metadata/${encodeURIComponent(key)}`;
+    const metadataUrl = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${AGENT_STORE_KV_ID}/metadata/${encodeURIComponent(key)}`;
     await fetch(metadataUrl, {
       method: 'PUT',
       headers: {
@@ -234,7 +245,7 @@ async function deployInfoToProduction(
   const ownerId = process.env.AGLIT_USER_ID || DEFAULT_OWNER_ID;
   const key = `${AGENT_INFO_PREFIX}${ownerId}:${agentId}`;
 
-  const url = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${USER_REGISTRY_KV_ID}/values/${encodeURIComponent(key)}`;
+  const url = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${AGENT_STORE_KV_ID}/values/${encodeURIComponent(key)}`;
 
   const infoJson = JSON.stringify(info);
 
@@ -258,7 +269,7 @@ async function deployInfoToProduction(
     }
 
     // Also set the metadata
-    const metadataUrl = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${USER_REGISTRY_KV_ID}/metadata/${encodeURIComponent(key)}`;
+    const metadataUrl = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${AGENT_STORE_KV_ID}/metadata/${encodeURIComponent(key)}`;
     await fetch(metadataUrl, {
       method: 'PUT',
       headers: {
@@ -271,7 +282,22 @@ async function deployInfoToProduction(
       }),
     });
 
-    const pageUrl = `https://aglit.ai/u/${ownerId}/agents/${agentId}`;
+    // Deploy agent index (agentId -> userId mapping for store lookups)
+    const indexKey = `${AGENT_INDEX_PREFIX}${agentId}`;
+    const indexUrl = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${AGENT_STORE_KV_ID}/values/${encodeURIComponent(indexKey)}`;
+    await fetch(indexUrl, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${apiToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        userId: ownerId,
+        publishedAt: info.uploadedAt,
+      }),
+    });
+
+    const pageUrl = `https://store.aglit.ai/agents/${agentId}`;
 
     return {
       agentId,

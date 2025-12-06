@@ -153,9 +153,19 @@ const TOOL_PREVIEW_BLACKLIST = new Set<string>([
   'p1_desktop_list_terminals',
   'p1_desktop_open',
   'p1_browser_navigate',
-  'p1_browser_navigate_with_debugger',
+  'p1_browser-debugger_navigate',
   'p1_browser_navigate_with_network_logs',
   'p1_terminal_open_terminal',
+]);
+
+/**
+ * Tools that are completely hidden from UI. These are wrapper tools that call
+ * the internal tools/execute endpoint - the nested tools emit their own events
+ * and will appear in the timeline, so we don't need to show the wrapper.
+ */
+const HIDDEN_WRAPPER_TOOLS = new Set<string>([
+  'p1_system_execute_tool',
+  'p1_system_execute_tools',
 ]);
 
 const shouldSuppressToolPreview = (normalizedToolId?: string | null): boolean => {
@@ -1580,6 +1590,21 @@ const MessageItem = memo(
         ((message as any)?.metadata as Record<string, unknown> | undefined)?.synthetic === true
       );
     const assistantToolPlaceholder = isSyntheticAssistant && tools.length > 0;
+    // Extract tool reason from latest tool's arguments for placeholder text
+    const latestTool = assistantToolPlaceholder ? tools[tools.length - 1] : null;
+    const latestToolReason = latestTool?.arguments
+      ? (latestTool.arguments as Record<string, unknown>)?.x_aglit_ai_tool_reason ||
+        (latestTool.arguments as Record<string, unknown>)?.toolReason
+      : null;
+    const assistantToolPlaceholderText = (() => {
+      if (typeof latestToolReason === 'string' && latestToolReason.trim()) {
+        const text = latestToolReason.trim();
+        return text.charAt(0).toUpperCase() + text.slice(1);
+      }
+      return 'Working with tools…';
+    })();
+    // Glow for tool placeholder when session is active (synthetic messages only exist during active tool execution)
+    const shouldGlowToolPlaceholder = assistantToolPlaceholder && isSessionActive;
     const userLines =
       isUserMessage && typeof messageText === 'string' ? messageText.split(/\r?\n/) : [];
     const totalUserLines = userLines.length;
@@ -1655,6 +1680,11 @@ const MessageItem = memo(
       const seen = new Set<string>();
       return tools.filter((tool, toolIdx) => {
         if (!tool) {
+          return false;
+        }
+        // Hide wrapper tools - their nested tools will appear separately
+        const toolId = tool.toolId || tool.toolName;
+        if (typeof toolId === 'string' && HIDDEN_WRAPPER_TOOLS.has(toolId)) {
           return false;
         }
         const key = resolveToolExecutionKey(
@@ -1773,7 +1803,9 @@ const MessageItem = memo(
               }}
             >
               {assistantToolPlaceholder ? (
-                <div className="text-slate-300 text-sm italic">Working with tools…</div>
+                <div className={`text-sm italic ${shouldGlowToolPlaceholder ? 'assistant-text-glow' : 'text-slate-300'}`}>
+                  {assistantToolPlaceholderText}
+                </div>
               ) : truncateToOneLine ? (
                 <div
                   className={`overflow-hidden whitespace-nowrap text-clip ${

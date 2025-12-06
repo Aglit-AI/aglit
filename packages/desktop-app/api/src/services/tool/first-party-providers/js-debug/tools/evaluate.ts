@@ -10,7 +10,7 @@ export class EvaluateJsDebugExpressionTool extends BaseJsDebugTool {
   }
 
   get id(): string {
-    return 'p1_js_debug_evaluate';
+    return 'p1_code-debugger_evaluate';
   }
 
   get description(): string {

@@ -22,6 +22,7 @@ import {
   removePersistedInvocationsForSession,
   removeSubscriber,
   setActiveSessionsChangeCallback,
+  setSessionAutoApproveTools,
   waitForSessionCompletion,
   type ActiveSessionsChangeReason,
 } from '../services/chat/chat-orchestrator-service';
@@ -457,6 +458,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       );
 
       await updateSessionAgentMode(sessionPath, { autoApproveTools });
+
+      // Update in-memory cache for active sessions (fast path for tool approval checks)
+      setSessionAutoApproveTools(sessionId, autoApproveTools);
 
       // Emit event to session to notify listeners of the change
       emitEventToSession(sessionId, {

@@ -15,11 +15,11 @@ export class DebuggerEvaluateTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return 'p1_browser_debugger_evaluate';
+    return 'p1_browser-debugger_evaluate';
   }
 
   get name(): string {
-    return 'p1_browser_debugger_evaluate';
+    return 'p1_browser-debugger_evaluate';
   }
 
   get description(): string {

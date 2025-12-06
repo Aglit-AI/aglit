@@ -38,15 +38,15 @@ interface ImageAnalysisArgs {
 
 export class ImageAnalysisTool {
   get name(): string {
-    return 'p1_system_image_analyze';
+    return 'p1_file_analyze';
   }
 
   get id(): string {
-    return 'p1_system_image_analyze';
+    return 'p1_file_analyze';
   }
 
   get displayName(): string {
-    return 'Analyze File';
+    return 'Analyze Image';
   }
 
   get description(): string {
@@ -58,7 +58,7 @@ export class ImageAnalysisTool {
   }
 
   get categories(): string[] {
-    return ['Vision', 'Images', 'Analysis'];
+    return ['File', 'Vision', 'Images', 'Analysis'];
   }
 
   get providerId(): string {
@@ -225,7 +225,7 @@ export class ImageAnalysisTool {
 
       const provider = (agentConfig.provider as Provider | undefined) ?? 'claude';
       const sessionPath = this.ensureSessionPath(agentId, sessionId);
-      const model = resolveModelForSession(agentConfig, sessionPath);
+      const model = await resolveModelForSession(agentConfig, sessionPath);
 
       // Prepare and compress the image to fit within TARGET_IMAGE_BYTES (50KB)
       const preparedImage = await prepareImageAttachment(filePath);
@@ -374,7 +374,7 @@ export class ImageAnalysisTool {
   }): string {
     const sections: string[] = [];
     sections.push(
-      'You are being invoked via `p1_system_image_analyze`. Use the embedded image data below to answer the user query. ' +
+      'You are being invoked via `p1_file_analyze`. Use the embedded image data below to answer the user query. ' +
         'If the information is insufficient, explicitly say so.'
     );
     sections.push(`User query:\n${params.query}`);

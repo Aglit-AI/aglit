@@ -1,4 +1,4 @@
-import { AgentToolContext, CallToolResult, ExtendedJSONSchema, MCPTool } from '@aglit-ai/types';
+import { AgentToolContext, CallToolResult, ExtendedJSONSchema, MCPTool, Provider } from '@aglit-ai/types';
 
 /**
  * Standard tool representation returned by provider services.
@@ -53,6 +53,10 @@ export type ToolExecutionContext = {
   toolDisplayName?: string;
   /** Tool ID being executed */
   toolId?: string;
+  /** Provider used for this session (e.g., 'claude', 'codex', 'gemini') */
+  provider?: Provider;
+  /** Model used for this session */
+  model?: string;
 };
 
 export interface ToolExecutionParams {

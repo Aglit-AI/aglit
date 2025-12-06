@@ -158,10 +158,25 @@ const OverviewTab = memo(function OverviewTab({ stream }: { stream: LiveStream }
 });
 
 /**
- * Tools/Annotations tab content.
+ * Tools/Annotations tab content - shows aggregated tool counts similar to session settings.
  */
 const ToolsTab = memo(function ToolsTab({ stream }: { stream: LiveStream }) {
   const annotations = stream.annotations ?? [];
+
+  // Aggregate annotations by action type
+  const toolSummary = useMemo(() => {
+    const counts = new Map<string, { action: string; count: number }>();
+    for (const annotation of annotations) {
+      const action = annotation.action || 'unknown';
+      const existing = counts.get(action);
+      if (existing) {
+        existing.count++;
+      } else {
+        counts.set(action, { action, count: 1 });
+      }
+    }
+    return Array.from(counts.values()).sort((a, b) => b.count - a.count);
+  }, [annotations]);
 
   if (annotations.length === 0) {
     return (
@@ -172,49 +187,106 @@ const ToolsTab = memo(function ToolsTab({ stream }: { stream: LiveStream }) {
   }
 
   return (
-    <div className="space-y-3 max-h-[400px] overflow-y-auto">
-      {annotations.map((annotation, idx) => (
-        <div
-          key={`${annotation.timestamp}-${idx}`}
-          className="p-3 rounded-lg bg-slate-800/50 border border-slate-700/50"
-        >
-          <div className="flex items-start justify-between mb-2">
-            <span className="text-xs text-slate-400">
-              {new Date(annotation.timestamp).toLocaleTimeString()}
-            </span>
-            {annotation.action && (
-              <span className="px-2 py-0.5 text-xs rounded bg-sky-900/50 text-sky-300 border border-sky-700/50">
-                {annotation.action}
+    <div className="space-y-4">
+      {/* Tool summary - similar to session settings */}
+      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70">
+        <ul className="divide-y divide-slate-800/70">
+          {toolSummary.map(item => (
+            <li key={item.action} className="flex items-center justify-between px-3 py-2">
+              <div className="flex items-center gap-2.5">
+                <div className="h-5 w-5 rounded bg-slate-700/60 flex items-center justify-center">
+                  <svg
+                    className="h-3 w-3 text-slate-400"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
+                    />
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+                    />
+                  </svg>
+                </div>
+                <span className="font-semibold text-slate-100 capitalize">{item.action}</span>
+              </div>
+              <span className="text-xs text-slate-400">
+                {item.count} run{item.count === 1 ? '' : 's'}
               </span>
-            )}
-          </div>
-          {annotation.toolReason && (
-            <p className="text-sm text-slate-200 mb-2">{annotation.toolReason}</p>
-          )}
-          {'coordinates' in annotation && annotation.coordinates && (
-            <div className="text-xs text-slate-400 font-mono">
-              Coordinates: ({annotation.coordinates.x}, {annotation.coordinates.y})
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      {/* Recent annotations detail list */}
+      <div>
+        <h4 className="text-xs text-slate-400 uppercase tracking-wide mb-2">
+          Recent Actions ({Math.min(5, annotations.length)} of {annotations.length})
+        </h4>
+        <div className="space-y-2 max-h-[200px] overflow-y-auto">
+          {annotations.slice(-5).reverse().map((annotation, idx) => (
+            <div
+              key={`${annotation.timestamp}-${idx}`}
+              className="p-2 rounded-lg bg-slate-800/30 border border-slate-700/30"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-slate-300 capitalize">
+                  {annotation.action || 'Action'}
+                </span>
+                <span className="text-xs text-slate-500">
+                  {new Date(annotation.timestamp).toLocaleTimeString()}
+                </span>
+              </div>
+              {annotation.toolReason && (
+                <p className="text-xs text-slate-400 mt-1 line-clamp-2">{annotation.toolReason}</p>
+              )}
             </div>
-          )}
+          ))}
         </div>
-      ))}
+      </div>
     </div>
   );
 });
 
 /**
- * Frames tab content with pagination.
+ * Frames tab content with 3-image preview grid.
  */
 const FramesTab = memo(function FramesTab({ stream }: { stream: LiveStream }) {
   const frames = stream.frames ?? [];
   const [page, setPage] = useState(0);
-  const pageSize = 10;
+  const pageSize = 3; // Show 3 frames at a time as image previews
   const totalPages = Math.ceil(frames.length / pageSize);
 
   const pageFrames = useMemo(() => {
     const start = page * pageSize;
     return frames.slice(start, start + pageSize);
   }, [frames, page]);
+
+  // Get current URL from stream frames if available (for browser streams)
+  const currentUrl = useMemo(() => {
+    // Check the latest frame for URL info
+    for (let i = frames.length - 1; i >= 0; i--) {
+      const frame = frames[i];
+      if (frame && 'url' in frame && typeof frame.url === 'string') {
+        return frame.url;
+      }
+    }
+    // For browser streams, check windowName which may contain the URL or page title
+    if (stream.appId === 'browser' && stream.windowName) {
+      // If windowName looks like a URL, use it
+      if (stream.windowName.startsWith('http')) {
+        return stream.windowName;
+      }
+    }
+    return null;
+  }, [frames, stream.appId, stream.windowName]);
 
   if (frames.length === 0) {
     return (
@@ -226,11 +298,70 @@ const FramesTab = memo(function FramesTab({ stream }: { stream: LiveStream }) {
 
   return (
     <div>
+      {/* Current URL display */}
+      {currentUrl && (
+        <div className="mb-4 p-3 rounded-lg bg-slate-800/50 border border-slate-700/50">
+          <div className="text-xs text-slate-400 mb-1">Current URL</div>
+          <a
+            href={currentUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-sm text-sky-400 hover:text-sky-300 font-mono break-all"
+          >
+            {currentUrl}
+          </a>
+        </div>
+      )}
+
+      {/* Image previews - 3 at a time */}
+      <div className="grid grid-cols-3 gap-2 mb-4">
+        {pageFrames.map((frame, idx) => {
+          const globalIdx = page * pageSize + idx;
+          const frameSrc =
+            'src' in frame && typeof frame.src === 'string' ? frame.src : null;
+          const framePath =
+            'path' in frame && typeof frame.path === 'string' ? frame.path : null;
+          const imageSrc = frameSrc || framePath;
+
+          return (
+            <div
+              key={`${frame.timestamp}-${globalIdx}`}
+              className="relative aspect-video rounded-lg overflow-hidden border border-slate-700/50 bg-slate-900"
+            >
+              {imageSrc ? (
+                <img
+                  src={imageSrc.startsWith('file://') ? imageSrc : imageSrc}
+                  alt={`Frame ${globalIdx + 1}`}
+                  className="w-full h-full object-cover"
+                  onError={e => {
+                    (e.target as HTMLImageElement).style.display = 'none';
+                  }}
+                />
+              ) : (
+                <div className="flex items-center justify-center h-full text-slate-600 text-xs">
+                  No preview
+                </div>
+              )}
+              <div className="absolute bottom-0 left-0 right-0 px-2 py-1 bg-slate-900/80 text-xs text-slate-300">
+                #{globalIdx + 1} · {new Date(frame.timestamp).toLocaleTimeString()}
+              </div>
+            </div>
+          );
+        })}
+        {/* Fill empty slots if less than 3 frames on current page */}
+        {pageFrames.length < 3 &&
+          Array.from({ length: 3 - pageFrames.length }).map((_, i) => (
+            <div
+              key={`empty-${i}`}
+              className="aspect-video rounded-lg border border-slate-800/30 bg-slate-900/30"
+            />
+          ))}
+      </div>
+
       {/* Pagination controls */}
-      <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-700">
+      <div className="flex items-center justify-between pt-3 border-t border-slate-700">
         <span className="text-sm text-slate-400">
-          Showing {page * pageSize + 1}–{Math.min((page + 1) * pageSize, frames.length)} of{' '}
-          {frames.length} frames
+          {frames.length} frame{frames.length === 1 ? '' : 's'} total
         </span>
         <div className="flex items-center gap-2">
           <button
@@ -242,7 +373,7 @@ const FramesTab = memo(function FramesTab({ stream }: { stream: LiveStream }) {
             <ChevronLeft className="h-4 w-4" />
           </button>
           <span className="text-sm text-slate-300 min-w-[60px] text-center">
-            {page + 1} / {totalPages}
+            {page + 1} / {Math.max(1, totalPages)}
           </span>
           <button
             type="button"
@@ -253,47 +384,6 @@ const FramesTab = memo(function FramesTab({ stream }: { stream: LiveStream }) {
             <ChevronRight className="h-4 w-4" />
           </button>
         </div>
-      </div>
-
-      {/* Frame list */}
-      <div className="space-y-2 max-h-[350px] overflow-y-auto">
-        {pageFrames.map((frame, idx) => {
-          const globalIdx = page * pageSize + idx;
-          return (
-            <div
-              key={`${frame.timestamp}-${globalIdx}`}
-              className="p-3 rounded-lg bg-slate-800/50 border border-slate-700/50"
-            >
-              <div className="flex items-start justify-between mb-2">
-                <span className="text-xs font-medium text-slate-300">Frame #{globalIdx + 1}</span>
-                <span className="text-xs text-slate-400">
-                  {new Date(frame.timestamp).toLocaleTimeString()}
-                </span>
-              </div>
-              <div className="flex items-center gap-2 mb-2">
-                <span className="px-2 py-0.5 text-xs rounded bg-slate-700 text-slate-300">
-                  {frame.type}
-                </span>
-                {'format' in frame && typeof frame.format === 'string' && frame.format && (
-                  <span className="px-2 py-0.5 text-xs rounded bg-slate-700/50 text-slate-400">
-                    {frame.format}
-                  </span>
-                )}
-              </div>
-              {'src' in frame && typeof frame.src === 'string' && frame.src && (
-                <div className="text-xs text-slate-400 font-mono truncate" title={frame.src}>
-                  {frame.src.length > 80 ? frame.src.slice(0, 80) + '…' : frame.src}
-                </div>
-              )}
-              {'text' in frame && typeof frame.text === 'string' && frame.text && (
-                <div className="text-xs text-slate-400 font-mono mt-1 max-h-[60px] overflow-hidden">
-                  {frame.text.slice(0, 200)}
-                  {frame.text.length > 200 ? '…' : ''}
-                </div>
-              )}
-            </div>
-          );
-        })}
       </div>
     </div>
   );

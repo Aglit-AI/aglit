@@ -188,6 +188,19 @@ export interface AgentAccessControl {
 }
 
 /**
+ * Tracks the source of an imported resource (agent, profile, tool).
+ * When present, indicates the resource was imported from an external source.
+ */
+export interface ImportSource {
+  /** Original resource ID from the source */
+  agentId: string;
+  /** ISO timestamp when the resource was imported */
+  importedAt: string;
+  /** Original URL from which the resource was imported */
+  sourceUrl?: string;
+}
+
+/**
  * API credential issued for a given agent.
  */
 export interface ApiKey {
@@ -286,14 +299,7 @@ export interface AgentConfig
    * Tracks the source of an imported agent. When present, indicates the agent was
    * imported from an external source (store or another user's published agent).
    */
-  importSource?: {
-    /** Original agent ID from the source */
-    agentId: string;
-    /** ISO timestamp when the agent was imported */
-    importedAt: string;
-    /** Original URL from which the agent was imported */
-    sourceUrl?: string;
-  };
+  importSource?: ImportSource;
 }
 
 // Helper functions for managing the consolidated structure

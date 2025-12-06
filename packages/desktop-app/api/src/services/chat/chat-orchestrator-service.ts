@@ -23,6 +23,10 @@ import {
 } from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
 import { appendSessionContext, readSessionConfig } from './chat-history-service';
+import {
+  loadConversationHistory,
+  formatConversationHistory,
+} from '../tool/first-party-providers/system/tools/chat-history-service';
 
 import { WindowRecordingService } from '../core/window/window-recording-service';
 import { DesktopService } from '../core/desktop-automation-service';
@@ -33,6 +37,7 @@ import { LiveStreamControllerService } from '../live-stream/live-stream-controll
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
 import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-service';
+import { EvaluationStorageService } from '../agent/evaluation-storage-service';
 import type { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import type {
@@ -98,6 +103,7 @@ interface ProviderInvocationRegistryEntry {
   agentName?: string;
   title?: string;
   provider?: string;
+  model?: string;
   /** True if p1_system_finalize_task was called during this session */
   finalized?: boolean;
   /** True when session is waiting for user approval (tool or permission) */
@@ -106,6 +112,10 @@ interface ProviderInvocationRegistryEntry {
   thinkingChainCount?: number;
   /** Maximum thinking chain length configured for this agent */
   maxThinkingChain?: number | null;
+  /** Agent mode: auto-approve tools without user confirmation */
+  autoApproveTools?: boolean;
+  /** Count of tools executed during this session */
+  toolsUsedCount?: number;
 }
 
 const activeProviderInvocations = new Map<string, ProviderInvocationRegistryEntry>();
@@ -115,8 +125,20 @@ const lastToolEventSignature = new Map<string, string>();
 // These should not trigger push notifications
 const userCancelledSessions = new Set<string>();
 
+// Track sessions that were properly finalized (called p1_system_finalize_task)
+// If a session exits without finalizing, we should restart it
+const finalizedSessions = new Set<string>();
+
+// Track how many times we've restarted a session to steer it to finalize
+// Max 3 attempts before giving up
+const sessionRestartAttempts = new Map<string, number>();
+const MAX_FINALIZE_RESTART_ATTEMPTS = 3;
+
 // Maximum entries to keep in userCancelledSessions to prevent memory leaks
 const MAX_CANCELLED_SESSIONS = 1000;
+
+// Maximum entries to keep in finalizedSessions to prevent memory leaks
+const MAX_FINALIZED_SESSIONS = 1000;
 
 // Callback for when active sessions change
 export type ActiveSessionsChangeReason = 'session-start' | 'session-end' | 'session-refresh';
@@ -641,6 +663,40 @@ export function killProviderInvocation(
       entry.subscribers.clear();
     }
 
+    // Submit evaluation with score 0 if session wasn't finalized
+    if (!entry.finalized && entry.agentId) {
+      const sessionDurationMs = Date.now() - entry.startTime;
+      const sessionDurationSeconds = Math.round(sessionDurationMs / 1000);
+
+      try {
+        const evaluationService = container.resolve(EvaluationStorageService);
+        void evaluationService.submitEvaluation(
+          entry.agentId,
+          'Session stopped by user before completion',
+          {
+            summary: 'Session stopped by user',
+            agentId: entry.agentId,
+            sessionId: entry.sessionId,
+            provider: entry.provider,
+            model: entry.model,
+            overallScore: 0,
+            stoppedByUser: true,
+            sessionDurationSeconds,
+            thinkingChainCount: entry.thinkingChainCount ?? 0,
+            toolsUsedCount: entry.toolsUsedCount ?? 0,
+          }
+        );
+        console.log(
+          `📊 [ProviderInvocationRegistry] Submitted evaluation (score=0) for stopped session ${entry.sessionId}`
+        );
+      } catch (evalError) {
+        console.warn(
+          '⚠️ [ProviderInvocationRegistry] Failed to submit evaluation for stopped session:',
+          evalError
+        );
+      }
+    }
+
     if (typeof terminate === 'function') {
       terminate(signal);
     }
@@ -883,6 +939,50 @@ export function setSessionPendingApproval(sessionId: string, hasPendingApproval:
 }
 
 /**
+ * Set the autoApproveTools (agent mode) status for a session.
+ * When true, tools are auto-executed without user approval.
+ *
+ * @param sessionId - The session identifier
+ * @param autoApproveTools - Whether to auto-approve tools
+ * @returns true if the session was found and updated
+ */
+export function setSessionAutoApproveTools(sessionId: string, autoApproveTools: boolean): boolean {
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId === sessionId) {
+      if (entry.autoApproveTools === autoApproveTools) {
+        return true; // No change needed
+      }
+      entry.autoApproveTools = autoApproveTools;
+      console.log(
+        `🤖 [ChatOrchestratorService] Session ${sessionId} autoApproveTools set to ${autoApproveTools}`
+      );
+      return true;
+    }
+  }
+  // Session not found - may not be active yet
+  console.log(
+    `ℹ️ [ChatOrchestratorService] setSessionAutoApproveTools: session ${sessionId} not in active registry`
+  );
+  return false;
+}
+
+/**
+ * Get the autoApproveTools (agent mode) status for a session.
+ * Returns undefined if the session is not found in the active registry.
+ *
+ * @param sessionId - The session identifier
+ * @returns true/false if found, undefined if session not in active registry
+ */
+export function getSessionAutoApproveTools(sessionId: string): boolean | undefined {
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId === sessionId) {
+      return entry.autoApproveTools;
+    }
+  }
+  return undefined;
+}
+
+/**
  * Mark a session as properly finalized (p1_system_finalize_task was called).
  * Sessions that end without being finalized may be auto-continued.
  */
@@ -971,6 +1071,32 @@ export function getThinkingChainCount(sessionId: string): number {
   for (const entry of activeProviderInvocations.values()) {
     if (entry.sessionId === sessionId) {
       return entry.thinkingChainCount ?? 0;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Increment and return the tools used count for a session.
+ */
+export function incrementToolsUsedCount(sessionId: string): number {
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId === sessionId) {
+      const newCount = (entry.toolsUsedCount ?? 0) + 1;
+      entry.toolsUsedCount = newCount;
+      return newCount;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Get the current tools used count for a session.
+ */
+export function getToolsUsedCount(sessionId: string): number {
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId === sessionId) {
+      return entry.toolsUsedCount ?? 0;
     }
   }
   return 0;
@@ -1163,6 +1289,12 @@ export function emitEventToSession(
     return false;
   }
 
+  // Track session_finalized events to know if the session properly finalized
+  if (event.type === 'session_finalized') {
+    markSessionAsFinalized(sessionId);
+    console.log(`🏁 [ChatOrchestratorService] Session ${sessionId} marked as properly finalized`);
+  }
+
   // Try direct lookup by sessionId as key first
   const directEntry = activeProviderInvocations.get(sessionId);
   if (directEntry) {
@@ -1230,6 +1362,59 @@ export function wasSessionUserCancelled(sessionId: string): boolean {
  */
 export function clearUserCancelledFlag(sessionId: string): void {
   userCancelledSessions.delete(sessionId);
+}
+
+/**
+ * Mark a session as properly finalized (p1_system_finalize_task was called).
+ */
+export function markSessionAsFinalized(sessionId: string): void {
+  // Prevent memory leaks by limiting the set size
+  if (finalizedSessions.size >= MAX_FINALIZED_SESSIONS) {
+    // Remove oldest entries (first added)
+    const iterator = finalizedSessions.values();
+    for (let i = 0; i < 100; i++) {
+      const next = iterator.next();
+      if (next.done) break;
+      finalizedSessions.delete(next.value);
+    }
+  }
+  finalizedSessions.add(sessionId);
+  // Clean up restart attempts since finalization was successful
+  sessionRestartAttempts.delete(sessionId);
+}
+
+/**
+ * Check if a session was properly finalized.
+ */
+export function wasSessionFinalized(sessionId: string): boolean {
+  return finalizedSessions.has(sessionId);
+}
+
+/**
+ * Clear finalization tracking for a session.
+ */
+export function clearFinalizedFlag(sessionId: string): void {
+  finalizedSessions.delete(sessionId);
+  sessionRestartAttempts.delete(sessionId);
+}
+
+/**
+ * Get and increment the restart attempt count for a session.
+ * Returns the current attempt number (1-indexed).
+ */
+export function getAndIncrementRestartAttempts(sessionId: string): number {
+  const current = sessionRestartAttempts.get(sessionId) || 0;
+  const next = current + 1;
+  sessionRestartAttempts.set(sessionId, next);
+  return next;
+}
+
+/**
+ * Check if we should attempt to restart a session that exited without finalizing.
+ */
+export function shouldRestartForFinalization(sessionId: string): boolean {
+  const attempts = sessionRestartAttempts.get(sessionId) || 0;
+  return attempts < MAX_FINALIZE_RESTART_ATTEMPTS;
 }
 
 export async function waitForSessionCompletion(
@@ -1817,11 +2002,138 @@ export class ChatOrchestratorService {
       console.log(
         `[ChatOrchestratorService] Process for session ${sessionId} exited (code=${code}, signal=${signal})`
       );
-      // Ensure the session is removed from the active registry so the frontend updates (hides stop button)
-      for (const [streamId, entry] of activeProviderInvocations.entries()) {
-        if (entry.sessionId === sessionId || (handle.pid && entry.pid === handle.pid)) {
-          unregisterProviderInvocation(streamId);
+
+      // Check if session exited cleanly (code 0) but without calling finalize tool
+      // If so, restart to steer the agent to finalize properly (max 3 attempts)
+      // IMPORTANT: Check this BEFORE unregistering so the session stays active during recovery
+      const shouldRestart =
+        code === 0 &&
+        !wasSessionFinalized(sessionId) &&
+        !wasSessionUserCancelled(sessionId) &&
+        shouldRestartForFinalization(sessionId);
+
+      // Only unregister the session if we're NOT going to restart
+      // This keeps the session marked as active during recovery so the frontend shows the correct state
+      if (!shouldRestart) {
+        for (const [streamId, entry] of activeProviderInvocations.entries()) {
+          if (entry.sessionId === sessionId || (handle.pid && entry.pid === handle.pid)) {
+            unregisterProviderInvocation(streamId);
+          }
         }
+      }
+
+      if (shouldRestart) {
+        const attemptNumber = getAndIncrementRestartAttempts(sessionId);
+        console.log(
+          `⚠️ [ChatOrchestratorService] Session ${sessionId} exited without calling finalize tool. ` +
+            `Restarting to steer agent to finalize (attempt ${attemptNumber}/${MAX_FINALIZE_RESTART_ATTEMPTS})`
+        );
+
+        // Restart with a continuation prompt that includes conversation history
+        // This is critical for Gemini which doesn't have a --resume flag like Claude
+        const continuationMessage =
+          `CRITICAL: You exited without calling p1_system_finalize_task. ` +
+          `This is attempt ${attemptNumber} of ${MAX_FINALIZE_RESTART_ATTEMPTS} to complete properly. ` +
+          `You MUST call p1_system_finalize_task with your finalMessage, summary, feedback, and overallScore ` +
+          `before ending. Review what you accomplished and provide a proper finalization. ` +
+          `If you cannot finalize, explain why in the finalMessage.`;
+
+        // Restart the invocation asynchronously
+        setImmediate(async () => {
+          try {
+            // Unregister the OLD session entry now, right before starting the new one
+            // This ensures the session appears continuously active from the frontend's perspective
+            // (we kept it registered until now to avoid a gap where the session looked inactive)
+            for (const [streamId, entry] of activeProviderInvocations.entries()) {
+              if (entry.sessionId === sessionId || (handle.pid && entry.pid === handle.pid)) {
+                unregisterProviderInvocation(streamId);
+              }
+            }
+
+            // Load and format conversation history so the agent has context
+            const history = loadConversationHistory({ agentId, sessionId, limit: 50 });
+            const historyText = formatConversationHistory(history);
+
+            // Build full prompt with history for providers that need it (like Gemini)
+            // Claude handles this via --resume, but we include history for other providers
+            const fullPrompt =
+              `[Session Recovery - Previous Conversation Context]\n\n` +
+              `${historyText}\n\n` +
+              `[Current Task]\n\n` +
+              `${continuationMessage}`;
+
+            await this.startInvocation({
+              provider,
+              agentId,
+              sessionId,
+              sessionPath,
+              prompt: fullPrompt,
+              model: request.model,
+              agentConfig,
+              providerArgs: request.providerArgs,
+              additionalEnv: request.additionalEnv,
+              workingDirectory: request.workingDirectory,
+            });
+            console.log(
+              `✅ [ChatOrchestratorService] Restarted session ${sessionId} for finalization steering`
+            );
+          } catch (error) {
+            console.error(
+              `❌ [ChatOrchestratorService] Failed to restart session ${sessionId} for finalization:`,
+              error
+            );
+            // Emit session_stop since we couldn't restart
+            emitEventToSession(sessionId, {
+              type: 'session_stop',
+              success: false,
+              reason: 'Failed to restart for finalization',
+              sessionId,
+              agentId,
+            });
+            clearFinalizedFlag(sessionId);
+          }
+        });
+      } else if (code === 0 && !wasSessionFinalized(sessionId) && !wasSessionUserCancelled(sessionId)) {
+        console.warn(
+          `⚠️ [ChatOrchestratorService] Session ${sessionId} exited without finalizing ` +
+            `(max restart attempts reached)`
+        );
+        // Emit session_stop since we've exhausted restart attempts
+        emitEventToSession(sessionId, {
+          type: 'session_stop',
+          success: false,
+          reason: 'Exited without finalizing (max restart attempts reached)',
+          sessionId,
+          agentId,
+        });
+        // Clean up tracking data
+        clearFinalizedFlag(sessionId);
+      } else if (code === 0 && wasSessionFinalized(sessionId)) {
+        // Session properly finalized - emit session_stop to close the UI
+        console.log(`✅ [ChatOrchestratorService] Session ${sessionId} properly finalized`);
+        emitEventToSession(sessionId, {
+          type: 'session_stop',
+          success: true,
+          sessionId,
+          agentId,
+        });
+        clearFinalizedFlag(sessionId);
+      } else if (code !== 0 || signal) {
+        // Abnormal exit (non-zero code or killed by signal) - emit session_stop
+        console.warn(
+          `⚠️ [ChatOrchestratorService] Session ${sessionId} exited abnormally ` +
+            `(code=${code}, signal=${signal})`
+        );
+        emitEventToSession(sessionId, {
+          type: 'session_stop',
+          success: false,
+          exitCode: code,
+          signal,
+          sessionId,
+          agentId,
+          reason: signal ? `Terminated by signal: ${signal}` : `Exited with code: ${code}`,
+        });
+        clearFinalizedFlag(sessionId);
       }
     });
 

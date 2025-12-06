@@ -8,9 +8,8 @@ import {
   deriveProviderMetadata,
 } from '../../tool-provider-types';
 import { BaseContainerBuilderTool } from './base-container-builder-tool';
+import { CreateOrUpdateContainerProfileTool } from './tools/create-or-update-container-profile';
 import { GetContainerProfileTool } from './tools/get-container-profile';
-import { UpdateContainerProfileTool } from './tools/update-container-profile';
-import { CreateContainerProfileTool } from './tools/create-container-profile';
 
 const ensureObjectSchema = (
   schema?: ExtendedJSONSchema
@@ -39,8 +38,7 @@ export class ContainerBuilderProvider {
   ) {
     this.registerTools([
       GetContainerProfileTool,
-      UpdateContainerProfileTool,
-      CreateContainerProfileTool,
+      CreateOrUpdateContainerProfileTool,
     ]);
   }
 

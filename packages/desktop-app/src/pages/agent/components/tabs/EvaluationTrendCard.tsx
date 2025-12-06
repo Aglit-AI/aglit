@@ -2,6 +2,7 @@ import {
   CartesianGrid,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -10,31 +11,69 @@ import {
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 
+interface VersionChangePoint {
+  x: number;
+  date: string;
+  dateLabel: string;
+  version: string;
+}
+
 interface EvaluationTrendCardProps {
   agentName: string;
   chartData: Record<string, any>[];
-  uniqueVersions: string[];
-  versionColors: Record<string, string>;
+  uniqueProviderModels: string[];
+  providerModelColors: Record<string, string>;
+  versionChangePoints: VersionChangePoint[];
+  timeRange: '7d' | '30d' | '90d' | 'all';
+  onTimeRangeChange: (range: '7d' | '30d' | '90d' | 'all') => void;
 }
+
+const timeRangeLabels: Record<string, string> = {
+  '7d': '7 Days',
+  '30d': '30 Days',
+  '90d': '90 Days',
+  'all': 'All Time',
+};
 
 export function EvaluationTrendCard({
   agentName,
   chartData,
-  uniqueVersions,
-  versionColors,
+  uniqueProviderModels,
+  providerModelColors,
+  versionChangePoints,
+  timeRange,
+  onTimeRangeChange,
 }: EvaluationTrendCardProps) {
   return (
     <DetailSectionCard
       title="Weighted Average Score"
       description={`A weighted score between 1-100 for ${agentName} based on recent evaluations.`}
+      headerRight={
+        <div className="flex items-center gap-1 rounded-lg border border-neutral-200 dark:border-neutral-700 p-0.5">
+          {(['7d', '30d', '90d', 'all'] as const).map(range => (
+            <button
+              key={range}
+              type="button"
+              onClick={() => onTimeRangeChange(range)}
+              className={`px-2 py-1 text-xs rounded-md transition-colors ${
+                timeRange === range
+                  ? 'bg-neutral-200 dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 font-medium'
+                  : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100'
+              }`}
+            >
+              {timeRangeLabels[range]}
+            </button>
+          ))}
+        </div>
+      }
     >
-      <div className="relative h-32">
+      <div className="relative h-40">
         {chartData.length > 0 ? (
           <ResponsiveContainer width="100%" height="100%">
             <LineChart
               data={chartData}
               margin={{
-                top: 5,
+                top: 10,
                 right: 10,
                 left: 15,
                 bottom: 5,
@@ -73,31 +112,45 @@ export function EvaluationTrendCard({
                   payload,
                 }: {
                   active?: boolean;
-                  payload?: ReadonlyArray<{ payload: Record<string, string | number> }>;
+                  payload?: ReadonlyArray<{ payload: Record<string, any> }>;
                 }) => {
                   if (active && payload && payload.length) {
-                    const data = payload[0].payload as Record<string, string | number>;
-                    const activeVersion = uniqueVersions.find(
-                      version => data[`score_${version.replace(/\./g, '_')}`] !== undefined
+                    const data = payload[0].payload as Record<string, any>;
+                    const activeProviderModel = uniqueProviderModels.find(
+                      pm => data[`score_${pm.replace(/[.\/]/g, '_')}`] !== undefined
                     );
 
-                    if (!activeVersion) return null;
+                    if (!activeProviderModel) return null;
 
-                    const score = data[`score_${activeVersion.replace(/\./g, '_')}`];
-                    const actualScore = data[`actualScore_${activeVersion.replace(/\./g, '_')}`];
+                    const score = data[`score_${activeProviderModel.replace(/[.\/]/g, '_')}`];
+                    const actualScore = data[`actualScore_${activeProviderModel.replace(/[.\/]/g, '_')}`];
+                    const providers = data.providers as string[] | undefined;
+                    const models = data.models as string[] | undefined;
 
                     return (
-                      <div className="bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-lg p-3 shadow-lg">
+                      <div className="bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-lg p-3 shadow-lg max-w-xs">
                         <p className="text-xs font-medium text-neutral-900 dark:text-neutral-100">
                           Day #{data.reportNumber}
                         </p>
                         <p className="text-xs text-neutral-600 dark:text-neutral-400">
                           {data.fullDate}
                         </p>
-                        <p className="text-xs text-neutral-600 dark:text-neutral-400">
-                          Version: {activeVersion}
-                        </p>
-                        <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
+                        {data.agentVersion && (
+                          <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                            Version: {data.agentVersion}
+                          </p>
+                        )}
+                        {providers && providers.length > 0 && (
+                          <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                            Provider{providers.length > 1 ? 's' : ''}: {providers.join(', ')}
+                          </p>
+                        )}
+                        {models && models.length > 0 && (
+                          <p className="text-xs text-neutral-600 dark:text-neutral-400 truncate">
+                            Model{models.length > 1 ? 's' : ''}: {models.join(', ')}
+                          </p>
+                        )}
+                        <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium mt-1">
                           Score: {score}% (Daily Avg: {actualScore}%)
                         </p>
                         <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1">
@@ -105,19 +158,41 @@ export function EvaluationTrendCard({
                             ? `${data.evaluationsCount} evaluation${Number(data.evaluationsCount) > 1 ? 's' : ''}`
                             : data.summary}
                         </p>
+                        {data.isVersionChange && (
+                          <p className="text-xs text-amber-600 dark:text-amber-400 mt-1 font-medium">
+                            ⚡ Version changed to {data.agentVersion}
+                          </p>
+                        )}
                       </div>
                     );
                   }
                   return null;
                 }}
               />
-              {uniqueVersions.map(version => {
-                const dataKey = `score_${version.replace(/\./g, '_')}`;
-                const color = versionColors[version] || '#22c55e';
+              {/* Version change vertical markers */}
+              {versionChangePoints.map((point, idx) => (
+                <ReferenceLine
+                  key={`version-change-${idx}`}
+                  x={point.dateLabel}
+                  stroke="rgb(251, 191, 36)"
+                  strokeDasharray="4 4"
+                  strokeWidth={1.5}
+                  label={{
+                    value: `v${point.version}`,
+                    position: 'top',
+                    fill: 'rgb(251, 191, 36)',
+                    fontSize: 9,
+                    fontWeight: 500,
+                  }}
+                />
+              ))}
+              {uniqueProviderModels.map(pm => {
+                const dataKey = `score_${pm.replace(/[.\/]/g, '_')}`;
+                const color = providerModelColors[pm] || '#22c55e';
 
                 return (
                   <Line
-                    key={version}
+                    key={pm}
                     type="monotone"
                     dataKey={dataKey}
                     stroke={color}
@@ -125,7 +200,7 @@ export function EvaluationTrendCard({
                     dot={{ fill: color, strokeWidth: 2, r: 4 }}
                     activeDot={{ r: 6, stroke: color, strokeWidth: 2 }}
                     connectNulls
-                    name={version}
+                    name={pm}
                   />
                 );
               })}
@@ -138,20 +213,29 @@ export function EvaluationTrendCard({
         )}
       </div>
 
-      {Object.keys(versionColors).length > 0 && (
+      {Object.keys(providerModelColors).length > 0 && (
         <div className="mt-4 flex flex-wrap gap-3 text-xs">
           <span className="text-neutral-600 dark:text-neutral-400 font-medium">
-            {Object.keys(versionColors).length > 1 ? 'Versions:' : 'Version:'}
+            {Object.keys(providerModelColors).length > 1 ? 'Provider/Model:' : 'Provider/Model:'}
           </span>
-          {Object.entries(versionColors).map(([version, color]) => (
-            <div key={version} className="flex items-center gap-1">
+          {Object.entries(providerModelColors).map(([pm, color]) => (
+            <div key={pm} className="flex items-center gap-1">
               <div
-                className="w-3 h-3 rounded-full border border-white"
+                className="w-3 h-3 rounded-full border border-white dark:border-neutral-700"
                 style={{ backgroundColor: color }}
               />
-              <span className="text-neutral-700 dark:text-neutral-300">{version}</span>
+              <span className="text-neutral-700 dark:text-neutral-300">{pm}</span>
             </div>
           ))}
+          {versionChangePoints.length > 0 && (
+            <>
+              <span className="text-neutral-400 dark:text-neutral-500">|</span>
+              <div className="flex items-center gap-1">
+                <div className="w-3 h-0.5 border-t-2 border-dashed border-amber-400" />
+                <span className="text-neutral-700 dark:text-neutral-300">Version Change</span>
+              </div>
+            </>
+          )}
         </div>
       )}
     </DetailSectionCard>

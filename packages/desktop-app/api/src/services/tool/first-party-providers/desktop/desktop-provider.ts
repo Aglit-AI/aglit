@@ -24,7 +24,6 @@ import { DesktopSelectFileTool } from './tools/select-file';
 // Import unified desktop tools (formerly app-specific)
 import { DesktopClickTool } from './tools/click';
 import { DesktopTypeTool } from './tools/type';
-import { DesktopEnterStringTool } from './tools/enter-string';
 import { DesktopScrollTool } from './tools/scroll';
 import { DesktopViewTool } from './tools/view-application';
 import { DesktopScreenshotTool } from './tools/screenshot';
@@ -34,8 +33,6 @@ import { DesktopSetBoundsTool } from './tools/set-window-bounds';
 import { DesktopCloseTool } from './tools/close';
 import { DesktopOpenApplicationTool } from './tools/open-application';
 import { DesktopFocusWindowTool } from './tools/focus-window';
-import { DesktopListTerminalsTool } from './tools/list-open-terminals';
-import { DesktopListBrowsersTool } from './tools/list-open-browsers';
 
 /**
  * Desktop Provider - Provides desktop automation tools
@@ -150,7 +147,6 @@ export class DesktopProvider {
       StopRecordingTool,
       DesktopClickTool,
       DesktopTypeTool,
-      DesktopEnterStringTool,
       DesktopScrollTool,
       DesktopViewTool,
       DesktopScreenshotTool,
@@ -160,8 +156,6 @@ export class DesktopProvider {
       DesktopCloseTool,
       DesktopOpenApplicationTool,
       DesktopFocusWindowTool,
-      DesktopListTerminalsTool,
-      DesktopListBrowsersTool,
     ]);
 
     logger.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);

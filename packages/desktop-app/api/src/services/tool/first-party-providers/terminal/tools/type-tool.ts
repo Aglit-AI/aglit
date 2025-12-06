@@ -50,8 +50,8 @@ export class TypeTool {
     return `Send raw keystrokes to the active terminal session. ${TYPING_TOOL_DESCRIPTION_TEMPLATE}
 
 Terminal-specific tips:
-- Use this for interactive key presses (arrow navigation, tab completion, ANSI shortcuts).
-- Commands execute when you include \\r (Enter) or \\n.
+- Set submit_command=true to execute the command (automatically presses Enter after typing).
+- Set submit_command=false when you want to type text without executing (e.g., partial input, tab completion).
 - For multi-step edits, send the exact keystrokes you would type manually.`;
   }
 
@@ -75,10 +75,15 @@ Terminal-specific tips:
     return {
       type: 'object' as const,
       properties: {
-        text_to_be_typed: {
+        text: {
           type: 'string',
           description:
-            'Keystrokes to send. Use \\r for Enter. Supports angle-bracket chords like "<Ctrl+C>" and arrow keys (<Up>, <Down>).',
+            'The command or keystrokes to send. Supports angle-bracket chords like "<Ctrl+C>" and arrow keys (<Up>, <Down>).',
+        },
+        submit_command: {
+          type: 'boolean',
+          description:
+            'Set to true to execute the command (presses Enter after typing). Set to false for partial input or when using tab completion.',
         },
         reason: {
           type: 'string',
@@ -91,7 +96,7 @@ Terminal-specific tips:
             'Target terminal ID. Provide the terminalId returned by `open_terminal`. If omitted, the most recently opened terminal for this conversation is used.',
         },
       },
-      required: ['text_to_be_typed'],
+      required: ['text', 'submit_command'],
     };
   }
 
@@ -99,8 +104,11 @@ Terminal-specific tips:
     if (!args || typeof args !== 'object') {
       throw new Error('Arguments must be an object.');
     }
-    if (typeof args.text_to_be_typed !== 'string' || args.text_to_be_typed.length === 0) {
-      throw new Error('text_to_be_typed is required and must be a non-empty string.');
+    if (typeof args.text !== 'string' || args.text.length === 0) {
+      throw new Error('text is required and must be a non-empty string.');
+    }
+    if (typeof args.submit_command !== 'boolean') {
+      throw new Error('submit_command is required and must be a boolean (true to execute, false for partial input).');
     }
   }
 
@@ -170,8 +178,11 @@ Terminal-specific tips:
       const resolvedSessionId = sessionId ?? conversationSessionId ?? resolvedTerminalId;
       sessionId = resolvedSessionId;
 
-      const rawText = args.text_to_be_typed as string;
-      const processedInput = textProcessor.process(rawText);
+      const rawText = args.text as string;
+      const submitCommand = args.submit_command === true;
+      // Append \r to execute the command when submit_command is true
+      const textToProcess = submitCommand ? `${rawText}\r` : rawText;
+      const processedInput = textProcessor.process(textToProcess);
 
       let session = terminalService.getSession(resolvedTerminalId);
       if (!session || !session.isActive) {
@@ -318,7 +329,7 @@ Confirm the session is active with \`view_terminal\`.`,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const reason = extractReasonFromArgs(args, 'Send keystrokes');
-    const rawText = args.text_to_be_typed as string;
+    const rawText = args.text as string;
 
     // Find the session - could be sessionId or terminalId
     let sessionInfo = osaProvider.getSessionInfo(terminalIdOrSessionId);
@@ -363,10 +374,10 @@ Use \`list_open_terminals\` to find available terminals, then attach with the ap
     }
 
     // Process the text for OSA
-    const processedText = textProcessor.process(rawText);
-
-    // Determine if we should press enter
-    const pressEnter = processedText.includes('\r') || processedText.includes('\n');
+    const submitCommand = args.submit_command === true;
+    // Append \r to execute the command when submit_command is true
+    const textToProcess = submitCommand ? `${rawText}\r` : rawText;
+    const processedText = textProcessor.process(textToProcess);
 
     // Type into the terminal
     const typeResult = await osaProvider.type(sessionInfo.sessionId, processedText, {

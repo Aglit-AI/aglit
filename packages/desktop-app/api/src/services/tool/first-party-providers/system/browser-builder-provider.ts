@@ -8,9 +8,8 @@ import {
   deriveProviderMetadata,
 } from '../../tool-provider-types';
 import { BaseBrowserBuilderTool } from './base-browser-builder-tool';
-import { CreateBrowserProfileTool } from './tools/create-browser-profile';
+import { CreateOrUpdateBrowserProfileTool } from './tools/create-or-update-browser-profile';
 import { GetBrowserProfileTool } from './tools/get-browser-profile';
-import { UpdateBrowserProfileTool } from './tools/update-browser-profile';
 
 const ensureObjectSchema = (
   schema?: ExtendedJSONSchema
@@ -37,7 +36,7 @@ export class BrowserBuilderProvider {
   constructor(
     @inject('BrowserProfileService') private browserProfileService?: BrowserProfileService
   ) {
-    this.registerTools([GetBrowserProfileTool, UpdateBrowserProfileTool, CreateBrowserProfileTool]);
+    this.registerTools([GetBrowserProfileTool, CreateOrUpdateBrowserProfileTool]);
   }
 
   private registerTools(toolClasses: Array<new () => BaseBrowserBuilderTool>): void {

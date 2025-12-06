@@ -15,11 +15,11 @@ export class DebuggerStepIntoTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return 'p1_browser_debugger_step_into';
+    return 'p1_browser-debugger_step_into';
   }
 
   get name(): string {
-    return 'p1_browser_debugger_step_into';
+    return 'p1_browser-debugger_step_into';
   }
 
   get description(): string {

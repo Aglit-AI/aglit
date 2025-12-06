@@ -10,7 +10,7 @@ export class AddJsDebugBreakpointTool extends BaseJsDebugTool {
   }
 
   get id(): string {
-    return 'p1_js_debug_add_breakpoint';
+    return 'p1_code-debugger_add_breakpoint';
   }
 
   get description(): string {

@@ -9,9 +9,8 @@ const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-// Load environment variables from .env.local
-function loadEnvFile() {
-  const envPath = path.join(__dirname, '..', '.env.local');
+// Load environment variables from env files
+function loadEnvFile(envPath) {
   if (fs.existsSync(envPath)) {
     const envContent = fs.readFileSync(envPath, 'utf8');
     envContent.split('\n').forEach(line => {
@@ -27,8 +26,8 @@ function loadEnvFile() {
   }
 }
 
-// Load .env.local at startup
-loadEnvFile();
+// Load env from root .env.development
+loadEnvFile(path.join(__dirname, '..', '..', '..', '.env.development'));
 
 // Configuration
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
@@ -226,7 +225,7 @@ function uploadToAppStore(ipaPath) {
   if (!process.env.APPLE_ID || !process.env.APPLE_APP_SPECIFIC_PASSWORD) {
     error('Missing Apple credentials in environment:');
     error('Required: APPLE_ID and APPLE_APP_SPECIFIC_PASSWORD');
-    error('Add these to your .env.local file or export them before running');
+    error('Add these to root .env.development or export them before running');
     process.exit(1);
   }
 

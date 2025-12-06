@@ -1,16 +1,16 @@
-import { EventEmitter } from 'events';
 import { ChildProcessWithoutNullStreams, spawn } from 'child_process';
+import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as https from 'https';
 import * as net from 'net';
-import * as path from 'path';
 import { tmpdir } from 'os';
+import * as path from 'path';
 
 import type {
-  DebuggerBreakpointInfo,
-  DebuggerCallFrame,
-  DebuggerState,
-  LiveStreamController,
+    DebuggerBreakpointInfo,
+    DebuggerCallFrame,
+    DebuggerState,
+    LiveStreamController,
 } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 
@@ -467,7 +467,7 @@ export class JsDebugService {
   private getActiveSession(agentId: string, sessionId: string): JsDebugSessionState {
     const session = this.getExistingSession(agentId, sessionId);
     if (!session) {
-      throw new Error('No active js-debug session. Run p1_js_debug_start_session first.');
+      throw new Error('No active js-debug session. Run p1_code-debugger_start_session first.');
     }
     return session;
   }

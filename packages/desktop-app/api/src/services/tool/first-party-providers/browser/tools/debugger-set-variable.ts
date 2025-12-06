@@ -15,11 +15,11 @@ export class DebuggerSetVariableTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return 'p1_browser_debugger_set_variable';
+    return 'p1_browser-debugger_set_variable';
   }
 
   get name(): string {
-    return 'p1_browser_debugger_set_variable';
+    return 'p1_browser-debugger_set_variable';
   }
 
   get description(): string {
@@ -27,7 +27,7 @@ export class DebuggerSetVariableTool extends BaseBrowserTool {
       'Set a variable value when execution is paused.',
       '',
       'This allows you to modify the value of a local variable while debugging.',
-      'Use p1_browser_debugger_get_call_stack to get the callFrameId.',
+      'Use p1_browser-debugger_get_call_stack to get the callFrameId.',
       '',
       'Parameters:',
       '- variableName: Name of the variable to set',
@@ -36,7 +36,7 @@ export class DebuggerSetVariableTool extends BaseBrowserTool {
       '- scopeNumber: The scope index (0 = local scope, higher = outer scopes)',
       '',
       'Note: Complex values (objects, arrays) cannot be set directly.',
-      'Use p1_browser_debugger_evaluate to modify object properties instead.',
+      'Use p1_browser-debugger_evaluate to modify object properties instead.',
     ].join('\n');
   }
 
