@@ -58,9 +58,6 @@ export function createOAuthAuthMiddleware(config: OAuthAuthConfig) {
 
       if (cloudflareEmail) {
         // Trust the Cloudflare Worker's authentication
-        console.log(
-          `✅ [OAuthAuth] Request authenticated by Cloudflare Worker for: ${cloudflareEmail}`
-        );
         req.userEmail = cloudflareEmail;
         // Don't set userId - let the handler look it up by email
         return next();

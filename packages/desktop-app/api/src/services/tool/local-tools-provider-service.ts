@@ -82,7 +82,7 @@ export interface CustomToolApiModel {
   };
 }
 
-export const LOCAL_TOOLS_PROVIDER_ORIGINAL_ID = 'local';
+export const LOCAL_TOOLS_PROVIDER_ORIGINAL_ID = 'custom';
 export const LOCAL_TOOLS_PROVIDER_ID = normalizeProviderId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID);
 const CUSTOM_TOOL_STORAGE_DIR = 'tools';
 const DEFAULT_CUSTOM_TOOL_CATEGORY = 'Desktop';
@@ -335,7 +335,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         id: LOCAL_TOOLS_PROVIDER_ID,
         displayName: LOCAL_TOOLS_PROVIDER_ORIGINAL_ID,
         originalId: LOCAL_TOOLS_PROVIDER_ORIGINAL_ID,
-        type: 'local',
+        type: 'custom',
         requiresAuth: false,
       },
     ];
@@ -361,7 +361,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     try {
       const parsed = parseToolId(toolName);
-      if (parsed.prefix !== 'local') {
+      if (parsed.prefix !== 'custom') {
         throw new Error();
       }
       toolId = toolName;

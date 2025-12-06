@@ -26,6 +26,26 @@ const filterByStream = (events: LiveStream[], streamId: string): LiveStream[] =>
   return events.filter(event => event.streamId?.toLowerCase() === normalized);
 };
 
+const filterByAppId = (events: LiveStream[], appId: string): LiveStream[] => {
+  const normalized = appId.trim().toLowerCase();
+  return events.filter(event => event.appId?.toLowerCase() === normalized);
+};
+
+const filterSnapshotsByAppId = (
+  snapshots: Record<string, LiveStream> | null,
+  appId: string
+): Record<string, LiveStream> => {
+  if (!snapshots) return {};
+  const normalized = appId.trim().toLowerCase();
+  const filtered: Record<string, LiveStream> = {};
+  for (const [key, value] of Object.entries(snapshots)) {
+    if (value.appId?.toLowerCase() === normalized) {
+      filtered[key] = value;
+    }
+  }
+  return filtered;
+};
+
 export function createSessionLiveStreamRouter(
   deps: SessionLiveStreamRouterDependencies,
   config?: BaseRouterConfig
@@ -110,6 +130,40 @@ export function createSessionLiveStreamRouter(
     handler: (req: Request, res: Response) => {
       const streamId = typeof req.params?.streamId === 'string' ? req.params.streamId : undefined;
       return handleFetchEvents(req, res, streamId);
+    },
+  });
+
+  // Get streams by app ID (browser, terminal, desktop, app)
+  baseRouter.registerRoute({
+    path: '/:agentId/:sessionId/apps/:appId',
+    method: 'GET',
+    handler: async (req: Request, res: Response) => {
+      const { agentId, sessionId, appId } = req.params;
+      if (!agentId || !sessionId || !appId) {
+        res.status(400).json({
+          success: false,
+          error: 'missing_parameters',
+          message: 'agentId, sessionId, and appId are required',
+        });
+        return;
+      }
+
+      const events = sortEvents(liveStreamEventStore.loadEvents(agentId, sessionId));
+      const snapshots = liveStreamStateService
+        ? liveStreamStateService.loadStateWithFrames(agentId, sessionId)
+        : null;
+
+      const filteredEvents = filterByAppId(events, appId);
+      const filteredSnapshots = filterSnapshotsByAppId(snapshots, appId);
+
+      res.json({
+        success: true,
+        agentId,
+        sessionId,
+        appId,
+        events: filteredEvents,
+        snapshots: filteredSnapshots,
+      });
     },
   });
 

@@ -376,10 +376,6 @@ export class DesktopProvider {
           displayId: primaryDisplay.id,
         },
       });
-
-      providerLog(
-        `📺 [DesktopProvider] Auto-started desktop stream for display ${primaryDisplay.id}`
-      );
     } catch (error) {
       console.warn('⚠️ [DesktopProvider] Failed to auto-start desktop stream:', error);
     }
@@ -556,7 +552,8 @@ export class DesktopProvider {
       metadata.desktopStreamMode = metadata.desktopStreamMode ?? streamMode;
       metadata.visualTarget = metadata.visualTarget ?? (streamMode === 'app' ? 'app' : 'desktop');
 
-      let streamLabel: string | undefined = streamMode === 'app' ? windowTitle ?? appName : undefined;
+      let streamLabel: string | undefined =
+        streamMode === 'app' ? (windowTitle ?? appName) : undefined;
       let displayIdsForAnnotation: Array<string | number> | undefined;
       let displayIdForStream: string | number | undefined;
 

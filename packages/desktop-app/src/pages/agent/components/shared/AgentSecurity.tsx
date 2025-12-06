@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 import {
   AgentSecurityConfig,
-  DEFAULT_DESKTOP_APP_PROFILE_IDS,
   TerminalProfile as ContainerProfile,
+  DEFAULT_DESKTOP_APP_PROFILE_IDS,
 } from '@aglit-ai/types';
-import { Earth as Globe, Monitor, Terminal } from 'lucide-react';
+import { Chrome, Earth as Globe, Monitor, Terminal } from 'lucide-react';
 
 import { GradientButton } from '../../../../components/GradientButton';
 import api from '../../../../hooks/api';
@@ -33,6 +33,24 @@ interface AgentSecurityProps {
 }
 
 const DEFAULT_BROWSER_PROFILE_ID = 'browser-profile-no-sandbox';
+
+// App ID display names and icons for well-known IDs
+const APP_ID_DISPLAY: Record<string, { name: string; icon: React.ReactNode }> = {
+  browser: { name: 'Sandboxed Browser', icon: <Chrome className="h-3.5 w-3.5 text-blue-400" /> },
+  desktop: { name: 'Desktop Surface', icon: <Monitor className="h-3.5 w-3.5 text-indigo-400" /> },
+  '*': { name: 'All Applications', icon: null },
+};
+
+/**
+ * Get display info for an app ID
+ */
+function getAppDisplay(appId: string): { name: string; icon: React.ReactNode | null } {
+  const display = APP_ID_DISPLAY[appId.toLowerCase()];
+  if (display) {
+    return display;
+  }
+  return { name: appId, icon: null };
+}
 
 interface DesktopAppProfile {
   id: string;
@@ -162,8 +180,7 @@ export function AgentSecurity({
     DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP;
 
   const selectedDesktopAppProfile =
-    desktopAppProfiles.find(profile => profile.id === resolvedDesktopAppProfileId) ||
-    null;
+    desktopAppProfiles.find(profile => profile.id === resolvedDesktopAppProfileId) || null;
 
   const selectedAllowedAppIds =
     selectedDesktopAppProfile?.settings?.securitySettings?.allowedAppIds || [];
@@ -291,8 +308,8 @@ export function AgentSecurity({
         </select>
         {desktopAppProfiles.length === 0 && (
           <p className="text-xs text-slate-500 mt-2">
-            No desktop/app profiles available yet. Agents will fall back to the default
-            &ldquo;All Apps & Desktop Access&rdquo; profile.
+            No desktop/app profiles available yet. Agents will fall back to the default &ldquo;All
+            Apps & Desktop Access&rdquo; profile.
           </p>
         )}
 
@@ -303,7 +320,9 @@ export function AgentSecurity({
                 Allowed bundle IDs
               </span>
               <span className="text-[11px] text-slate-400">
-                {selectedAllowedAppIds.length === 0 ? 'None' : `${selectedAllowedAppIds.length} item(s)`}
+                {selectedAllowedAppIds.length === 0
+                  ? 'None'
+                  : `${selectedAllowedAppIds.length} item(s)`}
               </span>
             </div>
             {selectedAllowedAppIds.length === 0 ? (
@@ -312,14 +331,18 @@ export function AgentSecurity({
               </p>
             ) : (
               <div className="flex flex-wrap gap-2">
-                {selectedAllowedAppIds.slice(0, 10).map(appId => (
-                  <span
-                    key={appId}
-                    className="inline-flex items-center rounded-lg bg-slate-800/60 px-2 py-1 text-[11px] text-slate-100"
-                  >
-                    {appId}
-                  </span>
-                ))}
+                {selectedAllowedAppIds.slice(0, 10).map(appId => {
+                  const { name, icon } = getAppDisplay(appId);
+                  return (
+                    <span
+                      key={appId}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800/60 px-2 py-1 text-[11px] text-slate-100"
+                    >
+                      {icon}
+                      <span className={icon ? '' : 'font-mono'}>{name}</span>
+                    </span>
+                  );
+                })}
                 {selectedAllowedAppIds.length > 10 && (
                   <span className="text-[11px] text-slate-400">
                     +{selectedAllowedAppIds.length - 10} more

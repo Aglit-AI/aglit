@@ -281,6 +281,19 @@ export interface AgentConfig
 
   /** Example queries users can click to start interacting with the agent. */
   examplePhrases?: AgentExamplePhrase[];
+
+  /**
+   * Tracks the source of an imported agent. When present, indicates the agent was
+   * imported from an external source (store or another user's published agent).
+   */
+  importSource?: {
+    /** Original agent ID from the source */
+    agentId: string;
+    /** ISO timestamp when the agent was imported */
+    importedAt: string;
+    /** Original URL from which the agent was imported */
+    sourceUrl?: string;
+  };
 }
 
 // Helper functions for managing the consolidated structure

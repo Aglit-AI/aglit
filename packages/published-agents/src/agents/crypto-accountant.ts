@@ -102,6 +102,9 @@ export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
     desktopAppProfileId: CRYPTO_ACCOUNTANT_PROFILE_IDS.desktopAppProfile,
   },
   toolIds: [
+    // Custom tools for this agent
+    'custom_get_satoshi_transactions',
+
     // Asset annotation for proof
     'p1_asset_annotate_asset',
 

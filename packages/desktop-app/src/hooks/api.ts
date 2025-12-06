@@ -291,27 +291,17 @@ class UnifiedAPIService {
       }
 
       if (request.rawResponse) {
-        // Suppress frequent logging for status checks
-        if (!request.path.includes('claude-status') && !request.path.includes('/status')) {
-          console.log(`✅ [API] ${request.method} ${request.path} via REST (raw response)`);
-        }
         return response as unknown as T;
       }
 
       const result = await response.json();
-      // Suppress frequent logging for status checks
-      if (!request.path.includes('claude-status') && !request.path.includes('/status')) {
-        console.log(`✅ [API] ${request.method} ${request.path} via REST:`, result);
-      }
       return result;
     } catch (restError) {
       // Suppress console errors for known optional features with 404 errors
       const isOptionalFeature = this.isOptionalFeature(request.path);
       const is404Error = this.is404Error(restError);
 
-      if (isOptionalFeature && is404Error) {
-        console.warn(`⚠️ [API] Optional feature not available: ${request.path}`);
-      } else {
+      if (!isOptionalFeature || !is404Error) {
         console.error(`❌ [API] ${request.method} ${request.path} REST failed:`, restError);
       }
 
@@ -367,11 +357,10 @@ class UnifiedAPIService {
             body: requestBody,
             params: { agentId },
           });
-          console.log(`✅ [API] streamChat via IPC:`, result);
           return result;
         }
-      } catch (ipcError) {
-        console.warn(`⚠️ [API] streamChat IPC failed, falling back to REST:`, ipcError);
+      } catch {
+        // Fall back to REST
       }
     }
 
@@ -414,8 +403,8 @@ class UnifiedAPIService {
                 if (window.handleStreamData) {
                   window.handleStreamData(data);
                 }
-              } catch (parseError) {
-                console.warn('Failed to parse SSE data:', line);
+              } catch {
+                // Skip unparseable SSE data
               }
             }
           }
@@ -428,13 +417,11 @@ class UnifiedAPIService {
       if (!sawDone) {
         try {
           if (window.handleStreamData) {
-            console.log('⚠️ [API] No explicit done event; emitting synthetic completion');
             window.handleStreamData({ chatId, done: true });
           }
         } catch {}
       }
 
-      console.log(`✅ [API] streamChat via REST completed`);
       return { success: true };
     } catch (restError) {
       console.error(`❌ [API] streamChat failed via both IPC and REST:`, restError);

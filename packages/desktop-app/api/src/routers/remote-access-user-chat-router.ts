@@ -324,18 +324,11 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
   const withMetrics =
     (
-      label: string,
+      _label: string,
       handler: (req: RemoteAccessRequest, res: Response) => void | Promise<void | Response>
     ) =>
     async (req: RemoteAccessRequest, res: Response) => {
-      const start = Date.now();
-      try {
-        await handler(req, res);
-      } finally {
-        console.log(
-          `📡 [UserChat] ${label} responded in ${Date.now() - start}ms (path=${req.path})`
-        );
-      }
+      await handler(req, res);
     };
 
   const activeSessionsStreamSubscribers = new Set<
@@ -784,8 +777,6 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
       const targetUrl = `http://localhost:${mainServerPort}/chats/${encodeURIComponent(sessionId)}/events/stream`;
 
-      console.log(`🔄 [UserChat] Proxying session events stream: ${targetUrl}`);
-
       try {
         const response = await fetch(targetUrl, {
           method: 'GET',
@@ -794,10 +785,6 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             'Cache-Control': 'no-cache',
           },
         });
-
-        console.log(
-          `📡 [UserChat] Session events stream response: ${response.status} ${response.statusText}`
-        );
 
         if (!response.ok) {
           const errorText = await response.text().catch(() => 'Unknown error');

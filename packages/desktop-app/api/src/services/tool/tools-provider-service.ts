@@ -15,6 +15,7 @@ import { FirstPartyToolsProviderService } from './first-party-tools-provider-ser
 import { LocalToolsProviderService } from './local-tools-provider-service';
 import { ThirdPartyMcpToolsProviderService } from './third-party-mcp-tools-provider-service';
 import { AgentManagementService } from '../agent/agent-management-service';
+import { ToolExecutionStreamingInterceptor } from './tool-execution-streaming-interceptor';
 
 /** Default max tool response size in bytes (10KB) */
 const DEFAULT_MAX_TOOL_RESPONSE_SIZE = 10240;
@@ -40,7 +41,9 @@ export class ToolsProviderService {
     @inject(ThirdPartyMcpToolsProviderService)
     private readonly thirdPartyProvider: ThirdPartyMcpToolsProviderService,
     @inject(delay(() => AgentManagementService))
-    private readonly agentManagementService: AgentManagementService
+    private readonly agentManagementService: AgentManagementService,
+    @inject(delay(() => ToolExecutionStreamingInterceptor))
+    private readonly streamingInterceptor: ToolExecutionStreamingInterceptor
   ) {
     this.adapters = [
       { type: 'first-party', adapter: this.firstPartyProvider },
@@ -85,13 +88,29 @@ export class ToolsProviderService {
     // Resolve the provider adapter
     const { entry } = await this.resolveProvider(parsed.providerId);
 
+    // Pre-execution streaming interceptor: initialize streams before tool runs
+    // so annotations can be attached during execution
+    try {
+      await this.streamingInterceptor.onBeforeToolExecution(toolId, args, context);
+    } catch (err) {
+      console.warn('[ToolsProviderService] Pre-execution streaming interceptor error:', err);
+    }
+
     // Execute the tool through the appropriate provider adapter
-    const result = await entry.adapter.executeTool(
+    let result = await entry.adapter.executeTool(
       entry.descriptor.originalId,
       toolId,
       args,
       context
     );
+
+    // Post-execution streaming interceptor: start any remaining streams and
+    // augment the result with the latest frame from the live stream
+    try {
+      result = await this.streamingInterceptor.onToolExecutionComplete(toolId, result, context);
+    } catch (err) {
+      console.warn('[ToolsProviderService] Streaming interceptor error:', err);
+    }
 
     // Apply response size truncation if configured
     return this.applyResponseSizeLimit(result, context);
@@ -155,7 +174,9 @@ export class ToolsProviderService {
           const truncatedText = this.truncateToByteLength(item.text, remainingSize);
           truncatedContent.push({
             type: 'text',
-            text: truncatedText + `\n\n[Response truncated: ${totalSize} bytes exceeded ${maxSize} byte limit]`,
+            text:
+              truncatedText +
+              `\n\n[Response truncated: ${totalSize} bytes exceeded ${maxSize} byte limit]`,
           });
           remainingSize = 0;
         }

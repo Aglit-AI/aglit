@@ -318,6 +318,14 @@ export class RemoteChatGatewayService {
       return trimmed.startsWith('[') ? trimmed : `[${label}] ${trimmed}`;
     };
 
+    const safeLog = (logger: (message?: any, ...optionalParams: any[]) => void, ...args: any[]) => {
+      try {
+        logger(...args);
+      } catch {
+        // Ignore EPIPE errors during shutdown
+      }
+    };
+
     const forward = (
       chunk: Buffer | string,
       logger: (message?: any, ...optionalParams: any[]) => void
@@ -326,7 +334,7 @@ export class RemoteChatGatewayService {
       for (const rawLine of text.split(/\r?\n/)) {
         const line = formatLine(rawLine);
         if (line) {
-          logger(line);
+          safeLog(logger, line);
         }
       }
     };
@@ -334,11 +342,17 @@ export class RemoteChatGatewayService {
     if (child.stdout) {
       child.stdout.setEncoding('utf-8');
       child.stdout.on('data', data => forward(data, console.log));
+      child.stdout.on('error', () => {
+        // Ignore stream errors during shutdown
+      });
     }
 
     if (child.stderr) {
       child.stderr.setEncoding('utf-8');
       child.stderr.on('data', data => forward(data, console.warn));
+      child.stderr.on('error', () => {
+        // Ignore stream errors during shutdown
+      });
     }
   }
 }

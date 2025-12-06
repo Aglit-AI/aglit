@@ -145,6 +145,13 @@ export interface IDesktopAutomation {
   closeApplication?(bundleId: string, force?: boolean): Promise<void>;
 
   /**
+   * Optional: close a specific window within an application
+   * @param bundleId - The bundle ID of the application
+   * @param windowId - The window ID to close
+   */
+  closeWindow?(bundleId: string, windowId: number | string): Promise<void>;
+
+  /**
    * Optional: list applications via native automation (preferred over AppleScript)
    */
   listRunningApplications?(): Promise<RunningApplicationInfo[]>;

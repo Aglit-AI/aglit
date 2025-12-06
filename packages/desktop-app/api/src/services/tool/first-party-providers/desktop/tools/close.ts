@@ -55,6 +55,11 @@ export class DesktopCloseTool extends BaseDesktopTool {
           description:
             'Bundle ID of the application to close (e.g., "com.apple.reminders"). Use "browser" to close Playwright browser sessions.',
         },
+        windowId: {
+          type: 'string',
+          description:
+            'Specific window ID to close. If provided, only the window with this ID will be closed instead of the entire application.',
+        },
         browserId: {
           type: 'string',
           description:
@@ -94,6 +99,12 @@ export class DesktopCloseTool extends BaseDesktopTool {
 
     const bundleId: string = args.bundleId.trim();
     const normalizedBundle = bundleId.toLowerCase();
+    const windowId: string | undefined =
+      typeof args.windowId === 'string' && args.windowId.trim().length > 0
+        ? args.windowId.trim()
+        : typeof args.windowId === 'number'
+          ? String(args.windowId)
+          : undefined;
 
     if (normalizedBundle === WELL_KNOWN_APP_IDS.BROWSER) {
       return this.closeBrowserSessions(args, context);
@@ -108,6 +119,46 @@ export class DesktopCloseTool extends BaseDesktopTool {
       );
     }
 
+    // If windowId is specified, try to close just that window
+    if (windowId) {
+      const targetWindow = windows.find(w => String(w.id) === windowId || w.title === windowId);
+      if (!targetWindow) {
+        return this.formatErrorResult(
+          `Window ${windowId} not found in ${appName}. Available windows: ${windows.map(w => `${w.id} (${w.title || 'untitled'})`).join(', ')}`,
+          {
+            bundleId,
+            appName,
+            windowId,
+            availableWindows: windows.map(w => ({ id: w.id, title: w.title })),
+          }
+        );
+      }
+
+      // Close specific window using AppleScript
+      try {
+        await this.desktopService.closeWindow(bundleId, targetWindow.id);
+        await new Promise(resolve => setTimeout(resolve, 500));
+
+        return this.formatSuccessResult(
+          `Successfully closed window "${targetWindow.title || windowId}" in ${appName}.`,
+          undefined,
+          {
+            bundleId,
+            appName,
+            windowId: targetWindow.id,
+            windowTitle: targetWindow.title,
+            closedAt: new Date().toISOString(),
+          }
+        );
+      } catch (error) {
+        console.warn(
+          `⚠️ [DesktopClose] Failed to close specific window, falling back to app close:`,
+          error
+        );
+        // Fall through to close entire app
+      }
+    }
+
     await new Promise(resolve => setTimeout(resolve, 500));
     await this.desktopService.closeApplication(bundleId, true);
     await new Promise(resolve => setTimeout(resolve, 2000));
@@ -118,6 +169,7 @@ export class DesktopCloseTool extends BaseDesktopTool {
       {
         bundleId,
         appName,
+        windowId,
         closedAt: new Date().toISOString(),
       }
     );

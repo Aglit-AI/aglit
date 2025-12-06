@@ -23,8 +23,8 @@ const SubscriptionSuccessPage: React.FC = () => {
           if (window.electronAPI && window.electronAPI.invoke) {
             window.electronAPI.invoke('app:focus');
           }
-        } catch (error) {
-          console.log('Could not focus app:', error);
+        } catch {
+          // Ignore focus errors
         }
       }, 1000);
     }
@@ -33,8 +33,8 @@ const SubscriptionSuccessPage: React.FC = () => {
     const interval = setInterval(() => {
       try {
         window.close();
-      } catch (error) {
-        console.log('Could not close window:', error);
+      } catch {
+        // Ignore close errors
       }
     }, 5000);
 
@@ -45,8 +45,8 @@ const SubscriptionSuccessPage: React.FC = () => {
   const handleClose = () => {
     try {
       window.close();
-    } catch (error) {
-      console.log('Could not close window:', error);
+    } catch {
+      // Ignore close errors
     }
   };
 

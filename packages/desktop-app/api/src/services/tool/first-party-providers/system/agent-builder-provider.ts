@@ -20,7 +20,6 @@ import { ChatHistoryService } from '../../../chat/chat-history-service';
 import { ClearEvaluationTool } from './tools/clear-evaluation';
 import { CloneAgentTool } from './tools/clone-agent';
 import { CreateAgentTool } from './tools/create-agent';
-import { CreateShellScriptToolTool } from './tools/create-shell-script-tool';
 import { CreateToolTool } from './tools/create-tool';
 import { ExecuteToolTool } from './tools/execute-tool';
 import { GetAgentTool } from './tools/get-agent';
@@ -33,7 +32,6 @@ import { SearchMcpServersTool } from './tools/search-mcp-servers';
 import { TestAgentTool } from './tools/test-agent';
 import { TestToolTool } from './tools/test-tool';
 import { UpdateAgentTool } from './tools/update-agent';
-import { UpdateShellScriptToolTool } from './tools/update-shell-script-tool';
 import { UpdateToolTool } from './tools/update-tool';
 import { ViewSessionTool } from './tools/view-session';
 
@@ -95,9 +93,6 @@ export class AgentBuilderProvider {
       SearchMcpServersTool,
       GetEvaluationTool,
       ClearEvaluationTool,
-      // Custom tool creation (shell script based - can invoke any tool via execute API)
-      CreateShellScriptToolTool,
-      UpdateShellScriptToolTool,
     ]);
 
     logger.log(`🔧 [AgentBuilderProvider] Initialized with ${this.tools.size} agent builder tools`);

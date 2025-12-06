@@ -10,6 +10,7 @@ import userManagementApp from './user-management-worker';
 import subscriptionManagementApp from './subscription-management-worker';
 import subdomainManagementApp from './subdomain-management-worker';
 import pushNotificationApp from './push-notification-worker';
+import storeApp from './agent-store-worker';
 
 // Import Cloudflare Workers types
 import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-types';
@@ -72,17 +73,22 @@ const CORS_MAX_AGE = '86400';
 const ALLOWED_ORIGINS = [
   // Production
   'https://app.aglit.ai',
+  'https://store.aglit.ai',
   'https://aglit.ai',
   // Development - all localhost ports
   'http://localhost:5173',
   'http://localhost:5174',
   'http://localhost:6173',
+  'http://localhost:7173', // Agent store dev port
   'http://localhost:8081',
   'http://localhost:8787',
+  'http://localhost:8788',
   'http://localhost:49117',
   'http://127.0.0.1:5173',
   'http://127.0.0.1:6173',
+  'http://127.0.0.1:7173',
   'http://127.0.0.1:8787',
+  'http://127.0.0.1:8788',
 ];
 
 // Custom CORS middleware
@@ -125,6 +131,25 @@ app.use('*', async (c, next) => {
       c.res.headers.set(key, value);
     }
   });
+});
+
+// Route store.aglit.ai requests to the store app
+app.use('*', async (c, next) => {
+  const url = new URL(c.req.url);
+  const hostname = url.hostname;
+  const path = url.pathname;
+
+  // Handle store subdomain (store.aglit.ai)
+  // In local dev, wrangler rewrites URLs to match production routes, so we also
+  // need to check for any hostname with /agents/* path (excludes /api/agents/*)
+  const isStoreSubdomain = hostname === 'store.aglit.ai';
+  const isAgentsPath = path.startsWith('/agents/') && !path.startsWith('/api/');
+
+  if (isStoreSubdomain || isAgentsPath) {
+    // Forward to store app
+    return storeApp.fetch(c.req.raw, c.env);
+  }
+  return next();
 });
 
 // Mount service-specific workers with their path prefixes

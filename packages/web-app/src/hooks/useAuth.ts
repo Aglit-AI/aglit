@@ -253,22 +253,14 @@ export function useAuth(): UseAuthResult {
   }, []);
 
   const signOut = useCallback(async () => {
-    console.log('[signOut] Starting logout process...');
-
     try {
-      console.log('[signOut] Calling logout API...');
       const response = await fetch(`${API_BASE_URL}/users/me/logout`, {
         method: 'POST',
         credentials: 'include',
       });
 
-      console.log('[signOut] Logout API response:', response.status, response.statusText);
-
       if (!response.ok) {
-        console.warn('[signOut] Logout endpoint returned non-OK status:', response.status);
         // Continue with logout even if server fails
-      } else {
-        console.log('[signOut] Logout API succeeded - server cleared httpOnly cookies');
       }
     } catch (error) {
       console.error('[signOut] Logout API failed:', error);
@@ -279,13 +271,10 @@ export function useAuth(): UseAuthResult {
 
     // Try to clear non-httpOnly cookies (CSRF token, etc.)
     // Note: Session cookies are httpOnly and can only be cleared by the server
-    console.log('[signOut] Clearing client-accessible cookies...');
     clearAglitCookies();
 
-    console.log('[signOut] Waiting for cleanup to complete...');
     await new Promise(resolve => setTimeout(resolve, 200));
 
-    console.log('[signOut] Redirecting to login page...');
     redirectToLogin();
   }, [clearAuth]);
 
@@ -296,15 +285,7 @@ export function useAuth(): UseAuthResult {
     const isGoogleOAuthCallback = urlParams.has('code') && urlParams.has('state');
     const isAppleOAuthCallback = urlParams.has('apple_id_token');
 
-    console.log(
-      '[useAuth] Effect running, isGoogleOAuth:',
-      isGoogleOAuthCallback,
-      'isAppleOAuth:',
-      isAppleOAuthCallback
-    );
-
     if (isGoogleOAuthCallback || isAppleOAuthCallback) {
-      console.log('[useAuth] Skipping checkAuth - OAuth callback in progress');
       // Don't call checkAuth, but stop showing loading state
       // The callback handler will call checkAuth after processing
       setIsLoading(false);

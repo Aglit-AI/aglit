@@ -640,15 +640,6 @@ export class LiveStreamControllerService implements LiveStreamController {
 
   async annotateStreamAction(params: AnnotateParams): Promise<void> {
     const { agentId, sessionId, streamId, streamType, toolResult } = params;
-    console.log('[LiveStreamControllerService] annotateStreamAction called', {
-      agentId,
-      sessionId,
-      streamId,
-      streamType,
-      hasToolResult: !!toolResult,
-      action: toolResult?._meta?.action,
-      toolReason: toolResult?._meta?.toolReason,
-    });
     if (!agentId || !sessionId || !streamId) {
       console.warn('[LiveStreamControllerService] Missing identifiers for annotation', params);
       return;
@@ -989,15 +980,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       String(toolResult._meta.action || fallbackStreamType),
       toolResult._meta
     );
-    console.log('[LiveStreamControllerService] annotateLiveStreamWithAction', {
-      action: toolResult._meta.action,
-      actionDescription,
-      toolReason: toolResult._meta?.toolReason,
-    });
     if (!actionDescription) {
-      console.log(
-        '[LiveStreamControllerService] annotateLiveStreamWithAction - no actionDescription, skipping'
-      );
       return;
     }
     const actionReason = this.extractActionReason(toolResult);
@@ -1099,15 +1082,9 @@ export class LiveStreamControllerService implements LiveStreamController {
     };
 
     // Update stream state with new annotation
-    console.log('[LiveStreamControllerService] Saving annotation', {
-      streamId: resolvedStreamId,
-      annotationCount: annotations.length,
-      latestAnnotation: annotation,
-    });
     this.streamStateRepository.updateStream(agentId, sessionId, resolvedStreamId, updatePayload);
 
     if (!streamExisted) {
-      console.log('[LiveStreamControllerService] Stream did not exist, not broadcasting');
       return;
     }
 

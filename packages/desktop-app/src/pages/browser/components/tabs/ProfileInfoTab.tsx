@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
+import { SYSTEM_DEFAULT_TOOLTIP } from '../../../../utils/buildAction';
 
 interface BrowserProfile {
   id: string;
@@ -200,8 +201,9 @@ export function ProfileInfoTab({
               setErrorMessage(null);
             }}
             placeholder="Secure Browser Session"
-            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed"
+            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
             disabled={disabled}
+            title={disabled ? SYSTEM_DEFAULT_TOOLTIP : undefined}
           />
         </div>
 
@@ -218,8 +220,9 @@ export function ProfileInfoTab({
             }}
             placeholder="Describe when to use this profile and any security considerations..."
             rows={4}
-            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed"
+            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
             disabled={disabled}
+            title={disabled ? SYSTEM_DEFAULT_TOOLTIP : undefined}
           />
         </div>
 
@@ -235,8 +238,9 @@ export function ProfileInfoTab({
               setErrorMessage(null);
             }}
             placeholder="Managed, Production"
-            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed"
+            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
             disabled={disabled}
+            title={disabled ? SYSTEM_DEFAULT_TOOLTIP : undefined}
           />
           <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
             Separate multiple categories with commas.

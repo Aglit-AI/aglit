@@ -1,7 +1,48 @@
 import { MCPTool } from '@/types/toolTypes';
 
+import React from 'react';
+
 import { AgentToolContext } from '@aglit-ai/types';
-import { Check, Play, Settings, ShieldCheck, ShieldOff } from 'lucide-react';
+import {
+  Check,
+  Earth as Globe,
+  Monitor,
+  Play,
+  Settings,
+  ShieldCheck,
+  ShieldOff,
+  Terminal,
+} from 'lucide-react';
+
+// Get icon for tool based on categories/provider
+const getToolCategoryIcon = (tool: MCPTool): React.ReactNode => {
+  const categories = (tool.categories ?? []).map(c => c.toLowerCase());
+  const toolId = (tool.id || '').toLowerCase();
+
+  // Check provider from tool ID (e.g., p1_browser_*, p1_terminal_*, p1_desktop_*)
+  if (toolId.includes('browser') || categories.includes('browser')) {
+    return <Globe className="h-4 w-4 shrink-0 text-blue-400" />;
+  }
+  if (
+    toolId.includes('terminal') ||
+    toolId.includes('shell') ||
+    categories.includes('terminal') ||
+    categories.includes('shell')
+  ) {
+    return <Terminal className="h-4 w-4 shrink-0 text-green-400" />;
+  }
+  if (
+    toolId.includes('desktop') ||
+    toolId.includes('app') ||
+    categories.includes('desktop') ||
+    categories.includes('app')
+  ) {
+    return <Monitor className="h-4 w-4 shrink-0 text-purple-400" />;
+  }
+
+  // Default to app icon
+  return <Monitor className="h-4 w-4 shrink-0 text-purple-400" />;
+};
 
 interface ToolCardProps {
   tool: MCPTool;
@@ -97,6 +138,7 @@ export function ToolCard({
       >
         <div className="flex-1 min-w-0 pr-3">
           <div className="flex items-center gap-2">
+            {getToolCategoryIcon(tool)}
             <h4
               className={`text-sm font-medium ${
                 isSelected || isMandatory ? 'text-slate-100' : 'text-slate-200'

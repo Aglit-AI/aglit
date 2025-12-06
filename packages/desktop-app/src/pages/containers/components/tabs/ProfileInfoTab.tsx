@@ -191,7 +191,7 @@ export function ProfileInfoTab({
         description="Document what this container profile provides so teammates pick the right sandbox."
       >
         {disabled && (
-          <div className="flex items-center gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800/60 dark:text-neutral-300">
+          <div className="flex items-center gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-neutral-300">
             <Shield size={14} />
             <span>Managed profiles are locked. Clone this profile to customize it.</span>
           </div>
@@ -209,7 +209,7 @@ export function ProfileInfoTab({
               setErrorMessage(null);
             }}
             placeholder="Production Sandbox"
-            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed"
+            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
             disabled={disabled}
           />
         </div>
@@ -227,7 +227,7 @@ export function ProfileInfoTab({
             }}
             placeholder="Explain when to use this container profile, default directories, and security expectations."
             rows={4}
-            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed"
+            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
             disabled={disabled}
           />
         </div>
@@ -244,7 +244,7 @@ export function ProfileInfoTab({
               setErrorMessage(null);
             }}
             placeholder="Managed, Development"
-            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed"
+            className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
             disabled={disabled}
           />
           <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">

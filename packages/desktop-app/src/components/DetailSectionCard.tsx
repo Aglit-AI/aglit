@@ -2,6 +2,7 @@ import React from 'react';
 
 interface DetailSectionCardProps {
   title: string;
+  titleIcon?: React.ReactNode;
   description?: string;
   children: React.ReactNode;
   className?: string;
@@ -10,6 +11,7 @@ interface DetailSectionCardProps {
 
 export function DetailSectionCard({
   title,
+  titleIcon,
   description,
   children,
   className,
@@ -21,7 +23,10 @@ export function DetailSectionCard({
     >
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h3 className="text-sm font-semibold text-slate-200">{title}</h3>
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-200">
+            {titleIcon}
+            {title}
+          </h3>
           {description && <p className="mt-1 text-sm text-slate-400">{description}</p>}
         </div>
         {headerRight ? <div className="flex-shrink-0">{headerRight}</div> : null}

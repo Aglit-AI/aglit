@@ -89,6 +89,11 @@ app.all('*', async c => {
     return fetch(c.req.raw);
   }
 
+  // Exclude store.aglit.ai - handled by public-api worker
+  if (hostname === 'store.aglit.ai') {
+    return fetch(c.req.raw);
+  }
+
   // Redirect www.aglit.ai to aglit.ai
   if (hostname === 'www.aglit.ai') {
     const redirectUrl = `https://aglit.ai${url.pathname}${url.search}`;

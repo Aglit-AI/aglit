@@ -2,7 +2,11 @@ import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { AgentExamplePhrase, SessionConversation, Provider as SessionProvider } from '@aglit-ai/types';
+import type {
+  AgentExamplePhrase,
+  SessionConversation,
+  Provider as SessionProvider,
+} from '@aglit-ai/types';
 import {
   BUILDER_SHORTCUT_COPY,
   TerminalSecuritySettings as ContainerSecuritySettings,
@@ -27,11 +31,6 @@ import { GradientButton } from '../../components/GradientButton';
 import { Step, Stepper } from '../../components/Stepper';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import {
-  InteractiveTerminal,
-  type TerminalSessionDescriptor,
-  type TerminalStreamStatus,
-} from '../../components/terminal/InteractiveTerminal';
-import {
   ActionConfig,
   BaseListItem,
   DetailView,
@@ -41,6 +40,11 @@ import {
   SearchListLayout,
   TabConfig,
 } from '../../components/layouts';
+import {
+  InteractiveTerminal,
+  type TerminalSessionDescriptor,
+  type TerminalStreamStatus,
+} from '../../components/terminal/InteractiveTerminal';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
@@ -1003,121 +1007,120 @@ export function ContainersPage() {
 
   const handleLaunchProfile = useCallback(
     async (profileId: string, opts?: { interactive?: boolean; suppressToast?: boolean }) => {
-    const profileForLaunch = profiles.find(profile => profile.id === profileId) || null;
-    if (!profileForLaunch) {
-      toast.error('Selected profile not found.');
-      return;
-    }
+      const profileForLaunch = profiles.find(profile => profile.id === profileId) || null;
+      if (!profileForLaunch) {
+        toast.error('Selected profile not found.');
+        return;
+      }
 
-    const requiresContainerForLaunch = profileRequiresContainer(profileForLaunch);
-    const runtimeForLaunch = getProfileRuntime(profileForLaunch);
+      const requiresContainerForLaunch = profileRequiresContainer(profileForLaunch);
+      const runtimeForLaunch = getProfileRuntime(profileForLaunch);
 
-    try {
-      console.log('Launching container profile:', profileId);
+      try {
+        // Set loading state for this profile
+        markProfileLaunching(profileId, true);
 
-      // Set loading state for this profile
-      markProfileLaunching(profileId, true);
+        // Use the dedicated container profile launch API
+        const response = await api.call({
+          method: 'POST',
+          path: '/terminals/profiles/:profileId/launch',
+          params: { profileId },
+          body: {
+            executionMode: executionMode,
+            containerRuntime: runtimeForLaunch,
+            agentId: 'terminal-profile',
+          },
+        });
 
-      // Use the dedicated container profile launch API
-      const response = await api.call({
-        method: 'POST',
-        path: '/terminals/profiles/:profileId/launch',
-        params: { profileId },
-        body: {
-          executionMode: executionMode,
-          containerRuntime: runtimeForLaunch,
-          agentId: 'terminal-profile',
-        },
-      });
+        if (response.success) {
+          // Refresh profiles to get updated lastUsed time
+          await loadProfiles();
+          if (!opts?.suppressToast) {
+            toast.success(
+              requiresContainerForLaunch
+                ? `Container environment launched inside ${runtimeForLaunch === 'docker' ? 'Docker' : 'Podman'} container.`
+                : 'Container environment launched successfully.'
+            );
+          }
 
-      if (response.success) {
-        console.log('✅ Container profile launched successfully');
-        console.log('Session ID:', response.session?.sessionId);
-        // Refresh profiles to get updated lastUsed time
-        await loadProfiles();
-        if (!opts?.suppressToast) {
-          toast.success(
-            requiresContainerForLaunch
-              ? `Container environment launched inside ${runtimeForLaunch === 'docker' ? 'Docker' : 'Podman'} container.`
-              : 'Container environment launched successfully.'
-          );
-        }
+          const sessionInfo = response.session as
+            | { sessionId?: string; terminalId?: string }
+            | undefined;
+          const streamInfo = response.stream as
+            | { sessionId?: string; streamId?: string; terminalId?: string }
+            | undefined;
+          if (opts?.interactive && response.session?.terminalId && response.session?.streamId) {
+            terminalSessionRef.current = {
+              sessionId: response.session.sessionId ?? response.session.terminalId,
+              streamId: response.session.streamId,
+              terminalSessionId: response.session.terminalId,
+              agentId: response.session.agentId ?? 'terminal-profile',
+            };
+            setTerminalDialogProfileId(profileId);
+            setTerminalDialogKey(key => key + 1);
+            setShowTerminalDialog(true);
+            setTerminalStatus(null);
+          } else {
+            const sessionIdValue =
+              typeof sessionInfo?.sessionId === 'string'
+                ? sessionInfo.sessionId
+                : typeof streamInfo?.sessionId === 'string'
+                  ? streamInfo.sessionId
+                  : undefined;
+            const terminalId =
+              (sessionInfo && typeof sessionInfo.terminalId === 'string'
+                ? sessionInfo.terminalId
+                : undefined) ??
+              (streamInfo && typeof streamInfo.terminalId === 'string'
+                ? streamInfo.terminalId
+                : undefined) ??
+              sessionIdValue;
 
-        const sessionInfo = response.session as
-          | { sessionId?: string; terminalId?: string }
-          | undefined;
-        const streamInfo = response.stream as
-          | { sessionId?: string; streamId?: string; terminalId?: string }
-          | undefined;
-        if (opts?.interactive && response.session?.terminalId && response.session?.streamId) {
-          terminalSessionRef.current = {
-            sessionId: response.session.sessionId ?? response.session.terminalId,
-            streamId: response.session.streamId,
-            terminalSessionId: response.session.terminalId,
-            agentId: response.session.agentId ?? 'terminal-profile',
-          };
-          setTerminalDialogProfileId(profileId);
-          setTerminalDialogKey(key => key + 1);
-          setShowTerminalDialog(true);
-          setTerminalStatus(null);
-        } else {
-          const sessionIdValue =
-            typeof sessionInfo?.sessionId === 'string'
-              ? sessionInfo.sessionId
-              : typeof streamInfo?.sessionId === 'string'
-                ? streamInfo.sessionId
-                : undefined;
-          const terminalId =
-            (sessionInfo && typeof sessionInfo.terminalId === 'string'
-              ? sessionInfo.terminalId
-              : undefined) ??
-            (streamInfo && typeof streamInfo.terminalId === 'string'
-              ? streamInfo.terminalId
-              : undefined) ??
-            sessionIdValue;
-
-          if (terminalId) {
-            try {
-              await api.call({
-                method: 'POST',
-                path: '/terminal/sessions/:sessionId/open-window',
-                params: { sessionId: terminalId },
-                body: {
-                  displayName: profileForLaunch.name,
-                },
-              });
-            } catch (openError) {
-              console.error('Failed to open native terminal window:', openError);
-              toast.error(
-                'Container launched, but the terminal window could not be opened automatically.'
-              );
+            if (terminalId) {
+              try {
+                await api.call({
+                  method: 'POST',
+                  path: '/terminal/sessions/:sessionId/open-window',
+                  params: { sessionId: terminalId },
+                  body: {
+                    displayName: profileForLaunch.name,
+                  },
+                });
+              } catch (openError) {
+                console.error('Failed to open native terminal window:', openError);
+                toast.error(
+                  'Container launched, but the terminal window could not be opened automatically.'
+                );
+              }
             }
           }
+        } else {
+          console.error(
+            '❌ Failed to launch container profile:',
+            response.error || 'Unknown error'
+          );
+          toast.error(response.message || 'Failed to launch container profile.');
         }
-      } else {
-        console.error('❌ Failed to launch container profile:', response.error || 'Unknown error');
-        toast.error(response.message || 'Failed to launch container profile.');
+      } catch (error) {
+        console.error('Failed to launch container profile:', error);
+        const message = error instanceof Error ? error.message : String(error);
+        const normalized = message.toLowerCase();
+        if (
+          normalized.includes('podman') ||
+          normalized.includes('docker') ||
+          normalized.includes('container')
+        ) {
+          toast.error(
+            runtimeForLaunch === 'docker'
+              ? 'Docker is required for this container profile. Please ensure Docker Desktop is running and try again.'
+              : 'Podman is required for this container profile. Please ensure Podman is running (for example, `podman machine start`) and try again.'
+          );
+        } else {
+          toast.error('Failed to launch container profile. Please try again.');
+        }
+      } finally {
+        markProfileLaunching(profileId, false);
       }
-    } catch (error) {
-      console.error('Failed to launch container profile:', error);
-      const message = error instanceof Error ? error.message : String(error);
-      const normalized = message.toLowerCase();
-      if (
-        normalized.includes('podman') ||
-        normalized.includes('docker') ||
-        normalized.includes('container')
-      ) {
-        toast.error(
-          runtimeForLaunch === 'docker'
-            ? 'Docker is required for this container profile. Please ensure Docker Desktop is running and try again.'
-            : 'Podman is required for this container profile. Please ensure Podman is running (for example, `podman machine start`) and try again.'
-        );
-      } else {
-        toast.error('Failed to launch container profile. Please try again.');
-      }
-    } finally {
-      markProfileLaunching(profileId, false);
-    }
     },
     [executionMode, loadProfiles, markProfileLaunching, profiles, toast]
   );
@@ -1343,11 +1346,7 @@ export function ContainersPage() {
         'Session context: this is the current container profile configuration the user is editing. Use it as the reference when proposing changes.',
         JSON.stringify(contextPayload, null, 2),
       ].join('\n\n');
-    } catch (error) {
-      console.warn(
-        '⚠️ [ContainersPage] Failed to serialize container profile context for builder session:',
-        error
-      );
+    } catch {
       return null;
     }
   }, [selectedProfile]);
@@ -2057,11 +2056,11 @@ export function ContainersPage() {
               </GradientButton>
             </div>
           </div>
-      </Dialog>
+        </Dialog>
 
-      <Dialog
-        isOpen={showSettingsModal}
-        onClose={() => setShowSettingsModal(false)}
+        <Dialog
+          isOpen={showSettingsModal}
+          onClose={() => setShowSettingsModal(false)}
           title="Container Settings"
           maxWidth="sm"
         >

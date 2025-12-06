@@ -1,13 +1,17 @@
 import { create } from 'zustand';
 
+export type SettingsTab = 'account' | 'system';
+
 interface SettingsState {
   isOpen: boolean;
-  openSettings: () => void;
+  defaultTab: SettingsTab;
+  openSettings: (tab?: SettingsTab) => void;
   closeSettings: () => void;
 }
 
 export const useSettingsStore = create<SettingsState>(set => ({
   isOpen: false,
-  openSettings: () => set({ isOpen: true }),
+  defaultTab: 'account',
+  openSettings: (tab?: SettingsTab) => set({ isOpen: true, defaultTab: tab ?? 'account' }),
   closeSettings: () => set({ isOpen: false }),
 }));

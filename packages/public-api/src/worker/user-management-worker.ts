@@ -51,6 +51,8 @@ type Variables = {
 
 interface Env {
   USER_REGISTRY: KVNamespace;
+  AGENT_STORE: KVNamespace;
+  EMAIL_TO_USER_ID: KVNamespace;
   USER_TUNNELS: KVNamespace;
   USER_SESSIONS: KVNamespace;
   SUBSCRIPTION_REGISTRY: KVNamespace;
@@ -111,6 +113,7 @@ const MAX_TUNNEL_PROXY_ATTEMPTS = 5;
 const TUNNEL_PROXY_RETRY_DELAY_MS = 1000;
 const AGENT_ARCHIVE_PREFIX = 'agent-archive:';
 const AGENT_INFO_PREFIX = 'agent-info:';
+const AGENT_INDEX_PREFIX = 'agent-index:'; // Maps agentId -> userId for store lookups
 const AGENT_ARCHIVE_MAX_BYTES = 25 * 1024 * 1024; // 25 MB limit for KV
 const AGENT_INFO_MAX_BYTES = 100 * 1024; // 100 KB limit for JSON info
 const DEFAULT_AGENT_ARCHIVE_CONTENT_TYPE = 'application/zip';
@@ -285,7 +288,7 @@ const proxyDesktopWithRetries = async (
 
 // Initialize services middleware
 app.use('*', async (c, next) => {
-  const userService = new UserInformationService(c.env.USER_REGISTRY);
+  const userService = new UserInformationService(c.env.USER_REGISTRY, c.env.EMAIL_TO_USER_ID);
   const authService = new AuthorizationService(c.env.USER_SESSIONS);
   let subscriptionService: SubscriptionService | undefined;
 
@@ -295,7 +298,8 @@ app.use('*', async (c, next) => {
       c.env.STRIPE_SECRET_KEY,
       c.env,
       c.env.USER_REGISTRY,
-      c.env.ENTERPRISE_SEATS
+      c.env.ENTERPRISE_SEATS,
+      c.env.EMAIL_TO_USER_ID
     );
   } catch (error) {
     console.error('[UserManagement] Failed to initialize SubscriptionService:', error);
@@ -428,11 +432,86 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
 // USER MANAGEMENT ROUTES
 // =============================================================================
 
+// System owner ID for pre-published agents (matches deploy.ts DEFAULT_OWNER_ID)
+const SYSTEM_OWNER_ID = '00000000-0000-0000-0000-000000000000';
+
+// Optional authentication middleware - populates user if available but doesn't fail
+const optionalAuth = async (c: WorkerContext, next: () => Promise<void>) => {
+  const authService = c.get('authService') as AuthorizationService;
+  const userService = c.get('userService') as UserInformationService;
+
+  // Try session cookie authentication
+  const cookieHeader = c.req.header('Cookie') ?? c.req.header('cookie') ?? null;
+  const sessionId = authService.extractSessionFromCookie(cookieHeader);
+
+  if (sessionId) {
+    const session = await authService.validateSession(sessionId);
+    if (session) {
+      let userProfile: User | null = null;
+      try {
+        const { user } = await userService.getUser(session.userId);
+        userProfile = user;
+      } catch (error) {
+        // Ignore - just use what we have
+      }
+
+      c.set('authenticatedUser', {
+        id: session.userId,
+        userId: userProfile?.userId ?? session.userId,
+        email: session.email,
+        firstName: userProfile?.firstName ?? '',
+        lastName: userProfile?.lastName ?? '',
+        picture: userProfile?.picture,
+      });
+      c.set('sessionId', sessionId);
+      c.set('sessionCsrfToken', session.csrfToken);
+    }
+  }
+
+  // Try bearer token if no session
+  if (!c.get('authenticatedUser')) {
+    const authHeader = c.req.header('Authorization');
+    if (authHeader?.startsWith('Bearer ')) {
+      const accessToken = authHeader.substring(7);
+      const googleUserInfo = await authService.verifyGoogleToken(accessToken);
+
+      if (googleUserInfo) {
+        let resolvedUserId = `google_${googleUserInfo.id}`;
+        let resolvedPublicUserId = resolvedUserId;
+        try {
+          const existing = await userService.getUserByEmail(googleUserInfo.email);
+          if (existing) {
+            resolvedUserId = existing.id;
+            resolvedPublicUserId = existing.userId || existing.id;
+          }
+        } catch (error) {
+          // Ignore
+        }
+
+        c.set('authenticatedUser', {
+          id: resolvedUserId,
+          userId: resolvedPublicUserId,
+          email: googleUserInfo.email,
+          firstName: googleUserInfo.given_name || '',
+          lastName: googleUserInfo.family_name || '',
+          picture: googleUserInfo.picture,
+        });
+        c.set('sessionId', null);
+        c.set('sessionCsrfToken', null);
+      }
+    }
+  }
+
+  await next();
+};
+
 const buildAgentArchiveKey = (userId: string, agentId: string): string =>
   `${AGENT_ARCHIVE_PREFIX}${userId}:${agentId}`;
 
 const buildAgentInfoKey = (userId: string, agentId: string): string =>
   `${AGENT_INFO_PREFIX}${userId}:${agentId}`;
+
+const buildAgentIndexKey = (agentId: string): string => `${AGENT_INDEX_PREFIX}${agentId}`;
 
 const sanitizeFilename = (filename: string | undefined | null, fallback: string): string => {
   const trimmed = typeof filename === 'string' ? filename.trim() : '';
@@ -448,16 +527,22 @@ const sanitizeFilename = (filename: string | undefined | null, fallback: string)
 
 const deleteAllAgentArchivesForUser = async (c: WorkerContext, userId: string): Promise<number> => {
   let deletedCount = 0;
+  const agentIds: string[] = [];
 
-  // Delete agent archives
+  // Delete agent archives and collect agent IDs for index deletion
   const archivePrefix = `${AGENT_ARCHIVE_PREFIX}${userId}:`;
   let archiveCursor: string | undefined;
 
   while (true) {
-    const list = await c.env.USER_REGISTRY.list({ prefix: archivePrefix, cursor: archiveCursor });
+    const list = await c.env.AGENT_STORE.list({ prefix: archivePrefix, cursor: archiveCursor });
 
     if (list.keys.length > 0) {
-      await Promise.all(list.keys.map(key => c.env.USER_REGISTRY.delete(key.name)));
+      // Extract agent IDs from keys (format: agent-archive:{userId}:{agentId})
+      for (const key of list.keys) {
+        const agentId = key.name.replace(archivePrefix, '');
+        if (agentId) agentIds.push(agentId);
+      }
+      await Promise.all(list.keys.map(key => c.env.AGENT_STORE.delete(key.name)));
       deletedCount += list.keys.length;
     }
 
@@ -473,10 +558,10 @@ const deleteAllAgentArchivesForUser = async (c: WorkerContext, userId: string): 
   let infoCursor: string | undefined;
 
   while (true) {
-    const list = await c.env.USER_REGISTRY.list({ prefix: infoPrefix, cursor: infoCursor });
+    const list = await c.env.AGENT_STORE.list({ prefix: infoPrefix, cursor: infoCursor });
 
     if (list.keys.length > 0) {
-      await Promise.all(list.keys.map(key => c.env.USER_REGISTRY.delete(key.name)));
+      await Promise.all(list.keys.map(key => c.env.AGENT_STORE.delete(key.name)));
       // Don't add to count as these are metadata entries, not agent archives
     }
 
@@ -485,6 +570,13 @@ const deleteAllAgentArchivesForUser = async (c: WorkerContext, userId: string): 
     }
 
     infoCursor = list.cursor;
+  }
+
+  // Delete agent index entries (agentId -> userId mappings for store lookups)
+  if (agentIds.length > 0) {
+    await Promise.all(
+      agentIds.map(agentId => c.env.AGENT_STORE.delete(buildAgentIndexKey(agentId)))
+    );
   }
 
   return deletedCount;
@@ -562,9 +654,11 @@ app.post('/create-with-oauth', async c => {
 
       // Verify Apple identity token
       // Accept both Services ID (web) and Bundle ID (iOS native) as valid audiences
-      const validAudiences = [c.env.APPLE_CLIENT_ID, c.env.APPLE_BUNDLE_ID, getAppleMobileBundleId(c.env)].filter(
-        (s): s is string => Boolean(s)
-      );
+      const validAudiences = [
+        c.env.APPLE_CLIENT_ID,
+        c.env.APPLE_BUNDLE_ID,
+        getAppleMobileBundleId(c.env),
+      ].filter((s): s is string => Boolean(s));
       const appleUserInfo = await authService.verifyAppleIdentityToken(
         identityToken,
         validAudiences
@@ -1494,12 +1588,17 @@ app.put('/:userId/agents/:agentId', requireAuth, async c => {
       filename: resolvedFilename,
     };
 
-    await c.env.USER_REGISTRY.put(
-      buildAgentArchiveKey(resolvedUser.userId, agentId),
-      archiveBuffer,
-      {
-        metadata,
-      }
+    await c.env.AGENT_STORE.put(buildAgentArchiveKey(resolvedUser.userId, agentId), archiveBuffer, {
+      metadata,
+    });
+
+    // Create agent index entry for store lookups (agentId -> userId mapping)
+    await c.env.AGENT_STORE.put(
+      buildAgentIndexKey(agentId),
+      JSON.stringify({
+        userId: resolvedUser.userId,
+        publishedAt: metadata.uploadedAt,
+      })
     );
 
     return c.json({
@@ -1522,22 +1621,11 @@ app.put('/:userId/agents/:agentId', requireAuth, async c => {
   }
 });
 
-app.get('/:userId/agents/:agentId', requireAuth, async c => {
+app.get('/:userId/agents/:agentId', optionalAuth, async c => {
   try {
     const routeUserId = c.req.param('userId');
     const routeAgentId = c.req.param('agentId');
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
-    const resolvedUser = resolveRequestedUserId(routeUserId, authenticatedUser);
-
-    if (!resolvedUser) {
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'You are not authorized to access resources for this user.',
-        },
-        403
-      );
-    }
 
     const agentId = routeAgentId?.trim();
     if (!agentId) {
@@ -1550,8 +1638,29 @@ app.get('/:userId/agents/:agentId', requireAuth, async c => {
       );
     }
 
-    const stored = await c.env.USER_REGISTRY.getWithMetadata<AgentArchiveMetadata>(
-      buildAgentArchiveKey(resolvedUser.userId, agentId),
+    // Determine which user's archive to fetch
+    let lookupUserId: string;
+
+    if (routeUserId === SYSTEM_OWNER_ID) {
+      // System-owned agents are publicly accessible (pre-published agents)
+      lookupUserId = SYSTEM_OWNER_ID;
+    } else {
+      // For user-owned agents, require authentication and ownership
+      const resolvedUser = resolveRequestedUserId(routeUserId, authenticatedUser);
+      if (!resolvedUser) {
+        return c.json(
+          {
+            error: 'Forbidden',
+            message: 'You are not authorized to access resources for this user.',
+          },
+          403
+        );
+      }
+      lookupUserId = resolvedUser.userId;
+    }
+
+    const stored = await c.env.AGENT_STORE.getWithMetadata<AgentArchiveMetadata>(
+      buildAgentArchiveKey(lookupUserId, agentId),
       'arrayBuffer'
     );
 
@@ -1621,7 +1730,12 @@ app.delete('/:userId/agents/:agentId', requireAuth, async c => {
       );
     }
 
-    await c.env.USER_REGISTRY.delete(buildAgentArchiveKey(resolvedUser.userId, agentId));
+    // Delete agent archive, info, and index entry
+    await Promise.all([
+      c.env.AGENT_STORE.delete(buildAgentArchiveKey(resolvedUser.userId, agentId)),
+      c.env.AGENT_STORE.delete(buildAgentInfoKey(resolvedUser.userId, agentId)),
+      c.env.AGENT_STORE.delete(buildAgentIndexKey(agentId)),
+    ]);
 
     return c.json({
       success: true,
@@ -1729,7 +1843,7 @@ app.put('/:userId/agents/:agentId/info', requireAuth, async c => {
 
     // Store the sanitized info
     const sanitizedInfo = validationResult.sanitized!;
-    await c.env.USER_REGISTRY.put(
+    await c.env.AGENT_STORE.put(
       buildAgentInfoKey(resolvedUser.userId, agentId),
       JSON.stringify(sanitizedInfo),
       {
@@ -1788,7 +1902,7 @@ app.get('/:userId/agents/:agentId/info', async c => {
     }
 
     // Try to fetch the agent info
-    const infoJson = await c.env.USER_REGISTRY.get(buildAgentInfoKey(userId, agentId), 'text');
+    const infoJson = await c.env.AGENT_STORE.get(buildAgentInfoKey(userId, agentId), 'text');
 
     if (!infoJson) {
       return c.json(
@@ -1864,7 +1978,7 @@ app.delete('/:userId/agents/:agentId/info', requireAuth, async c => {
       );
     }
 
-    await c.env.USER_REGISTRY.delete(buildAgentInfoKey(resolvedUser.userId, agentId));
+    await c.env.AGENT_STORE.delete(buildAgentInfoKey(resolvedUser.userId, agentId));
 
     return c.json({
       success: true,

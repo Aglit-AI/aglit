@@ -106,7 +106,6 @@ export function useActiveSessionsStream(
         throw new Error(`Failed to connect to active sessions stream: ${response.status}`);
       }
 
-      console.log('[ActiveSessionsStream] Connected via HTTP SSE');
       isConnectingRef.current = false;
       setConnectionState('connected');
       resetRetryState();
@@ -118,7 +117,6 @@ export function useActiveSessionsStream(
       while (true) {
         const { done, value } = await reader.read();
         if (done) {
-          console.log('[ActiveSessionsStream] Stream ended');
           scheduleReconnect(() => connect());
           break;
         }
@@ -175,9 +173,7 @@ export function useActiveSessionsStream(
         }
       }
     } catch (error) {
-      if (controller.signal.aborted) {
-        console.log('[ActiveSessionsStream] Connection aborted');
-      } else {
+      if (!controller.signal.aborted) {
         console.error('[ActiveSessionsStream] Stream error:', error);
       }
       isConnectingRef.current = false;

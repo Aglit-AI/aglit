@@ -462,11 +462,11 @@ export function SecuritySettingsTab({
         description="Define the sandbox rules applied whenever this profile launches a containerized session."
       >
         <div className="space-y-6">
-          <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-5 shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70">
+          <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-5 shadow-sm dark:border-slate-700/70 dark:bg-slate-900/70">
             <div className="space-y-6">
               <div>
                 <div className="flex flex-col gap-3 lg:hidden">
-                  <div className="rounded-2xl border border-neutral-200/70 bg-white px-4 py-3 text-xs text-neutral-500 shadow-sm dark:border-neutral-700/70 dark:bg-neutral-900/70 dark:text-neutral-300">
+                  <div className="rounded-2xl border border-neutral-200/70 bg-white px-4 py-3 text-xs text-neutral-500 shadow-sm dark:border-slate-700/70 dark:bg-slate-900/70 dark:text-neutral-300">
                     <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400 dark:text-neutral-500">
                       Current policy
                     </div>
@@ -498,7 +498,7 @@ export function SecuritySettingsTab({
                     setSuccessMessage(null);
                     setErrorMessage(null);
                   }}
-                  className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-600 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed disabled:bg-neutral-200 dark:disabled:bg-neutral-800"
+                  className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
                   disabled={disabled}
                 >
                   <option value="podman">Podman (default)</option>
@@ -518,7 +518,7 @@ export function SecuritySettingsTab({
                     setSuccessMessage(null);
                     setErrorMessage(null);
                   }}
-                  className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-600 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed disabled:bg-neutral-200 dark:disabled:bg-neutral-800"
+                  className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
                   disabled={disabled}
                 >
                   <option value="proxy">Proxy through host network (default)</option>
@@ -543,7 +543,7 @@ export function SecuritySettingsTab({
                   }}
                   placeholder="3000:3000\n5173:5173\n8080:8080/udp"
                   rows={3}
-                  className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-600 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed disabled:bg-neutral-200 dark:disabled:bg-neutral-800"
+                  className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
                   disabled={disabled}
                 />
                 <p className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">
@@ -564,7 +564,7 @@ export function SecuritySettingsTab({
                   }}
                   placeholder="ls\nnpm\ngit"
                   rows={4}
-                  className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-600 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed disabled:bg-neutral-200 dark:disabled:bg-neutral-800"
+                  className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
                   disabled={disabled}
                 />
                 <p className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">
@@ -587,7 +587,7 @@ export function SecuritySettingsTab({
                     }}
                     placeholder={'${workspace}\n${session}\n~\n/tmp'}
                     rows={4}
-                    className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-600 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed disabled:bg-neutral-200 dark:disabled:bg-neutral-800"
+                    className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
                     disabled={disabled}
                   />
                   <p className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
@@ -633,7 +633,7 @@ export function SecuritySettingsTab({
                     }}
                     placeholder={'${session}\n${session_tools}\n/tmp'}
                     rows={4}
-                    className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-neutral-600 dark:bg-neutral-950 dark:text-neutral-100 disabled:cursor-not-allowed disabled:bg-neutral-200 dark:disabled:bg-neutral-800"
+                    className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
                     disabled={disabled}
                   />
                   <p className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
@@ -687,8 +687,8 @@ export function SecuritySettingsTab({
                   disabled={saving || disabled}
                   className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-medium transition-colors ${
                     saving || disabled
-                      ? 'cursor-not-allowed border-neutral-200 text-neutral-400 dark:border-neutral-700 dark:text-neutral-600'
-                      : 'border-neutral-300 text-neutral-600 hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-300 dark:hover:bg-neutral-800'
+                      ? 'cursor-not-allowed border-neutral-200 text-neutral-400 dark:border-slate-700 dark:text-slate-600'
+                      : 'border-neutral-300 text-neutral-600 hover:bg-neutral-100 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-800'
                   }`}
                 >
                   <RotateCcw className="h-4 w-4" />

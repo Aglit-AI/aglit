@@ -61,19 +61,68 @@ export interface ToolExecutionParams {
   context?: ToolExecutionContext;
 }
 
-const NORMALIZED_PATTERN = /^[a-z0-9_]+$/;
-const PROVIDER_ID_PATTERN = /^[a-z0-9]+$/;
+/**
+ * Tool name validation pattern (Go-like variable naming rules):
+ * - Must start with a lowercase letter
+ * - Can only contain lowercase letters, digits, and underscores
+ * - No consecutive underscores
+ * - Cannot end with an underscore
+ */
+const TOOL_NAME_PATTERN = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
+const PROVIDER_ID_PATTERN = /^[a-z][a-z0-9]*$/;
 const MAX_TOOL_ID_LENGTH = 50;
 
+/**
+ * Validate a tool name follows Go-like variable naming rules
+ */
+export const validateToolName = (name: string): { valid: boolean; error?: string } => {
+  if (!name || typeof name !== 'string') {
+    return { valid: false, error: 'Tool name must be a non-empty string' };
+  }
+
+  if (name.length > MAX_TOOL_ID_LENGTH) {
+    return {
+      valid: false,
+      error: `Tool name exceeds maximum length of ${MAX_TOOL_ID_LENGTH} characters`,
+    };
+  }
+
+  if (!/^[a-z]/.test(name)) {
+    return { valid: false, error: 'Tool name must start with a lowercase letter' };
+  }
+
+  if (/_$/.test(name)) {
+    return { valid: false, error: 'Tool name cannot end with an underscore' };
+  }
+
+  if (/__/.test(name)) {
+    return { valid: false, error: 'Tool name cannot contain consecutive underscores' };
+  }
+
+  if (!TOOL_NAME_PATTERN.test(name)) {
+    return {
+      valid: false,
+      error: 'Tool name can only contain lowercase letters, digits, and single underscores',
+    };
+  }
+
+  return { valid: true };
+};
+
 const normalizeValue = (value: string): string => {
-  const normalized = value
+  let normalized = value
     .toLowerCase()
     .replace(/[^a-z0-9_]/g, '_')
     .replace(/_+/g, '_') // Replace multiple underscores with single
-    .replace(/^_|_$/g, ''); // Remove leading/trailing underscores
+    .replace(/^_+|_+$/g, ''); // Remove leading/trailing underscores
 
-  if (!normalized.length) {
-    throw new Error('Tool names must include at least one alphanumeric character.');
+  // Ensure it starts with a letter - prepend 'x' if it starts with a digit
+  if (/^[0-9]/.test(normalized)) {
+    normalized = 'x' + normalized;
+  }
+
+  if (!normalized.length || !/^[a-z]/.test(normalized)) {
+    throw new Error('Tool names must start with a lowercase letter.');
   }
 
   return normalized;
@@ -81,18 +130,23 @@ const normalizeValue = (value: string): string => {
 
 /**
  * Normalize provider ID by removing all non-alphanumeric characters.
- * Provider IDs cannot contain underscores or hyphens to ensure clean separation in tool IDs.
+ * Provider IDs must start with a letter and cannot contain underscores or hyphens.
  */
 export const normalizeProviderId = (providerId: string): string => {
-  const normalized = providerId.toLowerCase().replace(/[^a-z0-9]/g, ''); // Remove all non-alphanumeric characters
+  let normalized = providerId.toLowerCase().replace(/[^a-z0-9]/g, ''); // Remove all non-alphanumeric characters
 
-  if (!normalized.length) {
-    throw new Error('Provider IDs must include at least one alphanumeric character.');
+  // Ensure it starts with a letter - prepend 'x' if it starts with a digit
+  if (/^[0-9]/.test(normalized)) {
+    normalized = 'x' + normalized;
+  }
+
+  if (!normalized.length || !/^[a-z]/.test(normalized)) {
+    throw new Error('Provider IDs must start with a lowercase letter.');
   }
 
   if (!PROVIDER_ID_PATTERN.test(normalized)) {
     throw new Error(
-      'Provider IDs must only contain lowercase alphanumeric characters (no underscores or hyphens).'
+      'Provider IDs must start with a lowercase letter and only contain lowercase alphanumeric characters.'
     );
   }
 
@@ -104,8 +158,8 @@ export const normalizeToolName = (name: string): string => normalizeValue(name);
 /**
  * Build a tool ID with the new naming scheme:
  * - p1_<provider_id>_<tool_name> for first-party tools
- * - local_<tool_name> for custom/local tools
- * - p3_<provider>_<tool_name> for third-party MCP tools
+ * - custom_<tool_name> for custom/local tools
+ * - mcp_<provider>_<tool_name> for third-party MCP tools
  *
  * @param providerId - The provider identifier (e.g., 'browser', 'apple', 'google-workspace')
  * @param normalizedName - The normalized tool name
@@ -116,8 +170,9 @@ export const buildToolId = (
   normalizedName: string,
   firstPartyProviderId?: string
 ): string => {
-  if (!NORMALIZED_PATTERN.test(normalizedName)) {
-    throw new Error('Normalized tool names may only contain lowercase alphanumeric characters.');
+  const validation = validateToolName(normalizedName);
+  if (!validation.valid) {
+    throw new Error(validation.error);
   }
 
   const normalizedProvider = normalizeProviderId(providerId);
@@ -132,14 +187,14 @@ export const buildToolId = (
     }
     const normalizedFirstPartyProvider = normalizeProviderId(firstPartyProviderId);
     toolId = `p1_${normalizedFirstPartyProvider}_${normalizedName}`;
-  } else if (normalizedProvider === 'local') {
-    toolId = `local_${normalizedName}`;
+  } else if (normalizedProvider === 'custom') {
+    toolId = `custom_${normalizedName}`;
   } else {
     // Third-party MCP tools: extract clean provider name from mcp__ prefix if present
     const cleanProvider = normalizedProvider.startsWith('mcp')
       ? normalizedProvider.substring(3)
       : normalizedProvider;
-    toolId = `p3_${cleanProvider}_${normalizedName}`;
+    toolId = `mcp_${cleanProvider}_${normalizedName}`;
   }
 
   if (toolId.length > MAX_TOOL_ID_LENGTH) {
@@ -163,7 +218,7 @@ export const buildToolId = (
 export const parseToolId = (
   toolId: string
 ): {
-  prefix: 'p1' | 'local' | 'p3';
+  prefix: 'p1' | 'custom' | 'mcp';
   providerId: string;
   toolName: string;
   originalId: string;
@@ -184,27 +239,28 @@ export const parseToolId = (
       toolName,
       originalId: actualProvider, // Store actual provider name for routing within first-party service
     };
-  } else if (toolId.startsWith('local_')) {
-    const toolName = toolId.substring(6);
+  } else if (toolId.startsWith('custom_')) {
+    // Format: custom_<tool_name>
+    const toolName = toolId.substring(7);
     return {
-      prefix: 'local',
-      providerId: 'local',
+      prefix: 'custom',
+      providerId: 'custom',
       toolName,
-      originalId: 'local',
+      originalId: 'custom',
     };
-  } else if (toolId.startsWith('p3_')) {
-    // Format: p3_<provider>_<tool_name>
-    const parts = toolId.substring(3).split('_');
+  } else if (toolId.startsWith('mcp_')) {
+    // Format: mcp_<provider>_<tool_name>
+    const parts = toolId.substring(4).split('_');
     if (parts.length < 2) {
-      throw new Error(`Invalid 3p tool ID format: ${toolId}`);
+      throw new Error(`Invalid MCP tool ID format: ${toolId}`);
     }
     const providerId = parts[0];
     const toolName = parts.slice(1).join('_');
     return {
-      prefix: 'p3',
-      providerId: `p3_${providerId}`,
+      prefix: 'mcp',
+      providerId: `mcp_${providerId}`,
       toolName,
-      originalId: `p3_${providerId}`,
+      originalId: `mcp_${providerId}`,
     };
   }
 
@@ -227,12 +283,12 @@ export const deriveProviderMetadata = (
   const remainder = toolId.slice(providerType.length + 1);
 
   if (!remainder) {
-    const defaultName = providerType === 'local' ? 'custom' : 'unknown';
+    const defaultName = providerType === 'custom' ? 'custom' : 'unknown';
     return { providerType, providerName: defaultName };
   }
 
   const providerNameSegmentRaw = remainder.split('_')[0] || remainder;
-  const providerNameSegment = providerType === 'local' ? 'custom' : providerNameSegmentRaw;
+  const providerNameSegment = providerType === 'custom' ? 'custom' : providerNameSegmentRaw;
   return { providerType, providerName: providerNameSegment };
 };
 
@@ -246,7 +302,7 @@ export type ProviderDescriptor = {
   displayName: string;
   /** Original provider identifier as registered by implementation */
   originalId: string;
-  type: 'first-party' | 'local' | 'third-party' | string;
+  type: 'first-party' | 'custom' | 'third-party' | string;
   requiresAuth?: boolean;
   metadata?: Record<string, any>;
 };

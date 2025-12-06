@@ -1,0 +1,86 @@
+import react from '@vitejs/plugin-react-swc';
+import { defineConfig, type Plugin } from 'vite';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+
+/**
+ * Plugin to serve store.html instead of index.html for SPA routing
+ */
+function storeHtmlPlugin(): Plugin {
+  return {
+    name: 'store-html-fallback',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        // For navigation requests (not assets), serve store.html
+        const url = req.url || '';
+        const isAsset = url.includes('.') && !url.endsWith('.html');
+        const isApiOrInternal = url.startsWith('/@') || url.startsWith('/node_modules');
+
+        if (!isAsset && !isApiOrInternal) {
+          req.url = '/store.html';
+        }
+        next();
+      });
+    },
+  };
+}
+
+// Vite configuration for store.aglit.ai (agent store)
+// Runs on port 7173 in development
+// https://vitejs.dev/config/
+export default defineConfig(({ mode }) => ({
+  plugins: [
+    storeHtmlPlugin(),
+    react({
+      jsxRuntime: 'automatic',
+      // Ensure production JSX runtime in production builds
+      ...(mode === 'production' && {
+        jsxImportSource: undefined,
+      }),
+    }),
+  ],
+  base: '/',
+  server: {
+    port: parseInt(process.env.VITE_STORE_PORT || '7173'),
+    // No proxy - API calls go directly to localhost:8787 (CORS configured)
+    // In production, both frontend and API are on store.aglit.ai (same origin)
+  },
+  resolve: {
+    alias: {
+      '@': '/src',
+      '@aglit-ai/types': resolve(__dirname, '../types/src/index.ts'),
+    },
+  },
+  define: {
+    // Ensure React production mode - critical for removing debug info
+    'process.env.NODE_ENV': JSON.stringify(mode === 'production' ? 'production' : 'development'),
+    __DEV__: JSON.stringify(mode !== 'production'),
+  },
+  build: {
+    outDir: 'dist-store',
+    // Use esbuild for faster builds, it strips debug info automatically
+    minify: 'esbuild',
+    sourcemap: false, // Don't generate source maps in production
+    commonjsOptions: {
+      include: [/node_modules/],
+    },
+    rollupOptions: {
+      // Use store.html as entry point
+      input: './store.html',
+    },
+  },
+  esbuild: {
+    // Keep console logs for debugging, only drop debugger in production
+    ...(mode === 'production' && {
+      drop: ['debugger'],
+    }),
+  },
+  optimizeDeps: {
+    include: ['@aglit-ai/types'],
+    force: true, // Always re-optimize deps to prevent stale cache issues
+  },
+}));

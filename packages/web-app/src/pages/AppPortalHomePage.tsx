@@ -85,9 +85,7 @@ const PROVIDER_OPTIONS: Provider[] = ['claude', 'codex', 'gemini', 'qwen'];
 // Strip <x_aglit_ai_pasted> tags from text (used in chat input for pill rendering)
 const stripPastedTags = (text: string): string => {
   if (!text) return text;
-  return text
-    .replace(/<x_aglit_ai_pasted>/g, '')
-    .replace(/<\/x_aglit_ai_pasted>/g, '');
+  return text.replace(/<x_aglit_ai_pasted>/g, '').replace(/<\/x_aglit_ai_pasted>/g, '');
 };
 
 const PROVIDER_ICONS: Record<Provider, string> = {
@@ -207,7 +205,9 @@ export function AppPortalHomePage() {
   const [providerSettingsError, setProviderSettingsError] = useState<string | null>(null);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
 
-  useStartupSplash(!authLoading && !agentsLoading);
+  // Only wait for auth to complete before showing the page
+  // Agents and chats sections have their own loading indicators
+  useStartupSplash(!authLoading);
 
   const userInitials =
     user?.email && user.email.length > 0
@@ -635,7 +635,6 @@ export function AppPortalHomePage() {
     const handleOAuthCallback = async () => {
       // Prevent concurrent processing (e.g., React StrictMode double-invoke)
       if (oauthProcessingRef.current) {
-        console.log('🔐 [OAuth] Already processing, skipping...');
         return;
       }
 
@@ -652,13 +651,6 @@ export function AppPortalHomePage() {
       const code = params.get('code');
       const state = params.get('state');
 
-      console.log('🔐 [OAuth] Callback useEffect running, URL:', window.location.href);
-      console.log('🔐 [OAuth] Params:', {
-        hasCode: !!code,
-        hasState: !!state,
-        hasAppleToken: !!appleIdToken,
-      });
-
       // Handle Apple error
       if (appleError) {
         console.error('🍎 [OAuth] Apple Sign In error:', appleError);
@@ -670,7 +662,6 @@ export function AppPortalHomePage() {
       // Handle Apple OAuth callback
       if (appleIdToken) {
         oauthProcessingRef.current = true;
-        console.log('🍎 [OAuth] Processing Apple Sign In...');
         try {
           const appleState = params.get('state');
           const isNativeFlow = typeof appleState === 'string' && appleState.includes('::native::');
@@ -698,21 +689,14 @@ export function AppPortalHomePage() {
             }),
           });
 
-          console.log('🍎 [OAuth] Response status:', response.status);
-
           if (!response.ok) {
             const message = await response.text();
-            console.error('🍎 [OAuth] Error response:', message);
             setAuthError(message || 'Apple Sign In failed. Please try again.');
             oauthProcessingRef.current = false;
             return;
           }
 
           const data = await response.json();
-          console.log('🍎 [OAuth] Received data:', {
-            hasUser: !!data.user,
-            hasSessionId: !!data.sessionId,
-          });
 
           if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
             alert(data.seatWarning);
@@ -746,12 +730,10 @@ export function AppPortalHomePage() {
 
       // Handle Google OAuth callback
       if (!code || !state) {
-        console.log('🔐 [OAuth] Missing code or state, skipping OAuth flow');
         return;
       }
 
       oauthProcessingRef.current = true;
-      console.log('🔐 [OAuth] Starting Google OAuth flow...');
 
       try {
         const isNativeFlow = typeof state === 'string' && state.includes('::native::');
@@ -764,8 +746,6 @@ export function AppPortalHomePage() {
         }
 
         const redirectUri = getOAuthRedirectUri();
-        console.log('🔐 [OAuth] Starting token exchange with code:', code.substring(0, 20) + '...');
-        console.log('🔐 [OAuth] Redirect URI:', redirectUri);
 
         const oauthRequest: CreateUserWithOAuthRequest = {
           provider: 'google',
@@ -780,12 +760,8 @@ export function AppPortalHomePage() {
           body: JSON.stringify(oauthRequest),
         });
 
-        console.log('🔐 [OAuth] Response status:', response.status);
-        console.log('🔐 [OAuth] Response headers Set-Cookie:', response.headers.get('Set-Cookie'));
-
         if (!response.ok) {
           const message = await response.text();
-          console.error('🔐 [OAuth] Error response:', message);
           setAuthError(
             message || 'We could not complete Google sign-in. Please try again in a moment.'
           );
@@ -794,13 +770,6 @@ export function AppPortalHomePage() {
         }
 
         const data = await response.json();
-        console.log('🔐 [OAuth] Received data:', {
-          hasUser: !!data.user,
-          hasSessionId: !!data.sessionId,
-          hasCsrfToken: !!data.csrfToken,
-          hasAccessToken: !!data.accessToken,
-          hasRefreshToken: !!data.refreshToken,
-        });
 
         if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
           alert(data.seatWarning);
@@ -1215,7 +1184,8 @@ export function AppPortalHomePage() {
                               {conversation.title || conversation.agentName || 'Untitled chat'}
                             </p>
                             <p className="mt-1 line-clamp-2 text-sm text-slate-400">
-                              {stripPastedTags(conversation.preview || '') || 'Continue the conversation from any device.'}
+                              {stripPastedTags(conversation.preview || '') ||
+                                'Continue the conversation from any device.'}
                             </p>
                             <p className="mt-2 text-xs text-slate-500">
                               {conversation.agentName} •{' '}

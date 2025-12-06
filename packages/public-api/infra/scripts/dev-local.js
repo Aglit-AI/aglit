@@ -53,7 +53,14 @@ const SECRET_VARS = [
   'APPLE_PRIVATE_KEY', // Sign In with Apple private key
 ];
 
-// Non-secret vars to override for local dev
+// Non-secret vars to load from .env.development (override wrangler.toml values)
+const ENV_OVERRIDES = [
+  'STRIPE_PRO_PRICE_ID',
+  'STRIPE_BUSINESS_PRICE_ID',
+  'STRIPE_ENTERPRISE_PRICE_ID',
+];
+
+// Non-secret vars to override for local dev (hardcoded values)
 const LOCAL_OVERRIDES = {
   ENVIRONMENT: 'development',
   DOMAIN_NAME: 'localhost',
@@ -266,6 +273,14 @@ function startWorker(worker) {
     const value = process.env[secretName];
     if (value) {
       wranglerArgs.push('--var', `${secretName}:${value}`);
+    }
+  }
+
+  // Pass env overrides from .env.development (override wrangler.toml values)
+  for (const varName of ENV_OVERRIDES) {
+    const value = process.env[varName];
+    if (value) {
+      wranglerArgs.push('--var', `${varName}:${value}`);
     }
   }
 

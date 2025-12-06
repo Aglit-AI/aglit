@@ -36,7 +36,8 @@ export class SubscriptionService implements ISubscriptionService {
     stripeSecretKey: string,
     env?: any,
     userKv?: KVNamespace,
-    enterpriseSeatKv?: KVNamespace
+    enterpriseSeatKv?: KVNamespace,
+    emailToUserIdKv?: KVNamespace
   ) {
     this.subscriptionKv = subscriptionKv;
     this.env = env;
@@ -51,7 +52,8 @@ export class SubscriptionService implements ISubscriptionService {
       typescript: true,
     });
     // Use userKv if provided, otherwise fall back to subscriptionKv for backward compatibility
-    this.userService = new UserInformationService(userKv || subscriptionKv);
+    // Pass emailToUserIdKv for dedicated email->userId lookups
+    this.userService = new UserInformationService(userKv || subscriptionKv, emailToUserIdKv);
   }
 
   private static getSeatKey(domain: string): string {

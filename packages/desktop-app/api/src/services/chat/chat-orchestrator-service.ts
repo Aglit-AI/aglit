@@ -232,8 +232,7 @@ const ensureDefaultDesktopStreamForSession = async (
 
         // Skip desktop stream if agent doesn't have desktop access (* or 'desktop')
         const hasDesktopAccess =
-          allowedAppIds.includes('*') ||
-          allowedAppIds.some(id => id.toLowerCase() === 'desktop');
+          allowedAppIds.includes('*') || allowedAppIds.some(id => id.toLowerCase() === 'desktop');
 
         if (!hasDesktopAccess) {
           console.log(
@@ -370,14 +369,9 @@ export function setActiveSessionsChangeCallback(
 export function notifyActiveSessionsChanged(
   reason: ActiveSessionsChangeReason = 'session-refresh'
 ): void {
-  console.log('🔔 [ChatOrchestratorService] notifyActiveSessionsChanged called', { reason });
   if (activeSessionsChangeListeners.size === 0) {
-    console.warn('⚠️ [ChatOrchestratorService] No callback registered!');
     return;
   }
-  console.log(
-    `🔔 [ChatOrchestratorService] Broadcasting to ${activeSessionsChangeListeners.size} subscriber(s)`
-  );
   for (const listener of activeSessionsChangeListeners) {
     try {
       listener(reason);
@@ -985,7 +979,10 @@ export function getThinkingChainCount(sessionId: string): number {
 /**
  * Set the max thinking chain limit for a session (called during registration).
  */
-export function setMaxThinkingChain(sessionId: string, maxLimit: number | null | undefined): boolean {
+export function setMaxThinkingChain(
+  sessionId: string,
+  maxLimit: number | null | undefined
+): boolean {
   for (const entry of activeProviderInvocations.values()) {
     if (entry.sessionId === sessionId) {
       entry.maxThinkingChain = maxLimit;

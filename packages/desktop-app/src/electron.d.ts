@@ -146,6 +146,17 @@ interface ElectronAPI {
 
   // App version
   getAppVersion?: () => string;
+
+  // OAuth deep link callbacks
+  onOAuthComplete?: (callback: (data: { provider: string }) => void) => () => void;
+  onOAuthError?: (callback: (data: { provider: string; error: string }) => void) => () => void;
+
+  // Agent import deep link callback (aglit-ai://users/{userId}/agents/{agentId})
+  onAgentImport?: (callback: (data: { userId: string; agentId: string }) => void) => () => void;
+
+  // Generic event listener
+  on?: (channel: string, callback: (...args: any[]) => void) => void;
+  removeListener?: (channel: string, callback: (...args: any[]) => void) => void;
 }
 
 declare global {

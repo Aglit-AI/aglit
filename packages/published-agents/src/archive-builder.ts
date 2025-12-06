@@ -220,17 +220,52 @@ export function updateArchiveMetadata(zip: AdmZip, metadata: AgentArchiveMetadat
  *
  * This is a convenience wrapper for published agents that have their
  * profiles defined alongside the agent configuration.
+ *
+ * @param published - The published agent definition
+ * @param toolsDir - Optional directory containing tool scripts (e.g., main.sh files)
  */
-export function buildAgentArchive(published: PublishedAgent): AgentArchive {
+export function buildAgentArchive(published: PublishedAgent, toolsDir?: string): AgentArchive {
   const { agent, profiles, customTools = [] } = published;
 
-  return buildSingleAgentArchive({
+  const zip = new AdmZip();
+
+  const archive = buildSingleAgentArchive({
     agent,
     browserProfiles: profiles.browserProfile ? [profiles.browserProfile] : [],
     containerProfiles: profiles.terminalProfile ? [profiles.terminalProfile] : [],
     desktopAppProfiles: profiles.desktopAppProfile ? [profiles.desktopAppProfile] : [],
     customTools,
+    zip,
   });
+
+  // Add tool directories if provided
+  if (toolsDir) {
+    const fs = require('fs');
+    const path = require('path');
+
+    if (fs.existsSync(toolsDir)) {
+      // Add each tool directory under defaults/tools/directories/published-agents/<tool-id>/
+      const toolDirs = fs.readdirSync(toolsDir).filter((name: string) => {
+        const fullPath = path.join(toolsDir, name);
+        return fs.statSync(fullPath).isDirectory() && !name.startsWith('.');
+      });
+
+      for (const toolDir of toolDirs) {
+        const toolPath = path.join(toolsDir, toolDir);
+        zip.addLocalFolder(toolPath, `defaults/tools/directories/published-agents/${toolDir}`);
+      }
+
+      if (toolDirs.length > 0) {
+        archive.metadata.counts.toolDirectoriesIncluded = true;
+        updateArchiveMetadata(zip, archive.metadata);
+      }
+    }
+  }
+
+  return {
+    ...archive,
+    buffer: zip.toBuffer(),
+  };
 }
 
 /**
@@ -276,12 +311,18 @@ export function extractPublishableInfo(
       ? {
           name: profiles.terminalProfile.name ?? 'Terminal Profile',
           description: profiles.terminalProfile.description,
+          allowedCommands: profiles.terminalProfile.settings?.securitySettings?.allowedCommands,
+          allowedReadDirectories:
+            profiles.terminalProfile.settings?.securitySettings?.allowedReadDirectories,
+          allowedWriteDirectories:
+            profiles.terminalProfile.settings?.securitySettings?.allowedWriteDirectories,
         }
       : undefined,
     desktopAppProfile: profiles.desktopAppProfile
       ? {
           name: profiles.desktopAppProfile.name ?? 'Desktop App Profile',
           description: profiles.desktopAppProfile.description,
+          allowedAppIds: profiles.desktopAppProfile.settings?.securitySettings?.allowedAppIds,
         }
       : undefined,
     uploadedAt: now,

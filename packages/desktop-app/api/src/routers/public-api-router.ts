@@ -101,8 +101,6 @@ export function createPublicApiRouter(
    */
   const getPublicAgentsHandler = async (req: AuthenticatedRequest, res: Response) => {
     try {
-      console.log(`📋 [PublicAPI] Getting agents for OAuth user: ${req.userEmail}`);
-
       // Verify OAuth email matches the desktop app owner
       const currentUserEmail = await getCurrentUserEmail();
       if (currentUserEmail && currentUserEmail !== req.userEmail) {
@@ -114,8 +112,6 @@ export function createPublicApiRouter(
           error: 'Forbidden: OAuth email does not match desktop app owner',
         });
       }
-
-      console.log(`✅ [Security] OAuth email validated: ${req.userEmail}`);
 
       // Get all agents
       const agents = await agentManagementService.getAllAgents(true);

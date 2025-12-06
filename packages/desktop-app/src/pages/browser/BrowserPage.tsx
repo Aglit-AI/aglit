@@ -861,11 +861,7 @@ export function BrowserPage() {
         'Session context: this is the current browser profile configuration the user is editing. Use it as the reference when proposing changes.',
         JSON.stringify(contextPayload, null, 2),
       ].join('\n\n');
-    } catch (error) {
-      console.warn(
-        '⚠️ [BrowserPage] Failed to serialize browser profile context for builder session:',
-        error
-      );
+    } catch {
       return null;
     }
   }, [selectedProfile]);
@@ -1033,8 +1029,6 @@ export function BrowserPage() {
   const handleLaunchProfile = async (profileId: string) => {
     setLaunchingProfiles(prev => new Set(prev).add(profileId));
     try {
-      console.log('Launching browser profile:', profileId);
-
       // Use the new dedicated browser profile launch API
       const response = await api.call({
         method: 'POST',
@@ -1047,9 +1041,6 @@ export function BrowserPage() {
       });
 
       if (response.success) {
-        console.log('✅ Browser profile launched successfully');
-        console.log('Security settings applied:', response.securitySettings);
-
         // Refresh profiles to get updated lastUsed time
         await loadProfiles();
       } else {
@@ -1092,10 +1083,7 @@ export function BrowserPage() {
 
         // Clear selection
         setSelectedProfileId(null);
-
-        console.log('✅ Browser profile deleted successfully');
-      } catch (error) {
-        console.error('Failed to delete browser profile:', error);
+      } catch {
         toast.error('Failed to delete browser profile.');
       }
     }
@@ -1307,7 +1295,6 @@ export function BrowserPage() {
   const handleCloseAllBrowsers = async () => {
     try {
       setIsClosingAllBrowsers(true);
-      console.log('Closing all browser sessions...');
 
       await api.call({
         method: 'POST',

@@ -26,10 +26,6 @@ const extractErrorMessage = (error: unknown): string => {
   }
 };
 
-const isSessionMissingMessage = (message: string): boolean => {
-  return message.toLowerCase().includes('session not found');
-};
-
 const isDesktopMissingMessage = (message: string): boolean => {
   const normalized = message.toLowerCase();
   return (
@@ -93,30 +89,6 @@ interface DesktopCaptureSettingsRequest {
   agentId?: string; // Required for interactive mode
 }
 
-interface BrowserInteractionRequest extends DesktopInteractionContext {
-  browserId?: string;
-  reason?: string;
-  hideFromConversation?: boolean;
-}
-
-interface BrowserClickRequest extends BrowserInteractionRequest {
-  x: number;
-  y: number;
-  implicitWaitMs?: number;
-}
-
-interface BrowserScrollRequest extends BrowserInteractionRequest {
-  deltaX?: number;
-  deltaY?: number;
-}
-
-interface BrowserTypeRequest extends BrowserInteractionRequest {
-  text: string;
-  pressEnter?: boolean;
-  specialKeys?: string[];
-  clearBehavior?: 'none' | 'selectAllDelete';
-}
-
 export function createLiveStreamInteractionRouter(
   deps: LiveStreamInteractionRouterDependencies,
   config?: Partial<BaseRouterConfig>
@@ -144,45 +116,6 @@ export function createLiveStreamInteractionRouter(
 
   const resolveBrowserStreamId = (sessionId: string, browserId?: string | null): string =>
     LiveStreamStreamIdService.deriveBrowserStreamId(sessionId, { browserId });
-
-  const annotateBrowserAction = async (
-    request: BrowserInteractionRequest,
-    action: string,
-    metadata?: Record<string, unknown>
-  ) => {
-    const { agentId, sessionId, browserId, reason, hideFromConversation } = request;
-    if (!agentId || !sessionId) {
-      return;
-    }
-
-    try {
-      await liveStreamControllerService.annotateStreamAction({
-        agentId,
-        sessionId,
-        streamId: resolveBrowserStreamId(sessionId, browserId),
-        streamType: 'browser',
-        toolResult: {
-          _meta: {
-            action,
-            toolId: action,
-            toolDisplayName: 'User',
-            toolReason: request.reason ?? 'User interaction',
-            hiddenFromConversation: hideFromConversation === true,
-            ...metadata,
-          },
-        },
-      });
-    } catch (error) {
-      console.warn(
-        '⚠️ [LiveStreamInteraction] Failed to annotate browser action:',
-        error instanceof Error ? error.message : error
-      );
-    }
-  };
-
-  type BrowserToolRunStatus = 'success' | 'pending' | 'error';
-
-  // Browser interactions now rely on the unified desktop tools.
 
   baseRouter.registerRoutes([
     {
@@ -579,160 +512,105 @@ export function createLiveStreamInteractionRouter(
       },
     },
     {
-      path: '/browser/click',
+      path: '/app/start-interactive-capture',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { x, y, implicitWaitMs, sessionId, agentId, browserId, reason, hideFromConversation } =
-          req.body as BrowserClickRequest;
+        const sessionId = getSessionId(req);
+        const { bundleId, windowId, agentId, intervalMs } = req.body as {
+          bundleId: string;
+          windowId: number;
+          agentId: string;
+          intervalMs?: number;
+        };
 
-        if (typeof x !== 'number' || typeof y !== 'number') {
-          return res.status(400).json({
-            success: false,
-            error: 'x and y are required',
-          });
+        if (!bundleId || typeof bundleId !== 'string') {
+          return res.status(400).json({ success: false, error: 'bundleId is required' });
+        }
+        if (typeof windowId !== 'number') {
+          return res.status(400).json({ success: false, error: 'windowId is required' });
+        }
+        if (!sessionId) {
+          return res.status(400).json({ success: false, error: 'sessionId is required' });
+        }
+        if (!agentId || typeof agentId !== 'string') {
+          return res.status(400).json({ success: false, error: 'agentId is required' });
         }
 
-        if (!sessionId || !agentId) {
-          return res.status(400).json({
-            success: false,
-            error: 'sessionId and agentId are required',
-          });
-        }
+        const streamId = `app-${bundleId}-${windowId}`;
 
         try {
-          const result = await deps.browserService.clickAtCoordinates(sessionId, x, y, {
-            implicitWaitMs,
+          const result = await desktopService.startInteractiveCapture({
+            agentId,
+            sessionId,
+            streamId,
+            streamType: 'app',
+            captureTarget: { type: 'app', bundleId, windowId },
+            intervalMs,
           });
 
-          await annotateBrowserAction(
-            { sessionId, agentId, browserId, reason, hideFromConversation },
-            'user_browser_click',
-            {
-              coordinates: { x, y },
-            }
-          );
-
-          return res.json({ success: true, result });
-        } catch (error) {
-          console.error('❌ [LiveStreamInteraction] Browser click failed:', error);
-          const message = extractErrorMessage(error);
-          if (isSessionMissingMessage(message)) {
-            return res.status(410).json({
-              success: false,
-              error: 'The browser session is no longer available.',
-            });
+          if (!result.success) {
+            return res.status(500).json({ success: false, error: result.message });
           }
+
+          return res.json({ success: true, streamId });
+        } catch (error) {
+          console.error(
+            '❌ [LiveStreamInteraction] Failed to start interactive app capture:',
+            error
+          );
           return res.status(500).json({
             success: false,
-            error: message || 'Failed to click in browser stream',
+            error: extractErrorMessage(error) || 'Failed to start interactive capture',
           });
         }
       },
     },
     {
-      path: '/browser/scroll',
+      path: '/desktop/start-interactive-capture',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { deltaX = 0, deltaY = 0, sessionId, agentId, browserId, reason, hideFromConversation } =
-          req.body as BrowserScrollRequest;
+        const sessionId = getSessionId(req);
+        const { displayId, agentId, intervalMs } = req.body as {
+          displayId: number | string;
+          agentId: string;
+          intervalMs?: number;
+        };
 
-        if (!sessionId || !agentId) {
-          return res.status(400).json({
-            success: false,
-            error: 'sessionId and agentId are required',
-          });
+        if (!displayId) {
+          return res.status(400).json({ success: false, error: 'displayId is required' });
+        }
+        if (!sessionId) {
+          return res.status(400).json({ success: false, error: 'sessionId is required' });
+        }
+        if (!agentId || typeof agentId !== 'string') {
+          return res.status(400).json({ success: false, error: 'agentId is required' });
         }
 
-        if (!deltaX && !deltaY) {
-          return res.status(400).json({
-            success: false,
-            error: 'deltaX or deltaY must be provided',
-          });
-        }
+        const streamId = `desktop-${displayId}`;
 
         try {
-          await deps.browserService.scrollBy(sessionId, { deltaX, deltaY });
+          const result = await desktopService.startInteractiveCapture({
+            agentId,
+            sessionId,
+            streamId,
+            streamType: 'desktop',
+            captureTarget: { type: 'display', displayId: String(displayId) },
+            intervalMs,
+          });
 
-          await annotateBrowserAction(
-            { sessionId, agentId, browserId, reason, hideFromConversation },
-            'user_browser_scroll',
-            {
-              deltas: { deltaX, deltaY },
-            }
-          );
-
-          return res.json({ success: true });
-        } catch (error) {
-          console.error('❌ [LiveStreamInteraction] Browser scroll failed:', error);
-          const message = extractErrorMessage(error);
-          if (isSessionMissingMessage(message)) {
-            return res.status(410).json({
-              success: false,
-              error: 'The browser session is no longer available.',
-            });
+          if (!result.success) {
+            return res.status(500).json({ success: false, error: result.message });
           }
+
+          return res.json({ success: true, streamId });
+        } catch (error) {
+          console.error(
+            '❌ [LiveStreamInteraction] Failed to start interactive desktop capture:',
+            error
+          );
           return res.status(500).json({
             success: false,
-            error: message || 'Failed to scroll browser stream',
-          });
-        }
-      },
-    },
-    {
-      path: '/browser/type',
-      method: 'POST',
-      handler: async (req: Request, res: Response) => {
-        const {
-          text,
-          pressEnter,
-          specialKeys,
-          clearBehavior,
-          sessionId,
-          agentId,
-          browserId,
-          reason,
-          hideFromConversation,
-        } = req.body as BrowserTypeRequest;
-
-        if (!sessionId || !agentId) {
-          return res.status(400).json({
-            success: false,
-            error: 'sessionId and agentId are required',
-          });
-        }
-
-        if (typeof text !== 'string' || text.length === 0) {
-          return res.status(400).json({
-            success: false,
-            error: 'text is required',
-          });
-        }
-
-        try {
-          await deps.browserService.typeWithSpecialKeys(sessionId, text, {
-            pressEnter,
-            specialKeys,
-            clearBehavior,
-          });
-
-          await annotateBrowserAction(
-            { sessionId, agentId, browserId, reason, hideFromConversation },
-            'user_browser_type'
-          );
-
-          return res.json({ success: true });
-        } catch (error) {
-          console.error('❌ [LiveStreamInteraction] Browser type failed:', error);
-          const message = extractErrorMessage(error);
-          if (isSessionMissingMessage(message)) {
-            return res.status(410).json({
-              success: false,
-              error: 'The browser session is no longer available.',
-            });
-          }
-          return res.status(500).json({
-            success: false,
-            error: message || 'Failed to type in browser stream',
+            error: extractErrorMessage(error) || 'Failed to start interactive capture',
           });
         }
       },

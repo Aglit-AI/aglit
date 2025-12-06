@@ -80,7 +80,7 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
     sessionContext: join([
       '# Shell Script Tool Builder Context',
       'Create production shell tools under `~/.aglit-ai/tools/<tool-id>`—never write outside the tool directory. Every tool needs a `main.sh` entry point plus helpers, full error handling (`set -euo pipefail`), input validation, and inline documentation.',
-      'Initialize git, commit each version, and pass the resulting commit SHA when registering via the shell tool builder APIs (`create_shell_script_tool`, `update_shell_script_tool`, `list_shell_script_tools`, `test_tool`). Explain prerequisites before running commands and only rely on real APIs/data sources.',
+      'Initialize git, commit each version, and pass the resulting commit SHA when registering via the tool builder APIs (`create_tool`, `update_tool`, `test_tool`). Explain prerequisites before running commands and only rely on real APIs/data sources.',
     ]),
     defaultInitialMessage: 'Create a shell tool that zips project logs and uploads them to S3.',
     examplePhraseTagFilter: 'tool_builder_shell',

@@ -8,6 +8,9 @@ const chatBaseEnv =
     ? (import.meta.env?.VITE_PUBLIC_CHAT_BASE_URL ?? '').trim()
     : '';
 
+const storeBaseEnv =
+  typeof import.meta !== 'undefined' ? (import.meta.env?.VITE_AGENT_STORE_URL ?? '').trim() : '';
+
 /**
  * Detect if running on localhost and return appropriate default URLs.
  * In local dev, use relative URLs so Vite proxy can forward to localhost:8787.
@@ -35,6 +38,19 @@ const getDefaultChatBaseUrl = (): string => {
   return 'https://app.aglit.ai';
 };
 
+const getDefaultStoreBaseUrl = (): string => {
+  if (typeof window !== 'undefined') {
+    const { hostname } = window.location;
+    if (hostname === 'localhost' || hostname === '127.0.0.1') {
+      // Local dev - direct to public-api worker (CORS is configured)
+      return 'http://localhost:8787';
+    }
+  }
+  return 'https://store.aglit.ai';
+};
+
 export const API_BASE_URL = apiBaseEnv.length > 0 ? apiBaseEnv : getDefaultApiBaseUrl();
 
 export const APP_CHAT_BASE_URL = chatBaseEnv.length > 0 ? chatBaseEnv : getDefaultChatBaseUrl();
+
+export const STORE_BASE_URL = storeBaseEnv.length > 0 ? storeBaseEnv : getDefaultStoreBaseUrl();
