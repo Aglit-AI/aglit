@@ -1,0 +1,612 @@
+/**
+ * Agent Validation Module
+ *
+ * Shared validation and sanitization for agent metadata.
+ * Used by both public-api and desktop-app to ensure consistent security.
+ */
+
+import type { AgentAsset, AgentExamplePhrase, AgentConfigReference } from '../generated/agent-interface';
+
+export interface AgentValidationError {
+  field: string;
+  message: string;
+  code: 'INVALID_CHARS' | 'TOO_LONG' | 'REQUIRED' | 'INVALID_FORMAT' | 'XSS_DETECTED';
+}
+
+export interface AgentValidationResult {
+  valid: boolean;
+  errors: AgentValidationError[];
+  sanitized?: PublishableAgentInfo;
+}
+
+/** Publishable asset - omits URI for security, keeps metadata only */
+export type PublishableAsset = Omit<AgentAsset, 'uri'>;
+
+/** Profile summary for display on the web page */
+export interface PublishableProfileSummary {
+  name: string;
+  description?: string;
+  allowedOrigins?: string[]; // Only for browser profiles
+}
+
+/**
+ * Publishable agent information for display on the web.
+ * This is the JSON metadata stored separately from the ZIP archive.
+ * Extends core agent config fields and adds publishing-specific metadata.
+ */
+export interface PublishableAgentInfo
+  extends Pick<
+    AgentConfigReference,
+    | 'name'
+    | 'shortDescription'
+    | 'systemPrompt'
+    | 'toolIds'
+    | 'categories'
+    | 'assets'
+    | 'provider'
+    | 'model'
+    | 'startDirectory'
+    | 'version'
+  > {
+  /** Agent identifier (maps to AgentConfigReference.id) */
+  agentId: string;
+  /** Example phrases for using the agent */
+  examplePhrases?: AgentExamplePhrase[];
+  /** Security profile IDs */
+  securityConfig?: {
+    browserProfileId?: string;
+    terminalProfileId?: string;
+    desktopAppProfileId?: string;
+  };
+  /** Browser profile summary for display */
+  browserProfile?: PublishableProfileSummary;
+  /** Terminal profile summary for display */
+  terminalProfile?: Omit<PublishableProfileSummary, 'allowedOrigins'>;
+  /** Desktop app profile summary for display */
+  desktopAppProfile?: Omit<PublishableProfileSummary, 'allowedOrigins'>;
+  /** Upload metadata */
+  uploadedAt: string;
+  /** Owner user ID */
+  ownerId: string;
+  /** Platform/OS where agent was created (darwin, linux, win32) */
+  platform?: 'darwin' | 'linux' | 'win32' | string;
+}
+
+// Maximum field lengths
+const MAX_AGENT_ID_LENGTH = 128;
+const MAX_NAME_LENGTH = 256;
+const MAX_SHORT_DESCRIPTION_LENGTH = 500;
+const MAX_SYSTEM_PROMPT_LENGTH = 50000;
+const MAX_TOOL_ID_LENGTH = 128;
+const MAX_TOOL_COUNT = 200;
+const MAX_EXAMPLE_PHRASE_LENGTH = 50;
+const MAX_EXAMPLE_COUNT = 20;
+const MAX_CATEGORY_LENGTH = 64;
+const MAX_CATEGORY_COUNT = 10;
+const MAX_PROFILE_NAME_LENGTH = 128;
+const MAX_PROFILE_DESCRIPTION_LENGTH = 500;
+const MAX_ORIGIN_LENGTH = 256;
+const MAX_ORIGINS_COUNT = 100;
+
+// Patterns for validation
+// Allow alphanumeric, hyphens, underscores for identifiers
+const SAFE_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
+// Detect potential XSS/injection patterns
+const DANGEROUS_PATTERNS = [
+  /<script[\s>]/i,
+  /javascript:/i,
+  /on\w+\s*=/i, // onclick=, onload=, etc.
+  /<iframe/i,
+  /<object/i,
+  /<embed/i,
+  /<link[^>]*href/i,
+  /data:text\/html/i,
+  /vbscript:/i,
+  /expression\s*\(/i,
+  /url\s*\(/i,
+];
+
+/**
+ * Check if a string contains potential XSS patterns
+ */
+export function containsXSS(value: string): boolean {
+  return DANGEROUS_PATTERNS.some(pattern => pattern.test(value));
+}
+
+/**
+ * Sanitize a string by removing or escaping dangerous characters
+ */
+export function sanitizeString(value: string, maxLength: number): string {
+  if (!value) return '';
+
+  // Trim and limit length
+  let sanitized = value.trim().slice(0, maxLength);
+
+  // Escape HTML entities
+  sanitized = sanitized
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#x27;');
+
+  return sanitized;
+}
+
+/**
+ * Validate an identifier (agentId, toolId, profileId)
+ */
+export function validateIdentifier(
+  value: string | undefined,
+  fieldName: string,
+  maxLength: number,
+  required = true
+): AgentValidationError | null {
+  if (!value || !value.trim()) {
+    if (required) {
+      return { field: fieldName, message: `${fieldName} is required`, code: 'REQUIRED' };
+    }
+    return null;
+  }
+
+  const trimmed = value.trim();
+
+  if (trimmed.length > maxLength) {
+    return {
+      field: fieldName,
+      message: `${fieldName} exceeds maximum length of ${maxLength} characters`,
+      code: 'TOO_LONG',
+    };
+  }
+
+  if (!SAFE_ID_PATTERN.test(trimmed)) {
+    return {
+      field: fieldName,
+      message: `${fieldName} contains invalid characters. Only alphanumeric, hyphens, and underscores are allowed.`,
+      code: 'INVALID_CHARS',
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Validate a display string (name, description, system prompt)
+ */
+export function validateDisplayString(
+  value: string | undefined,
+  fieldName: string,
+  maxLength: number,
+  required = false
+): AgentValidationError | null {
+  if (!value || !value.trim()) {
+    if (required) {
+      return { field: fieldName, message: `${fieldName} is required`, code: 'REQUIRED' };
+    }
+    return null;
+  }
+
+  const trimmed = value.trim();
+
+  if (trimmed.length > maxLength) {
+    return {
+      field: fieldName,
+      message: `${fieldName} exceeds maximum length of ${maxLength} characters`,
+      code: 'TOO_LONG',
+    };
+  }
+
+  if (containsXSS(trimmed)) {
+    return {
+      field: fieldName,
+      message: `${fieldName} contains potentially dangerous content`,
+      code: 'XSS_DETECTED',
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Validate an array of strings
+ */
+export function validateStringArray(
+  values: string[] | undefined,
+  fieldName: string,
+  maxItemLength: number,
+  maxCount: number,
+  itemValidator: (value: string, index: number) => AgentValidationError | null = () => null
+): AgentValidationError[] {
+  const errors: AgentValidationError[] = [];
+
+  if (!values || !Array.isArray(values)) {
+    return errors;
+  }
+
+  if (values.length > maxCount) {
+    errors.push({
+      field: fieldName,
+      message: `${fieldName} exceeds maximum count of ${maxCount} items`,
+      code: 'TOO_LONG',
+    });
+    return errors;
+  }
+
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+
+    if (typeof value !== 'string') {
+      errors.push({
+        field: `${fieldName}[${i}]`,
+        message: `${fieldName}[${i}] must be a string`,
+        code: 'INVALID_FORMAT',
+      });
+      continue;
+    }
+
+    if (value.length > maxItemLength) {
+      errors.push({
+        field: `${fieldName}[${i}]`,
+        message: `${fieldName}[${i}] exceeds maximum length of ${maxItemLength} characters`,
+        code: 'TOO_LONG',
+      });
+    }
+
+    const customError = itemValidator(value, i);
+    if (customError) {
+      errors.push(customError);
+    }
+  }
+
+  return errors;
+}
+
+/**
+ * Validate a URL/origin string
+ */
+export function validateOrigin(value: string, index: number): AgentValidationError | null {
+  // Allow wildcards in origins (e.g., https://*.example.com/*)
+  const originPattern = /^https?:\/\/[a-zA-Z0-9*._-]+(:[0-9]+)?(\/[a-zA-Z0-9*._/-]*)?$/;
+
+  if (!originPattern.test(value)) {
+    return {
+      field: `allowedOrigins[${index}]`,
+      message: `Invalid origin format: ${value.slice(0, 50)}`,
+      code: 'INVALID_FORMAT',
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Validate publishable agent info
+ */
+export function validateAgentInfo(info: Partial<PublishableAgentInfo>): AgentValidationResult {
+  const errors: AgentValidationError[] = [];
+
+  // Required fields
+  const agentIdError = validateIdentifier(info.agentId, 'agentId', MAX_AGENT_ID_LENGTH, true);
+  if (agentIdError) errors.push(agentIdError);
+
+  const nameError = validateDisplayString(info.name, 'name', MAX_NAME_LENGTH, true);
+  if (nameError) errors.push(nameError);
+
+  const ownerIdError = validateIdentifier(info.ownerId, 'ownerId', MAX_AGENT_ID_LENGTH, true);
+  if (ownerIdError) errors.push(ownerIdError);
+
+  // Optional fields
+  const shortDescError = validateDisplayString(
+    info.shortDescription,
+    'shortDescription',
+    MAX_SHORT_DESCRIPTION_LENGTH
+  );
+  if (shortDescError) errors.push(shortDescError);
+
+  const systemPromptError = validateDisplayString(
+    info.systemPrompt,
+    'systemPrompt',
+    MAX_SYSTEM_PROMPT_LENGTH
+  );
+  if (systemPromptError) errors.push(systemPromptError);
+
+  // Tool IDs
+  if (info.toolIds) {
+    const toolErrors = validateStringArray(
+      info.toolIds,
+      'toolIds',
+      MAX_TOOL_ID_LENGTH,
+      MAX_TOOL_COUNT,
+      (value, i) => validateIdentifier(value, `toolIds[${i}]`, MAX_TOOL_ID_LENGTH, false)
+    );
+    errors.push(...toolErrors);
+  }
+
+  // Categories
+  if (info.categories) {
+    const categoryErrors = validateStringArray(
+      info.categories,
+      'categories',
+      MAX_CATEGORY_LENGTH,
+      MAX_CATEGORY_COUNT
+    );
+    errors.push(...categoryErrors);
+  }
+
+  // Example phrases
+  if (info.examplePhrases) {
+    if (info.examplePhrases.length > MAX_EXAMPLE_COUNT) {
+      errors.push({
+        field: 'examplePhrases',
+        message: `examplePhrases exceeds maximum count of ${MAX_EXAMPLE_COUNT}`,
+        code: 'TOO_LONG',
+      });
+    } else {
+      for (let i = 0; i < info.examplePhrases.length; i++) {
+        const phrase = info.examplePhrases[i];
+        if (phrase && phrase.phrase) {
+          const phraseError = validateDisplayString(
+            phrase.phrase,
+            `examplePhrases[${i}].phrase`,
+            MAX_EXAMPLE_PHRASE_LENGTH
+          );
+          if (phraseError) errors.push(phraseError);
+        }
+      }
+    }
+  }
+
+  // Security config
+  if (info.securityConfig) {
+    const { browserProfileId, terminalProfileId, desktopAppProfileId } = info.securityConfig;
+
+    if (browserProfileId) {
+      const err = validateIdentifier(browserProfileId, 'browserProfileId', MAX_AGENT_ID_LENGTH, false);
+      if (err) errors.push(err);
+    }
+    if (terminalProfileId) {
+      const err = validateIdentifier(terminalProfileId, 'terminalProfileId', MAX_AGENT_ID_LENGTH, false);
+      if (err) errors.push(err);
+    }
+    if (desktopAppProfileId) {
+      const err = validateIdentifier(desktopAppProfileId, 'desktopAppProfileId', MAX_AGENT_ID_LENGTH, false);
+      if (err) errors.push(err);
+    }
+  }
+
+  // Browser profile
+  if (info.browserProfile) {
+    const nameErr = validateDisplayString(
+      info.browserProfile.name,
+      'browserProfile.name',
+      MAX_PROFILE_NAME_LENGTH
+    );
+    if (nameErr) errors.push(nameErr);
+
+    const descErr = validateDisplayString(
+      info.browserProfile.description,
+      'browserProfile.description',
+      MAX_PROFILE_DESCRIPTION_LENGTH
+    );
+    if (descErr) errors.push(descErr);
+
+    if (info.browserProfile.allowedOrigins) {
+      const originErrors = validateStringArray(
+        info.browserProfile.allowedOrigins,
+        'browserProfile.allowedOrigins',
+        MAX_ORIGIN_LENGTH,
+        MAX_ORIGINS_COUNT,
+        validateOrigin
+      );
+      errors.push(...originErrors);
+    }
+  }
+
+  // Terminal profile
+  if (info.terminalProfile) {
+    const nameErr = validateDisplayString(
+      info.terminalProfile.name,
+      'terminalProfile.name',
+      MAX_PROFILE_NAME_LENGTH
+    );
+    if (nameErr) errors.push(nameErr);
+
+    const descErr = validateDisplayString(
+      info.terminalProfile.description,
+      'terminalProfile.description',
+      MAX_PROFILE_DESCRIPTION_LENGTH
+    );
+    if (descErr) errors.push(descErr);
+  }
+
+  // Desktop app profile
+  if (info.desktopAppProfile) {
+    const nameErr = validateDisplayString(
+      info.desktopAppProfile.name,
+      'desktopAppProfile.name',
+      MAX_PROFILE_NAME_LENGTH
+    );
+    if (nameErr) errors.push(nameErr);
+
+    const descErr = validateDisplayString(
+      info.desktopAppProfile.description,
+      'desktopAppProfile.description',
+      MAX_PROFILE_DESCRIPTION_LENGTH
+    );
+    if (descErr) errors.push(descErr);
+  }
+
+  if (errors.length > 0) {
+    return { valid: false, errors };
+  }
+
+  // Create sanitized version
+  const sanitized: PublishableAgentInfo = {
+    agentId: info.agentId!.trim(),
+    name: sanitizeString(info.name!, MAX_NAME_LENGTH),
+    ownerId: info.ownerId!.trim(),
+    uploadedAt: info.uploadedAt || new Date().toISOString(),
+  };
+
+  if (info.shortDescription) {
+    sanitized.shortDescription = sanitizeString(info.shortDescription, MAX_SHORT_DESCRIPTION_LENGTH);
+  }
+  if (info.systemPrompt) {
+    sanitized.systemPrompt = sanitizeString(info.systemPrompt, MAX_SYSTEM_PROMPT_LENGTH);
+  }
+  if (info.toolIds) {
+    sanitized.toolIds = info.toolIds.map(t => t.trim()).filter(t => t);
+  }
+  if (info.categories) {
+    sanitized.categories = info.categories.map(c => sanitizeString(c, MAX_CATEGORY_LENGTH)).filter(c => c);
+  }
+  if (info.examplePhrases) {
+    sanitized.examplePhrases = info.examplePhrases
+      .filter(p => p && p.phrase)
+      .map(p => ({ phrase: sanitizeString(p.phrase, MAX_EXAMPLE_PHRASE_LENGTH) }));
+  }
+  if (info.securityConfig) {
+    sanitized.securityConfig = {
+      browserProfileId: info.securityConfig.browserProfileId?.trim(),
+      terminalProfileId: info.securityConfig.terminalProfileId?.trim(),
+      desktopAppProfileId: info.securityConfig.desktopAppProfileId?.trim(),
+    };
+  }
+  if (info.browserProfile) {
+    sanitized.browserProfile = {
+      name: sanitizeString(info.browserProfile.name, MAX_PROFILE_NAME_LENGTH),
+      description: info.browserProfile.description
+        ? sanitizeString(info.browserProfile.description, MAX_PROFILE_DESCRIPTION_LENGTH)
+        : undefined,
+      allowedOrigins: info.browserProfile.allowedOrigins?.slice(0, MAX_ORIGINS_COUNT),
+    };
+  }
+  if (info.terminalProfile) {
+    sanitized.terminalProfile = {
+      name: sanitizeString(info.terminalProfile.name, MAX_PROFILE_NAME_LENGTH),
+      description: info.terminalProfile.description
+        ? sanitizeString(info.terminalProfile.description, MAX_PROFILE_DESCRIPTION_LENGTH)
+        : undefined,
+    };
+  }
+  if (info.desktopAppProfile) {
+    sanitized.desktopAppProfile = {
+      name: sanitizeString(info.desktopAppProfile.name, MAX_PROFILE_NAME_LENGTH),
+      description: info.desktopAppProfile.description
+        ? sanitizeString(info.desktopAppProfile.description, MAX_PROFILE_DESCRIPTION_LENGTH)
+        : undefined,
+    };
+  }
+  if (info.version !== undefined) {
+    sanitized.version = info.version;
+  }
+
+  return { valid: true, errors: [], sanitized };
+}
+
+/**
+ * Extract publishable info from an agent archive's agent config and profiles
+ */
+export function extractPublishableInfo(
+  agentConfig: {
+    id: string;
+    name?: string;
+    shortDescription?: string;
+    systemPrompt?: string;
+    toolIds?: string[];
+    examplePhrases?: Array<{ phrase: string } | string>;
+    categories?: string[];
+    securityConfig?: {
+      browserProfileId?: string;
+      terminalProfileId?: string;
+      desktopAppProfileId?: string;
+    };
+    version?: number;
+    provider?: string;
+    model?: string;
+    assets?: AgentAsset[];
+    startDirectory?: string;
+  },
+  profiles: {
+    browserProfile?: { name: string; description?: string; settings?: { securitySettings?: { allowedOrigins?: string[] } } };
+    terminalProfile?: { name: string; description?: string };
+    desktopAppProfile?: { name: string; description?: string };
+  },
+  ownerId: string,
+  platform?: 'darwin' | 'linux' | 'win32' | string
+): Partial<PublishableAgentInfo> {
+  const info: Partial<PublishableAgentInfo> = {
+    agentId: agentConfig.id,
+    name: agentConfig.name || agentConfig.id,
+    ownerId,
+    uploadedAt: new Date().toISOString(),
+  };
+
+  if (agentConfig.shortDescription) {
+    info.shortDescription = agentConfig.shortDescription;
+  }
+  if (agentConfig.systemPrompt) {
+    info.systemPrompt = agentConfig.systemPrompt;
+  }
+  if (agentConfig.toolIds) {
+    info.toolIds = agentConfig.toolIds;
+  }
+  if (agentConfig.categories) {
+    info.categories = agentConfig.categories;
+  }
+  if (agentConfig.examplePhrases) {
+    info.examplePhrases = agentConfig.examplePhrases.map(p =>
+      typeof p === 'string' ? { phrase: p } : p
+    );
+  }
+  if (agentConfig.securityConfig) {
+    info.securityConfig = agentConfig.securityConfig;
+  }
+  if (agentConfig.version !== undefined) {
+    info.version = agentConfig.version;
+  }
+  if (agentConfig.provider) {
+    info.provider = agentConfig.provider;
+  }
+  if (agentConfig.model) {
+    info.model = agentConfig.model;
+  }
+  if (agentConfig.startDirectory) {
+    info.startDirectory = agentConfig.startDirectory;
+  }
+  // Strip URI from assets for security (don't expose local file paths)
+  if (agentConfig.assets && agentConfig.assets.length > 0) {
+    info.assets = agentConfig.assets.map(asset => ({
+      id: asset.id,
+      label: asset.label,
+      type: asset.type,
+      description: asset.description,
+    }));
+  }
+  if (platform) {
+    info.platform = platform;
+  }
+
+  // Extract profile summaries
+  if (profiles.browserProfile) {
+    info.browserProfile = {
+      name: profiles.browserProfile.name,
+      description: profiles.browserProfile.description,
+      allowedOrigins: profiles.browserProfile.settings?.securitySettings?.allowedOrigins,
+    };
+  }
+  if (profiles.terminalProfile) {
+    info.terminalProfile = {
+      name: profiles.terminalProfile.name,
+      description: profiles.terminalProfile.description,
+    };
+  }
+  if (profiles.desktopAppProfile) {
+    info.desktopAppProfile = {
+      name: profiles.desktopAppProfile.name,
+      description: profiles.desktopAppProfile.description,
+    };
+  }
+
+  return info;
+}

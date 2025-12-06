@@ -1172,16 +1172,19 @@ export function AgentsPage() {
 
     setIsLocalPublishLoading(true);
     try {
-      const response = await api.call<{ success: boolean; shareUrl?: string; userId?: string }>({
+      const response = await api.call<{ success: boolean; shareUrl?: string; pageUrl?: string; userId?: string }>({
         method: 'POST',
         path: `/agents/${current.id}/publish/local`,
       });
 
       const shareUrl = response?.shareUrl ?? null;
+      const pageUrl = response?.pageUrl ?? null;
       toast.success(
-        shareUrl
-          ? `Agent published. Share this download link:\n${shareUrl}`
-          : 'Agent published for download.'
+        pageUrl
+          ? `Agent published!\n\nView page: ${pageUrl}\n\nDownload: ${shareUrl}`
+          : shareUrl
+            ? `Agent published. Share this download link:\n${shareUrl}`
+            : 'Agent published for download.'
       );
       if (agentId) {
         setLocalPublishStates(prev => ({

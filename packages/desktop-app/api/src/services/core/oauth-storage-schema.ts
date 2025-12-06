@@ -36,7 +36,15 @@ export interface UnifiedOAuthStorage {
 export interface UserOAuthSession {
   sessionId: string;
   user: {
+    /**
+     * Internal ID (format: `{provider}_{externalId}`).
+     * @deprecated Use `userId` for public-facing identifiers.
+     */
     id: string;
+    /**
+     * Public user ID (UUID). Use this when sharing agent configs or in public URLs.
+     */
+    userId: string;
     email: string;
     firstName: string;
     lastName: string;

@@ -1045,6 +1045,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               const duration = Date.now() - startTime;
               const success = !code || code === 0;
 
+              // Set exit signal on context so adapter can distinguish user-initiated stops
+              adapterContext.exitSignal = signal;
+
               let assistantResponse: string | undefined;
               try {
                 const processResult = adapter.handleProcessExit?.(adapterContext);

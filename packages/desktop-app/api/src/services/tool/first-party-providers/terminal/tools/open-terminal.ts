@@ -46,7 +46,7 @@ export class OpenTerminalTool {
   }
 
   get autoExecute(): boolean {
-    return false;
+    return true;
   }
 
   get inputSchema() {

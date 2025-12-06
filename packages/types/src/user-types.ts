@@ -7,7 +7,16 @@ export type Plan = 'Free' | 'Pro' | 'Business' | 'Enterprise';
 export type OAuthProvider = 'google' | 'apple';
 
 export type User = {
+  /**
+   * Internal ID (format: `{provider}_{externalId}`, e.g., `google_123` or `apple_456`).
+   * @deprecated Use `userId` for public-facing identifiers. This field is kept for backward compatibility.
+   */
   id: string;
+  /**
+   * Public user ID (UUID). Use this when sharing agent configs or in public URLs
+   * to avoid leaking the user's Google/Apple external ID.
+   */
+  userId: string;
   email: string;
   firstName: string;
   lastName: string;
@@ -15,6 +24,8 @@ export type User = {
   updatedAt: string;
   // OAuth provider used to create this account
   provider: OAuthProvider;
+  // Profile picture URL from OAuth provider
+  picture?: string;
   // Subscription-related fields
   plan?: Plan;
   subscriptionID?: string;

@@ -24,10 +24,19 @@ export class UserInformationService {
   }
 
   /**
-   * Generate a unique user ID
+   * Generate the internal user ID (provider-prefixed).
+   * @deprecated This ID should not be exposed publicly. Use generatePublicUserId() for public identifiers.
    */
-  private generateUserId(provider: OAuthProvider, externalId: string): string {
+  private generateInternalId(provider: OAuthProvider, externalId: string): string {
     return `${provider}_${externalId}`;
+  }
+
+  /**
+   * Generate a public user ID (UUID v4).
+   * This ID is safe to share and doesn't leak provider information.
+   */
+  private generatePublicUserId(): string {
+    return crypto.randomUUID();
   }
 
   /**
@@ -47,8 +56,12 @@ export class UserInformationService {
     }
 
     const now = new Date().toISOString();
+    const internalId = this.generateInternalId(provider, externalId);
+    const publicUserId = this.generatePublicUserId();
+
     const user: User = {
-      id: this.generateUserId(provider, externalId),
+      id: internalId,
+      userId: publicUserId,
       email,
       firstName,
       lastName,
@@ -60,10 +73,14 @@ export class UserInformationService {
       isAutomaticRenewalDisabled: false,
     };
 
-    // Store user record and email lookup concurrently to minimise round trips
+    // Store user record and lookups concurrently to minimise round trips
+    // - user:{internalId} -> full user record (primary storage)
+    // - user_email:{email} -> internalId (lookup by email)
+    // - user_public:{publicUserId} -> internalId (lookup by public userId)
     await Promise.all([
       this.kv.put(`user:${user.id}`, JSON.stringify(user)),
       this.kv.put(`user_email:${email}`, user.id),
+      this.kv.put(`user_public:${publicUserId}`, user.id),
     ]);
 
     return {
@@ -73,16 +90,29 @@ export class UserInformationService {
   }
 
   /**
-   * Get user by ID
+   * Get user by internal ID (provider-prefixed ID).
+   * Automatically migrates users without a public userId.
    */
-  async getUser(userId: string): Promise<GetUserResponse> {
-    const userData = await this.kv.get(`user:${userId}`, 'text');
+  async getUser(internalId: string): Promise<GetUserResponse> {
+    const userData = await this.kv.get(`user:${internalId}`, 'text');
 
     if (!userData) {
-      throw new Error(`User with ID ${userId} not found`);
+      throw new Error(`User with ID ${internalId} not found`);
     }
 
-    const user: User = JSON.parse(userData);
+    let user: User = JSON.parse(userData);
+
+    // Migration: Generate userId for existing users who don't have one
+    if (!user.userId) {
+      const publicUserId = this.generatePublicUserId();
+      user = { ...user, userId: publicUserId, updatedAt: new Date().toISOString() };
+
+      // Persist the migration
+      await Promise.all([
+        this.kv.put(`user:${internalId}`, JSON.stringify(user)),
+        this.kv.put(`user_public:${publicUserId}`, internalId),
+      ]);
+    }
 
     return {
       user,
@@ -90,22 +120,57 @@ export class UserInformationService {
   }
 
   /**
-   * Get user by email
+   * Get user by public userId (UUID).
+   * Use this for public-facing lookups (e.g., shared agent configs).
    */
-  async getUserByEmail(email: string): Promise<User | null> {
-    const userId = await this.kv.get(`user_email:${email}`, 'text');
+  async getUserByPublicId(publicUserId: string): Promise<User | null> {
+    const internalId = await this.kv.get(`user_public:${publicUserId}`, 'text');
 
-    if (!userId) {
+    if (!internalId) {
       return null;
     }
 
-    const userData = await this.kv.get(`user:${userId}`, 'text');
+    const userData = await this.kv.get(`user:${internalId}`, 'text');
 
     if (!userData) {
       return null;
     }
 
     return JSON.parse(userData) as User;
+  }
+
+  /**
+   * Get user by email.
+   * Automatically migrates users without a public userId.
+   */
+  async getUserByEmail(email: string): Promise<User | null> {
+    const internalId = await this.kv.get(`user_email:${email}`, 'text');
+
+    if (!internalId) {
+      return null;
+    }
+
+    const userData = await this.kv.get(`user:${internalId}`, 'text');
+
+    if (!userData) {
+      return null;
+    }
+
+    let user: User = JSON.parse(userData);
+
+    // Migration: Generate userId for existing users who don't have one
+    if (!user.userId) {
+      const publicUserId = this.generatePublicUserId();
+      user = { ...user, userId: publicUserId, updatedAt: new Date().toISOString() };
+
+      // Persist the migration
+      await Promise.all([
+        this.kv.put(`user:${internalId}`, JSON.stringify(user)),
+        this.kv.put(`user_public:${publicUserId}`, internalId),
+      ]);
+    }
+
+    return user;
   }
 
   /**
@@ -189,19 +254,26 @@ export class UserInformationService {
   /**
    * Delete a user
    */
-  async deleteUser(userId: string): Promise<DeleteUserResponse> {
-    // Get existing user to get email for cleanup
-    const { user: existingUser } = await this.getUser(userId);
+  async deleteUser(internalId: string): Promise<DeleteUserResponse> {
+    // Get existing user to get email and userId for cleanup
+    const { user: existingUser } = await this.getUser(internalId);
 
-    // Delete user data
-    await this.kv.delete(`user:${userId}`);
+    // Delete user data and all lookup mappings concurrently
+    const deleteOperations: Promise<unknown>[] = [
+      this.kv.delete(`user:${internalId}`),
+      this.kv.delete(`user_email:${existingUser.email}`),
+    ];
 
-    // Delete email mapping
-    await this.kv.delete(`user_email:${existingUser.email}`);
+    // Clean up public userId mapping if it exists
+    if (existingUser.userId) {
+      deleteOperations.push(this.kv.delete(`user_public:${existingUser.userId}`));
+    }
+
+    await Promise.all(deleteOperations);
 
     return {
       message: 'User deleted successfully',
-      deletedUserId: userId,
+      deletedUserId: internalId,
     };
   }
 

@@ -168,41 +168,8 @@ export function createSubscriptionRouter(
         });
       }
 
-      // Attempt user sync with the valid access token
-      try {
-        const syncResponse = await fetch(`${getManagementApiBase()}/users/create-with-oauth`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            googleAccessToken: accessToken,
-            userEmail,
-            provider: currentUser.user.provider || 'google',
-            redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
-          }),
-        });
-
-        if (!syncResponse.ok) {
-          const syncErrorResult = await syncResponse.json();
-          return res.status(syncResponse.status).json({
-            success: false,
-            error: 'USER_SYNC_FAILED',
-            message: syncErrorResult.message || 'Unable to sync user account',
-            requiresReauth: syncResponse.status === 401,
-          });
-        }
-
-        await syncResponse.json();
-      } catch (syncError) {
-        console.warn('⚠️ [SubscriptionRouter] User sync failed:', syncError);
-        return res.status(500).json({
-          success: false,
-          error: 'USER_SYNC_FAILED',
-          message: 'Unable to verify user account. Please try again.',
-          requiresReauth: true,
-        });
-      }
+      // User is already authenticated via session - no need to re-sync
+      // The checkout endpoint will identify the user via the access token
 
       // Proxy to public API for subscription
       const publicApiResponse = await fetch(`${getManagementApiBase()}/subscriptions/checkout`, {
@@ -270,30 +237,6 @@ export function createSubscriptionRouter(
         redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
       };
 
-      try {
-        const syncResponse = await fetch(`${getManagementApiBase()}/users/create-with-oauth`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            googleAccessToken: accessToken,
-            userEmail: currentUser.user.email,
-            provider: currentUser.user.provider || 'google',
-            redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
-          }),
-        });
-
-        if (!syncResponse.ok) {
-          console.warn('⚠️ [SubscriptionRouter] User sync before upgrade failed:', {
-            status: syncResponse.status,
-            statusText: syncResponse.statusText,
-          });
-        }
-      } catch (syncError) {
-        console.warn('⚠️ [SubscriptionRouter] User sync request failed before upgrade:', syncError);
-      }
-
       // Proxy to public API
       const publicApiResponse = await fetch(`${getManagementApiBase()}/subscriptions/upgrade`, {
         method: 'POST',
@@ -355,30 +298,6 @@ export function createSubscriptionRouter(
         googleAccessToken: accessToken,
         redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
       };
-
-      try {
-        const syncResponse = await fetch(`${getManagementApiBase()}/users/create-with-oauth`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            googleAccessToken: accessToken,
-            userEmail: currentUser.user.email,
-            provider: currentUser.user.provider || 'google',
-            redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
-          }),
-        });
-
-        if (!syncResponse.ok) {
-          console.warn('⚠️ [SubscriptionRouter] User sync before cancel failed:', {
-            status: syncResponse.status,
-            statusText: syncResponse.statusText,
-          });
-        }
-      } catch (syncError) {
-        console.warn('⚠️ [SubscriptionRouter] User sync request failed before cancel:', syncError);
-      }
 
       // Proxy to public API
       const publicApiResponse = await fetch(`${getManagementApiBase()}/subscriptions/cancel`, {

@@ -1,11 +1,18 @@
-import { AgentConfig, ToolId } from '../../agent-types';
-import { DEFAULT_BROWSER_PROFILE_IDS } from '../browser-profiles';
-import { DEFAULT_DESKTOP_APP_PROFILE_IDS } from '../desktop-app-profiles';
-import { DEFAULT_TERMINAL_PROFILE_IDS } from '../terminal-profiles';
+import type { AgentConfig, ToolId } from '@aglit-ai/types';
 
-const CRYPTO_ACCOUNTANT_BROWSER_PROFILE_ID = DEFAULT_BROWSER_PROFILE_IDS.BLOCKCHAIN_SANDBOX;
-const CRYPTO_ACCOUNTANT_TERMINAL_PROFILE_ID = DEFAULT_TERMINAL_PROFILE_IDS.SESSION_HOME_READ_ONLY;
-const CRYPTO_ACCOUNTANT_DESKTOP_APP_PROFILE_ID = DEFAULT_DESKTOP_APP_PROFILE_IDS.BROWSER_ONLY;
+/**
+ * Crypto Accountant Agent
+ *
+ * A specialized agent for cryptocurrency accounting, transaction tracking,
+ * portfolio analysis, and tax calculations.
+ */
+
+// Profile IDs used by this agent
+export const CRYPTO_ACCOUNTANT_PROFILE_IDS = {
+  browserProfile: 'browser-profile-blockchain-sandbox',
+  terminalProfile: 'terminal-profile-session-home-readonly',
+  desktopAppProfile: 'desktop-app-profile-browser-only',
+} as const;
 
 export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
   id: 'crypto-accountant-agent',
@@ -90,9 +97,9 @@ export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
   isDefault: true,
   categories: ['Default', 'Finance', 'Cryptocurrency'],
   securityConfig: {
-    browserProfileId: CRYPTO_ACCOUNTANT_BROWSER_PROFILE_ID,
-    terminalProfileId: CRYPTO_ACCOUNTANT_TERMINAL_PROFILE_ID,
-    desktopAppProfileId: CRYPTO_ACCOUNTANT_DESKTOP_APP_PROFILE_ID,
+    browserProfileId: CRYPTO_ACCOUNTANT_PROFILE_IDS.browserProfile,
+    terminalProfileId: CRYPTO_ACCOUNTANT_PROFILE_IDS.terminalProfile,
+    desktopAppProfileId: CRYPTO_ACCOUNTANT_PROFILE_IDS.desktopAppProfile,
   },
   toolIds: [
     // Asset annotation for proof

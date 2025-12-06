@@ -43,10 +43,17 @@ export class UserInformationService {
   }
 
   /**
-   * Generate a unique user ID
+   * Generate a unique internal user ID
    */
   private generateUserId(): string {
     return `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+  }
+
+  /**
+   * Generate a public user ID (UUID v4)
+   */
+  private generatePublicUserId(): string {
+    return crypto.randomUUID();
   }
 
   private async bootstrapUserFromOAuthSessions(userId: string): Promise<User | null> {
@@ -75,6 +82,7 @@ export class UserInformationService {
       const provider = this.normalizeOAuthProvider(matchingSession.user.provider);
       const user: User = {
         id: userId,
+        userId: matchingSession.user.userId || this.generatePublicUserId(),
         email: matchingSession.user.email,
         firstName: matchingSession.user.firstName,
         lastName: matchingSession.user.lastName,
@@ -113,6 +121,7 @@ export class UserInformationService {
     const now = new Date().toISOString();
     const user: User = {
       id: this.generateUserId(),
+      userId: this.generatePublicUserId(),
       email,
       firstName,
       lastName,

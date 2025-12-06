@@ -9,8 +9,10 @@ import {
   CreateUserWithOAuthRequest,
   CreateUserWithOAuthResponse,
   EnterpriseSeatRecord,
+  PublishableAgentInfo,
   UpdateUserRequest,
   User,
+  validateAgentInfo,
 } from '@aglit-ai/types';
 import type { Context } from 'hono';
 import { Hono } from 'hono';
@@ -23,7 +25,15 @@ import { AuthorizationService } from '../services/authorization-service';
 import type { KVNamespace } from '@cloudflare/workers-types';
 
 type AuthenticatedContextUser = {
+  /**
+   * Internal ID (format: `{provider}_{externalId}`).
+   * @deprecated Use `userId` for public-facing identifiers.
+   */
   id: string;
+  /**
+   * Public user ID (UUID). Use this when sharing agent configs or in public URLs.
+   */
+  userId: string;
   email: string;
   firstName: string;
   lastName: string;
@@ -100,7 +110,9 @@ type UserTunnelRecord = {
 const MAX_TUNNEL_PROXY_ATTEMPTS = 5;
 const TUNNEL_PROXY_RETRY_DELAY_MS = 1000;
 const AGENT_ARCHIVE_PREFIX = 'agent-archive:';
+const AGENT_INFO_PREFIX = 'agent-info:';
 const AGENT_ARCHIVE_MAX_BYTES = 25 * 1024 * 1024; // 25 MB limit for KV
+const AGENT_INFO_MAX_BYTES = 100 * 1024; // 100 KB limit for JSON info
 const DEFAULT_AGENT_ARCHIVE_CONTENT_TYPE = 'application/zip';
 const AGENT_FILENAME_HEADER = 'x-aglit-agent-filename';
 // Apple mobile bundle ID - must match app.json and Info.plist
@@ -336,7 +348,7 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
         }
       }
 
-      let userProfile: { firstName?: string; lastName?: string; picture?: string } | null = null;
+      let userProfile: User | null = null;
       try {
         const { user } = await userService.getUser(session.userId);
         userProfile = user;
@@ -346,6 +358,7 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
 
       c.set('authenticatedUser', {
         id: session.userId,
+        userId: userProfile?.userId ?? session.userId, // Public UUID, fallback to internal ID if not available
         email: session.email,
         firstName: userProfile?.firstName ?? '',
         lastName: userProfile?.lastName ?? '',
@@ -386,10 +399,12 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
   }
 
   let resolvedUserId = `google_${googleUserInfo.id}`;
+  let resolvedPublicUserId = resolvedUserId; // Fallback to internal ID if user not found
   try {
     const existing = await userService.getUserByEmail(googleUserInfo.email);
     if (existing) {
       resolvedUserId = existing.id;
+      resolvedPublicUserId = existing.userId || existing.id; // Use public UUID if available
     }
   } catch (error) {
     console.warn('[UserManagement] Failed to resolve user by email during bearer auth:', error);
@@ -397,6 +412,7 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
 
   c.set('authenticatedUser', {
     id: resolvedUserId,
+    userId: resolvedPublicUserId,
     email: googleUserInfo.email,
     firstName: googleUserInfo.given_name || '',
     lastName: googleUserInfo.family_name || '',
@@ -415,6 +431,9 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
 const buildAgentArchiveKey = (userId: string, agentId: string): string =>
   `${AGENT_ARCHIVE_PREFIX}${userId}:${agentId}`;
 
+const buildAgentInfoKey = (userId: string, agentId: string): string =>
+  `${AGENT_INFO_PREFIX}${userId}:${agentId}`;
+
 const sanitizeFilename = (filename: string | undefined | null, fallback: string): string => {
   const trimmed = typeof filename === 'string' ? filename.trim() : '';
   if (!trimmed) {
@@ -428,12 +447,14 @@ const sanitizeFilename = (filename: string | undefined | null, fallback: string)
 };
 
 const deleteAllAgentArchivesForUser = async (c: WorkerContext, userId: string): Promise<number> => {
-  const prefix = `${AGENT_ARCHIVE_PREFIX}${userId}:`;
   let deletedCount = 0;
-  let cursor: string | undefined;
+
+  // Delete agent archives
+  const archivePrefix = `${AGENT_ARCHIVE_PREFIX}${userId}:`;
+  let archiveCursor: string | undefined;
 
   while (true) {
-    const list = await c.env.USER_REGISTRY.list({ prefix, cursor });
+    const list = await c.env.USER_REGISTRY.list({ prefix: archivePrefix, cursor: archiveCursor });
 
     if (list.keys.length > 0) {
       await Promise.all(list.keys.map(key => c.env.USER_REGISTRY.delete(key.name)));
@@ -444,7 +465,26 @@ const deleteAllAgentArchivesForUser = async (c: WorkerContext, userId: string): 
       break;
     }
 
-    cursor = list.cursor;
+    archiveCursor = list.cursor;
+  }
+
+  // Delete agent info entries
+  const infoPrefix = `${AGENT_INFO_PREFIX}${userId}:`;
+  let infoCursor: string | undefined;
+
+  while (true) {
+    const list = await c.env.USER_REGISTRY.list({ prefix: infoPrefix, cursor: infoCursor });
+
+    if (list.keys.length > 0) {
+      await Promise.all(list.keys.map(key => c.env.USER_REGISTRY.delete(key.name)));
+      // Don't add to count as these are metadata entries, not agent archives
+    }
+
+    if (list.list_complete || !list.cursor) {
+      break;
+    }
+
+    infoCursor = list.cursor;
   }
 
   return deletedCount;
@@ -453,16 +493,25 @@ const deleteAllAgentArchivesForUser = async (c: WorkerContext, userId: string): 
 const resolveRequestedUserId = (
   requestedUserId: string | undefined,
   authenticatedUser: AuthenticatedContextUser | undefined
-): { userId: string } | null => {
+): { userId: string; publicUserId: string } | null => {
   if (!authenticatedUser?.id) {
     return null;
   }
 
-  if (requestedUserId && requestedUserId !== 'me' && requestedUserId !== authenticatedUser.id) {
+  // Accept 'me', internal ID, or public userId
+  if (
+    requestedUserId &&
+    requestedUserId !== 'me' &&
+    requestedUserId !== authenticatedUser.id &&
+    requestedUserId !== authenticatedUser.userId
+  ) {
     return null;
   }
 
-  return { userId: authenticatedUser.id };
+  return {
+    userId: authenticatedUser.id, // Internal ID for storage
+    publicUserId: authenticatedUser.userId, // Public UUID for URLs/sharing
+  };
 };
 
 // POST /create-with-oauth - Create user with Google or Apple OAuth
@@ -1116,11 +1165,24 @@ app.post('/refresh-token', async c => {
 
     console.log('✅ [Hono] Token refresh successful', { provider: authProvider });
 
+    // Also return user info (with userId) if we can look it up
+    // This helps migrate existing sessions to have the public userId
+    let user: User | null = null;
+    if (userEmail) {
+      try {
+        user = await userService.getUserByEmail(userEmail);
+        // getUserByEmail now auto-migrates users without userId
+      } catch (userLookupError) {
+        console.warn('⚠️ [Hono] Failed to fetch user info during refresh:', userLookupError);
+      }
+    }
+
     return c.json({
       accessToken: result.accessToken,
       refreshToken: result.refreshToken, // Return new refresh token if provided
       expiresIn: result.expiresIn,
       success: true,
+      user, // Include user info to enable userId migration in existing sessions
     });
   } catch (error) {
     console.error('Token refresh error:', error);
@@ -1443,7 +1505,7 @@ app.put('/:userId/agents/:agentId', requireAuth, async c => {
     return c.json({
       success: true,
       message: 'Agent archive uploaded successfully.',
-      userId: resolvedUser.userId,
+      userId: resolvedUser.publicUserId, // Return public UUID for sharing
       agentId,
       bytesStored: archiveBuffer.byteLength,
       uploadedAt: metadata.uploadedAt,
@@ -1564,11 +1626,254 @@ app.delete('/:userId/agents/:agentId', requireAuth, async c => {
     return c.json({
       success: true,
       message: 'Agent archive deleted (if it existed).',
-      userId: resolvedUser.userId,
+      userId: resolvedUser.publicUserId, // Return public UUID for consistency
       agentId,
     });
   } catch (error) {
     console.error('Delete agent archive error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+// =============================================================================
+// AGENT INFO ROUTES (PUBLIC METADATA FOR WEB DISPLAY)
+// =============================================================================
+
+/**
+ * PUT /:userId/agents/:agentId/info
+ * Upload validated agent metadata JSON for public display
+ *
+ * Requires authentication - only the owner can upload info
+ */
+app.put('/:userId/agents/:agentId/info', requireAuth, async c => {
+  try {
+    const routeUserId = c.req.param('userId');
+    const routeAgentId = c.req.param('agentId');
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+
+    const resolvedUser = resolveRequestedUserId(routeUserId, authenticatedUser);
+    if (!resolvedUser) {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'You are not authorized to modify resources for this user.',
+        },
+        403
+      );
+    }
+
+    const agentId = routeAgentId?.trim();
+    if (!agentId) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'Agent identifier is required.',
+        },
+        400
+      );
+    }
+
+    // Check content length
+    const declaredLengthHeader = c.req.header('content-length');
+    if (declaredLengthHeader) {
+      const declaredBytes = Number.parseInt(declaredLengthHeader, 10);
+      if (!Number.isNaN(declaredBytes) && declaredBytes > AGENT_INFO_MAX_BYTES) {
+        return c.json(
+          {
+            error: 'Payload Too Large',
+            message: `Agent info exceeds the ${AGENT_INFO_MAX_BYTES / 1024}KB limit.`,
+          },
+          413
+        );
+      }
+    }
+
+    // Parse JSON body
+    let agentInfo: Partial<PublishableAgentInfo>;
+    try {
+      agentInfo = await c.req.json();
+    } catch (parseError) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'Invalid JSON body.',
+        },
+        400
+      );
+    }
+
+    // Ensure required fields are set
+    agentInfo.agentId = agentId;
+    agentInfo.ownerId = resolvedUser.publicUserId;
+    agentInfo.uploadedAt = new Date().toISOString();
+
+    // Validate and sanitize
+    const validationResult = validateAgentInfo(agentInfo);
+
+    if (!validationResult.valid) {
+      return c.json(
+        {
+          error: 'Validation Failed',
+          message: 'Agent info contains invalid or potentially dangerous content.',
+          errors: validationResult.errors,
+        },
+        400
+      );
+    }
+
+    // Store the sanitized info
+    const sanitizedInfo = validationResult.sanitized!;
+    await c.env.USER_REGISTRY.put(
+      buildAgentInfoKey(resolvedUser.userId, agentId),
+      JSON.stringify(sanitizedInfo),
+      {
+        metadata: {
+          uploadedAt: sanitizedInfo.uploadedAt,
+          agentName: sanitizedInfo.name,
+        },
+      }
+    );
+
+    console.log(
+      `✅ [AgentInfo] Stored agent info for ${resolvedUser.publicUserId}/${agentId}: ${sanitizedInfo.name}`
+    );
+
+    return c.json({
+      success: true,
+      message: 'Agent info uploaded successfully.',
+      userId: resolvedUser.publicUserId,
+      agentId,
+      uploadedAt: sanitizedInfo.uploadedAt,
+    });
+  } catch (error) {
+    console.error('Upload agent info error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+/**
+ * GET /:userId/agents/:agentId/info
+ * Public endpoint to retrieve agent metadata for display
+ *
+ * No authentication required - this is the public shareable endpoint
+ */
+app.get('/:userId/agents/:agentId/info', async c => {
+  try {
+    const routeUserId = c.req.param('userId');
+    const routeAgentId = c.req.param('agentId');
+
+    const userId = routeUserId?.trim();
+    const agentId = routeAgentId?.trim();
+
+    if (!userId || !agentId) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'User ID and agent ID are required.',
+        },
+        400
+      );
+    }
+
+    // Try to fetch the agent info
+    const infoJson = await c.env.USER_REGISTRY.get(buildAgentInfoKey(userId, agentId), 'text');
+
+    if (!infoJson) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message: 'No published agent info found for this identifier.',
+        },
+        404
+      );
+    }
+
+    let agentInfo: PublishableAgentInfo;
+    try {
+      agentInfo = JSON.parse(infoJson);
+    } catch (parseError) {
+      console.error(`Failed to parse stored agent info for ${userId}/${agentId}:`, parseError);
+      return c.json(
+        {
+          error: 'Internal Server Error',
+          message: 'Failed to parse stored agent info.',
+        },
+        500
+      );
+    }
+
+    // Return the agent info with CORS headers for web access
+    return c.json(agentInfo, 200, {
+      'Cache-Control': 'public, max-age=60, stale-while-revalidate=300',
+    });
+  } catch (error) {
+    console.error('Get agent info error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+/**
+ * DELETE /:userId/agents/:agentId/info
+ * Delete agent metadata
+ *
+ * Requires authentication - only the owner can delete
+ */
+app.delete('/:userId/agents/:agentId/info', requireAuth, async c => {
+  try {
+    const routeUserId = c.req.param('userId');
+    const routeAgentId = c.req.param('agentId');
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+
+    const resolvedUser = resolveRequestedUserId(routeUserId, authenticatedUser);
+    if (!resolvedUser) {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'You are not authorized to modify resources for this user.',
+        },
+        403
+      );
+    }
+
+    const agentId = routeAgentId?.trim();
+    if (!agentId) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'Agent identifier is required.',
+        },
+        400
+      );
+    }
+
+    await c.env.USER_REGISTRY.delete(buildAgentInfoKey(resolvedUser.userId, agentId));
+
+    return c.json({
+      success: true,
+      message: 'Agent info deleted (if it existed).',
+      userId: resolvedUser.publicUserId,
+      agentId,
+    });
+  } catch (error) {
+    console.error('Delete agent info error:', error);
     return c.json(
       {
         error: 'Internal Server Error',
