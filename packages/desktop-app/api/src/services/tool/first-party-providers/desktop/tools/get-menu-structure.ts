@@ -49,7 +49,7 @@ export class DesktopMenuStructureTool extends BaseDesktopTool {
     return {
       type: 'object' as const,
       properties: {
-        bundleId: {
+        appId: {
           type: 'string',
           description:
             'Bundle ID of the target application (e.g., "org.freecadweb.FreeCAD"). Required unless inspecting the system menu bar.',
@@ -57,7 +57,7 @@ export class DesktopMenuStructureTool extends BaseDesktopTool {
         processName: {
           type: 'string',
           description:
-            'Process name to inspect (e.g., "FreeCAD"). If omitted, the tool resolves it from bundleId. Use "SystemUIServer" for system menu items.',
+            'Process name to inspect (e.g., "FreeCAD"). If omitted, the tool resolves it from appId. Use "SystemUIServer" for system menu items.',
         },
         menuBar: {
           description:
@@ -101,8 +101,8 @@ export class DesktopMenuStructureTool extends BaseDesktopTool {
       }
     }
 
-    if (!args.bundleId && !args.processName && args.menuBar !== 'system') {
-      throw new Error('Provide bundleId or processName when inspecting application menus.');
+    if (!args.appId && !args.processName && args.menuBar !== 'system') {
+      throw new Error('Provide appId or processName when inspecting application menus.');
     }
 
     if (args.maxDepth !== undefined) {
@@ -117,7 +117,7 @@ export class DesktopMenuStructureTool extends BaseDesktopTool {
       this.checkMacOS();
       this.validateArgs(args);
 
-      const bundleId: string | undefined = args.bundleId;
+      const appId: string | undefined = args.appId;
       let processName: string | undefined = args.processName;
       const maxDepth = args.maxDepth ?? 2;
 
@@ -129,8 +129,8 @@ export class DesktopMenuStructureTool extends BaseDesktopTool {
       }
 
       let appName = processName;
-      if (bundleId) {
-        appName = await this.getAppNameFromBundleId(bundleId);
+      if (appId) {
+        appName = await this.getAppNameFromBundleId(appId);
         if (!processName) {
           processName = appName;
         }
@@ -149,7 +149,7 @@ export class DesktopMenuStructureTool extends BaseDesktopTool {
       }
 
       const request: MenuStructureRequest = {
-        bundleId,
+        appId,
         processName,
         menuBar,
         maxDepth,
@@ -161,7 +161,7 @@ export class DesktopMenuStructureTool extends BaseDesktopTool {
         return this.formatErrorResult(
           'No menu items were detected. Ensure the application is running and accessible.',
           {
-            bundleId,
+            appId,
             processName,
             menuBar,
           }
@@ -185,7 +185,7 @@ export class DesktopMenuStructureTool extends BaseDesktopTool {
 
       const payload = {
         menu: menuStructure,
-        bundleId,
+        appId,
         processName,
         menuBar,
         maxDepth,
@@ -193,7 +193,7 @@ export class DesktopMenuStructureTool extends BaseDesktopTool {
 
       const summary =
         `Menu structure captured for ${appName}` +
-        (bundleId ? `\n**Bundle ID:** ${bundleId}` : '') +
+        (appId ? `\n**Bundle ID:** ${appId}` : '') +
         (processName ? `\n**Process:** ${processName}` : '') +
         (menuBar ? `\n**Menu Bar:** ${String(menuBar)}` : '') +
         `\n**Items:** ${menuStructure.length}` +
@@ -202,14 +202,14 @@ export class DesktopMenuStructureTool extends BaseDesktopTool {
       const result = this.formatSuccessResult(
         summary,
         {
-          bundleId,
+          appId,
           processName,
           menuBar,
           maxDepth,
           menuStructure,
         },
         {
-          bundleId,
+          appId,
           appName,
           menuBar,
           action: 'menu-inspect',
@@ -226,7 +226,7 @@ export class DesktopMenuStructureTool extends BaseDesktopTool {
     } catch (error: any) {
       console.error('❌ [DesktopMenuStructure] Error inspecting menu:', error);
       return this.formatErrorResult(error?.message || 'Failed to inspect menu structure', {
-        bundleId: args?.bundleId,
+        appId: args?.appId,
         processName: args?.processName,
       });
     }

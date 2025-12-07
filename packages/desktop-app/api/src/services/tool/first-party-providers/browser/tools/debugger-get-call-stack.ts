@@ -58,7 +58,7 @@ export class DebuggerGetCallStackTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
-        browserId: {
+        windowId: {
           type: 'string',
           description: 'Browser instance identifier',
         },
@@ -82,11 +82,11 @@ export class DebuggerGetCallStackTool extends BaseBrowserTool {
       };
     }
 
-    const browserId = this.normalizeBrowserId(args.browserId ?? context?.browserId);
+    const windowId = this.normalizeBrowserId(args.windowId ?? context?.windowId);
     const sessionId = this.browserService.resolveSessionIdForAgent(
       agentId,
       context?.sessionId,
-      browserId
+      windowId
     );
 
     if (!sessionId) {
@@ -99,7 +99,7 @@ export class DebuggerGetCallStackTool extends BaseBrowserTool {
       };
     }
 
-    const internalSessionId = this.browserService.getInternalSessionId(sessionId, browserId);
+    const internalSessionId = this.browserService.getInternalSessionId(sessionId, windowId);
     if (!internalSessionId || !this.browserService.hasDebuggerSession(internalSessionId)) {
       return {
         result: {

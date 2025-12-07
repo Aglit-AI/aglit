@@ -66,16 +66,16 @@ export class WindowManagementService implements IWindowManagementService {
   }
 
   /**
-   * Resolve a window by ID, falling back to bundleId enumeration if direct lookup fails.
+   * Resolve a window by ID, falling back to appId enumeration if direct lookup fails.
    * Useful when the provided windowId may be from a different ID space (e.g., AppleScript
    * window IDs vs CGWindowNumbers).
    *
    * @param windowId - The window ID to look up (optional)
-   * @param bundleId - If provided, falls back to enumerating windows by bundleId when direct lookup fails
+   * @param appId - If provided, falls back to enumerating windows by appId when direct lookup fails
    */
   async resolveWindow(
     windowId: string | number | undefined,
-    bundleId?: string
+    appId?: string
   ): Promise<EnumeratedWindow | null> {
     // Try direct lookup first
     if (windowId !== undefined && windowId !== null) {
@@ -85,12 +85,12 @@ export class WindowManagementService implements IWindowManagementService {
       }
     }
 
-    // Fall back to enumerating windows by bundleId if provided
-    if (!bundleId) {
+    // Fall back to enumerating windows by appId if provided
+    if (!appId) {
       return null;
     }
 
-    const windows = await this.impl.enumerateWindows({ bundleId });
+    const windows = await this.impl.enumerateWindows({ appId });
     if (!windows.length) {
       return null;
     }
@@ -114,16 +114,16 @@ export class WindowManagementService implements IWindowManagementService {
     return this.impl.listRunningApplications();
   }
 
-  async getAppIconBase64(bundleId: string): Promise<string | null> {
-    return this.impl.getAppIconBase64(bundleId);
+  async getAppIconBase64(appId: string): Promise<string | null> {
+    return this.impl.getAppIconBase64(appId);
   }
 
   async preloadAppIcons(bundleIds: string[]): Promise<void> {
     return this.impl.preloadAppIcons(bundleIds);
   }
 
-  getCachedAppIcon(bundleId: string): string | null | undefined {
-    return this.impl.getCachedAppIcon(bundleId);
+  getCachedAppIcon(appId: string): string | null | undefined {
+    return this.impl.getCachedAppIcon(appId);
   }
 
   clearAppIconCache(): void {
@@ -167,8 +167,8 @@ export async function listRunningApplications(): Promise<RunningApplicationInfo[
 /**
  * Get base64-encoded app icon for a bundle ID
  */
-export async function getAppIconBase64(bundleId: string): Promise<string | null> {
-  return jxaGetAppIconBase64(bundleId);
+export async function getAppIconBase64(appId: string): Promise<string | null> {
+  return jxaGetAppIconBase64(appId);
 }
 
 /**
@@ -181,8 +181,8 @@ export async function preloadAppIcons(bundleIds: string[]): Promise<void> {
 /**
  * Get cached app icon (synchronous, returns undefined if not cached)
  */
-export function getCachedAppIcon(bundleId: string): string | null | undefined {
-  return jxaCachedAppIcon(bundleId);
+export function getCachedAppIcon(appId: string): string | null | undefined {
+  return jxaCachedAppIcon(appId);
 }
 
 /**

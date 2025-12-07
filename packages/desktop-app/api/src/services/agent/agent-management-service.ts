@@ -2017,12 +2017,14 @@ export class AgentManagementService {
           console.log(
             `🤖 [AgentManagementService] Agent mode enabled (from cache) - bypassing approval for tool: ${toolName}`
           );
-        } else if (cachedAutoApprove === undefined && sessionPath) {
-          // Fall back to disk if not in cache (session might not be active yet)
+        } else if (sessionPath) {
+          // Always check disk as source of truth - the cache might be stale if
+          // setSessionAutoApproveTools couldn't find the session to update
           const sessionConfig = readSessionConfig(sessionPath);
           console.log(`🤖 [AgentManagementService] Tool approval check for: ${toolName}`, {
             sessionPath,
-            autoApproveTools: sessionConfig?.autoApproveTools,
+            cachedAutoApprove,
+            diskAutoApprove: sessionConfig?.autoApproveTools,
             requiresApproval,
           });
           if (sessionConfig?.autoApproveTools === true) {
@@ -2031,10 +2033,6 @@ export class AgentManagementService {
               `🤖 [AgentManagementService] Agent mode enabled (from disk) - bypassing approval for tool: ${toolName}`
             );
           }
-        } else if (cachedAutoApprove === false) {
-          console.log(
-            `🤖 [AgentManagementService] Agent mode disabled (from cache) for tool: ${toolName}`
-          );
         }
       } else if (sessionPath) {
         // No sessionId but have sessionPath - read from disk
@@ -2081,10 +2079,10 @@ export class AgentManagementService {
           args,
         });
         const pendingEntry: PendingApprovalEntry = {
-          toolExecutionId: crypto.randomUUID(),
+          id: crypto.randomUUID(),
           agentId,
           toolName,
-          toolDisplayName,
+          displayName: toolDisplayName,
           resolvedToolId,
           arguments: args,
           sessionId: requestSessionId,
@@ -2124,16 +2122,11 @@ export class AgentManagementService {
           // Re-check autoApproveTools before sending notification to handle race conditions
           // where agent mode was enabled after our initial check
           // Check in-memory cache first (faster), then fall back to disk
+          // Always read disk as source of truth for auto-approve status
+          // The in-memory cache can be stale if setSessionAutoApproveTools couldn't find
+          // the session entry, or if the entry has default/unset autoApproveTools value
           let skipPushNotification = false;
-          if (requestSessionId) {
-            const latestCachedAutoApprove = getSessionAutoApproveTools(requestSessionId);
-            if (latestCachedAutoApprove === true) {
-              skipPushNotification = true;
-            } else if (latestCachedAutoApprove === undefined && sessionPath) {
-              const latestConfig = readSessionConfig(sessionPath);
-              skipPushNotification = latestConfig?.autoApproveTools === true;
-            }
-          } else if (sessionPath) {
+          if (sessionPath) {
             const latestConfig = readSessionConfig(sessionPath);
             skipPushNotification = latestConfig?.autoApproveTools === true;
           }
@@ -2160,7 +2153,7 @@ export class AgentManagementService {
               agentId,
               agentConfig.name || 'Agent',
               requestSessionId,
-              pendingEntry.toolExecutionId,
+              pendingEntry.id,
               toolDisplayName,
               normalizedToolReason ?? undefined
             );
@@ -2171,17 +2164,17 @@ export class AgentManagementService {
           toolName,
           agentId,
           sessionId: requestSessionId,
-          toolExecutionId: pendingEntry.toolExecutionId,
+          toolExecutionId: pendingEntry.id,
         });
 
         // Poll for approval resolution instead of returning 202 immediately
         verboseLog('⏳ [AgentManagementService] Polling for approval resolution (non-stream):', {
-          toolExecutionId: pendingEntry.toolExecutionId,
+          toolExecutionId: pendingEntry.id,
           toolName,
         });
 
         const approvalResult = await this.toolApprovalService.waitForApprovalResolution(
-          pendingEntry.toolExecutionId,
+          pendingEntry.id,
           {
             pollIntervalMs: 500,
             // No timeout - approvals wait indefinitely until user responds
@@ -2190,7 +2183,7 @@ export class AgentManagementService {
 
         if (approvalResult.status === 'rejected') {
           verboseLog('❌ [AgentManagementService] Approval rejected (non-stream):', {
-            toolExecutionId: pendingEntry.toolExecutionId,
+            toolExecutionId: pendingEntry.id,
           });
           // Emit resolved event for UI
           if (requestSessionId) {
@@ -2222,7 +2215,7 @@ export class AgentManagementService {
 
         if (approvalResult.status === 'aborted') {
           verboseLog('🛑 [AgentManagementService] Approval polling aborted (non-stream):', {
-            toolExecutionId: pendingEntry.toolExecutionId,
+            toolExecutionId: pendingEntry.id,
           });
           const abortedResponse: JSONRPCResponse = {
             jsonrpc: '2.0',
@@ -2238,7 +2231,7 @@ export class AgentManagementService {
 
         // Approved! Emit resolved event and fall through to execute the tool
         verboseLog('✅ [AgentManagementService] Approval granted, executing tool (non-stream):', {
-          toolExecutionId: pendingEntry.toolExecutionId,
+          toolExecutionId: pendingEntry.id,
           toolName,
         });
 
@@ -2254,7 +2247,7 @@ export class AgentManagementService {
         }
 
         // Fall through to execute the tool below (don't return)
-        pendingToolExecutionIdFromApproval = pendingEntry.toolExecutionId;
+        pendingToolExecutionIdFromApproval = pendingEntry.id;
       }
 
       // Non-streaming execution using typed method with agent-configured timeout
@@ -2278,20 +2271,16 @@ export class AgentManagementService {
         provider: 'mcp',
         agentId,
         sessionId: requestSessionId ?? null,
-        callId: toolExecutionId,
-        toolExecutionId,
         isExecuting: true,
         hiddenFromConversation: hideToolExecutionFromConversation,
         source: toolSource,
-        // Include both field names for compatibility - UI checks toolDisplayName first
-        toolDisplayName,
         displayName: toolDisplayName,
         resolvedToolId: tool.id,
       };
       baseMetadataForNonStreaming = baseMetadata;
 
       if (requestToolContext && typeof requestToolContext === 'object') {
-        (requestToolContext as any).toolExecutionId = toolExecutionId;
+        (requestToolContext as any).id = toolExecutionId;
       }
 
       const emitToolEvent = (
@@ -2317,7 +2306,7 @@ export class AgentManagementService {
       emitToolEvent('tool_start', {
         id: toolExecutionId,
         toolName,
-        toolDisplayName,
+        displayName: toolDisplayName,
         arguments: args,
         timestamp: toolStartIso,
         metadata: { ...baseMetadata },
@@ -2369,12 +2358,13 @@ export class AgentManagementService {
       let result: CallToolResult;
       try {
         const executionContext = {
+          id: toolExecutionId,
           agentId,
           toolContext: requestToolContext,
           sessionId: requestSessionId,
           timeoutMs: toolTimeoutMs ?? undefined,
           abortSignal,
-          toolDisplayName: tool.displayName,
+          displayName: tool.displayName,
           toolId: tool.id,
         };
         // console.log(`🛠️  [AgentManagementService] Executing tool with context:`, {
@@ -2422,6 +2412,7 @@ export class AgentManagementService {
       emitToolEvent('tool_complete', {
         id: toolExecutionId,
         toolName,
+        displayName: toolDisplayName,
         arguments: args,
         result,
         isError: false,
@@ -2467,7 +2458,12 @@ export class AgentManagementService {
       // updatedContext handling removed - no longer needed in _meta response
 
       const sanitizedResult = this.sanitizeToolResultForAgent(mcpResult);
-      const resultWithReason = this.ensureToolReasonInResult(sanitizedResult, normalizedToolReason);
+      const resultWithExecutionId = this.addToolExecutionIdToResult(
+        sanitizedResult,
+        toolExecutionId,
+        tool.displayName
+      );
+      const resultWithReason = this.ensureToolReasonInResult(resultWithExecutionId, normalizedToolReason);
       const response: JSONRPCResponse = {
         jsonrpc: '2.0',
         id: req.body.id || null,
@@ -2510,7 +2506,6 @@ export class AgentManagementService {
           provider: 'mcp',
           agentId,
           sessionId: requestSessionId,
-          callId: toolExecutionId,
           toolExecutionId,
           isExecuting: false,
         };
@@ -2518,6 +2513,7 @@ export class AgentManagementService {
         const errorPayload = {
           id: toolExecutionId,
           toolName,
+          displayName: tool?.displayName ?? toolName,
           arguments: args,
           result: null,
           isError: true,
@@ -2695,6 +2691,47 @@ export class AgentManagementService {
         agentToolError: true,
       },
     };
+  }
+
+  /**
+   * Add toolExecutionId to the result's _meta and content so the model can reference it
+   * when marking todos as done with proof.
+   */
+  private addToolExecutionIdToResult(
+    result: CallToolResult,
+    toolExecutionId: string,
+    displayName?: string
+  ): CallToolResult {
+    const metaRecord =
+      result._meta && typeof result._meta === 'object'
+        ? ({ ...(result._meta as Record<string, unknown>) } as Record<string, unknown>)
+        : ({} as Record<string, unknown>);
+    metaRecord['toolExecutionId'] = toolExecutionId;
+    if (displayName) {
+      metaRecord['displayName'] = displayName;
+    }
+
+    // Also append execution ID to content text so the model can see it
+    const content = Array.isArray(result.content) ? [...result.content] : [];
+    const executionIdNote = `\n\n[Tool Execution ID: ${toolExecutionId}]`;
+
+    // Find and update the first text content block, or add a new one
+    const textBlockIndex = content.findIndex(
+      (block): block is { type: 'text'; text: string } =>
+        typeof block === 'object' && block !== null && block.type === 'text'
+    );
+
+    if (textBlockIndex >= 0) {
+      const textBlock = content[textBlockIndex] as { type: 'text'; text: string };
+      content[textBlockIndex] = {
+        ...textBlock,
+        text: textBlock.text + executionIdNote,
+      };
+    } else {
+      content.push({ type: 'text', text: executionIdNote.trim() });
+    }
+
+    return { ...result, content, _meta: metaRecord };
   }
 
   private ensureToolReasonInResult(result: CallToolResult, reason: string | null): CallToolResult {
@@ -3135,7 +3172,6 @@ export class AgentManagementService {
         ...(options?.message ? { message: options.message } : {}),
         ...(options?.displayName
           ? {
-              toolDisplayName: options.displayName,
               displayName: options.displayName,
             }
           : {}),
@@ -3212,7 +3248,7 @@ export class AgentManagementService {
       const toolLogEntry = {
         role: 'tool',
         tool_name: toolName,
-        tool_use_id: pendingEntry.toolExecutionId,
+        tool_use_id: pendingEntry.id,
         content: 'PENDING_APPROVAL',
         arguments: args,
         is_error: false,
@@ -3222,10 +3258,9 @@ export class AgentManagementService {
           agentId,
           mode: 'one-shot',
           approvalStatus: pendingEntry.status,
-          ...(pendingEntry.toolDisplayName
+          ...(pendingEntry.displayName
             ? {
-                toolDisplayName: pendingEntry.toolDisplayName,
-                displayName: pendingEntry.toolDisplayName,
+                displayName: pendingEntry.displayName,
               }
             : {}),
           ...(pendingEntry.resolvedToolId ? { resolvedToolId: pendingEntry.resolvedToolId } : {}),
@@ -3240,7 +3275,7 @@ export class AgentManagementService {
       }
 
       const timestamp = pendingEntry.requestedAt.replace(/:/g, '-').replace(/\./g, '-');
-      const toolFileName = `${timestamp}_${pendingEntry.toolExecutionId}.json`;
+      const toolFileName = `${timestamp}_${pendingEntry.id}.json`;
       const toolFilePath = path.join(toolUseDir, toolFileName);
 
       const toolFileData = {
@@ -3258,31 +3293,13 @@ export class AgentManagementService {
       };
 
       fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
-      this.toolExecutionFileMap.set(pendingEntry.toolExecutionId, toolFilePath);
+      this.toolExecutionFileMap.set(pendingEntry.id, toolFilePath);
       verboseLog(
         `📝 [AgentManagementService] Logged pending approval to tool-use: ${toolFileName}`
       );
 
-      // Send paused_action_created SSE event to frontend for one-shot mode
-      if (sessionId) {
-        const pausedAction = toSessionPausedAction(pendingEntry);
-        const emitted = emitEventToSession(sessionId, {
-          type: 'paused_action_created',
-          data: pausedAction,
-        });
-        if (emitted) {
-          verboseLog('📤 [AgentManagementService] Sent paused_action_created SSE event:', {
-            sessionId,
-            toolExecutionId: pendingEntry.toolExecutionId,
-            toolName,
-          });
-        } else {
-          console.warn(
-            '⚠️ [AgentManagementService] Failed to emit paused_action_created event to session:',
-            sessionId
-          );
-        }
-      }
+      // NOTE: Do NOT emit paused_action_created here - the main approval flow in
+      // handleToolExecute already emits it. Emitting here would cause duplicate events.
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to log pending approval:', error);
     }
@@ -3539,12 +3556,13 @@ export class AgentManagementService {
         const cleanedToolArgs = { ...toolArgs };
         delete cleanedToolArgs.__userInitiated;
         const executionPromise = toolsProviderService.executeTool(resolvedToolId, cleanedToolArgs, {
+          id: toolExecutionId,
           agentId,
           sessionId,
           timeoutMs: toolTimeoutMs ?? undefined,
           toolContext: { autoExecute: true },
           abortSignal,
-          toolDisplayName: tool?.displayName,
+          displayName: tool?.displayName,
           toolId: tool?.id,
         });
         const racePromises: Array<Promise<CallToolResult>> = [executionPromise];
@@ -3788,7 +3806,7 @@ export class AgentManagementService {
           rejectedAt: new Date().toISOString(),
           requestedAt,
           reason,
-          toolDisplayName: entry.toolDisplayName,
+          displayName: entry.displayName,
           resolvedToolId,
           hiddenFromConversation: hideReasonFromConversation,
         },
@@ -3862,7 +3880,7 @@ export class AgentManagementService {
 
     for (const entry of pendingApprovals) {
       try {
-        await this.rejectPendingTool(entry.agentId, entry.toolExecutionId, reason, {
+        await this.rejectPendingTool(entry.agentId, entry.id, reason, {
           hideReasonFromConversation: true,
         });
       } catch (error) {
@@ -3870,7 +3888,7 @@ export class AgentManagementService {
           '⚠️ [AgentManagementService] Failed to reject pending approval for stopped session:',
           {
             sessionId,
-            toolExecutionId: entry.toolExecutionId,
+            id: entry.id,
             error,
           }
         );
@@ -3887,7 +3905,7 @@ export class AgentManagementService {
       rejectedAt: string;
       requestedAt: string;
       reason?: string;
-      toolDisplayName?: string;
+      displayName?: string;
       resolvedToolId?: string | null;
       hiddenFromConversation?: boolean;
     },
@@ -3913,10 +3931,9 @@ export class AgentManagementService {
           mode: 'one-shot',
           approvalStatus: 'rejected',
           reason: rejection.reason,
-          ...(rejection.toolDisplayName
+          ...(rejection.displayName
             ? {
-                toolDisplayName: rejection.toolDisplayName,
-                displayName: rejection.toolDisplayName,
+                displayName: rejection.displayName,
               }
             : {}),
           ...(rejection.resolvedToolId ? { resolvedToolId: rejection.resolvedToolId } : {}),

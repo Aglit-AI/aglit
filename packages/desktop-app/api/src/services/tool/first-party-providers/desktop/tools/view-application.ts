@@ -20,7 +20,7 @@ type WindowScreenshotCapture = Awaited<ReturnType<BaseDesktopTool['captureWindow
 /** Structured result returned by p1_desktop_view */
 interface AppViewResult {
   appName: string;
-  bundleId: string;
+  appId: string;
   timestamp: string;
   windows: AppViewWindow[];
   failedWindows: { windowId: number; title: string; reason: string }[];
@@ -83,7 +83,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
     return {
       type: 'object' as const,
       properties: {
-        bundleId: {
+        appId: {
           type: 'string',
           description:
             'Bundle ID of the application to capture (e.g., "com.apple.reminders", "com.apple.mail").',
@@ -95,13 +95,13 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
           default: 'webp',
         },
       },
-      required: ['bundleId'],
+      required: ['appId'],
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.bundleId || typeof args.bundleId !== 'string') {
-      throw new Error('bundleId is required and must be a string');
+    if (!args.appId || typeof args.appId !== 'string') {
+      throw new Error('appId is required and must be a string');
     }
     if (args.format && !['webp', 'png', 'jpg'].includes(args.format)) {
       throw new Error('format must be one of: webp, png, jpg');
@@ -115,12 +115,12 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
 
     if (!context?.agentId || !context?.sessionId) {
       return this.formatErrorResult(ERROR_MESSAGES.SESSION_CONTEXT_REQUIRED, {
-        bundleId: args.bundleId,
+        appId: args.appId,
       });
     }
 
-    const bundleId: string = args.bundleId;
-    const normalizedBundleId = bundleId.trim().toLowerCase();
+    const appId: string = args.appId;
+    const normalizedBundleId = appId.trim().toLowerCase();
     if (normalizedBundleId === 'desktop') {
       return this.executeDesktopView(args, context);
     }
@@ -129,15 +129,15 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
     let streamErrorMarked = false;
 
     try {
-      appName = await this.getAppNameFromBundleId(bundleId);
+      appName = await this.getAppNameFromBundleId(appId);
       const format: 'webp' | 'png' | 'jpg' = args.format || 'webp';
 
-      const windows = await this.desktopService.getWindows(bundleId);
+      const windows = await this.desktopService.getWindows(appId);
 
       if (windows.length === 0) {
         return this.formatErrorResult(
-          `No visible windows found for ${appName} (${bundleId}). Launch the app or open a window before retrying.`,
-          { bundleId, appName }
+          `No visible windows found for ${appName} (${appId}). Launch the app or open a window before retrying.`,
+          { appId, appName }
         );
       }
 
@@ -158,15 +158,15 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
       for (const [index, window] of prioritizedWindows.entries()) {
         const windowStart = performance.now();
         try {
-          // Augment the window object with bundleId for captureWindowScreenshot
+          // Augment the window object with appId for captureWindowScreenshot
           const windowWithBundleId = {
             ...window,
-            bundleId,
-            ownerName: window.ownerName ?? appName ?? bundleId,
+            appId,
+            ownerName: window.ownerName ?? appName ?? appId,
           };
           const screenshot = await this.captureWindowScreenshot(windowWithBundleId, context, {
             appName,
-            bundleId,
+            appId,
             format,
             recordLatest: index === 0,
             sessionDirs,
@@ -186,11 +186,11 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
 
           // Seed live stream frame
           if (screenshot.windowId) {
-            const streamLabel = formatAppStreamLabel(appName, screenshot.windowTitle, bundleId);
+            const streamLabel = formatAppStreamLabel(appName, screenshot.windowTitle, appId);
             void this.captureAppFrameAfterAction(context, {
-              bundleId,
+              appId,
               windowId: screenshot.windowId,
-              appName: appName || bundleId || 'App',
+              appName: appName || appId || 'App',
               windowName: screenshot.windowTitle,
               label: streamLabel,
             });
@@ -213,14 +213,14 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
       if (captures.length === 0) {
         await this.markAppStreamError(
           context,
-          bundleId,
+          appId,
           appName,
           prioritizedWindows,
           'Screenshot capture failed. Ensure the window is visible and retry.'
         );
         streamErrorMarked = true;
         return this.formatErrorResult(ERROR_MESSAGES.WINDOW_CAPTURE_FAILED, {
-          bundleId,
+          appId,
           appName,
           failures,
         });
@@ -231,7 +231,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
       const [accessibilityResult, scriptingInfo] = await Promise.all([
         this.desktopService
           .getAccessibilityTree({
-            bundleId,
+            appId,
             windowId: frontmostCapture.windowId,
             maxDepth: 4,
             includeAttributes: true,
@@ -240,7 +240,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
             console.warn(`⚠️ [DesktopView] Failed to get accessibility tree:`, err?.message || err);
             return null;
           }),
-        getFullAppScriptingInfo(bundleId).catch(err => {
+        getFullAppScriptingInfo(appId).catch(err => {
           console.warn(`⚠️ [DesktopView] Failed to get scripting info:`, err?.message || err);
           return null;
         }),
@@ -248,8 +248,8 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
 
       // Build structured result
       const result: AppViewResult = {
-        appName: appName || bundleId,
-        bundleId,
+        appName: appName || appId,
+        appId,
         timestamp: new Date().toISOString(),
         windows: captures.map(capture => ({
           windowId: capture.windowId,
@@ -268,12 +268,12 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
       };
 
       // Annotate live streams
-      await this.annotateLiveStreams(context, bundleId, captures, prioritizedWindows, result);
+      await this.annotateLiveStreams(context, appId, captures, prioritizedWindows, result);
 
       const totalTime = performance.now() - totalStart;
 
-      const toolReason = `View ${appName || bundleId}`;
-      const appIcon = await getAppIconBase64(bundleId).catch(() => null);
+      const toolReason = `View ${appName || appId}`;
+      const appIcon = await getAppIconBase64(appId).catch(() => null);
 
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
@@ -288,18 +288,18 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
       };
     } catch (error: any) {
       console.error('❌ [DesktopView] Error:', error);
-      const fallbackAppName = appName ?? bundleId ?? 'Application';
+      const fallbackAppName = appName ?? appId ?? 'Application';
       if (!streamErrorMarked) {
         await this.markAppStreamError(
           context,
-          bundleId,
+          appId,
           fallbackAppName,
           [],
           error?.message || ERROR_MESSAGES.SCREENSHOT_FAILED
         );
       }
       return this.formatErrorResult(error?.message || ERROR_MESSAGES.SCREENSHOT_FAILED, {
-        bundleId,
+        appId,
       });
     }
   }
@@ -360,7 +360,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         streamLabel,
         visualTarget: 'desktop',
         accessibilityTree,
-        bundleId: 'desktop',
+        appId: 'desktop',
         desktopAppleBundleId: 'desktop',
       };
 
@@ -384,7 +384,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         desktopStreamMode: 'desktop',
         desktopStreamDisplayIds: displayIds.length > 0 ? displayIds : undefined,
         desktopStreamLabel: desktopLabel,
-        bundleId: 'desktop',
+        appId: 'desktop',
         desktopAppleBundleId: 'desktop',
         reusedFromLiveStream: true,
       });
@@ -401,7 +401,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         displayIds,
         displayId: displayIds[0],
         display: displayIds[0],
-        bundleId: 'desktop',
+        appId: 'desktop',
         desktopAppleBundleId: 'desktop',
         accessibilityTree,
       };
@@ -533,7 +533,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
       streamLabel,
       visualTarget: 'desktop',
       accessibilityTree,
-      bundleId: 'desktop',
+      appId: 'desktop',
       desktopAppleBundleId: 'desktop',
       ...(primaryDisplayId !== undefined
         ? { displayId: primaryDisplayId, screenId: primaryDisplayId }
@@ -552,7 +552,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         displayIds.length === 1
           ? `Desktop #${displayIds[0]}`
           : `Desktop ${displayIds.map(id => `#${id}`).join(', ')}`,
-      bundleId: 'desktop',
+      appId: 'desktop',
       desktopAppleBundleId: 'desktop',
     });
 
@@ -566,7 +566,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
       visualTarget: 'desktop',
       toolReason,
       displayIds,
-      bundleId: 'desktop',
+      appId: 'desktop',
       desktopAppleBundleId: 'desktop',
       accessibilityTree,
     };
@@ -755,7 +755,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         return null;
       }
       const frontmost = windows.find(win => win.isFrontmost) ?? windows[0];
-      if (!frontmost?.bundleId || !frontmost?.id) {
+      if (!frontmost?.appId || !frontmost?.id) {
         return null;
       }
       const windowId =
@@ -768,7 +768,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         return null;
       }
       const treeResult = await this.desktopService.getAccessibilityTree({
-        bundleId: frontmost.bundleId,
+        appId: frontmost.appId,
         windowId,
         maxDepth: 3,
         includeAttributes: true,
@@ -819,7 +819,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
 
   private async annotateLiveStreams(
     context: ToolExecutionContext,
-    bundleId: string,
+    appId: string,
     captures: Array<{ windowId: number; title: string; screenshot: WindowScreenshotCapture }>,
     prioritizedWindows: Array<{ id: number; title: string }>,
     result: AppViewResult
@@ -838,7 +838,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         if (!windowId) continue;
 
         const appStreamId = deriveDesktopStreamId(context.sessionId, {
-          bundleId,
+          appId,
           windowId,
         });
 
@@ -859,7 +859,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
 
   private async markAppStreamError(
     context: ToolExecutionContext | undefined,
-    bundleId: string,
+    appId: string,
     appName: string,
     windows: Array<{ id: string | number; title?: string }>,
     message: string
@@ -874,7 +874,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
       for (const window of targets) {
         const windowId = typeof window.id === 'string' ? window.id : `window:${window.id}:0`;
         const streamId = deriveDesktopStreamId(context.sessionId, {
-          metadata: { desktopAppleBundleId: bundleId, windowId },
+          metadata: { desktopAppleBundleId: appId, windowId },
         });
 
         const now = Date.now();
@@ -884,7 +884,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
           type: 'error' as const,
           message,
           timestamp: now,
-          metadata: { desktopAppleBundleId: bundleId, windowId },
+          metadata: { desktopAppleBundleId: appId, windowId },
         };
 
         const state = liveStreamStateService.loadState(context.agentId, context.sessionId);
@@ -901,7 +901,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
             streamId,
             sessionId: context.sessionId,
             agentId: context.agentId,
-            appId: bundleId,
+            appId: appId,
             appName: appName || 'App',
             windowId: windowId,
             windowName: window.title || appName || 'Window',

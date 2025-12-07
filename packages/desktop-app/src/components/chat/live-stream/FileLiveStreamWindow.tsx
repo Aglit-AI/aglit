@@ -205,7 +205,7 @@ function formatFooterText(annotation: ToolAnnotation | null): string | null {
   }
 
   // Include tool display name as prefix if available
-  const displayName = (annotation as any).toolDisplayName;
+  const displayName = (annotation as any).displayName;
   if (displayName && typeof displayName === 'string' && displayName.trim()) {
     return `${displayName.trim()}: ${reason}`;
   }

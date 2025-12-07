@@ -89,7 +89,7 @@ type DesktopStreamCaptureTarget =
   | { type: 'display'; displayId: number | string }
   | {
       type: 'app';
-      bundleId: string;
+      appId: string;
       windowId: number | string;
       appName?: string;
       windowName?: string;
@@ -121,6 +121,9 @@ const deriveStreamIdentity = async (
     const defaultName =
       fallbackLabel ??
       (streamType === 'app' ? 'Application' : streamType === 'desktop' ? 'Desktop' : 'Stream');
+    console.warn(
+      `⚠️ [DesktopService] deriveStreamIdentity: No target provided for streamType=${streamType}, using fallback. label=${fallbackLabel ?? 'none'}`
+    );
     return {
       appId: streamType === 'app' ? 'unknown-app' : 'desktop',
       windowId: 'unknown',
@@ -145,7 +148,7 @@ const deriveStreamIdentity = async (
   }
 
   const baseIdentity: WindowIdentitySeed = {
-    appId: target.bundleId,
+    appId: target.appId,
     windowId: String(target.windowId),
   };
 
@@ -595,10 +598,10 @@ export class DesktopService {
       return;
     }
 
-    // Derive identity from metadata - bundleId for apps, displayId for desktop
-    const bundleId = metadata?.bundleId as string | undefined;
+    // Derive identity from metadata - appId for apps, displayId for desktop
+    const rawAppId = metadata?.appId as string | undefined;
     const displayId = metadata?.displayId as string | number | undefined;
-    const appId = bundleId || (displayId ? 'desktop' : 'desktop');
+    const appId = rawAppId || (displayId ? 'desktop' : 'desktop');
     const streamType: 'desktop' | 'app' = appId === 'desktop' ? 'desktop' : 'app';
 
     const framePath = this.toSessionAssetUri(hostPath) ?? hostPath;
@@ -622,11 +625,11 @@ export class DesktopService {
     // that haven't been explicitly started as streams yet.
     if (!captureTarget && metadata) {
       try {
-        if (bundleId && metadata.windowId !== undefined) {
+        if (appId && metadata.windowId !== undefined) {
           // App stream
           const target: DesktopStreamCaptureTarget = {
             type: 'app',
-            bundleId,
+            appId,
             windowId: metadata.windowId as string | number,
             appName: metadata.appName as string | undefined,
             windowName: metadata.windowTitle as string | undefined,
@@ -635,7 +638,7 @@ export class DesktopService {
             agentId,
             sessionId,
             streamId,
-            label: (metadata.appName as string) || bundleId,
+            label: (metadata.appName as string) || appId,
             streamType: 'app',
             captureTarget: target,
           });
@@ -980,7 +983,7 @@ export class DesktopService {
       params.label ??
       (captureTarget.type === 'display'
         ? `Display ${captureTarget.displayId}`
-        : (captureTarget.bundleId ?? 'App'));
+        : (captureTarget.appId ?? 'App'));
 
     try {
       // Clear stopped status and mark as active for interactive mode
@@ -1106,7 +1109,7 @@ export class DesktopService {
     agentId: string;
     sessionId: string;
     streamId: string;
-    bundleId: string;
+    appId: string;
     windowId: number | string;
     label?: string;
     appName?: string;
@@ -1118,8 +1121,8 @@ export class DesktopService {
     }
 
     try {
-      const { agentId, sessionId, streamId, bundleId, windowId } = params;
-      const streamLabel = params.label ?? params.appName ?? bundleId ?? 'App';
+      const { agentId, sessionId, streamId, appId, windowId } = params;
+      const streamLabel = params.label ?? params.appName ?? appId ?? 'App';
       const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
 
       // Don't restart streams that were explicitly stopped
@@ -1138,7 +1141,7 @@ export class DesktopService {
         streamType: 'app',
         captureTarget: {
           type: 'app',
-          bundleId,
+          appId,
           windowId,
           appName: params.appName,
           windowName: params.windowName,
@@ -1154,13 +1157,13 @@ export class DesktopService {
         label: streamLabel,
         captureTarget: {
           type: 'app',
-          bundleId,
+          appId,
           windowId,
           appName: params.appName,
           windowName: params.windowName,
         },
         metadata: {
-          bundleId,
+          appId,
           windowId,
           captureSource: 'app_tool',
         },
@@ -1184,7 +1187,7 @@ export class DesktopService {
     }
 
     if (a.type === 'app' && b.type === 'app') {
-      return a.bundleId === b.bundleId && String(a.windowId) === String(b.windowId);
+      return a.appId === b.appId && String(a.windowId) === String(b.windowId);
     }
 
     return false;
@@ -1200,7 +1203,7 @@ export class DesktopService {
       return { displayId: target.displayId };
     }
     const metadata: Record<string, unknown> = {
-      bundleId: target.bundleId,
+      appId: target.appId,
       windowId: target.windowId,
     };
     if (target.appName) {
@@ -1220,7 +1223,7 @@ export class DesktopService {
       target.windowId !== undefined && target.windowId !== null
         ? String(target.windowId)
         : 'unknown';
-    return `app:${target.bundleId}:${windowSegment}`;
+    return `app:${target.appId}:${windowSegment}`;
   }
 
   private enforceCaptureCacheLimit(): void {
@@ -1299,11 +1302,11 @@ export class DesktopService {
       }
 
       let appIcon: string | null | undefined;
-      if (windowInfo.bundleId) {
-        appIcon = this.windowManagementService.getCachedAppIcon(windowInfo.bundleId);
+      if (windowInfo.appId) {
+        appIcon = this.windowManagementService.getCachedAppIcon(windowInfo.appId);
         if (typeof appIcon === 'undefined') {
           try {
-            appIcon = await this.windowManagementService.getAppIconBase64(windowInfo.bundleId);
+            appIcon = await this.windowManagementService.getAppIconBase64(windowInfo.appId);
           } catch {
             appIcon = null;
           }
@@ -1320,13 +1323,13 @@ export class DesktopService {
               height: windowInfo.bounds.height,
             }
           : target.cachedWindowInfo?.bounds,
-        appName: windowInfo.appName ?? target.appName ?? target.bundleId,
+        appName: windowInfo.appName ?? target.appName ?? target.appId,
         windowName:
           windowInfo.title ??
           target.windowName ??
           windowInfo.appName ??
           target.appName ??
-          target.bundleId,
+          target.appId,
         appIcon: typeof appIcon === 'undefined' ? target.cachedWindowInfo?.appIcon : appIcon,
         isOnScreen:
           typeof windowInfo.isOnScreen === 'boolean'
@@ -1457,7 +1460,7 @@ export class DesktopService {
     }
 
     try {
-      const windowInfo = await this.getWindowById(numericWindowId, target.bundleId);
+      const windowInfo = await this.getWindowById(numericWindowId, target.appId);
       if (!windowInfo) {
         return 'unknown';
       }
@@ -1582,7 +1585,7 @@ export class DesktopService {
           target.type === 'display'
             ? { displayId: target.displayId, captureSource: 'live_stream' }
             : {
-                bundleId: target.bundleId,
+                appId: target.appId,
                 windowId: target.windowId,
                 appName: target.appName,
                 captureSource: 'live_stream',
@@ -1766,7 +1769,7 @@ export class DesktopService {
     };
     // Add identity info to metadata so publishDesktopFrame can derive streamType
     if (params.captureTarget.type === 'app') {
-      metadataForPublish.bundleId = params.captureTarget.bundleId;
+      metadataForPublish.appId = params.captureTarget.appId;
       metadataForPublish.windowId = params.captureTarget.windowId;
       if (!metadataForPublish.appName && params.captureTarget.appName) {
         metadataForPublish.appName = params.captureTarget.appName;
@@ -1839,7 +1842,7 @@ export class DesktopService {
   ): Promise<{
     id: string;
     numericId?: number | string;
-    bundleId: string;
+    appId: string;
     appName?: string;
     bounds?: { x?: number; y?: number; width: number; height: number };
   } | null> {
@@ -1851,7 +1854,7 @@ export class DesktopService {
 
     let bounds: { x?: number; y?: number; width: number; height: number } | undefined;
     try {
-      const windowInfo = await this.getWindowById(numericWindowId, target.bundleId);
+      const windowInfo = await this.getWindowById(numericWindowId, target.appId);
       if (windowInfo?.bounds) {
         bounds = {
           x: windowInfo.bounds.x,
@@ -1867,8 +1870,8 @@ export class DesktopService {
     return {
       id: this.buildWindowSessionId(numericWindowId),
       numericId: numericWindowId,
-      bundleId: target.bundleId,
-      appName: target.appName ?? target.bundleId,
+      appId: target.appId,
+      appName: target.appName ?? target.appId,
       bounds,
     };
   }
@@ -1953,7 +1956,7 @@ export class DesktopService {
    * Retrieve currently open desktop windows, optionally filtered by app identifier
    */
   async getWindows(appIdentifier?: string): Promise<DesktopWindow[]> {
-    // Optimization: If bundleId is provided, only query windows for that app
+    // Optimization: If appId is provided, only query windows for that app
     // This is handled by the underlying implementation, but let's ensure it's efficient
     return await this.automation.getWindows(appIdentifier);
   }
@@ -1980,8 +1983,8 @@ export class DesktopService {
   /**
    * Find a window by its ID, optionally scoped to a bundle ID
    */
-  async getWindowById(windowId: number, bundleId?: string): Promise<DesktopWindow | null> {
-    const windows = await this.getWindows(bundleId);
+  async getWindowById(windowId: number, appId?: string): Promise<DesktopWindow | null> {
+    const windows = await this.getWindows(appId);
     const match = windows.find(window => window.id === windowId);
     return match ?? null;
   }
@@ -2003,7 +2006,7 @@ export class DesktopService {
    */
   async setWindowBounds(
     windowId: number,
-    bundleId: string,
+    appId: string,
     bounds: { x: number; y: number; width: number; height: number },
     ensureVisible: boolean = true
   ): Promise<boolean> {
@@ -2034,7 +2037,7 @@ export class DesktopService {
       }
     }
 
-    return await this.automation.setWindowBounds(windowId, bundleId, adjustedBounds);
+    return await this.automation.setWindowBounds(windowId, appId, adjustedBounds);
   }
 
   /**
@@ -2314,12 +2317,12 @@ export class DesktopService {
    * @param bundleId - Bundle identifier of the application (e.g., "com.apple.Terminal")
    * @returns Process ID if found, null otherwise
    */
-  async getPidByBundleId(bundleId: string): Promise<number | null> {
+  async getPidByBundleId(appId: string): Promise<number | null> {
     const macAutomation = this.getMacAutomation();
     if (!macAutomation || typeof macAutomation.getPidByBundleId !== 'function') {
       return null;
     }
-    return await macAutomation.getPidByBundleId(bundleId);
+    return await macAutomation.getPidByBundleId(appId);
   }
 
   async openTerminalWindow(options: {
@@ -2422,7 +2425,7 @@ export class DesktopService {
 
   async pressKey(options: {
     key: DesktopKey;
-    bundleId?: string | null;
+    appId?: string | null;
     windowId?: number | null;
     pid?: number | null;
     modifiers?: { shift?: boolean; control?: boolean; option?: boolean; command?: boolean };
@@ -2433,7 +2436,7 @@ export class DesktopService {
 
     const targetPid = await this.resolveTargetPid({
       pid: options.pid,
-      bundleId: options.bundleId ?? null,
+      appId: options.appId ?? null,
       windowId: options.windowId ?? null,
     });
 
@@ -2487,9 +2490,9 @@ export class DesktopService {
     return null;
   }
 
-  async closeApplication(bundleId: string, force?: boolean): Promise<void> {
+  async closeApplication(appId: string, force?: boolean): Promise<void> {
     if (automationHasMethod(this.automation, 'closeApplication')) {
-      return await this.automation.closeApplication(bundleId, force);
+      return await this.automation.closeApplication(appId, force);
     }
     throw new Error('closeApplication is not supported on this platform');
   }
@@ -2497,15 +2500,15 @@ export class DesktopService {
   /**
    * Close a specific window by ID within an application
    */
-  async closeWindow(bundleId: string, windowId: number | string): Promise<void> {
+  async closeWindow(appId: string, windowId: number | string): Promise<void> {
     if (automationHasMethod(this.automation, 'closeWindow')) {
-      return await this.automation.closeWindow(bundleId, windowId);
+      return await this.automation.closeWindow(appId, windowId);
     }
     // Fallback: close the entire application
     console.warn(
       `⚠️ [DesktopService] closeWindow not implemented, falling back to closeApplication`
     );
-    return await this.closeApplication(bundleId, false);
+    return await this.closeApplication(appId, false);
   }
 
   async listRunningApplications(): Promise<RunningApplicationInfo[] | null> {
@@ -2553,7 +2556,7 @@ export class DesktopService {
 
   private async resolveTargetPid(options: {
     pid?: number | null;
-    bundleId?: string | null;
+    appId?: string | null;
     windowId?: number | null;
   }): Promise<number | null> {
     if (typeof options.pid === 'number' && Number.isFinite(options.pid) && options.pid > 0) {
@@ -2561,20 +2564,20 @@ export class DesktopService {
     }
 
     if (options.windowId !== undefined && options.windowId !== null) {
-      const window = await this.getWindowById(options.windowId, options.bundleId ?? undefined);
+      const window = await this.getWindowById(options.windowId, options.appId ?? undefined);
       if (window?.ownerProcessId) {
         return window.ownerProcessId;
       }
     }
 
-    if (options.bundleId) {
-      const pid = await this.getPidByBundleId(options.bundleId);
+    if (options.appId) {
+      const pid = await this.getPidByBundleId(options.appId);
       if (pid) {
         return pid;
       }
     }
 
-    const frontmostWindow = await this.getFrontmostWindow(options.bundleId ?? undefined);
+    const frontmostWindow = await this.getFrontmostWindow(options.appId ?? undefined);
     return frontmostWindow?.ownerProcessId ?? null;
   }
 
@@ -2645,7 +2648,7 @@ export class DesktopService {
     sessionId: string,
     agentId: string,
     appName?: string,
-    bundleId?: string,
+    appId?: string,
     display?: number
   ): void {
     const history = this.getAgentHistoryMap(agentId);
@@ -2655,7 +2658,7 @@ export class DesktopService {
       startTime: new Date().toISOString(),
       status: 'active',
       appName,
-      bundleId,
+      appId,
       display,
     };
     history.set(sessionId, record);

@@ -56,13 +56,16 @@ const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 interface DesktopAutomationTerminalSession {
   sessionId: string;
-  terminalId: string;
+  /** Logical terminal instance ID (e.g., "external-iterm2-1") - unified window identifier */
+  windowId: string;
   agentId?: string;
   parentSessionId?: string;
   terminalApp: ExternalTerminalApp;
-  bundleId: string;
+  /** macOS bundle identifier (e.g., "com.apple.Terminal") */
+  appId: string;
   appName: string;
-  windowId: string; // CGWindowID for desktop capture
+  /** CGWindowID for desktop capture - native window number */
+  cgWindowId: string;
   windowNumber?: number; // AppleScript window index
   title?: string;
   createdAt: Date;
@@ -196,13 +199,13 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
   }
 
   private async waitForNewTerminalWindow(
-    bundleId: string,
+    appId: string,
     previousIds: Set<string>,
     timeoutMs: number = 5000
   ): Promise<EnumeratedWindow | null> {
     const deadline = Date.now() + Math.max(timeoutMs, 500);
     while (Date.now() < deadline) {
-      const windows = await enumerateWindows({ bundleId });
+      const windows = await enumerateWindows({ appId });
       const match = windows.find(window => !previousIds.has(window.id));
       if (match) {
         return match;
@@ -240,18 +243,18 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
 
     const terminals: ExternalTerminalWindow[] = [];
 
-    for (const bundleId of terminalBundleIds) {
+    for (const appId of terminalBundleIds) {
       try {
-        const windows = await enumerateWindows({ bundleId });
+        const windows = await enumerateWindows({ appId });
         for (const window of windows) {
-          const terminalApp = detectTerminalApp(window.bundleId);
+          const terminalApp = detectTerminalApp(window.appId);
           if (terminalApp) {
             terminals.push({
               windowId: window.id,
               windowNumber: window.windowNumber,
               title: window.title,
               terminalApp,
-              bundleId: window.bundleId,
+              appId: window.appId,
               appName: window.appName,
               isOnScreen: window.isOnScreen,
               isFrontmost: window.isFrontmost,
@@ -283,20 +286,20 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
     }
 
     // Get PID for background input
-    const pid = await this.desktopService.getPidByBundleId(terminal.bundleId);
+    const pid = await this.desktopService.getPidByBundleId(terminal.appId);
 
     const sessionId = `osa-terminal-${randomUUID().slice(0, 8)}`;
-    const terminalId = `external-${terminal.terminalApp}-${terminal.windowNumber || windowId}`;
+    const instanceId = `external-${terminal.terminalApp}-${terminal.windowNumber || windowId}`;
 
     const session: DesktopAutomationTerminalSession = {
       sessionId,
-      terminalId,
+      windowId: instanceId,
       agentId: options?.agentId,
       parentSessionId: options?.sessionId,
       terminalApp: terminal.terminalApp,
-      bundleId: terminal.bundleId,
+      appId: terminal.appId,
       appName: terminal.appName,
-      windowId: terminal.windowId,
+      cgWindowId: terminal.windowId,
       windowNumber: terminal.windowNumber,
       title: terminal.title,
       createdAt: new Date(),
@@ -332,20 +335,20 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
       throw new Error(`Unsupported terminal app: ${terminalApp}`);
     }
 
-    const bundleId = getTerminalBundleId(terminalApp);
+    const appId = getTerminalBundleId(terminalApp);
     let matchedWindow: EnumeratedWindow | null = null;
     let windowNumber: number | null = null;
 
     const useDesktopLaunch = this.supportsDesktopLaunch(terminalApp);
 
     if (useDesktopLaunch) {
-      const existing = await enumerateWindows({ bundleId });
+      const existing = await enumerateWindows({ appId });
       const previousIds = new Set(existing.map(window => window.id));
       await this.desktopService.openTerminalWindow({
         workingDirectory: options?.workingDirectory,
         terminalApp: terminalApp === 'iterm2' ? 'iterm2' : 'terminal',
       });
-      matchedWindow = await this.waitForNewTerminalWindow(bundleId, previousIds);
+      matchedWindow = await this.waitForNewTerminalWindow(appId, previousIds);
       if (!matchedWindow) {
         throw new Error('Could not find newly created terminal window');
       }
@@ -361,7 +364,7 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
       windowNumber = parsedWindowNumber;
 
       await delay(500);
-      const windows = await enumerateWindows({ bundleId });
+      const windows = await enumerateWindows({ appId });
       matchedWindow = windows.find((w: EnumeratedWindow) => w.windowNumber === parsedWindowNumber) ?? null;
       if (!matchedWindow && windows.length > 0) {
         matchedWindow = windows.find((w: EnumeratedWindow) => w.isFrontmost) ?? windows[0] ?? null;
@@ -372,20 +375,20 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
     }
 
     // Get PID for background input
-    const pid = await this.desktopService.getPidByBundleId(bundleId);
+    const pid = await this.desktopService.getPidByBundleId(appId);
 
     const sessionId = `osa-terminal-${randomUUID().slice(0, 8)}`;
-    const terminalId = `external-${terminalApp}-${windowNumber}`;
+    const instanceId = `external-${terminalApp}-${windowNumber}`;
 
     const session: DesktopAutomationTerminalSession = {
       sessionId,
-      terminalId,
+      windowId: instanceId,
       agentId: options?.agentId,
       parentSessionId: options?.sessionId,
       terminalApp,
-      bundleId,
+      appId,
       appName: getTerminalAppName(terminalApp),
-      windowId: matchedWindow.id,
+      cgWindowId: matchedWindow.id,
       windowNumber: windowNumber ?? undefined,
       title: matchedWindow.title,
       createdAt: new Date(),
@@ -431,7 +434,7 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
 
       // Get PID if not already cached
       if (!session.pid) {
-        session.pid = (await this.desktopService.getPidByBundleId(session.bundleId)) ?? undefined;
+        session.pid = (await this.desktopService.getPidByBundleId(session.appId)) ?? undefined;
       }
 
       if (!session.pid) {
@@ -600,13 +603,13 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
       fs.mkdirSync(dir, { recursive: true });
 
       // Parse numeric ID from window ID
-      const numericId = this.parseWindowNumericId(session.windowId);
+      const numericId = this.parseWindowNumericId(session.cgWindowId);
 
       await this.desktopCapturer.captureWindowScreenshot(
         {
-          id: session.windowId,
+          id: session.cgWindowId,
           numericId: numericId ?? undefined,
-          bundleId: session.bundleId,
+          appId: session.appId,
           appName: session.appName,
           title: session.title,
         },
@@ -693,13 +696,12 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
   private sessionToInfo(session: DesktopAutomationTerminalSession): TerminalSessionInfo {
     return {
       sessionId: session.sessionId,
-      terminalId: session.terminalId,
+      windowId: session.windowId,
       isActive: true,
       title: session.title,
       createdAt: session.createdAt,
       lastActivity: new Date(session.lastActivity),
       terminalApp: session.terminalApp,
-      windowId: session.windowId,
       providerType: 'osa',
     };
   }
@@ -745,18 +747,18 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
     const liveStreamController = this.getLiveStreamControllerService();
     if (!liveStreamController) return;
 
-    const streamId = deriveTerminalStreamId(session.parentSessionId, session.terminalId);
+    const streamId = deriveTerminalStreamId(session.parentSessionId, session.cgWindowId);
     const windowName = session.title || `${session.appName} Terminal`;
     const now = Date.now();
 
     let resolvedIdentity: WindowIdentity | null = null;
     try {
-      resolvedIdentity = await getWindowIdentity(session.windowId);
+      resolvedIdentity = await getWindowIdentity(session.cgWindowId);
     } catch {
       resolvedIdentity = null;
     }
 
-    const identityAppId = resolvedIdentity?.appId ?? session.bundleId;
+    const identityAppId = resolvedIdentity?.appId ?? session.appId;
     const identityAppName = resolvedIdentity?.appName ?? session.appName;
     const identityWindowName = resolvedIdentity?.windowName ?? windowName;
     const identityIcon = resolvedIdentity?.appIcon ?? null;
@@ -769,7 +771,7 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
         appId: identityAppId,
         appName: identityAppName,
         appIcon: identityIcon,
-        windowId: session.terminalId,
+        windowId: session.cgWindowId,
         windowName: identityWindowName,
         timestamp: now,
         status: 'running' as const,
@@ -811,9 +813,9 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
         streamId,
         sessionId: session.parentSessionId,
         agentId: session.agentId,
-        appId: session.bundleId,
+        appId: session.appId,
         appName: session.appName,
-        windowId: session.terminalId,
+        windowId: session.cgWindowId,
         windowName: session.title || `${session.appName} Terminal`,
         timestamp: Date.now(),
         status: 'ended',
@@ -839,7 +841,7 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
         'sessions',
         session.parentSessionId,
         'terminals',
-        `terminal-${session.terminalId}`,
+        `terminal-${session.cgWindowId}`,
         'live-stream',
         'terminal',
         streamId
@@ -850,13 +852,13 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
       const framePath = path.join(framesDir, filename);
 
       // Capture the terminal window
-      const numericId = this.parseWindowNumericId(session.windowId);
+      const numericId = this.parseWindowNumericId(session.cgWindowId);
       try {
         await this.desktopCapturer.captureWindowScreenshot(
           {
-            id: session.windowId,
+            id: session.cgWindowId,
             numericId: numericId ?? undefined,
-            bundleId: session.bundleId,
+            appId: session.appId,
             appName: session.appName,
             title: session.title,
           },
@@ -885,7 +887,7 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
         }
       } catch {}
 
-      const assetPath = `aglit-ai://session/agents/${session.agentId}/sessions/${session.parentSessionId}/terminals/terminal-${session.terminalId}/live-stream/terminal/${encodeURIComponent(streamId)}/${filename}`;
+      const assetPath = `aglit-ai://session/agents/${session.agentId}/sessions/${session.parentSessionId}/terminals/terminal-${session.cgWindowId}/live-stream/terminal/${encodeURIComponent(streamId)}/${filename}`;
       const windowName = session.title || `${session.appName} Terminal`;
       const frameEntry: VisualFrame = { type: 'visual', path: assetPath, timestamp };
 
@@ -899,9 +901,9 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
         streamId,
         sessionId: session.parentSessionId,
         agentId: session.agentId,
-        appId: session.bundleId,
+        appId: session.appId,
         appName: session.appName,
-        windowId: session.terminalId,
+        windowId: session.cgWindowId,
         windowName,
         timestamp,
         status: 'running',

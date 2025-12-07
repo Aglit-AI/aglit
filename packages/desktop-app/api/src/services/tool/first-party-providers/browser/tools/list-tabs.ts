@@ -45,7 +45,7 @@ export class ListTabsTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
-        browserId: {
+        windowId: {
           type: 'string',
           description:
             'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
@@ -67,14 +67,14 @@ export class ListTabsTool extends BaseBrowserTool {
     let sessionId: string | undefined;
     try {
       const agentId = this.resolveAgentId(args, context);
-      const browserId = this.getBrowserId(args, context);
-      const session = this.getSessionForAgent(agentId, browserId, context);
+      const windowId = this.getBrowserId(args, context);
+      const session = this.getSessionForAgent(agentId, windowId, context);
       sessionId = session?.sessionId;
       if (!sessionId) {
         sessionId = this.browserService.resolveSessionIdForAgent(
           agentId,
           context?.sessionId,
-          browserId
+          windowId
         );
       }
       if (!sessionId) {
@@ -82,14 +82,14 @@ export class ListTabsTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: `❌ No active browser session found for browserId "${browserId}". Run the navigate tool first to create one.`,
+              text: `❌ No active browser session found for windowId "${windowId}". Run the navigate tool first to create one.`,
             },
           ],
           isError: true,
           _meta: {
             action: 'list_tabs',
             agentId,
-            browserId,
+            windowId,
           },
         };
         return { result, skipAutomaticCapture: true };
@@ -105,7 +105,7 @@ export class ListTabsTool extends BaseBrowserTool {
               text: `📋 **No Tabs Found**
 
 Session: ${sessionId}
-Browser ID: ${browserId}
+Browser ID: ${windowId}
 
 No tabs are currently open in this browser session.`,
             },
@@ -113,7 +113,7 @@ No tabs are currently open in this browser session.`,
           isError: false,
           _meta: {
             sessionId: sessionId,
-            browserId,
+            windowId,
             action: 'list',
             tabs: [],
             totalTabs: 0,
@@ -151,7 +151,7 @@ No tabs are currently open in this browser session.`,
             text: `📋 **Browser Tabs**
 
 Session: ${sessionId}
-Browser ID: ${browserId}
+Browser ID: ${windowId}
 
 **Total Tabs**: ${tabs.length}
 **Active Tab**: ${activeTabIndex >= 0 ? activeTabIndex : 'None'}
@@ -169,7 +169,7 @@ ${tabsList}
         isError: false,
         _meta: {
           sessionId: sessionId,
-          browserId,
+          windowId,
           action: 'list',
           tabs,
           totalTabs: tabs.length,
@@ -182,18 +182,18 @@ ${tabsList}
         captureUrl: tabs.find(tab => tab.isActive)?.url ?? session?.page.url() ?? '',
       };
     } catch (error) {
-      const browserId = this.getBrowserId(args, context);
+      const windowId = this.getBrowserId(args, context);
       const result: CallToolResult = {
         content: [
           {
             type: 'text',
-            text: `Failed to list tabs for browserId "${browserId}": ${error instanceof Error ? error.message : error}`,
+            text: `Failed to list tabs for windowId "${windowId}": ${error instanceof Error ? error.message : error}`,
           },
         ],
         isError: true,
         _meta: {
           action: 'list_tabs',
-          browserId,
+          windowId,
           agentId: args.agentId || context?.agentId,
         },
       };

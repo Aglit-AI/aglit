@@ -109,7 +109,7 @@ No browser sessions are currently open. Use the \`navigate\` tool to create a ne
           const truncatedTitle = title.length > 60 ? title.substring(0, 57) + '...' : title;
           const truncatedUrl = url.length > 80 ? url.substring(0, 77) + '...' : url;
 
-          return `**${index + 1}. Browser ID**: \`${browser.browserId}\`
+          return `**${index + 1}. Browser ID**: \`${browser.windowId}\`
    ${browserType}
    📄 **Title**: ${truncatedTitle}
    🔗 **URL**: ${truncatedUrl}
@@ -129,8 +129,8 @@ Agent: ${agentId}
 ${browsersList}
 
 **Next Steps**:
-- Use any browser tool with the \`browserId\` parameter to target a specific browser
-- Example: \`navigate\` with \`browserId: "${browsers[0].browserId}"\` to navigate in browser #1
+- Use any browser tool with the \`windowId\` parameter to target a specific browser
+- Example: \`navigate\` with \`windowId: "${browsers[0].windowId}"\` to navigate in browser #1
 - Use \`close_browser\` to close a specific browser session`,
           },
         ],
@@ -139,7 +139,7 @@ ${browsersList}
           action: 'list_browsers',
           agentId,
           browsers: browsers.map(b => ({
-            browserId: b.browserId,
+            windowId: b.windowId,
             sessionId: b.sessionId,
             url: b.currentUrl,
             title: b.title,

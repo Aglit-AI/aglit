@@ -11,7 +11,7 @@ import { resolveTerminalIdSelection } from '../terminal/terminal-history-service
 
 export interface TerminalResolutionResult {
   sessionId: string;
-  terminalId: string;
+  windowId: string;
   conversationSessionId?: string;
 }
 
@@ -27,8 +27,8 @@ export async function ensureTerminalSessionForFileOps(
   let contextTerminalId: string | undefined;
   let resolvedTerminalId: string | undefined;
 
-  if (typeof context?.terminalId === 'string' && context.terminalId.trim().length > 0) {
-    contextTerminalId = context.terminalId.trim();
+  if (typeof context?.windowId === 'string' && context.windowId.trim().length > 0) {
+    contextTerminalId = context.windowId.trim();
   }
 
   let trimmedRequest: string | undefined;
@@ -47,7 +47,7 @@ export async function ensureTerminalSessionForFileOps(
     const autoSessionId = sessionId ?? conversationSessionId ?? autoTerminalId;
     const securityOptions: TerminalSecurityOptions = {
       headless: true,
-      terminalId: autoTerminalId,
+      windowId: autoTerminalId,
       sessionId: autoSessionId,
     };
 
@@ -65,7 +65,7 @@ export async function ensureTerminalSessionForFileOps(
   if (!terminalService.getSession(resolvedTerminalId)) {
     const securityOptions: TerminalSecurityOptions = {
       headless: true,
-      terminalId: resolvedTerminalId,
+      windowId: resolvedTerminalId,
       sessionId: resolvedSessionId,
     };
     await terminalService.getOrCreateSession(
@@ -77,7 +77,7 @@ export async function ensureTerminalSessionForFileOps(
 
   return {
     sessionId: resolvedSessionId,
-    terminalId: resolvedTerminalId,
+    windowId: resolvedTerminalId,
     conversationSessionId,
   };
 }
@@ -149,21 +149,63 @@ function resolveSessionUri(uri: string): string {
   return path.join(basePath, ...segments);
 }
 
+/**
+ * Resolve a session-assets:// URL to an absolute file path.
+ * Format: session-assets://agentId/sessionId/path/to/file.ext
+ * Returns null if the path is not a session-assets URL.
+ */
+function resolveSessionAssetsPath(assetUrl: string): string | null {
+  const prefix = 'session-assets://';
+  if (!assetUrl.startsWith(prefix)) {
+    return null;
+  }
+
+  const withoutPrefix = assetUrl.substring(prefix.length).replace(/^\/+/, '');
+  const segments = withoutPrefix
+    .split('/')
+    .map(seg => decodeURIComponent(seg))
+    .filter(Boolean);
+
+  // Need at least agentId, sessionId, and one file segment
+  if (segments.length < 3) {
+    console.warn(
+      `[file-tool-service] Invalid session-assets URL (need agentId/sessionId/file): ${assetUrl}`
+    );
+    return null;
+  }
+
+  const agentId = segments.shift()!;
+  const sessionId = segments.shift()!;
+  const fileSegments = segments;
+
+  const basePath = PathManager.getUserDataPath();
+  return path.join(basePath, 'agents', agentId, 'sessions', sessionId, ...fileSegments);
+}
+
 export function resolveAbsoluteFilePath(
   normalizedPath: string,
   terminalService: TerminalService,
-  terminalId?: string
+  windowId?: string
 ): string {
   if (!normalizedPath) {
     return normalizedPath;
+  }
+
+  // Handle session-assets:// URLs
+  if (normalizedPath.startsWith('session-assets://')) {
+    const resolved = resolveSessionAssetsPath(normalizedPath);
+    if (resolved) {
+      return resolved;
+    }
+    // Fall through if resolution failed
   }
 
   if (path.isAbsolute(normalizedPath)) {
     return normalizedPath;
   }
 
-  if (terminalId) {
-    const session = terminalService.getSession(terminalId);
+  if (windowId) {
+    const session = terminalService.getSession(windowId);
     if (session?.workingDirectory) {
       return path.resolve(session.workingDirectory, normalizedPath);
     }

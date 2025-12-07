@@ -26,11 +26,10 @@ export interface UseVisualStreamInteractionParams {
   /** Stream type (browser, desktop, or app) */
   streamType: VisualStreamType;
   /** Browser ID for browser streams */
-  browserId?: string;
+  windowId?: string;
   /** Bundle ID for app streams (e.g., "com.apple.finder") */
-  bundleId?: string;
+  appId?: string;
   /** Window ID for app streams */
-  windowId?: number;
   /** Display ID for desktop streams */
   displayId?: number;
   /** Whether interactions are enabled */
@@ -117,9 +116,8 @@ export function useVisualStreamInteraction({
   sessionId,
   agentId,
   streamType,
-  browserId,
-  bundleId,
   windowId,
+  appId,
   enabled = true,
   hideUserActionsFromAgent = false,
 }: UseVisualStreamInteractionParams): UseVisualStreamInteractionResult {
@@ -135,11 +133,11 @@ export function useVisualStreamInteraction({
       case 'desktop':
         return true;
       case 'app':
-        return Boolean(bundleId && windowId != null);
+        return Boolean(appId && windowId != null);
       default:
         return false;
     }
-  }, [enabled, sessionId, agentId, streamType, bundleId, windowId]);
+  }, [enabled, sessionId, agentId, streamType, appId, windowId]);
 
   const executeDesktopInteraction = useCallback(
     async (action: 'click' | 'scroll' | 'type', args: Record<string, unknown>) => {
@@ -201,7 +199,7 @@ export function useVisualStreamInteraction({
         await executeBrowserInteraction('click', {
           x: normalizedX,
           y: normalizedY,
-          browserId,
+          windowId,
           reason,
           hideFromConversation: hideUserActionsFromAgent === true,
         });
@@ -212,7 +210,7 @@ export function useVisualStreamInteraction({
         const resolvedSystem: 'window' | 'screen' =
           coordinateSystem === 'screen' ? 'screen' : 'window';
         await executeDesktopInteraction('click', {
-          bundleId,
+          appId,
           windowId,
           x: normalizedX,
           y: normalizedY,
@@ -224,7 +222,7 @@ export function useVisualStreamInteraction({
       }
 
       await executeDesktopInteraction('click', {
-        bundleId: 'desktop',
+        appId: 'desktop',
         x: normalizedX,
         y: normalizedY,
         clickType,
@@ -236,9 +234,9 @@ export function useVisualStreamInteraction({
       streamType,
       executeDesktopInteraction,
       executeBrowserInteraction,
-      bundleId,
+      appId,
       windowId,
-      browserId,
+      windowId,
       hideUserActionsFromAgent,
     ]
   );
@@ -263,7 +261,7 @@ export function useVisualStreamInteraction({
         await executeBrowserInteraction('scroll', {
           deltaX,
           deltaY,
-          browserId,
+          windowId,
           reason: 'User scroll',
           hideFromConversation: hideUserActionsFromAgent === true,
         });
@@ -281,7 +279,7 @@ export function useVisualStreamInteraction({
       if (streamType === 'app') {
         await executeDesktopInteraction('scroll', {
           ...payload,
-          bundleId,
+          appId,
           windowId,
         });
         return;
@@ -289,16 +287,16 @@ export function useVisualStreamInteraction({
 
       await executeDesktopInteraction('scroll', {
         ...payload,
-        bundleId: 'desktop',
+        appId: 'desktop',
       });
     },
     [
       streamType,
       executeDesktopInteraction,
       executeBrowserInteraction,
-      bundleId,
+      appId,
       windowId,
-      browserId,
+      windowId,
       hideUserActionsFromAgent,
     ]
   );
@@ -310,7 +308,7 @@ export function useVisualStreamInteraction({
       if (streamType === 'browser') {
         await executeBrowserInteraction('type', {
           text,
-          browserId,
+          windowId,
           reason,
           hideFromConversation: hideUserActionsFromAgent === true,
         });
@@ -323,7 +321,7 @@ export function useVisualStreamInteraction({
       }
 
       await executeDesktopInteraction('type', {
-        bundleId,
+        appId,
         windowId,
         text,
         reason,
@@ -333,9 +331,9 @@ export function useVisualStreamInteraction({
       streamType,
       executeDesktopInteraction,
       executeBrowserInteraction,
-      bundleId,
+      appId,
       windowId,
-      browserId,
+      windowId,
       hideUserActionsFromAgent,
     ]
   );

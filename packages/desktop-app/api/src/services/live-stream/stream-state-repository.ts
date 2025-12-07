@@ -402,7 +402,7 @@ export class StreamStateRepository {
     cleanStringField('windowId', ['unknown']);
     cleanStringField('windowName', ['Window', 'App']);
     cleanStringField('displayId');
-    cleanStringField('browserId');
+    cleanStringField('windowId');
     cleanIconField('appIcon');
 
     return sanitized;

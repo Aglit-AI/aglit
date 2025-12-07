@@ -27,6 +27,7 @@ import {
   Mic,
   Monitor,
   Paperclip,
+  Plus,
   Send,
   Square,
   Upload,
@@ -42,8 +43,10 @@ import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
 function getFramePathFromExecution(execution: ToolExecutionRecord | null): string | null {
   if (!execution?.result) return null;
   const meta = (execution.result as any)?._meta;
-  if (!meta?.latestFrame?.path) return null;
-  return meta.latestFrame.path as string;
+  // Prefer afterFrame over latestFrame
+  const framePath = meta?.afterFrame?.path ?? meta?.latestFrame?.path;
+  if (!framePath) return null;
+  return framePath as string;
 }
 
 interface ProviderOption {
@@ -84,12 +87,18 @@ interface ChatFollowUpPanelProps {
   suggestedFollowUps?: string[];
   onSuggestionClick?: (value: string) => void;
   onQueueClick?: () => void | Promise<void>;
+  /** Callback when user clicks the + button to enqueue current message */
+  onEnqueueClick?: () => void | Promise<void>;
   queueDisabled?: boolean;
   queueing?: boolean;
   queuedMessages?: SessionTodoItem[];
   queuedPendingCount?: number;
+  /** Whether the session is currently active/running */
+  isSessionActive?: boolean;
   /** Callback when user clicks on a proof to view tool execution details */
   onViewProof?: (proof: SessionTodoProof) => void;
+  /** Callback when user clicks to cancel a todo item */
+  onCancelTodo?: (todoId: string) => void | Promise<void>;
   /** Tool executions for the current session - used to look up proof frames */
   toolExecutions?: ToolExecutionRecord[];
   /** Function to resolve asset paths to URLs for display */
@@ -122,11 +131,14 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   suggestedFollowUps,
   onSuggestionClick,
   onQueueClick,
+  onEnqueueClick,
   queueDisabled,
   queueing = false,
   queuedMessages,
   queuedPendingCount = 0,
+  isSessionActive = false,
   onViewProof,
+  onCancelTodo,
   toolExecutions = [],
   resolveAssetUrl,
 }: ChatFollowUpPanelProps) {
@@ -220,39 +232,28 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   const hasQueuedMessages = Array.isArray(queuedMessages) && queuedMessages.length > 0;
   const canQueueCurrentMessage = !queueing && queueDisabled !== true && trimmedMessage.length > 0;
 
-  const queueCurrentMessage = () => {
-    if (!onQueueClick || !canQueueCurrentMessage) {
-      return;
-    }
-    try {
-      const maybePromise = onQueueClick();
-      if (maybePromise && typeof (maybePromise as Promise<void>).then === 'function') {
-        void (maybePromise as Promise<void>).catch(() => {
-          // Upstream surfaces error toast; nothing else to do.
-        });
-      }
-    } catch {
-      // Upstream surfaces error toast; nothing else to do.
-    }
-  };
-
   const handleQueueButton = () => {
-    if (canQueueCurrentMessage) {
-      queueCurrentMessage();
+    // If there's a message to queue and session is active, use the unified execute tool API path
+    if (canQueueCurrentMessage && isSessionActive && onEnqueueClick) {
+      onEnqueueClick();
     } else {
+      // Otherwise just open the dialog to view todos
       setQueueDialogOpen(true);
     }
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    // Enter without Shift sends the message
+    // Enter without Shift sends the message or enqueues if session is active
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      if (!followUpDisabled) {
+      // Priority: If session is active, queue the message instead of sending
+      // This ensures messages don't start a new session while one is running
+      if (isSessionActive && onEnqueueClick && trimmedMessage.length > 0) {
+        onEnqueueClick();
+      } else if (!followUpDisabled) {
         onSendClick();
-      } else if (canQueueCurrentMessage) {
-        queueCurrentMessage();
       }
+      // Removed legacy canQueueCurrentMessage path - all queueing goes through onEnqueueClick
     }
     // Shift+Enter allows new line (handled by PastedContentInput)
   };
@@ -304,7 +305,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
 
   /** Find tool execution by ID and get its frame thumbnail URL */
   const getProofThumbnailUrl = (proof: SessionTodoProof): string | null => {
-    const execution = toolExecutions.find(e => e.id === proof.toolExecutionId);
+    const execution = toolExecutions.find(e => e.id === proof.id);
     if (!execution) return null;
     const framePath = getFramePathFromExecution(execution);
     if (!framePath || !resolveAssetUrl) return null;
@@ -438,26 +439,59 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                 </div>
               )}
             </div>
-            {onQueueClick ? (
-              <button
-                onClick={handleQueueButton}
-                disabled={queueing}
-                className="pointer-events-auto relative inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-600/60 bg-slate-800/60 text-slate-200 transition-all hover:bg-slate-700/80 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
-                type="button"
-                aria-label="Add to checklist"
-                title="Add to checklist"
-              >
-                {queueing ? <Loader2 className="h-4 w-4 animate-spin" /> : <ListChecks size={16} />}
-                {queuedPendingCount > 0 ? (
-                  <span className="absolute -right-1 -top-1 inline-flex min-h-[18px] min-w-[18px] items-center justify-center rounded-full bg-sky-400 px-1 text-[11px] font-semibold text-slate-900 shadow-[0_0_8px_rgba(56,189,248,0.45)]">
-                    {queuedPendingCount}
-                  </span>
-                ) : null}
-              </button>
-            ) : null}
+            <button
+              onClick={onMicrophoneClick}
+              disabled={isSending || isStreaming || recordingState === 'processing'}
+              className={`pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-600/60 transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+                recordingState === 'recording'
+                  ? 'bg-red-600 text-white animate-pulse shadow-[0_0_20px_rgba(220,38,38,0.5)]'
+                  : 'bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
+              }`}
+              type="button"
+              aria-label={
+                recordingState === 'recording' ? 'Stop recording' : 'Start voice input'
+              }
+              title={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
+            >
+              {recordingState === 'recording' ? <Square size={16} /> : <Mic size={16} />}
+            </button>
           </div>
 
           <div className="pointer-events-none absolute bottom-4 right-3 flex items-center gap-2">
+            {/* + button to enqueue message (only when session is active) */}
+            {isSessionActive && onEnqueueClick && (
+              <button
+                onClick={onEnqueueClick}
+                disabled={queueDisabled || !followUpMessage?.trim()}
+                className="pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full border border-sky-400/60 bg-sky-500/20 text-sky-300 transition-all hover:bg-sky-500/30 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-60"
+                type="button"
+                aria-label="Add to queue"
+                title="Add message to queue"
+              >
+                <Plus size={16} />
+              </button>
+            )}
+            {/* Todo list button (always visible) */}
+            <button
+              onClick={onQueueClick ? handleQueueButton : undefined}
+              disabled={queueing || !onQueueClick}
+              className={`pointer-events-auto relative inline-flex h-9 w-9 items-center justify-center rounded-full border transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
+                queuedPendingCount > 0
+                  ? 'border-sky-400/60 bg-sky-500/20 text-sky-300 animate-pulse shadow-[0_0_20px_rgba(56,189,248,0.4)]'
+                  : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
+              }`}
+              type="button"
+              aria-label="View checklist"
+              title="View checklist"
+            >
+              {queueing ? <Loader2 className="h-4 w-4 animate-spin" /> : <ListChecks size={16} />}
+              {queuedPendingCount > 0 ? (
+                <span className="absolute -right-1 -top-1 inline-flex min-h-[18px] min-w-[18px] items-center justify-center rounded-full bg-sky-400 px-1 text-[11px] font-semibold text-slate-900 shadow-[0_0_8px_rgba(56,189,248,0.45)]">
+                  {queuedPendingCount}
+                </span>
+              ) : null}
+            </button>
+            {/* Stop button or Send button */}
             {onAbort ? (
               <button
                 onClick={onAbort}
@@ -468,37 +502,19 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                 <span className="h-3 w-3 rounded-sm bg-white" />
               </button>
             ) : (
-              <>
-                <button
-                  onClick={onMicrophoneClick}
-                  disabled={isSending || isStreaming || recordingState === 'processing'}
-                  className={`pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-600/60 transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
-                    recordingState === 'recording'
-                      ? 'bg-red-600 text-white animate-pulse shadow-[0_0_20px_rgba(220,38,38,0.5)]'
-                      : 'bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
-                  }`}
-                  type="button"
-                  aria-label={
-                    recordingState === 'recording' ? 'Stop recording' : 'Start voice input'
-                  }
-                  title={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
-                >
-                  {recordingState === 'recording' ? <Square size={16} /> : <Mic size={16} />}
-                </button>
-                <button
-                  onClick={onSendClick}
-                  disabled={followUpDisabled}
-                  className={`pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
-                    followUpDisabled
-                      ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
-                      : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-950 ring-sky-300/60 animate-pulse-glow'
-                  }`}
-                  type="button"
-                  aria-label="Send follow-up"
-                >
-                  <Send size={16} />
-                </button>
-              </>
+              <button
+                onClick={onSendClick}
+                disabled={followUpDisabled}
+                className={`pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
+                  followUpDisabled
+                    ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
+                    : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-950 ring-sky-300/60 animate-pulse-glow'
+                }`}
+                type="button"
+                aria-label="Send follow-up"
+              >
+                <Send size={16} />
+              </button>
             )}
           </div>
         </div>
@@ -620,6 +636,17 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                             )}
                           </div>
                         </div>
+                        {onCancelTodo && item.status !== 'completed' && item.status !== 'not_possible' && (
+                          <button
+                            type="button"
+                            onClick={() => onCancelTodo(item.id)}
+                            className="flex-shrink-0 rounded-full p-1.5 text-slate-400/60 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
+                            aria-label="Cancel task"
+                            title="Cancel task"
+                          >
+                            <X size={14} />
+                          </button>
+                        )}
                       </div>
                       {/* Proof preview using ToolLiveStreamPreview */}
                       {item.status === 'completed' && item.proof && (
@@ -634,6 +661,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                             streamLabel={item.proof.displayName || item.proof.toolName}
                             emptyLabel={null}
                             headerVariant="compact"
+                            maxHeight="120px"
                             footer={
                               <div className="flex items-center justify-between text-slate-400 group-hover:text-slate-200 transition-colors">
                                 <span>Click to view details</span>

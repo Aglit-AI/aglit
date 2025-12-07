@@ -65,14 +65,20 @@ export class NavigateTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
-        browserId: {
+        windowId: {
           type: 'string',
           description:
-            'Optional identifier for the browser instance. When omitted, a new browserId is generated automatically. Reuse the returned browserId to keep working with the same browser session.',
+            'Optional identifier for the browser instance. When omitted, a new windowId is generated automatically. Reuse the returned windowId to keep working with the same browser session.',
         },
         url: {
           type: 'string',
           description: 'The URL to navigate to',
+        },
+        browserType: {
+          type: 'string',
+          enum: ['chrome', 'safari', 'firefox', 'edge'],
+          description:
+            "Optional browser to use. Defaults to Chrome. Only applies when creating a new browser session (no existing windowId). Options: 'chrome' (Google Chrome), 'safari' (Safari), 'firefox' (Firefox), 'edge' (Microsoft Edge).",
         },
         displayNumber: {
           type: 'number',
@@ -138,17 +144,17 @@ export class NavigateTool extends BaseBrowserTool {
       return { result, skipAutomaticCapture: true };
     }
 
-    const browserId =
-      typeof args.browserId === 'string' && args.browserId.trim().length > 0
-        ? args.browserId.trim()
-        : context?.browserId && context.browserId.trim().length > 0
-          ? context.browserId.trim()
+    const windowId =
+      typeof args.windowId === 'string' && args.windowId.trim().length > 0
+        ? args.windowId.trim()
+        : context?.windowId && context.windowId.trim().length > 0
+          ? context.windowId.trim()
           : undefined;
     const contextSessionId = context?.sessionId;
     let sessionId = this.browserService.resolveSessionIdForAgent(
       agentId,
       contextSessionId,
-      browserId
+      windowId
     );
     if (!sessionId) {
       sessionId = this.browserService.generateSessionId();
@@ -167,12 +173,13 @@ export class NavigateTool extends BaseBrowserTool {
       runtime: 'chrome',
       forkProfile: true,
       initialCookies: Array.isArray(args.initialCookies) ? args.initialCookies : undefined,
+      browserType: args.browserType, // Pass through for desktop automation
     };
 
     try {
       const navigationResult = await this.browserService.navigateToUrl(
         sessionId,
-        browserId,
+        windowId,
         args.url,
         navigationOptions,
         agentId
@@ -194,7 +201,7 @@ export class NavigateTool extends BaseBrowserTool {
           _meta: {
             action: 'navigate',
             sessionId,
-            browserId,
+            windowId,
             agentId,
           },
         };
@@ -205,27 +212,27 @@ export class NavigateTool extends BaseBrowserTool {
       const resolvedBrowserId =
         typeof navigationResult.windowId === 'string' && navigationResult.windowId.trim().length > 0
           ? navigationResult.windowId.trim()
-          : browserId;
+          : windowId;
 
       // If we reused an existing window, avoid forcing focus/activation
-      const usedExistingWindow = Boolean(browserId);
+      const usedExistingWindow = Boolean(windowId);
       if (usedExistingWindow && navigationResult.success && navigationResult.windowId) {
         // No-op hook: kept for future use if we need to track backgrounded sessions.
       }
       if (context && resolvedBrowserId) {
-        (context as ToolExecutionContext).browserId = resolvedBrowserId;
+        (context as ToolExecutionContext).windowId = resolvedBrowserId;
       }
       const { metadata, preview: metadataPreview } =
         await this.browserService.getLightweightMetadata(resolvedSessionId, {
           url: navigationResult.url,
           title: navigationResult.title,
           agentId,
-          browserId: resolvedBrowserId,
+          windowId: resolvedBrowserId,
         });
 
       const metadataRecord = metadata as unknown as Record<string, unknown>;
       if (resolvedBrowserId) {
-        metadataRecord.browserId = resolvedBrowserId;
+        metadataRecord.windowId = resolvedBrowserId;
       }
 
       const stats = metadata.sessionStats;
@@ -244,7 +251,7 @@ export class NavigateTool extends BaseBrowserTool {
 
       const summary = this.buildBrowserActionSummary({
         actionLabel: 'Navigate',
-        browserId: resolvedBrowserId,
+        windowId: resolvedBrowserId,
         metadata,
         url: navigationResult.url,
         title: navigationResult.title,
@@ -283,14 +290,14 @@ export class NavigateTool extends BaseBrowserTool {
         isError: false,
         _meta: {
           action: 'navigate',
-          browserId: resolvedBrowserId,
+          windowId: resolvedBrowserId,
           url: navigationResult.url,
           title: navigationResult.title,
           toolReason,
           resources: summary.resources,
         },
         metadata: {
-          browserId: resolvedBrowserId,
+          windowId: resolvedBrowserId,
           url: navigationResult.url,
           title: navigationResult.title,
           toolReason,
@@ -316,7 +323,7 @@ export class NavigateTool extends BaseBrowserTool {
         _meta: {
           action: 'navigate',
           sessionId,
-          browserId,
+          windowId,
           agentId,
         },
       };

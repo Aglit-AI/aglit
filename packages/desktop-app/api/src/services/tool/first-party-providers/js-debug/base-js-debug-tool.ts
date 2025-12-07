@@ -33,11 +33,11 @@ export abstract class BaseJsDebugTool extends BaseTool {
       streamId = args.streamId.trim();
     } else if (sessionId) {
       const terminalSource =
-        (typeof args.terminalId === 'string' && args.terminalId.trim().length > 0
-          ? args.terminalId.trim()
+        (typeof args.windowId === 'string' && args.windowId.trim().length > 0
+          ? args.windowId.trim()
           : undefined) ??
-        (typeof context?.terminalId === 'string' && context.terminalId.trim().length > 0
-          ? context.terminalId.trim()
+        (typeof context?.windowId === 'string' && context.windowId.trim().length > 0
+          ? context.windowId.trim()
           : undefined) ??
         'default';
       streamId = deriveTerminalStreamId(sessionId, terminalSource);

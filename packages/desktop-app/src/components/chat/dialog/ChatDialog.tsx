@@ -17,6 +17,7 @@ import type {
   SessionConversation,
   SessionMessageAttachment,
   SessionPausedAction,
+  SessionTodoProof,
   TerminalFrame,
   ToolAnnotation,
   ToolExecutionRecord,
@@ -1141,7 +1142,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     null
   );
   const [dismissedApprovalId, setDismissedApprovalId] = useState<string | null>(null);
-  const autoApprovedToolsRef = useRef<Set<string>>(new Set());
+  // State for viewing a tool execution from todo proof
+  const [proofToolExecution, setProofToolExecution] = useState<ToolExecutionRecord | null>(null);
   const { error: showError } = useToast();
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const refreshSessionHistory = useSessionHistoryStore(state => state.loadRecentConversations);
@@ -1217,8 +1219,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // Extract displayName from various sources
       const metadata = exec?.metadata as Record<string, unknown> | undefined;
       const metadataDisplayName =
-        typeof metadata?.toolDisplayName === 'string' && metadata.toolDisplayName.trim().length > 0
-          ? metadata.toolDisplayName.trim()
+        typeof metadata?.displayName === 'string' && metadata.displayName.trim().length > 0
+          ? metadata.displayName.trim()
           : null;
       const execDisplayName =
         typeof exec?.displayName === 'string' && exec.displayName.trim().length > 0
@@ -1259,7 +1261,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const savedAutoApprove = currentSession?.sessionContext?.autoApproveTools;
       setAutoApproveTools(savedAutoApprove === true);
       setShareUserActionsWithAgent(true);
-      autoApprovedToolsRef.current.clear();
     }
     prevSessionIdRef.current = activeSessionId;
   }, [currentSession?.id, currentSession?.sessionContext?.autoApproveTools]);
@@ -1284,17 +1285,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return '49117';
   }, []);
 
-  useEffect(() => {
-    if (!autoApproveTools || !pendingToolApproval?.id) {
-      return;
-    }
-    // Prevent duplicate approval attempts for the same tool
-    if (autoApprovedToolsRef.current.has(pendingToolApproval.id)) {
-      return;
-    }
-    autoApprovedToolsRef.current.add(pendingToolApproval.id);
-    void handleApproveTool(pendingToolApproval.id, { silent: true });
-  }, [autoApproveTools, handleApproveTool, pendingToolApproval?.id]);
+  // NOTE: Auto-approval of tools is now handled entirely by the backend.
+  // The backend reads autoApproveTools from session-config.json and automatically
+  // approves tools when that setting is true. We no longer auto-approve from the
+  // frontend because:
+  // 1. The PATCH to toggle agent mode can fail (CORS, network, etc.)
+  // 2. Optimistic updates caused tools to be approved even when backend didn't persist the setting
+  // 3. This led to confusing behavior where UI showed agent mode ON but notifications still fired
+  // See: agent-management-service.ts handleToolExecute() for backend auto-approve logic
 
   const sessionDocsApiBaseUrl = useMemo(
     () => `http://localhost:${docsServerPort}`,
@@ -1610,6 +1608,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [currentSession?.sessionContext?.model]);
 
   const sessionConfigSummary = useMemo(() => {
+    const rawProvider = currentSession?.sessionContext?.provider || provider;
+    const normalizedProvider =
+      typeof rawProvider === 'string' ? normalizeProviderInput(rawProvider) : rawProvider;
     const providerValue = providerLabel ?? provider ?? 'unknown';
     const modelValue = modelLabel ?? currentSession?.sessionContext?.model ?? 'Not recorded';
     const rawAgentVersion = currentSession?.sessionContext?.agentVersion ?? agent?.version ?? null;
@@ -1617,6 +1618,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const agentNameValue = agent?.name ?? currentSession?.agentName ?? agentId;
     return {
       provider: providerValue,
+      providerRaw: normalizedProvider ?? null,
       model: modelValue,
       agentVersion: agentVersionValue,
       agentName: agentNameValue,
@@ -1628,6 +1630,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     currentSession?.agentName,
     currentSession?.sessionContext?.agentVersion,
     currentSession?.sessionContext?.model,
+    currentSession?.sessionContext?.provider,
     modelLabel,
     provider,
     providerLabel,
@@ -1755,6 +1758,63 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [handleExamplePhraseClick]
   );
 
+  // Callback for viewing a tool execution from todo proof
+  const handleViewProof = useCallback(
+    (proof: SessionTodoProof) => {
+      console.log('[ChatDialog] handleViewProof called with proof:', proof);
+      console.log('[ChatDialog] toolExecutions count:', currentSession?.toolExecutions?.length ?? 0);
+      const execution = currentSession?.toolExecutions?.find(e => e.id === proof.id);
+      console.log('[ChatDialog] Found execution:', execution?.id ?? 'NOT FOUND');
+      if (execution) {
+        setProofToolExecution(execution);
+      } else {
+        console.warn('[ChatDialog] No tool execution found for proof.id:', proof.id);
+      }
+    },
+    [currentSession?.toolExecutions]
+  );
+
+  // Callback for cancelling a todo item (marks as not possible with "Cancelled by user" reason)
+  const handleCancelTodo = useCallback(
+    async (todoId: string) => {
+      const targetAgentId = currentSession?.agentId ?? agentId;
+      const targetSessionId = currentSession?.id ?? sessionId;
+
+      if (!targetAgentId || !targetSessionId) {
+        console.warn('[ChatDialog] Cannot cancel todo: missing agentId or sessionId');
+        return;
+      }
+
+      try {
+        await api.call({
+          method: 'POST',
+          path: `/agents/${encodeURIComponent(targetAgentId)}/tools/execute`,
+          body: {
+            jsonrpc: '2.0',
+            id: `cancel_todo-${Date.now()}`,
+            params: {
+              name: 'p1_system_mark_todo_done',
+              arguments: {
+                todoId,
+                reasonCannotBeDone: 'Cancelled by user',
+                __userInitiated: true,
+              },
+            },
+            _meta: {
+              sessionId: targetSessionId,
+              source: 'user',
+              hiddenFromConversation: true,
+            },
+          },
+        });
+      } catch (error) {
+        console.error('[ChatDialog] Failed to cancel todo:', error);
+        showError('Failed to cancel task. Please try again.');
+      }
+    },
+    [agentId, currentSession?.agentId, currentSession?.id, sessionId, showError]
+  );
+
   const handlePublish = useCallback(async () => {
     if (!currentSession?.agentId && !agentId) {
       showError('Unable to load agent details for publishing.');
@@ -1798,51 +1858,42 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           console.warn(`⚠️ Failed to cancel session ${targetSessionId}:`, error);
         });
 
-      // Proactively close browser and terminal resources for this session only
-      const closeReason =
-        'User requested to close session resources from chat header (session-scoped cleanup)';
+      // Close browser, terminal, and desktop app resources for this session via profile APIs
       const closeTasks: Promise<unknown>[] = [];
 
+      // Close browser resources for this session
       closeTasks.push(
         api
           .call({
-            method: 'POST',
-            path: '/agents/root-agent/tools/execute',
-            body: {
-              params: {
-                name: 'p1_desktop_close',
-                arguments: {
-                  bundleId: 'browser',
-                  closeAll: true,
-                  sessionId: targetSessionId,
-                  x_aglit_ai_tool_reason: closeReason,
-                },
-              },
-            },
+            method: 'DELETE',
+            path: `/browser-profiles/sessions/${encodeURIComponent(targetSessionId)}/resources`,
           })
           .catch(error => {
             console.warn('⚠️ Failed to close browser resources:', error);
           })
       );
 
+      // Close terminal resources for this session
       closeTasks.push(
         api
           .call({
-            method: 'POST',
-            path: '/agents/root-agent/tools/execute',
-            body: {
-              params: {
-                name: 'p1_terminal_close_terminal',
-                arguments: {
-                  close_all_for_session: true,
-                  session_id: targetSessionId,
-                  x_aglit_ai_tool_reason: closeReason,
-                },
-              },
-            },
+            method: 'DELETE',
+            path: `/terminals/profiles/sessions/${encodeURIComponent(targetSessionId)}/resources`,
           })
           .catch(error => {
             console.warn('⚠️ Failed to close terminal resources:', error);
+          })
+      );
+
+      // Close desktop app resources for this session
+      closeTasks.push(
+        api
+          .call({
+            method: 'DELETE',
+            path: `/desktop-app-profiles/sessions/${encodeURIComponent(targetSessionId)}/resources`,
+          })
+          .catch(error => {
+            console.warn('⚠️ Failed to close desktop app resources:', error);
           })
       );
 
@@ -1853,16 +1904,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     } finally {
       setCloseResourcesLoading(false);
     }
-  }, [
-    abortStreaming,
-    currentSession?.agentId,
-    currentSession?.id,
-    liveStreams,
-    agent?.id,
-    agentId,
-    sessionId,
-    showError,
-  ]);
+  }, [abortStreaming, currentSession?.agentId, currentSession?.id, agent?.id, agentId, sessionId, showError]);
 
   const handleSaveChatTitle = useCallback(
     async (newTitle: string) => {
@@ -1902,13 +1944,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const handleAutoApproveChange = useCallback(
     async (enabled: boolean) => {
-      // Update local state immediately for responsiveness
-      setAutoApproveTools(enabled);
-      autoApprovedToolsRef.current.clear();
-
       const targetSessionId = currentSession?.id ?? sessionId ?? null;
       if (!targetSessionId) {
-        // No session yet, just keep local state
+        // No session yet, just update local state (will be synced when session starts)
+        setAutoApproveTools(enabled);
         return;
       }
 
@@ -1920,12 +1959,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           path: `/chats/${encodedSessionId}/agent-mode?agentId=${encodedAgentId}`,
           body: { autoApproveTools: enabled },
         });
+        // Only update local state AFTER successful backend update
+        // This prevents the UI from showing agent mode ON when the backend failed to persist it
+        setAutoApproveTools(enabled);
+
+        // If enabling agent mode and there's a pending tool approval, approve it automatically
+        // This handles the case where the backend might not consume the pending approval immediately
+        if (enabled && pendingToolApproval) {
+          console.log(
+            '🤖 [ChatDialog] Agent mode enabled with pending approval, auto-approving:',
+            pendingToolApproval.tool?.displayName || pendingToolApproval.tool?.name || pendingToolApproval.id
+          );
+          void handleApproveTool(pendingToolApproval.id);
+        }
       } catch (error) {
         console.error('❌ Failed to update agent mode:', error);
-        // Optionally revert on error, but for now just log since local state already updated
+        // Don't update local state on error - keep it in sync with backend
       }
     },
-    [agentId, currentSession?.id, sessionId]
+    [agentId, currentSession?.id, sessionId, pendingToolApproval, handleApproveTool]
   );
 
   const handleDeleteChat = useCallback(async () => {
@@ -2368,7 +2420,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       sessionBaseIds.get(sessionBase)!.push(stream);
     }
 
-    // Filter: if a session has both `:app` (no bundleId) and `:desktop:` streams, keep the one with more frames
+    // Filter: if a session has both `:app` (no appId) and `:desktop:` streams, keep the one with more frames
     const filtered: typeof liveStreams = [];
     for (const [, streams] of sessionBaseIds) {
       if (streams.length === 1) {
@@ -2561,7 +2613,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return () => window.removeEventListener('resize', checkWidth);
   }, []);
 
-  const showInlineDock = dockStreamsAvailable && !isToolDialogOpen;
+  // Don't hide dock when tool dialog opens - this causes layout reflow that messes with scroll position
+  const showInlineDock = dockStreamsAvailable;
   const showSideDock =
     showInlineDock &&
     !isCompactDialog &&
@@ -2768,7 +2821,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 onToolDialogToggle={setIsToolDialogOpen}
                 exampleCarouselVariant={exampleCarouselVariant}
                 isDialogOpen={isOpen}
-                onOpenApprovalDialog={undefined}
+                onOpenApprovalDialog={
+                  pendingToolApproval && dismissedApprovalId === pendingToolApproval.id
+                    ? () => setDismissedApprovalId(null)
+                    : undefined
+                }
                 isSessionActive={isSessionActiveFlag}
                 wasSessionManuallyStopped={Boolean(wasManuallyStoppedSession)}
                 liveStreams={liveStreams}
@@ -2797,7 +2854,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             : 'py-3 sm:py-4'
         }`}
       >
-        {hasMinimizedStreams && !isToolDialogOpen ? (
+        {hasMinimizedStreams ? (
           <div className="flex flex-shrink-0 overflow-x-auto pb-2">
             <div className="flex flex-nowrap items-center gap-2 flex-shrink-0">
               {minimizedStreams.map(stream => {
@@ -2854,12 +2911,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           suggestedFollowUps={followUpSuggestions}
           onSuggestionClick={handleFollowUpSuggestionClick}
           onQueueClick={handleQueue}
+          onEnqueueClick={handleQueue}
           queueDisabled={queueDisabled}
           queueing={queueing}
           queuedMessages={queuedMessages}
           queuedPendingCount={queuedPendingCount}
+          isSessionActive={loading || isChatActive || Boolean(pendingToolApproval)}
           toolExecutions={currentSession?.toolExecutions}
           resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
+          onViewProof={handleViewProof}
+          onCancelTodo={handleCancelTodo}
         />
       </footer>
     </div>
@@ -3388,25 +3449,66 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             setShowApproveAllWarning(true);
           }
         }}
+        resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
       />
     ) : null;
 
-  const approvalDialogReminder =
-    effectivePendingApproval && dismissedApprovalId === effectivePendingApproval.id ? (
-      <div className="fixed bottom-6 right-6 z-[100005] flex items-center gap-3 rounded-xl border border-blue-400/40 bg-slate-900/95 px-4 py-3 shadow-lg">
-        <div>
-          <p className="text-sm font-semibold text-white">Tool approval pending</p>
-          <p className="text-xs text-slate-300/80">Review the request to approve or reject.</p>
+  // Dialog for viewing tool execution from todo proof - full screen image view
+  const proofFramePath =
+    proofToolExecution?.result?._meta?.afterFrame?.path ||
+    proofToolExecution?.result?._meta?.latestFrame?.path;
+  const proofFrameSrc = proofFramePath ? resolveSessionAssetSrc([proofFramePath]) : null;
+  const proofDialog = proofToolExecution ? (
+    <Dialog
+      isOpen
+      onClose={() => setProofToolExecution(null)}
+      maxWidth="6xl"
+      showCloseButton
+      title={proofToolExecution.displayName || proofToolExecution.toolName}
+      zIndex={100001}
+      contentClassName="p-0"
+    >
+      <div className="flex flex-col">
+        {/* Full-screen image preview */}
+        {proofFrameSrc ? (
+          <div className="relative flex items-center justify-center bg-slate-950 min-h-[60vh]">
+            <img
+              src={proofFrameSrc}
+              alt={`Proof for ${proofToolExecution.displayName || proofToolExecution.toolName}`}
+              className="max-h-[70vh] max-w-full object-contain"
+            />
+          </div>
+        ) : (
+          <div className="flex items-center justify-center bg-slate-900/50 min-h-[40vh] text-slate-400">
+            No visual proof available
+          </div>
+        )}
+        {/* Tool info footer */}
+        <div className="border-t border-slate-700/50 bg-slate-900/80 px-4 py-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-medium text-slate-200">
+                {proofToolExecution.displayName || proofToolExecution.toolName}
+              </h3>
+              {proofToolExecution.timestamp && (
+                <p className="text-xs text-slate-400">
+                  {new Date(proofToolExecution.timestamp).toLocaleString()}
+                </p>
+              )}
+            </div>
+            {proofToolExecution.duration != null && (
+              <span className="text-xs text-slate-500">
+                {proofToolExecution.duration}ms
+              </span>
+            )}
+          </div>
         </div>
-        <button
-          type="button"
-          className="rounded-lg border border-sky-400/50 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/30"
-          onClick={() => setDismissedApprovalId(null)}
-        >
-          Review
-        </button>
       </div>
-    ) : null;
+    </Dialog>
+  ) : null;
+
+  // Approval reminder removed - now displayed inline in the ChatTimeline as pending approval banner
+  const approvalDialogReminder = null;
 
   const approveAllWarningDialog = showApproveAllWarning ? (
     <Dialog
@@ -3551,6 +3653,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {renameDialog}
         {deleteDialog}
         {approvalDialog}
+        {proofDialog}
         {approvalDialogReminder}
         {approveAllWarningDialog}
         {rejectReasonDialog}
@@ -3647,6 +3750,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       {renameDialog}
       {deleteDialog}
       {approvalDialog}
+      {proofDialog}
       {approvalDialogReminder}
       {approveAllWarningDialog}
       {rejectReasonDialog}

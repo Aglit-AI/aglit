@@ -170,7 +170,7 @@ export type SessionTodoItemStatus =
  */
 export interface SessionTodoProof {
   /** Tool execution ID (ToolExecutionRecord.id) */
-  toolExecutionId: string;
+  id: string;
   /** Tool name for display */
   toolName: string;
   /** Human-readable display name for the tool */
@@ -224,10 +224,12 @@ export type ToolExecutionStatus = 'pending' | 'executing' | 'completed' | 'error
  * Context for tool execution state tracking
  */
 export interface ToolExecutionContext {
-  callId?: string; // Unique call identifier from provider
-  resolvedToolId?: string; // Canonical tool identifier (e.g., p1_browser_navigate)
-  status: ToolExecutionStatus; // Current execution status
-  source?: string; // Tool source (mcp, first-party, etc.)
+  /** Canonical tool identifier (e.g., p1_browser_navigate) */
+  resolvedToolId?: string;
+  /** Current execution status */
+  status: ToolExecutionStatus;
+  /** Tool source (mcp, first-party, etc.) */
+  source?: string;
 }
 
 /**

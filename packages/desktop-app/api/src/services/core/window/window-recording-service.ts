@@ -30,7 +30,7 @@ export interface WindowInfo {
   title?: string;
   name: string;
   appName: string;
-  bundleId: string;
+  appId: string;
   ownerName: string;
   isOnScreen: boolean;
   frontmost?: boolean;
@@ -48,7 +48,7 @@ type WindowCaptureRequest = {
   title?: string;
   name?: string;
   appName?: string;
-  bundleId?: string;
+  appId?: string;
   bounds?: { x?: number; y?: number; width: number; height: number };
   isOnScreen?: boolean;
 };
@@ -86,7 +86,7 @@ interface CaptureSession {
   displaySourceId?: string;
   appName: string;
   windowName: string;
-  bundleId?: string;
+  appId?: string;
   listeners: Set<FrameListener>;
   format: 'webp' | 'jpeg' | 'png';
   quality: number;
@@ -380,7 +380,7 @@ export class WindowRecordingService {
       try {
         enumeratedWindows = await Promise.race([
           enumerateWindows({
-            bundleId: filterBundleId,
+            appId: filterBundleId,
             appName: filterAppName,
           }),
           new Promise<any[]>((_, reject) =>
@@ -424,10 +424,10 @@ export class WindowRecordingService {
 
         // Apply filters
         if (normalizedFilter) {
-          const bundleLower = metadata?.bundleId?.toLowerCase() || '';
+          const bundleLower = metadata?.appId?.toLowerCase() || '';
 
-          // CRITICAL: Only match bundleId if we have actual metadata
-          // Empty bundleId should NOT match anything (was matching everything due to ''.includes('') bug)
+          // CRITICAL: Only match appId if we have actual metadata
+          // Empty appId should NOT match anything (was matching everything due to ''.includes('') bug)
           const bundleMatch =
             bundleLower && bundleLower.length > 0
               ? bundleLower.includes(normalizedFilter) || normalizedFilter.includes(bundleLower)
@@ -440,14 +440,14 @@ export class WindowRecordingService {
           const appMatch =
             appNameLower.includes(normalizedFilter) || sourceNameLower.includes(normalizedFilter);
 
-          // When filtering by bundleId, require bundleId match OR fallback to token/app name pattern matching
+          // When filtering by appId, require appId match OR fallback to token/app name pattern matching
           if (!bundleMatch && !appMatch && !tokenMatch) {
             return false;
           }
 
           // If filtering by a bundle ID pattern (contains dots) but we don't have metadata,
           // allow fallback to app name matching as last resort (e.g., "org.blenderfoundation.blender" → "Blender")
-          if (normalizedFilter.includes('.') && (!metadata || !metadata.bundleId)) {
+          if (normalizedFilter.includes('.') && (!metadata || !metadata.appId)) {
             // Extract last segment of bundle ID as app name (e.g., "blender" from "org.blenderfoundation.blender")
             const bundleAppName = normalizedFilter.split('.').pop() || '';
             const hasAppNameMatch =
@@ -468,7 +468,7 @@ export class WindowRecordingService {
         }
 
         if (normalizedAppFilter) {
-          const bundleLower = metadata?.bundleId?.toLowerCase() || '';
+          const bundleLower = metadata?.appId?.toLowerCase() || '';
           const titleMatch = sourceNameLower.includes(normalizedAppFilter);
           const appMatch = appNameLower.includes(normalizedAppFilter);
           const bundleMatch = bundleLower.includes(normalizedAppFilter);
@@ -507,7 +507,7 @@ export class WindowRecordingService {
           title: metadata?.title || windowTitle || appName,
           name: windowTitle || appName,
           appName: appName,
-          bundleId: metadata?.bundleId || '',
+          appId: metadata?.appId || '',
           ownerName: metadata?.ownerName || appName,
           isOnScreen: metadata?.isOnScreen ?? true,
           frontmost: metadata?.isFrontmost ?? undefined,
@@ -621,7 +621,7 @@ export class WindowRecordingService {
         session.appName = windowInfo.appName;
         session.windowName = windowInfo.name;
         session.thumbnailSize = thumbnailSize;
-        session.bundleId = windowInfo.bundleId;
+        session.appId = windowInfo.appId;
 
         console.log(`📐 [WindowRecordingService] Window ${windowId} capture size`, thumbnailSize);
         await this.startCaptureLoop(session);
@@ -1133,9 +1133,9 @@ export class WindowRecordingService {
   /**
    * Open an application in the background (without stealing focus)
    * App will be visible but not focused, allowing screen recording to work
-   * @param bundleId - The bundle ID of the app to open (e.g., "com.apple.mail")
+   * @param appId - The bundle ID of the app to open (e.g., "com.apple.mail")
    */
-  async openApplication(bundleId: string): Promise<void> {
+  async openApplication(appId: string): Promise<void> {
     try {
       // Get current frontmost application to restore focus after opening
       let previousApp: string | null = null;
@@ -1152,8 +1152,8 @@ export class WindowRecordingService {
       // -g: Launch in background (visible but not focused)
       // -b: Specify application by bundle ID
       // Note: We removed -j (hidden) flag so screen recording can capture the window
-      await execAsync(`open -g -b "${bundleId}"`);
-      verboseLog(`✅ [WindowRecordingService] Opened application in background: ${bundleId}`);
+      await execAsync(`open -g -b "${appId}"`);
+      verboseLog(`✅ [WindowRecordingService] Opened application in background: ${appId}`);
 
       // Restore previous focus with retry logic (apps may steal focus during launch)
       if (previousApp && previousApp !== 'Aglit AI') {
@@ -1162,7 +1162,7 @@ export class WindowRecordingService {
 
       // Wait for the app to launch and be ready for capture
       // Some apps like Messages need more time to create their first window
-      verboseLog(`⏳ [WindowRecordingService] Waiting for ${bundleId} to fully launch...`);
+      verboseLog(`⏳ [WindowRecordingService] Waiting for ${appId} to fully launch...`);
       await new Promise(resolve => setTimeout(resolve, 2500));
     } catch (error) {
       console.error(`❌ [WindowRecordingService] Failed to open application:`, error);
@@ -1239,10 +1239,10 @@ export class WindowRecordingService {
 
   /**
    * Get window by bundle ID (returns the first matching window)
-   * @param bundleId - The bundle ID to search for (e.g., "com.apple.mail")
+   * @param appId - The bundle ID to search for (e.g., "com.apple.mail")
    */
-  async getWindowByBundleId(bundleId: string): Promise<WindowInfo | null> {
-    const windows = await this.listWindows(bundleId);
+  async getWindowByBundleId(appId: string): Promise<WindowInfo | null> {
+    const windows = await this.listWindows(appId);
     return windows.length > 0 ? windows[0] : null;
   }
 

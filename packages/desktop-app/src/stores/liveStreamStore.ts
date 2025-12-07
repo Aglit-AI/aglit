@@ -661,7 +661,6 @@ export interface StreamTargetHints {
   windowName?: string | null;
   displayId?: string;
   screenIndex?: string | null;
-  browserId?: string;
 }
 
 export const toIdentifierString = (value: unknown): string | undefined => {
@@ -753,7 +752,7 @@ export const deriveStreamTargetHints = (
     pickFirstString(sources, [
       'desktopAppleBundleId',
       'appBundleId',
-      'bundleId',
+      'appId',
       'appId',
       'targetAppId',
     ]) || null;
@@ -762,7 +761,7 @@ export const deriveStreamTargetHints = (
     'windowID',
     'windowIdentifier',
     'window',
-    'browserId',
+    'browserID',
   ]);
   const windowName =
     pickFirstString(sources, ['windowName', 'windowTitle', 'title']) || null;
@@ -774,7 +773,6 @@ export const deriveStreamTargetHints = (
     'screenID',
     'screen',
   ]);
-  const browserId = pickFirstIdentifier(sources, ['browserId', 'browserID']);
   const streamId = pickFirstIdentifier(sources, [
     'streamId',
     'streamID',
@@ -789,7 +787,6 @@ export const deriveStreamTargetHints = (
     windowName,
     displayId,
     screenIndex,
-    browserId,
   };
 };
 
@@ -880,7 +877,6 @@ export const findStreamForToolPreview = (
   const windowId = hints.windowId;
   const windowName = hints.windowName;
   const displayId = hints.displayId;
-  const browserId = hints.browserId;
 
   if (windowId) {
     const direct = streams.find(stream => stream.windowId === windowId);
@@ -903,7 +899,7 @@ export const findStreamForToolPreview = (
     const matchedBrowser = matchAppStream(
       streams,
       WELL_KNOWN_APP_IDS.BROWSER,
-      browserId ?? windowId,
+      windowId ?? windowId,
       windowName
     );
     if (matchedBrowser) {

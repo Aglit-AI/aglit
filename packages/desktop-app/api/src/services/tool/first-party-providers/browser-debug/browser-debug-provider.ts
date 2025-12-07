@@ -151,12 +151,12 @@ export class BrowserDebugProvider {
         ...toolArgs,
         agentId: context.agentId,
         sessionId: context.sessionId,
-        browserId: args.browserId,
+        windowId: args.windowId,
       };
 
       const executionContext: ToolExecutionContext = {
         ...context,
-        browserId: args.browserId,
+        windowId: args.windowId,
       };
 
       // Check if should run in background

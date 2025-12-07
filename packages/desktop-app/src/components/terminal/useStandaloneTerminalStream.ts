@@ -27,14 +27,14 @@ const resolveApiBaseUrl = (): string => {
   return `${url.protocol}//${url.host}`;
 };
 
-const buildTerminalEndpoint = (terminalId: string, suffix: string): string => {
+const buildTerminalEndpoint = (windowId: string, suffix: string): string => {
   const base = resolveApiBaseUrl();
   const normalizedBase = base.endsWith('/') ? base.slice(0, -1) : base;
-  return `${normalizedBase}/system/setup/terminal/${terminalId}${suffix}`;
+  return `${normalizedBase}/system/setup/terminal/${windowId}${suffix}`;
 };
 
 interface UseStandaloneTerminalStreamParams {
-  terminalId: string | null;
+  windowId: string | null;
   enabled?: boolean;
 }
 
@@ -52,7 +52,7 @@ interface UseStandaloneTerminalStreamResult {
  * No session store, no agent tracking - just raw terminal output
  */
 export function useStandaloneTerminalStream({
-  terminalId,
+  windowId,
   enabled = true,
 }: UseStandaloneTerminalStreamParams): UseStandaloneTerminalStreamResult {
   const [content, setContent] = useState('');
@@ -106,7 +106,7 @@ export function useStandaloneTerminalStream({
   }, []);
 
   const scheduleRetry = useCallback(() => {
-    if (!enabled || !terminalId) {
+    if (!enabled || !windowId) {
       return;
     }
 
@@ -117,7 +117,7 @@ export function useStandaloneTerminalStream({
     retryTimeoutRef.current = setTimeout(() => {
       setRetryAttempt(prev => prev + 1);
     }, delay);
-  }, [clearRetryTimeout, enabled, retryAttempt, terminalId]);
+  }, [clearRetryTimeout, enabled, retryAttempt, windowId]);
 
   useEffect(() => {
     return () => {
@@ -127,11 +127,11 @@ export function useStandaloneTerminalStream({
 
   useEffect(() => {
     setRetryAttempt(0);
-  }, [terminalId]);
+  }, [windowId]);
 
   // Connect to SSE stream
   useEffect(() => {
-    if (!enabled || !terminalId) {
+    if (!enabled || !windowId) {
       return;
     }
 
@@ -140,14 +140,14 @@ export function useStandaloneTerminalStream({
       return;
     }
 
-    const url = buildTerminalEndpoint(terminalId, '/stream');
+    const url = buildTerminalEndpoint(windowId, '/stream');
     console.log(`[useStandaloneTerminalStream] Connecting to ${url}`);
 
     const eventSource = new EventSource(url, { withCredentials: true });
     eventSourceRef.current = eventSource;
 
     eventSource.onopen = () => {
-      console.log(`[useStandaloneTerminalStream] Connected to terminal ${terminalId}`);
+      console.log(`[useStandaloneTerminalStream] Connected to terminal ${windowId}`);
       setStatus('running');
       if (retryAttempt !== 0) {
         setRetryAttempt(0);
@@ -160,7 +160,7 @@ export function useStandaloneTerminalStream({
         const message = JSON.parse(event.data);
 
         if (message.type === 'connected') {
-          console.log(`[useStandaloneTerminalStream] Terminal connected: ${message.terminalId}`);
+          console.log(`[useStandaloneTerminalStream] Terminal connected: ${message.windowId}`);
         } else if (message.type === 'data') {
           const chunk = decodeChunk(message.data, message.encoding);
           if (chunk && typeof chunk === 'string') {
@@ -184,51 +184,51 @@ export function useStandaloneTerminalStream({
     };
 
     return () => {
-      console.log(`[useStandaloneTerminalStream] Disconnecting from terminal ${terminalId}`);
+      console.log(`[useStandaloneTerminalStream] Disconnecting from terminal ${windowId}`);
       clearRetryTimeout();
       eventSource.close();
       eventSourceRef.current = null;
     };
-  }, [terminalId, enabled, decodeChunk, clearRetryTimeout, scheduleRetry, retryAttempt]);
+  }, [windowId, enabled, decodeChunk, clearRetryTimeout, scheduleRetry, retryAttempt]);
 
   const sendInput = useCallback(
     (data: string) => {
-      if (!terminalId) {
+      if (!windowId) {
         return;
       }
 
       void api
         .call({
           method: 'POST',
-          path: '/system/setup/terminal/:terminalId/input',
-          params: { terminalId },
+          path: '/system/setup/terminal/:windowId/input',
+          params: { windowId },
           body: { data },
         })
         .catch((error: unknown) => {
           console.error('[useStandaloneTerminalStream] Failed to send input:', error);
         });
     },
-    [terminalId]
+    [windowId]
   );
 
   const resize = useCallback(
     (dimensions: { cols: number; rows: number }) => {
-      if (!terminalId) {
+      if (!windowId) {
         return;
       }
 
       void api
         .call({
           method: 'POST',
-          path: '/system/setup/terminal/:terminalId/resize',
-          params: { terminalId },
+          path: '/system/setup/terminal/:windowId/resize',
+          params: { windowId },
           body: dimensions,
         })
         .catch((error: unknown) => {
           console.error('[useStandaloneTerminalStream] Failed to resize:', error);
         });
     },
-    [terminalId]
+    [windowId]
   );
 
   return {

@@ -230,7 +230,7 @@ export class BrowserProvider {
       // Validate arguments using tool's validation method
       tool.validateArgs?.(toolArgs);
 
-      // Determine browser profile before picking browserId so we know whether desktop automation is preferred
+      // Determine browser profile before picking windowId so we know whether desktop automation is preferred
       const browserProfileId = await this.getBrowserProfileFromAgent(
         context,
         toolArgs.browserProfileId
@@ -255,8 +255,8 @@ export class BrowserProvider {
         toolName === 'p1_browser_navigate' || toolName === 'p1_browser_navigate_with_network_logs';
 
       const trimmedInput =
-        typeof toolArgs.browserId === 'string' && toolArgs.browserId.trim().length > 0
-          ? toolArgs.browserId.trim()
+        typeof toolArgs.windowId === 'string' && toolArgs.windowId.trim().length > 0
+          ? toolArgs.windowId.trim()
           : undefined;
       const suppliedBrowserId =
         trimmedInput && trimmedInput.toLowerCase() !== 'default' ? trimmedInput : undefined;
@@ -270,7 +270,7 @@ export class BrowserProvider {
           this.defaultBrowserIds.set(conversationKey, canonicalId);
         }
       } else if (prefersDesktop && desktopToolAllowsImplicitBrowserId) {
-        // Defer assigning a browserId until the desktop provider returns the real window identity
+        // Defer assigning a windowId until the desktop provider returns the real window identity
         resolvedBrowserId = undefined;
       } else if (conversationKey) {
         const existing = this.defaultBrowserIds.get(conversationKey);
@@ -286,9 +286,9 @@ export class BrowserProvider {
       }
 
       if (resolvedBrowserId) {
-        toolArgs.browserId = resolvedBrowserId;
+        toolArgs.windowId = resolvedBrowserId;
       } else {
-        delete toolArgs.browserId;
+        delete toolArgs.windowId;
       }
 
       // Add agent context, session ID, and browser profile to args
@@ -302,18 +302,18 @@ export class BrowserProvider {
         agentId: context.agentId,
         sessionId: resolvedSessionId,
         browserProfileId,
-        browserId: resolvedBrowserId,
+        windowId: resolvedBrowserId,
       };
 
       const executionContext: ToolExecutionContext = {
         ...context,
         sessionId: resolvedSessionId,
-        browserId: resolvedBrowserId,
+        windowId: resolvedBrowserId,
       };
 
       if (context) {
         if (resolvedBrowserId) {
-          (context as ToolExecutionContext).browserId = resolvedBrowserId;
+          (context as ToolExecutionContext).windowId = resolvedBrowserId;
         }
         if (resolvedSessionId) {
           (context as ToolExecutionContext).sessionId = resolvedSessionId;
@@ -370,17 +370,36 @@ export class BrowserProvider {
 
         if (conversationKey) {
           const resolvedResultBrowserId =
-            (result._meta && typeof (result._meta as any).browserId === 'string'
-              ? ((result._meta as any).browserId as string)
+            (result._meta && typeof (result._meta as any).windowId === 'string'
+              ? ((result._meta as any).windowId as string)
               : undefined) ??
-            (typeof executionContext.browserId === 'string'
-              ? executionContext.browserId
+            (typeof executionContext.windowId === 'string'
+              ? executionContext.windowId
               : undefined) ??
-            (typeof toolArgsWithContext.browserId === 'string'
-              ? toolArgsWithContext.browserId
+            (typeof toolArgsWithContext.windowId === 'string'
+              ? toolArgsWithContext.windowId
               : undefined);
           if (resolvedResultBrowserId && resolvedResultBrowserId.trim().length > 0) {
             this.defaultBrowserIds.set(conversationKey, resolvedResultBrowserId.trim());
+          }
+        }
+
+        // Register browser resource with profile service for tools that create/navigate browsers
+        const isNavigationTool =
+          toolName === 'p1_browser_navigate' ||
+          toolName === 'p1_browser_navigate_with_network_logs' ||
+          toolName === 'p1_browser_open_electron';
+        if (isNavigationTool && browserProfileId && resolvedSessionId) {
+          const finalBrowserId =
+            (result._meta as any)?.windowId ?? executionContext.windowId ?? resolvedBrowserId;
+          if (finalBrowserId) {
+            this.browserProfileService.registerResource(browserProfileId, {
+              resourceId: finalBrowserId,
+              sessionId: resolvedSessionId,
+              agentId: context.agentId,
+              url: (result._meta as any)?.url,
+              streamId: (result._meta as any)?.streamId,
+            });
           }
         }
       }

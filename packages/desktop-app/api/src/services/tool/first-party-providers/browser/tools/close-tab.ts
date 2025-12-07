@@ -49,7 +49,7 @@ export class CloseTabTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
-        browserId: {
+        windowId: {
           type: 'string',
           description:
             'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
@@ -78,18 +78,18 @@ export class CloseTabTool extends BaseBrowserTool {
     args: any,
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
-    const browserId = this.getBrowserId(args, context);
+    const windowId = this.getBrowserId(args, context);
     let sessionId: string | undefined;
 
     try {
       const agentId = this.resolveAgentId(args, context);
-      const session = this.getSessionForAgent(agentId, browserId, context);
+      const session = this.getSessionForAgent(agentId, windowId, context);
       sessionId = session?.sessionId;
       if (!sessionId) {
         sessionId = this.browserService.resolveSessionIdForAgent(
           agentId,
           context?.sessionId,
-          browserId
+          windowId
         );
       }
       if (!sessionId) {
@@ -97,13 +97,13 @@ export class CloseTabTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: `❌ No active browser session found for browserId "${browserId}". Use 'navigate' to create one before closing tabs.`,
+              text: `❌ No active browser session found for windowId "${windowId}". Use 'navigate' to create one before closing tabs.`,
             },
           ],
           isError: true,
           _meta: {
             action: 'close_tab',
-            browserId,
+            windowId,
             agentId,
           },
         };
@@ -123,7 +123,7 @@ export class CloseTabTool extends BaseBrowserTool {
 
 **Closed Tab**: ${args.tabIndex}
 **Remaining Tabs**: ${result.remainingPages}
-**Browser ID**: ${browserId}
+**Browser ID**: ${windowId}
 
 ${result.remainingPages > 0 ? 'Browser session continues with remaining tabs.' : 'All tabs have been closed.'}
 
@@ -134,7 +134,7 @@ ${tabs.map(tab => `${tab.index}: ${tab.isActive ? '👉 ' : '   '}${tab.title} -
         isError: false,
         _meta: {
           sessionId,
-          browserId,
+          windowId,
           action: 'close',
           closedTabIndex: args.tabIndex,
           result,
@@ -157,7 +157,7 @@ ${tabs.map(tab => `${tab.index}: ${tab.isActive ? '👉 ' : '   '}${tab.title} -
         isError: true,
         _meta: {
           action: 'close_tab',
-          browserId,
+          windowId,
           agentId: args.agentId || context?.agentId,
         },
       };

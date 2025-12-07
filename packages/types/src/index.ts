@@ -57,6 +57,16 @@ export type {
   SystemTool,
   GoogleContact,
   ContactSearchResult,
+  // Tool event types (SSE)
+  ToolEventExecutionStatus,
+  ToolEventExecutionContext,
+  ToolEventPayloadBase,
+  ToolStartEventPayload,
+  ToolCompleteEventPayload,
+  ToolErrorEventPayload,
+  ToolEventPayload,
+  ToolEventType,
+  ToolSSEEvent,
 } from './tool-types';
 
 export {

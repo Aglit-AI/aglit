@@ -15,18 +15,16 @@ import {
 import type { ToolsProviderService } from '../../tools-provider-service';
 import { BaseAgentBuilderTool } from './base-agent-builder-tool';
 
-// Import individual tool classes
+// Import individual tool classes - BUILDER tools only (CRUD operations)
+// System runtime tools (list_tools, execute_tool, execute_tools) are in SystemToolsProvider
 import { ChatHistoryService } from '../../../chat/chat-history-service';
 import { ClearEvaluationTool } from './tools/clear-evaluation';
 import { CreateOrUpdateAgentTool } from './tools/create-or-update-agent';
 import { CreateOrUpdateToolTool } from './tools/create-or-update-tool';
-import { ExecuteToolTool } from './tools/execute-tool';
-import { ExecuteToolsTool } from './tools/execute-tools';
 import { GetAgentTool } from './tools/get-agent';
 import { GetEvaluationTool } from './tools/get-evaluation';
 import { IntegrateWithMcpTool } from './tools/integrate-with-mcp';
 import { ListAgentsTool } from './tools/list-agents';
-import { ListToolNamesTool } from './tools/list-tool-names';
 import { SearchMcpServersTool } from './tools/search-mcp-servers';
 import { TestAgentTool } from './tools/test-agent';
 import { TestToolTool } from './tools/test-tool';
@@ -71,11 +69,9 @@ export class AgentBuilderProvider {
     this.evaluationService = evaluationService;
     this.sessionsService = sessionsService;
 
-    // Register all agent builder tools dynamically
+    // Register BUILDER tools only (CRUD operations for agents, tools, profiles, etc.)
+    // System runtime tools (list_tools, execute_tool, execute_tools) are in SystemToolsProvider
     this.registerTools([
-      ListToolNamesTool,
-      ExecuteToolTool,
-      ExecuteToolsTool,
       CreateOrUpdateAgentTool,
       ListAgentsTool,
       GetAgentTool,

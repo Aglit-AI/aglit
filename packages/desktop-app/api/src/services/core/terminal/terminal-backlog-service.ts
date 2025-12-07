@@ -37,20 +37,20 @@ export class TerminalBacklogService {
   /**
    * Initialize backlog for a terminal
    */
-  initializeBacklog(terminalId: string, options?: BacklogOptions): void {
-    this.backlogs.set(terminalId, '');
+  initializeBacklog(windowId: string, options?: BacklogOptions): void {
+    this.backlogs.set(windowId, '');
     if (options?.persistPath) {
-      this.persistPaths.set(terminalId, options.persistPath);
+      this.persistPaths.set(windowId, options.persistPath);
     }
-    this.maxSizes.set(terminalId, options?.maxSize || DEFAULT_MAX_BACKLOG_SIZE);
+    this.maxSizes.set(windowId, options?.maxSize || DEFAULT_MAX_BACKLOG_SIZE);
   }
 
   /**
    * Append data to a terminal's backlog
    */
-  appendToBacklog(terminalId: string, data: string): void {
-    const current = this.backlogs.get(terminalId) || '';
-    const maxSize = this.maxSizes.get(terminalId) || DEFAULT_MAX_BACKLOG_SIZE;
+  appendToBacklog(windowId: string, data: string): void {
+    const current = this.backlogs.get(windowId) || '';
+    const maxSize = this.maxSizes.get(windowId) || DEFAULT_MAX_BACKLOG_SIZE;
 
     let newBacklog = current + data;
 
@@ -59,21 +59,21 @@ export class TerminalBacklogService {
       newBacklog = newBacklog.slice(-maxSize);
     }
 
-    this.backlogs.set(terminalId, newBacklog);
+    this.backlogs.set(windowId, newBacklog);
   }
 
   /**
    * Get the current backlog for a terminal
    */
-  getBacklog(terminalId: string): string {
-    return this.backlogs.get(terminalId) || '';
+  getBacklog(windowId: string): string {
+    return this.backlogs.get(windowId) || '';
   }
 
   /**
    * Get backlog with line limit (from end)
    */
-  getBacklogLines(terminalId: string, maxLines: number): string {
-    const backlog = this.getBacklog(terminalId);
+  getBacklogLines(windowId: string, maxLines: number): string {
+    const backlog = this.getBacklog(windowId);
     if (!backlog) return '';
 
     const lines = backlog.split('\n');
@@ -87,27 +87,27 @@ export class TerminalBacklogService {
   /**
    * Clear backlog for a terminal
    */
-  clearBacklog(terminalId: string): void {
-    this.backlogs.set(terminalId, '');
+  clearBacklog(windowId: string): void {
+    this.backlogs.set(windowId, '');
   }
 
   /**
    * Remove backlog for a terminal (on close)
    */
-  removeBacklog(terminalId: string): void {
-    this.backlogs.delete(terminalId);
-    this.persistPaths.delete(terminalId);
-    this.maxSizes.delete(terminalId);
+  removeBacklog(windowId: string): void {
+    this.backlogs.delete(windowId);
+    this.persistPaths.delete(windowId);
+    this.maxSizes.delete(windowId);
   }
 
   /**
    * Persist backlog to disk
    */
-  async persistBacklog(terminalId: string): Promise<void> {
-    const persistPath = this.persistPaths.get(terminalId);
+  async persistBacklog(windowId: string): Promise<void> {
+    const persistPath = this.persistPaths.get(windowId);
     if (!persistPath) return;
 
-    const backlog = this.backlogs.get(terminalId);
+    const backlog = this.backlogs.get(windowId);
     if (!backlog) return;
 
     try {
@@ -115,23 +115,23 @@ export class TerminalBacklogService {
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(persistPath, backlog, 'utf-8');
     } catch (error) {
-      console.warn(`⚠️ [TerminalBacklogService] Failed to persist backlog for ${terminalId}:`, error);
+      console.warn(`⚠️ [TerminalBacklogService] Failed to persist backlog for ${windowId}:`, error);
     }
   }
 
   /**
    * Load backlog from disk
    */
-  async loadBacklog(terminalId: string, persistPath: string): Promise<string> {
+  async loadBacklog(windowId: string, persistPath: string): Promise<string> {
     try {
       if (fs.existsSync(persistPath)) {
         const content = fs.readFileSync(persistPath, 'utf-8');
-        this.backlogs.set(terminalId, content);
-        this.persistPaths.set(terminalId, persistPath);
+        this.backlogs.set(windowId, content);
+        this.persistPaths.set(windowId, persistPath);
         return content;
       }
     } catch (error) {
-      console.warn(`⚠️ [TerminalBacklogService] Failed to load backlog for ${terminalId}:`, error);
+      console.warn(`⚠️ [TerminalBacklogService] Failed to load backlog for ${windowId}:`, error);
     }
     return '';
   }
@@ -140,13 +140,13 @@ export class TerminalBacklogService {
    * Get snapshot for a terminal (optionally loading from disk if not in memory)
    */
   async getBacklogSnapshot(
-    terminalId: string,
+    windowId: string,
     sessionId: string,
     agentId?: string,
     basePath?: string
   ): Promise<string> {
     // Try in-memory first
-    const inMemory = this.backlogs.get(terminalId);
+    const inMemory = this.backlogs.get(windowId);
     if (inMemory && inMemory.trim().length > 0) {
       return inMemory;
     }
@@ -154,13 +154,13 @@ export class TerminalBacklogService {
     // Try to load from disk
     if (basePath && sessionId) {
       const possiblePaths = [
-        path.join(basePath, 'terminals', `terminal-${terminalId}`, 'backlog.txt'),
+        path.join(basePath, 'terminals', `terminal-${windowId}`, 'backlog.txt'),
         path.join(basePath, 'backlog.txt'),
       ];
 
       if (agentId) {
         possiblePaths.unshift(
-          path.join(basePath, 'agents', agentId, 'sessions', sessionId, 'terminals', `terminal-${terminalId}`, 'backlog.txt')
+          path.join(basePath, 'agents', agentId, 'sessions', sessionId, 'terminals', `terminal-${windowId}`, 'backlog.txt')
         );
       }
 
@@ -189,24 +189,24 @@ export class TerminalBacklogService {
   /**
    * Get backlog with ANSI codes stripped
    */
-  getCleanBacklog(terminalId: string): string {
-    const backlog = this.getBacklog(terminalId);
+  getCleanBacklog(windowId: string): string {
+    const backlog = this.getBacklog(windowId);
     return this.stripAnsiCodes(backlog);
   }
 
   /**
    * Get statistics about a terminal's backlog
    */
-  getBacklogStats(terminalId: string): {
+  getBacklogStats(windowId: string): {
     size: number;
     lineCount: number;
     maxSize: number;
   } {
-    const backlog = this.backlogs.get(terminalId) || '';
+    const backlog = this.backlogs.get(windowId) || '';
     return {
       size: backlog.length,
       lineCount: backlog.split('\n').length,
-      maxSize: this.maxSizes.get(terminalId) || DEFAULT_MAX_BACKLOG_SIZE,
+      maxSize: this.maxSizes.get(windowId) || DEFAULT_MAX_BACKLOG_SIZE,
     };
   }
 }

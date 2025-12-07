@@ -34,7 +34,7 @@ export interface AppleScriptDictionary {
  * App scripting information
  */
 export interface AppScriptingInfo {
-  bundleId: string;
+  appId: string;
   appName: string;
   scriptingLanguages: ScriptingLanguage[];
   applescriptDictionary?: AppleScriptDictionary;
@@ -44,7 +44,7 @@ export interface AppScriptingInfo {
 /**
  * Static registry of known app scripting capabilities
  */
-export const KNOWN_APP_SCRIPTING: Record<string, Omit<AppScriptingInfo, 'bundleId'>> = {
+export const KNOWN_APP_SCRIPTING: Record<string, Omit<AppScriptingInfo, 'appId'>> = {
   // 3D / Design
   'org.blenderfoundation.blender': {
     appName: 'Blender',
@@ -384,18 +384,18 @@ export const KNOWN_APP_SCRIPTING: Record<string, Omit<AppScriptingInfo, 'bundleI
 /**
  * Get scripting information for an app
  */
-export function getAppScriptingInfo(bundleId: string): AppScriptingInfo | null {
-  const info = KNOWN_APP_SCRIPTING[bundleId];
+export function getAppScriptingInfo(appId: string): AppScriptingInfo | null {
+  const info = KNOWN_APP_SCRIPTING[appId];
   if (!info) {
     return null;
   }
-  return { bundleId, ...info };
+  return { appId, ...info };
 }
 
 /**
  * Check if an app has an AppleScript dictionary (sdef)
  */
-export async function hasAppleScriptSupport(bundleId: string): Promise<boolean> {
+export async function hasAppleScriptSupport(appId: string): Promise<boolean> {
   if (process.platform !== 'darwin') {
     return false;
   }
@@ -403,7 +403,7 @@ export async function hasAppleScriptSupport(bundleId: string): Promise<boolean> 
   try {
     // Try to get the scripting dictionary
     const { stdout } = await execAsync(
-      `osascript -e 'tell application id "${bundleId}" to return name'`,
+      `osascript -e 'tell application id "${appId}" to return name'`,
       { timeout: 5000 }
     );
     return stdout.trim().length > 0;
@@ -417,7 +417,7 @@ export async function hasAppleScriptSupport(bundleId: string): Promise<boolean> 
  * Uses sdef to extract scripting dictionary information
  */
 export async function getAppleScriptDictionary(
-  bundleId: string
+  appId: string
 ): Promise<AppleScriptDictionary | null> {
   if (process.platform !== 'darwin') {
     return null;
@@ -426,7 +426,7 @@ export async function getAppleScriptDictionary(
   try {
     // Find the app path
     const { stdout: appPath } = await execAsync(
-      `mdfind "kMDItemCFBundleIdentifier == '${bundleId}'" | head -1`,
+      `mdfind "kMDItemCFBundleIdentifier == '${appId}'" | head -1`,
       { timeout: 5000 }
     );
 
@@ -480,7 +480,7 @@ export async function getAppleScriptDictionary(
       };
     } catch {
       // App doesn't have sdef, try basic AppleScript check
-      const hasSupport = await hasAppleScriptSupport(bundleId);
+      const hasSupport = await hasAppleScriptSupport(appId);
       return { hasScriptingSupport: hasSupport };
     }
   } catch {
@@ -491,12 +491,12 @@ export async function getAppleScriptDictionary(
 /**
  * Get combined scripting info including both static registry and dynamic sdef lookup
  */
-export async function getFullAppScriptingInfo(bundleId: string): Promise<AppScriptingInfo | null> {
+export async function getFullAppScriptingInfo(appId: string): Promise<AppScriptingInfo | null> {
   // Start with static info
-  const staticInfo = getAppScriptingInfo(bundleId);
+  const staticInfo = getAppScriptingInfo(appId);
 
   // Try to get AppleScript dictionary
-  const dictionary = await getAppleScriptDictionary(bundleId);
+  const dictionary = await getAppleScriptDictionary(appId);
 
   if (!staticInfo && !dictionary) {
     return null;
@@ -505,8 +505,8 @@ export async function getFullAppScriptingInfo(bundleId: string): Promise<AppScri
   if (!staticInfo && dictionary) {
     // No static info but has AppleScript support
     return {
-      bundleId,
-      appName: bundleId.split('.').pop() || bundleId,
+      appId,
+      appName: appId.split('.').pop() || appId,
       scriptingLanguages: dictionary.hasScriptingSupport
         ? [{ language: 'AppleScript' }]
         : [],

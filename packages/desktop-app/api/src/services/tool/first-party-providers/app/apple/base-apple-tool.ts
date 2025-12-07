@@ -41,21 +41,21 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
   /**
    * Open an Apple application by bundle ID if it's not already running
    */
-  async ensureAppIsRunning(bundleId: string): Promise<void> {
+  async ensureAppIsRunning(appId: string): Promise<void> {
     try {
-      console.log(`🔍 [${this.name}] Checking if ${bundleId} is running...`);
+      console.log(`🔍 [${this.name}] Checking if ${appId} is running...`);
 
       // Check if app is already running
-      const isRunning = await this.checkAppRunningByBundleId(bundleId);
+      const isRunning = await this.checkAppRunningByBundleId(appId);
       console.log(`📊 [${this.name}] App running status: ${isRunning ? 'RUNNING' : 'NOT RUNNING'}`);
 
       if (!isRunning) {
-        console.log(`🚀 [${this.name}] Opening ${bundleId}...`);
+        console.log(`🚀 [${this.name}] Opening ${appId}...`);
         const openStartTime = Date.now();
 
         try {
           // Use 'open -b' command for bundle IDs
-          const { stderr } = await execAsync(`open -b "${bundleId}"`);
+          const { stderr } = await execAsync(`open -b "${appId}"`);
           const openTime = Date.now() - openStartTime;
           console.log(`⏱️ [${this.name}] 'open' command completed in ${openTime}ms`);
 
@@ -67,9 +67,9 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
               stderrLower.includes('does not exist') ||
               stderrLower.includes('no such file')
             ) {
-              console.error(`❌ [${this.name}] Application not found: ${bundleId}`);
+              console.error(`❌ [${this.name}] Application not found: ${appId}`);
               throw new Error(
-                `The application "${bundleId}" is not installed or could not be found on this system. Please install the application or check if it has been removed.`
+                `The application "${appId}" is not installed or could not be found on this system. Please install the application or check if it has been removed.`
               );
             }
             console.warn(`⚠️ [${this.name}] Warning from 'open' command:`, stderr);
@@ -82,9 +82,9 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
             errorMsg.toLowerCase().includes('does not exist') ||
             errorMsg.toLowerCase().includes('no such file')
           ) {
-            console.error(`❌ [${this.name}] Application not found: ${bundleId}`);
+            console.error(`❌ [${this.name}] Application not found: ${appId}`);
             throw new Error(
-              `The application "${bundleId}" is not installed or could not be found on this system. Please install the application or check if it has been removed.`
+              `The application "${appId}" is not installed or could not be found on this system. Please install the application or check if it has been removed.`
             );
           }
           // Re-throw other errors
@@ -100,7 +100,7 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
 
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
           await new Promise(resolve => setTimeout(resolve, pollInterval));
-          const isNowRunning = await this.checkAppRunningByBundleId(bundleId);
+          const isNowRunning = await this.checkAppRunningByBundleId(appId);
 
           console.log(
             `🔄 [${this.name}] Poll attempt ${attempt + 1}/${maxAttempts}: ${isNowRunning ? 'RUNNING' : 'not running'}`
@@ -108,23 +108,23 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
 
           if (isNowRunning) {
             console.log(
-              `✅ [${this.name}] ${bundleId} is now running (took ${(attempt + 1) * pollInterval}ms)`
+              `✅ [${this.name}] ${appId} is now running (took ${(attempt + 1) * pollInterval}ms)`
             );
             return;
           }
         }
 
         console.warn(
-          `⚠️ [${this.name}] ${bundleId} did not start within ${maxAttempts * pollInterval}ms timeout period`
+          `⚠️ [${this.name}] ${appId} did not start within ${maxAttempts * pollInterval}ms timeout period`
         );
         // Note: We don't throw here because the app might be starting but not fully initialized
         // The actual AppleScript execution will fail with a clearer error if the app isn't ready
       } else {
-        console.log(`✅ [${this.name}] ${bundleId} is already running, no need to start`);
+        console.log(`✅ [${this.name}] ${appId} is already running, no need to start`);
       }
     } catch (error) {
       console.error(`❌ [${this.name}] Error while ensuring app is running:`, {
-        bundleId,
+        appId,
         error: error instanceof Error ? error.message : String(error),
         stack: error instanceof Error ? error.stack : undefined,
       });
@@ -139,10 +139,10 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
   /**
    * Check if an application is currently running by bundle ID
    */
-  private async checkAppRunningByBundleId(bundleId: string): Promise<boolean> {
+  private async checkAppRunningByBundleId(appId: string): Promise<boolean> {
     try {
       // Use process listing to detect running applications by bundle ID
-      const { stdout } = await execAsync(`ps aux | grep -i "${bundleId}" | grep -v grep`);
+      const { stdout } = await execAsync(`ps aux | grep -i "${appId}" | grep -v grep`);
       return stdout.trim().length > 0;
     } catch (error) {
       // grep returns exit code 1 if no matches found, which throws an error

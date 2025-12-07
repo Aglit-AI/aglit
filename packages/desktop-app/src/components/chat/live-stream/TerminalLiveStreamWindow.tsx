@@ -50,7 +50,7 @@ function formatFooterText(annotation: ToolAnnotation | null): string | null {
   }
 
   // Include tool display name as prefix if available
-  const displayName = (annotation as any).toolDisplayName;
+  const displayName = (annotation as any).displayName;
   if (displayName && typeof displayName === 'string' && displayName.trim()) {
     return `${displayName.trim()}: ${reason}`;
   }
@@ -338,7 +338,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
 
       {/* Terminal body */}
       <div
-        className={`${isPreview ? 'cursor-pointer' : 'flex-1 min-h-[200px]'} bg-[#181a1e]`}
+        className={`${isPreview ? 'cursor-pointer' : 'flex-1 min-h-[200px]'} bg-black`}
         style={
           isPreview
             ? { height: `${previewBodyHeight}px` }

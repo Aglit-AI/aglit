@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { Info, Plus, RefreshCw, RotateCcw, Save, Shield, Trash2 } from 'lucide-react';
+import { Clock, Info, Plus, RefreshCw, RotateCcw, Save, Shield, Trash2 } from 'lucide-react';
 
 import { Dialog } from '../../components/Dialog';
 import {
@@ -14,6 +14,7 @@ import {
 } from '../../components/layouts';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
+import { SessionHistoryTab } from '../../components/shared/SessionHistoryTab';
 import { AppAccessSettingsTab } from './components/tabs/AppAccessSettingsTab';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 
@@ -264,6 +265,24 @@ export function AppsPage() {
     [loadProfiles, selectedProfile?.settings]
   );
 
+  // Wrapper component for the Sessions tab
+  const SessionsTabContent = useCallback(
+    ({ item }: { item: DesktopAppProfile }) => {
+      const allowedAppIds = item.settings?.securitySettings?.allowedAppIds || [];
+      return (
+        <SessionHistoryTab
+          sessionType="desktop"
+          profileId={item.id}
+          appIds={allowedAppIds}
+          isActive={item.isActive}
+          usageStats={item.usageStats}
+          onProfileStateChange={loadProfiles}
+        />
+      );
+    },
+    [loadProfiles]
+  );
+
   const tabs: TabConfig[] = useMemo(
     () => [
       {
@@ -281,6 +300,12 @@ export function AppsPage() {
         },
       },
       {
+        id: 'sessions',
+        label: 'Sessions',
+        icon: <Clock size={16} />,
+        component: SessionsTabContent,
+      },
+      {
         id: 'security',
         label: 'App Access',
         icon: <Shield size={16} />,
@@ -295,7 +320,7 @@ export function AppsPage() {
         },
       },
     ],
-    [handleUpdateProfile, isManaged, loadProfiles, resetSignal, saveSignal]
+    [handleUpdateProfile, isManaged, loadProfiles, resetSignal, saveSignal, SessionsTabContent]
   );
 
   // Header actions (empty - all actions in footer now)

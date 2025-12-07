@@ -463,7 +463,7 @@ export function createTerminalProfileRouter(
           console.log(`🚀 [TerminalProfileRouter] Executing launch command: ${launchCommand}`);
           // Non-blocking command execution
           deps.terminalService
-            .executeCommandInSession(session.terminalId, launchCommand, options)
+            .executeCommandInSession(session.windowId, launchCommand, options)
             .then(() => console.log(`✅ [TerminalProfileRouter] Launch command executed`))
             .catch(cmdError =>
               console.warn(`⚠️ [TerminalProfileRouter] Launch command failed: ${cmdError}`)
@@ -483,7 +483,7 @@ export function createTerminalProfileRouter(
 
         // Non-blocking welcome message
         deps.terminalService
-          .executeCommandInSession(session.terminalId, welcomeCommand, options)
+          .executeCommandInSession(session.windowId, welcomeCommand, options)
           .then(() => console.log(`📝 [TerminalProfileRouter] Welcome message sent`))
           .catch(welcomeError =>
             console.warn(
@@ -532,7 +532,7 @@ export function createTerminalProfileRouter(
       const sessionStats = deps.terminalService.getSessionStats(sessionId);
       logCheckpoint('session-stats-ready');
 
-      const streamId = StreamSnapshotService.sanitizeStreamId(session.terminalId);
+      const streamId = StreamSnapshotService.sanitizeStreamId(session.windowId);
 
       const responsePayload: TerminalProfileLaunchResponse = {
         success: true,
@@ -547,7 +547,7 @@ export function createTerminalProfileRouter(
           createdAt: session.createdAt?.toISOString?.() ?? session.createdAt,
           workingDirectory: session.workingDirectory,
           shell: session.shell,
-          terminalId: session.terminalId,
+          windowId: session.windowId,
           streamId,
         },
         securitySettings: {
@@ -573,7 +573,7 @@ export function createTerminalProfileRouter(
         stream: {
           sessionId: session.sessionId,
           streamId,
-          terminalId: session.terminalId,
+          windowId: session.windowId,
         },
       };
 
@@ -587,6 +587,103 @@ export function createTerminalProfileRouter(
         details: errorMessage,
       });
       console.log('⏱️ [TerminalProfileRouter] handler failed');
+    }
+  };
+
+  // Get active resources for a profile
+  const getProfileResourcesHandler = async (req: Request, res: Response) => {
+    try {
+      const { profileId } = req.params;
+      const resources = deps.terminalProfileService.getActiveResources(profileId);
+      res.json({ resources });
+    } catch (error) {
+      console.error('Get terminal profile resources error:', error);
+      res.status(500).json({ error: 'Failed to get profile resources' });
+    }
+  };
+
+  // Get resources for a specific session
+  const getSessionResourcesHandler = async (req: Request, res: Response) => {
+    try {
+      const { sessionId } = req.params;
+      const resources = deps.terminalProfileService.getResourcesForSession(sessionId);
+      res.json({ resources });
+    } catch (error) {
+      console.error('Get session resources error:', error);
+      res.status(500).json({ error: 'Failed to get session resources' });
+    }
+  };
+
+  // Close all resources for a profile
+  const closeProfileResourcesHandler = async (req: Request, res: Response) => {
+    try {
+      const { profileId } = req.params;
+      const resources = deps.terminalProfileService.getActiveResources(profileId);
+
+      const closedResources: string[] = [];
+      const failedResources: Array<{ resourceId: string; error: string }> = [];
+
+      for (const resource of resources) {
+        try {
+          // Close terminal session via terminal service
+          await deps.terminalService.closeSession(resource.resourceId);
+          deps.terminalProfileService.unregisterResource(profileId, resource.resourceId);
+          closedResources.push(resource.resourceId);
+        } catch (error) {
+          failedResources.push({
+            resourceId: resource.resourceId,
+            error: error instanceof Error ? error.message : 'Unknown error',
+          });
+        }
+      }
+
+      res.json({
+        success: failedResources.length === 0,
+        closedCount: closedResources.length,
+        closedResources,
+        failedResources,
+      });
+    } catch (error) {
+      console.error('Close terminal profile resources error:', error);
+      res.status(500).json({ error: 'Failed to close profile resources' });
+    }
+  };
+
+  // Close resources for a specific session
+  const closeSessionResourcesHandler = async (req: Request, res: Response) => {
+    try {
+      const { sessionId } = req.params;
+      const resources = deps.terminalProfileService.getResourcesForSession(sessionId);
+
+      const closedResources: string[] = [];
+      const failedResources: Array<{ resourceId: string; error: string }> = [];
+
+      for (const resource of resources) {
+        try {
+          await deps.terminalService.closeSession(resource.resourceId);
+          // Find profileId to unregister
+          const allProfiles = await deps.terminalProfileService.listProfiles();
+          for (const profile of allProfiles) {
+            deps.terminalProfileService.unregisterResource(profile.id, resource.resourceId);
+          }
+          closedResources.push(resource.resourceId);
+        } catch (error) {
+          failedResources.push({
+            resourceId: resource.resourceId,
+            error: error instanceof Error ? error.message : 'Unknown error',
+          });
+        }
+      }
+
+      res.json({
+        success: failedResources.length === 0,
+        closedCount: closedResources.length,
+        closedResources,
+        failedResources,
+      });
+    } catch (error) {
+      console.error('Close session resources error:', error);
+      res.status(500).json({ error: 'Failed to close session resources' });
     }
   };
 
@@ -632,6 +729,26 @@ export function createTerminalProfileRouter(
       path: '/:profileId/launch',
       method: 'POST',
       handler: launchProfileHandler,
+    },
+    {
+      path: '/:profileId/resources',
+      method: 'GET',
+      handler: getProfileResourcesHandler,
+    },
+    {
+      path: '/:profileId/resources',
+      method: 'DELETE',
+      handler: closeProfileResourcesHandler,
+    },
+    {
+      path: '/sessions/:sessionId/resources',
+      method: 'GET',
+      handler: getSessionResourcesHandler,
+    },
+    {
+      path: '/sessions/:sessionId/resources',
+      method: 'DELETE',
+      handler: closeSessionResourcesHandler,
     },
   ]);
 

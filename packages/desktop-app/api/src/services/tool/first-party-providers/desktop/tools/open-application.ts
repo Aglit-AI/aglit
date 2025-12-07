@@ -54,7 +54,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
     return {
       type: 'object' as const,
       properties: {
-        bundleId: {
+        appId: {
           type: 'string',
           description:
             'Bundle ID of the application (e.g., "com.apple.reminders", "com.apple.mail"). Preferred method as it\'s more reliable.',
@@ -62,7 +62,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
         appName: {
           type: 'string',
           description:
-            'Name of the application (e.g., "Reminders", "Mail"). Used as fallback if bundleId is not provided.',
+            'Name of the application (e.g., "Reminders", "Mail"). Used as fallback if appId is not provided.',
         },
         waitForLaunch: {
           type: 'boolean',
@@ -79,8 +79,8 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
   }
 
   validateArgs(args: any): void {
-    if (!args.bundleId && !args.appName) {
-      throw new Error('Either bundleId or appName must be provided');
+    if (!args.appId && !args.appName) {
+      throw new Error('Either appId or appName must be provided');
     }
   }
 
@@ -89,7 +89,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       type: 'object' as const,
       properties: {
         success: { type: 'boolean', description: 'Whether app was opened successfully' },
-        bundleId: { type: 'string', description: 'Bundle ID of the opened app' },
+        appId: { type: 'string', description: 'Bundle ID of the opened app' },
         appName: { type: 'string', description: 'Name of the opened app' },
         message: { type: 'string', description: 'Status message' },
         desktopAppleBundleId: { type: 'string', description: 'Bundle ID for desktop streaming' },
@@ -113,10 +113,10 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
     try {
       this.validateArgs(rawArgs);
 
-      const { bundleId, appName, waitForLaunch = true, activateApp = false } = rawArgs;
+      const { appId, appName, waitForLaunch = true, activateApp = false } = rawArgs;
       const timeoutMs = waitForLaunch ? 6000 : 2000;
 
-      let resolvedBundleId: string | null = bundleId ?? null;
+      let resolvedBundleId: string | null = appId ?? null;
       let resolvedAppName: string | null = appName ?? null;
 
       // Prefer the dedicated desktop automation backend (AppleScript) for reliability
@@ -124,7 +124,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       const automationStart = Date.now();
       try {
         automationResult = await this.desktopService.openApplicationWithAutomation({
-          bundleId: resolvedBundleId,
+          appId: resolvedBundleId,
           appName: resolvedAppName,
           waitForLaunch,
           activate: activateApp,
@@ -139,11 +139,11 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       }
 
       if (automationResult?.success) {
-        resolvedBundleId = automationResult.bundleId ?? resolvedBundleId;
+        resolvedBundleId = automationResult.appId ?? resolvedBundleId;
         resolvedAppName = automationResult.appName ?? resolvedAppName;
         const responseStart = Date.now();
         const result = await this.buildSuccessResponse({
-          bundleId: resolvedBundleId,
+          appId: resolvedBundleId,
           appName: resolvedAppName,
           activateApp,
           launchConfirmed: automationResult.launchConfirmed !== false,
@@ -160,7 +160,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
 
       // Fallback to a direct shell invocation when the automation backend is unavailable
       return await this.openWithShellFallback({
-        bundleId: resolvedBundleId,
+        appId: resolvedBundleId,
         appName: resolvedAppName,
         waitForLaunch,
         activateApp,
@@ -175,7 +175,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
   }
 
   private async openWithShellFallback(options: {
-    bundleId: string | null;
+    appId: string | null;
     appName: string | null;
     waitForLaunch: boolean;
     activateApp: boolean;
@@ -184,7 +184,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
     automationMessage?: string | null;
   }): Promise<CallToolResult> {
     const { waitForLaunch, activateApp, timeoutMs, context, automationMessage } = options;
-    let resolvedBundleId = options.bundleId?.trim() ?? null;
+    let resolvedBundleId = options.appId?.trim() ?? null;
     let resolvedAppName = options.appName?.trim() ?? null;
     const identifier = resolvedBundleId || resolvedAppName || 'Application';
 
@@ -197,7 +197,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
     } else if (resolvedAppName) {
       openArgs.push('-a', resolvedAppName);
     } else {
-      throw new Error('Either bundleId or appName must be provided');
+      throw new Error('Either appId or appName must be provided');
     }
 
     if (resolvedAppName) {
@@ -240,14 +240,14 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
         details.push(`Automation note: ${automationMessage}`);
       }
       return this.formatErrorResult(details.join('\n\n'), {
-        bundleId: resolvedBundleId || null,
+        appId: resolvedBundleId || null,
         appName: resolvedAppName || identifier,
       });
     }
 
     const pollStart = Date.now();
     const pollResult = await this.pollForApplicationWindows({
-      bundleId: resolvedBundleId,
+      appId: resolvedBundleId,
       appName: resolvedAppName,
       waitForLaunch,
       timeoutMs,
@@ -263,7 +263,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
     if (activateApp && cachedWindows && cachedWindows.length > 0) {
       try {
         await this.desktopService.focusWindow(
-          cachedWindows[0].bundleId,
+          cachedWindows[0].appId,
           cachedWindows[0].id,
           cachedWindows[0].ownerName || resolvedAppName || identifier
         );
@@ -276,7 +276,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
     if (activateApp) {
       const frontmostStart = Date.now();
       frontmost = await this.isFrontmostProcess({
-        bundleId: resolvedBundleId,
+        appId: resolvedBundleId,
         appName: resolvedAppName ?? identifier,
       });
       console.log(
@@ -286,7 +286,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
 
     const responseStart = Date.now();
     const result = await this.buildSuccessResponse({
-      bundleId: resolvedBundleId,
+      appId: resolvedBundleId,
       appName: resolvedAppName ?? identifier,
       activateApp,
       launchConfirmed: pollResult.launchConfirmed,
@@ -308,7 +308,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
     };
     if (resolvedBundleId) {
       enrichedMeta.desktopAppleBundleId = resolvedBundleId;
-      enrichedMeta.bundleId = resolvedBundleId;
+      enrichedMeta.appId = resolvedBundleId;
       enrichedMeta.appId = resolvedBundleId;
     }
     if (resolvedAppName) {
@@ -365,7 +365,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
           }
 
           const streamId = deriveDesktopStreamId(sessionId, {
-            bundleId: resolvedBundleId,
+            appId: resolvedBundleId,
             windowId: window.id,
             metadata: baseToolResult._meta,
           });
@@ -375,7 +375,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
               agentId,
               sessionId,
               streamId,
-              bundleId: resolvedBundleId,
+              appId: resolvedBundleId,
               windowId: window.id,
               appName: resolvedAppName || undefined,
               windowName: window.title,
@@ -419,7 +419,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
   }
 
   private async buildSuccessResponse(options: {
-    bundleId: string | null;
+    appId: string | null;
     appName: string | null;
     activateApp: boolean;
     launchConfirmed: boolean;
@@ -428,17 +428,17 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
     message?: string;
     cachedWindows?: DesktopWindow[] | null;
   }): Promise<CallToolResult> {
-    const { bundleId, appName, activateApp, launchConfirmed, frontmost, context, message } =
+    const { appId, appName, activateApp, launchConfirmed, frontmost, context, message } =
       options;
 
-    const identifier = appName || bundleId || 'Application';
+    const identifier = appName || appId || 'Application';
 
     // Capture screenshot for opened app
     let screenshotCapture = null;
-    if (bundleId && context) {
+    if (appId && context) {
       const screenshotStart = Date.now();
       try {
-        screenshotCapture = await this.captureApplicationScreenshot(bundleId, context, {
+        screenshotCapture = await this.captureApplicationScreenshot(appId, context, {
           appName: identifier,
           format: 'webp',
         });
@@ -472,7 +472,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
     }
 
     contentLines.push(
-      bundleId
+      appId
         ? '🎥 **App live stream enabled** - You can now see the application window in real-time.'
         : '🎥 Provide a bundle identifier to enable live streaming for this application.'
     );
@@ -505,7 +505,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
           'x-type-subtype': 'image',
           sessionAssetUri: screenshotUri,
           screenshotPath: screenshotCapture.screenshotPath,
-          bundleId: screenshotCapture.bundleId,
+          appId: screenshotCapture.appId,
           appName: screenshotCapture.appName,
           windowId: screenshotCapture.windowId,
         },
@@ -517,10 +517,10 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       isError: false,
       _meta: {
         success: true,
-        bundleId: bundleId || undefined,
+        appId: appId || undefined,
         appName: appName || undefined,
         message: message ?? undefined,
-        desktopAppleBundleId: bundleId || undefined,
+        desktopAppleBundleId: appId || undefined,
         frontmost,
         launchConfirmed,
         screenshotPath: screenshotCapture?.screenshotPath,
@@ -529,7 +529,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
   }
 
   private async pollForApplicationWindows(options: {
-    bundleId: string | null;
+    appId: string | null;
     appName: string | null;
     waitForLaunch: boolean;
     timeoutMs: number;
@@ -542,12 +542,12 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
   }> {
     const deadline = Date.now() + Math.max(options.timeoutMs, 500);
     let attempt = 0;
-    let resolvedBundleId = options.bundleId;
+    let resolvedBundleId = options.appId;
     let resolvedAppName = options.appName;
 
     while (true) {
       const info = await this.findApplicationWindows({
-        bundleId: resolvedBundleId,
+        appId: resolvedBundleId,
         appName: resolvedAppName,
       });
       resolvedBundleId = info.resolvedBundleId;
@@ -580,14 +580,14 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
   }
 
   private async findApplicationWindows(options: {
-    bundleId: string | null;
+    appId: string | null;
     appName: string | null;
   }): Promise<{
     windows: DesktopWindow[];
     resolvedBundleId: string | null;
     resolvedAppName: string | null;
   }> {
-    const normalizedBundleId = options.bundleId?.trim() || null;
+    const normalizedBundleId = options.appId?.trim() || null;
     const normalizedAppName = options.appName?.trim() || null;
 
     try {
@@ -602,7 +602,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
         const matches = allWindows.filter(
           window => window.ownerName?.toLowerCase() === normalizedAppName.toLowerCase()
         );
-        const resolvedBundleId = matches[0]?.bundleId ?? null;
+        const resolvedBundleId = matches[0]?.appId ?? null;
         const resolvedAppName = matches[0]?.ownerName ?? normalizedAppName;
         return { windows: matches, resolvedBundleId, resolvedAppName };
       }
@@ -618,13 +618,13 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
   }
 
   private async isFrontmostProcess(options: {
-    bundleId?: string | null;
+    appId?: string | null;
     appName?: string | null;
   }): Promise<boolean | null> {
-    const bundleId = options.bundleId?.trim();
+    const appId = options.appId?.trim();
     const appName = options.appName?.trim()?.toLowerCase();
 
-    if (!bundleId && !appName) {
+    if (!appId && !appName) {
       return null;
     }
 
@@ -634,8 +634,8 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
         return null;
       }
 
-      if (bundleId && frontmostWindow.bundleId) {
-        return frontmostWindow.bundleId === bundleId;
+      if (appId && frontmostWindow.appId) {
+        return frontmostWindow.appId === appId;
       }
 
       if (appName && frontmostWindow.ownerName) {

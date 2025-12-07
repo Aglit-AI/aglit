@@ -1,20 +1,20 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
-import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
-import type { DesktopAutomationTerminalProvider } from '../../../../core/terminal/desktop-automation-terminal-provider';
-import { ToolExecutionContext } from '../../../tool-provider-types';
-import {
-  augmentResultWithTerminalHistory,
-  resolveTerminalIdSelection,
-} from '../terminal-history-service';
-import {
-  PTYTextProcessor,
-  TYPING_TOOL_DESCRIPTION_TEMPLATE,
-} from '../../../shared/text-input-processor';
 import { DesktopService } from '../../../../core/desktop-automation-service';
+import type { DesktopAutomationTerminalProvider } from '../../../../core/terminal/desktop-automation-terminal-provider';
+import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { StreamSnapshotService } from '../../../../live-stream/stream-snapshot-service';
+import {
+    PTYTextProcessor,
+    TYPING_TOOL_DESCRIPTION_TEMPLATE,
+} from '../../../shared/text-input-processor';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import {
+    augmentResultWithTerminalHistory,
+    resolveTerminalIdSelection,
+} from '../terminal-history-service';
 import { extractReasonFromArgs } from './terminal-tool-utils';
 
 /**
@@ -90,10 +90,10 @@ Terminal-specific tips:
           description:
             'Brief explanation for why this command is being sent (e.g., "install dependencies", "list repo"). Displayed in the live stream footer.',
         },
-        terminal_id: {
+        windowId: {
           type: 'string',
           description:
-            'Target terminal ID. Provide the terminalId returned by `open_terminal`. If omitted, the most recently opened terminal for this conversation is used.',
+            'Target terminal ID. Provide the windowId returned by `open_terminal`. If omitted, the most recently opened terminal for this conversation is used.',
         },
       },
       required: ['text', 'submit_command'],
@@ -119,7 +119,7 @@ Terminal-specific tips:
   ): Promise<CallToolResult> {
     const conversationSessionId = context?.sessionId?.trim();
     let sessionId: string | undefined = conversationSessionId;
-    let terminalId: string | undefined;
+    let windowId: string | undefined;
     let resolvedTerminalId: string | undefined;
     let requestedTerminalId: string | undefined;
     let contextTerminalId: string | undefined;
@@ -128,9 +128,9 @@ Terminal-specific tips:
 
       const rawArgs = args as Record<string, unknown>;
       const reason = extractReasonFromArgs(rawArgs, 'Send keystrokes');
-      if (typeof rawArgs.terminal_id === 'string' && rawArgs.terminal_id.trim().length > 0) {
-        requestedTerminalId = rawArgs.terminal_id.trim();
-        terminalId = requestedTerminalId;
+      if (typeof rawArgs.windowId === 'string' && rawArgs.windowId.trim().length > 0) {
+        requestedTerminalId = rawArgs.windowId.trim();
+        windowId = requestedTerminalId;
       }
 
       const userInitiated = rawArgs.__userInitiated === true;
@@ -139,16 +139,16 @@ Terminal-specific tips:
         delete rawArgs.__userInitiated;
       }
 
-      if (!terminalId && context?.terminalId) {
-        const trimmed = context.terminalId.trim();
+      if (!windowId && context?.windowId) {
+        const trimmed = context.windowId.trim();
         if (trimmed.length > 0) {
-          terminalId = trimmed;
+          windowId = trimmed;
         }
       }
 
       contextTerminalId =
-        typeof context?.terminalId === 'string' && context.terminalId.trim().length > 0
-          ? context.terminalId.trim()
+        typeof context?.windowId === 'string' && context.windowId.trim().length > 0
+          ? context.windowId.trim()
           : undefined;
 
       // Check if this is an OSA (external) terminal session
@@ -188,7 +188,7 @@ Terminal-specific tips:
       if (!session || !session.isActive) {
         session = await terminalService.getOrCreateSession(
           resolvedSessionId,
-          { terminalId: resolvedTerminalId },
+          { windowId: resolvedTerminalId },
           context?.agentId
         );
       }
@@ -239,7 +239,8 @@ Live output continues in the terminal stream. Use \`view_terminal\` if you need 
         isError: false,
         _meta: {
           sessionId: resolvedSessionId,
-          terminalId: resolvedTerminalId,
+          windowId: resolvedTerminalId,
+          appId: 'terminal',
           input: rawText,
           processedInput,
           executionTime: sendResult.duration,
@@ -249,7 +250,7 @@ Live output continues in the terminal stream. Use \`view_terminal\` if you need 
           toolReason: reason,
         },
       };
-      response.metadata = { toolReason: reason };
+      response.metadata = { toolReason: reason, appId: 'terminal', windowId: resolvedTerminalId };
 
       if (userInitiated) {
         response._meta = {
@@ -311,7 +312,7 @@ Confirm the session is active with \`view_terminal\`.`,
         isError: true,
         _meta: {
           sessionId: sessionId,
-          terminalId: resolvedTerminalId ?? requestedTerminalId ?? contextTerminalId ?? 'default',
+          windowId: resolvedTerminalId ?? requestedTerminalId ?? contextTerminalId ?? 'default',
           toolName: 'type',
           error: error?.message ?? String(error),
         },
@@ -331,13 +332,13 @@ Confirm the session is active with \`view_terminal\`.`,
     const reason = extractReasonFromArgs(args, 'Send keystrokes');
     const rawText = args.text as string;
 
-    // Find the session - could be sessionId or terminalId
+    // Find the session - could be sessionId or windowId
     let sessionInfo = osaProvider.getSessionInfo(terminalIdOrSessionId);
 
-    // If not found by sessionId, try to find by terminalId
+    // If not found by sessionId, try to find by windowId
     if (!sessionInfo) {
       const sessions = osaProvider.listSessions();
-      sessionInfo = sessions.find(s => s.terminalId === terminalIdOrSessionId) || null;
+      sessionInfo = sessions.find(s => s.windowId === terminalIdOrSessionId) || null;
     }
 
     if (!sessionInfo) {
@@ -364,7 +365,7 @@ Use \`list_open_terminals\` to find available terminals, then attach with the ap
         isError: true,
         _meta: {
           toolName: 'type',
-          terminalId: terminalIdOrSessionId,
+          windowId: terminalIdOrSessionId,
           action: 'type',
           reason,
           toolReason: reason,
@@ -405,7 +406,7 @@ Failed to send keystrokes to ${sessionInfo.terminalApp || 'terminal'} window.
         _meta: {
           toolName: 'type',
           sessionId: sessionInfo.sessionId,
-          terminalId: sessionInfo.terminalId,
+          windowId: sessionInfo.windowId,
           action: 'type',
           reason,
           toolReason: reason,
@@ -417,7 +418,7 @@ Failed to send keystrokes to ${sessionInfo.terminalApp || 'terminal'} window.
     const message = `**Input Sent to External Terminal**
 
 **App:** ${sessionInfo.terminalApp || 'Terminal'} | **Window:** ${sessionInfo.title || 'Untitled'}
-**Session ID:** \`${sessionInfo.sessionId}\` | **Terminal ID:** \`${sessionInfo.terminalId}\`
+**Session ID:** \`${sessionInfo.sessionId}\` | **Terminal ID:** \`${sessionInfo.windowId}\`
 **Input:** \`${rawText}\`
 **Reason:** ${reason}
 
@@ -434,7 +435,8 @@ Keystrokes have been sent via AppleScript. Use \`view_terminal\` to see the term
       _meta: {
         toolName: 'type',
         sessionId: sessionInfo.sessionId,
-        terminalId: sessionInfo.terminalId,
+        windowId: sessionInfo.windowId,
+        appId: 'terminal',
         terminalApp: sessionInfo.terminalApp,
         windowTitle: sessionInfo.title,
         input: rawText,
@@ -445,7 +447,7 @@ Keystrokes have been sent via AppleScript. Use \`view_terminal\` to see the term
         providerType: 'osa',
       },
     };
-    result.metadata = { toolReason: reason };
+    result.metadata = { toolReason: reason, appId: 'terminal', windowId: sessionInfo.windowId };
     return result;
   }
 }

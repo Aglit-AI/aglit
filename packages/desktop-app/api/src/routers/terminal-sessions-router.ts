@@ -252,17 +252,17 @@ export function createTerminalSessionsRouter(
   // If PTY is alive: sends backlog + streams live chunks
   // If PTY is dead: sends persisted history as single chunk then closes
   const streamOutputHandler = async (req: Request, res: Response) => {
-    const { terminalId } = req.params;
+    const { windowId } = req.params;
     const conversationSessionId =
       typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined;
 
-    if (!terminalId) {
-      res.status(400).json({ error: 'terminalId is required' });
+    if (!windowId) {
+      res.status(400).json({ error: 'windowId is required' });
       return;
     }
 
     // Check if this is a live session
-    const session = deps.terminalService.getSession(terminalId);
+    const session = deps.terminalService.getSession(windowId);
     const isLive = session?.isActive === true;
 
     // Set up SSE headers
@@ -279,7 +279,7 @@ export function createTerminalSessionsRouter(
       `data: ${JSON.stringify({
         type: 'status',
         status: isLive ? 'live' : 'replay',
-        terminalId,
+        windowId,
       })}\n\n`
     );
 
@@ -301,7 +301,7 @@ export function createTerminalSessionsRouter(
     // Subscribe to terminal output
     // This handles both live (PTY alive) and replay (PTY dead) cases
     unsubscribe = deps.terminalService.addStreamSubscriber(
-      terminalId,
+      windowId,
       conversationSessionId,
       payload => {
         if (closed || res.writableEnded) {
@@ -379,7 +379,7 @@ export function createTerminalSessionsRouter(
       res.json({
         success: true,
         sessionId,
-        terminalId: sessionId,
+        windowId: sessionId,
         executionMode: session.executionMode,
       });
     } catch (error) {
@@ -429,7 +429,7 @@ export function createTerminalSessionsRouter(
       handler: openWindowHandler,
     },
     {
-      path: '/:terminalId/stream',
+      path: '/:windowId/stream',
       method: 'GET',
       handler: streamOutputHandler,
     },

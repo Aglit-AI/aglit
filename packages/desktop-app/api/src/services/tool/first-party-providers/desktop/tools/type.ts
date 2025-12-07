@@ -31,7 +31,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return `Type text into a specific application window. Requires bundleId to scope typing to a particular app and optionally accepts a windowId to ensure typing targets dialogs or secondary windows. Executes in the background without bringing the window to the front.
+    return `Type text into a specific application window. Requires appId to scope typing to a particular app and optionally accepts a windowId to ensure typing targets dialogs or secondary windows. Executes in the background without bringing the window to the front.
 
 ${TYPING_TOOL_DESCRIPTION_TEMPLATE}
 
@@ -41,7 +41,7 @@ App-specific notes:
 - Increase delay parameter (50-100ms) to slow typing and reduce autocomplete triggers
 - Set submit_command=true to automatically press Enter after typing (for commands/forms)
 
-Example: {"bundleId": "com.apple.Terminal", "text": "ls -la", "submit_command": true}`;
+Example: {"appId": "com.apple.Terminal", "text": "ls -la", "submit_command": true}`;
   }
 
   get shortDescription(): string {
@@ -64,7 +64,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la", "submit_command": 
     return {
       type: 'object' as const,
       properties: {
-        bundleId: {
+        appId: {
           type: 'string',
           description:
             'Bundle ID of the application to type in (e.g., "com.apple.reminders", "com.apple.mail"). Required to scope typing to specific app.',
@@ -105,13 +105,13 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la", "submit_command": 
             'Window ID to target (required). Use the App View tool to enumerate windows and choose the desired dialog or surface.',
         },
       },
-      required: ['bundleId', 'text', 'windowId'],
+      required: ['appId', 'text', 'windowId'],
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.bundleId || typeof args.bundleId !== 'string') {
-      throw new Error('bundleId is required and must be a string');
+    if (!args.appId || typeof args.appId !== 'string') {
+      throw new Error('appId is required and must be a string');
     }
 
     if (!args.text && args.text !== '') {
@@ -146,11 +146,11 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la", "submit_command": 
 
       if (!context?.agentId || !context?.sessionId) {
         return this.formatErrorResult(ERROR_MESSAGES.SESSION_CONTEXT_REQUIRED, {
-          bundleId: args.bundleId,
+          appId: args.appId,
         });
       }
 
-      const bundleId: string = args.bundleId;
+      const appId: string = args.appId;
       const submitCommand = args.submit_command === true;
       // Append \r to execute the command when submit_command is true
       const text = submitCommand && !args.text.endsWith('\\r') && !args.text.endsWith('\r')
@@ -162,18 +162,18 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la", "submit_command": 
       const originalWindowId = args.windowId;
 
       // Get app name for logging
-      const appName = await this.getAppNameFromBundleId(bundleId);
+      const appName = await this.getAppNameFromBundleId(appId);
 
       const normalizedWindowId = this.normalizeWindowId(originalWindowId);
       if (normalizedWindowId === undefined) {
         throw new Error('windowId is required and must be a valid window identifier');
       }
-      const targetWindow = await this.desktopService.getWindowById(normalizedWindowId, bundleId);
+      const targetWindow = await this.desktopService.getWindowById(normalizedWindowId, appId);
       const windowId = normalizedWindowId;
 
       if (!targetWindow) {
         return this.formatErrorResult(ERROR_MESSAGES.WINDOW_NOT_FOUND, {
-          bundleId,
+          appId,
           appName,
           windowId,
         });
@@ -201,7 +201,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la", "submit_command": 
           : null;
 
       if (!targetPid) {
-        targetPid = await this.desktopService.getPidByBundleId(bundleId);
+        targetPid = await this.desktopService.getPidByBundleId(appId);
       }
 
       const canUseBackgroundTyping =
@@ -217,7 +217,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la", "submit_command": 
           `⌨️  [DesktopType] Sending Escape ${phase === 'before' ? 'before' : 'after'} typing to dismiss autocomplete`
         );
         try {
-          await this.sendEscapeKey({ bundleId, pid: targetPid });
+          await this.sendEscapeKey({ appId, pid: targetPid });
           await new Promise(resolve => setTimeout(resolve, 100));
         } catch (error: any) {
           console.warn(
@@ -247,7 +247,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la", "submit_command": 
 
       // Capture app frame after typing
       await this.captureAppFrameAfterAction(context, {
-        bundleId,
+        appId,
         windowId,
         appName,
         windowName: targetWindow?.title,
@@ -265,7 +265,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la", "submit_command": 
               : ''
         }\n\n` +
           `**App:** ${appName}\n` +
-          `**Bundle ID:** ${bundleId}\n` +
+          `**Bundle ID:** ${appId}\n` +
           (windowId ? `**Window ID:** ${windowId}\n` : '') +
           (windowBounds
             ? `**Window Bounds:** x=${windowBounds.x}, y=${windowBounds.y}, width=${windowBounds.width}, height=${windowBounds.height}\n`
@@ -276,8 +276,8 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la", "submit_command": 
           (reason ? `**Reason:** ${reason}\n` : '') +
           `${delay > 0 ? `**Delay:** ${delay}ms per character\n` : ''}` +
           {
-            bundleId,
-            appBundleId: bundleId,
+            appId,
+            appBundleId: appId,
             appName,
             text, // Add the actual text for annotation
             textLength: text.length,
@@ -288,11 +288,11 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la", "submit_command": 
             windowBounds,
             windowTitle: targetWindow?.title,
             timestamp: new Date().toISOString(),
-            desktopAppleBundleId: bundleId,
+            desktopAppleBundleId: appId,
             toolReason: reason,
           },
         {
-          bundleId,
+          appId,
           appName,
           windowId,
           windowTitle: targetWindow?.title,
@@ -314,7 +314,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la", "submit_command": 
       (successResult._meta as Record<string, unknown>).toolReason = reason;
 
       // Annotate both app and desktop live streams with the type action
-      if (context?.agentId && context?.sessionId && bundleId) {
+      if (context?.agentId && context?.sessionId && appId) {
         try {
           const { deriveDesktopStreamId } = await import(
             '../../../../provider/support/tool-event-service'
@@ -324,14 +324,14 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la", "submit_command": 
           let annotatedWindow: any = null;
           if (windowId !== undefined) {
             try {
-              annotatedWindow = await this.desktopService.getWindowById(windowId, bundleId);
+              annotatedWindow = await this.desktopService.getWindowById(windowId, appId);
             } catch (error) {
               console.warn('⚠️  [DesktopType] Failed to get target window:', error);
             }
           }
 
           const appStreamId = deriveDesktopStreamId(context.sessionId, {
-            bundleId,
+            appId,
             windowId,
             metadata: successResult._meta,
           });
@@ -400,13 +400,13 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la", "submit_command": 
 
       // Provide more helpful error messages for common issues
       if (errorMessage.includes('timed out')) {
-        errorMessage = `Typing timed out. The app may be unresponsive or the text contains unsupported characters.\n\n**Troubleshooting:**\n- Make sure ${args.bundleId || 'the app'} is running and responsive\n- Check if your text contains hex escape sequences (\\xNN) - these are not supported\n- Try simpler text first to verify the app is working`;
+        errorMessage = `Typing timed out. The app may be unresponsive or the text contains unsupported characters.\n\n**Troubleshooting:**\n- Make sure ${args.appId || 'the app'} is running and responsive\n- Check if your text contains hex escape sequences (\\xNN) - these are not supported\n- Try simpler text first to verify the app is working`;
       } else if (errorMessage.includes('hex escape')) {
         errorMessage = `Text contains unsupported hex escape sequences (\\xNN).\n\n**Supported escape sequences:**\n- \\r for Enter\n- \\t for Tab\n- \\\\ for backslash\n- <Escape> for Escape key\n\nHex escapes cause AppleScript timeouts and cannot be used.`;
       }
 
       return this.formatErrorResult(errorMessage, {
-        bundleId: args.bundleId,
+        appId: args.appId,
         textLength: args.text?.length,
         delay: args.delay,
       });
@@ -454,10 +454,10 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la", "submit_command": 
   /**
    * Send Escape key to dismiss autocomplete popups
    */
-  private async sendEscapeKey(options: { bundleId?: string | null; pid?: number | null }): Promise<
+  private async sendEscapeKey(options: { appId?: string | null; pid?: number | null }): Promise<
     void
   > {
-    const { bundleId, pid } = options;
+    const { appId, pid } = options;
 
     if (pid) {
       try {
@@ -473,13 +473,13 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la", "submit_command": 
       }
     }
 
-    if (!bundleId) {
-      console.warn('⚠️  [DesktopType] Cannot send Escape key without a bundleId context');
+    if (!appId) {
+      console.warn('⚠️  [DesktopType] Cannot send Escape key without a appId context');
       return;
     }
 
     try {
-      await this.desktopService.pressKey({ key: 'escape', bundleId });
+      await this.desktopService.pressKey({ key: 'escape', appId });
     } catch (error) {
       console.warn('⚠️  [DesktopType] Failed to send Escape key:', error);
     }

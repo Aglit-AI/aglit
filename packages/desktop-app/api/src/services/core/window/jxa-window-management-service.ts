@@ -85,16 +85,16 @@ try {
     filter = {};
 }
 
-let filterBundle = normalized(filter.bundleId);
+let filterBundle = normalized(filter.appId);
 let filterApp = normalized(filter.appName);
 if (!filterApp && filterBundle) {
     const parts = filterBundle.split('.');
     filterApp = parts[parts.length - 1];
 }
 
-function matchesFilter(bundleId, ownerName, title) {
+function matchesFilter(appId, ownerName, title) {
     if (!filterBundle && !filterApp) { return true; }
-    const bundleLower = bundleId ? bundleId.toLowerCase() : '';
+    const bundleLower = appId ? appId.toLowerCase() : '';
     if (filterBundle && bundleLower) {
         if (bundleLower.indexOf(filterBundle) !== -1 || filterBundle.indexOf(bundleLower) !== -1) {
             return true;
@@ -127,12 +127,12 @@ const pidBundleCache = {};
 function getBundleId(pid) {
     const key = String(pid);
     if (pidBundleCache[key]) { return pidBundleCache[key]; }
-    let bundleId = '';
+    let appId = '';
     const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid);
     if (app && app.bundleIdentifier) {
-        bundleId = ObjC.unwrap(app.bundleIdentifier);
+        appId = ObjC.unwrap(app.bundleIdentifier);
     }
-    pidBundleCache[key] = bundleId || '';
+    pidBundleCache[key] = appId || '';
     return pidBundleCache[key];
 }
 
@@ -141,9 +141,9 @@ for (let i = 0; i < windowCount; i++) {
     const ownerName = unwrapValue(dict.objectForKey('kCGWindowOwnerName')) || '';
     const windowName = unwrapValue(dict.objectForKey('kCGWindowName')) || '';
     const pid = unwrapValue(dict.objectForKey('kCGWindowOwnerPID')) || 0;
-    const bundleId = getBundleId(pid);
+    const appId = getBundleId(pid);
 
-    if (!matchesFilter(bundleId, ownerName, windowName)) {
+    if (!matchesFilter(appId, ownerName, windowName)) {
         continue;
     }
 
@@ -163,7 +163,7 @@ for (let i = 0; i < windowCount; i++) {
         title: windowName,
         appName: ownerName,
         ownerName: ownerName,
-        bundleId: bundleId,
+        appId: appId,
         pid: pid,
         isOnScreen: isOnScreen,
         isFrontmost: pid === frontPid,
@@ -319,7 +319,7 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
 
 async function enumerateWindowsWindows(filter: WindowFilter): Promise<EnumeratedWindow[]> {
   const filterName = normalizeFilterValue(filter.appName);
-  const filterBundle = normalizeFilterValue(filter.bundleId);
+  const filterBundle = normalizeFilterValue(filter.appId);
   const psScript = `
 $ErrorActionPreference = 'Stop';
 $windows = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } | ForEach-Object {
@@ -327,7 +327,7 @@ $windows = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWi
     id = [Int64]$_.MainWindowHandle
     title = $_.MainWindowTitle
     appName = $_.ProcessName
-    bundleId = if ($_.Path) { $_.Path } else { $_.ProcessName }
+    appId = if ($_.Path) { $_.Path } else { $_.ProcessName }
     pid = $_.Id
   }
 };
@@ -345,12 +345,12 @@ $windows | ConvertTo-Json -Compress
         title: item.title,
         appName: item.appName,
         ownerName: item.appName,
-        bundleId: item.bundleId || item.appName,
+        appId: item.appId || item.appName,
         pid: item.pid,
         isOnScreen: true,
       }))
       .filter(window => {
-        if (filterBundle && !(window.bundleId || '').toLowerCase().includes(filterBundle)) {
+        if (filterBundle && !(window.appId || '').toLowerCase().includes(filterBundle)) {
           return false;
         }
         if (filterName && !(window.appName || '').toLowerCase().includes(filterName)) {
@@ -389,7 +389,7 @@ async function enumerateWindowsLinux(filter: WindowFilter): Promise<EnumeratedWi
         title,
         appName,
         ownerName: appName,
-        bundleId: appName,
+        appId: appName,
         pid: Number.isFinite(pid) ? pid : undefined,
         isOnScreen: true,
         bounds: {
@@ -402,9 +402,9 @@ async function enumerateWindowsLinux(filter: WindowFilter): Promise<EnumeratedWi
     }
 
     const filterName = normalizeFilterValue(filter.appName);
-    const filterBundle = normalizeFilterValue(filter.bundleId);
+    const filterBundle = normalizeFilterValue(filter.appId);
     return windows.filter(window => {
-      const bundleLower = (window.bundleId || '').toLowerCase();
+      const bundleLower = (window.appId || '').toLowerCase();
       const appLower = (window.appName || '').toLowerCase();
       if (filterBundle && !bundleLower.includes(filterBundle)) {
         return false;
@@ -448,7 +448,7 @@ export async function getWindowIdentity(windowId: string | number): Promise<Wind
     return null;
   }
   // appId = macOS bundle ID (e.g., "com.apple.finder", "com.google.Chrome")
-  const appId = windowInfo.bundleId || '';
+  const appId = windowInfo.appId || '';
   // appName comes from kCGWindowOwnerName
   const appName = windowInfo.appName;
   // windowId = CGWindowNumber-based identifier (e.g., "window:1234:0")
@@ -476,8 +476,8 @@ export async function listRunningApplications(): Promise<RunningApplicationInfo[
   const grouped = new Map<string, RunningApplicationInfo>();
 
   for (const window of windows) {
-    const bundleId = window.bundleId || `app:${window.ownerName || window.appName || 'unknown'}`;
-    if (EXCLUDED_BUNDLE_IDS.has(bundleId)) {
+    const appId = window.appId || `app:${window.ownerName || window.appName || 'unknown'}`;
+    if (EXCLUDED_BUNDLE_IDS.has(appId)) {
       continue;
     }
     if (
@@ -486,7 +486,7 @@ export async function listRunningApplications(): Promise<RunningApplicationInfo[
     ) {
       continue;
     }
-    const existing = grouped.get(bundleId);
+    const existing = grouped.get(appId);
     const windowEntry: ApplicationWindowInfo = {
       id: String(window.id),
       title: window.title,
@@ -498,9 +498,9 @@ export async function listRunningApplications(): Promise<RunningApplicationInfo[
       existing.windows.push(windowEntry);
       existing.frontmost = existing.frontmost || Boolean(window.isFrontmost);
     } else {
-      grouped.set(bundleId, {
-        name: window.appName || window.ownerName || bundleId,
-        bundleId,
+      grouped.set(appId, {
+        name: window.appName || window.ownerName || appId,
+        appId,
         frontmost: Boolean(window.isFrontmost),
         windows: [windowEntry],
       });
@@ -517,7 +517,7 @@ export async function listRunningApplications(): Promise<RunningApplicationInfo[
   return await Promise.all(
     applications.map(async app => ({
       ...app,
-      icon: await getAppIconBase64(app.bundleId).catch(() => null),
+      icon: await getAppIconBase64(app.appId).catch(() => null),
     }))
   );
 }
@@ -525,28 +525,28 @@ export async function listRunningApplications(): Promise<RunningApplicationInfo[
 // --- App icon lookup helpers ---
 const appIconCache = new Map<string, string | null>();
 
-export async function getAppIconBase64(bundleId: string): Promise<string | null> {
-  if (!bundleId || process.platform !== 'darwin') {
+export async function getAppIconBase64(appId: string): Promise<string | null> {
+  if (!appId || process.platform !== 'darwin') {
     return null;
   }
-  if (appIconCache.has(bundleId)) {
-    return appIconCache.get(bundleId) ?? null;
+  if (appIconCache.has(appId)) {
+    return appIconCache.get(appId) ?? null;
   }
 
   try {
     const appPath = execSync(
-      `mdfind "kMDItemCFBundleIdentifier == '${bundleId}'" | head -1`,
+      `mdfind "kMDItemCFBundleIdentifier == '${appId}'" | head -1`,
       { encoding: 'utf-8', timeout: 2000 }
     ).trim();
 
     if (!appPath) {
-      appIconCache.set(bundleId, null);
+      appIconCache.set(appId, null);
       return null;
     }
 
     const infoPlistPath = path.join(appPath, 'Contents', 'Info.plist');
     if (!fsSync.existsSync(infoPlistPath)) {
-      appIconCache.set(bundleId, null);
+      appIconCache.set(appId, null);
       return null;
     }
 
@@ -565,7 +565,7 @@ export async function getAppIconBase64(bundleId: string): Promise<string | null>
     }
 
     const iconPath = path.join(appPath, 'Contents', 'Resources', iconFileName);
-    const tmpPng = `/tmp/icon-${bundleId.replace(/\./g, '-')}-${Date.now()}.png`;
+    const tmpPng = `/tmp/icon-${appId.replace(/\./g, '-')}-${Date.now()}.png`;
 
     const convertIconToBase64 = (sourcePath: string): string | null => {
       try {
@@ -583,7 +583,7 @@ export async function getAppIconBase64(bundleId: string): Promise<string | null>
     if (fsSync.existsSync(iconPath)) {
       const converted = convertIconToBase64(iconPath);
       if (converted) {
-        appIconCache.set(bundleId, converted);
+        appIconCache.set(appId, converted);
         return converted;
       }
     }
@@ -594,16 +594,16 @@ export async function getAppIconBase64(bundleId: string): Promise<string | null>
       if (fsSync.existsSync(fallbackPath)) {
         const converted = convertIconToBase64(fallbackPath);
         if (converted) {
-          appIconCache.set(bundleId, converted);
+          appIconCache.set(appId, converted);
           return converted;
         }
       }
     }
 
-    appIconCache.set(bundleId, null);
+    appIconCache.set(appId, null);
     return null;
   } catch {
-    appIconCache.set(bundleId, null);
+    appIconCache.set(appId, null);
     return null;
   }
 }
@@ -612,8 +612,8 @@ export async function preloadAppIcons(bundleIds: string[]): Promise<void> {
   await Promise.all(bundleIds.map(id => getAppIconBase64(id)));
 }
 
-export function getCachedAppIcon(bundleId: string): string | null | undefined {
-  return appIconCache.get(bundleId);
+export function getCachedAppIcon(appId: string): string | null | undefined {
+  return appIconCache.get(appId);
 }
 
 export function clearAppIconCache(): void {
@@ -644,16 +644,16 @@ export class JxaWindowManagementService implements IWindowManagementService {
     return listRunningApplications();
   }
 
-  async getAppIconBase64(bundleId: string): Promise<string | null> {
-    return getAppIconBase64(bundleId);
+  async getAppIconBase64(appId: string): Promise<string | null> {
+    return getAppIconBase64(appId);
   }
 
   async preloadAppIcons(bundleIds: string[]): Promise<void> {
     return preloadAppIcons(bundleIds);
   }
 
-  getCachedAppIcon(bundleId: string): string | null | undefined {
-    return getCachedAppIcon(bundleId);
+  getCachedAppIcon(appId: string): string | null | undefined {
+    return getCachedAppIcon(appId);
   }
 
   clearAppIconCache(): void {

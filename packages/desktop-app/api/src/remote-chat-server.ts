@@ -108,7 +108,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   app.use((req, res, next) => {
     res.set({
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
       'Access-Control-Allow-Headers':
         'Content-Type, Authorization, x-api-key, mcp-protocol-version, Mcp-Session-Id, x-requested-with, accept',
       'Access-Control-Expose-Headers': 'Mcp-Session-Id, mcp-protocol-version',

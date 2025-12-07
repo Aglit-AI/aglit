@@ -419,7 +419,6 @@ export class ChatHistoryService {
                       metadata && typeof metadata.message === 'string' ? metadata.message : undefined;
                     const displayName = resolveDisplayName(
                       execution.displayName,
-                      metadata?.toolDisplayName,
                       metadata?.displayName
                     );
                     const pausedTool: SessionPausedAction['tool'] = {
@@ -711,21 +710,14 @@ ${toolsList}
             const toolMeta = (toolRecord as ToolExecutionRecord & { _meta?: Record<string, any> })
               ._meta;
             const resolvedDisplayName = resolveDisplayName(
-              metadataRecord?.toolDisplayName,
               metadataRecord?.displayName,
-              toolMeta?.toolDisplayName,
               toolMeta?.displayName
             );
             if (resolvedDisplayName) {
-              const existingToolDisplayName = normalizeDisplayName(
-                metadataRecord?.toolDisplayName
-              );
-              const existingDisplayName = normalizeDisplayName(metadataRecord?.displayName);
               toolRecord.displayName = resolvedDisplayName;
               toolRecord.metadata = {
                 ...(metadataRecord ?? {}),
-                toolDisplayName: existingToolDisplayName ?? resolvedDisplayName,
-                displayName: existingDisplayName ?? resolvedDisplayName,
+                displayName: resolvedDisplayName,
               };
             }
 

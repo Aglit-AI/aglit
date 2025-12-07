@@ -3,7 +3,7 @@ import { TerminalService } from '../../../core/terminal/terminal-automation-serv
 
 export interface TerminalHistoryPaths {
   sessionId: string;
-  terminalId: string;
+  windowId: string;
   agentId: string;
   storageNamespace: string;
   terminalJsonPath: string;
@@ -35,24 +35,24 @@ const toSharedPath = (value?: string): string | undefined => {
 
 export function buildTerminalHistoryPaths(
   sessionId: string,
-  terminalId: string,
+  windowId: string,
   agentId?: string
 ): TerminalHistoryPaths {
   if (!sessionId || !sessionId.trim()) {
     throw new Error('sessionId is required to build terminal history paths.');
   }
-  if (!terminalId || !terminalId.trim()) {
-    throw new Error('terminalId is required to build terminal history paths.');
+  if (!windowId || !windowId.trim()) {
+    throw new Error('windowId is required to build terminal history paths.');
   }
 
   const resolvedAgentId = agentId && agentId.trim() ? agentId : 'default';
   const resolvedSessionId = sessionId.trim();
-  const resolvedTerminalId = terminalId.trim();
+  const resolvedTerminalId = windowId.trim();
   const storageNamespace = `agents/${resolvedAgentId}/sessions/${resolvedSessionId}/terminals/${resolvedTerminalId}/terminal`;
 
   return {
     sessionId: resolvedSessionId,
-    terminalId: resolvedTerminalId,
+    windowId: resolvedTerminalId,
     agentId: resolvedAgentId,
     storageNamespace,
     terminalJsonPath: `${storageNamespace}.json`,
@@ -67,7 +67,7 @@ export function buildTerminalHistoryPaths(
 export function augmentResultWithTerminalHistory(
   result: CallToolResult,
   sessionId: string,
-  terminalId: string,
+  windowId: string,
   agentId?: string,
   options?: { includeInstructions?: boolean; metadataMode?: 'full' | 'minimal' }
 ): CallToolResult {
@@ -76,7 +76,7 @@ export function augmentResultWithTerminalHistory(
   }
 
   const { includeInstructions = true, metadataMode = 'full' } = options || {};
-  const paths = buildTerminalHistoryPaths(sessionId, terminalId, agentId);
+  const paths = buildTerminalHistoryPaths(sessionId, windowId, agentId);
 
   const content = Array.isArray(result.content) ? [...result.content] : [];
 
@@ -85,12 +85,12 @@ export function augmentResultWithTerminalHistory(
   const terminalMetadata =
     metadataMode === 'minimal'
       ? ({
-          terminalId: paths.terminalId,
+          windowId: paths.windowId,
           terminalJsonPath: sharedTerminalJsonPath ?? paths.terminalJsonPath,
         } as const)
       : ({
           sessionId: paths.sessionId,
-          terminalId: paths.terminalId,
+          windowId: paths.windowId,
           agentId: paths.agentId,
           terminalJsonPath: sharedTerminalJsonPath ?? paths.terminalJsonPath,
         } as const);
@@ -121,8 +121,8 @@ export function augmentResultWithTerminalHistory(
     content,
     _meta: {
       ...result._meta,
-      ...(metadataMode !== 'minimal' ? { terminalSessionId: paths.terminalId } : {}),
-      terminalId: paths.terminalId,
+      ...(metadataMode !== 'minimal' ? { terminalSessionId: paths.windowId } : {}),
+      windowId: paths.windowId,
       ...(metadataMode !== 'minimal' ? { terminalAgentId: paths.agentId } : {}),
       terminal: {
         ...(result._meta?.terminal ?? {}),
@@ -140,13 +140,13 @@ export function augmentResultWithTerminalHistory(
     targetMetadata,
     metadataMode === 'minimal'
       ? {
-          terminalId: paths.terminalId,
+          windowId: paths.windowId,
           terminalJsonPath: sharedTerminalJsonPath ?? paths.terminalJsonPath,
         }
       : {
-          terminalSessionId: paths.terminalId,
+          terminalSessionId: paths.windowId,
           sessionId: paths.sessionId,
-          terminalId: paths.terminalId,
+          windowId: paths.windowId,
           agentId: paths.agentId,
           terminalJsonPath: sharedTerminalJsonPath ?? paths.terminalJsonPath,
         }

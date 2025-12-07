@@ -113,7 +113,7 @@ export interface BrowserProviderNetworkLogEntry {
 export interface BrowserProviderSessionInfo {
   sessionId: string;
   agentId: string;
-  browserId: string;
+  windowId: string;
   isActive: boolean;
   url?: string;
   title?: string;

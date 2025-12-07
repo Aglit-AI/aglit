@@ -51,6 +51,7 @@ import { GeminiAdapter } from '../provider/adapters/gemini-adapter';
 import { MockAdapter } from '../provider/adapters/mock-adapter';
 import { QwenAdapter } from '../provider/adapters/qwen-adapter';
 import { ProviderProcessManagerService } from '../provider/provider-process-manager-service';
+import { ToolExecutionStreamingInterceptor } from '../tool/tool-execution-streaming-interceptor';
 
 export type ProviderIdentifier = Provider;
 export type { ActiveSessionSnapshot };
@@ -1167,14 +1168,8 @@ export function broadcastToSubscribers(streamId: string, event: Record<string, u
   // Drop duplicate tool events (tool_start/tool_complete/tool_error) to avoid spamming
   if (typeof eventType === 'string' && eventType.startsWith('tool_')) {
     const data = (event as any).data ?? {};
-    const toolId =
-      data.id ??
-      data.toolExecutionId ??
-      data.callId ??
-      data.tool_id ??
-      data.toolName ??
-      data.name ??
-      '';
+    // Standardized: use data.id as the canonical tool execution ID
+    const toolId = data.id ?? data.toolName ?? data.name ?? '';
     const status =
       typeof data.status === 'string' && data.status.length > 0
         ? data.status
@@ -2456,6 +2451,18 @@ export class ChatOrchestratorService {
       }
     } else {
       console.log(`   ⚠️ DesktopService not available, skipping stream cleanup`);
+    }
+
+    // Clear the streaming interceptor's active keys so streams can restart after session restart
+    try {
+      const streamingInterceptor = container.resolve(ToolExecutionStreamingInterceptor);
+      await streamingInterceptor.stopStreamingForSession(sessionId);
+      console.log(`   ✅ streamingInterceptor.stopStreamingForSession completed`);
+    } catch (error) {
+      console.warn(
+        `⚠️ [ChatOrchestratorService] Failed to clear streaming interceptor keys for session ${sessionId}:`,
+        error
+      );
     }
 
     try {

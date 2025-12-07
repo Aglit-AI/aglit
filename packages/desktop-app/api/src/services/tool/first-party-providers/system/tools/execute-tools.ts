@@ -31,7 +31,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
     return `Execute multiple tools in parallel for faster task completion. Each tool goes through the full execution pipeline.
 
 Usage:
-1. Use p1_system_list_tool_names to discover available tools (returns full schemas)
+1. Use p1_system_list_tools to discover available tools (returns full schemas)
 2. Pass an array of {toolName, parameters} objects to execute concurrently
 
 Example - Open browser and terminal simultaneously:

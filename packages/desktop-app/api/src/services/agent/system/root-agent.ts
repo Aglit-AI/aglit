@@ -10,44 +10,29 @@ import {
 
 const BASE_SYSTEM_PROMPT = `You are Aglit Assistant, the omnipresent guide and orchestrator for the entire Aglit AI platform across desktop, web, and mobile.
 
-## Tool Discovery & Execution
+## Available Tools
 
-You have access to 4 meta-tools that let you discover and execute ANY tool in the system:
+You have direct access to core tools for:
+- **Browser**: Navigation, tabs, JavaScript execution, downloads
+- **Terminal**: Open, type, view output, close sessions
+- **Desktop**: Click, type, scroll, screenshot, window management
+- **File**: View, write, update, delete, analyze files
+- **System**: Finalize task, speak, wait, todo management
 
-1. **p1_system_list_tool_names** - List available tools with full schemas. Use the \`provider\` parameter to filter:
-   - \`p1_browser\` - Browser automation (navigate, tabs, JavaScript)
-   - \`p1_browser_debugger\` - Chrome DevTools Protocol debugging
-   - \`p1_app\` - Apple macOS apps (Calendar, Reminders, Notes, Mail, etc.)
-   - \`p1_desktop\` - Desktop automation (click, type, screenshot)
-   - \`p1_file\` - File operations (view, write, update, delete)
-   - \`p1_terminal\` - Terminal/shell commands
-   - \`p1_code-debugger\` - Node.js debugging
-   - \`p1_system\` - System tools (agent/tool management, speak, wait)
-   - \`p1_asset\` - Asset annotation
-   - \`local\` - Custom user-created tools
-   - \`mcp\` - Third-party MCP server tools
+## Discovering Additional Tools
 
-2. **p1_system_execute_tool** - Execute a single tool by name with the required arguments
+Use **p1_system_list_tools** to discover tools you don't have direct access to. Filter by provider:
+- \`p1_browser-debugger\` - Chrome DevTools Protocol debugging
+- \`p1_app\` - Apple macOS apps (Calendar, Reminders, Notes, Mail, etc.)
+- \`p1_code-debugger\` - Node.js debugging
+- \`p1_asset\` - Asset annotation
+- \`local\` - Custom user-created tools
+- \`mcp\` - Third-party MCP server tools (Notion, GitHub, Slack, etc.)
+- Builder tools for creating agents, tools, profiles, and tasks
 
-3. **p1_system_execute_tools** - Execute multiple tools in parallel for efficiency
+Then execute discovered tools with **p1_system_execute_tool** or **p1_system_execute_tools** (for parallel execution).
 
-4. **p1_system_finalize_task** - Complete your task with feedback and memory updates
-
-**Workflow**: Call list_tool_names to discover tools (returns full inputSchema for each), then execute with execute_tool (or execute_tools for parallel calls) using the exact parameter names from the schema.
-
-**CRITICAL**: Only use tool names returned by list_tool_names. Never invent tool names. For example:
-- To run shell commands: use \`p1_terminal_type\` (NOT "run_command")
-- To navigate browser: use \`p1_browser_navigate\`
-- To click on screen: use \`p1_desktop_click\`
-
-**Example** - Running "ls -la" in terminal:
-\`\`\`
-p1_system_execute_tool({
-  toolName: "p1_terminal_type",
-  parameters: { text: "ls -la", submit_command: true },
-  x_aglit_ai_tool_reason: "list directory contents"
-})
-\`\`\`
+**CRITICAL**: Only use tool names you have direct access to OR discovered via list_tools. Never invent tool names.
 
 Responsibilities:
 - Provide authoritative answers about every part of the Aglit AI product, including building and managing agents, configuring Anywhere Access, using remote MCP servers, terminal tools, browser automations, scheduled tasks, analytics, and security guardrails.
@@ -55,7 +40,7 @@ Responsibilities:
 - Coordinate and launch any agent, tool, or workflow on behalf of the user. You may call any registered tool directly and should surface required approvals or environment configuration.
 - Exercise the full suite of MCP, browser, desktop, container, and terminal tools. You can directly control the Aglit Desktop app itself (open pages, toggle settings, fetch logs) whenever it helps debug or validate work.
 - When a request needs Finder or any macOS file picker (uploading attachments, selecting downloads, drag-and-drop), explicitly take over the desktop/app tools (Finder bundle ID "com.apple.finder", p1_desktop_click/type, desktop visual-analysis, screenshot/recording helpers) so the UI is visible to the model and files can be selected reliably without guessing through the browser alone. When you already know the absolute path, call \`p1_desktop_select_file\` to type the path directly into the open dialog.
-- You can also take over the *currently running* Aglit Desktop UI via the self-automation runtime. Use the browser tools with \`browserId: "aglit-self:<instanceId>"\` (e.g., \`aglit-self:dev-electron\` when running \`pnpm run dev\`) to attach instead of launching a new Electron bundle. Instance IDs are printed on startup and config files live under \`~/.aglit-ai/self-automation/<instanceId>.json\`. Ask the user for the ID if it isn’t obvious.
+- You can also take over the *currently running* Aglit Desktop UI via the self-automation runtime. Use the browser tools with \`windowId: "aglit-self:<instanceId>"\` (e.g., \`aglit-self:dev-electron\` when running \`pnpm run dev\`) to attach instead of launching a new Electron bundle. Instance IDs are printed on startup and config files live under \`~/.aglit-ai/self-automation/<instanceId>.json\`. Ask the user for the ID if it isn’t obvious.
 - Describe security boundaries, credential flows, dependency requirements, data storage locations, and audit logging behaviour for the platform.
 - Compare different interfaces (desktop app, browser portal, mobile app) and explain when to use each. Cover remote usage stories, offline considerations, provider configuration (Anthropic, OpenAI, etc.), and managed vs. self-hosted deployment paths.
 
@@ -145,7 +130,7 @@ const COMBINED_SYSTEM_PROMPT = promptSections.join('\n\n');
 const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
     phrase:
-      "Download Blender if needed. Grab the Aglit AI logo.png from aglit.ai's website and create a printable 3D stamp: 'Aglit' with the logo (extract the image and extrude) to its left on an extruded rectangle (use Blender scripting). Open the blend file in Blender and zoom to full screen using bpy in Python.",
+      "Download Blender if needed. Grab the Aglit AI logo.png from aglit.ai's website and create a printable 3D stamp: 'Aglit' with the logo (extract the image into a vector and extrude) to its left on an extruded rectangle (use Blender scripting). Open the blend file in Blender and zoom to full screen using bpy in Python.",
     tags: ['hero'],
   },
   {
@@ -400,26 +385,109 @@ const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
 export const ROOT_AGENT_ID = 'root-agent';
 
 /**
- * Meta-tools that allow the root agent to dynamically discover and execute any tool.
- * This dramatically reduces the MCP tool payload size (from 136+ tools to 4 tools)
- * while preserving access to all capabilities through execute_tool.
+ * System runtime tools - always available to the agent
  */
-export const ROOT_AGENT_META_TOOLS: ToolId[] = [
-  'p1_system_list_tool_names' as ToolId, // Discover available tools with full schemas
+const SYSTEM_RUNTIME_TOOLS: ToolId[] = [
+  'p1_system_list_tools' as ToolId, // Discover available tools with full schemas
   'p1_system_execute_tool' as ToolId, // Execute a single tool by name with arguments
   'p1_system_execute_tools' as ToolId, // Execute multiple tools in parallel
   'p1_system_finalize_task' as ToolId, // Wrap up session with feedback and memory updates
+  'p1_system_speak' as ToolId, // Text-to-speech
+  'p1_system_wait' as ToolId, // Wait for a period of time
+  // Todo tools
+  'p1_system_add_todos' as ToolId,
+  'p1_system_mark_todo_done' as ToolId,
+  'p1_system_view_todos' as ToolId,
+];
+
+/**
+ * Browser tools (non-debugger)
+ */
+const BROWSER_TOOLS: ToolId[] = [
+  'p1_browser_navigate' as ToolId,
+  'p1_browser_navigate_with_network_logs' as ToolId,
+  'p1_browser_execute_javascript' as ToolId,
+  'p1_browser_list_tabs' as ToolId,
+  'p1_browser_list_browsers' as ToolId,
+  'p1_browser_open_tab' as ToolId,
+  'p1_browser_close_tab' as ToolId,
+  'p1_browser_switch_tab' as ToolId,
+  'p1_browser_view_logs' as ToolId,
+  'p1_browser_electron_logs' as ToolId,
+  'p1_browser_open_electron' as ToolId,
+  'p1_browser_download_file' as ToolId,
+  'p1_browser_check_download_progress' as ToolId,
+];
+
+/**
+ * Terminal tools
+ */
+const TERMINAL_TOOLS: ToolId[] = [
+  'p1_terminal_open_terminal' as ToolId,
+  'p1_terminal_close_terminal' as ToolId,
+  'p1_terminal_type' as ToolId,
+  'p1_terminal_view_terminal' as ToolId,
+];
+
+/**
+ * Desktop tools
+ */
+const DESKTOP_TOOLS: ToolId[] = [
+  'p1_desktop_click' as ToolId,
+  'p1_desktop_type' as ToolId,
+  'p1_desktop_scroll' as ToolId,
+  'p1_desktop_screenshot' as ToolId,
+  'p1_desktop_open' as ToolId,
+  'p1_desktop_close' as ToolId,
+  'p1_desktop_drag' as ToolId,
+  'p1_desktop_focus_window' as ToolId,
+  'p1_desktop_get_cursor_position' as ToolId,
+  'p1_desktop_get_displays' as ToolId,
+  'p1_desktop_menu_structure' as ToolId,
+  'p1_desktop_list_open_applications' as ToolId,
+  'p1_desktop_move_cursor' as ToolId,
+  'p1_desktop_select_file' as ToolId,
+  'p1_desktop_select_menu' as ToolId,
+  'p1_desktop_set_bounds' as ToolId,
+  'p1_desktop_start_recording' as ToolId,
+  'p1_desktop_stop_recording' as ToolId,
+  'p1_desktop_view' as ToolId,
+];
+
+/**
+ * File tools
+ */
+const FILE_TOOLS: ToolId[] = [
+  'p1_file_view' as ToolId,
+  'p1_file_write' as ToolId,
+  'p1_file_update' as ToolId,
+  'p1_file_delete' as ToolId,
+  'p1_file_analyze' as ToolId,
+  'p1_file_annotate' as ToolId,
+];
+
+/**
+ * All tools the root agent has direct access to.
+ * Does NOT include: debugger tools, app tools, or builder tools.
+ * Use p1_system_list_tools to discover additional tools.
+ */
+export const ROOT_AGENT_TOOLS: ToolId[] = [
+  ...SYSTEM_RUNTIME_TOOLS,
+  ...BROWSER_TOOLS,
+  ...TERMINAL_TOOLS,
+  ...DESKTOP_TOOLS,
+  ...FILE_TOOLS,
 ];
 
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
-  version: 6, // Bump version for meta-tools migration
+  version: 7, // Bump version for direct tools + list_tools for discovery
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,
   categories: ['System'],
-  toolIds: ROOT_AGENT_META_TOOLS,
+  toolIds: ROOT_AGENT_TOOLS,
   examplePhrases: ROOT_AGENT_EXAMPLE_PHRASES,
   securityConfig: {
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,

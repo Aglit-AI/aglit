@@ -197,29 +197,16 @@ const resolveToolDisplayName = (
 ): string | null => {
   const metadata = execution.metadata as Record<string, unknown> | undefined;
   const metadataDisplayName =
-    typeof metadata?.toolDisplayName === 'string' && metadata.toolDisplayName.trim().length > 0
-      ? metadata.toolDisplayName.trim()
+    typeof metadata?.displayName === 'string' && metadata.displayName.trim().length > 0
+      ? metadata.displayName.trim()
       : null;
   if (metadataDisplayName) {
     return metadataDisplayName;
   }
-  const executionToolDisplayName = (() => {
-    const raw = (execution as { toolDisplayName?: unknown } | null)?.toolDisplayName;
-    if (typeof raw === 'string' && raw.trim().length > 0) {
-      return raw.trim();
-    }
-    return null;
-  })();
-  if (executionToolDisplayName) {
-    return executionToolDisplayName;
-  }
-  const executionDisplayName = (() => {
-    const raw = (execution as { displayName?: unknown } | null)?.displayName;
-    if (typeof raw === 'string' && raw.trim().length > 0) {
-      return raw.trim();
-    }
-    return null;
-  })();
+  const executionDisplayName =
+    typeof execution.displayName === 'string' && execution.displayName.trim().length > 0
+      ? execution.displayName.trim()
+      : null;
   if (executionDisplayName) {
     return executionDisplayName;
   }
@@ -1539,6 +1526,7 @@ const MessageItem = memo(
     truncateToOneLine = false,
     liveStreams,
     resolveStreamById,
+    agentName,
   }: {
     item: ChatTimelineItem;
     index: number;
@@ -1556,6 +1544,7 @@ const MessageItem = memo(
     truncateToOneLine?: boolean;
     liveStreams: LiveStream[];
     resolveStreamById?: (streamId: string) => LiveStream | null;
+    agentName?: string | null;
   }) => {
     const message = item.data;
     const tools = (message.tools || []) as ToolExecutionRecord[];
@@ -1757,7 +1746,8 @@ const MessageItem = memo(
       <MessageCircle size={16} className="text-slate-400" />
     );
 
-    const labelText = isAssistantMessage ? session.agentName : 'You';
+    // Prefer the passed agentName prop over session.agentName for remote access reliability
+    const labelText = isAssistantMessage ? (agentName || session.agentName) : 'You';
 
     return (
       <div className={containerClass}>
@@ -3079,6 +3069,7 @@ export const ChatTimeline = memo(function ChatTimeline({
           truncateToOneLine={shouldTruncate}
           liveStreams={liveStreams}
           resolveStreamById={resolveStreamById}
+          agentName={agentName}
         />
       );
     }
@@ -3208,9 +3199,9 @@ export const ChatTimeline = memo(function ChatTimeline({
         }
 
         const bundleCandidates = [
-          args.bundleId,
           args.appId,
-          metadata.bundleId,
+          args.appId,
+          metadata.appId,
           metadata.appId,
           metadata.appIdentifier,
         ];
@@ -3259,8 +3250,8 @@ export const ChatTimeline = memo(function ChatTimeline({
         const fallbackAppName = pickString(
           metadata.appName,
           args.appName,
-          metadata.bundleId,
-          args.bundleId,
+          metadata.appId,
+          args.appId,
           metadata.appId,
           args.appId
         );
@@ -3940,33 +3931,54 @@ export const ChatTimeline = memo(function ChatTimeline({
   }, [displayItems, session.id, renderTimelineItem]);
 
   if (displayItems.length === 0) {
-    const thinkingBanner = showStreamingBanner ? (
-      <div className="mt-6 flex w-full justify-start px-1 sm:px-3">
-        <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
-          <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
-            <Bot size={14} className="text-emerald-400" />
-            <span className="text-xs font-semibold uppercase text-emerald-300">
-              {derivedAgentName}
-            </span>
-            <span className="text-xs text-emerald-200/80">thinking…</span>
-            <span className="ml-auto flex gap-1">
-              <span
-                className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-                style={{ animationDelay: '0ms' }}
-              />
-              <span
-                className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-                style={{ animationDelay: '150ms' }}
-              />
-              <span
-                className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-                style={{ animationDelay: '300ms' }}
-              />
-            </span>
+    // Show pending approval banner instead of thinking banner when there's a pending tool (regardless of streaming state)
+    const pendingApprovalBanner =
+      pendingToolApproval && onOpenApprovalDialog ? (
+        <div className="mt-6 flex w-full justify-start px-1 sm:px-3">
+          <div className="w-full max-w-[720px] flex items-center gap-3 rounded-xl border border-blue-400/40 bg-slate-900/95 px-4 py-3 shadow-lg">
+            <div>
+              <p className="text-sm font-semibold text-white">Tool approval pending</p>
+              <p className="text-xs text-slate-300/80">Review the request to approve or reject.</p>
+            </div>
+            <button
+              type="button"
+              className="ml-auto rounded-lg border border-sky-400/50 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/30"
+              onClick={onOpenApprovalDialog}
+            >
+              Review
+            </button>
           </div>
         </div>
-      </div>
-    ) : null;
+      ) : null;
+
+    const thinkingBanner =
+      showStreamingBanner && !pendingToolApproval ? (
+        <div className="mt-6 flex w-full justify-start px-1 sm:px-3">
+          <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+            <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
+              <Bot size={14} className="text-emerald-400" />
+              <span className="text-xs font-semibold uppercase text-emerald-300">
+                {derivedAgentName}
+              </span>
+              <span className="text-xs text-emerald-200/80">thinking…</span>
+              <span className="ml-auto flex gap-1">
+                <span
+                  className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+                  style={{ animationDelay: '0ms' }}
+                />
+                <span
+                  className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+                  style={{ animationDelay: '150ms' }}
+                />
+                <span
+                  className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+                  style={{ animationDelay: '300ms' }}
+                />
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : null;
 
     // Use swipeable mode when narrow OR when compact variant is explicitly set
     const useSwipeableCarousel = isNarrowWidth || isCompactExampleCarousel;
@@ -4103,39 +4115,60 @@ export const ChatTimeline = memo(function ChatTimeline({
             )}
           </div>
         ) : null}
-        {thinkingBanner}
+        {pendingApprovalBanner || thinkingBanner}
       </div>
     );
   }
 
-  // Thinking banner shown at bottom of timeline when session is active
-  const thinkingBannerElement = showStreamingBanner ? (
-    <div className="mt-4 flex w-full justify-start px-1 sm:px-3 pb-4">
-      <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
-        <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
-          <Bot size={14} className="text-emerald-400" />
-          <span className="text-xs font-semibold uppercase text-emerald-300">
-            {derivedAgentName}
-          </span>
-          <span className="text-xs text-emerald-200/80">thinking…</span>
-          <span className="ml-auto flex gap-1">
-            <span
-              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-              style={{ animationDelay: '0ms' }}
-            />
-            <span
-              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-              style={{ animationDelay: '150ms' }}
-            />
-            <span
-              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-              style={{ animationDelay: '300ms' }}
-            />
-          </span>
+  // Show pending approval banner at bottom when there's a pending tool (regardless of streaming state)
+  const pendingApprovalBannerElement =
+    pendingToolApproval && onOpenApprovalDialog ? (
+      <div className="mt-4 flex w-full justify-start px-1 sm:px-3 pb-4">
+        <div className="w-full max-w-[720px] flex items-center gap-3 rounded-xl border border-blue-400/40 bg-slate-900/95 px-4 py-3 shadow-lg">
+          <div>
+            <p className="text-sm font-semibold text-white">Tool approval pending</p>
+            <p className="text-xs text-slate-300/80">Review the request to approve or reject.</p>
+          </div>
+          <button
+            type="button"
+            className="ml-auto rounded-lg border border-sky-400/50 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/30"
+            onClick={onOpenApprovalDialog}
+          >
+            Review
+          </button>
         </div>
       </div>
-    </div>
-  ) : null;
+    ) : null;
+
+  // Thinking banner shown at bottom of timeline when session is active (only when no pending approval)
+  const thinkingBannerElement =
+    showStreamingBanner && !pendingToolApproval ? (
+      <div className="mt-4 flex w-full justify-start px-1 sm:px-3 pb-4">
+        <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+          <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
+            <Bot size={14} className="text-emerald-400" />
+            <span className="text-xs font-semibold uppercase text-emerald-300">
+              {derivedAgentName}
+            </span>
+            <span className="text-xs text-emerald-200/80">thinking…</span>
+            <span className="ml-auto flex gap-1">
+              <span
+                className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+                style={{ animationDelay: '0ms' }}
+              />
+              <span
+                className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+                style={{ animationDelay: '150ms' }}
+              />
+              <span
+                className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+                style={{ animationDelay: '300ms' }}
+              />
+            </span>
+          </div>
+        </div>
+      </div>
+    ) : null;
 
   return (
     <Fragment>
@@ -4145,7 +4178,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       >
         <div className="flex flex-col">
           {renderedItems}
-          {thinkingBannerElement}
+          {pendingApprovalBannerElement || thinkingBannerElement}
         </div>
       </div>
 

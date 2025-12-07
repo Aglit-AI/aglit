@@ -41,7 +41,7 @@ export class ElectronLogsTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
-        browserId: {
+        windowId: {
           type: 'string',
           description:
             'Optional identifier for the browser instance. Provide a unique value to control multiple Electron sessions concurrently.',
@@ -84,16 +84,16 @@ export class ElectronLogsTool extends BaseBrowserTool {
     args: any,
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
-    const browserId = this.getBrowserId(args, context);
+    const windowId = this.getBrowserId(args, context);
     let agentId: string;
     let session;
 
     try {
       agentId = this.resolveAgentId(args, context);
-      session = this.getSessionForAgent(agentId, browserId, context);
+      session = this.getSessionForAgent(agentId, windowId, context);
       if (!session) {
         throw new Error(
-          `No active Electron session found for browserId "${browserId}". Use \`open_electron\` before requesting logs.`
+          `No active Electron session found for windowId "${windowId}". Use \`open_electron\` before requesting logs.`
         );
       }
     } catch (error) {
@@ -103,7 +103,7 @@ export class ElectronLogsTool extends BaseBrowserTool {
         isError: true,
         _meta: {
           action: 'electron_logs',
-          browserId,
+          windowId,
           agentId: args.agentId || context?.agentId,
         },
       };
@@ -117,7 +117,7 @@ export class ElectronLogsTool extends BaseBrowserTool {
         isError: true,
         _meta: {
           action: 'electron_logs',
-          browserId,
+          windowId,
           agentId,
         },
       };
@@ -137,14 +137,14 @@ export class ElectronLogsTool extends BaseBrowserTool {
       content: [
         {
           type: 'text',
-          text: `📜 **Electron Main-Process Logs** (last ${logs.length} entries, stream: ${stream})\n\nSession: ${session.sessionId}\nBrowser ID: ${browserId}\n\n${summaryText}`,
+          text: `📜 **Electron Main-Process Logs** (last ${logs.length} entries, stream: ${stream})\n\nSession: ${session.sessionId}\nBrowser ID: ${windowId}\n\n${summaryText}`,
         },
       ],
       isError: false,
       _meta: {
         sessionId: session.sessionId,
         agentId,
-        browserId,
+        windowId,
         stream,
         entries: logs,
       },

@@ -1,14 +1,14 @@
 import { CallToolResult, DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
+import type { DesktopAutomationTerminalProvider } from '../../../../core/terminal/desktop-automation-terminal-provider';
 import type { CommandHistoryEntry, TerminalSession } from '../../../../core/terminal/terminal-automation-service';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
-import type { DesktopAutomationTerminalProvider } from '../../../../core/terminal/desktop-automation-terminal-provider';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { augmentResultWithTerminalHistory } from '../terminal-history-service';
 import type { TerminalEvent } from '../terminal-events';
+import { augmentResultWithTerminalHistory } from '../terminal-history-service';
 import {
-  annotateTerminalToolResult,
-  applyTerminalReasonMetadata,
-  extractReasonFromArgs,
+    annotateTerminalToolResult,
+    applyTerminalReasonMetadata,
+    extractReasonFromArgs,
 } from './terminal-tool-utils';
 
 /**
@@ -96,7 +96,7 @@ export class ViewTerminalTool {
             'Set to true to list all active terminal sessions instead of viewing a specific one.',
           default: false,
         },
-        terminal_id: {
+        windowId: {
           type: 'string',
           description:
             'Optional terminal ID to inspect. Defaults to the most recently used terminal for this session context.',
@@ -115,11 +115,11 @@ export class ViewTerminalTool {
     if (!args || typeof args !== 'object') {
       throw new Error('Arguments must be an object.');
     }
-    if (args?.terminal_id !== undefined && typeof args.terminal_id !== 'string') {
-      throw new Error('terminal_id must be a string when provided.');
+    if (args?.windowId !== undefined && typeof args.windowId !== 'string') {
+      throw new Error('windowId must be a string when provided.');
     }
-    if (args?.terminal_id && !args.terminal_id.trim()) {
-      throw new Error('terminal_id cannot be empty.');
+    if (args?.windowId && !args.windowId.trim()) {
+      throw new Error('windowId cannot be empty.');
     }
     if (args?.listSessions !== undefined && typeof args.listSessions !== 'boolean') {
       throw new Error('listSessions must be a boolean when provided.');
@@ -148,20 +148,20 @@ export class ViewTerminalTool {
 
       const conversationSessionId = context?.sessionId?.trim();
       const requestedTerminalId =
-        typeof args.terminal_id === 'string' && args.terminal_id.trim().length > 0
-          ? args.terminal_id.trim()
+        typeof args.windowId === 'string' && args.windowId.trim().length > 0
+          ? args.windowId.trim()
           : undefined;
-      let terminalId = requestedTerminalId;
+      let windowId = requestedTerminalId;
 
-      if (!terminalId && context?.terminalId) {
-        const trimmedContextTerminal = context.terminalId.trim();
+      if (!windowId && context?.windowId) {
+        const trimmedContextTerminal = context.windowId.trim();
         if (trimmedContextTerminal.length > 0) {
-          terminalId = trimmedContextTerminal;
+          windowId = trimmedContextTerminal;
         }
       }
 
-      if (!terminalId && conversationSessionId) {
-        terminalId = terminalService.getLatestTerminalId(conversationSessionId);
+      if (!windowId && conversationSessionId) {
+        windowId = terminalService.getLatestTerminalId(conversationSessionId);
       }
 
       const terminalProfileId =
@@ -171,12 +171,12 @@ export class ViewTerminalTool {
       const allowExternalTerminalListing =
         terminalProfileId === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX;
 
-      if (!terminalId) {
+      if (!windowId) {
         const missingTerminalResult: CallToolResult = {
           content: [
             {
               type: 'text',
-              text: 'terminal_id is required. Call `open_terminal` first or pass the terminal id explicitly.',
+              text: 'windowId is required. Call `open_terminal` first or pass the terminal id explicitly.',
             },
           ],
           isError: true,
@@ -195,32 +195,32 @@ export class ViewTerminalTool {
       const extContext = context as ExtendedToolContext | undefined;
       const isOsaTerminal =
         extContext?.isOsaTerminal ||
-        terminalId.startsWith('osa-terminal-') ||
-        terminalId.startsWith('external-');
+        windowId.startsWith('osa-terminal-') ||
+        windowId.startsWith('external-');
 
       if (isOsaTerminal && extContext?.osaTerminalProvider) {
         return this.viewOsaTerminal(
           extContext.osaTerminalProvider,
-          terminalId,
+          windowId,
           reason,
           allowExternalTerminalListing,
           context
         );
       }
 
-      const resolvedSessionId = conversationSessionId ?? terminalId;
+      const resolvedSessionId = conversationSessionId ?? windowId;
 
-      let session = terminalService.getSession(terminalId);
+      let session = terminalService.getSession(windowId);
       if (!session || !session.isActive) {
         try {
           session = await terminalService.getOrCreateSession(
             resolvedSessionId,
-            { terminalId },
+            { windowId },
             context?.agentId
           );
         } catch (recoveryError) {
           console.warn(
-            `⚠️ [ViewTerminalTool] Unable to recover terminal ${terminalId}:`,
+            `⚠️ [ViewTerminalTool] Unable to recover terminal ${windowId}:`,
             recoveryError
           );
         }
@@ -233,7 +233,7 @@ export class ViewTerminalTool {
               type: 'text',
               text: `**Terminal Session Not Found**
 
-Terminal ID \`${terminalId}\` does not exist or has been closed.
+Terminal ID \`${windowId}\` does not exist or has been closed.
 
 **Available terminals:**
 Use \`view_terminal\` with \`{"listSessions": true}\` to list active terminals.`,
@@ -244,7 +244,7 @@ Use \`view_terminal\` with \`{"listSessions": true}\` to list active terminals.`
             error: 'Session not found',
             toolName: 'view_terminal',
             sessionId: resolvedSessionId,
-            terminalId,
+            windowId,
             action: 'view_terminal',
             reason,
             toolReason: reason,
@@ -258,7 +258,7 @@ Use \`view_terminal\` with \`{"listSessions": true}\` to list active terminals.`
         terminalService,
         session,
         resolvedSessionId,
-        terminalId,
+        windowId,
         reason,
         context
       );
@@ -286,10 +286,10 @@ Use \`{"listSessions": true}\` to list available terminals.`,
           error: error.message,
           toolName: 'view_terminal',
           sessionId: context?.sessionId,
-          terminalId:
-            typeof args?.terminal_id === 'string' && args.terminal_id.trim().length > 0
-              ? args.terminal_id.trim()
-              : context?.terminalId,
+          windowId:
+            typeof args?.windowId === 'string' && args.windowId.trim().length > 0
+              ? args.windowId.trim()
+              : context?.windowId,
           action: 'view_terminal',
           reason,
           toolReason: reason,
@@ -343,7 +343,7 @@ No terminal sessions are currently running.
         const agentInfo = session.agentId ? ` (Agent: ${session.agentId})` : '';
 
         return `${index + 1}. ${statusIcon} **Session:** \`${session.sessionId}\` ${agentInfo}
-   - Terminal ID: \`${session.terminalId}\`
+   - Terminal ID: \`${session.windowId}\`
    - Status: ${statusText}
    - Mode: ${modeIcon} Headless | Execution: ${session.executionMode}
    - Directory: \`${session.workingDirectory}\`
@@ -366,7 +366,7 @@ No terminal sessions are currently running.
 ${sessionList}
 
 **To view terminal output:**
-Use \`view_terminal\` with \`{"terminal_id": "<terminal-id>"}\` to pull the latest headless stream snapshot.
+Use \`view_terminal\` with \`{"windowId": "<terminal-id>"}\` to pull the latest headless stream snapshot.
 
 **Note:**
 - Inactive sessions show their last state before closing.
@@ -382,7 +382,7 @@ Use \`view_terminal\` with \`{"terminal_id": "<terminal-id>"}\` to pull the late
         sessionCount: sessions.length,
         sessions: sessions.map((s: TerminalSession) => ({
           sessionId: s.sessionId,
-          terminalId: s.terminalId,
+          windowId: s.windowId,
           isActive: s.isActive,
           agentId: s.agentId,
           headless: s.headless,
@@ -399,7 +399,7 @@ Use \`view_terminal\` with \`{"terminal_id": "<terminal-id>"}\` to pull the late
     terminalService: TerminalService,
     session: TerminalSession,
     sessionId: string,
-    terminalId: string,
+    windowId: string,
     reason: string,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
@@ -410,7 +410,7 @@ Use \`view_terminal\` with \`{"terminal_id": "<terminal-id>"}\` to pull the late
             type: 'text',
             text: `**Visible Terminal Unsupported**
 
-Session ID \`${sessionId}\` | Terminal ID \`${terminalId}\` was marked as visible, but visible terminals are no longer supported.
+Session ID \`${sessionId}\` | Terminal ID \`${windowId}\` was marked as visible, but visible terminals are no longer supported.
 
 The headless stream remains the source of truth. Please recreate the session with the updated tooling if you need fresh output.`,
           },
@@ -419,7 +419,7 @@ The headless stream remains the source of truth. Please recreate the session wit
         _meta: {
           toolName: 'view_terminal',
           sessionId,
-          terminalId,
+          windowId,
           headless: session.headless,
           captureSource: 'deprecated-visible-mode',
         },
@@ -428,7 +428,7 @@ The headless stream remains the source of truth. Please recreate the session wit
       return this.finalizeTerminalResult(
         baseResult,
         sessionId,
-        session.terminalId,
+        session.windowId,
         session.agentId,
         reason,
         context
@@ -440,7 +440,7 @@ The headless stream remains the source of truth. Please recreate the session wit
 
     const loadBacklogSnapshot = async (): Promise<string> => {
       // Prefer in-memory backlog when available so we avoid disk reads.
-      const liveBacklog = terminalService.getTerminalBacklog(session.terminalId);
+      const liveBacklog = terminalService.getTerminalBacklog(session.windowId);
       if (liveBacklog && liveBacklog.trim().length > 0) {
         return liveBacklog;
       }
@@ -451,13 +451,13 @@ The headless stream remains the source of truth. Please recreate the session wit
 
       try {
         return await terminalService.getTerminalBacklogSnapshot(
-          session.terminalId,
+          session.windowId,
           session.sessionId,
           session.agentId
         );
       } catch (snapshotError) {
         console.warn(
-          `⚠️ [ViewTerminalTool] Failed to load backlog snapshot for ${session.terminalId}:`,
+          `⚠️ [ViewTerminalTool] Failed to load backlog snapshot for ${session.windowId}:`,
           snapshotError
         );
         return '';
@@ -526,7 +526,7 @@ The headless stream remains the source of truth. Please recreate the session wit
               type: 'text',
               text: `**Headless Terminal Session (persisted backlog)**
 
-Session ID \`${sessionId}\` | Terminal ID \`${terminalId}\`
+Session ID \`${sessionId}\` | Terminal ID \`${windowId}\`
 Working Directory: \`${session.workingDirectory}\`
 
 The live command history was unavailable, so the persisted backlog has been replayed instead${
@@ -545,7 +545,7 @@ _Source: persisted backlog_
           _meta: {
             toolName: 'view_terminal',
             sessionId,
-            terminalId,
+            windowId,
             headless: true,
             bufferEntries: 0,
             eventCount: events.length,
@@ -560,7 +560,7 @@ _Source: persisted backlog_
         return this.finalizeTerminalResult(
           backlogResult,
           sessionId,
-          session.terminalId,
+          session.windowId,
           session.agentId,
           reason,
           context
@@ -573,7 +573,7 @@ _Source: persisted backlog_
             type: 'text',
             text: `**Headless Terminal Session**
 
-Session ID \`${sessionId}\` | Terminal ID \`${terminalId}\` is active but no commands have been executed yet.
+Session ID \`${sessionId}\` | Terminal ID \`${windowId}\` is active but no commands have been executed yet.
 
 Use \`terminal_type\` to send input (include \\n for Enter), or call \`terminal_file_write\`/\`terminal_file_update\` for file edits. Then re-run \`view_terminal\`.`,
           },
@@ -582,7 +582,7 @@ Use \`terminal_type\` to send input (include \\n for Enter), or call \`terminal_
         _meta: {
           toolName: 'view_terminal',
           sessionId,
-          terminalId,
+          windowId,
           headless: true,
           commandCount: 0,
         },
@@ -591,7 +591,7 @@ Use \`terminal_type\` to send input (include \\n for Enter), or call \`terminal_
       return this.finalizeTerminalResult(
         baseResult,
         sessionId,
-        session.terminalId,
+        session.windowId,
         session.agentId,
         reason,
         context
@@ -612,7 +612,7 @@ Use \`terminal_type\` to send input (include \\n for Enter), or call \`terminal_
             type: 'text',
             text: `**Headless Terminal Session**
 
-Session ID \`${sessionId}\` | Terminal ID \`${terminalId}\`
+Session ID \`${sessionId}\` | Terminal ID \`${windowId}\`
 
 No new terminal output has been produced since the last view (${lastView}).
 
@@ -623,7 +623,7 @@ Run another command or wait for more output before calling \`view_terminal\` aga
         _meta: {
           toolName: 'view_terminal',
           sessionId,
-          terminalId,
+          windowId,
           headless: true,
           bufferEntries: history.length,
           eventCount: events.length,
@@ -636,7 +636,7 @@ Run another command or wait for more output before calling \`view_terminal\` aga
       return this.finalizeTerminalResult(
         baseResult,
         sessionId,
-        session.terminalId,
+        session.windowId,
         session.agentId,
         reason,
         context
@@ -666,7 +666,7 @@ Run another command or wait for more output before calling \`view_terminal\` aga
     // Build structured response
     const terminalState = {
       sessionId,
-      terminalId,
+      windowId,
       workingDirectory: session.workingDirectory,
       status: session.isActive ? 'active' : 'inactive',
       executionMode: session.executionMode,
@@ -713,7 +713,7 @@ Run another command or wait for more output before calling \`view_terminal\` aga
       _meta: {
         toolName: 'view_terminal',
         sessionId,
-        terminalId,
+        windowId,
         headless: true,
         bufferEntries: history.length,
         eventCount: events.length,
@@ -730,7 +730,7 @@ Run another command or wait for more output before calling \`view_terminal\` aga
     return this.finalizeTerminalResult(
       baseResult,
       sessionId,
-      session.terminalId,
+      session.windowId,
       session.agentId,
       reason,
       context
@@ -747,13 +747,13 @@ Run another command or wait for more output before calling \`view_terminal\` aga
     allowExternalTerminalListing: boolean,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    // Find the session - could be sessionId or terminalId
+    // Find the session - could be sessionId or windowId
     let sessionInfo = osaProvider.getSessionInfo(terminalIdOrSessionId);
 
-    // If not found by sessionId, try to find by terminalId
+    // If not found by sessionId, try to find by windowId
     if (!sessionInfo) {
       const sessions = osaProvider.listSessions();
-      sessionInfo = sessions.find(s => s.terminalId === terminalIdOrSessionId) || null;
+      sessionInfo = sessions.find(s => s.windowId === terminalIdOrSessionId) || null;
     }
 
     if (!sessionInfo) {
@@ -793,7 +793,7 @@ Use \`list_open_terminals\` to find available terminals, then attach with the ap
         isError: true,
         _meta: {
           toolName: 'view_terminal',
-          terminalId: terminalIdOrSessionId,
+          windowId: terminalIdOrSessionId,
           action: 'view_terminal',
           reason,
           toolReason: reason,
@@ -830,7 +830,7 @@ Failed to read content from ${sessionInfo.terminalApp || 'terminal'} window.
         _meta: {
           toolName: 'view_terminal',
           sessionId: sessionInfo.sessionId,
-          terminalId: sessionInfo.terminalId,
+          windowId: sessionInfo.windowId,
           action: 'view_terminal',
           reason,
           toolReason: reason,
@@ -856,7 +856,7 @@ Failed to read content from ${sessionInfo.terminalApp || 'terminal'} window.
           text: `**External Terminal (OSA)**
 
 **App:** ${sessionInfo.terminalApp || 'Terminal'} | **Window:** ${sessionInfo.title || 'Untitled'}
-**Session ID:** \`${sessionInfo.sessionId}\` | **Terminal ID:** \`${sessionInfo.terminalId}\`
+**Session ID:** \`${sessionInfo.sessionId}\` | **Terminal ID:** \`${sessionInfo.windowId}\`
 
 **Terminal Content**${isTruncated ? ` (last ${MAX_TERMINAL_OUTPUT_LABEL})` : ''} _(${lineCount} lines)_:
 
@@ -871,7 +871,7 @@ ${displayContent || '(terminal is empty)'}
       _meta: {
         toolName: 'view_terminal',
         sessionId: sessionInfo.sessionId,
-        terminalId: sessionInfo.terminalId,
+        windowId: sessionInfo.windowId,
         terminalApp: sessionInfo.terminalApp,
         windowTitle: sessionInfo.title,
         lineCount,
@@ -890,7 +890,7 @@ ${displayContent || '(terminal is empty)'}
   private async finalizeTerminalResult(
     baseResult: CallToolResult,
     sessionId: string,
-    terminalId: string,
+    windowId: string,
     sessionAgentId: string | undefined,
     reason: string,
     context?: ToolExecutionContext,
@@ -901,14 +901,14 @@ ${displayContent || '(terminal is empty)'}
     const augmentedResult = augmentResultWithTerminalHistory(
       baseResult,
       sessionId,
-      terminalId,
+      windowId,
       sessionAgentId
     );
 
     await annotateTerminalToolResult({
       agentId: context?.agentId ?? sessionAgentId,
       sessionId,
-      terminalId,
+      windowId,
       toolResult: augmentedResult,
       loggerPrefix: 'ViewTerminalTool',
     });

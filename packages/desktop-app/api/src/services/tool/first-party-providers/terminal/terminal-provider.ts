@@ -4,27 +4,27 @@
  */
 
 import {
-  CallToolResult,
-  DEFAULT_TERMINAL_PROFILE_IDS,
-  ManualSetupConfig,
-  SetupContext,
-  SetupResult,
-  SetupStatus,
-  ToolExecutionOptions,
+    CallToolResult,
+    DEFAULT_TERMINAL_PROFILE_IDS,
+    ManualSetupConfig,
+    SetupContext,
+    SetupResult,
+    SetupStatus,
+    ToolExecutionOptions,
 } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { updateSessionProfiles } from '../../../chat/chat-history-service';
 import { BackgroundExecutionManager } from '../../../core/background-execution-manager';
+import { DesktopService } from '../../../core/desktop-automation-service';
 import { SessionManager } from '../../../core/session-manager';
 import { TerminalService } from '../../../core/terminal/terminal-automation-service';
 import { TerminalProfileService } from '../../../profile/terminal-profile-service';
 import {
-  ProviderTool,
-  ToolExecutionContext,
-  deriveProviderMetadata,
+    ProviderTool,
+    ToolExecutionContext,
+    deriveProviderMetadata,
 } from '../../tool-provider-types';
-import { DesktopService } from '../../../core/desktop-automation-service';
 import { CloseTerminalTool } from './tools/close-terminal';
 import { OpenTerminalTool } from './tools/open-terminal';
 import { TypeTool } from './tools/type-tool';
@@ -69,8 +69,8 @@ export class TerminalProvider {
   /**
    * Check if a terminal ID refers to an OSA (external) terminal session
    */
-  private isOsaTerminal(terminalId: string | undefined): boolean {
-    return this.terminalService.isOsaTerminal(terminalId);
+  private isOsaTerminal(windowId: string | undefined): boolean {
+    return this.terminalService.isOsaTerminal(windowId);
   }
 
   /**
@@ -253,8 +253,8 @@ export class TerminalProvider {
       tool.validateArgs?.(toolArgs);
 
       // Detect if this is an OSA terminal operation
-      const terminalId = toolArgs.terminal_id || context?.terminalId;
-      const isOsaSession = this.isOsaTerminal(terminalId);
+      const windowId = toolArgs.windowId || context?.windowId;
+      const isOsaSession = this.isOsaTerminal(windowId);
 
       // Add OSA terminal provider to context for tools that need it
       const osaProvider = this.terminalService.getOsaTerminalProvider();
@@ -302,11 +302,35 @@ export class TerminalProvider {
       if (
         context &&
         result?._meta &&
-        typeof (result._meta as Record<string, any>).terminalId === 'string'
+        typeof (result._meta as Record<string, any>).windowId === 'string'
       ) {
-        (context as ToolExecutionContext).terminalId = (
+        (context as ToolExecutionContext).windowId = (
           result._meta as Record<string, any>
-        ).terminalId;
+        ).windowId;
+      }
+
+      // Register terminal resource with profile service for open_terminal tool
+      const isOpenTerminal = toolName === 'p1_terminal_open_terminal';
+      if (isOpenTerminal && !result.isError && terminalProfileId && context?.sessionId) {
+        const terminalIdFromResult = (result._meta as Record<string, any>)?.windowId;
+        if (terminalIdFromResult && context.agentId) {
+          this.terminalProfileService.registerResource(terminalProfileId, {
+            resourceId: terminalIdFromResult,
+            sessionId: context.sessionId,
+            agentId: context.agentId,
+            workingDirectory: (result._meta as Record<string, any>)?.workingDirectory,
+            streamId: (result._meta as Record<string, any>)?.streamId,
+          });
+        }
+      }
+
+      // Unregister terminal resource when closed
+      const isCloseTerminal = toolName === 'p1_terminal_close_terminal';
+      if (isCloseTerminal && !result.isError && terminalProfileId) {
+        const closedTerminalId = toolArgs.windowId || context?.windowId;
+        if (closedTerminalId) {
+          this.terminalProfileService.unregisterResource(terminalProfileId, closedTerminalId);
+        }
       }
 
       return result;

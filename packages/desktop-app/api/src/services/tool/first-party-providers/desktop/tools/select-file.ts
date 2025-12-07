@@ -83,7 +83,7 @@ export class DesktopSelectFileTool extends BaseDesktopTool {
         applicationName: {
           type: 'string',
           description:
-            'Alternative to bundleId when targeting apps like "Safari" or "Finder". Ignored when bundleId is provided.',
+            'Alternative to appId when targeting apps like "Safari" or "Finder". Ignored when appId is provided.',
         },
         waitForDialogMs: {
           type: 'number',

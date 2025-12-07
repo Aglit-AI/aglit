@@ -37,7 +37,7 @@ export function applyTerminalReasonMetadata(
   result: CallToolResult,
   reason: string,
   action: string,
-  context?: { toolDisplayName?: string; toolId?: string }
+  context?: { displayName?: string; toolId?: string; windowId?: string }
 ): CallToolResult {
   const normalizedReason =
     normalizeReason(reason) ??
@@ -56,13 +56,18 @@ export function applyTerminalReasonMetadata(
       ? String(existingMeta.action)
       : action;
 
+  // Resolve windowId from context or existing meta
+  const windowId = context?.windowId ?? (existingMeta.windowId as string | undefined);
+
   result._meta = {
     ...existingMeta,
     action: existingAction,
     reason: resolvedReason,
     toolReason: resolvedReason,
-    toolDisplayName: context?.toolDisplayName ?? existingMeta.toolDisplayName,
+    displayName: context?.displayName ?? existingMeta.displayName,
     toolId: context?.toolId ?? existingMeta.toolId,
+    appId: 'terminal',
+    windowId,
   } as CallToolResult['_meta'];
 
   const metadataRecord =
@@ -70,6 +75,10 @@ export function applyTerminalReasonMetadata(
       ? { ...(result.metadata as Record<string, unknown>) }
       : {};
   metadataRecord.toolReason = resolvedReason;
+  metadataRecord.appId = 'terminal';
+  if (windowId) {
+    metadataRecord.windowId = windowId;
+  }
   result.metadata = metadataRecord;
 
   return result;
@@ -78,18 +87,18 @@ export function applyTerminalReasonMetadata(
 export async function annotateTerminalToolResult(options: {
   agentId?: string;
   sessionId?: string;
-  terminalId?: string;
+  windowId?: string;
   toolResult: CallToolResult;
   loggerPrefix?: string;
 }): Promise<void> {
-  const { agentId, sessionId, terminalId, toolResult, loggerPrefix = 'TerminalTool' } = options;
-  if (!agentId || !sessionId || !terminalId) {
+  const { agentId, sessionId, windowId, toolResult, loggerPrefix = 'TerminalTool' } = options;
+  if (!agentId || !sessionId || !windowId) {
     return;
   }
 
   try {
     const streamController = container.resolve(LiveStreamControllerService);
-    const streamId = StreamSnapshotService.sanitizeStreamId(terminalId);
+    const streamId = StreamSnapshotService.sanitizeStreamId(windowId);
     await streamController.annotateStreamAction({
       agentId,
       sessionId,

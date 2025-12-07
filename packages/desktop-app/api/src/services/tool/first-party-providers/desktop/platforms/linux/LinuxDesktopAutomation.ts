@@ -231,7 +231,7 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
 
   async setWindowBounds(
     windowId: number,
-    bundleId: string,
+    appId: string,
     bounds: { x: number; y: number; width: number; height: number }
   ): Promise<boolean> {
     if (process.platform !== 'linux') {
@@ -243,7 +243,7 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
       return false;
     }
 
-    const resolvedId = await this.resolveWindowId(windowId, bundleId);
+    const resolvedId = await this.resolveWindowId(windowId, appId);
     if (!resolvedId) {
       console.warn('⚠️ [LinuxAutomation] Unable to resolve window ID for bounds update.');
       return false;
@@ -434,7 +434,7 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
           id: Number.isFinite(numericId) ? numericId : index,
           numericId: Number.isFinite(numericId) ? numericId : undefined,
           title: title || appName,
-          bundleId: wmClass,
+          appId: wmClass,
           ownerName: appName,
           ownerPath: undefined,
           ownerProcessId: Number.isFinite(pid) ? pid : undefined,

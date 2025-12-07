@@ -162,7 +162,7 @@ const deriveStreamIdFromWindow = (
     typeof fallbackBrowserId === 'string' && fallbackBrowserId.trim().length > 0
       ? fallbackBrowserId.trim()
       : 'browser';
-  return deriveBrowserStreamId(sessionId, { browserId: resolvedWindowId ?? resolvedBrowserId });
+  return deriveBrowserStreamId(sessionId, { windowId: resolvedWindowId ?? resolvedBrowserId });
 };
 
 type BrowserRuntime = 'chrome' | 'electron' | 'aglit-self';
@@ -191,6 +191,7 @@ export interface BrowserSecurityOptions {
   displayNumber?: number; // Which display/screen to open the window on (0 = primary, 1 = secondary, etc.)
   selfAutomationAppId?: string; // Target app identifier for aglit-self runtime
   initialCookies?: BrowserCookieDefinition[];
+  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge'; // Browser type for desktop automation (OSA)
 }
 
 export interface ElectronLogEntry {
@@ -204,7 +205,7 @@ export interface BrowserSession {
   context: BrowserContext;
   page: Page;
   sessionId: string;
-  browserId: string;
+  windowId: string;
   currentUrl?: string;
   currentTitle?: string;
   lastKnownWindowId?: string;
@@ -256,7 +257,7 @@ interface BrowserProfileSessionRecord {
   status: 'active' | 'ended';
   recordingPath?: string;
   thumbnailPath?: string;
-  browserId?: string;
+  windowId?: string;
   streamId?: string;
 }
 
@@ -290,7 +291,7 @@ export interface DebuggerSessionState {
   pauseOnExceptions: 'none' | 'uncaught' | 'all';
   agentId: string;
   sessionId: string;
-  browserId: string;
+  windowId: string;
 }
 
 interface SelfAutomationConfig {
@@ -537,23 +538,23 @@ export class PlaywrightBrowserProvider {
 
   private suspendSession(session: BrowserSession): void {}
 
-  private normalizeBrowserId(browserId: string | undefined): string {
-    if (typeof browserId !== 'string') {
+  private normalizeBrowserId(windowId: string | undefined): string {
+    if (typeof windowId !== 'string') {
       return 'default';
     }
-    const normalized = browserId.trim();
+    const normalized = windowId.trim();
     return normalized.length > 0 ? normalized : 'default';
   }
 
   private resolveBrowserIdAlias(
     _agentId?: string,
     _sessionId?: string,
-    browserId?: string
+    windowId?: string
   ): string | undefined {
-    if (typeof browserId !== 'string') {
-      return browserId;
+    if (typeof windowId !== 'string') {
+      return windowId;
     }
-    const trimmed = browserId.trim();
+    const trimmed = windowId.trim();
     return trimmed.length > 0 ? trimmed : undefined;
   }
 
@@ -614,10 +615,10 @@ export class PlaywrightBrowserProvider {
     }
   }
 
-  private buildInternalSessionId(sessionId: string, agentId: string, browserId?: string): string {
+  private buildInternalSessionId(sessionId: string, agentId: string, windowId?: string): string {
     const normalizedAgent = (agentId || 'unknown-agent').trim() || 'unknown-agent';
     const normalizedSession = (sessionId || this.defaultSessionId).trim() || this.defaultSessionId;
-    const normalizedBrowserId = this.normalizeBrowserId(browserId);
+    const normalizedBrowserId = this.normalizeBrowserId(windowId);
     return `${normalizedAgent}::${normalizedSession}::${normalizedBrowserId}`;
   }
 
@@ -647,13 +648,13 @@ export class PlaywrightBrowserProvider {
   private resolveInternalSessionId(
     sessionId: string,
     agentId?: string,
-    browserId?: string
+    windowId?: string
   ): string | undefined {
     if (!sessionId) {
       return undefined;
     }
 
-    const aliasedBrowserId = this.resolveBrowserIdAlias(agentId, sessionId, browserId);
+    const aliasedBrowserId = this.resolveBrowserIdAlias(agentId, sessionId, windowId);
     if (agentId) {
       const composite = this.buildInternalSessionId(sessionId, agentId, aliasedBrowserId);
       if (this.sessions.has(composite)) {
@@ -675,8 +676,8 @@ export class PlaywrightBrowserProvider {
       const session = this.sessions.get(key);
       if (session) {
         if (
-          !browserId ||
-          this.normalizeBrowserId(session.browserId) === this.normalizeBrowserId(browserId)
+          !windowId ||
+          this.normalizeBrowserId(session.windowId) === this.normalizeBrowserId(windowId)
         ) {
           matchingKeys.push(key);
         }
@@ -847,10 +848,10 @@ export class PlaywrightBrowserProvider {
       }
 
       let fallbackIcon: string | null = null;
-      const bundleId = preferred.bundleId || fallbackIdentity.appId;
-      if (bundleId) {
+      const appId = preferred.appId || fallbackIdentity.appId;
+      if (appId) {
         try {
-          fallbackIcon = await this.windowManagementService.getAppIconBase64(bundleId);
+          fallbackIcon = await this.windowManagementService.getAppIconBase64(appId);
         } catch {
           fallbackIcon = null;
         }
@@ -858,7 +859,7 @@ export class PlaywrightBrowserProvider {
 
       return {
         desktopWindowId: preferred.id,
-        appId: bundleId || fallbackIdentity.appId,
+        appId: appId || fallbackIdentity.appId,
         appName: preferred.appName || preferred.ownerName || fallbackIdentity.appName,
         windowName: preferred.title || fallbackWindowName,
         appIcon: fallbackIcon,
@@ -878,14 +879,14 @@ export class PlaywrightBrowserProvider {
   }
 
   // Live streaming is now handled globally by ToolExecutionStreamingInterceptor
-  // which starts window recording based on tool result metadata (browserId, appId, etc.)
+  // which starts window recording based on tool result metadata (windowId, appId, etc.)
 
   private findSession(
     sessionId: string,
     agentId?: string,
-    browserId?: string
+    windowId?: string
   ): BrowserSession | undefined {
-    const key = this.resolveInternalSessionId(sessionId, agentId, browserId);
+    const key = this.resolveInternalSessionId(sessionId, agentId, windowId);
     return key ? this.sessions.get(key) : undefined;
   }
 
@@ -898,7 +899,7 @@ export class PlaywrightBrowserProvider {
     return {
       sessionId: session.sessionId,
       agentId: session.agentId,
-      browserId: session.browserId,
+      windowId: session.windowId,
       isActive: true,
       url: safePageUrl(session.page),
       title: undefined,
@@ -996,17 +997,17 @@ export class PlaywrightBrowserProvider {
     }
   }
 
-  private requireSession(sessionId: string, agentId?: string, browserId?: string): BrowserSession {
-    const session = this.findSession(sessionId, agentId, browserId);
+  private requireSession(sessionId: string, agentId?: string, windowId?: string): BrowserSession {
+    const session = this.findSession(sessionId, agentId, windowId);
     if (!session) {
       throw new Error(
-        `Session not found: ${sessionId}${agentId ? ` (agent: ${agentId})` : ''}${browserId ? ` (browser: ${browserId})` : ''}`
+        `Session not found: ${sessionId}${agentId ? ` (agent: ${agentId})` : ''}${windowId ? ` (browser: ${windowId})` : ''}`
       );
     }
     return session;
   }
 
-  private getProfileHistoryMap(profileId: string): Map<string, BrowserProfileSessionRecord> {
+  protected getProfileHistoryMap(profileId: string): Map<string, BrowserProfileSessionRecord> {
     let history = this.profileSessionHistory.get(profileId);
     if (!history) {
       history = new Map();
@@ -1048,7 +1049,7 @@ export class PlaywrightBrowserProvider {
     }
   }
 
-  private saveProfileHistoryToDisk(profileId: string): void {
+  protected saveProfileHistory(profileId: string): void {
     try {
       const history = this.profileSessionHistory.get(profileId);
       if (!history || history.size === 0) {
@@ -1074,7 +1075,7 @@ export class PlaywrightBrowserProvider {
     } catch {
       currentUrl = undefined;
     }
-    const normalizedBrowserId = this.normalizeBrowserId(session.browserId);
+    const normalizedBrowserId = this.normalizeBrowserId(session.windowId);
     const streamId = deriveStreamIdFromWindow(
       session.sessionId,
       normalizedBrowserId,
@@ -1089,7 +1090,7 @@ export class PlaywrightBrowserProvider {
       startTime: session.createdAt.toISOString(),
       lastUrl: currentUrl,
       status: 'active',
-      browserId: normalizedBrowserId,
+      windowId: normalizedBrowserId,
       streamId,
     };
   }
@@ -1104,8 +1105,8 @@ export class PlaywrightBrowserProvider {
       history.set(session.sessionId, this.createProfileSessionRecord(session));
     } else {
       const record = history.get(session.sessionId)!;
-      const normalizedBrowserId = this.normalizeBrowserId(session.browserId);
-      record.browserId = normalizedBrowserId;
+      const normalizedBrowserId = this.normalizeBrowserId(session.windowId);
+      record.windowId = normalizedBrowserId;
       record.streamId = deriveStreamIdFromWindow(
         session.sessionId,
         normalizedBrowserId,
@@ -1121,7 +1122,7 @@ export class PlaywrightBrowserProvider {
     }
 
     // Persist to disk
-    this.saveProfileHistoryToDisk(session.browserProfileId);
+    this.saveProfileHistory(session.browserProfileId);
 
     try {
       await this.browserProfileService.recordSessionStart(
@@ -1156,8 +1157,8 @@ export class PlaywrightBrowserProvider {
     record.endTime = new Date().toISOString();
     record.recordingPath = recordingPath;
     record.thumbnailPath = thumbnailPath;
-    const normalizedBrowserId = this.normalizeBrowserId(session.browserId);
-    record.browserId = normalizedBrowserId;
+    const normalizedBrowserId = this.normalizeBrowserId(session.windowId);
+    record.windowId = normalizedBrowserId;
     record.streamId = deriveStreamIdFromWindow(
       session.sessionId,
       normalizedBrowserId,
@@ -1170,7 +1171,7 @@ export class PlaywrightBrowserProvider {
     }
 
     // Persist to disk
-    this.saveProfileHistoryToDisk(session.browserProfileId);
+    this.saveProfileHistory(session.browserProfileId);
 
     try {
       await this.browserProfileService.recordSessionEnd(session.browserProfileId, new Date());
@@ -1555,8 +1556,8 @@ export class PlaywrightBrowserProvider {
     return Number.isFinite(timestamp) ? timestamp : 0;
   }
 
-  private findLatestSessionId(agentId: string, browserId?: string): string | undefined {
-    const normalizedBrowserId = browserId ? this.normalizeBrowserId(browserId) : undefined;
+  private findLatestSessionId(agentId: string, windowId?: string): string | undefined {
+    const normalizedBrowserId = windowId ? this.normalizeBrowserId(windowId) : undefined;
     let latestSessionId: string | undefined;
     let latestTimestamp = -Infinity;
 
@@ -1567,7 +1568,7 @@ export class PlaywrightBrowserProvider {
 
       if (
         normalizedBrowserId &&
-        this.normalizeBrowserId(session.browserId) !== normalizedBrowserId
+        this.normalizeBrowserId(session.windowId) !== normalizedBrowserId
       ) {
         continue;
       }
@@ -1585,14 +1586,14 @@ export class PlaywrightBrowserProvider {
   private updateAgentActiveSession(
     agentId: string | undefined,
     sessionId: string,
-    browserId: string
+    windowId: string
   ): void {
     if (!agentId || !sessionId) {
       return;
     }
     const resolvedBrowserId =
-      typeof browserId === 'string' && browserId.trim().length > 0
-        ? browserId.trim()
+      typeof windowId === 'string' && windowId.trim().length > 0
+        ? windowId.trim()
         : this.generateBrowserId();
     const normalizedBrowserId = this.normalizeBrowserId(resolvedBrowserId);
     let browserMap = this.agentActiveSessions.get(agentId);
@@ -1609,7 +1610,7 @@ export class PlaywrightBrowserProvider {
       if (session.agentId !== agentId) {
         continue;
       }
-      const normalizedBrowserId = this.normalizeBrowserId(session.browserId);
+      const normalizedBrowserId = this.normalizeBrowserId(session.windowId);
       const existing = browserMap.get(normalizedBrowserId);
       if (!existing) {
         browserMap.set(normalizedBrowserId, session.sessionId);
@@ -1630,14 +1631,14 @@ export class PlaywrightBrowserProvider {
     }
   }
 
-  getLatestSessionIdForAgent(agentId: string, browserId?: string): string | undefined {
+  getLatestSessionIdForAgent(agentId: string, windowId?: string): string | undefined {
     if (!agentId) {
       return undefined;
     }
 
-    // With browserId-based profile isolation, each browserId gets its own Chrome process
+    // With windowId-based profile isolation, each windowId gets its own Chrome process
     // So we can safely reuse sessions - no live stream conflicts
-    const normalizedBrowserId = this.normalizeBrowserId(browserId);
+    const normalizedBrowserId = this.normalizeBrowserId(windowId);
     const storedMap = this.agentActiveSessions.get(agentId);
     const stored = storedMap?.get(normalizedBrowserId);
     if (stored && this.sessions.has(this.buildInternalSessionId(stored, agentId))) {
@@ -1667,9 +1668,9 @@ export class PlaywrightBrowserProvider {
   resolveSessionIdForAgent(
     agentId?: string,
     requestedSessionId?: string,
-    browserId?: string
+    windowId?: string
   ): string | undefined {
-    const aliasedBrowserId = this.resolveBrowserIdAlias(agentId, requestedSessionId, browserId);
+    const aliasedBrowserId = this.resolveBrowserIdAlias(agentId, requestedSessionId, windowId);
     const normalizedBrowserId = this.normalizeBrowserId(aliasedBrowserId);
 
     if (requestedSessionId) {
@@ -1694,17 +1695,17 @@ export class PlaywrightBrowserProvider {
   getSessionForAgent(
     agentId: string,
     requestedSessionId?: string,
-    browserId?: string
+    windowId?: string
   ): BrowserSession | undefined {
-    const resolvedSessionId = this.resolveSessionIdForAgent(agentId, requestedSessionId, browserId);
+    const resolvedSessionId = this.resolveSessionIdForAgent(agentId, requestedSessionId, windowId);
     if (!resolvedSessionId) {
       return undefined;
     }
 
-    const effectiveBrowserId = this.resolveBrowserIdAlias(agentId, resolvedSessionId, browserId);
+    const effectiveBrowserId = this.resolveBrowserIdAlias(agentId, resolvedSessionId, windowId);
     const session = this.findSession(resolvedSessionId, agentId, effectiveBrowserId);
     if (session) {
-      this.updateAgentActiveSession(agentId, session.sessionId, session.browserId);
+      this.updateAgentActiveSession(agentId, session.sessionId, session.windowId);
     }
     return session;
   }
@@ -1714,7 +1715,7 @@ export class PlaywrightBrowserProvider {
    */
   async listBrowsersForAgent(agentId: string): Promise<
     Array<{
-      browserId: string;
+      windowId: string;
       sessionId: string;
       currentUrl: string;
       title: string;
@@ -1723,7 +1724,7 @@ export class PlaywrightBrowserProvider {
     }>
   > {
     const browsers: Array<{
-      browserId: string;
+      windowId: string;
       sessionId: string;
       currentUrl: string;
       title: string;
@@ -1738,7 +1739,7 @@ export class PlaywrightBrowserProvider {
           const url = session.page?.url() || '';
           const title = (await session.page?.title().catch(() => '')) || '';
           browsers.push({
-            browserId: session.browserId,
+            windowId: session.windowId,
             sessionId: session.sessionId,
             currentUrl: url,
             title,
@@ -1835,11 +1836,11 @@ export class PlaywrightBrowserProvider {
   /**
    * Get session folder path using StorageManager
    */
-  private getSessionFolderPath(sessionId: string, agentId: string, browserId: string): string {
+  private getSessionFolderPath(sessionId: string, agentId: string, windowId: string): string {
     if (!agentId) {
       throw new Error('Agent ID is required for browser session management');
     }
-    const normalizedBrowserId = this.normalizeBrowserId(browserId);
+    const normalizedBrowserId = this.normalizeBrowserId(windowId);
     return this.storageManager.getFullFilePath(
       ['agents', agentId, 'sessions', sessionId, 'browsers', normalizedBrowserId],
       { ensureDirectory: true }
@@ -2029,13 +2030,13 @@ export class PlaywrightBrowserProvider {
     sessionId: string = this.defaultSessionId,
     options: BrowserSecurityOptions = {},
     agentId: string,
-    browserId?: string
+    windowId?: string
   ): Promise<BrowserSession> {
     if (!agentId) {
       throw new Error('Agent ID is required for browser session management');
     }
 
-    const normalizedBrowserId = this.normalizeBrowserId(browserId);
+    const normalizedBrowserId = this.normalizeBrowserId(windowId);
     const internalSessionId = this.buildInternalSessionId(sessionId, agentId, normalizedBrowserId);
     let existingSession = this.sessions.get(internalSessionId);
     const requestedRuntimeRaw = options.runtime;
@@ -2051,11 +2052,11 @@ export class PlaywrightBrowserProvider {
     const isChromeRuntime = runtime === 'chrome';
 
     if (existingSession) {
-      if (this.normalizeBrowserId(existingSession.browserId) !== normalizedBrowserId) {
+      if (this.normalizeBrowserId(existingSession.windowId) !== normalizedBrowserId) {
         console.log(
-          `ℹ️ [BrowserService] Session ${sessionId} belongs to browser ${existingSession.browserId}; rekeying active session mapping for agent ${agentId} -> ${normalizedBrowserId}`
+          `ℹ️ [BrowserService] Session ${sessionId} belongs to browser ${existingSession.windowId}; rekeying active session mapping for agent ${agentId} -> ${normalizedBrowserId}`
         );
-        existingSession.browserId = normalizedBrowserId;
+        existingSession.windowId = normalizedBrowserId;
       }
 
       const existingRuntime = existingSession.runtime;
@@ -2173,7 +2174,7 @@ export class PlaywrightBrowserProvider {
       return this.attachToSelfRuntime({
         agentId,
         sessionId,
-        browserId: normalizedBrowserId,
+        windowId: normalizedBrowserId,
         internalSessionId,
         timeoutMs,
         allowedOrigins,
@@ -2349,7 +2350,7 @@ export class PlaywrightBrowserProvider {
         context,
         page,
         sessionId,
-        browserId: normalizedBrowserId,
+        windowId: normalizedBrowserId,
         internalSessionId,
         browserProfileId,
         networkLogs: [],
@@ -2538,13 +2539,13 @@ export class PlaywrightBrowserProvider {
     }
   }
 
-  private resolveSelfAutomationAppId(browserId: string, options?: BrowserSecurityOptions): string {
+  private resolveSelfAutomationAppId(windowId: string, options?: BrowserSecurityOptions): string {
     if (options?.selfAutomationAppId) {
       return PathManager.normalizeSelfAutomationAppId(options.selfAutomationAppId);
     }
 
-    if (browserId?.toLowerCase().startsWith('aglit-self')) {
-      const parts = browserId.split(':');
+    if (windowId?.toLowerCase().startsWith('aglit-self')) {
+      const parts = windowId.split(':');
       if (parts.length > 1) {
         return PathManager.normalizeSelfAutomationAppId(parts.slice(1).join(':'));
       }
@@ -2590,7 +2591,7 @@ export class PlaywrightBrowserProvider {
   private async attachToSelfRuntime(params: {
     agentId: string;
     sessionId: string;
-    browserId: string;
+    windowId: string;
     internalSessionId: string;
     timeoutMs: number;
     allowedOrigins?: string[] | null;
@@ -2635,7 +2636,7 @@ export class PlaywrightBrowserProvider {
       context,
       page,
       sessionId: params.sessionId,
-      browserId: params.browserId,
+      windowId: params.windowId,
       internalSessionId: params.internalSessionId,
       networkLogs: [],
       consoleLogs: [],
@@ -2664,7 +2665,7 @@ export class PlaywrightBrowserProvider {
     };
 
     this.registerSessionInstance(session);
-    this.updateAgentActiveSession(params.agentId, params.sessionId, params.browserId);
+    this.updateAgentActiveSession(params.agentId, params.sessionId, params.windowId);
 
     const agentName = await this.resolveAgentName(params.agentId);
     await this.sessionManager.initializeSession({
@@ -2940,13 +2941,13 @@ app.on('window-all-closed', () => {
    */
   async navigateToUrl(
     sessionId: string,
-    browserId: string | undefined,
+    windowId: string | undefined,
     url: string,
     options: BrowserSecurityOptions = {},
     agentId: string,
     retryAttempt: number = 0
   ): Promise<BrowserNavigationResult> {
-    const normalizedBrowserId = this.normalizeBrowserId(browserId);
+    const normalizedBrowserId = this.normalizeBrowserId(windowId);
     let lastKnownAgentId: string | undefined = agentId;
 
     const attemptNavigation = async () => {
@@ -3030,7 +3031,7 @@ app.on('window-all-closed', () => {
         console.warn('⚠️ [BrowserService] Current URL not available after navigation:', urlError);
       }
 
-      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
+      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.windowId);
 
       // Create session folder if it doesn't exist
       await fs.promises.mkdir(sessionPath, { recursive: true });
@@ -3150,7 +3151,7 @@ app.on('window-all-closed', () => {
   ): Promise<{ capturePath: string; traceZipPath: string | null }> {
     const session = this.requireSession(sessionId);
 
-    const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
+    const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.windowId);
     const captureUrl = url || session.page.url();
 
     // Move previous current logs to history if they exist
@@ -3181,7 +3182,7 @@ app.on('window-all-closed', () => {
     url?: string,
     toolName?: string,
     agentId?: string,
-    browserId?: string
+    windowId?: string
   ): void {
     (async () => {
       try {
@@ -3192,7 +3193,7 @@ app.on('window-all-closed', () => {
         const sessionPath = this.getSessionFolderPath(
           sessionId,
           session.agentId,
-          session.browserId
+          session.windowId
         );
         const captureUrl = (() => {
           if (typeof url === 'string' && url.trim().length > 0) {
@@ -3244,7 +3245,7 @@ app.on('window-all-closed', () => {
     }
 
     try {
-      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
+      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.windowId);
       const traceDataPath = path.join(sessionPath, 'trace-data');
 
       // Ensure trace-data directory structure exists
@@ -3341,7 +3342,7 @@ app.on('window-all-closed', () => {
     }
 
     try {
-      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
+      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.windowId);
       const traceDataPath = path.join(sessionPath, 'trace-data');
 
       // Ensure trace-data directory exists
@@ -3769,11 +3770,11 @@ app.on('window-all-closed', () => {
    */
   private async createCaptureFolder(
     sessionId: string,
-    browserId: string,
+    windowId: string,
     url: string,
     agentId: string
   ): Promise<string> {
-    const sessionPath = this.getSessionFolderPath(sessionId, agentId, browserId);
+    const sessionPath = this.getSessionFolderPath(sessionId, agentId, windowId);
     const captureNumber = this.getCaptureNumber(sessionPath);
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-').split('.')[0];
     const sanitizedUrl = this.sanitizeUrlForFilename(url);
@@ -4659,7 +4660,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
    */
   async getDebuggerSession(
     internalSessionId: string,
-    options?: { agentId?: string; sessionId?: string; browserId?: string }
+    options?: { agentId?: string; sessionId?: string; windowId?: string }
   ): Promise<DebuggerSessionState | null> {
     // Check if we already have a debugger session
     const existing = this.debuggerSessions.get(internalSessionId);
@@ -4687,7 +4688,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         pauseOnExceptions: 'none',
         agentId: options?.agentId || session.agentId,
         sessionId: options?.sessionId || session.sessionId,
-        browserId: options?.browserId || session.browserId,
+        windowId: options?.windowId || session.windowId,
       };
 
       // Set up CDP event listeners
@@ -4800,7 +4801,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const sessionPath = this.getSessionFolderPath(
       session.sessionId,
       session.agentId,
-      session.browserId
+      session.windowId
     );
     const scriptsDir = path.join(sessionPath, 'scripts');
     await fs.promises.mkdir(scriptsDir, { recursive: true });
@@ -4847,7 +4848,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     let streamId = scriptInfo.streamId;
     if (!streamId) {
-      streamId = deriveStreamIdFromWindow(session.sessionId, windowId, session.browserId);
+      streamId = deriveStreamIdFromWindow(session.sessionId, windowId, session.windowId);
       scriptInfo.streamId = streamId;
     }
 
@@ -5079,7 +5080,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
           _meta: {
             action,
             toolReason: this.getDebuggerActionReason(action, state),
-            toolDisplayName: 'Debugger',
+            displayName: 'Debugger',
             toolId: 'debugger',
             filePath: targetScript.assetSharedPath ?? targetScript.url ?? streamInfo.displayName,
             windowId: streamInfo.displayName,
@@ -5703,8 +5704,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
   /**
    * Get the internal session ID for a session (used for debugger session management)
    */
-  getInternalSessionId(sessionId: string, browserId?: string): string | undefined {
-    const normalizedBrowserId = this.normalizeBrowserId(browserId);
+  getInternalSessionId(sessionId: string, windowId?: string): string | undefined {
+    const normalizedBrowserId = this.normalizeBrowserId(windowId);
     const session = this.findSession(sessionId, undefined, normalizedBrowserId);
     return session?.internalSessionId;
   }
@@ -6144,10 +6145,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const durationMs = record.endTime
         ? new Date(record.endTime).getTime() - new Date(record.startTime).getTime()
         : undefined;
-      const sessionBrowserId = activeSession?.browserId ?? record.browserId;
+      const sessionBrowserId = activeSession?.windowId ?? record.windowId;
       if (sessionBrowserId) {
         const normalizedBrowserId = this.normalizeBrowserId(sessionBrowserId);
-        record.browserId = normalizedBrowserId;
+        record.windowId = normalizedBrowserId;
         record.streamId = deriveStreamIdFromWindow(
           record.sessionId,
           normalizedBrowserId,
@@ -6190,9 +6191,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
   async closeSession(
     sessionId: string,
     agentId?: string,
-    browserId?: string
+    windowId?: string
   ): Promise<{ recordingPath?: string; thumbnailPath?: string }> {
-    const session = this.findSession(sessionId, agentId, browserId);
+    const session = this.findSession(sessionId, agentId, windowId);
     if (!session) {
       console.warn(`⚠️ [BrowserService] Session not found: ${sessionId}`);
       return {};
@@ -6283,7 +6284,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const activeSessions = Array.from(this.sessions.values());
     await Promise.all(
       activeSessions.map(session =>
-        this.closeSession(session.sessionId, session.agentId, session.browserId)
+        this.closeSession(session.sessionId, session.agentId, session.windowId)
       )
     );
 
@@ -6371,7 +6372,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
           try {
             const sessionProfile = path.join(
-              this.getSessionFolderPath(session.sessionId, session.agentId, session.browserId),
+              this.getSessionFolderPath(session.sessionId, session.agentId, session.windowId),
               'profile'
             );
             return this.isPathWithin(profilePath, sessionProfile);
@@ -6452,7 +6453,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
             const sessionFolder = this.getSessionFolderPath(
               session.sessionId,
               session.agentId,
-              session.browserId
+              session.windowId
             );
             return this.commandIncludesPath(command, sessionFolder);
           } catch {
@@ -6645,7 +6646,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const session = this.requireSession(sessionId);
 
     try {
-      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
+      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.windowId);
       const screenshotsDir = targetPath ?? path.join(sessionPath, 'screenshots');
       await fs.promises.mkdir(screenshotsDir, { recursive: true });
 
@@ -7296,7 +7297,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const sessionPath = this.getSessionFolderPath(
       session.sessionId,
       session.agentId,
-      session.browserId
+      session.windowId
     );
     try {
       await this.saveCurrentConsoleLogs(session, sessionPath);
@@ -7431,7 +7432,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       capturePath?: string;
       traceZipPath?: string;
       agentId?: string;
-      browserId?: string;
+      windowId?: string;
     }
   ): Promise<BrowserToolMetadata> {
     const session = this.requireSession(sessionId);
@@ -7456,7 +7457,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       }
     }
 
-    const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
+    const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.windowId);
     const sessionPaths = this.buildSessionPathDetails(sessionPath, session.latestScreenshotPath);
     const sanitizedSessionPaths = this.sanitizePathDetails(sessionPaths)!;
 
@@ -7511,7 +7512,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       capturePath?: string;
       traceZipPath?: string;
       agentId?: string;
-      browserId?: string;
+      windowId?: string;
     }
   ): Promise<{ metadata: BrowserToolMetadata; preview: string }> {
     const metadata = await this.buildQuickToolMetadata(sessionId, options);
@@ -8304,10 +8305,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
   ): Promise<{ capturePath: string; traceZipPath: string | null }> {
     const session = this.requireSession(sessionId, agentId);
 
-    const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.browserId);
+    const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.windowId);
     const capturePath = await this.createCaptureFolder(
       sessionId,
-      session.browserId,
+      session.windowId,
       url,
       session.agentId
     );
@@ -8359,12 +8360,12 @@ Remember: This data persists until the browser session is closed. Use it to unde
    * Clear session folder data for a fresh start
    * This removes all captured data (screenshots, network logs, traces, etc.) from the session folder
    */
-  async clearSessionData(sessionId: string, agentId: string, browserId?: string): Promise<void> {
+  async clearSessionData(sessionId: string, agentId: string, windowId?: string): Promise<void> {
     try {
       const activeSession = this.findSession(sessionId, agentId);
       const resolvedBrowserId = activeSession
-        ? activeSession.browserId
-        : this.normalizeBrowserId(browserId);
+        ? activeSession.windowId
+        : this.normalizeBrowserId(windowId);
       const sessionPath = this.getSessionFolderPath(sessionId, agentId, resolvedBrowserId);
 
       // Check if session folder exists
@@ -8406,7 +8407,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       }
 
       // Clear in-memory session data if session exists
-      if (activeSession && this.normalizeBrowserId(activeSession.browserId) === resolvedBrowserId) {
+      if (activeSession && this.normalizeBrowserId(activeSession.windowId) === resolvedBrowserId) {
         const session = activeSession;
         session.networkLogs = [];
         session.consoleLogs = [];

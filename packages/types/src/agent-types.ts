@@ -138,7 +138,7 @@ export interface AgentToolEvaluation {
   metadata?: {
     version?: string;
     chatId?: string;
-    toolExecutionId?: string;
+    id?: string;
     sessionId?: string;
     summary?: string;
     subscores?: Record<string, any>;

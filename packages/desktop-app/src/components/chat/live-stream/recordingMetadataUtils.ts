@@ -12,7 +12,7 @@ interface RecordingMetadataInfo {
   streamSanitizedId?: string | null;
   streamKind?: string | null;
   streamLabel?: string | null;
-  bundleId?: string | null;
+  appId?: string | null;
   windowIndex?: number | null;
   windowNumber?: number | null;
   turnIndex?: number | null;
@@ -95,9 +95,9 @@ const buildRecordingMetadata = (
   const streamId = pickString(['streamId', 'recordingStreamId'], defaults?.streamId ?? null);
   const streamKind = pickString(['streamKind', 'streamType'], defaults?.streamKind ?? null);
   const streamLabel = pickString(['streamLabel', 'label', 'title'], defaults?.streamLabel ?? null);
-  const bundleId = pickString(
-    ['desktopAppleBundleId', 'appBundleId', 'bundleId'],
-    defaults?.bundleId ?? null
+  const appId = pickString(
+    ['desktopAppleBundleId', 'appBundleId', 'appId'],
+    defaults?.appId ?? null
   );
   const explicitSanitized = pickString(
     ['streamSanitizedId', 'sanitizedStreamId', 'stream_id_sanitized'],
@@ -125,7 +125,7 @@ const buildRecordingMetadata = (
     streamSanitizedId: streamSanitizedId ?? null,
     streamKind: streamKind ?? null,
     streamLabel: streamLabel ?? null,
-    bundleId: bundleId ?? null,
+    appId: appId ?? null,
     windowIndex: windowIndex ?? null,
     windowNumber: windowNumber ?? null,
     turnIndex: turnIndex ?? null,
@@ -186,8 +186,8 @@ const isRecordingCandidateRelevant = (
   }
   if (
     targetBundleId &&
-    candidate.bundleId &&
-    candidate.bundleId !== targetBundleId &&
+    candidate.appId &&
+    candidate.appId !== targetBundleId &&
     targetKind === 'desktop'
   ) {
     return false;

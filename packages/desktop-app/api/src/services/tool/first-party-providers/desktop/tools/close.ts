@@ -27,7 +27,7 @@ export class DesktopCloseTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Close a macOS application and ensure any active streams (videos/screenshots) are finalized and saved. When bundleId is "browser", this will close Playwright-driven browser sessions.';
+    return 'Close a macOS application and ensure any active streams (videos/screenshots) are finalized and saved. When appId is "browser", this will close Playwright-driven browser sessions.';
   }
 
   get shortDescription(): string {
@@ -50,7 +50,7 @@ export class DesktopCloseTool extends BaseDesktopTool {
     return {
       type: 'object' as const,
       properties: {
-        bundleId: {
+        appId: {
           type: 'string',
           description:
             'Bundle ID of the application to close (e.g., "com.apple.reminders"). Use "browser" to close Playwright browser sessions.',
@@ -58,22 +58,17 @@ export class DesktopCloseTool extends BaseDesktopTool {
         windowId: {
           type: 'string',
           description:
-            'Specific window ID to close. If provided, only the window with this ID will be closed instead of the entire application.',
-        },
-        browserId: {
-          type: 'string',
-          description:
-            'Browser session identifier when closing Playwright sessions (bundleId = "browser").',
+            'Specific window ID to close. If provided, only the window with this ID will be closed instead of the entire application. For browser sessions (appId = "browser"), this is the browser session identifier.',
         },
         sessionId: {
           type: 'string',
           description:
-            'When bundleId = "browser", optionally scope closing to a specific session ID.',
+            'When appId = "browser", optionally scope closing to a specific session ID.',
         },
         closeAll: {
           type: 'boolean',
           description:
-            'When bundleId = "browser", close all browser sessions instead of a single one.',
+            'When appId = "browser", close all browser sessions instead of a single one.',
           default: false,
         },
         saveFinalCapture: {
@@ -83,13 +78,13 @@ export class DesktopCloseTool extends BaseDesktopTool {
           default: true,
         },
       },
-      required: ['bundleId'],
+      required: ['appId'],
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.bundleId || typeof args.bundleId !== 'string') {
-      throw new Error('bundleId is required and must be a string');
+    if (!args.appId || typeof args.appId !== 'string') {
+      throw new Error('appId is required and must be a string');
     }
   }
 
@@ -97,8 +92,8 @@ export class DesktopCloseTool extends BaseDesktopTool {
     this.checkMacOS();
     this.validateArgs(args);
 
-    const bundleId: string = args.bundleId.trim();
-    const normalizedBundle = bundleId.toLowerCase();
+    const appId: string = args.appId.trim();
+    const normalizedBundle = appId.toLowerCase();
     const windowId: string | undefined =
       typeof args.windowId === 'string' && args.windowId.trim().length > 0
         ? args.windowId.trim()
@@ -110,12 +105,12 @@ export class DesktopCloseTool extends BaseDesktopTool {
       return this.closeBrowserSessions(args, context);
     }
 
-    const appName = await this.getAppNameFromBundleId(bundleId);
-    const windows = await this.desktopService.getWindows(bundleId);
+    const appName = await this.getAppNameFromBundleId(appId);
+    const windows = await this.desktopService.getWindows(appId);
     if (windows.length === 0) {
       return this.formatErrorResult(
-        `Application ${appName} (${bundleId}) is not running or has no visible windows.`,
-        { bundleId, appName, wasRunning: false }
+        `Application ${appName} (${appId}) is not running or has no visible windows.`,
+        { appId, appName, wasRunning: false }
       );
     }
 
@@ -126,7 +121,7 @@ export class DesktopCloseTool extends BaseDesktopTool {
         return this.formatErrorResult(
           `Window ${windowId} not found in ${appName}. Available windows: ${windows.map(w => `${w.id} (${w.title || 'untitled'})`).join(', ')}`,
           {
-            bundleId,
+            appId,
             appName,
             windowId,
             availableWindows: windows.map(w => ({ id: w.id, title: w.title })),
@@ -136,14 +131,14 @@ export class DesktopCloseTool extends BaseDesktopTool {
 
       // Close specific window using AppleScript
       try {
-        await this.desktopService.closeWindow(bundleId, targetWindow.id);
+        await this.desktopService.closeWindow(appId, targetWindow.id);
         await new Promise(resolve => setTimeout(resolve, 500));
 
         return this.formatSuccessResult(
           `Successfully closed window "${targetWindow.title || windowId}" in ${appName}.`,
           undefined,
           {
-            bundleId,
+            appId,
             appName,
             windowId: targetWindow.id,
             windowTitle: targetWindow.title,
@@ -160,14 +155,14 @@ export class DesktopCloseTool extends BaseDesktopTool {
     }
 
     await new Promise(resolve => setTimeout(resolve, 500));
-    await this.desktopService.closeApplication(bundleId, true);
+    await this.desktopService.closeApplication(appId, true);
     await new Promise(resolve => setTimeout(resolve, 2000));
 
     return this.formatSuccessResult(
       `Successfully closed ${appName}. Any active streams have been finalized and recordings saved.`,
       undefined,
       {
-        bundleId,
+        appId,
         appName,
         windowId,
         closedAt: new Date().toISOString(),
@@ -196,7 +191,7 @@ export class DesktopCloseTool extends BaseDesktopTool {
     if (!browserService) {
       return this.formatErrorResult(
         'Browser automation service is unavailable, so browser sessions cannot be closed from this platform.',
-        { bundleId: 'browser' }
+        { appId: 'browser' }
       );
     }
 
@@ -222,7 +217,7 @@ export class DesktopCloseTool extends BaseDesktopTool {
           '',
           ...activeSessions.map((session, index) => {
             const url = session.currentUrl ?? 'about:blank';
-            return `${index + 1}. Session \`${session.sessionId}\` (browserId: ${session.browserId}) — ${url}`;
+            return `${index + 1}. Session \`${session.sessionId}\` (windowId: ${session.windowId}) — ${url}`;
           })
         );
       }
@@ -248,9 +243,9 @@ export class DesktopCloseTool extends BaseDesktopTool {
         ? args.sessionId.trim()
         : context?.sessionId;
     const requestedBrowserId =
-      typeof args?.browserId === 'string' && args.browserId.trim().length > 0
-        ? args.browserId.trim()
-        : context?.browserId;
+      typeof args?.windowId === 'string' && args.windowId.trim().length > 0
+        ? args.windowId.trim()
+        : context?.windowId;
 
     const resolvedSessionId =
       requestedSessionId ??
@@ -260,18 +255,18 @@ export class DesktopCloseTool extends BaseDesktopTool {
         'No active browser session is available to close. Start a session with the navigate tool first.',
         {
           agentId,
-          browserId: requestedBrowserId,
+          windowId: requestedBrowserId,
         }
       );
     }
 
     const sessionInfo = browserService.getSessionInfo(resolvedSessionId);
-    const browserId = requestedBrowserId ?? sessionInfo?.browserId ?? 'default';
+    const windowId = requestedBrowserId ?? sessionInfo?.windowId ?? 'default';
     const sessionStats = browserService.getSessionStats(resolvedSessionId);
 
-    const closeResult = await browserService.closeSession(resolvedSessionId, agentId, browserId);
+    const closeResult = await browserService.closeSession(resolvedSessionId, agentId, windowId);
     const result = this.formatSuccessResult(
-      `Closed browser session ${resolvedSessionId} (${browserId}).\n\n` +
+      `Closed browser session ${resolvedSessionId} (${windowId}).\n\n` +
         `• URL: ${sessionStats?.currentUrl ?? 'about:blank'}\n` +
         `• Agent: ${sessionStats?.agentId ?? agentId}\n` +
         `• Total Requests: ${sessionStats?.networkRequests ?? 0}\n` +
@@ -281,7 +276,7 @@ export class DesktopCloseTool extends BaseDesktopTool {
         action: 'close_browser',
         reason,
         sessionId: resolvedSessionId,
-        browserId,
+        windowId,
         sessionStats,
       }
     );

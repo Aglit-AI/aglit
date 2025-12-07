@@ -32,7 +32,7 @@ export class StartJsDebugSessionTool extends BaseJsDebugTool {
           description:
             'Target stream ID for annotations (defaults to derived terminal stream). Use this if multiple terminals are active.',
         },
-        terminalId: {
+        windowId: {
           type: 'string',
           description: 'Optional terminal identifier to bind annotations to a specific stream.',
         },
@@ -68,7 +68,7 @@ export class StartJsDebugSessionTool extends BaseJsDebugTool {
     if (!streamId) {
       instructions.push(
         '',
-        'Tip: pass `terminalId` or `streamId` so debugger annotations appear in the correct stream.'
+        'Tip: pass `windowId` or `streamId` so debugger annotations appear in the correct stream.'
       );
     }
 

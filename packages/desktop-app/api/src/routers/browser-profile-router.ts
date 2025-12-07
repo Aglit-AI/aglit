@@ -153,12 +153,12 @@ export function createBrowserProfileRouter(
 
       // Generate unique session ID while associating with profile
       const sessionId = `${profileId}-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
-      const browserId = deps.browserService.generateBrowserId();
+      const windowId = deps.browserService.generateBrowserId();
       const session = await deps.browserService.getOrCreateSession(
         sessionId,
         options,
         'browser-profile-manager', // Default agent ID for standalone browser profiles
-        browserId
+        windowId
       );
 
       // If URL provided, navigate to it
@@ -166,7 +166,7 @@ export function createBrowserProfileRouter(
       if (url && typeof url === 'string') {
         navigationResult = await deps.browserService.navigateToUrl(
           sessionId,
-          browserId,
+          windowId,
           url,
           options,
           'browser-profile-manager'
@@ -186,7 +186,7 @@ export function createBrowserProfileRouter(
           sessionId: session.sessionId,
           browserProfileId: session.browserProfileId,
           agentId: session.agentId,
-          browserId,
+          windowId,
           createdAt: session.createdAt,
         },
         securitySettings: {
@@ -312,6 +312,127 @@ export function createBrowserProfileRouter(
       method: 'GET',
       handler: streamProfilesHandler,
       streaming: true,
+    },
+  ]);
+
+  // Get active resources for a profile
+  const getProfileResourcesHandler = async (req: Request, res: Response) => {
+    try {
+      const { profileId } = req.params;
+      const resources = deps.browserProfileService.getActiveResources(profileId);
+      res.json({ resources });
+    } catch (error) {
+      console.error('Get profile resources error:', error);
+      res.status(500).json({ error: 'Failed to get profile resources' });
+    }
+  };
+
+  // Get resources for a specific session
+  const getSessionResourcesHandler = async (req: Request, res: Response) => {
+    try {
+      const { sessionId } = req.params;
+      const resources = deps.browserProfileService.getResourcesForSession(sessionId);
+      res.json({ resources });
+    } catch (error) {
+      console.error('Get session resources error:', error);
+      res.status(500).json({ error: 'Failed to get session resources' });
+    }
+  };
+
+  // Close all resources for a profile
+  const closeProfileResourcesHandler = async (req: Request, res: Response) => {
+    try {
+      const { profileId } = req.params;
+      const resources = deps.browserProfileService.getActiveResources(profileId);
+
+      const closedResources: string[] = [];
+      const failedResources: Array<{ resourceId: string; error: string }> = [];
+
+      for (const resource of resources) {
+        try {
+          // Close browser session via browser service
+          await deps.browserService.closeSession(resource.sessionId, resource.resourceId);
+          deps.browserProfileService.unregisterResource(profileId, resource.resourceId);
+          closedResources.push(resource.resourceId);
+        } catch (error) {
+          failedResources.push({
+            resourceId: resource.resourceId,
+            error: error instanceof Error ? error.message : 'Unknown error',
+          });
+        }
+      }
+
+      res.json({
+        success: failedResources.length === 0,
+        closedCount: closedResources.length,
+        closedResources,
+        failedResources,
+      });
+    } catch (error) {
+      console.error('Close profile resources error:', error);
+      res.status(500).json({ error: 'Failed to close profile resources' });
+    }
+  };
+
+  // Close resources for a specific session
+  const closeSessionResourcesHandler = async (req: Request, res: Response) => {
+    try {
+      const { sessionId } = req.params;
+      const resources = deps.browserProfileService.getResourcesForSession(sessionId);
+
+      const closedResources: string[] = [];
+      const failedResources: Array<{ resourceId: string; error: string }> = [];
+
+      for (const resource of resources) {
+        try {
+          await deps.browserService.closeSession(resource.sessionId, resource.resourceId);
+          // Find profileId to unregister
+          const allProfiles = await deps.browserProfileService.listProfiles();
+          for (const profile of allProfiles) {
+            deps.browserProfileService.unregisterResource(profile.id, resource.resourceId);
+          }
+          closedResources.push(resource.resourceId);
+        } catch (error) {
+          failedResources.push({
+            resourceId: resource.resourceId,
+            error: error instanceof Error ? error.message : 'Unknown error',
+          });
+        }
+      }
+
+      res.json({
+        success: failedResources.length === 0,
+        closedCount: closedResources.length,
+        closedResources,
+        failedResources,
+      });
+    } catch (error) {
+      console.error('Close session resources error:', error);
+      res.status(500).json({ error: 'Failed to close session resources' });
+    }
+  };
+
+  // Register resource management routes
+  baseRouter.registerRoutes([
+    {
+      path: '/:profileId/resources',
+      method: 'GET',
+      handler: getProfileResourcesHandler,
+    },
+    {
+      path: '/:profileId/resources',
+      method: 'DELETE',
+      handler: closeProfileResourcesHandler,
+    },
+    {
+      path: '/sessions/:sessionId/resources',
+      method: 'GET',
+      handler: getSessionResourcesHandler,
+    },
+    {
+      path: '/sessions/:sessionId/resources',
+      method: 'DELETE',
+      handler: closeSessionResourcesHandler,
     },
   ]);
 

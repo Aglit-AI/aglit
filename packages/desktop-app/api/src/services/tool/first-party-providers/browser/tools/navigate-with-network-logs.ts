@@ -71,10 +71,10 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
-        browserId: {
+        windowId: {
           type: 'string',
           description:
-            'Optional identifier for the browser instance. When omitted, a new browserId is generated automatically.',
+            'Optional identifier for the browser instance. When omitted, a new windowId is generated automatically.',
         },
         url: {
           type: 'string',
@@ -136,17 +136,17 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
       return { result, skipAutomaticCapture: true };
     }
 
-    const browserId =
-      typeof args?.browserId === 'string' && args.browserId.trim().length > 0
-        ? args.browserId.trim()
-        : context?.browserId && context.browserId.trim().length > 0
-          ? context.browserId.trim()
+    const windowId =
+      typeof args?.windowId === 'string' && args.windowId.trim().length > 0
+        ? args.windowId.trim()
+        : context?.windowId && context.windowId.trim().length > 0
+          ? context.windowId.trim()
           : undefined;
     const contextSessionId = context?.sessionId;
     let sessionId = this.browserService.resolveSessionIdForAgent(
       agentId,
       contextSessionId,
-      browserId
+      windowId
     );
     if (!sessionId) {
       sessionId = this.browserService.generateSessionId();
@@ -156,7 +156,7 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
       // Use the OSA browser with network logging enabled
       const navigationResult = await this.browserService.navigateWithDesktopAutomationNetworkLogs(
         sessionId,
-        browserId,
+        windowId,
         args.url,
         agentId
       );
@@ -177,7 +177,7 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
           _meta: {
             action: 'navigate_with_network_logs',
             sessionId,
-            browserId,
+            windowId,
             agentId,
           },
         };
@@ -187,9 +187,9 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
       const resolvedBrowserId =
         typeof navigationResult.windowId === 'string' && navigationResult.windowId.trim().length > 0
           ? navigationResult.windowId.trim()
-          : browserId;
+          : windowId;
       if (context && resolvedBrowserId) {
-        (context as ToolExecutionContext).browserId = resolvedBrowserId;
+        (context as ToolExecutionContext).windowId = resolvedBrowserId;
       }
 
       const reasonText = extractReasonFromArgs(args, '') || null;
@@ -223,7 +223,7 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
         isError: false,
         _meta: {
           action: 'navigate_with_network_logs',
-          browserId: resolvedBrowserId,
+          windowId: resolvedBrowserId,
           url: navigationResult.url,
           title: navigationResult.title,
           toolReason,
@@ -231,7 +231,7 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
           networkLoggingActive: true,
         },
         metadata: {
-          browserId: resolvedBrowserId,
+          windowId: resolvedBrowserId,
           url: navigationResult.url,
           title: navigationResult.title,
           toolReason,
@@ -259,7 +259,7 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
         _meta: {
           action: 'navigate_with_network_logs',
           sessionId,
-          browserId,
+          windowId,
           agentId,
         },
       };

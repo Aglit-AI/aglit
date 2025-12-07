@@ -90,7 +90,7 @@ export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfi
     slug: 'session-sandbox',
     name: 'Session Sandbox',
     description: 'Restricts execution to the current session directory with limited commands.',
-    version: 4, // Updated for port range support
+    version: 5, // Updated for system category
     securitySettings: {
       shell: 'bash',
       executionMode: 'container',
@@ -109,35 +109,11 @@ export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfi
     },
   },
   {
-    id: DEFAULT_TERMINAL_PROFILE_IDS.SESSION_HOME_READ_ONLY,
-    slug: 'session-home-readonly',
-    name: 'Session Home Read-Only',
-    description:
-      'Read-only access to the home directory with writes confined to the session workspace.',
-    version: 3, // Updated for port range support
-    securitySettings: {
-      shell: 'bash',
-      executionMode: 'container',
-      containerRuntime: 'podman',
-      allowedCommands: [...DEFAULT_TERMINAL_ALLOWED_COMMANDS],
-      allowedReadDirectories: ['${session}', '${session_tools}', '${home}', '/tmp'],
-      allowedWriteDirectories: ['${session}', '${session_tools}', '/tmp'],
-      timeoutSeconds: 600,
-      maxProcesses: 5,
-      primaryProvider: 'default',
-      portMappings: Array.from({ length: 20 }, (_, i) => ({
-        hostPort: 8000 + i,
-        containerPort: 8000 + i,
-      })),
-      networkAccess: 'proxy',
-    },
-  },
-  {
     id: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
     slug: 'no-sandbox',
-    name: 'No Sandbox',
-    description: 'Provides unrestricted access to the local environment. Use with caution.',
-    version: 1,
+    name: 'Full Terminal Access',
+    description: 'Full terminal access with no restrictions. Use with caution.',
+    version: 2, // Updated name and system category
     securitySettings: {
       shell: 'bash',
       executionMode: 'unrestricted',

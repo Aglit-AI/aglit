@@ -8,32 +8,29 @@ import { container } from 'tsyringe';
 
 import { PathManager } from '../../../../../utils/path-manager';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
-import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import {
-  ProviderInvocationHandle,
   ChatOrchestratorService,
+  ProviderInvocationHandle,
 } from '../../../../chat/chat-orchestrator-service';
+import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import {
+  prepareImageAttachment,
+  resolveModelForSession
+} from '../../common/capture-analysis-helper';
 import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
   ensureTerminalSessionForFileOps,
   formatFileSize,
-  inferMimeTypeFromPath,
   inferTextFormatFromPath,
-  isBinaryFilePath,
   normalizeInputPath,
-  resolveAbsoluteFilePath,
+  resolveAbsoluteFilePath
 } from '../file-tool-service';
-import {
-  prepareImageAttachment,
-  resolveModelForSession,
-  TARGET_IMAGE_BYTES,
-} from '../../common/capture-analysis-helper';
 
 interface ImageAnalysisArgs {
   file_path: string;
   query: string;
-  terminal_id?: string;
+  windowId?: string;
 }
 
 export class ImageAnalysisTool {
@@ -82,7 +79,7 @@ export class ImageAnalysisTool {
           type: 'string',
           description: 'Question or instructions for the agent when analyzing this image.',
         },
-        terminal_id: {
+        windowId: {
           type: 'string',
           description:
             'Target a specific terminal session for working directory resolution. If omitted, uses the most recently opened terminal.',
@@ -144,18 +141,18 @@ export class ImageAnalysisTool {
 
       const rawArgs = args as ImageAnalysisArgs & Record<string, unknown>;
       const requestedTerminalId =
-        typeof rawArgs.terminal_id === 'string' && rawArgs.terminal_id.trim().length > 0
-          ? rawArgs.terminal_id.trim()
+        typeof rawArgs.windowId === 'string' && rawArgs.windowId.trim().length > 0
+          ? rawArgs.windowId.trim()
           : undefined;
 
-      const { sessionId: ensuredSessionId, terminalId } = await ensureTerminalSessionForFileOps(
+      const { sessionId: ensuredSessionId, windowId } = await ensureTerminalSessionForFileOps(
         terminalService,
         context,
         requestedTerminalId
       );
 
       sessionId = ensuredSessionId;
-      resolvedTerminalId = terminalId;
+      resolvedTerminalId = windowId;
 
       const agentId = context?.agentId?.trim();
       if (!agentId) {
@@ -169,7 +166,7 @@ export class ImageAnalysisTool {
       const resolvedFilePath = resolveAbsoluteFilePath(
         normalizedInputPath,
         terminalService,
-        terminalId
+        windowId
       );
       const displayPath = this.toDisplayPath(resolvedFilePath);
       lastResolvedPath = resolvedFilePath;
@@ -188,7 +185,7 @@ export class ImageAnalysisTool {
           isError: true,
           _meta: {
             sessionId,
-            terminalId: resolvedTerminalId,
+            windowId: resolvedTerminalId,
             filePath: displayPath,
             hostFilePath: filePath,
             command: `analyze_image ${displayPath}`,
@@ -210,7 +207,7 @@ export class ImageAnalysisTool {
           isError: true,
           _meta: {
             sessionId,
-            terminalId: resolvedTerminalId,
+            windowId: resolvedTerminalId,
             filePath: displayPath,
             hostFilePath: filePath,
             command: `analyze_image ${displayPath}`,
@@ -282,7 +279,7 @@ export class ImageAnalysisTool {
         isError: false,
         _meta: {
           sessionId,
-          terminalId: resolvedTerminalId,
+          windowId: resolvedTerminalId,
           filePath: displayPath,
           hostFilePath: filePath,
           command: `read ${displayPath}`,
@@ -313,7 +310,7 @@ export class ImageAnalysisTool {
         isError: true,
         _meta: {
           sessionId,
-          terminalId: resolvedTerminalId,
+          windowId: resolvedTerminalId,
           filePath: fallbackPath,
           hostFilePath: lastResolvedPath ?? undefined,
           error: error?.message ?? String(error),

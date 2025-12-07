@@ -1,6 +1,43 @@
 import { sanitizeStreamId } from './stream-snapshot-service';
 
+/** Well-known app IDs for non-native capture surfaces */
+const WELL_KNOWN_APP_IDS = {
+  TERMINAL: 'terminal',
+  DESKTOP: 'desktop',
+} as const;
+
 export class LiveStreamStreamIdService {
+  /**
+   * Unified stream ID derivation from appId/windowId.
+   *
+   * @param sessionId - The session ID
+   * @param appId - Bundle ID or well-known ID ('terminal', 'desktop')
+   * @param windowId - Window/instance identifier (optional)
+   * @returns Consistent stream ID
+   */
+  static deriveStreamId(sessionId: string, appId: string, windowId?: string): string {
+    const normalizedAppId = appId?.trim().toLowerCase() || 'unknown';
+
+    // Handle well-known app IDs
+    switch (normalizedAppId) {
+      case WELL_KNOWN_APP_IDS.TERMINAL:
+        return this.deriveTerminalStreamId(sessionId, windowId);
+
+      case WELL_KNOWN_APP_IDS.DESKTOP: {
+        // windowId is displayId for desktop
+        const displayId = windowId || '1';
+        return `${sessionId}:desktop:display${sanitizeStreamId(displayId)}`;
+      }
+
+      default:
+        // Native app (including browsers) - use bundle ID and optional window ID
+        return this.deriveDesktopStreamId(sessionId, {
+          appId: appId,
+          windowId: windowId,
+        });
+    }
+  }
+
   static deriveDesktopStreamId(
     sessionId: string,
     payload: Record<string, unknown> | undefined
@@ -29,7 +66,7 @@ export class LiveStreamStreamIdService {
         ? (metadata.desktopAppleBundleId as string)
         : undefined) ||
       (typeof payload?.appBundleId === 'string' ? (payload.appBundleId as string) : undefined) ||
-      (typeof payload?.bundleId === 'string' ? (payload.bundleId as string) : undefined) ||
+      (typeof payload?.appId === 'string' ? (payload.appId as string) : undefined) ||
       null;
 
     const streamMode =
@@ -86,16 +123,16 @@ export class LiveStreamStreamIdService {
 
   static deriveBrowserStreamId(
     sessionId: string,
-    options?: { browserId?: string | null; metadata?: Record<string, unknown> | null }
+    options?: { windowId?: string | null; metadata?: Record<string, unknown> | null }
   ): string {
     const metadata = options?.metadata;
     const candidate =
-      options?.browserId ??
-      (metadata && typeof metadata.browserId === 'string'
-        ? (metadata.browserId as string)
+      options?.windowId ??
+      (metadata && typeof metadata.windowId === 'string'
+        ? (metadata.windowId as string)
         : undefined) ??
-      (metadata && typeof (metadata as any).browser_id === 'string'
-        ? ((metadata as any).browser_id as string)
+      (metadata && typeof (metadata as any).windowId === 'string'
+        ? ((metadata as any).windowId as string)
         : undefined) ??
       'default';
 
@@ -108,10 +145,10 @@ export class LiveStreamStreamIdService {
     return `${sessionId}:browser:${sanitized}`;
   }
 
-  static deriveTerminalStreamId(sessionId: string, terminalId?: string | null): string {
+  static deriveTerminalStreamId(sessionId: string, windowId?: string | null): string {
     const normalized =
-      typeof terminalId === 'string' && terminalId.trim().length > 0
-        ? terminalId.trim()
+      typeof windowId === 'string' && windowId.trim().length > 0
+        ? windowId.trim()
         : 'default';
     const sanitized = sanitizeStreamId(normalized);
     return `${sessionId}:terminal:${sanitized}`;

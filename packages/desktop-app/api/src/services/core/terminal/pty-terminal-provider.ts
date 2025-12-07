@@ -88,7 +88,7 @@ export class PtyTerminalProvider implements ITerminalProvider {
       }
 
       // Write to terminal
-      this.terminalService.writeToTerminal(session.terminalId, text);
+      this.terminalService.writeToTerminal(session.windowId, text);
 
       return { success: true, typedText: text };
     } catch (error) {
@@ -110,7 +110,7 @@ export class PtyTerminalProvider implements ITerminalProvider {
       }
 
       // Get backlog from terminal service
-      let content = this.terminalService.getTerminalBacklog(session.terminalId) || '';
+      let content = this.terminalService.getTerminalBacklog(session.windowId) || '';
 
       // Apply line limit if specified
       if (options?.maxLines && options.maxLines > 0) {
@@ -183,7 +183,7 @@ export class PtyTerminalProvider implements ITerminalProvider {
   // Helper methods
 
   /**
-   * Find a session by sessionId or terminalId
+   * Find a session by sessionId or windowId
    */
   private findSessionById(id: string): TerminalSession | null {
     const direct = this.terminalService.getSession(id);
@@ -197,11 +197,11 @@ export class PtyTerminalProvider implements ITerminalProvider {
   private sessionToInfo(session: TerminalSession): TerminalSessionInfo {
     return {
       sessionId: session.sessionId,
-      terminalId: session.terminalId,
+      windowId: session.windowId,
       isActive: session.isActive,
       workingDirectory: session.workingDirectory,
       shell: session.shell,
-      title: session.terminalId, // PTY doesn't have window titles
+      title: session.windowId, // PTY doesn't have window titles
       createdAt: session.createdAt,
       lastActivity: session.lastActivity,
       providerType: 'pty',
@@ -226,7 +226,7 @@ export class PtyTerminalProvider implements ITerminalProvider {
       }
 
       const result = await this.terminalService.executeCommandInTerminal(
-        session.terminalId,
+        session.windowId,
         command,
         undefined,
         session.sessionId
@@ -256,7 +256,7 @@ export class PtyTerminalProvider implements ITerminalProvider {
     }
 
     try {
-      const history = this.terminalService.getSessionHistory(session.terminalId);
+      const history = this.terminalService.getSessionHistory(session.windowId);
       return history.map(entry => {
         const timestamp: Date = new Date(entry.timestamp);
         return {

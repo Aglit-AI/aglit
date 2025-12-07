@@ -37,12 +37,16 @@ import { CreateChatTool } from './tools/create-chat-tool';
 import { CreateChatsTool } from './tools/create-chats-tool';
 import { CreateOrUpdateTaskTool } from './tools/create-or-update-task';
 import { DeleteTaskTool } from './tools/delete-task-tool';
+import { ExecuteToolTool } from './tools/execute-tool';
+import { ExecuteToolsTool } from './tools/execute-tools';
 import { ListTasksTool } from './tools/list-tasks-tool';
+import { ListToolNamesTool } from './tools/list-tool-names';
 import { MarkTodoDoneTool } from './tools/mark-todo-done';
 import { SpeakTool } from './tools/speak-tool';
 import { ViewTaskTool } from './tools/view-task-tool';
 import { ViewTodosTool } from './tools/view-todos';
 import { WaitTool } from './tools/wait-tool';
+import type { ToolsProviderService } from '../../tools-provider-service';
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 
 /**
@@ -68,18 +72,27 @@ const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 export class SystemToolsProvider {
   name = 'System';
   requiresAuth = false;
+  // System runtime tools (used by agents at runtime)
+  private listToolsTool: ListToolNamesTool;
+  private executeToolTool: ExecuteToolTool;
+  private executeToolsTool: ExecuteToolsTool;
   private speakTool: SpeakTool;
-  private createChatTool: CreateChatTool;
-  private createChatsTool: CreateChatsTool;
   private waitTool: WaitTool;
-  private listTasksTool: ListTasksTool;
-  private viewTaskTool: ViewTaskTool;
-  private createOrUpdateTaskTool: CreateOrUpdateTaskTool;
-  private deleteTaskTool: DeleteTaskTool;
   // Todo tools
   private addTodosTool: AddTodosTool;
   private markTodoDoneTool: MarkTodoDoneTool;
   private viewTodosTool: ViewTodosTool;
+
+  // Builder tools (for creating/managing agents, tools, tasks, chats)
+  private createChatTool: CreateChatTool;
+  private createChatsTool: CreateChatsTool;
+  private listTasksTool: ListTasksTool;
+  private viewTaskTool: ViewTaskTool;
+  private createOrUpdateTaskTool: CreateOrUpdateTaskTool;
+  private deleteTaskTool: DeleteTaskTool;
+
+  // ToolsProviderService for list_tools
+  private toolsProviderService?: ToolsProviderService;
 
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
@@ -91,7 +104,18 @@ export class SystemToolsProvider {
     @inject(ChatHistoryService) private readonly chatHistoryService: ChatHistoryService,
     @inject(SessionTodoService) private readonly sessionTodoService: SessionTodoService
   ) {
+    // System runtime tools
+    this.listToolsTool = new ListToolNamesTool();
+    this.executeToolTool = new ExecuteToolTool();
+    this.executeToolsTool = new ExecuteToolsTool();
     this.speakTool = new SpeakTool();
+    this.waitTool = new WaitTool();
+    // Todo tools
+    this.addTodosTool = new AddTodosTool(this.sessionTodoService);
+    this.markTodoDoneTool = new MarkTodoDoneTool(this.sessionTodoService);
+    this.viewTodosTool = new ViewTodosTool(this.sessionTodoService);
+
+    // Builder tools
     this.createChatTool = new CreateChatTool(
       this.agentService,
       this.sessionManager,
@@ -102,24 +126,41 @@ export class SystemToolsProvider {
       this.sessionManager,
       this.sessionOrchestrator
     );
-    this.waitTool = new WaitTool();
     this.listTasksTool = new ListTasksTool(this.taskService);
     this.viewTaskTool = new ViewTaskTool(this.taskService);
     this.createOrUpdateTaskTool = new CreateOrUpdateTaskTool(this.taskService);
     this.deleteTaskTool = new DeleteTaskTool(this.taskService);
-    // Initialize todo tools
-    this.addTodosTool = new AddTodosTool(this.sessionTodoService);
-    this.markTodoDoneTool = new MarkTodoDoneTool(this.sessionTodoService);
-    this.viewTodosTool = new ViewTodosTool(this.sessionTodoService);
+  }
+
+  /**
+   * Update the ToolsProviderService reference for list_tools
+   * Called by FirstPartyToolsProviderService after initialization
+   */
+  public setToolsProviderService(service: ToolsProviderService): void {
+    this.toolsProviderService = service;
+    this.listToolsTool.setDependencies?.(service, undefined, undefined, undefined, undefined);
   }
 
   getTools(): ProviderTool[] {
+    // System runtime tools (these are the core tools agents use at runtime)
+    const systemRuntimeTools = [
+      this.listToolsTool,
+      this.executeToolTool,
+      this.executeToolsTool,
+      this.speakTool,
+      this.waitTool,
+    ].map(tool => this.toProviderTool(tool));
+
+    // Builder tools (for creating/managing things) - categorized as 'Builder'
     const taskTools = [
       this.listTasksTool,
       this.viewTaskTool,
       this.createOrUpdateTaskTool,
       this.deleteTaskTool,
-    ].map(tool => this.toProviderTool(tool));
+    ].map(tool => ({
+      ...this.toProviderTool(tool),
+      categories: ['Builder'],
+    }));
 
     const finalizeTool: ProviderTool = {
       id: 'p1_system_finalize_task',
@@ -185,38 +226,25 @@ export class SystemToolsProvider {
       },
     };
 
-    // Todo tools
+    // Todo tools (system runtime)
     const todoTools = [this.addTodosTool, this.markTodoDoneTool, this.viewTodosTool].map(tool =>
       this.toProviderTool(tool)
     );
 
+    // Builder tools for creating chats
+    const chatBuilderTools = [
+      { ...this.toProviderTool(this.createChatTool), categories: ['Builder'] },
+      { ...this.toProviderTool(this.createChatsTool), categories: ['Builder'] },
+    ];
+
     const tools: ProviderTool[] = [
-      ...taskTools,
+      // System runtime tools first
+      ...systemRuntimeTools,
       ...todoTools,
-      this.toProviderTool(this.createChatTool),
-      this.toProviderTool(this.createChatsTool),
-      {
-        id: this.speakTool.id,
-        name: this.speakTool.name,
-        displayName: 'Speak (TTS)',
-        description: this.speakTool.description,
-        shortDescription: this.speakTool.shortDescription,
-        categories: this.speakTool.categories,
-        providerId: 'p1',
-        providerType: 'p1',
-        providerName: 'system',
-        requiresAuth: false,
-        inputSchema: this.speakTool.inputSchema,
-        outputSchema: {
-          type: 'object',
-          properties: {
-            success: { type: 'boolean' },
-            message: { type: 'string' },
-          },
-        },
-      },
       finalizeTool,
-      this.toProviderTool(this.waitTool),
+      // Builder tools
+      ...taskTools,
+      ...chatBuilderTools,
     ];
 
     return tools.map(tool => {
@@ -236,6 +264,19 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     switch (toolName) {
+      // ────────────────────────────────────────────
+      // SYSTEM RUNTIME TOOLS
+      // ────────────────────────────────────────────
+      case 'p1_system_list_tools':
+      case 'p1_system_list_tool_names': // Legacy alias
+        return this.listToolsTool.execute(args, context);
+
+      case 'p1_system_execute_tool':
+        return this.executeToolTool.execute(args, context);
+
+      case 'p1_system_execute_tools':
+        return this.executeToolsTool.execute(args, context);
+
       case 'p1_system_get_system_prompt':
         return this.getSystemPrompt(args, context);
 
@@ -246,6 +287,9 @@ export class SystemToolsProvider {
       case 'submit_feedback': // Legacy alias
         return this.finalizeTask(args, context);
 
+      // ────────────────────────────────────────────
+      // BUILDER TOOLS
+      // ────────────────────────────────────────────
       case 'p1_system_list_tasks':
         return this.listTasksTool.execute(args, context);
 

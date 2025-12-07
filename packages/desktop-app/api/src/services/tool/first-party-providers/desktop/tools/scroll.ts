@@ -27,7 +27,7 @@ export class DesktopScrollTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Scroll within the specified application window (no focus change required). Set bundleId to "desktop" to perform raw desktop scrolling using screen coordinates.';
+    return 'Scroll within the specified application window (no focus change required). Set appId to "desktop" to perform raw desktop scrolling using screen coordinates.';
   }
 
   get shortDescription(): string {
@@ -72,7 +72,7 @@ export class DesktopScrollTool extends BaseDesktopTool {
           description:
             'Optional Y coordinate where to perform scroll (defaults to current mouse position)',
         },
-        bundleId: {
+        appId: {
           type: 'string',
           description:
             'Bundle ID of the target application (e.g., "com.apple.Safari"). Use "desktop" to scroll directly on the macOS desktop or modal dialogs.',
@@ -80,10 +80,10 @@ export class DesktopScrollTool extends BaseDesktopTool {
         windowId: {
           type: 'number',
           description:
-            'Window ID to target for scrolling. Required unless bundleId is "desktop".',
+            'Window ID to target for scrolling. Required unless appId is "desktop".',
         },
       },
-      required: ['direction', 'bundleId'],
+      required: ['direction', 'appId'],
     };
   }
 
@@ -106,11 +106,11 @@ export class DesktopScrollTool extends BaseDesktopTool {
       throw new Error('y must be a non-negative number');
     }
 
-    if (!args.bundleId || typeof args.bundleId !== 'string' || args.bundleId.trim().length === 0) {
-      throw new Error('bundleId is required and must be a string');
+    if (!args.appId || typeof args.appId !== 'string' || args.appId.trim().length === 0) {
+      throw new Error('appId is required and must be a string');
     }
 
-    const normalizedBundleId = args.bundleId.trim().toLowerCase();
+    const normalizedBundleId = args.appId.trim().toLowerCase();
     const isDesktopTarget = normalizedBundleId === 'desktop';
     const normalizedWindowId = this.normalizeWindowId(args.windowId);
     if (!isDesktopTarget) {
@@ -134,8 +134,8 @@ export class DesktopScrollTool extends BaseDesktopTool {
       const amount = args.amount || 100;
       const x = args.x;
       const y = args.y;
-      const bundleId = args.bundleId.trim();
-      const normalizedBundleId = bundleId.toLowerCase();
+      const appId = args.appId.trim();
+      const normalizedBundleId = appId.toLowerCase();
       const isDesktopTarget = normalizedBundleId === 'desktop';
 
       if (isDesktopTarget) {
@@ -153,11 +153,11 @@ export class DesktopScrollTool extends BaseDesktopTool {
       if (normalizedWindowId === undefined) {
         throw new Error('windowId is required and must be a valid window identifier');
       }
-      const targetWindow = await this.desktopService.getWindowById(normalizedWindowId, bundleId);
+      const targetWindow = await this.desktopService.getWindowById(normalizedWindowId, appId);
       const windowId = normalizedWindowId;
       if (!targetWindow) {
         return this.formatErrorResult(ERROR_MESSAGES.WINDOW_NOT_FOUND, {
-          bundleId,
+          appId,
           windowId,
         });
       }
@@ -221,9 +221,9 @@ export class DesktopScrollTool extends BaseDesktopTool {
       }
 
       // Capture app frame after scroll
-      const appName = await this.getAppNameFromBundleId(bundleId);
+      const appName = await this.getAppNameFromBundleId(appId);
       await this.captureAppFrameAfterAction(context, {
-        bundleId,
+        appId,
         windowId,
         appName,
         windowName: targetWindow?.title,
@@ -250,7 +250,7 @@ export class DesktopScrollTool extends BaseDesktopTool {
         {
           action: 'scroll',
           source,
-          bundleId,
+          appId,
           windowId,
           inputMode,
         }
@@ -326,7 +326,7 @@ export class DesktopScrollTool extends BaseDesktopTool {
         x,
         y,
         method,
-        bundleId: 'desktop',
+        appId: 'desktop',
         desktopAppleBundleId: 'desktop',
         timestamp: new Date().toISOString(),
       },
@@ -336,7 +336,7 @@ export class DesktopScrollTool extends BaseDesktopTool {
         amount,
         source,
         toolReason,
-        bundleId: 'desktop',
+        appId: 'desktop',
         desktopAppleBundleId: 'desktop',
         displayId: resolvedDisplayId,
         display: resolvedDisplayId,

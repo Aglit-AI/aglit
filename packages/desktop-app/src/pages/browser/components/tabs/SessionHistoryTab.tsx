@@ -146,12 +146,20 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
           setLoading(true);
         }
 
+        console.log(`[SessionHistoryTab] Loading sessions for profile: ${item.id}`);
+
         // Try to get real browser session data from the browser service
         try {
           const response = await api.call<{ sessions: any[] }>({
             method: 'GET',
             path: `/browser-profiles/${item.id}/sessions`,
           });
+
+          console.log(
+            `[SessionHistoryTab] API response for ${item.id}:`,
+            response?.sessions?.length ?? 0,
+            'sessions'
+          );
 
           if (response.sessions) {
             const sessionEntries: SessionHistoryEntry[] = response.sessions.map((session: any) => {
@@ -202,10 +210,14 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
               };
             });
 
+            console.log(
+              `[SessionHistoryTab] Setting ${sessionEntries.length} sessions for ${item.id}`
+            );
             setSessions(sessionEntries);
             return;
           }
         } catch (error) {
+          console.error('[SessionHistoryTab] API call failed:', error);
           console.log('Browser session endpoint not available, using fallback data');
         }
 
@@ -254,8 +266,14 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
   );
 
   useEffect(() => {
+    console.log(`[SessionHistoryTab] useEffect triggered, loading sessions for ${item.id}`);
     void loadSessionHistory();
   }, [loadSessionHistory]); // Reload when profile changes or becomes active
+
+  // Debug: Log sessions state when it changes
+  useEffect(() => {
+    console.log(`[SessionHistoryTab] Sessions state updated: ${sessions.length} sessions`);
+  }, [sessions]);
 
   useEffect(() => {
     if (!item.isActive) {
@@ -274,23 +292,12 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
   const handleCloseAllBrowsers = async () => {
     try {
       setIsClosingAll(true);
-      console.log('Closing all browser sessions...');
+      console.log(`Closing all browser sessions for profile ${item.id}...`);
 
-      // Root Agent ID: root-agent
+      // Close browser resources for this profile
       await api.call({
-        method: 'POST',
-        path: '/agents/root-agent/tools/execute',
-        body: {
-          params: {
-            name: 'p1_desktop_close',
-            arguments: {
-              bundleId: 'browser',
-              closeAll: true,
-              x_aglit_ai_tool_reason:
-                'User requested to close all browser sessions from session history',
-            },
-          },
-        },
+        method: 'DELETE',
+        path: `/browser-profiles/${encodeURIComponent(item.id)}/resources`,
       });
 
       console.log('✅ All browser sessions closed successfully');
@@ -418,6 +425,9 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                   <div className="space-y-3">
                     {folderSessions.map(session => {
                       const hasRecording = Boolean(session.recordingPath);
+                      const resolvedThumbnail = session.thumbnailPath
+                        ? (resolveSessionAssetSrc([session.thumbnailPath]) ?? session.thumbnailPath)
+                        : null;
 
                       return (
                         <article
@@ -439,15 +449,35 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                           className={`flex flex-col gap-4 rounded-xl border border-neutral-200/70 bg-white/80 p-4 shadow-sm transition-colors dark:border-slate-700/70 dark:bg-slate-900/70 sm:flex-row sm:items-center sm:justify-between ${hasRecording ? 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400 hover:border-sky-300 hover:shadow-md dark:hover:border-sky-500/40' : ''}`}
                         >
                           <div className="flex flex-1 items-start gap-3">
-                            <div
-                              className={`flex h-10 w-10 items-center justify-center rounded-xl ${
-                                session.status === 'active'
-                                  ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300'
-                                  : 'bg-neutral-100 text-neutral-600 dark:bg-slate-800 dark:text-slate-300'
-                              }`}
-                            >
-                              <Globe className="h-5 w-5" />
-                            </div>
+                            {resolvedThumbnail ? (
+                              <div className="relative h-16 w-24 flex-shrink-0 overflow-hidden rounded-lg border border-neutral-200/60 bg-neutral-100 dark:border-slate-700/60 dark:bg-slate-800">
+                                <img
+                                  src={resolvedThumbnail}
+                                  alt="Session preview"
+                                  className="h-full w-full object-cover"
+                                  onError={e => {
+                                    // Hide broken images
+                                    (e.target as HTMLImageElement).style.display = 'none';
+                                  }}
+                                />
+                                {session.status === 'active' && (
+                                  <div className="absolute bottom-1 right-1 flex items-center gap-1 rounded bg-emerald-500/90 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
+                                    Live
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <div
+                                className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+                                  session.status === 'active'
+                                    ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300'
+                                    : 'bg-neutral-100 text-neutral-600 dark:bg-slate-800 dark:text-slate-300'
+                                }`}
+                              >
+                                <Globe className="h-5 w-5" />
+                              </div>
+                            )}
 
                             <div className="min-w-0 space-y-1">
                               <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-neutral-800 dark:text-neutral-100">

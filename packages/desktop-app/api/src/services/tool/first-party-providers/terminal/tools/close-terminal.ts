@@ -1,13 +1,13 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import {
-  augmentResultWithTerminalHistory,
-  resolveTerminalIdSelection,
+    augmentResultWithTerminalHistory,
+    resolveTerminalIdSelection,
 } from '../terminal-history-service';
 import {
-  annotateTerminalToolResult,
-  applyTerminalReasonMetadata,
-  extractReasonFromArgs,
+    annotateTerminalToolResult,
+    applyTerminalReasonMetadata,
+    extractReasonFromArgs,
 } from './terminal-tool-utils';
 
 export class CloseTerminalTool {
@@ -52,10 +52,10 @@ export class CloseTerminalTool {
           description:
             'Brief explanation for why this terminal is being closed. Displayed in the live stream footer.',
         },
-        terminal_id: {
+        windowId: {
           type: 'string',
           description:
-            'Target terminal ID. Provide the terminalId returned by `open_terminal`. If omitted, the most recently opened terminal for this conversation is used.',
+            'Target terminal ID. Provide the windowId returned by `open_terminal`. If omitted, the most recently opened terminal for this conversation is used.',
         },
         close_all_for_session: {
           type: 'boolean',
@@ -76,11 +76,11 @@ export class CloseTerminalTool {
     if (!args || typeof args !== 'object') {
       throw new Error('Arguments must be an object.');
     }
-    if (args.terminal_id !== undefined && typeof args.terminal_id !== 'string') {
-      throw new Error('terminal_id must be a string when provided.');
+    if (args.windowId !== undefined && typeof args.windowId !== 'string') {
+      throw new Error('windowId must be a string when provided.');
     }
-    if (typeof args.terminal_id === 'string' && !args.terminal_id.trim()) {
-      throw new Error('terminal_id cannot be an empty string.');
+    if (typeof args.windowId === 'string' && !args.windowId.trim()) {
+      throw new Error('windowId cannot be an empty string.');
     }
   }
 
@@ -91,7 +91,7 @@ export class CloseTerminalTool {
   ): Promise<CallToolResult> {
     const conversationSessionId: string | undefined = context?.sessionId?.trim();
     let sessionId: string | undefined = conversationSessionId;
-    let terminalId: string | undefined;
+    let windowId: string | undefined;
     let resolvedTerminalId: string | undefined;
     let requestedTerminalId: string | undefined;
     let contextTerminalId: string | undefined;
@@ -124,7 +124,7 @@ export class CloseTerminalTool {
           await annotateTerminalToolResult({
             agentId: context?.agentId ?? args?.agentId,
             sessionId: targetSessionId,
-            terminalId: undefined,
+            windowId: undefined,
             toolResult: sessionResult,
             loggerPrefix: 'CloseTerminalTool',
           });
@@ -132,21 +132,21 @@ export class CloseTerminalTool {
         }
       }
 
-      if (typeof args?.terminal_id === 'string' && args.terminal_id.trim().length > 0) {
-        requestedTerminalId = args.terminal_id.trim();
-        terminalId = requestedTerminalId;
+      if (typeof args?.windowId === 'string' && args.windowId.trim().length > 0) {
+        requestedTerminalId = args.windowId.trim();
+        windowId = requestedTerminalId;
       }
 
-      if (!terminalId && context?.terminalId) {
-        const trimmed = context.terminalId.trim();
+      if (!windowId && context?.windowId) {
+        const trimmed = context.windowId.trim();
         if (trimmed.length > 0) {
-          terminalId = trimmed;
+          windowId = trimmed;
         }
       }
 
       contextTerminalId =
-        typeof context?.terminalId === 'string' && context.terminalId.trim().length > 0
-          ? context.terminalId.trim()
+        typeof context?.windowId === 'string' && context.windowId.trim().length > 0
+          ? context.windowId.trim()
           : undefined;
 
       resolvedTerminalId = resolveTerminalIdSelection(terminalService, {
@@ -200,7 +200,7 @@ No action needed - the session is already unavailable.`,
           isError: false,
           _meta: {
             sessionId,
-            terminalId: resolvedTerminalId,
+            windowId: resolvedTerminalId,
             alreadyClosed: true,
             action: 'close_terminal',
             reason,
@@ -214,7 +214,7 @@ No action needed - the session is already unavailable.`,
       // Capture session info before closing
       const sessionInfo = {
         sessionId: session.sessionId,
-        terminalId: session.terminalId,
+        windowId: session.windowId,
         workingDirectory: session.workingDirectory,
         shell: session.shell,
         executionMode: session.executionMode,
@@ -249,7 +249,7 @@ To start a new terminal session, use \`open_terminal\`.`,
         isError: false,
         _meta: {
           sessionId,
-          terminalId: resolvedTerminalId,
+          windowId: resolvedTerminalId,
           sessionClosed: true,
           sessionInfo,
           timestamp: new Date().toISOString(),
@@ -271,7 +271,7 @@ To start a new terminal session, use \`open_terminal\`.`,
       await annotateTerminalToolResult({
         agentId: context?.agentId ?? session.agentId,
         sessionId,
-        terminalId: resolvedTerminalId,
+        windowId: resolvedTerminalId,
         toolResult: augmentedResult,
         loggerPrefix: 'CloseTerminalTool',
       });
@@ -322,7 +322,7 @@ The session may still be removed from active sessions despite the error.`,
           error: error.message,
           toolName: 'close_terminal',
           sessionId,
-          terminalId: resolvedTerminalId ?? requestedTerminalId ?? contextTerminalId ?? 'default',
+          windowId: resolvedTerminalId ?? requestedTerminalId ?? contextTerminalId ?? 'default',
           pendingOperationsError: isPendingOperationsError,
           action: 'close_terminal',
           reason,

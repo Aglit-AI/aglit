@@ -4,7 +4,7 @@ import type { DesktopCaptureTarget, EnumeratedWindow } from './window-management
 import { WindowManagementService } from './window-management-service';
 
 interface ResolveCaptureTargetParams {
-  bundleId: string;
+  appId: string;
   appName: string;
   candidateWindowIds?: Array<string | number | null | undefined>;
   forceRefresh?: boolean;
@@ -25,7 +25,7 @@ export class WindowSelectionService {
   async resolveCaptureTarget(
     params: ResolveCaptureTargetParams
   ): Promise<DesktopCaptureTarget | null> {
-    const { bundleId, appName, candidateWindowIds = [], forceRefresh = false } = params;
+    const { appId, appName, candidateWindowIds = [], forceRefresh = false } = params;
 
     for (const candidate of this.expandWindowIdentifiers(candidateWindowIds)) {
       if (!candidate) {
@@ -34,7 +34,7 @@ export class WindowSelectionService {
       try {
         const info = await this.windowManager.getWindowById(candidate);
         if (info) {
-          return this.toCaptureTarget(info, bundleId, appName);
+          return this.toCaptureTarget(info, appId, appName);
         }
         if (!forceRefresh) {
           // If we're not forcing a refresh and the lookup failed, avoid pounding the
@@ -47,7 +47,7 @@ export class WindowSelectionService {
     }
 
     try {
-      const windows = await this.windowManager.enumerateWindows({ bundleId });
+      const windows = await this.windowManager.enumerateWindows({ appId });
       if (!windows.length) {
         return null;
       }
@@ -58,7 +58,7 @@ export class WindowSelectionService {
       if (!preferred) {
         return null;
       }
-      return this.toCaptureTarget(preferred, bundleId, appName);
+      return this.toCaptureTarget(preferred, appId, appName);
     } catch (error) {
       console.warn('[WindowSelectionService] Failed to enumerate windows:', error);
       return null;
@@ -115,7 +115,7 @@ export class WindowSelectionService {
     fallbackBundleId: string,
     fallbackAppName: string
   ): DesktopCaptureTarget {
-    const appId = windowInfo.bundleId || fallbackBundleId;
+    const appId = windowInfo.appId || fallbackBundleId;
     const appName = windowInfo.appName || fallbackAppName;
     return {
       appId,

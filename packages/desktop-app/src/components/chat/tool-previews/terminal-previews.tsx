@@ -7,7 +7,7 @@ import { CodePreview } from '../live-stream/CodePreview';
 interface TerminalCommandPreviewProps {
   command?: string;
   output?: string;
-  terminalId?: string;
+  windowId?: string;
 }
 
 // Helper to normalize terminal output by converting carriage returns to newlines
@@ -34,7 +34,7 @@ const normalizeTerminalOutput = (output: string): string => {
 };
 
 export const TerminalCommandPreview = memo(
-  ({ command, output, terminalId }: TerminalCommandPreviewProps) => {
+  ({ command, output, windowId }: TerminalCommandPreviewProps) => {
     const normalizedCommand = useMemo(
       () => (command ? normalizeTerminalOutput(command) : undefined),
       [command]
@@ -47,12 +47,12 @@ export const TerminalCommandPreview = memo(
 
     return (
       <div className="space-y-3">
-        {terminalId && (
+        {windowId && (
           <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
             <div className="flex items-center gap-2">
               <span className="text-slate-500">Terminal:</span>
               <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 font-mono text-[11px]">
-                {terminalId}
+                {windowId}
               </code>
             </div>
           </div>
@@ -127,11 +127,11 @@ TerminalOpenPreview.displayName = 'TerminalOpenPreview';
 interface TerminalSnapshotPreviewProps {
   reason?: string;
   commandCount?: number;
-  terminalId?: string;
+  windowId?: string;
 }
 
 export const TerminalSnapshotPreview = memo(
-  ({ reason, commandCount, terminalId }: TerminalSnapshotPreviewProps) => (
+  ({ reason, commandCount, windowId }: TerminalSnapshotPreviewProps) => (
     <div className="space-y-3">
       <div className="flex items-center gap-2 text-violet-300">
         <Camera size={16} />
@@ -139,11 +139,11 @@ export const TerminalSnapshotPreview = memo(
       </div>
       {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
       <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-        {terminalId && (
+        {windowId && (
           <div className="flex items-center gap-2 text-sm">
             <span className="text-slate-500">Terminal:</span>
             <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
-              {terminalId}
+              {windowId}
             </code>
           </div>
         )}

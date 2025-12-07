@@ -25,7 +25,7 @@ interface StartDownloadOptions {
   fileName?: string;
   agentId: string;
   sessionId: string;
-  browserId?: string;
+  windowId?: string;
   reason?: string;
   page: any; // Playwright Page
 }

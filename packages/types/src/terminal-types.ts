@@ -159,7 +159,7 @@ export interface CloseTerminalSessionResponse {
 export interface TerminalProfileLaunchStreamInfo {
   sessionId?: string;
   streamId?: string;
-  terminalId?: string;
+  windowId?: string;
 }
 
 export interface TerminalProfileLaunchSession extends TerminalProfileLaunchStreamInfo {
@@ -171,7 +171,7 @@ export interface TerminalProfileLaunchSession extends TerminalProfileLaunchStrea
 
 export interface TerminalProfileLaunchStats {
   sessionId?: string;
-  terminalId?: string;
+  windowId?: string;
   agentId?: string;
   executionMode?: 'container' | 'unrestricted';
   createdAt?: string | Date;

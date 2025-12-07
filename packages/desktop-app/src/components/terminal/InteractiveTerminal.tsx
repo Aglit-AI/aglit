@@ -87,7 +87,7 @@ export function InteractiveTerminal({
 
   const sessionId = session?.sessionId ?? '';
   const streamId = session?.streamId ?? '';
-  const terminalId = session?.terminalSessionId ?? sessionId;
+  const windowId = session?.terminalSessionId ?? sessionId;
 
   const resolvedMetadata = useMemo<Record<string, unknown> | null>(() => {
     const base: Record<string, unknown> =
@@ -105,7 +105,7 @@ export function InteractiveTerminal({
 
   // Use standalone stream for terminals without agent tracking
   const standaloneState = useStandaloneTerminalStream({
-    terminalId: isStandalone ? terminalId : null,
+    windowId: isStandalone ? windowId : null,
     enabled: isStandalone && Boolean(session),
   });
 
@@ -114,7 +114,7 @@ export function InteractiveTerminal({
   const regularState = useTerminalStream({
     sessionId,
     streamId,
-    terminalSessionId: terminalId,
+    terminalSessionId: windowId,
     metadata: resolvedMetadata ?? undefined,
     enabled: !isStandalone && Boolean(session),
     agentId: resolvedAgentId,

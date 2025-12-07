@@ -37,20 +37,28 @@ export type ProviderTool = MCPTool & {
  * so existing tools can continue to function without modification.
  */
 export type ToolExecutionContext = {
+  /** Unique ID for this specific tool execution */
+  id: string;
+  /** Session ID this execution belongs to */
   sessionId?: string;
-  terminalId?: string;
-  browserId?: string;
+  /** Window ID for desktop/browser context */
+  windowId?: string;
+  /** Agent ID that initiated this execution */
   agentId?: string;
+  /** Additional tool context from agent configuration */
   toolContext?: AgentToolContext;
+  /** Callback for streaming updates during execution */
   streamUpdate?: (type: string, data: any) => void;
+  /** Selected Codex agent configuration */
   selectedCodexAgent?: any;
+  /** Codex session configuration */
   codexSessionConfig?: any;
   /** Optional timeout (ms) for tooling that supports early cancellation */
   timeoutMs?: number;
   /** Optional abort signal for cooperative cancellation */
   abortSignal?: AbortSignal;
   /** Human-readable display name of the tool being executed */
-  toolDisplayName?: string;
+  displayName?: string;
   /** Tool ID being executed */
   toolId?: string;
   /** Provider used for this session (e.g., 'claude', 'codex', 'gemini') */

@@ -10,16 +10,23 @@ import { AgentManagementService } from '../agent/agent-management-service';
 import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 
 /**
- * Metadata extracted from tool execution result that indicates a window/app
- * should have live streaming started.
+ * Unified streaming target using appId/windowId model.
+ *
+ * appId values:
+ * - Native apps (headed): bundle ID (e.g., 'com.google.Chrome', 'com.apple.Terminal')
+ * - Headless PTY terminals: 'terminal' (well-known)
+ * - Full desktop capture: 'desktop' (well-known)
+ *
+ * windowId values:
+ * - Native apps: CGWindowNumber or browserId
+ * - Headless terminals: terminalSessionId
+ * - Desktop: displayId
  */
 interface StreamingTarget {
-  type: 'browser' | 'app' | 'desktop';
-  browserId?: string;
-  appId?: string;
-  bundleId?: string;
+  /** Bundle ID or well-known ID ('terminal', 'desktop') */
+  appId: string;
+  /** Window/instance identifier */
   windowId?: string;
-  displayId?: string | number;
 }
 
 /**
@@ -29,10 +36,24 @@ interface StreamingTarget {
  * This centralizes all streaming logic so individual tool providers
  * don't need to manually manage their own capture loops.
  */
+/**
+ * Before frame data captured before tool execution.
+ */
+interface BeforeFrameData {
+  path: string;
+  timestamp: number;
+  streamId: string;
+}
+
 @singleton()
 export class ToolExecutionStreamingInterceptor {
   private activeStreamKeys = new Set<string>();
   private agentDesktopAccessCache = new Map<string, boolean>();
+  /**
+   * Stores "before" frames captured before tool execution, keyed by toolExecutionId.
+   * These are used to show before/after comparisons in the UI.
+   */
+  private pendingBeforeFrames = new Map<string, BeforeFrameData>();
 
   private get desktopService(): DesktopService {
     return container.resolve(DesktopService);
@@ -75,7 +96,7 @@ export class ToolExecutionStreamingInterceptor {
     }
 
     // Check desktop access before starting desktop stream
-    if (target.type === 'desktop') {
+    if (target.appId === 'desktop') {
       const hasAccess = await this.checkDesktopAccess(context.agentId);
       if (!hasAccess) {
         console.log(
@@ -88,9 +109,17 @@ export class ToolExecutionStreamingInterceptor {
     // Start streaming before tool execution
     try {
       await this.ensureStreamingStarted(target, context);
+
+      // Capture the "before" frame for before/after comparison
+      if (context.id) {
+        const beforeFrame = this.captureCurrentFrame(target, context);
+        if (beforeFrame) {
+          this.pendingBeforeFrames.set(context.id, beforeFrame);
+        }
+      }
     } catch (error) {
       console.warn(
-        `[ToolExecutionStreamingInterceptor] Failed to pre-start streaming for ${target.type}:`,
+        `[ToolExecutionStreamingInterceptor] Failed to pre-start streaming for ${target.appId}:`,
         error
       );
     }
@@ -118,7 +147,7 @@ export class ToolExecutionStreamingInterceptor {
     }
 
     // Check desktop access before starting desktop stream
-    if (target.type === 'desktop') {
+    if (target.appId === 'desktop') {
       const hasAccess = await this.checkDesktopAccess(context.agentId);
       if (!hasAccess) {
         console.log(
@@ -133,7 +162,7 @@ export class ToolExecutionStreamingInterceptor {
       await this.ensureStreamingStarted(target, context);
     } catch (error) {
       console.warn(
-        `[ToolExecutionStreamingInterceptor] Failed to start streaming for ${target.type}:`,
+        `[ToolExecutionStreamingInterceptor] Failed to start streaming for ${target.appId}:`,
         error
       );
     }
@@ -178,32 +207,52 @@ export class ToolExecutionStreamingInterceptor {
 
   /**
    * Extract streaming target from tool args and context (before execution).
+   * Uses unified appId/windowId model.
    */
   private extractStreamingTargetFromArgs(
     toolId: string,
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): StreamingTarget | null {
-    // Check for browser target from args or context
-    const browserId = (args?.browserId as string) ?? context?.browserId;
-
-    if (browserId) {
+    // Check for browser tools - resolve actual bundle ID from window or use default Chrome
+    if (toolId.startsWith('p1_browser_')) {
+      const windowId =
+        (args?.windowId as string) ??
+        (args?.browserId as string) ??
+        context?.windowId;
+      // Browser appId will be resolved asynchronously in ensureStreamingStarted
+      // Use 'com.google.Chrome' as default; actual bundle ID will be resolved from windowId
       return {
-        type: 'browser',
-        browserId,
-        windowId: args?.windowId as string,
+        appId: 'com.google.Chrome', // Default, will be resolved from window if available
+        windowId,
       };
     }
 
-    // Check for app target from args or context
-    const appId = (args?.appId as string) ?? (args?.bundleId as string);
+    // Check for terminal tools (headless PTY)
+    const terminalId =
+      (args?.terminal_id as string) ??
+      (args?.terminalId as string);
+
+    if (terminalId || toolId.startsWith('p1_terminal_')) {
+      return {
+        appId: 'terminal',
+        windowId: terminalId ?? context?.windowId ?? undefined,
+      };
+    }
+
+    // Check for app/bundle target (native apps by their bundle ID)
+    const appId =
+      (args?.appId as string) ??
+      (args?.bundleId as string);
 
     if (appId) {
+      const windowId =
+        (args?.windowId as string) ??
+        (args?.browserId as string) ??
+        context?.windowId;
       return {
-        type: 'app',
         appId,
-        bundleId: appId,
-        windowId: args?.windowId as string,
+        windowId,
       };
     }
 
@@ -211,12 +260,78 @@ export class ToolExecutionStreamingInterceptor {
     const displayId = args?.displayId as string | number;
     if (displayId !== undefined) {
       return {
-        type: 'desktop',
-        displayId,
+        appId: 'desktop',
+        windowId: String(displayId),
       };
     }
 
     return null;
+  }
+
+  /**
+   * Capture the current (latest) frame from the stream for before/after comparison.
+   * Returns the frame data if available, null otherwise.
+   */
+  private captureCurrentFrame(
+    target: StreamingTarget,
+    context: ToolExecutionContext
+  ): BeforeFrameData | null {
+    const { sessionId, agentId } = context;
+    if (!sessionId || !agentId) {
+      return null;
+    }
+
+    try {
+      // Derive stream ID using unified method
+      const streamId = LiveStreamStreamIdService.deriveStreamId(
+        sessionId,
+        target.appId,
+        target.windowId
+      );
+
+      // Get stream state and find latest frame
+      const streamState = this.liveStreamController.getStreamState(agentId, sessionId);
+      const stream = streamState?.[streamId];
+
+      if (!stream || !Array.isArray(stream.frames) || stream.frames.length === 0) {
+        return null;
+      }
+
+      // Get the latest frame (last in array)
+      const latestFrame = stream.frames[stream.frames.length - 1];
+      if (!latestFrame) {
+        return null;
+      }
+
+      // Handle different frame types
+      if (latestFrame.type === 'visual' && latestFrame.path) {
+        return {
+          path: latestFrame.path,
+          timestamp: latestFrame.timestamp,
+          streamId,
+        };
+      }
+
+      if (latestFrame.type === 'terminal' && latestFrame.text) {
+        // For terminal frames, the path is the ANSI asset path
+        // Format: /session-assets/{agentId}/{sessionId}/terminal-assets/{terminalId}.ansi
+        const terminalId = target.windowId || streamId.split(':').pop() || 'default';
+        const ansiPath = `/session-assets/${agentId}/${sessionId}/terminal-assets/${terminalId}.ansi`;
+        return {
+          path: ansiPath,
+          timestamp: latestFrame.timestamp,
+          streamId,
+        };
+      }
+
+      return null;
+    } catch (error) {
+      console.warn(
+        '[ToolExecutionStreamingInterceptor] Failed to capture current frame:',
+        error
+      );
+      return null;
+    }
   }
 
   /**
@@ -233,20 +348,12 @@ export class ToolExecutionStreamingInterceptor {
     }
 
     try {
-      // Derive the stream ID based on target type
-      let streamId: string;
-      if (target.type === 'browser' && target.browserId) {
-        streamId = LiveStreamStreamIdService.deriveBrowserStreamId(sessionId, {
-          browserId: target.browserId,
-        });
-      } else if (target.type === 'app' && target.appId) {
-        streamId = LiveStreamStreamIdService.deriveDesktopStreamId(sessionId, {
-          bundleId: target.bundleId,
-          windowId: target.windowId,
-        });
-      } else {
-        return result;
-      }
+      // Derive stream ID using unified method
+      const streamId = LiveStreamStreamIdService.deriveStreamId(
+        sessionId,
+        target.appId,
+        target.windowId
+      );
 
       // Get stream state and find latest frame
       const streamState = this.liveStreamController.getStreamState(agentId, sessionId);
@@ -256,23 +363,52 @@ export class ToolExecutionStreamingInterceptor {
         return result;
       }
 
-      // Get the latest frame (last in array)
+      // Get the latest frame (last in array) - this is the "after" frame
       const latestFrame = stream.frames[stream.frames.length - 1];
-      if (!latestFrame || latestFrame.type !== 'visual' || !latestFrame.path) {
+      if (!latestFrame) {
         return result;
       }
 
-      // Augment the result with the latest frame in _meta
+      // Extract frame path based on frame type
+      let framePath: string | null = null;
+      if (latestFrame.type === 'visual' && latestFrame.path) {
+        framePath = latestFrame.path;
+      } else if (latestFrame.type === 'terminal' && latestFrame.text) {
+        // For terminal frames, use the ANSI asset path
+        const terminalId = target.windowId || streamId.split(':').pop() || 'default';
+        framePath = `/session-assets/${agentId}/${sessionId}/terminal-assets/${terminalId}.ansi`;
+      }
+
+      if (!framePath) {
+        return result;
+      }
+
+      // Get the "before" frame if we captured one
+      const beforeFrame = context.id
+        ? this.pendingBeforeFrames.get(context.id)
+        : null;
+
+      // Clean up the pending before frame
+      if (context.id) {
+        this.pendingBeforeFrames.delete(context.id);
+      }
+
+      const afterFrame = {
+        path: framePath,
+        timestamp: latestFrame.timestamp,
+        streamId,
+      };
+
+      // Augment the result with before/after frames in _meta
       const existingMeta = (result as any)._meta ?? {};
       return {
         ...result,
         _meta: {
           ...existingMeta,
-          latestFrame: {
-            path: latestFrame.path,
-            timestamp: latestFrame.timestamp,
-            streamId,
-          },
+          beforeFrame: beforeFrame ?? null,
+          afterFrame,
+          // Keep latestFrame for backwards compatibility (to be removed later)
+          latestFrame: afterFrame,
         },
       };
     } catch (error) {
@@ -287,6 +423,7 @@ export class ToolExecutionStreamingInterceptor {
 
   /**
    * Extract streaming target information from tool result metadata.
+   * Uses unified appId/windowId model - all tools should echo appId and windowId in metadata.
    */
   private extractStreamingTarget(
     toolId: string,
@@ -296,41 +433,56 @@ export class ToolExecutionStreamingInterceptor {
     const meta = (result as any)?._meta as Record<string, unknown> | undefined;
     const metadata = (result as any)?.metadata as Record<string, unknown> | undefined;
 
-    // Check for browser target
-    const browserId =
-      (meta?.browserId as string) ?? (metadata?.browserId as string) ?? context?.browserId;
-
-    if (browserId) {
-      return {
-        type: 'browser',
-        browserId,
-        windowId: (meta?.windowId as string) ?? (metadata?.windowId as string),
-      };
-    }
-
-    // Check for app target
+    // Primary: Check for appId/windowId in metadata (all tools should echo these)
     const appId =
       (meta?.appId as string) ??
       (metadata?.appId as string) ??
       (meta?.bundleId as string) ??
       (metadata?.bundleId as string);
 
+    const windowId =
+      (meta?.windowId as string) ??
+      (metadata?.windowId as string) ??
+      (meta?.browserId as string) ??
+      (metadata?.browserId as string) ??
+      context?.windowId;
+
     if (appId) {
       return {
-        type: 'app',
         appId,
-        bundleId: appId,
-        windowId: (meta?.windowId as string) ?? (metadata?.windowId as string),
+        windowId,
       };
     }
 
-    // Check for desktop/display target
+    // Fallback for browser tools: use Chrome bundle ID as default
+    if (toolId.startsWith('p1_browser_')) {
+      return {
+        appId: 'com.google.Chrome',
+        windowId,
+      };
+    }
+
+    // Fallback for terminal tools
+    const terminalId =
+      (meta?.terminalId as string) ??
+      (metadata?.terminalId as string) ??
+      (meta?.terminal_id as string) ??
+      (metadata?.terminal_id as string);
+
+    if (terminalId || toolId.startsWith('p1_terminal_')) {
+      return {
+        appId: 'terminal',
+        windowId: terminalId ?? windowId ?? undefined,
+      };
+    }
+
+    // Fallback for desktop/display target
     const displayId =
       (meta?.displayId as string | number) ?? (metadata?.displayId as string | number);
     if (displayId !== undefined) {
       return {
-        type: 'desktop',
-        displayId,
+        appId: 'desktop',
+        windowId: String(displayId),
       };
     }
 
@@ -349,86 +501,36 @@ export class ToolExecutionStreamingInterceptor {
       return;
     }
 
-    const streamKey = this.deriveStreamKey(target, sessionId);
+    const streamKey = LiveStreamStreamIdService.deriveStreamId(
+      sessionId,
+      target.appId,
+      target.windowId
+    );
     if (this.activeStreamKeys.has(streamKey)) {
       // Already streaming this target
       return;
     }
 
-    switch (target.type) {
-      case 'browser':
-        await this.startBrowserStreaming(target, sessionId, agentId);
-        break;
-      case 'app':
-        await this.startAppStreaming(target, sessionId, agentId);
-        break;
-      case 'desktop':
-        // Desktop streaming is handled by ensureDefaultDesktopStream
-        // No action needed here
-        break;
+    // Start streaming based on appId type
+    const normalizedAppId = target.appId.toLowerCase();
+
+    if (normalizedAppId === 'terminal') {
+      // Terminal streams are managed by the terminal automation service
+      // No action needed here - they're already streaming
+    } else if (normalizedAppId === 'desktop') {
+      // Desktop streaming is handled by ensureDefaultDesktopStream
+      // No action needed here
+    } else {
+      // Native app (including browsers) - start app streaming
+      await this.startAppStreaming(target, sessionId, agentId);
     }
 
     this.activeStreamKeys.add(streamKey);
   }
 
-  private deriveStreamKey(target: StreamingTarget, sessionId: string): string {
-    if (target.type === 'browser' && target.browserId) {
-      return `${sessionId}:browser:${target.browserId}`;
-    }
-    if (target.type === 'app' && target.appId) {
-      return `${sessionId}:app:${target.appId}`;
-    }
-    if (target.type === 'desktop') {
-      return `${sessionId}:desktop:${target.displayId ?? 1}`;
-    }
-    return `${sessionId}:unknown`;
-  }
-
   /**
-   * Start streaming for a browser window.
-   */
-  private async startBrowserStreaming(
-    target: StreamingTarget,
-    sessionId: string,
-    agentId: string
-  ): Promise<void> {
-    if (!target.browserId) {
-      return;
-    }
-
-    const streamId = LiveStreamStreamIdService.deriveBrowserStreamId(sessionId, {
-      browserId: target.browserId,
-    });
-
-    // Try to find the browser window info
-    const windowInfo = await this.resolveBrowserWindowInfo(target);
-    if (!windowInfo) {
-      console.log(
-        `[ToolExecutionStreamingInterceptor] Could not resolve browser window for ${target.browserId}`
-      );
-      return;
-    }
-
-    // Start the capture via DesktopService - browsers are captured as 'app' type
-    await this.desktopService.ensureDesktopStreamStarted({
-      agentId,
-      sessionId,
-      streamId,
-      streamType: 'app',
-      label: 'Browser',
-      captureTarget: {
-        type: 'app',
-        bundleId: windowInfo.bundleId,
-        windowId: windowInfo.windowId,
-        appName: windowInfo.appName,
-      },
-    });
-
-    console.log(`[ToolExecutionStreamingInterceptor] Started browser streaming: ${streamId}`);
-  }
-
-  /**
-   * Start streaming for an app window.
+   * Start streaming for a native app window.
+   * Uses unified appId/windowId model - handles all native apps including browsers.
    */
   private async startAppStreaming(
     target: StreamingTarget,
@@ -439,18 +541,21 @@ export class ToolExecutionStreamingInterceptor {
       return;
     }
 
-    // windowId is required for app capture target
-    if (!target.windowId) {
+    // Try to resolve window info for proper CGWindowNumber
+    const windowInfo = await this.resolveWindowInfo(target);
+
+    // Use resolved info or fall back to target values
+    const appId = windowInfo?.appId ?? target.appId;
+    const windowId = windowInfo?.windowId ?? target.windowId;
+
+    if (!windowId) {
       console.log(
         `[ToolExecutionStreamingInterceptor] No windowId for app ${target.appId}, skipping stream`
       );
       return;
     }
 
-    const streamId = LiveStreamStreamIdService.deriveDesktopStreamId(sessionId, {
-      bundleId: target.bundleId,
-      windowId: target.windowId,
-    });
+    const streamId = LiveStreamStreamIdService.deriveStreamId(sessionId, appId, String(windowId));
 
     // Start the capture via DesktopService
     await this.desktopService.ensureDesktopStreamStarted({
@@ -458,11 +563,12 @@ export class ToolExecutionStreamingInterceptor {
       sessionId,
       streamId,
       streamType: 'app',
-      label: target.appId,
+      label: windowInfo?.appName ?? target.appId,
       captureTarget: {
         type: 'app',
-        bundleId: target.bundleId ?? target.appId,
-        windowId: target.windowId,
+        appId,
+        windowId,
+        appName: windowInfo?.appName,
       },
     });
 
@@ -470,32 +576,31 @@ export class ToolExecutionStreamingInterceptor {
   }
 
   /**
-   * Try to resolve browser window info for streaming.
+   * Try to resolve window info for streaming.
    * Uses resolveWindow which handles AppleScript ID to CGWindowNumber translation.
    */
-  private async resolveBrowserWindowInfo(
+  private async resolveWindowInfo(
     target: StreamingTarget
-  ): Promise<{ bundleId: string; windowId: string | number; appName?: string } | null> {
-    if (!target.browserId && !target.bundleId) {
+  ): Promise<{ appId: string; windowId: string | number; appName?: string } | null> {
+    if (!target.appId) {
       return null;
     }
 
     try {
-      // Use resolveWindow which falls back to bundleId enumeration if direct lookup fails
-      const bundleId = target.bundleId ?? 'com.google.Chrome';
-      const window = await this.windowManager.resolveWindow(target.browserId, bundleId);
+      // Use resolveWindow which falls back to appId enumeration if direct lookup fails
+      const window = await this.windowManager.resolveWindow(target.windowId, target.appId);
       if (window) {
         return {
-          bundleId: window.bundleId,
+          appId: window.appId,
           windowId: window.id,
           appName: window.appName,
         };
       }
       console.warn(
-        `[ToolExecutionStreamingInterceptor] Could not resolve window for browserId=${target.browserId}, bundleId=${bundleId}`
+        `[ToolExecutionStreamingInterceptor] Could not resolve window for appId=${target.appId}, windowId=${target.windowId}`
       );
     } catch (error) {
-      console.warn('[ToolExecutionStreamingInterceptor] Failed to resolve browser window:', error);
+      console.warn('[ToolExecutionStreamingInterceptor] Failed to resolve window:', error);
     }
 
     return null;

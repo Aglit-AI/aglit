@@ -54,7 +54,7 @@ export interface TerminalReadResult {
  */
 export interface TerminalSessionInfo {
   sessionId: string;
-  terminalId: string;
+  windowId: string;
   isActive: boolean;
   workingDirectory?: string;
   shell?: string;
@@ -64,7 +64,6 @@ export interface TerminalSessionInfo {
   /** For JXA sessions: the external terminal app being controlled */
   terminalApp?: ExternalTerminalApp;
   /** For JXA sessions: the window ID for desktop capture */
-  windowId?: string;
   /** Provider type */
   providerType: TerminalProviderType;
 }
@@ -149,7 +148,7 @@ export interface ExternalTerminalWindow {
   windowNumber?: number;
   title: string;
   terminalApp: ExternalTerminalApp;
-  bundleId: string;
+  appId: string;
   appName: string;
   isOnScreen: boolean;
   isFrontmost?: boolean;
@@ -323,8 +322,8 @@ export function getTerminalAppName(app: ExternalTerminalApp): string {
 /**
  * Detect terminal app from bundle ID
  */
-export function detectTerminalApp(bundleId: string): ExternalTerminalApp | null {
-  const lowerBundleId = bundleId.toLowerCase();
+export function detectTerminalApp(appId: string): ExternalTerminalApp | null {
+  const lowerBundleId = appId.toLowerCase();
   if (lowerBundleId.includes('com.apple.terminal')) return 'terminal';
   if (lowerBundleId.includes('iterm')) return 'iterm2';
   if (lowerBundleId.includes('warp')) return 'warp';

@@ -75,8 +75,22 @@ export interface UpdateProfileRequest {
   settings?: { [key: string]: any };
 }
 
+import { BaseProfileService, ProfileResource } from './base-profile-service';
+
+/**
+ * Browser-specific resource tracked for browser profiles.
+ */
+export interface BrowserProfileResource extends ProfileResource {
+  /** Current URL (may be stale) */
+  url?: string;
+  /** Window ID for native apps */
+  windowId?: string | number;
+}
+
 @singleton()
-export class BrowserProfileService {
+export class BrowserProfileService extends BaseProfileService<BrowserProfileResource> {
+  protected readonly resourceTypeName = 'Browser';
+
   private readonly databaseKey = 'browser-profiles';
   private readonly metadataKey = '__metadata__';
   private profiles: Map<string, BrowserProfile> = new Map();
@@ -84,6 +98,7 @@ export class BrowserProfileService {
   private initializationPromise: Promise<void> | null = null;
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
+    super();
     // Kick off async initialization without blocking constructor
     void this.ensureInitialized();
   }

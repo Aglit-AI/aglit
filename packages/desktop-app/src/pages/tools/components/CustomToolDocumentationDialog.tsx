@@ -167,7 +167,7 @@ sleep 2
 echo "Capturing the page to find the logo..."
 
 # Step 2: Capture the desktop view to see the page
-invoke_tool "p1_desktop_view" '{"bundleId": "desktop"}' "Capture page state to locate logo element"
+invoke_tool "p1_desktop_view" '{"appId": "desktop"}' "Capture page state to locate logo element"
 sleep 1
 
 echo "Executing JavaScript to get the logo URL..."
@@ -192,7 +192,7 @@ if [ -n "$LOGO_URL" ]; then
   invoke_tool "p1_desktop_open_application" '{"name": "Preview", "file": "'$DOWNLOAD_PATH'"}' "Open downloaded logo in Preview app"
 else
   echo "Could not find logo URL. Taking a desktop capture instead..."
-  invoke_tool "p1_desktop_view" '{"bundleId": "desktop"}' "Capture full page screenshot as fallback"
+  invoke_tool "p1_desktop_view" '{"appId": "desktop"}' "Capture full page screenshot as fallback"
 fi
 
 echo "Done!"`,

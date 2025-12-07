@@ -130,17 +130,17 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
   ): Promise<BrowserToolRunResult> {
     let agentId: string;
     let resolvedSessionId: string | undefined;
-    const browserId = this.getBrowserId(args, context);
+    const windowId = this.getBrowserId(args, context);
 
     try {
       agentId = this.resolveAgentId(args, context);
-      const session = this.getSessionForAgent(agentId, browserId, context);
+      const session = this.getSessionForAgent(agentId, windowId, context);
       resolvedSessionId =
         session?.sessionId ??
-        this.browserService.resolveSessionIdForAgent(agentId, context?.sessionId, browserId);
+        this.browserService.resolveSessionIdForAgent(agentId, context?.sessionId, windowId);
       if (!resolvedSessionId) {
         throw new Error(
-          `No active browser session is available for console inspection (browserId "${browserId}"). Start a session with \`p1_browser_navigate\` first.`
+          `No active browser session is available for console inspection (windowId "${windowId}"). Start a session with \`p1_browser_navigate\` first.`
         );
       }
     } catch (error) {
@@ -148,13 +148,13 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
       return {
         result: this.buildErrorResult(message, {
           agentId: args.agentId || context?.agentId,
-          browserId,
+          windowId,
         }),
         skipAutomaticCapture: true,
       };
     }
 
-    const isOSASession = this.browserService.isOSASession(resolvedSessionId, agentId, browserId);
+    const isOSASession = this.browserService.isOSASession(resolvedSessionId, agentId, windowId);
 
     if (!isOSASession && args.forceOpenConsole !== false) {
       await this.browserService.ensureDeveloperConsoleVisible(resolvedSessionId, {

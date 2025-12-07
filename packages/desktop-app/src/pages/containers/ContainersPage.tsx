@@ -1044,16 +1044,16 @@ export function ContainersPage() {
           }
 
           const sessionInfo = response.session as
-            | { sessionId?: string; terminalId?: string }
+            | { sessionId?: string; windowId?: string }
             | undefined;
           const streamInfo = response.stream as
-            | { sessionId?: string; streamId?: string; terminalId?: string }
+            | { sessionId?: string; streamId?: string; windowId?: string }
             | undefined;
-          if (opts?.interactive && response.session?.terminalId && response.session?.streamId) {
+          if (opts?.interactive && response.session?.windowId && response.session?.streamId) {
             terminalSessionRef.current = {
-              sessionId: response.session.sessionId ?? response.session.terminalId,
+              sessionId: response.session.sessionId ?? response.session.windowId,
               streamId: response.session.streamId,
-              terminalSessionId: response.session.terminalId,
+              terminalSessionId: response.session.windowId,
               agentId: response.session.agentId ?? 'terminal-profile',
             };
             setTerminalDialogProfileId(profileId);
@@ -1067,21 +1067,21 @@ export function ContainersPage() {
                 : typeof streamInfo?.sessionId === 'string'
                   ? streamInfo.sessionId
                   : undefined;
-            const terminalId =
-              (sessionInfo && typeof sessionInfo.terminalId === 'string'
-                ? sessionInfo.terminalId
+            const windowId =
+              (sessionInfo && typeof sessionInfo.windowId === 'string'
+                ? sessionInfo.windowId
                 : undefined) ??
-              (streamInfo && typeof streamInfo.terminalId === 'string'
-                ? streamInfo.terminalId
+              (streamInfo && typeof streamInfo.windowId === 'string'
+                ? streamInfo.windowId
                 : undefined) ??
               sessionIdValue;
 
-            if (terminalId) {
+            if (windowId) {
               try {
                 await api.call({
                   method: 'POST',
                   path: '/terminal/sessions/:sessionId/open-window',
-                  params: { sessionId: terminalId },
+                  params: { sessionId: windowId },
                   body: {
                     displayName: profileForLaunch.name,
                   },

@@ -43,14 +43,33 @@ export interface UpdateDesktopAppProfileRequest {
   allowedAppIds?: string[];
 }
 
+import { BaseProfileService, ProfileResource } from './base-profile-service';
+
+/**
+ * Desktop app-specific resource tracked for desktop app profiles.
+ */
+export interface DesktopAppProfileResource extends ProfileResource {
+  /** Bundle ID of the app (e.g., com.apple.finder) */
+  appId: string;
+  /** Window ID for the specific window */
+  windowId?: string | number;
+  /** Window title/name */
+  windowName?: string;
+  /** App display name */
+  appName?: string;
+}
+
 @singleton()
-export class DesktopAppProfileService {
+export class DesktopAppProfileService extends BaseProfileService<DesktopAppProfileResource> {
+  protected readonly resourceTypeName = 'App';
+
   private readonly databaseKey = 'desktop-app-profiles';
   private readonly metadataKey = '__metadata__';
   private profiles: Map<string, DesktopAppProfile> = new Map();
   private initializationPromise: Promise<void> | null = null;
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
+    super();
     void this.ensureInitialized();
   }
 

@@ -169,22 +169,22 @@ export function createSessionLiveStreamRouter(
 
   if (terminalService) {
     baseRouter.registerRoute({
-      path: '/:agentId/:sessionId/terminals/:terminalId/history',
+      path: '/:agentId/:sessionId/terminals/:windowId/history',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
-        const { agentId, sessionId, terminalId } = req.params;
-        if (!agentId || !sessionId || !terminalId) {
+        const { agentId, sessionId, windowId } = req.params;
+        if (!agentId || !sessionId || !windowId) {
           res.status(400).json({
             success: false,
             error: 'missing_parameters',
-            message: 'agentId, sessionId, and terminalId are required',
+            message: 'agentId, sessionId, and windowId are required',
           });
           return;
         }
 
         try {
           const record = await terminalService.getTerminalHistoryRecord(
-            terminalId,
+            windowId,
             sessionId,
             agentId
           );

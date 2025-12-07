@@ -34,7 +34,7 @@ export interface EnumeratedWindow {
   /** Application name */
   appName: string;
   /** Bundle identifier (macOS) or executable path (Windows) */
-  bundleId: string;
+  appId: string;
   /** Owner/process name */
   ownerName: string;
   /** Process ID */
@@ -63,7 +63,7 @@ export interface EnumeratedWindow {
 export function toWindowIdentity(window: EnumeratedWindow, appIcon?: string | null): WindowIdentityWithBounds {
   return {
     // appId is the actual macOS bundle ID, empty string if not available
-    appId: window.bundleId || '',
+    appId: window.appId || '',
     // appName comes from kCGWindowOwnerName in JXA
     appName: window.appName,
     // windowId is the CGWindowNumber-based identifier
@@ -82,7 +82,7 @@ export function toWindowIdentity(window: EnumeratedWindow, appIcon?: string | nu
  */
 export interface WindowFilter {
   /** Filter by bundle ID (partial match) */
-  bundleId?: string;
+  appId?: string;
   /** Filter by application name (partial match) */
   appName?: string;
 }
@@ -110,7 +110,7 @@ export interface RunningApplicationInfo {
   /** Application display name */
   name: string;
   /** Bundle identifier */
-  bundleId: string;
+  appId: string;
   /** Whether this is the frontmost application */
   frontmost: boolean;
   /** List of windows belonging to this application */
@@ -162,7 +162,7 @@ export interface IWindowManagementService {
   /**
    * Get base64-encoded app icon for a bundle ID
    */
-  getAppIconBase64(bundleId: string): Promise<string | null>;
+  getAppIconBase64(appId: string): Promise<string | null>;
 
   /**
    * Preload app icons for multiple bundle IDs
@@ -172,7 +172,7 @@ export interface IWindowManagementService {
   /**
    * Get cached app icon (synchronous, returns undefined if not cached)
    */
-  getCachedAppIcon(bundleId: string): string | null | undefined;
+  getCachedAppIcon(appId: string): string | null | undefined;
 
   /**
    * Clear the app icon cache
