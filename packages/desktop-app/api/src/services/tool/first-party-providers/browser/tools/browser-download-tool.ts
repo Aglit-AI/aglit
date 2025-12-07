@@ -9,7 +9,7 @@ interface BrowserStreamDownloadArgs {
   url: string;
   file_name?: string;
   sessionId?: string;
-  browserId?: string;
+  windowId?: string;
   reason?: string;
   x_aglit_ai_tool_reason?: string;
 }
@@ -60,7 +60,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
           description:
             'Optional filename to save as. If omitted, inferred from the URL or response headers.',
         },
-        browserId: {
+        windowId: {
           type: 'string',
           description: 'Optional browser session identifier to reuse an existing browser.',
         },
@@ -102,7 +102,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
     this.validateArgs(args);
-    const { agentId, browserId, session } = this.resolveSession(args, context, { required: true });
+    const { agentId, windowId, session } = this.resolveSession(args, context, { required: true });
     const sessionId = session?.sessionId ?? context?.sessionId;
     if (!sessionId) {
       throw new Error('Browser stream download requires a session context.');
@@ -112,7 +112,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     const downloadReason = extractReasonFromArgs(args);
 
     // If this is a desktop (OSA) session, trigger the download in the existing window/tab
-    if (this.browserService.isOSASession(sessionId, agentId, browserId)) {
+    if (this.browserService.isOSASession(sessionId, agentId, windowId)) {
       try {
         await this.browserService.triggerDesktopDownload(sessionId, args.url, { newTab: true });
 
@@ -121,13 +121,13 @@ export class BrowserDownloadTool extends BaseBrowserTool {
             content: [
               {
                 type: 'text',
-                text: `✅ Download started in existing browser window ${browserId}. Chrome will save the file using your current session/cookies.`,
+                text: `✅ Download started in existing browser window ${windowId}. Chrome will save the file using your current session/cookies.`,
               },
             ],
             isError: false,
             _meta: {
               sessionId,
-              browserId,
+              windowId,
               agentId,
               action: 'browser_stream_download',
               reason: downloadReason,
@@ -145,7 +145,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
             isError: true,
             _meta: {
               sessionId,
-              browserId,
+              windowId,
               agentId,
               action: 'browser_stream_download',
               url: args.url,
@@ -168,7 +168,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
         fileName: args.file_name,
         agentId,
         sessionId,
-        browserId,
+        windowId,
         reason: downloadReason,
         page,
       });
@@ -184,7 +184,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
           isError: false,
           _meta: {
             sessionId,
-            browserId,
+            windowId,
             agentId,
             action: 'browser_stream_download',
             streamId: result.streamId,
@@ -205,7 +205,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
           isError: true,
           _meta: {
             sessionId,
-            browserId,
+            windowId,
             agentId,
             action: 'browser_stream_download',
             url: args.url,

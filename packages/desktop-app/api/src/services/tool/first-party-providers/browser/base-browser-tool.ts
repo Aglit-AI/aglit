@@ -4,7 +4,8 @@ import { container } from 'tsyringe';
 import type { BrowserToolMetadata } from '../../../core/browser/browser-automation-service';
 import { BrowserService } from '../../../core/browser/browser-automation-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
-import { deriveBrowserStreamId } from '../../../provider/support/tool-event-service';
+import { LiveStreamStreamIdService } from '../../../live-stream/stream-id-service';
+import { WindowManagementService } from '../../../core/window';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { buildDefaultToolReason } from '../../tool-reason';
@@ -80,11 +81,11 @@ export abstract class BaseBrowserTool extends BaseTool {
   }
 
   protected getBrowserId(args?: Record<string, any>, context?: ToolExecutionContext): string {
-    if (args && typeof args.browserId === 'string' && args.browserId.trim().length > 0) {
-      return args.browserId.trim();
+    if (args && typeof args.windowId === 'string' && args.windowId.trim().length > 0) {
+      return args.windowId.trim();
     }
-    if (context && typeof context.browserId === 'string' && context.browserId.trim().length > 0) {
-      return context.browserId.trim();
+    if (context && typeof context.windowId === 'string' && context.windowId.trim().length > 0) {
+      return context.windowId.trim();
     }
     throw new Error(
       'Browser ID is required. Run the navigate tool first to create a browser session.'
@@ -93,7 +94,7 @@ export abstract class BaseBrowserTool extends BaseTool {
 
   protected getSessionForAgent(
     agentId: string,
-    browserId: string,
+    windowId: string,
     context?: ToolExecutionContext,
     requestedSessionId?: string
   ) {
@@ -103,17 +104,17 @@ export abstract class BaseBrowserTool extends BaseTool {
       const session = this.browserService.getSessionForAgent(
         agentId,
         preferredSessionId,
-        browserId
+        windowId
       );
       if (session) {
         return session;
       }
       console.warn(
-        `⚠️ [BaseBrowserTool] Preferred session "${preferredSessionId}" not found for agent ${agentId} (${browserId}); falling back to latest active session.`
+        `⚠️ [BaseBrowserTool] Preferred session "${preferredSessionId}" not found for agent ${agentId} (${windowId}); falling back to latest active session.`
       );
     }
 
-    return this.browserService.getSessionForAgent(agentId, undefined, browserId);
+    return this.browserService.getSessionForAgent(agentId, undefined, windowId);
   }
 
   protected resolveAgentId(args?: Record<string, any>, context?: ToolExecutionContext): string {
@@ -128,8 +129,8 @@ export abstract class BaseBrowserTool extends BaseTool {
    * Check if the current session is using OSA (AppleScript) browser instead of Playwright.
    * OSA sessions are used for no-sandbox profiles on macOS.
    */
-  protected isOSASession(agentId: string, sessionId: string, browserId?: string): boolean {
-    return this.browserService.isOSASession(sessionId, agentId, browserId);
+  protected isOSASession(agentId: string, sessionId: string, windowId?: string): boolean {
+    return this.browserService.isOSASession(sessionId, agentId, windowId);
   }
 
   /**
@@ -139,14 +140,14 @@ export abstract class BaseBrowserTool extends BaseTool {
    */
   protected hasOSASession(
     agentId: string,
-    browserId: string,
+    windowId: string,
     context?: ToolExecutionContext
   ): boolean {
     const sessionId = context?.sessionId;
     if (!sessionId) {
       return false;
     }
-    return this.browserService.isOSASession(sessionId, agentId, browserId);
+    return this.browserService.isOSASession(sessionId, agentId, windowId);
   }
 
   protected resolveSession(
@@ -155,26 +156,26 @@ export abstract class BaseBrowserTool extends BaseTool {
     options: { required?: boolean } = {}
   ): {
     agentId: string;
-    browserId: string;
+    windowId: string;
     session?: ReturnType<BrowserService['getSessionForAgent']>;
   } {
     const { required = true } = options;
     const agentId = this.resolveAgentId(args, context);
-    const browserId = this.getBrowserId(args, context);
-    let session = this.getSessionForAgent(agentId, browserId, context);
+    const windowId = this.getBrowserId(args, context);
+    let session = this.getSessionForAgent(agentId, windowId, context);
 
-    // Recovery: if we have a window-scoped browserId but no session, try resolving by windowId
+    // Recovery: if we have a window-scoped windowId but no session, try resolving by windowId
     if (!session) {
       const mappedSessionId = this.browserService.resolveSessionIdForAgent(
         agentId,
         undefined,
-        browserId
+        windowId
       );
       if (mappedSessionId) {
         const recovered = this.browserService.getSessionForAgent(
           agentId,
           mappedSessionId,
-          browserId
+          windowId
         );
         if (recovered) {
           session = recovered;
@@ -182,7 +183,7 @@ export abstract class BaseBrowserTool extends BaseTool {
       }
     }
 
-    // Fallback: try any active session for the agent (browserId-agnostic) if preferred not found
+    // Fallback: try any active session for the agent (windowId-agnostic) if preferred not found
     if (!session) {
       session = this.browserService.getSessionForAgent(agentId);
     }
@@ -190,26 +191,26 @@ export abstract class BaseBrowserTool extends BaseTool {
     if (required && !session) {
       const contextSessionId = context?.sessionId;
 
-      // For desktop/OSA sessions, allow a window-scoped browserId to proceed even if Playwright
+      // For desktop/OSA sessions, allow a window-scoped windowId to proceed even if Playwright
       // session objects are not present (desktop automation is tracked separately).
       if (
         contextSessionId &&
-        this.browserService.isOSASession(contextSessionId, agentId, browserId)
+        this.browserService.isOSASession(contextSessionId, agentId, windowId)
       ) {
-        return { agentId, browserId, session: undefined };
+        return { agentId, windowId, session: undefined };
       }
 
       const message = contextSessionId
-        ? `Browser session not found: ${contextSessionId} (browserId: ${browserId}).`
+        ? `Browser session not found: ${contextSessionId} (windowId: ${windowId}).`
         : `No active browser session found for this agent. Run the navigate tool first to create a session.`;
       throw new Error(message);
     }
-    return { agentId, browserId: session?.browserId ?? browserId, session };
+    return { agentId, windowId: session?.windowId ?? windowId, session };
   }
 
   protected buildBrowserActionSummary(params: {
     actionLabel: string;
-    browserId: string;
+    windowId: string;
     metadata?: BrowserToolMetadata | null;
     url?: string;
     title?: string;
@@ -217,14 +218,14 @@ export abstract class BaseBrowserTool extends BaseTool {
     detailLines?: string[];
     reasonText?: string | null;
   }): { message: string; resources: BrowserResourceSummary } {
-    const { actionLabel, browserId, metadata, url, title, detailLines, reasonText } = params;
+    const { actionLabel, windowId, metadata, url, title, detailLines, reasonText } = params;
     const resources = this.collectResourceSummary(metadata);
 
     const lines: string[] = [
       `**Browser Action: ${actionLabel}**`,
       `• URL: ${url ?? metadata?.url ?? 'Unknown'}`,
       `• Title: ${title ?? metadata?.title ?? 'Untitled'}`,
-      `• Browser: ${browserId}`,
+      `• Browser: ${windowId}`,
     ];
 
     if (reasonText && reasonText.trim().length > 0) {
@@ -431,9 +432,9 @@ export abstract class BaseBrowserTool extends BaseTool {
       ? runResult.captureUrl
       : sessionIds.map(() => runResult.captureUrl ?? args?.url);
 
-    // Extract agentId and browserId from args or result metadata
+    // Extract agentId and windowId from args or result metadata
     const agentId = args?.agentId || (runResult.result._meta as any)?.agentId;
-    const browserId = args?.browserId || (runResult.result._meta as any)?.browserId;
+    const windowId = args?.windowId || (runResult.result._meta as any)?.windowId;
 
     for (let index = 0; index < sessionIds.length; index++) {
       const id = sessionIds[index];
@@ -451,7 +452,7 @@ export abstract class BaseBrowserTool extends BaseTool {
           captureUrl,
           this.constructor.name,
           agentId,
-          browserId
+          windowId
         );
       } catch (error) {
         entry.captureError =
@@ -611,35 +612,48 @@ export abstract class BaseBrowserTool extends BaseTool {
       const sessionId = browserSessionId ?? context?.sessionId;
       const agentId = (args?.agentId as string | undefined) ?? context?.agentId;
 
+      console.log(`🔍 [BaseBrowserTool] annotateBrowserAction called:`, {
+        actionType,
+        browserSessionId,
+        sessionId,
+        agentId,
+        contextSessionId: context?.sessionId,
+      });
+
       if (!sessionId || !agentId || !actionType) {
+        console.warn(`⚠️ [BaseBrowserTool] Skipping annotation - missing required fields:`, {
+          sessionId,
+          agentId,
+          actionType,
+        });
         return;
       }
 
-      const browserId =
-        (result._meta && typeof (result._meta as any).browserId === 'string'
-          ? ((result._meta as any).browserId as string)
+      const windowId =
+        (result._meta && typeof (result._meta as any).windowId === 'string'
+          ? ((result._meta as any).windowId as string)
           : undefined) ??
-        (typeof args?.browserId === 'string' ? args.browserId : undefined) ??
-        (typeof (context as any)?.browserId === 'string'
-          ? ((context as any).browserId as string)
+        (typeof args?.windowId === 'string' ? args.windowId : undefined) ??
+        (typeof (context as any)?.windowId === 'string'
+          ? ((context as any).windowId as string)
           : undefined);
 
-      if (!browserId) {
-        console.warn('⚠️ [BaseBrowserTool] Skipping stream annotation due to missing browserId');
+      if (!windowId) {
+        console.warn('⚠️ [BaseBrowserTool] Skipping stream annotation due to missing windowId');
         return;
       }
 
       const activeSession = browserSessionId
-        ? this.browserService.getSessionForAgent(agentId, browserSessionId, browserId)
+        ? this.browserService.getSessionForAgent(agentId, browserSessionId, windowId)
         : undefined;
       const hasDesktopSession =
         !activeSession &&
         typeof browserSessionId === 'string' &&
-        this.browserService.isOSASession(browserSessionId, agentId, browserId);
+        this.browserService.isOSASession(browserSessionId, agentId, windowId);
 
       if (!activeSession && !hasDesktopSession) {
         console.warn(
-          `⚠️ [BaseBrowserTool] Skipping stream annotation; no active session for browserId "${browserId}"`
+          `⚠️ [BaseBrowserTool] Skipping stream annotation; no active session for windowId "${windowId}"`
         );
         return;
       }
@@ -657,9 +671,9 @@ export abstract class BaseBrowserTool extends BaseTool {
         _meta: {
           ...baseMeta,
           action: actionType,
-          browserId,
+          windowId,
           toolReason,
-          toolDisplayName: context?.toolDisplayName,
+          displayName: context?.displayName,
           toolId: context?.toolId || this.id,
         },
       };
@@ -672,16 +686,37 @@ export abstract class BaseBrowserTool extends BaseTool {
         return;
       }
 
-      const streamId = deriveBrowserStreamId(effectiveSessionId, {
-        browserId,
-        metadata: annotatedResult._meta as Record<string, unknown>,
+      // Resolve the browser's bundle ID (appId) from the window manager for proper stream ID derivation
+      const windowManager = container.resolve(WindowManagementService);
+      let appId = 'com.google.Chrome'; // Default fallback
+      try {
+        const windowInfo = await windowManager.resolveWindow(windowId);
+        if (windowInfo?.appId) {
+          appId = windowInfo.appId;
+        }
+      } catch (err) {
+        console.warn('⚠️ [BaseBrowserTool] Failed to resolve window appId, using default:', err);
+      }
+
+      // Use unified deriveStreamId with the actual bundle ID for consistency with stream creation
+      const streamId = LiveStreamStreamIdService.deriveStreamId(effectiveSessionId, appId, windowId);
+
+      console.log(`🔍 [BaseBrowserTool] Derived stream ID for annotation:`, {
+        effectiveSessionId,
+        appId,
+        windowId,
+        streamId,
       });
 
-      // Persist streamId on metadata so frontends can pick the correct stream without fallback
+      // Persist appId, windowId, streamId on metadata so all tools echo these for stream identification
       if (!annotatedResult.metadata || typeof annotatedResult.metadata !== 'object') {
         annotatedResult.metadata = {};
       }
+      (annotatedResult.metadata as Record<string, unknown>).appId = appId;
+      (annotatedResult.metadata as Record<string, unknown>).windowId = windowId;
       (annotatedResult.metadata as Record<string, unknown>).streamId = streamId;
+      (annotatedResult._meta as Record<string, unknown>).appId = appId;
+      (annotatedResult._meta as Record<string, unknown>).windowId = windowId;
       (annotatedResult._meta as Record<string, unknown>).streamId = streamId;
 
       const streamControllerService = container.resolve(LiveStreamControllerService);

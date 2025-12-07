@@ -149,7 +149,7 @@ export interface PushNotificationPayload {
     agentId?: string;
     agentName?: string;
     sessionId?: string;
-    toolExecutionId?: string;
+    id?: string;
     toolName?: string;
     toolReason?: string;
     deepLink?: string;

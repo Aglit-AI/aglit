@@ -93,8 +93,8 @@ export const deriveDesktopStreamId = (
 
 export const deriveBrowserStreamId = (
   sessionId: string,
-  options?: { browserId?: string | null; metadata?: Record<string, unknown> | null }
+  options?: { windowId?: string | null; metadata?: Record<string, unknown> | null }
 ): string => LiveStreamStreamIdService.deriveBrowserStreamId(sessionId, options);
 
-export const deriveTerminalStreamId = (sessionId: string, terminalId?: string | null): string =>
-  LiveStreamStreamIdService.deriveTerminalStreamId(sessionId, terminalId);
+export const deriveTerminalStreamId = (sessionId: string, windowId?: string | null): string =>
+  LiveStreamStreamIdService.deriveTerminalStreamId(sessionId, windowId);

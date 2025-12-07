@@ -51,7 +51,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
-        browserId: {
+        windowId: {
           type: 'string',
           description:
             'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
@@ -95,7 +95,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       timeout: args.timeout,
     };
     let sessionId: string | undefined;
-    const browserId = this.getBrowserId(args, context);
+    const windowId = this.getBrowserId(args, context);
     let agentId: string;
 
     try {
@@ -103,23 +103,23 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       const contextSessionId = context?.sessionId || 'default';
 
       // Check if this is an OSA session (no-sandbox on macOS)
-      if (this.isOSASession(agentId, contextSessionId, browserId)) {
-        return this.executeDesktopAutomationJavaScript(args, context, agentId, browserId, contextSessionId);
+      if (this.isOSASession(agentId, contextSessionId, windowId)) {
+        return this.executeDesktopAutomationJavaScript(args, context, agentId, windowId, contextSessionId);
       }
 
-      const session = this.getSessionForAgent(agentId, browserId, context);
+      const session = this.getSessionForAgent(agentId, windowId, context);
       if (!session) {
         const result: CallToolResult = {
           content: [
             {
               type: 'text',
-              text: `No active browser session found for browserId "${browserId}". Run the navigate tool first to create one before executing JavaScript.`,
+              text: `No active browser session found for windowId "${windowId}". Run the navigate tool first to create one before executing JavaScript.`,
             },
           ],
           isError: true,
           _meta: {
             action: 'execute_javascript',
-            browserId,
+            windowId,
             agentId,
           },
         };
@@ -162,7 +162,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
 
       try {
         console.log(
-          `🔧 [EXECUTE-JAVASCRIPT] Executing JavaScript code in browserId ${browserId} (session: ${sessionId})`
+          `🔧 [EXECUTE-JAVASCRIPT] Executing JavaScript code in windowId ${windowId} (session: ${sessionId})`
         );
 
         // Create the JavaScript wrapper function that sets up execution environment and captures results
@@ -368,7 +368,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         metadata = metadataResult.metadata;
         if (metadata && typeof metadata === 'object') {
           const metadataRecord = metadata as unknown as Record<string, unknown>;
-          metadataRecord.browserId = browserId;
+          metadataRecord.windowId = windowId;
         }
         metadataPreview = metadataResult.preview;
       } catch (metadataError) {
@@ -396,7 +396,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
 
       const summary = this.buildBrowserActionSummary({
         actionLabel: 'Execute JavaScript',
-        browserId,
+        windowId,
         metadata,
         url: metadata?.url ?? fallbackUrl,
         title: metadata?.title ?? fallbackTitle,
@@ -471,7 +471,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           script: code,
           reason: reasonForDisplay,
           toolReason: annotationText,
-          browserId,
+          windowId,
           url: metadata?.url ?? fallbackUrl,
           title: metadata?.title ?? fallbackTitle,
           resources: summary.resources,
@@ -485,7 +485,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           },
         },
         metadata: {
-          browserId,
+          windowId,
           url: metadata?.url ?? fallbackUrl,
           title: metadata?.title ?? fallbackTitle,
           resources: summary.resources,
@@ -509,10 +509,10 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       // Annotate the browser live stream with the execute_javascript action
       const annotationAgentId = agentId ?? context?.agentId;
       const annotationSessionId = sessionId ?? context?.sessionId;
-      if (annotationAgentId && annotationSessionId && browserId) {
+      if (annotationAgentId && annotationSessionId && windowId) {
         try {
           const streamControllerService = container.resolve(LiveStreamControllerService);
-          const streamId = deriveBrowserStreamId(annotationSessionId, { browserId });
+          const streamId = deriveBrowserStreamId(annotationSessionId, { windowId });
           await streamControllerService.annotateStreamAction({
             agentId: annotationAgentId,
             sessionId: annotationSessionId,
@@ -536,13 +536,13 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         content: [
           {
             type: 'text',
-            text: `JavaScript execution tool error for browserId "${browserId}": ${error.message || error}`,
+            text: `JavaScript execution tool error for windowId "${windowId}": ${error.message || error}`,
           },
         ],
         isError: true,
         _meta: {
           action: 'execute_javascript',
-          browserId,
+          windowId,
           agentId: args.agentId || context?.agentId,
         },
       };
@@ -561,7 +561,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     args: any,
     context: ToolExecutionContext | undefined,
     agentId: string,
-    browserId: string,
+    windowId: string,
     sessionId: string
   ): Promise<BrowserToolRunResult> {
     const code = args.code;
@@ -586,7 +586,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         isError: true,
         _meta: {
           action: 'execute_javascript',
-          browserId,
+          windowId,
           agentId,
           mode: 'desktop_automation',
         },
@@ -651,7 +651,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         script: code,
         reason: reasonForDisplay,
         toolReason: annotationText,
-        browserId,
+        windowId,
         agentId,
         url: pageInfo.url,
         title: pageInfo.title,

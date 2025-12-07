@@ -2376,6 +2376,7 @@ async function initializeServices() {
 
       const desktopAppProfileRouter = createDesktopAppProfileRouter({
         desktopAppProfileService,
+        desktopService,
       });
 
       // Create and mount the desktop session router
@@ -4286,7 +4287,7 @@ if (isElectronContext) {
           responseHeaders['Access-Control-Allow-Origin'] = [
             `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`,
           ];
-          responseHeaders['Access-Control-Allow-Methods'] = ['POST, OPTIONS'];
+          responseHeaders['Access-Control-Allow-Methods'] = ['GET, POST, PUT, PATCH, DELETE, OPTIONS'];
           responseHeaders['Access-Control-Allow-Headers'] = ['Content-Type, Accept, Origin'];
           responseHeaders['Access-Control-Allow-Credentials'] = ['true'];
           callback({ responseHeaders });

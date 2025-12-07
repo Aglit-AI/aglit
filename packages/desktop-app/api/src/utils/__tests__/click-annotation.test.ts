@@ -49,7 +49,7 @@ describe('click annotation utilities', () => {
         screenCoordinates: { x: 100, y: 200 },
         windowCoordinates: { x: 50, y: 75 },
         windowBounds: { x: 25, y: 25, width: 500, height: 400 },
-        bundleId: 'com.example.app',
+        appId: 'com.example.app',
         windowId: 42,
         annotationInput: {
           frameWidth: 500,
@@ -64,7 +64,7 @@ describe('click annotation utilities', () => {
       expect(meta['x-type-subtype']).toBe('image');
       expect(meta.sessionAssetUri).toBe('/session-assets/foo/bar/screenshot.png');
       expect(meta.clickPhase).toBe('before');
-      expect(meta.bundleId).toBe('com.example.app');
+      expect(meta.appId).toBe('com.example.app');
       expect(meta.windowId).toBe(42);
       expect(meta.annotation).toBeDefined();
       expect((meta.annotation as any).label).toBe('Click');

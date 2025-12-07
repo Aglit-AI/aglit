@@ -112,7 +112,7 @@ Use this to check what tasks remain before calling p1_system_finalize_task.`;
                 line += ` (id: ${item.id})`;
 
                 if (item.status === 'completed' && item.proof && includeProofs) {
-                  const proofSummary = `Tool: ${item.proof.displayName || item.proof.toolName} (${item.proof.toolExecutionId})`;
+                  const proofSummary = `Tool: ${item.proof.displayName || item.proof.toolName} (${item.proof.id})`;
                   line += `\n   Proof: ${proofSummary}`;
                 } else if (item.status === 'not_possible' && item.reasonNotPossible) {
                   line += `\n   Reason: ${item.reasonNotPossible}`;
@@ -173,7 +173,7 @@ Use this to check what tasks remain before calling p1_system_finalize_task.`;
 
     if (item.status === 'completed' && item.proof && includeProofs) {
       formatted.proof = {
-        toolExecutionId: item.proof.toolExecutionId,
+        id: item.proof.id,
         toolName: item.proof.toolName,
         displayName: item.proof.displayName,
         description: item.proof.description,

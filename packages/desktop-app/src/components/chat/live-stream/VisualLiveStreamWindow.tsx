@@ -63,7 +63,7 @@ function formatFooterText(annotation: ToolAnnotation | null): string | null {
   }
 
   // Include tool display name as prefix if available
-  const displayName = (annotation as any).toolDisplayName;
+  const displayName = (annotation as any).displayName;
   if (displayName && typeof displayName === 'string' && displayName.trim()) {
     return `${displayName.trim()}: ${reason}`;
   }
@@ -208,7 +208,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     if (!sessionId || !agentId) return false;
     switch (streamType) {
       case 'browser':
-        return Boolean(windowId); // browserId
+        return Boolean(windowId); // windowId
       case 'desktop':
         return true; // displayId is optional
       case 'app':
@@ -224,9 +224,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     sessionId: sessionId ?? '',
     agentId: agentId ?? '',
     streamType,
-    browserId: streamType === 'browser' ? windowId : undefined,
-    bundleId: streamType === 'app' ? appId : undefined,
-    windowId: windowIdNum,
+    // windowId is unified: for browser it's the browser context ID (string),
+    // for app it's the window number (pass as string), for desktop it's displayId
+    windowId: streamType === 'browser' ? windowId : streamType === 'app' ? String(windowIdNum ?? '') : windowId,
+    appId: streamType === 'app' ? appId : undefined,
     displayId: desktopDisplayId,
     enabled: isInteractive && hasInteractionContext,
     hideUserActionsFromAgent,
@@ -909,7 +910,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           .call({
             method: 'POST',
             path: startPath,
-            body: { bundleId: appId, windowId: windowIdNum, agentId, intervalMs: 500 },
+            body: { appId: appId, windowId: windowIdNum, agentId, intervalMs: 500 },
           })
           .catch(err => {
             console.warn('[VisualLiveStreamWindow] Failed to start app interactive capture:', err);
@@ -1205,7 +1206,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             {latestAnnotation && (
               <div className="rounded-lg bg-slate-900/80 border border-slate-700/60 p-4 max-w-md">
                 <div className="text-xs text-slate-400 uppercase tracking-wide mb-1">
-                  {(latestAnnotation as any).toolDisplayName ||
+                  {(latestAnnotation as any).displayName ||
                     latestAnnotation.action ||
                     'Tool Action'}
                 </div>

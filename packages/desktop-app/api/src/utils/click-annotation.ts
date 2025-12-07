@@ -31,7 +31,7 @@ export interface ClickResourceMetaInput {
   windowCoordinates?: { x: number; y: number } | null;
   windowBounds?: { x: number; y: number; width: number; height: number } | null;
   displayCoordinates?: { x: number; y: number; displayId?: number | string | null } | null;
-  bundleId?: string | null;
+  appId?: string | null;
   windowId?: number | string | null;
   displayId?: number | string | null;
   annotationInput?: ClickAnnotationInput | null;
@@ -122,8 +122,8 @@ export const buildClickResourceMeta = (
     windowCoordinates: normalizeValue(input.windowCoordinates ?? undefined),
     windowBounds: normalizeValue(input.windowBounds ?? undefined),
     displayCoordinates: normalizeValue(input.displayCoordinates ?? undefined),
-    desktopAppleBundleId: normalizeValue(input.bundleId ?? undefined),
-    bundleId: normalizeValue(input.bundleId ?? undefined),
+    desktopAppleBundleId: normalizeValue(input.appId ?? undefined),
+    appId: normalizeValue(input.appId ?? undefined),
     windowId: normalizeValue(input.windowId ?? undefined),
     displayId: normalizeValue(input.displayId ?? input.displayCoordinates?.displayId ?? undefined),
     annotation: annotationBase ?? undefined,

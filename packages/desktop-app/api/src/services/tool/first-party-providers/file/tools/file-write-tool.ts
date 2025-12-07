@@ -5,18 +5,18 @@ import { TerminalService } from '../../../../core/terminal/terminal-automation-s
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
-  createTextAssetEventMetadata,
-  ensureParentDirectoryExists,
-  ensureTerminalSessionForFileOps,
-  inferTextFormatFromPath,
-  normalizeInputPath,
-  resolveAbsoluteFilePath,
+    createTextAssetEventMetadata,
+    ensureParentDirectoryExists,
+    ensureTerminalSessionForFileOps,
+    inferTextFormatFromPath,
+    normalizeInputPath,
+    resolveAbsoluteFilePath,
 } from '../file-tool-service';
 
 interface FileWriteArgs {
   file_path: string;
   content: string;
-  terminal_id?: string;
+  windowId?: string;
 }
 
 export class FileWriteTool {
@@ -39,7 +39,7 @@ Usage:
 - Provide \`file_path\` as an absolute path or a path relative to the active terminal's working directory.
 - Pass the full file body via \`content\`. The file is created atomically using UTF-8 encoding.
 - If the file already exists, use \`p1_file_update\` to modify it or \`p1_file_delete\` to remove it first.
-- If you need to target a specific terminal session for path resolution, include \`terminal_id\`.`;
+- If you need to target a specific terminal session for path resolution, include \`windowId\`.`;
   }
 
   get shortDescription(): string {
@@ -71,7 +71,7 @@ Usage:
           type: 'string',
           description: 'Complete file contents to write using UTF-8 encoding.',
         },
-        terminal_id: {
+        windowId: {
           type: 'string',
           description:
             'Optional terminal session ID for resolving relative paths. Defaults to the latest active terminal.',
@@ -91,8 +91,8 @@ Usage:
     if (typeof args.content !== 'string') {
       throw new Error('content is required and must be a string.');
     }
-    if (args.terminal_id && typeof args.terminal_id !== 'string') {
-      throw new Error('terminal_id must be a string when provided.');
+    if (args.windowId && typeof args.windowId !== 'string') {
+      throw new Error('windowId must be a string when provided.');
     }
   }
 
@@ -107,10 +107,10 @@ Usage:
     try {
       this.validateArgs(args);
 
-      const { sessionId, terminalId } = await ensureTerminalSessionForFileOps(
+      const { sessionId, windowId } = await ensureTerminalSessionForFileOps(
         terminalService,
         context,
-        args.terminal_id
+        args.windowId
       );
 
       const normalizedPath = normalizeInputPath(args.file_path);
@@ -118,7 +118,7 @@ Usage:
         throw new Error('file_path cannot be empty after normalization.');
       }
 
-      const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, terminalId);
+      const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, windowId);
 
       // Check if file already exists
       if (fs.existsSync(absolutePath)) {
@@ -157,7 +157,7 @@ Usage:
         isError: false,
         _meta: {
           sessionId,
-          terminalId,
+          windowId,
           filePath: absolutePath,
           action: 'file_write',
           assetEvent: createTextAssetEventMetadata({
@@ -180,12 +180,12 @@ Usage:
       );
 
       // Flush terminal session backlog to ensure persistence after file write
-      const session = terminalService.getSession(terminalId);
+      const session = terminalService.getSession(windowId);
       if (session) {
         await terminalService.flushSessionBacklog(session);
       }
 
-      return augmentResultWithTerminalHistory(result, sessionId, terminalId, context?.agentId, {
+      return augmentResultWithTerminalHistory(result, sessionId, windowId, context?.agentId, {
         includeInstructions: false,
         metadataMode: 'minimal',
       });

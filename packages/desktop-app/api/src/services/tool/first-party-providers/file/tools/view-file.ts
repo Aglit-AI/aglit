@@ -6,20 +6,20 @@ import { TerminalService } from '../../../../core/terminal/terminal-automation-s
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
-  createTextAssetEventMetadata,
-  ensureTerminalSessionForFileOps,
-  inferTextFormatFromPath,
-  inferMimeTypeFromPath,
-  isBinaryFilePath,
-  normalizeInputPath,
-  persistFilePreviewAsset,
-  resolveAbsoluteFilePath,
-  formatFileSize,
+    createTextAssetEventMetadata,
+    ensureTerminalSessionForFileOps,
+    formatFileSize,
+    inferMimeTypeFromPath,
+    inferTextFormatFromPath,
+    isBinaryFilePath,
+    normalizeInputPath,
+    persistFilePreviewAsset,
+    resolveAbsoluteFilePath,
 } from '../file-tool-service';
 
 interface ViewFileArgs {
   file_path: string;
-  terminal_id?: string;
+  windowId?: string;
   line_range_start?: number;
   line_range_end?: number;
 }
@@ -47,7 +47,7 @@ Usage:
 - Returns first ${MAX_CONTENT_LENGTH} characters
 - Sets isTruncated=true if file has more content
 - Full content always available in the file stream
-- If you need to target a specific terminal session for path resolution, include \`terminal_id\`.
+- If you need to target a specific terminal session for path resolution, include \`windowId\`.
 - To read a specific line range, provide \`line_range_start\` and/or \`line_range_end\` (0-indexed).
   If only \`line_range_start\` is provided, reads from that line to the end of the file.
   If only \`line_range_end\` is provided, reads from the beginning to that line.
@@ -78,7 +78,7 @@ Usage:
           type: 'string',
           description: 'Absolute or relative path to the file to view.',
         },
-        terminal_id: {
+        windowId: {
           type: 'string',
           description:
             'Optional terminal session ID for resolving relative paths. Defaults to the latest active terminal.',
@@ -105,8 +105,8 @@ Usage:
     if (typeof args.file_path !== 'string' || !args.file_path.trim()) {
       throw new Error('file_path is required and must be a non-empty string.');
     }
-    if (args.terminal_id && typeof args.terminal_id !== 'string') {
-      throw new Error('terminal_id must be a string when provided.');
+    if (args.windowId && typeof args.windowId !== 'string') {
+      throw new Error('windowId must be a string when provided.');
     }
     if (
       args.line_range_start !== undefined &&
@@ -140,10 +140,10 @@ Usage:
     try {
       this.validateArgs(args);
 
-      const { sessionId, terminalId } = await ensureTerminalSessionForFileOps(
+      const { sessionId, windowId } = await ensureTerminalSessionForFileOps(
         terminalService,
         context,
-        args.terminal_id
+        args.windowId
       );
 
       const normalizedPath = normalizeInputPath(args.file_path);
@@ -151,7 +151,7 @@ Usage:
         throw new Error('file_path cannot be empty after normalization.');
       }
 
-      const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, terminalId);
+      const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, windowId);
 
       if (!fs.existsSync(absolutePath)) {
         throw new Error(`File not found: ${absolutePath}`);
@@ -227,7 +227,7 @@ Usage:
           isError: false,
           _meta: {
             sessionId,
-            terminalId,
+            windowId,
             filePath: absolutePath,
             action: 'file_view',
             isBinary: true,
@@ -283,7 +283,7 @@ Usage:
         isError: false,
         _meta: {
           sessionId,
-          terminalId,
+          windowId,
           filePath: absolutePath,
           action: 'file_view',
           isTruncated,
@@ -321,12 +321,12 @@ Usage:
       );
 
       // Flush terminal session backlog
-      const session = terminalService.getSession(terminalId);
+      const session = terminalService.getSession(windowId);
       if (session) {
         await terminalService.flushSessionBacklog(session);
       }
 
-      return augmentResultWithTerminalHistory(result, sessionId, terminalId, context?.agentId, {
+      return augmentResultWithTerminalHistory(result, sessionId, windowId, context?.agentId, {
         includeInstructions: false,
         metadataMode: 'minimal',
       });

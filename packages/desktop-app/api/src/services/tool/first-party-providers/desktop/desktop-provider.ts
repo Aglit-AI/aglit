@@ -1,38 +1,40 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { CallToolResult, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
-import {
-  ProviderTool,
-  ToolExecutionContext,
-  deriveProviderMetadata,
-} from '../../tool-provider-types';
+import { AgentManagementService } from '../../../agent/agent-management-service';
 import { DesktopService } from '../../../core/desktop-automation-service';
-import { DesktopTool } from './types';
 import { DesktopAppSecurityService } from '../../../core/desktop/desktop-app-security-service';
-import { deriveDesktopStreamId } from '../../../provider/support/tool-event-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
+import { DesktopAppProfileService } from '../../../profile/desktop-app-profile-service';
+import { deriveDesktopStreamId } from '../../../provider/support/tool-event-service';
+import {
+    ProviderTool,
+    ToolExecutionContext,
+    deriveProviderMetadata,
+} from '../../tool-provider-types';
 import { buildDefaultToolReason } from '../../tool-reason';
+import { DesktopTool } from './types';
 // Import desktop-level tools (not app-specific)
 import { DragTool } from './tools/drag';
 import { GetCursorPositionTool } from './tools/get-cursor-position';
 import { GetDisplaysTool } from './tools/get-displays';
 import { ListOpenApplicationsTool } from './tools/list-open-applications';
 import { MoveCursorTool } from './tools/move-cursor';
+import { DesktopSelectFileTool } from './tools/select-file';
 import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
-import { DesktopSelectFileTool } from './tools/select-file';
 // Import unified desktop tools (formerly app-specific)
 import { DesktopClickTool } from './tools/click';
-import { DesktopTypeTool } from './tools/type';
-import { DesktopScrollTool } from './tools/scroll';
-import { DesktopViewTool } from './tools/view-application';
-import { DesktopScreenshotTool } from './tools/screenshot';
-import { DesktopSelectMenuItemTool } from './tools/select-menu-item';
-import { DesktopMenuStructureTool } from './tools/get-menu-structure';
-import { DesktopSetBoundsTool } from './tools/set-window-bounds';
 import { DesktopCloseTool } from './tools/close';
-import { DesktopOpenApplicationTool } from './tools/open-application';
 import { DesktopFocusWindowTool } from './tools/focus-window';
+import { DesktopMenuStructureTool } from './tools/get-menu-structure';
+import { DesktopOpenApplicationTool } from './tools/open-application';
+import { DesktopScreenshotTool } from './tools/screenshot';
+import { DesktopScrollTool } from './tools/scroll';
+import { DesktopSelectMenuItemTool } from './tools/select-menu-item';
+import { DesktopSetBoundsTool } from './tools/set-window-bounds';
+import { DesktopTypeTool } from './tools/type';
+import { DesktopViewTool } from './tools/view-application';
 
 /**
  * Desktop Provider - Provides desktop automation tools
@@ -130,7 +132,9 @@ export class DesktopProvider {
   constructor(
     @inject(DesktopService) desktopService: DesktopService,
     @inject('DesktopAppSecurityService')
-    private readonly desktopAppSecurityService: DesktopAppSecurityService
+    private readonly desktopAppSecurityService: DesktopAppSecurityService,
+    @inject('DesktopAppProfileService')
+    private readonly desktopAppProfileService: DesktopAppProfileService
   ) {
     // Use the singleton DesktopService from the container
     this.desktopService = desktopService;
@@ -297,8 +301,8 @@ export class DesktopProvider {
       logger.log(`🖥️  [DesktopProvider] Executing tool: ${tool.name}`);
 
       let bundleForSecurity: string | undefined;
-      if (typeof args?.bundleId === 'string' && args.bundleId.trim().length > 0) {
-        bundleForSecurity = args.bundleId.trim();
+      if (typeof args?.appId === 'string' && args.appId.trim().length > 0) {
+        bundleForSecurity = args.appId.trim();
       } else {
         const toolBundle =
           typeof (tool as any)?.desktopAppleBundleId === 'string'
@@ -323,6 +327,9 @@ export class DesktopProvider {
       const result = await tool.execute(args, context);
 
       await this.annotateDesktopAction(toolName, result, args, context);
+
+      // Register/unregister app resources with profile service
+      await this.handleResourceTracking(toolName, result, args, context);
 
       return result;
     } catch (error) {
@@ -451,7 +458,7 @@ export class DesktopProvider {
       const metadata: Record<string, unknown> = {
         ...(result._meta as Record<string, unknown> | undefined),
         toolId,
-        toolDisplayName: context?.toolDisplayName,
+        displayName: context?.displayName,
       };
       if (!metadata.action) {
         metadata.action = toolId;
@@ -492,28 +499,28 @@ export class DesktopProvider {
         return undefined;
       };
 
-      const bundleId =
+      const appId =
         pickString(
-          metadata.bundleId,
+          metadata.appId,
           metadata.desktopAppleBundleId,
           metadata.appBundleId,
           metadata.applicationBundleId
-        ) ?? pickString(args?.bundleId, args?.applicationBundleId);
+        ) ?? pickString(args?.appId, args?.applicationBundleId);
 
-      if (bundleId) {
-        metadata.bundleId = bundleId;
+      if (appId) {
+        metadata.appId = appId;
         if (!metadata.desktopAppleBundleId) {
-          metadata.desktopAppleBundleId = bundleId;
+          metadata.desktopAppleBundleId = appId;
         }
       }
 
       const windowId = normalizeWindowId(
         (metadata as any)?.windowId,
-        (metadata as any)?.window_id,
+        (metadata as any)?.windowId,
         (metadata as any)?.windowNumber,
         (metadata as any)?.windowIdentifier,
         args?.windowId,
-        args?.window_id,
+        args?.windowId,
         args?.windowNumber,
         args?.window
       );
@@ -523,8 +530,8 @@ export class DesktopProvider {
 
       const appName =
         pickString(metadata.appName, (metadata as any)?.applicationName, args?.appName) ??
-        (typeof context?.toolDisplayName === 'string' && context.toolDisplayName.trim().length > 0
-          ? context.toolDisplayName.trim()
+        (typeof context?.displayName === 'string' && context.displayName.trim().length > 0
+          ? context.displayName.trim()
           : undefined);
       if (appName) {
         metadata.appName = appName;
@@ -542,7 +549,7 @@ export class DesktopProvider {
         metadata.windowName = metadata.windowName ?? windowTitle;
       }
 
-      const streamMode: 'app' | 'desktop' = bundleId ? 'app' : 'desktop';
+      const streamMode: 'app' | 'desktop' = appId ? 'app' : 'desktop';
       metadata.desktopStreamMode = metadata.desktopStreamMode ?? streamMode;
       metadata.visualTarget = metadata.visualTarget ?? (streamMode === 'app' ? 'app' : 'desktop');
 
@@ -552,14 +559,14 @@ export class DesktopProvider {
       let displayIdForStream: string | number | undefined;
 
       if (streamMode === 'app') {
-        metadata.bundleId = bundleId ?? metadata.bundleId;
+        metadata.appId = appId ?? metadata.appId;
         metadata.desktopAppleBundleId =
-          metadata.desktopAppleBundleId ?? bundleId ?? metadata.desktopAppleBundleId;
+          metadata.desktopAppleBundleId ?? appId ?? metadata.desktopAppleBundleId;
         if (windowTitle && !metadata.windowName) {
           metadata.windowName = windowTitle;
         }
-        if (bundleId && !streamLabel) {
-          streamLabel = bundleId;
+        if (appId && !streamLabel) {
+          streamLabel = appId;
         }
         delete metadata.display;
         delete metadata.displayId;
@@ -631,7 +638,7 @@ export class DesktopProvider {
         }
 
         streamLabel = desktopLabel ?? 'Desktop';
-        metadata.bundleId = 'desktop';
+        metadata.appId = 'desktop';
         metadata.desktopAppleBundleId = 'desktop';
         metadata.desktopStreamLabel = streamLabel;
         if (
@@ -655,7 +662,7 @@ export class DesktopProvider {
 
       const derivePayload: Record<string, unknown> = {
         metadata,
-        bundleId,
+        appId,
         windowId,
       };
       if (streamMode === 'desktop' && displayIdForStream !== undefined) {
@@ -667,7 +674,7 @@ export class DesktopProvider {
       const streamId = deriveDesktopStreamId(sessionId, derivePayload);
 
       if (agentId && sessionId) {
-        if (streamMode === 'app' && bundleId && windowId !== undefined) {
+        if (streamMode === 'app' && appId && windowId !== undefined) {
           await this.desktopService.ensureDesktopStreamStarted({
             agentId,
             sessionId,
@@ -676,7 +683,7 @@ export class DesktopProvider {
             streamType: 'app',
             captureTarget: {
               type: 'app',
-              bundleId,
+              appId,
               windowId,
               appName,
               windowName: windowTitle ?? streamLabel ?? appName,
@@ -757,5 +764,140 @@ export class DesktopProvider {
       metadata && typeof metadata === 'object' ? { ...(metadata as Record<string, unknown>) } : {};
     baseMetadata.toolReason = toolReason;
     return baseMetadata;
+  }
+
+  /**
+   * Handle resource tracking for app open/close operations
+   */
+  private async handleResourceTracking(
+    toolName: string,
+    result: CallToolResult,
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<void> {
+    if (result.isError || !context?.sessionId || !context?.agentId) {
+      return;
+    }
+
+    try {
+      // Get the desktop app profile ID from agent
+      const agentService = container.resolve(AgentManagementService);
+      const agent = await agentService.getAgent(context.agentId);
+      const desktopAppProfileId =
+        agent?.securityConfig?.desktopAppProfileId ||
+        DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP;
+
+      const meta = (result._meta || {}) as Record<string, unknown>;
+
+      // Register app resource when opening an application
+      if (toolName === 'p1_desktop_open') {
+        const appId =
+          (meta.appId as string) || (meta.desktopAppleBundleId as string) || args?.appId;
+        const windowId = meta.windowId ?? meta.windowId ?? args?.windowId;
+        const appName = (meta.appName as string) || args?.appName;
+        const windowName = (meta.windowName as string) || (meta.windowTitle as string);
+        const streamId = meta.streamId as string | undefined;
+
+        if (appId) {
+          // Create a unique resource ID from appId + windowId
+          const resourceId =
+            windowId !== undefined ? `${appId}:${windowId}` : `${appId}:${Date.now()}`;
+
+          this.desktopAppProfileService.registerResource(desktopAppProfileId, {
+            resourceId,
+            sessionId: context.sessionId,
+            agentId: context.agentId,
+            appId,
+            windowId: windowId as string | number | undefined,
+            windowName,
+            appName,
+            streamId,
+          });
+
+          logger.log(
+            `📱 [DesktopProvider] Registered app resource: ${resourceId} for profile ${desktopAppProfileId}`
+          );
+        }
+      }
+
+      // Register app resource when interacting with an app (view, click, type, etc.)
+      // This ensures we track apps even if they were already open
+      const interactionTools = [
+        'p1_desktop_view',
+        'p1_desktop_click',
+        'p1_desktop_type',
+        'p1_desktop_scroll',
+        'p1_desktop_screenshot',
+      ];
+      if (interactionTools.includes(toolName)) {
+        const appId =
+          (meta.appId as string) || (meta.desktopAppleBundleId as string) || args?.appId;
+        const windowId = meta.windowId ?? meta.windowId ?? args?.windowId;
+
+        if (appId && appId !== 'desktop' && windowId !== undefined) {
+          const resourceId = `${appId}:${windowId}`;
+          const appName = (meta.appName as string) || args?.appName;
+          const windowName = (meta.windowName as string) || (meta.windowTitle as string);
+          const streamId = meta.streamId as string | undefined;
+
+          // Only register if not already tracked
+          const existingResources =
+            this.desktopAppProfileService.getActiveResources(desktopAppProfileId);
+          const alreadyTracked = existingResources.some(r => r.resourceId === resourceId);
+
+          if (!alreadyTracked) {
+            this.desktopAppProfileService.registerResource(desktopAppProfileId, {
+              resourceId,
+              sessionId: context.sessionId,
+              agentId: context.agentId,
+              appId,
+              windowId: windowId as string | number | undefined,
+              windowName,
+              appName,
+              streamId,
+            });
+
+            logger.log(
+              `📱 [DesktopProvider] Registered app resource on interaction: ${resourceId} for profile ${desktopAppProfileId}`
+            );
+          }
+        }
+      }
+
+      // Unregister app resource when closing
+      if (toolName === 'p1_desktop_close') {
+        const appId =
+          (meta.appId as string) || (meta.desktopAppleBundleId as string) || args?.appId;
+        const windowId = meta.windowId ?? meta.windowId ?? args?.windowId;
+
+        if (appId) {
+          if (windowId !== undefined) {
+            // Close specific window
+            const resourceId = `${appId}:${windowId}`;
+            this.desktopAppProfileService.unregisterResource(desktopAppProfileId, resourceId);
+            logger.log(
+              `📱 [DesktopProvider] Unregistered app resource: ${resourceId} from profile ${desktopAppProfileId}`
+            );
+          } else {
+            // Close all windows for this bundle
+            const resources =
+              this.desktopAppProfileService.getActiveResources(desktopAppProfileId);
+            for (const resource of resources) {
+              if (resource.appId === appId) {
+                this.desktopAppProfileService.unregisterResource(
+                  desktopAppProfileId,
+                  resource.resourceId
+                );
+                logger.log(
+                  `📱 [DesktopProvider] Unregistered app resource: ${resource.resourceId} from profile ${desktopAppProfileId}`
+                );
+              }
+            }
+          }
+        }
+      }
+    } catch (error) {
+      logger.warn('⚠️ [DesktopProvider] Failed to track app resource:', error);
+    }
   }
 }

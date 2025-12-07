@@ -81,7 +81,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   private findDesktopSession(
     sessionId: string,
     agentId?: string,
-    browserId?: string
+    windowId?: string
   ): DesktopSessionRecord | null {
     const record = this.getDesktopSession(sessionId);
     if (!record) {
@@ -92,7 +92,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return null;
     }
 
-    if (browserId && record.windowId !== browserId) {
+    if (windowId && record.windowId !== windowId) {
       return null;
     }
 
@@ -102,9 +102,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   private isDesktopAutomationSession(
     sessionId: string,
     agentId?: string,
-    browserId?: string
+    windowId?: string
   ): boolean {
-    return this.findDesktopSession(sessionId, agentId, browserId) !== null;
+    return this.findDesktopSession(sessionId, agentId, windowId) !== null;
   }
 
   private trackDesktopSession(sessionId: string, agentId: string, windowId: string): void {
@@ -186,18 +186,18 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
   async navigateToUrl(
     sessionId: string,
-    browserId: string | undefined,
+    windowId: string | undefined,
     url: string,
     options: BrowserSecurityOptions = {},
     agentId: string,
     retryAttempt: number = 0
   ): Promise<BrowserNavigationResult> {
     if (await this.shouldUseDesktopAutomation(options)) {
-      return this.navigateWithDesktopAutomation(sessionId, browserId, url, options, agentId);
+      return this.navigateWithDesktopAutomation(sessionId, windowId, url, options, agentId);
     }
 
     this.untrackDesktopSession(sessionId);
-    return super.navigateToUrl(sessionId, browserId, url, options, agentId, retryAttempt);
+    return super.navigateToUrl(sessionId, windowId, url, options, agentId, retryAttempt);
   }
 
   private resolveRuntime(sessionId: string): BrowserRuntimeVariant {
@@ -212,7 +212,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     sessionId: string,
     requestedBrowserId: string | undefined,
     agentId: string,
-    navigate: () => Promise<BrowserProviderNavigationResult>
+    navigate: () => Promise<BrowserProviderNavigationResult>,
+    browserProfileId?: string
   ): Promise<BrowserNavigationResult> {
     const result = await navigate();
     if (!result.success) {
@@ -229,11 +230,77 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
     this.trackDesktopSession(sessionId, agentId, rawWindowId);
     const sessionPath = this.ensureDesktopSessionPath(sessionId, agentId, rawWindowId);
+
+    // Register desktop session with browser profile history (same as Playwright sessions)
+    if (browserProfileId) {
+      await this.registerDesktopProfileSession(
+        sessionId,
+        browserProfileId,
+        agentId,
+        rawWindowId,
+        result.url
+      );
+    }
+
     return {
       ...result,
       windowId: rawWindowId,
       sessionPath,
     };
+  }
+
+  /**
+   * Register a desktop automation session with the browser profile history.
+   * This ensures desktop browser sessions appear in the profile's session history
+   * alongside Playwright sessions.
+   */
+  private async registerDesktopProfileSession(
+    sessionId: string,
+    browserProfileId: string,
+    agentId: string,
+    windowId: string,
+    currentUrl?: string
+  ): Promise<void> {
+    try {
+      const history = this.getProfileHistoryMap(browserProfileId);
+      const now = new Date();
+
+      if (!history.has(sessionId)) {
+        // Create new session record
+        const streamId = `${sessionId}:browser:${windowId}`;
+        history.set(sessionId, {
+          sessionId,
+          profileId: browserProfileId,
+          agentId,
+          runtime: 'chrome' as const,
+          startTime: now.toISOString(),
+          lastUrl: currentUrl,
+          status: 'active' as const,
+          windowId,
+          streamId,
+        });
+        console.log(
+          `📝 [BrowserAutomationService] Registered desktop session ${sessionId} with profile ${browserProfileId}`
+        );
+      } else {
+        // Update existing record
+        const record = history.get(sessionId)!;
+        record.status = 'active';
+        record.lastUrl = currentUrl;
+        record.windowId = windowId;
+      }
+
+      // Persist to disk
+      this.saveProfileHistory(browserProfileId);
+
+      // Update profile stats
+      await this.browserProfileServiceRef.recordSessionStart(browserProfileId, now);
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserAutomationService] Failed to register desktop session ${sessionId} with profile ${browserProfileId}:`,
+        error
+      );
+    }
   }
 
   private resolveDesktopSharedPath(hostPath?: string | null): string {
@@ -299,7 +366,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       capturePath?: string;
       traceZipPath?: string;
       agentId?: string;
-      browserId?: string;
+      windowId?: string;
     }
   ): Promise<BrowserToolMetadata> {
     const desktopSession = this.getDesktopSession(sessionId);
@@ -360,31 +427,40 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
   private async navigateWithDesktopAutomation(
     sessionId: string,
-    browserId: string | undefined,
+    windowId: string | undefined,
     url: string,
     options: BrowserSecurityOptions,
     agentId: string
   ): Promise<BrowserNavigationResult> {
     const desktopOptions: BrowserProviderNavigateOptions = {
-      browserType: 'chrome',
+      browserType: options.browserType || 'chrome',
       displayNumber: options.displayNumber,
       timeoutMs: options.timeoutMs,
       agentId,
     };
 
-    return this.performDesktopNavigation(sessionId, browserId, agentId, () =>
-      this.desktopProvider.navigate(sessionId, url, desktopOptions)
+    return this.performDesktopNavigation(
+      sessionId,
+      windowId,
+      agentId,
+      () => this.desktopProvider.navigate(sessionId, url, desktopOptions),
+      options.browserProfileId
     );
   }
 
   async navigateWithDesktopAutomationNetworkLogs(
     sessionId: string,
-    browserId: string,
+    windowId: string,
     url: string,
-    agentId: string
+    agentId: string,
+    browserProfileId?: string
   ): Promise<BrowserNavigationResult> {
-    return this.performDesktopNavigation(sessionId, browserId, agentId, () =>
-      this.desktopProvider.navigateWithNetworkLogs(sessionId, url, { agentId })
+    return this.performDesktopNavigation(
+      sessionId,
+      windowId,
+      agentId,
+      () => this.desktopProvider.navigateWithNetworkLogs(sessionId, url, { agentId }),
+      browserProfileId
     );
   }
 
@@ -485,16 +561,16 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
   }
 
-  isOSASession(sessionId: string, agentId: string, browserId?: string): boolean {
-    return this.isDesktopAutomationSession(sessionId, agentId, browserId);
+  isOSASession(sessionId: string, agentId: string, windowId?: string): boolean {
+    return this.isDesktopAutomationSession(sessionId, agentId, windowId);
   }
 
   async closeSession(
     sessionId: string,
     agentId?: string,
-    browserId?: string
+    windowId?: string
   ): Promise<{ recordingPath?: string; thumbnailPath?: string }> {
-    const desktopEntry = this.findDesktopSession(sessionId, agentId, browserId);
+    const desktopEntry = this.findDesktopSession(sessionId, agentId, windowId);
     if (desktopEntry) {
       await this.desktopProvider.closeSession(sessionId);
       this.untrackDesktopSession(sessionId);
@@ -502,7 +578,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     this.untrackDesktopSession(sessionId);
-    return super.closeSession(sessionId, agentId, browserId);
+    return super.closeSession(sessionId, agentId, windowId);
   }
 
   async closeAllSessions(): Promise<void> {
@@ -518,14 +594,14 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   resolveSessionIdForAgent(
     agentId?: string,
     requestedSessionId?: string,
-    browserId?: string
+    windowId?: string
   ): string | undefined {
-    const sessionId = super.resolveSessionIdForAgent(agentId, requestedSessionId, browserId);
-    if (sessionId || !browserId) {
+    const sessionId = super.resolveSessionIdForAgent(agentId, requestedSessionId, windowId);
+    if (sessionId || !windowId) {
       return sessionId;
     }
 
-    const trimmedBrowserId = browserId.trim();
+    const trimmedBrowserId = windowId.trim();
     return this.desktopSessionsByWindowId.get(trimmedBrowserId);
   }
 
@@ -727,7 +803,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       capturePath?: string;
       traceZipPath?: string;
       agentId?: string;
-      browserId?: string;
+      windowId?: string;
     }
   ): Promise<{ metadata: BrowserToolMetadata; preview: string }> {
     if (!this.isDesktopAutomationSession(sessionId)) {
@@ -792,13 +868,13 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     url?: string,
     toolName?: string,
     agentId?: string,
-    browserId?: string
+    windowId?: string
   ): void {
-    if (this.isDesktopAutomationSession(sessionId, agentId, browserId)) {
+    if (this.isDesktopAutomationSession(sessionId, agentId, windowId)) {
       // Desktop automation already streams in the background; skip Playwright-specific capture logic.
       return;
     }
-    super.triggerBackgroundCapture(sessionId, url, toolName, agentId, browserId);
+    super.triggerBackgroundCapture(sessionId, url, toolName, agentId, windowId);
   }
 
   async screenshot(
@@ -810,6 +886,54 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return this.desktopProvider.screenshot(sessionId, savePath, options);
     }
     return super.screenshot(sessionId, savePath, options);
+  }
+
+  /**
+   * Override to include desktop automation sessions in the profile session history.
+   * This ensures OSA browser sessions appear alongside Playwright sessions.
+   */
+  async getSessionsForProfile(profileId: string): Promise<any[]> {
+    // Get base results from parent (Playwright sessions)
+    const baseResults = await super.getSessionsForProfile(profileId);
+    const history = this.getProfileHistoryMap(profileId);
+
+    // Check if any desktop sessions are active for this profile
+    for (const [sessionId, desktopRecord] of this.desktopSessions.entries()) {
+      const historyRecord = history.get(sessionId);
+      if (!historyRecord || historyRecord.profileId !== profileId) {
+        continue;
+      }
+
+      // Check if the desktop provider still has this session active
+      const isActive = this.desktopProvider.hasSession(sessionId);
+      if (isActive) {
+        historyRecord.status = 'active';
+        historyRecord.endTime = undefined;
+
+        // Get current URL from desktop provider
+        const sessionInfo = this.desktopProvider.getSessionInfo(sessionId);
+        if (sessionInfo?.url) {
+          historyRecord.lastUrl = sessionInfo.url;
+        }
+      }
+    }
+
+    // Re-map with updated desktop session status
+    return baseResults.map(result => {
+      const desktopRecord = this.desktopSessions.get(result.sessionId);
+      if (desktopRecord) {
+        const isActive = this.desktopProvider.hasSession(result.sessionId);
+        const sessionInfo = this.desktopProvider.getSessionInfo(result.sessionId);
+        return {
+          ...result,
+          isActive,
+          status: isActive ? 'active' : result.status,
+          currentUrl: sessionInfo?.url || result.currentUrl,
+          runtime: 'chrome', // OSA uses native Chrome
+        };
+      }
+      return result;
+    });
   }
 }
 

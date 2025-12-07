@@ -18,7 +18,7 @@ interface WindowInfo {
 
 interface ApplicationInfo {
   name: string;
-  bundleId: string;
+  appId: string;
   frontmost: boolean;
   windows: WindowInfo[];
   icon?: string | null; // base64 data URL
@@ -31,9 +31,8 @@ export interface CapturedScreenshot {
   height: number;
   windowTitle: string;
   appName: string;
-  bundleId: string;
+  appId: string;
   windowId: string;
-  appId?: string;
   windowName?: string | null;
   appIcon?: string | null;
 }
@@ -67,9 +66,9 @@ export function AppPickerDialog({
       // Auto-expand frontmost app
       const frontmost = response.applications.find(app => app.frontmost);
       if (frontmost) {
-        setExpandedApp(frontmost.bundleId);
+        setExpandedApp(frontmost.appId);
       } else if (response.applications.length > 0) {
-        setExpandedApp(response.applications[0].bundleId);
+        setExpandedApp(response.applications[0].appId);
       }
     } catch (err) {
       console.error('Failed to fetch applications:', err);
@@ -86,14 +85,14 @@ export function AppPickerDialog({
   }, [isOpen, fetchApplications]);
 
   const handleCaptureWindow = async (app: ApplicationInfo, window: WindowInfo) => {
-    const captureKey = `${app.bundleId}:${window.id}`;
+    const captureKey = `${app.appId}:${window.id}`;
     setCapturing(captureKey);
     try {
       const response = await api.call<{ success: boolean; screenshot: CapturedScreenshot }>({
         method: 'POST',
         path: '/desktop-sessions/capture-window',
         body: {
-          bundleId: app.bundleId,
+          appId: app.appId,
           windowId: window.id,
         },
       });
@@ -112,8 +111,8 @@ export function AppPickerDialog({
     }
   };
 
-  const toggleExpand = (bundleId: string) => {
-    setExpandedApp(prev => (prev === bundleId ? null : bundleId));
+  const toggleExpand = (appId: string) => {
+    setExpandedApp(prev => (prev === appId ? null : appId));
   };
 
   return (
@@ -157,17 +156,17 @@ export function AppPickerDialog({
         ) : (
           <div className="max-h-[400px] space-y-2 overflow-y-auto pr-1">
             {applications.map(app => {
-              const isExpanded = expandedApp === app.bundleId;
+              const isExpanded = expandedApp === app.appId;
 
               return (
                 <div
-                  key={app.bundleId}
+                  key={app.appId}
                   className="rounded-lg border border-slate-700/60 bg-slate-800/40 overflow-hidden"
                 >
                   {/* App header - always clickable to expand */}
                   <div
                     className="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-slate-700/40 transition-colors"
-                    onClick={() => toggleExpand(app.bundleId)}
+                    onClick={() => toggleExpand(app.appId)}
                   >
                     {/* App icon */}
                     <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-700/60 overflow-hidden flex-shrink-0">
@@ -234,7 +233,7 @@ export function AppPickerDialog({
                             disabled={capturing !== null}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-sky-500 px-3 py-1.5 text-xs font-medium text-white transition-all hover:shadow-[0_0_20px_rgba(59,130,246,0.4)] disabled:opacity-50"
                           >
-                            {capturing === `${app.bundleId}:${window.id}` ? (
+                            {capturing === `${app.appId}:${window.id}` ? (
                               <Loader2 size={12} className="animate-spin" />
                             ) : (
                               <Camera size={12} />

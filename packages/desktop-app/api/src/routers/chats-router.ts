@@ -23,7 +23,6 @@ import {
   waitForSessionCompletion,
   type ActiveSessionsChangeReason,
 } from '../services/chat/chat-orchestrator-service';
-import { ChatQueueService } from '../services/chat/chat-queue-service';
 import { SessionTodoService } from '../services/chat/session-todo-service';
 import { ConversationSearchService } from '../services/chat/conversation-search-service';
 import { BrowserService } from '../services/core/browser/browser-automation-service';
@@ -213,7 +212,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
 
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
   const liveStreamEventStore = container.resolve(LiveStreamEventStore);
-  const sessionQueueService = container.resolve(ChatQueueService);
   const sessionTodoService = container.resolve(SessionTodoService);
   const systemSettingsService = container.resolve(SystemSettingsService);
 
@@ -231,7 +229,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       apiKeyService,
       liveStreamStateService,
       liveStreamEventStore,
-      sessionQueueService,
       sessionTodoService,
       systemSettingsService,
     }
@@ -863,9 +860,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
     }
 
     try {
-      const items = await sessionQueueService.list(agentId, sessionId);
-      const pendingCount = items.filter(item => item.status === 'pending').length;
-      res.json({ success: true, queued: items, pendingCount });
+      // Use sessionTodoService to get items from the unified todo-list.json
+      // This ensures user-queued messages and agent todos are in the same list
+      const items = await sessionTodoService.list(agentId, sessionId);
+      const summary = await sessionTodoService.getSummary(agentId, sessionId);
+      res.json({ success: true, queued: items, pendingCount: summary.pending, summary });
     } catch (error: any) {
       console.error('❌ [ChatsRouter] Failed to retrieve queued messages:', error);
       res
@@ -894,25 +893,33 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
     }
 
     try {
-      const { item, items } = await sessionQueueService.enqueue(
+      // Use sessionTodoService to add to the unified todo-list.json
+      // This ensures user-queued messages and agent todos are in the same list
+      const { item, items } = await sessionTodoService.enqueue(
         agentId,
         sessionId,
         message,
         metadata
       );
-      const pendingCount = items.filter(entry => entry.status === 'pending').length;
+      const summary = await sessionTodoService.getSummary(agentId, sessionId);
 
       emitEventToSession(sessionId, {
-        type: 'queued_messages_updated',
+        type: 'todos_updated',
         data: {
-          pendingCount,
+          pendingCount: summary.pending,
           items,
+          summary,
         },
       });
 
-      res.json({ success: true, queued: item, pendingCount });
+      res.json({ success: true, queued: item, pendingCount: summary.pending, summary });
 
-      void processQueuedMessages(agentId, sessionId, 'enqueue');
+      // Don't auto-process queued messages on enqueue - this can cause race conditions
+      // where messages are processed while a tool approval is pending but not yet registered.
+      // Queue processing happens naturally when:
+      // 1. A session completes (invocation ends)
+      // 2. A tool approval is resolved
+      // 3. A session is explicitly resumed
     } catch (error: any) {
       console.error('❌ [ChatsRouter] Failed to enqueue message:', error);
       res

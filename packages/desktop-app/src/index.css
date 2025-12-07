@@ -1054,14 +1054,24 @@ h6 {
   -webkit-line-clamp: 4;
 }
 
-/* Hide scrollbar for carousel */
-.scrollbar-hide {
+/* Hide scrollbars globally */
+* {
   -ms-overflow-style: none; /* Internet Explorer 10+ */
   scrollbar-width: none; /* Firefox */
 }
 
-.scrollbar-hide::-webkit-scrollbar {
+*::-webkit-scrollbar {
   display: none; /* Safari and Chrome */
+}
+
+/* Legacy utility class for explicit use */
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
 }
 
 /* Ensure text selection works properly in input fields */

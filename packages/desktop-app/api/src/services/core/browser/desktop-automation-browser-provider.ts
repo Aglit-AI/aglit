@@ -477,10 +477,12 @@ interface DesktopTabEntry {
 
 interface DesktopAutomationBrowserSession {
   sessionId: string;
-  browserId: string;
+  /** Unified window identifier (CGWindowNumber-based, e.g., "window:1234:0") */
+  windowId: string;
   agentId: string;
   browserType: OSABrowserType;
-  windowId?: number; // AppleScript window ID for controlling the window via AppleScript
+  /** Internal: AppleScript window ID for controlling the window - macOS specific */
+  osaWindowId?: number;
   jsAccessVerified: boolean; // Track if Chrome JS access has been verified/enabled
   netLogPath?: string; // Path to Chrome network log file (if net-log capture is enabled)
   createdAt: Date;
@@ -525,7 +527,7 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
         'Browser tab management is currently only supported for Chrome desktop sessions.'
       );
     }
-    if (typeof session.windowId !== 'number') {
+    if (typeof session.osaWindowId !== 'number') {
       throw new Error(
         'Browser window handle is not available for this session yet. Re-run navigate to continue.'
       );
@@ -607,7 +609,7 @@ export class DesktopAutomationBrowserProvider implements IBrowserProvider {
     session: DesktopAutomationBrowserSession
   ): Promise<{ activeIndex: number; tabs: DesktopTabEntry[] }> {
     this.assertTabSupport(session);
-    const windowId = session.windowId as number;
+    const windowId = session.osaWindowId as number;
     const script = `
 set headerDelimiter to "${TAB_HEADER_DELIMITER}"
 set rowDelimiter to "${TAB_ROW_DELIMITER}"
@@ -665,7 +667,7 @@ return (activeIndex as string) & headerDelimiter & joinedTabs
   ): Promise<{ success: boolean; pageIndex: number; url: string; title: string }> {
     const session = this.getSessionOrThrow(sessionId);
     this.assertTabSupport(session);
-    const windowId = session.windowId as number;
+    const windowId = session.osaWindowId as number;
     const escapedUrl = url ? url.replace(/\\/g, '\\\\').replace(/"/g, '\\"') : '';
     const openTabCommand = url
       ? `tell theWindow to make new tab with properties {URL:"${escapedUrl}"}`
@@ -736,7 +738,7 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
   ): Promise<{ success: boolean; url: string; title: string }> {
     const session = this.getSessionOrThrow(sessionId);
     this.assertTabSupport(session);
-    const windowId = session.windowId as number;
+    const windowId = session.osaWindowId as number;
     const appleIndex = Math.max(0, tabIndex) + 1;
     const script = `
 set valueDelimiter to "${TAB_VALUE_DELIMITER}"
@@ -780,7 +782,7 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
   ): Promise<{ success: boolean; remainingTabs: number; url?: string; title?: string }> {
     const session = this.getSessionOrThrow(sessionId);
     this.assertTabSupport(session);
-    const windowId = session.windowId as number;
+    const windowId = session.osaWindowId as number;
     const appleIndex = Math.max(0, tabIndex) + 1;
     const script = `
 set valueDelimiter to "${TAB_VALUE_DELIMITER}"
@@ -968,7 +970,7 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
     }
 
     const streamId = buildBrowserStreamId(session.sessionId, {
-      browserId: captureTarget.windowId,
+      windowId: captureTarget.windowId,
     });
 
     streamStateRepository.updateStream(session.agentId, session.sessionId, streamId, {
@@ -1039,10 +1041,10 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
 
     const session: DesktopAutomationBrowserSession = {
       sessionId,
-      browserId: browserIdentity,
+      windowId: browserIdentity,
       agentId: 'unknown',
       browserType,
-      windowId, // AppleScript ID for control
+      osaWindowId: windowId, // AppleScript ID for control
       jsAccessVerified: false,
       createdAt: new Date(),
       lastActivity: Date.now(),
@@ -1070,24 +1072,24 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
 
       // Check if session already exists
       let session = this.getSession(sessionId);
-      let windowId: number | undefined;
+      let osaWindowId: number | undefined;
 
-      if (session && session.windowId) {
+      if (session && session.osaWindowId) {
         // Existing session - navigate in the existing window
-        windowId = session.windowId;
+        osaWindowId = session.osaWindowId;
         console.log(
-          `🍎 [DesktopAutomationBrowserProvider] Navigating in existing window ${windowId}`
+          `🍎 [DesktopAutomationBrowserProvider] Navigating in existing window ${osaWindowId}`
         );
 
         // Activate browser and navigate
         await this.runAppleScript(commands.activate());
         await new Promise(resolve => setTimeout(resolve, 300));
-        await this.runAppleScript(commands.navigateTo(url, windowId));
+        await this.runAppleScript(commands.navigateTo(url, osaWindowId));
       } else {
         // New session - create a new window
         const result = await this.createSessionWithWindow(sessionId, url, browserType);
         session = result.session;
-        windowId = result.windowId;
+        osaWindowId = result.windowId;
 
         // Set agentId from options if provided
         if (options?.agentId) {
@@ -1096,11 +1098,11 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
       }
 
       // Wait for page to load
-      await this.waitForPageLoad(browserType, options?.timeoutMs || 30000, windowId);
+      await this.waitForPageLoad(browserType, options?.timeoutMs || 30000, osaWindowId);
 
       // Get page info using window ID
-      const currentUrl = await this.runAppleScript(commands.getUrl(windowId));
-      const title = await this.runAppleScript(commands.getTitle(windowId));
+      const currentUrl = await this.runAppleScript(commands.getUrl(osaWindowId));
+      const title = await this.runAppleScript(commands.getTitle(osaWindowId));
 
       // Update session
       session.currentUrl = currentUrl;
@@ -1123,7 +1125,7 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
         success: true,
         url: currentUrl,
         title,
-        windowId: session.browserId,
+        windowId: session.windowId,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -1238,10 +1240,10 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
       // Step 6: Create session
       const session: DesktopAutomationBrowserSession = {
         sessionId,
-        browserId: browserIdentity,
+        windowId: browserIdentity,
         agentId: options?.agentId ?? 'unknown',
         browserType,
-        windowId,
+        osaWindowId: windowId,
         jsAccessVerified: false,
         netLogPath,
         createdAt: new Date(),
@@ -1496,7 +1498,7 @@ for _ in 1...${clickCount} {
         {
           id: targetWindowId,
           numericId: numericId ?? undefined,
-          bundleId: captureTarget.appId,
+          appId: captureTarget.appId,
           appName: captureTarget.appName,
           title: captureTarget.windowName,
           bounds: captureTarget.bounds,
@@ -1528,17 +1530,16 @@ for _ in 1...${clickCount} {
     forceRefresh = false
   ): Promise<DesktopCaptureTarget | null> {
     const target = await this.windowSelection.resolveCaptureTarget({
-      bundleId: this.getBrowserBundleId(session.browserType),
+      appId: this.getBrowserBundleId(session.browserType),
       appName: this.getBrowserAppName(session.browserType),
       candidateWindowIds: [
-        session.browserId,
         session.windowId,
-        session.windowId ? `window:${session.windowId}:0` : undefined,
+        session.osaWindowId ? `window:${session.osaWindowId}:0` : undefined,
       ],
       forceRefresh,
     });
     if (target) {
-      session.browserId = target.windowId;
+      session.windowId = target.windowId;
     }
     return target;
   }
@@ -1584,7 +1585,7 @@ for _ in 1...${clickCount} {
         await this.ensureChromeJavaScriptAccessForSession(session);
       }
 
-      const result = await this.runAppleScript(commands.executeJs(code, session.windowId));
+      const result = await this.runAppleScript(commands.executeJs(code, session.osaWindowId));
 
       session.lastActivity = Date.now();
       session.userActions.push({
@@ -1614,7 +1615,7 @@ for _ in 1...${clickCount} {
               session.jsAccessVerified = true;
               // Retry the JS execution
               const commands = BROWSER_COMMANDS[session.browserType];
-              const result = await this.runAppleScript(commands.executeJs(code, session.windowId));
+              const result = await this.runAppleScript(commands.executeJs(code, session.osaWindowId));
               return {
                 success: true,
                 returnValue: result,
@@ -1653,7 +1654,7 @@ for _ in 1...${clickCount} {
     try {
       // Test if JS access works by running a simple script
       const commands = BROWSER_COMMANDS.chrome;
-      await this.runAppleScript(commands.executeJs('1+1', session.windowId));
+      await this.runAppleScript(commands.executeJs('1+1', session.osaWindowId));
       session.jsAccessVerified = true;
       console.log('🍎 [DesktopAutomationBrowserProvider] Chrome JS access verified');
     } catch (error) {
@@ -1686,8 +1687,8 @@ for _ in 1...${clickCount} {
 
     try {
       const commands = BROWSER_COMMANDS[session.browserType];
-      const url = await this.runAppleScript(commands.getUrl(session.windowId));
-      const title = await this.runAppleScript(commands.getTitle(session.windowId));
+      const url = await this.runAppleScript(commands.getUrl(session.osaWindowId));
+      const title = await this.runAppleScript(commands.getTitle(session.osaWindowId));
 
       return {
         url,
@@ -1887,7 +1888,7 @@ for _ in 1...${clickCount} {
     return {
       sessionId: session.sessionId,
       agentId: session.agentId || 'unknown',
-      browserId: session.browserId,
+      windowId: session.windowId,
       isActive: true,
       url: session.currentUrl,
       title: session.currentTitle,
@@ -1929,19 +1930,19 @@ for _ in 1...${clickCount} {
           error
         );
       }
-    } else if (session.windowId && session.browserType === 'chrome') {
-      // Close just the Chrome window if we have a windowId
+    } else if (session.osaWindowId && session.browserType === 'chrome') {
+      // Close just the Chrome window if we have an AppleScript window ID
       try {
         const commands = BROWSER_COMMANDS[session.browserType];
-        const closeScript = commands.closeWindow(session.windowId);
+        const closeScript = commands.closeWindow(session.osaWindowId);
         await this.runAppleScript(closeScript);
         console.log(
-          `🍎 [DesktopAutomationBrowserProvider] Closed Chrome window ${session.windowId}`
+          `🍎 [DesktopAutomationBrowserProvider] Closed Chrome window ${session.osaWindowId}`
         );
       } catch (error) {
         // Window may have been manually closed by user, just log and continue
         console.warn(
-          `⚠️ [DesktopAutomationBrowserProvider] Failed to close Chrome window ${session.windowId}:`,
+          `⚠️ [DesktopAutomationBrowserProvider] Failed to close Chrome window ${session.osaWindowId}:`,
           error
         );
       }
@@ -2016,7 +2017,7 @@ for _ in 1...${clickCount} {
    */
   async listSessionsForAgent(agentId: string): Promise<
     Array<{
-      browserId: string;
+      windowId: string;
       sessionId: string;
       currentUrl: string;
       title: string;
@@ -2025,7 +2026,7 @@ for _ in 1...${clickCount} {
     }>
   > {
     const browsers: Array<{
-      browserId: string;
+      windowId: string;
       sessionId: string;
       currentUrl: string;
       title: string;
@@ -2036,7 +2037,7 @@ for _ in 1...${clickCount} {
     for (const [_sessionId, session] of this.sessions.entries()) {
       if (session.agentId === agentId) {
         browsers.push({
-          browserId: session.browserId,
+          windowId: session.windowId,
           sessionId: session.sessionId,
           currentUrl: session.currentUrl || '',
           title: session.currentTitle || '',
@@ -2082,7 +2083,7 @@ for _ in 1...${clickCount} {
           numericId:
             this.parseWindowNumericId(captureTarget.windowId ?? session.windowId ?? undefined) ??
             undefined,
-          bundleId: captureTarget.appId,
+          appId: captureTarget.appId,
           appName: captureTarget.appName,
           title: captureTarget.windowName,
           bounds: captureTarget.bounds,

@@ -46,7 +46,7 @@ export class DesktopScreenshotTool extends BaseDesktopTool {
     return {
       type: 'object' as const,
       properties: {
-        bundleId: {
+        appId: {
           type: 'string',
           description:
             'Bundle identifier of the application to capture (for example "org.blenderfoundation.blender").',
@@ -73,14 +73,14 @@ export class DesktopScreenshotTool extends BaseDesktopTool {
             'Window ID to capture. Use the App View tool to enumerate available windows.',
         },
       },
-      required: ['bundleId', 'windowId'],
+      required: ['appId', 'windowId'],
     };
   }
 
   public override validateArgs(args: any): void {
     super.validateArgs(args);
-    if (!args?.bundleId || typeof args.bundleId !== 'string') {
-      throw new Error('bundleId is required and must be a string');
+    if (!args?.appId || typeof args.appId !== 'string') {
+      throw new Error('appId is required and must be a string');
     }
     if (args.format && !['png', 'jpg'].includes(args.format)) {
       throw new Error('format must be one of: png, jpg');
@@ -99,20 +99,20 @@ export class DesktopScreenshotTool extends BaseDesktopTool {
       this.checkMacOS();
       this.validateArgs(args);
 
-      const bundleId: string = args.bundleId.trim();
+      const appId: string = args.appId.trim();
       const reason: string = extractReasonFromArgs(args, 'Screenshot requested');
       const format: 'png' | 'jpg' = args.format || 'png';
       const filename: string | undefined = args.filename;
-      const appName = await this.getAppNameFromBundleId(bundleId);
+      const appName = await this.getAppNameFromBundleId(appId);
       const normalizedWindowId = this.normalizeWindowId(args.windowId);
       if (normalizedWindowId === undefined) {
         throw new Error('windowId is required and must be a valid window identifier');
       }
-      const targetWindow = await this.desktopService.getWindowById(normalizedWindowId, bundleId);
+      const targetWindow = await this.desktopService.getWindowById(normalizedWindowId, appId);
       const windowId = normalizedWindowId;
       if (!targetWindow) {
         return this.formatErrorResult(ERROR_MESSAGES.WINDOW_NOT_FOUND, {
-          bundleId,
+          appId,
           windowId,
           appName,
         });
@@ -120,7 +120,7 @@ export class DesktopScreenshotTool extends BaseDesktopTool {
 
       const capture = await this.captureWindowScreenshot(targetWindow, context, {
         appName,
-        bundleId,
+        appId,
         format,
         filename,
         recordLatest: true,
@@ -128,12 +128,12 @@ export class DesktopScreenshotTool extends BaseDesktopTool {
 
       if (!capture) {
         return this.formatErrorResult(
-          `No visible windows found for ${appName || bundleId}. Ensure the application is open and Screen Recording permission is enabled for Aglit AI, then try again.`,
+          `No visible windows found for ${appName || appId}. Ensure the application is open and Screen Recording permission is enabled for Aglit AI, then try again.`,
           {
-            bundleId,
+            appId,
             appName,
             windowId,
-            desktopAppleBundleId: bundleId,
+            desktopAppleBundleId: appId,
           }
         );
       }
@@ -145,7 +145,7 @@ export class DesktopScreenshotTool extends BaseDesktopTool {
 
       const summaryLines = [
         `📷 **${reason}**`,
-        `✅ Captured "${capture.windowTitle || 'Untitled'}" from ${capture.appName} (${bundleId}).`,
+        `✅ Captured "${capture.windowTitle || 'Untitled'}" from ${capture.appName} (${appId}).`,
         `**Bounds:** x:${capture.bounds.x}, y:${capture.bounds.y}, width:${capture.bounds.width}, height:${capture.bounds.height}`,
         `**Screenshot:** \`${screenshotPath}\``,
         'Use this screenshot to verify the current UI state before taking additional actions.',
@@ -159,14 +159,14 @@ export class DesktopScreenshotTool extends BaseDesktopTool {
         action: 'visual_analysis',
         visualTarget: 'app',
         reason,
-        bundleId,
+        appId,
         appName: capture.appName,
         windowId: capture.windowId,
         windowTitle: capture.windowTitle,
         bounds: capture.bounds,
         format: capture.format,
         screenshotPath,
-        desktopAppleBundleId: bundleId,
+        desktopAppleBundleId: appId,
         timestamp: timestampIso,
         streamLabel,
       };
@@ -186,8 +186,8 @@ export class DesktopScreenshotTool extends BaseDesktopTool {
           'x-type-subtype': 'image',
           sessionAssetUri: screenshotSessionUri,
           screenshotPath,
-          desktopAppleBundleId: bundleId,
-          bundleId,
+          desktopAppleBundleId: appId,
+          appId,
           appName: capture.appName,
           windowId: capture.windowId,
         },
@@ -204,8 +204,8 @@ export class DesktopScreenshotTool extends BaseDesktopTool {
           ? error.message
           : ERROR_MESSAGES.SCREENSHOT_FAILED;
       return this.formatErrorResult(message, {
-        bundleId: args?.bundleId,
-        desktopAppleBundleId: args?.bundleId,
+        appId: args?.appId,
+        desktopAppleBundleId: args?.appId,
       });
     }
   }

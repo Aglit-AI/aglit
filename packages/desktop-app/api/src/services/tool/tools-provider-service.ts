@@ -32,6 +32,7 @@ export class ToolsProviderService {
     adapter: ToolProviderAdapter;
   }>;
   private toolCache: Map<string, ProviderTool> | null = null;
+  private dependencyInjectionComplete = false;
 
   constructor(
     @inject(FirstPartyToolsProviderService)
@@ -52,6 +53,19 @@ export class ToolsProviderService {
     ];
   }
 
+  /**
+   * Ensure first-party providers have access to this ToolsProviderService.
+   * Called lazily before operations that might need it.
+   */
+  private ensureDependencyInjection(): void {
+    if (this.dependencyInjectionComplete) {
+      return;
+    }
+    this.dependencyInjectionComplete = true;
+    // Inject ourselves into first-party providers that need it (e.g., SystemToolsProvider for list_tools)
+    this.firstPartyProvider.injectToolsProviderService(this);
+  }
+
   async listProviders(): Promise<ProviderDescriptor[]> {
     const descriptors: ProviderDescriptor[] = [];
 
@@ -66,6 +80,7 @@ export class ToolsProviderService {
   }
 
   async getAllProviderTools(): Promise<ProviderTool[]> {
+    this.ensureDependencyInjection();
     if (!this.toolCache) {
       await this.refreshToolCache();
     }
@@ -82,6 +97,8 @@ export class ToolsProviderService {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    this.ensureDependencyInjection();
+
     // Parse the tool ID to extract provider information
     const parsed = parseToolId(toolId);
 

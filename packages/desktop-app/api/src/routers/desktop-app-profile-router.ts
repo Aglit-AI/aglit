@@ -1,10 +1,12 @@
 import { Request, Response } from 'express';
 
 import { DesktopAppProfileService } from '../services/profile/desktop-app-profile-service';
+import { DesktopService } from '../services/core/desktop-automation-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface DesktopAppProfileRouterDependencies {
   desktopAppProfileService: DesktopAppProfileService;
+  desktopService: DesktopService;
 }
 
 export function createDesktopAppProfileRouter(
@@ -126,6 +128,103 @@ export function createDesktopAppProfileRouter(
     }
   };
 
+  // Get active resources for a profile
+  const getProfileResourcesHandler = async (req: Request, res: Response) => {
+    try {
+      const { profileId } = req.params;
+      const resources = deps.desktopAppProfileService.getActiveResources(profileId);
+      res.json({ resources });
+    } catch (error) {
+      console.error('Get desktop app profile resources error:', error);
+      res.status(500).json({ error: 'Failed to get profile resources' });
+    }
+  };
+
+  // Get resources for a specific session
+  const getSessionResourcesHandler = async (req: Request, res: Response) => {
+    try {
+      const { sessionId } = req.params;
+      const resources = deps.desktopAppProfileService.getResourcesForSession(sessionId);
+      res.json({ resources });
+    } catch (error) {
+      console.error('Get session resources error:', error);
+      res.status(500).json({ error: 'Failed to get session resources' });
+    }
+  };
+
+  // Close all resources for a profile
+  const closeProfileResourcesHandler = async (req: Request, res: Response) => {
+    try {
+      const { profileId } = req.params;
+      const resources = deps.desktopAppProfileService.getActiveResources(profileId);
+
+      const closedResources: string[] = [];
+      const failedResources: Array<{ resourceId: string; error: string }> = [];
+
+      for (const resource of resources) {
+        try {
+          // Close app via desktop service
+          await deps.desktopService.closeApplication(resource.appId);
+          deps.desktopAppProfileService.unregisterResource(profileId, resource.resourceId);
+          closedResources.push(resource.resourceId);
+        } catch (error) {
+          failedResources.push({
+            resourceId: resource.resourceId,
+            error: error instanceof Error ? error.message : 'Unknown error',
+          });
+        }
+      }
+
+      res.json({
+        success: failedResources.length === 0,
+        closedCount: closedResources.length,
+        closedResources,
+        failedResources,
+      });
+    } catch (error) {
+      console.error('Close desktop app profile resources error:', error);
+      res.status(500).json({ error: 'Failed to close profile resources' });
+    }
+  };
+
+  // Close resources for a specific session
+  const closeSessionResourcesHandler = async (req: Request, res: Response) => {
+    try {
+      const { sessionId } = req.params;
+      const resources = deps.desktopAppProfileService.getResourcesForSession(sessionId);
+
+      const closedResources: string[] = [];
+      const failedResources: Array<{ resourceId: string; error: string }> = [];
+
+      for (const resource of resources) {
+        try {
+          await deps.desktopService.closeApplication(resource.appId);
+          // Find profileId to unregister
+          const allProfiles = await deps.desktopAppProfileService.listProfiles();
+          for (const profile of allProfiles) {
+            deps.desktopAppProfileService.unregisterResource(profile.id, resource.resourceId);
+          }
+          closedResources.push(resource.resourceId);
+        } catch (error) {
+          failedResources.push({
+            resourceId: resource.resourceId,
+            error: error instanceof Error ? error.message : 'Unknown error',
+          });
+        }
+      }
+
+      res.json({
+        success: failedResources.length === 0,
+        closedCount: closedResources.length,
+        closedResources,
+        failedResources,
+      });
+    } catch (error) {
+      console.error('Close session resources error:', error);
+      res.status(500).json({ error: 'Failed to close session resources' });
+    }
+  };
+
   // Register routes using registerRoutes() so they're available via both REST and IPC
   baseRouter.registerRoutes([
     {
@@ -152,6 +251,26 @@ export function createDesktopAppProfileRouter(
       path: '/:profileId',
       method: 'DELETE',
       handler: deleteProfileHandler,
+    },
+    {
+      path: '/:profileId/resources',
+      method: 'GET',
+      handler: getProfileResourcesHandler,
+    },
+    {
+      path: '/:profileId/resources',
+      method: 'DELETE',
+      handler: closeProfileResourcesHandler,
+    },
+    {
+      path: '/sessions/:sessionId/resources',
+      method: 'GET',
+      handler: getSessionResourcesHandler,
+    },
+    {
+      path: '/sessions/:sessionId/resources',
+      method: 'DELETE',
+      handler: closeSessionResourcesHandler,
     },
   ]);
 

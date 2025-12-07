@@ -184,7 +184,7 @@ export function DependencySetupDialog({ isOpen, onClose, onComplete }: Dependenc
   const launchDependencyTerminal = useCallback(async () => {
     const response = await api.call<{
       success: boolean;
-      data?: { sessionId: string; streamId: string; terminalId?: string; scriptPath: string };
+      data?: { sessionId: string; streamId: string; windowId?: string; scriptPath: string };
       error?: string;
     }>({
       method: 'POST',
@@ -201,7 +201,7 @@ export function DependencySetupDialog({ isOpen, onClose, onComplete }: Dependenc
     return {
       sessionId: response.data.sessionId,
       streamId: response.data.streamId,
-      terminalSessionId: response.data.terminalId ?? response.data.sessionId,
+      terminalSessionId: response.data.windowId ?? response.data.sessionId,
       agentId: null,
     };
   }, [refreshDependencyStatus]);

@@ -21,7 +21,7 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
     return `Execute any available tool by name. This is the primary way to invoke tools like browser, terminal, desktop, file, and all other first-party tools.
 
 Usage:
-1. Use p1_system_list_tool_names to discover available tools (returns full schemas)
+1. Use p1_system_list_tools to discover available tools (returns full schemas)
 2. Call this tool with toolName and parameters matching the tool's inputSchema
 
 Example - Navigate browser:

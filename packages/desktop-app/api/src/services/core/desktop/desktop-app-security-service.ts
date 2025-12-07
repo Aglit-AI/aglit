@@ -15,14 +15,14 @@ export class DesktopAppSecurityService {
 
   async ensureBundleAccess(
     agentId: string | undefined,
-    bundleId: string | null | undefined,
+    appId: string | null | undefined,
     actionLabel: string
   ): Promise<void> {
-    if (!agentId || !bundleId || typeof bundleId !== 'string' || !bundleId.trim()) {
+    if (!agentId || !appId || typeof appId !== 'string' || !appId.trim()) {
       return;
     }
 
-    const normalizedBundle = bundleId.trim();
+    const normalizedBundle = appId.trim();
     const normalizedKey = normalizedBundle.toLowerCase();
 
     try {
@@ -54,7 +54,7 @@ export class DesktopAppSecurityService {
     }
   }
 
-  private isBundleAllowed(allowedAppIds: string[], bundleId: string): boolean {
+  private isBundleAllowed(allowedAppIds: string[], appId: string): boolean {
     if (!Array.isArray(allowedAppIds) || allowedAppIds.length === 0) {
       return false;
     }
@@ -67,7 +67,7 @@ export class DesktopAppSecurityService {
       if (!normalizedEntry) {
         continue;
       }
-      if (normalizedEntry === '*' || normalizedEntry === bundleId) {
+      if (normalizedEntry === '*' || normalizedEntry === appId) {
         return true;
       }
     }

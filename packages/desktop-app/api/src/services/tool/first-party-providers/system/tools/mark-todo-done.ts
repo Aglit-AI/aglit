@@ -52,7 +52,7 @@ All todos must be resolved before the session can be finalized.`;
           description:
             'Reference to a tool execution that proves completion (the tool result includes any captured frames)',
           properties: {
-            toolExecutionId: {
+            id: {
               type: 'string',
               description: 'The tool execution ID (ToolExecutionRecord.id)',
             },
@@ -69,7 +69,7 @@ All todos must be resolved before the session can be finalized.`;
               description: 'Description of how this tool execution proves completion',
             },
           },
-          required: ['toolExecutionId', 'toolName'],
+          required: ['id', 'toolName'],
         },
         reasonCannotBeDone: {
           type: 'string',
@@ -83,6 +83,10 @@ All todos must be resolved before the session can be finalized.`;
       },
       required: ['todoId'],
     };
+  }
+
+  get autoExecute(): boolean {
+    return true; // Safe to auto-execute - just updates todo status
   }
 
   async execute(
@@ -162,17 +166,17 @@ All todos must be resolved before the session can be finalized.`;
       }
 
       // Build proof object from tool execution reference
-      const toolExecutionId = proofViaTool!.toolExecutionId as string;
+      const id = proofViaTool!.id as string;
       const toolName = proofViaTool!.toolName as string;
       const displayName = proofViaTool!.displayName as string | undefined;
       const description = proofViaTool!.description as string | undefined;
 
-      if (!toolExecutionId || !toolName) {
-        return this.createErrorResult('proofViaTool requires toolExecutionId and toolName');
+      if (!id || !toolName) {
+        return this.createErrorResult('proofViaTool requires id and toolName');
       }
 
       const proof: SessionTodoProof = {
-        toolExecutionId,
+        id,
         toolName,
         displayName,
         timestamp: Date.now(),
@@ -192,7 +196,7 @@ All todos must be resolved before the session can be finalized.`;
         return this.createErrorResult(`Failed to update todo '${todoId}'`);
       }
 
-      const proofSummary = `Tool: ${displayName || toolName} (${toolExecutionId})`;
+      const proofSummary = `Tool: ${displayName || toolName} (${id})`;
 
       return this.createSuccessResult(
         {
@@ -200,7 +204,7 @@ All todos must be resolved before the session can be finalized.`;
           content: updatedItem.content,
           status: updatedItem.status,
           proof: {
-            toolExecutionId,
+            id,
             toolName,
             displayName,
           },

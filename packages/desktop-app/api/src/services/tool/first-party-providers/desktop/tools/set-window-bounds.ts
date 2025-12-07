@@ -48,7 +48,7 @@ export class DesktopSetBoundsTool extends BaseDesktopTool {
     return {
       type: 'object' as const,
       properties: {
-        bundleId: {
+        appId: {
           type: 'string',
           description: 'Bundle ID of the target application (e.g., "org.freecad.FreeCAD").',
         },
@@ -83,13 +83,13 @@ export class DesktopSetBoundsTool extends BaseDesktopTool {
           default: true,
         },
       },
-      required: ['bundleId', 'windowId'],
+      required: ['appId', 'windowId'],
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.bundleId || typeof args.bundleId !== 'string') {
-      throw new Error('bundleId is required and must be a string');
+    if (!args.appId || typeof args.appId !== 'string') {
+      throw new Error('appId is required and must be a string');
     }
 
     const normalizedWindowId = this.normalizeWindowId(args.windowId);
@@ -130,23 +130,23 @@ export class DesktopSetBoundsTool extends BaseDesktopTool {
 
       if (!context?.agentId || !context?.sessionId) {
         return this.formatErrorResult(ERROR_MESSAGES.SESSION_CONTEXT_REQUIRED, {
-          bundleId: args.bundleId,
+          appId: args.appId,
         });
       }
 
-      const bundleId: string = args.bundleId;
+      const appId: string = args.appId;
       const normalizedWindowId = this.normalizeWindowId(args.windowId);
       if (normalizedWindowId === undefined) {
         throw new Error('windowId is required and must be a valid window identifier');
       }
-      const currentWindow = await this.desktopService.getWindowById(normalizedWindowId, bundleId);
+      const currentWindow = await this.desktopService.getWindowById(normalizedWindowId, appId);
       const windowId = normalizedWindowId;
-      const appName = await this.getAppNameFromBundleId(bundleId);
+      const appName = await this.getAppNameFromBundleId(appId);
       const ensureVisible = args.ensureVisible !== false;
 
       if (!currentWindow) {
-        return this.formatErrorResult(`Window ${windowId} not found for ${appName} (${bundleId})`, {
-          bundleId,
+        return this.formatErrorResult(`Window ${windowId} not found for ${appName} (${appId})`, {
+          appId,
           windowId,
           appName,
         });
@@ -169,7 +169,7 @@ export class DesktopSetBoundsTool extends BaseDesktopTool {
       const success = await this.executeWithFocusPreservation(async () => {
         return await this.desktopService.setWindowBounds(
           windowId,
-          bundleId,
+          appId,
           newBounds,
           ensureVisible
         );
@@ -177,7 +177,7 @@ export class DesktopSetBoundsTool extends BaseDesktopTool {
 
       if (!success) {
         return this.formatErrorResult(ERROR_MESSAGES.WINDOW_BOUNDS_FAILED, {
-          bundleId,
+          appId,
           windowId,
           bounds: newBounds,
           ensureVisible,
@@ -193,7 +193,7 @@ export class DesktopSetBoundsTool extends BaseDesktopTool {
       const successSummary =
         `Window bounds updated for ${appName}` +
         `\n\n**Window ID:** ${windowId}` +
-        `\n**Bundle ID:** ${bundleId}` +
+        `\n**Bundle ID:** ${appId}` +
         `\n**Changes:** ${changedProps.join(', ')}` +
         `\n**New Bounds:** x:${newBounds.x}, y:${newBounds.y}, ${newBounds.width}×${newBounds.height}` +
         (ensureVisible ? '\n**Ensure Visible:** true' : '');
@@ -201,16 +201,16 @@ export class DesktopSetBoundsTool extends BaseDesktopTool {
       return this.formatSuccessResult(
         successSummary,
         {
-          bundleId,
+          appId,
           windowId,
           appName,
           previousBounds: currentWindow.bounds,
           newBounds,
           ensureVisible,
-          desktopAppleBundleId: bundleId,
+          desktopAppleBundleId: appId,
         },
         {
-          bundleId,
+          appId,
           appName,
           windowId,
           bounds: newBounds,
@@ -220,7 +220,7 @@ export class DesktopSetBoundsTool extends BaseDesktopTool {
     } catch (error: any) {
       console.error('❌ [SetWindowBounds] Error setting window bounds:', error);
       return this.formatErrorResult(error?.message || ERROR_MESSAGES.WINDOW_BOUNDS_FAILED, {
-        bundleId: args?.bundleId,
+        appId: args?.appId,
         windowId: args?.windowId,
       });
     }

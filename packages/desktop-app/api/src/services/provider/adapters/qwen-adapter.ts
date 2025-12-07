@@ -37,12 +37,6 @@ export class QwenAdapter implements ProviderAdapter {
   readonly displayName = 'Qwen';
 
   private _cliPath: string | null = null;
-  private readonly toolStates = new Map<
-    string,
-    {
-      toolName?: string;
-    }
-  >();
   private readonly streamSessions = new Map<
     string,
     {
@@ -244,182 +238,6 @@ export class QwenAdapter implements ProviderAdapter {
     };
   }
 
-  private buildToolStateKey(sessionId: string, toolId: string): string {
-    return `${sessionId}:${toolId}`;
-  }
-
-  private normalizeToolId(raw?: unknown): string {
-    if (typeof raw === 'string' && raw.trim().length > 0) {
-      return raw.trim();
-    }
-    return `qwen-tool-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  }
-
-  private normalizeToolName(raw?: unknown): string {
-    if (typeof raw === 'string' && raw.trim().length > 0) {
-      return raw.trim();
-    }
-    return 'Qwen Tool';
-  }
-
-  private normalizeToolArguments(payload: Record<string, unknown> | null | undefined): unknown {
-    if (!payload || typeof payload !== 'object') {
-      return {};
-    }
-
-    const candidates: Array<unknown> = [
-      payload.input,
-      payload.arguments,
-      payload.args,
-      payload.parameters,
-      payload.params,
-      payload.content,
-    ];
-    for (const candidate of candidates) {
-      if (candidate !== undefined && candidate !== null) {
-        return candidate;
-      }
-    }
-    return {};
-  }
-
-  private extractToolResultContent(payload: Record<string, unknown> | null | undefined): unknown {
-    if (!payload || typeof payload !== 'object') {
-      return null;
-    }
-
-    const prioritized = [payload.output, payload.result, payload.content];
-    for (const candidate of prioritized) {
-      if (candidate !== undefined && candidate !== null) {
-        if (Array.isArray(candidate)) {
-          const textChunks = candidate
-            .map(entry => {
-              if (entry && typeof entry === 'object' && typeof (entry as any).text === 'string') {
-                return (entry as any).text as string;
-              }
-              return '';
-            })
-            .filter(chunk => chunk.trim().length > 0);
-          if (textChunks.length > 0) {
-            return textChunks.join('\n');
-          }
-        }
-        return candidate;
-      }
-    }
-
-    if (typeof payload.text === 'string') {
-      return payload.text;
-    }
-    return null;
-  }
-
-  private parseTimestamp(value?: unknown): string {
-    if (typeof value === 'string') {
-      const parsed = new Date(value);
-      if (!Number.isNaN(parsed.getTime())) {
-        return parsed.toISOString();
-      }
-    }
-    return new Date().toISOString();
-  }
-
-  private emitToolStartFromContent(
-    content: Record<string, unknown>,
-    context: AdapterInvocationContext
-  ): void {
-    const toolId = this.normalizeToolId(content.tool_use_id ?? content.id);
-    const toolName = this.normalizeToolName(content.name ?? content.tool_name);
-    const timestamp = this.parseTimestamp(content.timestamp);
-    const args = this.normalizeToolArguments(content);
-
-    const stateKey = this.buildToolStateKey(context.sessionId, toolId);
-    this.toolStates.set(stateKey, { toolName });
-
-    context.safeWrite({
-      type: 'tool_start',
-      timestamp,
-      data: {
-        id: toolId,
-        toolName,
-        arguments: args,
-        timestamp,
-        toolExecutionContext: {
-          callId: toolId,
-          status: 'executing',
-        },
-      },
-    });
-  }
-
-  private emitToolResultFromContent(
-    content: Record<string, unknown>,
-    context: AdapterInvocationContext
-  ): void {
-    const toolId = this.normalizeToolId(content.tool_use_id ?? content.id);
-    const stateKey = this.buildToolStateKey(context.sessionId, toolId);
-    const cached = this.toolStates.get(stateKey);
-    this.toolStates.delete(stateKey);
-
-    const toolName = this.normalizeToolName(content.name ?? content.tool_name ?? cached?.toolName);
-    const timestamp = this.parseTimestamp(content.timestamp);
-    const statusRaw = typeof content.status === 'string' ? content.status.toLowerCase() : undefined;
-    const errorMessage =
-      typeof content.error === 'string'
-        ? content.error
-        : typeof content.error_message === 'string'
-          ? content.error_message
-          : undefined;
-    const isError =
-      Boolean(content.is_error) ||
-      statusRaw === 'error' ||
-      statusRaw === 'failed' ||
-      typeof content.error_code === 'string' ||
-      Boolean(errorMessage);
-
-    const resultPayload = this.extractToolResultContent(content);
-
-    context.safeWrite({
-      type: 'tool_result',
-      timestamp,
-      data: {
-        id: toolId,
-        toolName,
-        result: resultPayload,
-        isError,
-        toolExecutionContext: {
-          callId: toolId,
-          status: isError ? 'error' : 'completed',
-        },
-      },
-    });
-
-    if (isError && errorMessage) {
-      context.safeWrite({
-        type: 'tool_error',
-        timestamp,
-        data: {
-          id: toolId,
-          toolName,
-          error: errorMessage,
-          toolExecutionContext: {
-            callId: toolId,
-            status: 'error',
-          },
-        },
-      });
-    }
-  }
-
-  private clearToolStatesForSession(sessionId: string): void {
-    const prefix = `${sessionId}:`;
-    for (const key of Array.from(this.toolStates.keys())) {
-      if (key.startsWith(prefix)) {
-        this.toolStates.delete(key);
-      }
-    }
-  }
-
   async getCommandSpec(nodeExecutable: string, sanitized: SanitizedArgs): Promise<CommandSpec> {
     return {
       commandExecutable: nodeExecutable,
@@ -457,11 +275,15 @@ export class QwenAdapter implements ProviderAdapter {
     const serverName = this.generateServerName(params.agentId);
     const nodeExecutable = PathManager.getNodeExecutablePath();
     const env = this.buildServerEnv(params);
+    // Set timeout to ~24 days (max safe value for 32-bit signed int setTimeout)
+    // JavaScript setTimeout uses 32-bit signed int, max is 2^31-1 = 2147483647ms (~24.8 days)
+    const mcpTimeoutMs = 2147483647;
 
     const serverConfig = {
       command: nodeExecutable,
       args: [params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId],
       env,
+      timeout: mcpTimeoutMs,
     };
 
     // Force MCP-only tool usage and stream-json output by default
@@ -618,10 +440,10 @@ export class QwenAdapter implements ProviderAdapter {
     // This is critical because the server may run on different ports in dev vs production.
     const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
 
-    // Set MCP timeouts to effectively infinite (~100 years in milliseconds)
-    // This prevents Qwen CLI from timing out on long-running MCP tool calls.
+    // Set MCP timeouts to ~24 days (max safe value for 32-bit signed int setTimeout)
+    // JavaScript setTimeout uses 32-bit signed int, max is 2^31-1 = 2147483647ms (~24.8 days)
     // MCP_TIMEOUT = server startup timeout, MCP_TOOL_TIMEOUT = tool execution timeout
-    const mcpTimeoutMs = String(100 * 365 * 24 * 60 * 60 * 1000); // ~100 years
+    const mcpTimeoutMs = String(2147483647);
 
     const env: Record<string, string> = {
       QWEN_SESSION_PATH: context.sessionPath,
@@ -752,7 +574,6 @@ export class QwenAdapter implements ProviderAdapter {
     runtime.stderrBuffer = '';
     runtime.deliveredResponse = false;
     runtime.partialToolInput.clear();
-    this.clearToolStatesForSession(context.sessionId);
     this.streamSessions.delete(context.sessionId);
   }
 
@@ -803,32 +624,7 @@ export class QwenAdapter implements ProviderAdapter {
         if (block.type === 'tool_use') {
           // Flush any pending text before tool use
           this.flushPendingAssistantMessage(context);
-
-          const toolId = this.normalizeToolId(block.id);
-          const toolName = this.normalizeToolName(block.name);
-
-          // Initialize partial input accumulator for this tool
-          runtime.partialToolInput.set(toolId, '');
-
-          // Store tool state for later
-          const stateKey = this.buildToolStateKey(context.sessionId, toolId);
-          this.toolStates.set(stateKey, { toolName });
-
-          // Emit tool_start event
-          safeWrite({
-            type: 'tool_start',
-            timestamp: new Date().toISOString(),
-            data: {
-              id: toolId,
-              toolName,
-              arguments: block.input ?? {},
-              timestamp: new Date().toISOString(),
-              toolExecutionContext: {
-                callId: toolId,
-                status: 'executing',
-              },
-            },
-          });
+          // Tool events are emitted by agent-management-service, not adapters
           return { handled: true };
         }
 
@@ -893,7 +689,7 @@ export class QwenAdapter implements ProviderAdapter {
     if (event.type === 'assistant' && event.message?.content) {
       for (const content of event.message.content) {
         if (content.type === 'tool_use') {
-          this.emitToolStartFromContent(content as Record<string, unknown>, context);
+          // Tool events are emitted by agent-management-service, not adapters
           continue;
         }
 
@@ -909,11 +705,7 @@ export class QwenAdapter implements ProviderAdapter {
 
     // Handle user message (contains tool results)
     if (event.type === 'user' && event.message?.content) {
-      for (const content of event.message.content) {
-        if (content.type === 'tool_result') {
-          this.emitToolResultFromContent(content as Record<string, unknown>, context);
-        }
-      }
+      // Tool results are handled by agent-management-service, not adapters
       return { handled: true };
     }
 
@@ -998,7 +790,6 @@ export class QwenAdapter implements ProviderAdapter {
     // Finalize any pending streamed content
     this.finalizeReasoningStream(context.sessionId, context);
     this.finalizeStreamState(context.sessionId, context, { clear: true });
-    this.clearToolStatesForSession(context.sessionId);
 
     const runtime = this.getRuntime(context);
     verboseLog(

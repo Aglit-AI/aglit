@@ -306,7 +306,7 @@ async function startSetupTerminalSession(params: {
   workingDirectory?: string;
   environment?: Record<string, string>;
   prefaceLines?: string[];
-}): Promise<{ sessionId: string; terminalId: string; streamId: string }> {
+}): Promise<{ sessionId: string; windowId: string; streamId: string }> {
   const { command, workingDirectory, environment, prefaceLines } = params;
   let activeTerminalService = params.terminalService;
   if (!activeTerminalService) {
@@ -320,7 +320,7 @@ async function startSetupTerminalSession(params: {
 
   const cwd = workingDirectory?.trim() || os.homedir();
   const env = { PATH: process.env.PATH ?? '', ...environment };
-  const { terminalId, streamId } = activeTerminalService.createStandaloneTerminal({
+  const { windowId, streamId } = activeTerminalService.createStandaloneTerminal({
     command,
     workingDirectory: cwd,
     environment: env,
@@ -333,10 +333,10 @@ async function startSetupTerminalSession(params: {
       '__AGLIT_SETUP_PREFACE__',
     ].join('\n');
     try {
-      activeTerminalService.writeToTerminal(terminalId, `${hereDoc}\n`);
+      activeTerminalService.writeToTerminal(windowId, `${hereDoc}\n`);
     } catch {}
   }
-  return { sessionId: terminalId, terminalId, streamId };
+  return { sessionId: windowId, windowId, streamId };
 }
 
 export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
@@ -502,7 +502,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
   const runBootstrapHandler = async (_req: Request, res: Response) => {
     try {
       const scriptPath = ensureBootstrapScript();
-      const { sessionId, terminalId, streamId } = await startSetupTerminalSession({
+      const { sessionId, windowId, streamId } = await startSetupTerminalSession({
         terminalService,
         command: `bash "${scriptPath}"`,
         workingDirectory: path.dirname(scriptPath),
@@ -521,7 +521,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         success: true,
         data: {
           sessionId,
-          terminalId,
+          windowId,
           streamId,
           scriptPath,
         },
@@ -728,7 +728,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         }
       }
 
-      const { sessionId, terminalId, streamId } = await startSetupTerminalSession({
+      const { sessionId, windowId, streamId } = await startSetupTerminalSession({
         terminalService,
         command,
         workingDirectory,
@@ -739,7 +739,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         success: true,
         data: {
           sessionId,
-          terminalId,
+          windowId,
           streamId,
         },
       });
@@ -756,9 +756,9 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
   // SSE stream endpoint for standalone terminals
   const terminalStreamHandler = async (req: Request, res: Response) => {
-    const { terminalId } = req.params;
-    if (!terminalId) {
-      res.status(400).json({ error: 'terminalId is required' });
+    const { windowId } = req.params;
+    if (!windowId) {
+      res.status(400).json({ error: 'windowId is required' });
       return;
     }
 
@@ -778,7 +778,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
     let rawSequence = 0;
     const unsubscribe = activeTerminalService.addRawStreamSubscriber(
-      terminalId,
+      windowId,
       chunk => {
         try {
           const data = chunk && chunk.length > 0 ? encodeChunk(chunk) : '';
@@ -802,15 +802,15 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
     req.on('close', () => unsubscribe());
 
     // Send initial connection event
-    res.write(`data: ${JSON.stringify({ type: 'connected', terminalId })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'connected', windowId })}\n\n`);
   };
-  router.get('/terminal/:terminalId/stream', terminalStreamHandler);
-  registerRoute('GET', '/terminal/:terminalId/stream', terminalStreamHandler);
+  router.get('/terminal/:windowId/stream', terminalStreamHandler);
+  registerRoute('GET', '/terminal/:windowId/stream', terminalStreamHandler);
 
   const getTerminalHistoryHandler = async (req: Request, res: Response) => {
-    const { terminalId } = req.params;
-    if (!terminalId) {
-      res.status(400).json({ success: false, error: 'terminalId is required' });
+    const { windowId } = req.params;
+    if (!windowId) {
+      res.status(400).json({ success: false, error: 'windowId is required' });
       return;
     }
 
@@ -821,8 +821,8 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
     try {
       const record = await activeTerminalService.getTerminalHistoryRecord(
-        terminalId,
-        typeof req.query.sessionId === 'string' ? req.query.sessionId : terminalId
+        windowId,
+        typeof req.query.sessionId === 'string' ? req.query.sessionId : windowId
       );
       res.json({ success: true, data: record });
     } catch (error) {
@@ -830,16 +830,16 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       res.status(500).json({ success: false, error: 'Failed to load terminal history' });
     }
   };
-  router.get('/terminal/:terminalId/history', getTerminalHistoryHandler);
-  registerRoute('GET', '/terminal/:terminalId/history', getTerminalHistoryHandler);
+  router.get('/terminal/:windowId/history', getTerminalHistoryHandler);
+  registerRoute('GET', '/terminal/:windowId/history', getTerminalHistoryHandler);
 
   // Terminal input endpoint
   const terminalInputHandler = async (req: Request, res: Response) => {
-    const { terminalId } = req.params;
+    const { windowId } = req.params;
     const { data } = req.body;
 
-    if (!terminalId || typeof data !== 'string') {
-      res.status(400).json({ error: 'terminalId and data are required' });
+    if (!windowId || typeof data !== 'string') {
+      res.status(400).json({ error: 'windowId and data are required' });
       return;
     }
 
@@ -849,23 +849,23 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
     }
 
     try {
-      await activeTerminalService.writeToTerminal(terminalId, data);
+      await activeTerminalService.writeToTerminal(windowId, data);
       res.json({ success: true });
     } catch (error) {
-      console.error(`❌ [Setup] Failed to send input to terminal ${terminalId}:`, error);
+      console.error(`❌ [Setup] Failed to send input to terminal ${windowId}:`, error);
       res.status(500).json({ error: 'Failed to send input' });
     }
   };
-  router.post('/terminal/:terminalId/input', terminalInputHandler);
-  registerRoute('POST', '/terminal/:terminalId/input', terminalInputHandler);
+  router.post('/terminal/:windowId/input', terminalInputHandler);
+  registerRoute('POST', '/terminal/:windowId/input', terminalInputHandler);
 
   // Terminal resize endpoint
   const terminalResizeHandler = async (req: Request, res: Response) => {
-    const { terminalId } = req.params;
+    const { windowId } = req.params;
     const { cols, rows } = req.body;
 
-    if (!terminalId || typeof cols !== 'number' || typeof rows !== 'number') {
-      res.status(400).json({ error: 'terminalId, cols, and rows are required' });
+    if (!windowId || typeof cols !== 'number' || typeof rows !== 'number') {
+      res.status(400).json({ error: 'windowId, cols, and rows are required' });
       return;
     }
 
@@ -875,18 +875,18 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
     }
 
     try {
-      const session = activeTerminalService.getSession(terminalId);
+      const session = activeTerminalService.getSession(windowId);
       if (session?.pty) {
         session.pty.resize(cols, rows);
       }
       res.json({ success: true });
     } catch (error) {
-      console.error(`❌ [Setup] Failed to resize terminal ${terminalId}:`, error);
+      console.error(`❌ [Setup] Failed to resize terminal ${windowId}:`, error);
       res.status(500).json({ error: 'Failed to resize terminal' });
     }
   };
-  router.post('/terminal/:terminalId/resize', terminalResizeHandler);
-  registerRoute('POST', '/terminal/:terminalId/resize', terminalResizeHandler);
+  router.post('/terminal/:windowId/resize', terminalResizeHandler);
+  registerRoute('POST', '/terminal/:windowId/resize', terminalResizeHandler);
 
   const launchProviderLoginHandler = async (req: Request, res: Response) => {
     try {
@@ -976,7 +976,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
       // Don't pass the command - let it start an interactive shell
       // Then we'll write the command to the terminal
-      const { sessionId, terminalId, streamId } = await startSetupTerminalSession({
+      const { sessionId, windowId, streamId } = await startSetupTerminalSession({
         terminalService: activeTerminalService,
         workingDirectory: os.homedir(),
         environment: environmentVars,
@@ -985,7 +985,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       // Write the command to the terminal after a brief delay
       setTimeout(() => {
         try {
-          activeTerminalService.writeToTerminal(terminalId, `${command}\n`);
+          activeTerminalService.writeToTerminal(windowId, `${command}\n`);
         } catch (writeError) {
           console.warn('⚠️ [Setup] Failed to send provider login command to terminal:', writeError);
         }
@@ -995,7 +995,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         success: true,
         data: {
           sessionId,
-          terminalId,
+          windowId,
           streamId,
           command,
           provider: providerId,

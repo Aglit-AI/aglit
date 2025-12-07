@@ -34,8 +34,6 @@ const shouldHideShellWarning = (): boolean => {
   return normalized === '1' || normalized === 'true';
 };
 
-const EMIT_PROVIDER_TOOL_EVENTS = false;
-
 export class CodexAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'codex';
   readonly displayName = 'Codex';
@@ -580,36 +578,10 @@ class CodexInvocationRuntime {
     return parsed.toISOString();
   }
 
-  private emitCodexToolStart(toolState: CodexToolExecutionState): void {
-    if (!EMIT_PROVIDER_TOOL_EVENTS) {
-      return;
-    }
-    const timestampIso = toolState.startedAtIso || new Date().toISOString();
-    const startEvent = {
-      type: 'tool_start',
-      data: {
-        id: toolState.id,
-        toolName: toolState.toolName,
-        arguments: toolState.arguments,
-        timestamp: new Date(timestampIso),
-        toolExecutionContext: {
-          callId: toolState.id,
-          status: 'executing' as const,
-        },
-      },
-    };
-
-    this.context.safeWrite({
-      ...startEvent,
-      data: {
-        ...startEvent.data,
-        timestamp: timestampIso,
-        toolExecutionContext: {
-          ...startEvent.data.toolExecutionContext,
-          status: 'executing' as const,
-        },
-      },
-    });
+  // Tool events are emitted by agent-management-service, not adapters
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  private emitCodexToolStart(_toolState: CodexToolExecutionState): void {
+    // No-op: tool events come from agent-management-service
   }
 
   private normalizeCodexResponse(rawResult: any, isError: boolean): any {
@@ -635,62 +607,9 @@ class CodexInvocationRuntime {
     };
   }
 
-  private finalizeCodexTool(toolState: CodexToolExecutionState, rawResult: any): void {
-    if (!EMIT_PROVIDER_TOOL_EVENTS) {
-      return;
-    }
-    const { safeWrite } = this.context;
-    const normalizedResult = this.normalizeCodexResponse(rawResult, toolState.isError ?? false);
-    const completedAtIso = toolState.completedAtIso || new Date().toISOString();
-    const filePath = toolState.filePath;
-    const fileName = toolState.fileName;
-
-    const isError = Boolean(toolState.isError);
-    const completeEvent = {
-      type: 'tool_result',
-      data: {
-        isError,
-        id: toolState.id,
-        toolName: toolState.toolName,
-        arguments: toolState.arguments,
-        result: normalizedResult,
-        timestamp: completedAtIso,
-        toolExecutionContext: {
-          callId: toolState.id,
-          status: (isError ? 'error' : 'completed') as 'error' | 'completed',
-        },
-        // Keep fileName/filePath at result level for codex-specific file tracking
-        ...(fileName ? { fileName } : {}),
-        ...(filePath ? { filePath } : {}),
-      },
-    };
-
-    safeWrite({
-      ...completeEvent,
-      data: {
-        ...completeEvent.data,
-        timestamp: completedAtIso,
-      },
-    });
-
-    if (completeEvent.data.isError) {
-      const errorText =
-        extractToolErrorText(rawResult) ??
-        extractToolErrorText(completeEvent.data.result) ??
-        extractToolErrorText(toolState.resultLines?.join('\n') ?? undefined);
-
-      safeWrite({
-        type: 'tool_error',
-        data: {
-          ...completeEvent.data,
-          error: errorText,
-          toolExecutionContext: {
-            callId: toolState.id,
-            status: 'error' as const,
-          },
-        },
-      });
-    }
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  private finalizeCodexTool(_toolState: CodexToolExecutionState, _rawResult: any): void {
+    // No-op: tool events come from agent-management-service
   }
 
   handleInvocationEvent(event: any): StreamEventResult | null {
@@ -836,130 +755,8 @@ class CodexInvocationRuntime {
         return { handled: true };
       }
 
-      if (isMcpToolExecution && EMIT_PROVIDER_TOOL_EVENTS) {
-        const toolId = (typeof item.id === 'string' && item.id) || crypto.randomUUID();
-        const toolArguments = item.arguments || {};
-        const argumentsHash = computeArgumentsHash(toolArguments);
-
-        if (argumentsHash) {
-          const existingList = this.codexMcpToolIndex.get(argumentsHash);
-          if (existingList) {
-            const matchIndex = existingList.findIndex(entry => entry.toolId === toolId);
-            if (matchIndex !== -1) {
-              existingList.splice(matchIndex, 1);
-            }
-            if (existingList.length === 0) {
-              this.codexMcpToolIndex.delete(argumentsHash);
-            } else {
-              this.codexMcpToolIndex.set(argumentsHash, existingList);
-            }
-          }
-        }
-      }
-
-      if (isFileChange && EMIT_PROVIDER_TOOL_EVENTS) {
-        this.handleFileChangeItem(item);
-      }
-
+      // Tool events are emitted by agent-management-service, not adapters
       if (isMcpToolExecution || isFileChange) {
-        if (!EMIT_PROVIDER_TOOL_EVENTS) {
-          return { handled: true };
-        }
-        const toolId = (typeof item.id === 'string' && item.id) || crypto.randomUUID();
-        const toolName = isFileChange ? 'File Change' : item.tool_name || 'Unknown';
-        const toolArguments = isFileChange
-          ? {
-              changes: Array.isArray(item.changes)
-                ? item.changes.map((raw: unknown) => {
-                    const change = raw as Record<string, unknown>;
-                    return {
-                      path:
-                        (typeof change.path === 'string' && change.path) ||
-                        (typeof change.file === 'string' && change.file) ||
-                        (typeof change.target === 'string' && change.target) ||
-                        undefined,
-                      kind:
-                        (typeof change.kind === 'string' && change.kind) ||
-                        (typeof change.status === 'string' && change.status) ||
-                        undefined,
-                    };
-                  })
-                : [],
-            }
-          : item.arguments || {};
-        const timestampIso =
-          (typeof item.created_at === 'string' && item.created_at) || new Date().toISOString();
-
-        const toolSource = isFileChange
-          ? 'codex_file_change'
-          : isMcpToolExecution
-            ? 'codex_mcp'
-            : 'codex_command';
-
-        const toolExecutionContext = {
-          callId: toolId,
-          status: 'executing' as const,
-          source: toolSource,
-        };
-
-        let argumentsHash: string | undefined;
-        if (isMcpToolExecution) {
-          argumentsHash = computeArgumentsHash(toolArguments);
-          if (argumentsHash) {
-            const newEntry: CodexMcpToolStartInfo = {
-              toolId,
-              toolName,
-              argumentsHash,
-              startedAt: Date.now(),
-            };
-            const existingList = this.codexMcpToolIndex.get(argumentsHash);
-            if (existingList) {
-              existingList.push(newEntry);
-            } else {
-              this.codexMcpToolIndex.set(argumentsHash, [newEntry]);
-            }
-          }
-        }
-
-        const existingIndex = this.toolExecutions.findIndex(
-          tool => typeof tool?.id === 'string' && tool.id === toolId
-        );
-
-        if (existingIndex === -1) {
-          this.toolExecutions.push({
-            id: toolId,
-            toolName,
-            arguments: toolArguments,
-            result: null,
-            isError: false,
-            timestamp: new Date(timestampIso),
-            toolExecutionContext,
-          });
-        } else {
-          this.toolExecutions[existingIndex] = {
-            ...this.toolExecutions[existingIndex],
-            toolName,
-            arguments: toolArguments,
-            result: null,
-            isError: false,
-            timestamp: new Date(timestampIso),
-            toolExecutionContext: {
-              ...(this.toolExecutions[existingIndex].toolExecutionContext || {}),
-              ...toolExecutionContext,
-            },
-          };
-        }
-
-        safeWrite({
-          type: 'tool_start',
-          data: {
-            id: toolId,
-            toolName,
-            arguments: toolArguments,
-            timestamp: timestampIso,
-            toolExecutionContext,
-          },
-        });
         return { handled: true };
       }
 
@@ -982,106 +779,6 @@ class CodexInvocationRuntime {
     }
 
     return null;
-  }
-
-  private handleFileChangeItem(item: any): void {
-    if (!EMIT_PROVIDER_TOOL_EVENTS) {
-      return;
-    }
-    const { safeWrite, sessionId } = this.context;
-    const toolId = (typeof item.id === 'string' && item.id) || crypto.randomUUID();
-    const timestamp = new Date();
-    const changes: Array<{
-      path?: string;
-      kind?: string;
-      status?: string;
-    }> = Array.isArray(item.changes) ? item.changes : [];
-
-    const summaryLines = changes.map(change => {
-      const changeRecord = change as Record<string, unknown>;
-      const kind =
-        (typeof changeRecord.kind === 'string' && changeRecord.kind) ||
-        (typeof changeRecord.status === 'string' && changeRecord.status) ||
-        'update';
-      const pathValue =
-        (typeof changeRecord.path === 'string' && changeRecord.path) ||
-        (typeof changeRecord.file === 'string' && changeRecord.file) ||
-        (typeof changeRecord.target === 'string' && changeRecord.target) ||
-        'unknown file';
-      const statusValue = change.status && change.status !== kind ? ` (${change.status})` : '';
-      return `${kind}${statusValue}: ${pathValue}`;
-    });
-    const resultText =
-      summaryLines.length > 0
-        ? summaryLines.join('\n')
-        : typeof item.text === 'string'
-          ? item.text
-          : 'Files modified.';
-
-    const toolExecutionContext = {
-      callId: toolId,
-      status: 'completed' as const,
-      source: 'codex_file_change',
-    };
-
-    const argumentsPayload = {
-      changes: changes.map(raw => {
-        const change = raw as Record<string, unknown>;
-        return {
-          path:
-            (typeof change.path === 'string' && change.path) ||
-            (typeof change.file === 'string' && change.file) ||
-            (typeof change.target === 'string' && change.target) ||
-            undefined,
-          kind: typeof change.kind === 'string' ? change.kind : undefined,
-          status: typeof change.status === 'string' ? change.status : undefined,
-        };
-      }),
-    };
-
-    const existingIndex = this.toolExecutions.findIndex(
-      tool => typeof tool?.id === 'string' && tool.id === toolId
-    );
-
-    if (existingIndex === -1) {
-      this.toolExecutions.push({
-        id: toolId,
-        toolName: 'File Change',
-        arguments: argumentsPayload,
-        result: resultText,
-        isError: false,
-        timestamp,
-        toolExecutionContext,
-        sessionId,
-      });
-    } else {
-      this.toolExecutions[existingIndex] = {
-        ...this.toolExecutions[existingIndex],
-        toolName: 'File Change',
-        arguments: argumentsPayload,
-        result: resultText,
-        isError: false,
-        timestamp,
-        sessionId,
-        toolExecutionContext: {
-          ...(this.toolExecutions[existingIndex].toolExecutionContext || {}),
-          ...toolExecutionContext,
-        },
-      };
-    }
-
-    safeWrite({
-      type: 'tool_complete',
-      data: {
-        id: toolId,
-        toolName: 'File Change',
-        arguments: argumentsPayload,
-        result: resultText,
-        isError: false,
-        timestamp,
-        toolExecutionContext,
-      },
-    });
   }
 
   handleProcessExit(): ProcessExitResult | void {
@@ -1265,6 +962,7 @@ function extractToolErrorText(input: unknown): string | undefined {
 export interface CodexToolExecutionState {
   id: string;
   toolName: string;
+  displayName?: string;
   arguments: Record<string, any>;
   startedAtIso?: string;
   completedAtIso?: string;

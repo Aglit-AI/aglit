@@ -45,7 +45,7 @@ export class OpenTabTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
-        browserId: {
+        windowId: {
           type: 'string',
           description:
             'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
@@ -65,22 +65,22 @@ export class OpenTabTool extends BaseBrowserTool {
     args: any,
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
-    const browserId = this.getBrowserId(args, context);
+    const windowId = this.getBrowserId(args, context);
     let sessionId: string | undefined;
     try {
       const agentId = this.resolveAgentId(args, context);
-      const session = this.getSessionForAgent(agentId, browserId, context);
+      const session = this.getSessionForAgent(agentId, windowId, context);
       sessionId = session?.sessionId;
       if (!sessionId) {
         sessionId = this.browserService.resolveSessionIdForAgent(
           agentId,
           context?.sessionId,
-          browserId
+          windowId
         );
       }
       if (!sessionId) {
         throw new Error(
-          `No active browser session found for browserId "${browserId}". Run the navigate tool first to create one.`
+          `No active browser session found for windowId "${windowId}". Run the navigate tool first to create one.`
         );
       }
 
@@ -100,7 +100,7 @@ export class OpenTabTool extends BaseBrowserTool {
 **Tab Index**: ${result.pageIndex}
 **Title**: ${result.title}
 **URL**: ${result.url}
-**Browser ID**: ${browserId}
+**Browser ID**: ${windowId}
 **Total Tabs**: ${tabs.length}
 
 New tab created${urlText} and is now the active tab. Use other browser tools to interact with the page.`,
@@ -109,7 +109,7 @@ New tab created${urlText} and is now the active tab. Use other browser tools to 
         isError: false,
         _meta: {
           sessionId,
-          browserId,
+          windowId,
           action: 'new',
           result,
           tabs,
@@ -125,13 +125,13 @@ New tab created${urlText} and is now the active tab. Use other browser tools to 
         content: [
           {
             type: 'text',
-            text: `Failed to create new tab for browserId "${browserId}": ${error instanceof Error ? error.message : error}`,
+            text: `Failed to create new tab for windowId "${windowId}": ${error instanceof Error ? error.message : error}`,
           },
         ],
         isError: true,
         _meta: {
           action: 'new_tab',
-          browserId,
+          windowId,
           agentId: args.agentId || context?.agentId,
         },
       };

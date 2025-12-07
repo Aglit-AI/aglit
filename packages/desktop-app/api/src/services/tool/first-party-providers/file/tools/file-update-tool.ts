@@ -5,11 +5,11 @@ import { TerminalService } from '../../../../core/terminal/terminal-automation-s
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
-  createTextAssetEventMetadata,
-  ensureTerminalSessionForFileOps,
-  inferTextFormatFromPath,
-  normalizeInputPath,
-  resolveAbsoluteFilePath,
+    createTextAssetEventMetadata,
+    ensureTerminalSessionForFileOps,
+    inferTextFormatFromPath,
+    normalizeInputPath,
+    resolveAbsoluteFilePath,
 } from '../file-tool-service';
 
 type FileUpdateMode = 'replace' | 'delete' | 'insert_after';
@@ -20,7 +20,7 @@ interface FileUpdateArgs {
   line_numbers?: number[];
   start_line?: number;
   end_line?: number;
-  terminal_id?: string;
+  windowId?: string;
   mode?: FileUpdateMode;
 }
 
@@ -105,7 +105,7 @@ Usage:
           type: 'number',
           description: '1-indexed end line (inclusive). Defaults to start_line when omitted.',
         },
-        terminal_id: {
+        windowId: {
           type: 'string',
           description:
             'Optional terminal session ID for resolving relative paths. Defaults to the latest active terminal.',
@@ -161,10 +161,10 @@ Usage:
           ? args.mode
           : 'replace';
 
-      const { sessionId, terminalId } = await ensureTerminalSessionForFileOps(
+      const { sessionId, windowId } = await ensureTerminalSessionForFileOps(
         terminalService,
         context,
-        args.terminal_id
+        args.windowId
       );
 
       const normalizedPath = normalizeInputPath(args.file_path);
@@ -172,7 +172,7 @@ Usage:
         throw new Error('file_path cannot be empty after normalization.');
       }
 
-      const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, terminalId);
+      const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, windowId);
       if (!fs.existsSync(absolutePath)) {
         throw new Error(`Cannot update missing file: ${absolutePath}`);
       }
@@ -289,7 +289,7 @@ Usage:
         isError: false,
         _meta: {
           sessionId,
-          terminalId,
+          windowId,
           filePath: absolutePath,
           action: 'file_update',
           lineStart: startLine,
@@ -320,12 +320,12 @@ Usage:
       console.log(`✅ [FileUpdateTool:${executionId}] ${summary.replace(/`/g, '')}`);
 
       // Flush terminal session backlog to ensure persistence after file update
-      const session = terminalService.getSession(terminalId);
+      const session = terminalService.getSession(windowId);
       if (session) {
         await terminalService.flushSessionBacklog(session);
       }
 
-      return augmentResultWithTerminalHistory(result, sessionId, terminalId, context?.agentId, {
+      return augmentResultWithTerminalHistory(result, sessionId, windowId, context?.agentId, {
         includeInstructions: false,
         metadataMode: 'minimal',
       });

@@ -41,6 +41,7 @@ export default [
       ...tseslint.configs.recommended.rules,
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
       '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/no-unnecessary-condition': 'warn',
       'prefer-const': 'error',
       'no-console': 'off', // Allow console for server logging
       'no-useless-escape': 'off', // Allow escapes in bash script templates

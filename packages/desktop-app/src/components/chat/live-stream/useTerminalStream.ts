@@ -75,7 +75,7 @@ export const resolveTerminalSessionIdentifier = ({
 
   if (metadata) {
     const metadataTerminalId =
-      metadata.terminalSessionId ?? metadata.terminalId ?? metadata.terminal_id;
+      metadata.terminalSessionId ?? metadata.windowId ?? metadata.windowId;
 
     if (typeof metadataTerminalId === 'string' && metadataTerminalId.trim().length > 0) {
       return metadataTerminalId.trim();
@@ -414,7 +414,7 @@ export function useTerminalStream({
               name: 'p1_terminal_type',
               arguments: {
                 text_to_be_typed: data,
-                terminal_id: resolvedTerminalSessionId,
+                windowId: resolvedTerminalSessionId,
                 x_aglit_ai_tool_reason: 'User typed in terminal',
                 __userInitiated: true,
               },

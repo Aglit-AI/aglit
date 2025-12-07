@@ -35,9 +35,11 @@ interface ToolDetailDialogProps {
   onToggleAgentMode?: () => void;
   /** Whether agent mode is currently enabled */
   isAgentModeEnabled?: boolean;
+  /** Function to resolve asset paths to URLs */
+  resolveAssetUrl?: (path: string) => string;
 }
 
-type TabType = 'request' | 'response' | 'stream';
+type TabType = 'request' | 'response' | 'before' | 'after' | 'stream';
 
 /**
  * Unified dialog for displaying tool execution details and handling tool approvals.
@@ -55,6 +57,7 @@ function ToolDetailDialogComponent({
   isRejecting = false,
   onToggleAgentMode,
   isAgentModeEnabled = false,
+  resolveAssetUrl,
 }: ToolDetailDialogProps): React.ReactElement | null {
   const [activeTab, setActiveTab] = useState<TabType>('request');
   const [showJson, setShowJson] = useState(false);
@@ -107,7 +110,26 @@ function ToolDetailDialogComponent({
   const toolDisplayName = execution?.displayName || pendingApproval?.tool?.displayName || toolName;
   const headerTitle = toolReason || (isApprovalMode ? 'Tool Approval Required' : toolDisplayName);
 
-  // Check if stream preview is available
+  // Extract before/after frames from execution result _meta
+  const { beforeFrame, afterFrame } = useMemo(() => {
+    const meta = execution?.result?._meta as Record<string, any> | undefined;
+    return {
+      beforeFrame: meta?.beforeFrame ?? null,
+      afterFrame: meta?.afterFrame ?? meta?.latestFrame ?? null,
+    };
+  }, [execution?.result]);
+
+  const hasBeforeFrame = Boolean(beforeFrame?.path);
+  const hasAfterFrame = Boolean(afterFrame?.path);
+
+  // Default to "after" tab when afterFrame is available (e.g., when viewing proof)
+  useEffect(() => {
+    if (hasAfterFrame && activeTab === 'request') {
+      setActiveTab('after');
+    }
+  }, [hasAfterFrame, activeTab]);
+
+  // Check if stream preview is available (only show Stream tab if no before/after frames)
   const hasStreamPreview = Boolean(
     streamPreview?.frameSrc || streamPreview?.streamLabel
   );
@@ -267,7 +289,11 @@ function ToolDetailDialogComponent({
       <div className="flex gap-1 mt-3 -mb-[21px]">
         <TabButton tab="request" label="Request" />
         {hasResult && <TabButton tab="response" label="Response" />}
-        {hasStreamPreview && <TabButton tab="stream" label="Stream" />}
+        {hasBeforeFrame && <TabButton tab="before" label="Before" />}
+        {hasAfterFrame && <TabButton tab="after" label="After" />}
+        {hasStreamPreview && !hasBeforeFrame && !hasAfterFrame && (
+          <TabButton tab="stream" label="Stream" />
+        )}
       </div>
     </div>
   );
@@ -315,11 +341,38 @@ function ToolDetailDialogComponent({
                     ? 'border-red-500/40 bg-red-500/15'
                     : 'border-slate-700/60 bg-slate-900/60'
                 } p-3`}>
-                  <ResultContent
-                    execution={execution}
-                    result={toolResult}
-                  />
+                  {showFormattedRequest && execution ? (
+                    <FormattedToolRequestAndResponse
+                      execution={execution}
+                      showResponse={true}
+                    />
+                  ) : (
+                    <ResultContent
+                      execution={execution}
+                      result={toolResult}
+                    />
+                  )}
                 </div>
+              )}
+
+              {/* Before Tab */}
+              {activeTab === 'before' && hasBeforeFrame && beforeFrame && (
+                <ToolLiveStreamPreview
+                  frameSrc={resolveAssetUrl ? resolveAssetUrl(beforeFrame.path) : beforeFrame.path}
+                  overlay={null}
+                  streamLabel="Before"
+                  emptyLabel="No before snapshot available"
+                />
+              )}
+
+              {/* After Tab */}
+              {activeTab === 'after' && hasAfterFrame && afterFrame && (
+                <ToolLiveStreamPreview
+                  frameSrc={resolveAssetUrl ? resolveAssetUrl(afterFrame.path) : afterFrame.path}
+                  overlay={streamPreview?.overlay ?? null}
+                  streamLabel="After"
+                  emptyLabel="No after snapshot available"
+                />
               )}
 
               {/* Stream Tab */}
@@ -336,40 +389,42 @@ function ToolDetailDialogComponent({
           )}
         </div>
 
-        {/* Approval hint with view toggle */}
-        {isApprovalMode && (
-          <div className="mt-4 flex items-center justify-between gap-4">
+        {/* Footer with view toggle - always shown */}
+        <div className="mt-4 flex items-center justify-between gap-4">
+          {isApprovalMode ? (
             <p className="text-xs text-slate-400">
               Configure per-agent tool approvals from Agents → Tools, or enable Agent Mode in Session Settings.
             </p>
-            <div className="flex items-center gap-1 bg-slate-800/60 rounded-lg p-0.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setShowJson(false)}
-                className={`flex items-center gap-1.5 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
-                  !showJson
-                    ? 'bg-sky-500/20 text-sky-300'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <FileText size={12} />
-                Formatted
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowJson(true)}
-                className={`flex items-center gap-1.5 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
-                  showJson
-                    ? 'bg-sky-500/20 text-sky-300'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <Code size={12} />
-                JSON
-              </button>
-            </div>
+          ) : (
+            <div className="flex-1" />
+          )}
+          <div className="flex items-center gap-1 bg-slate-800/60 rounded-lg p-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowJson(false)}
+              className={`flex items-center gap-1.5 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
+                !showJson
+                  ? 'bg-sky-500/20 text-sky-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <FileText size={12} />
+              Formatted
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowJson(true)}
+              className={`flex items-center gap-1.5 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
+                showJson
+                  ? 'bg-sky-500/20 text-sky-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Code size={12} />
+              JSON
+            </button>
           </div>
-        )}
+        </div>
 
         {/* Approval buttons - only shown in approval mode */}
         {isApprovalMode && onApprove && onReject && (

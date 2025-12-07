@@ -58,7 +58,7 @@ interface DesktopInteractionContext {
 }
 
 interface DesktopClickRequest extends DesktopInteractionContext {
-  bundleId: string;
+  appId: string;
   x: number;
   y: number;
   clickType?: 'left' | 'right' | 'double' | 'touchpad_expand';
@@ -66,14 +66,14 @@ interface DesktopClickRequest extends DesktopInteractionContext {
 }
 
 interface DesktopTypeRequest extends DesktopInteractionContext {
-  bundleId: string;
+  appId: string;
   text: string;
   delay?: number;
   streamId?: string | null;
 }
 
 interface DesktopScrollRequest extends DesktopInteractionContext {
-  bundleId: string;
+  appId: string;
   streamId?: string | null;
   direction: 'up' | 'down' | 'left' | 'right';
   amount?: number;
@@ -114,8 +114,8 @@ export function createLiveStreamInteractionRouter(
     return req.params.sessionId || (req.body as { sessionId?: string })?.sessionId;
   };
 
-  const resolveBrowserStreamId = (sessionId: string, browserId?: string | null): string =>
-    LiveStreamStreamIdService.deriveBrowserStreamId(sessionId, { browserId });
+  const resolveBrowserStreamId = (sessionId: string, windowId?: string | null): string =>
+    LiveStreamStreamIdService.deriveBrowserStreamId(sessionId, { windowId });
 
   baseRouter.registerRoutes([
     {
@@ -168,8 +168,8 @@ export function createLiveStreamInteractionRouter(
         // Enable/disable faster frame broadcasts for interactive mode
         if (typeof interactiveMode === 'boolean') {
           const sessionInfo = deps.browserService.getSessionInfo(sessionId);
-          if (sessionInfo?.agentId && sessionInfo?.browserId) {
-            const streamId = resolveBrowserStreamId(sessionId, sessionInfo.browserId);
+          if (sessionInfo?.agentId && sessionInfo?.windowId) {
+            const streamId = resolveBrowserStreamId(sessionId, sessionInfo.windowId);
             liveStreamControllerService.setInteractiveMode(
               sessionInfo.agentId,
               sessionId,
@@ -196,7 +196,7 @@ export function createLiveStreamInteractionRouter(
       method: 'POST',
       handler: async (req: Request, res: Response) => {
         const {
-          bundleId,
+          appId,
           x,
           y,
           clickType = 'left',
@@ -204,10 +204,10 @@ export function createLiveStreamInteractionRouter(
           agentId,
         } = req.body as DesktopClickRequest;
 
-        if (!bundleId || typeof bundleId !== 'string') {
+        if (!appId || typeof appId !== 'string') {
           return res.status(400).json({
             success: false,
-            error: 'bundleId is required',
+            error: 'appId is required',
           });
         }
 
@@ -231,13 +231,14 @@ export function createLiveStreamInteractionRouter(
         try {
           const result = await desktopClickTool.execute(
             {
-              bundleId,
+              appId,
               x,
               y,
               clickType,
               initiatedBy: 'user',
             },
             {
+              id: `interact:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
               agentId: normalizedAgentId,
               sessionId: normalizedSessionId,
             }
@@ -275,12 +276,12 @@ export function createLiveStreamInteractionRouter(
       path: '/desktop/type',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { bundleId, text, delay, sessionId, agentId } = req.body as DesktopTypeRequest;
+        const { appId, text, delay, sessionId, agentId } = req.body as DesktopTypeRequest;
 
-        if (!bundleId || typeof bundleId !== 'string') {
+        if (!appId || typeof appId !== 'string') {
           return res.status(400).json({
             success: false,
-            error: 'bundleId is required',
+            error: 'appId is required',
           });
         }
 
@@ -304,12 +305,13 @@ export function createLiveStreamInteractionRouter(
         try {
           const result = await desktopTypeTool.execute(
             {
-              bundleId,
+              appId,
               text,
               delay,
               initiatedBy: 'user',
             },
             {
+              id: `interact:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
               agentId: normalizedAgentId,
               sessionId: normalizedSessionId,
             }
@@ -347,13 +349,13 @@ export function createLiveStreamInteractionRouter(
       path: '/desktop/scroll',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { bundleId, direction, amount, x, y, sessionId, agentId } =
+        const { appId, direction, amount, x, y, sessionId, agentId } =
           req.body as DesktopScrollRequest;
 
-        if (!bundleId || typeof bundleId !== 'string') {
+        if (!appId || typeof appId !== 'string') {
           return res.status(400).json({
             success: false,
-            error: 'bundleId is required',
+            error: 'appId is required',
           });
         }
 
@@ -388,7 +390,7 @@ export function createLiveStreamInteractionRouter(
         try {
           const result = await desktopScrollTool.execute(
             {
-              bundleId,
+              appId,
               direction,
               amount: normalizedAmount,
               x,
@@ -396,6 +398,7 @@ export function createLiveStreamInteractionRouter(
               initiatedBy: 'user',
             },
             {
+              id: `interact:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
               agentId: normalizedAgentId,
               sessionId: normalizedSessionId,
             }
@@ -516,15 +519,15 @@ export function createLiveStreamInteractionRouter(
       method: 'POST',
       handler: async (req: Request, res: Response) => {
         const sessionId = getSessionId(req);
-        const { bundleId, windowId, agentId, intervalMs } = req.body as {
-          bundleId: string;
+        const { appId, windowId, agentId, intervalMs } = req.body as {
+          appId: string;
           windowId: number;
           agentId: string;
           intervalMs?: number;
         };
 
-        if (!bundleId || typeof bundleId !== 'string') {
-          return res.status(400).json({ success: false, error: 'bundleId is required' });
+        if (!appId || typeof appId !== 'string') {
+          return res.status(400).json({ success: false, error: 'appId is required' });
         }
         if (typeof windowId !== 'number') {
           return res.status(400).json({ success: false, error: 'windowId is required' });
@@ -536,7 +539,7 @@ export function createLiveStreamInteractionRouter(
           return res.status(400).json({ success: false, error: 'agentId is required' });
         }
 
-        const streamId = `app-${bundleId}-${windowId}`;
+        const streamId = `app-${appId}-${windowId}`;
 
         try {
           const result = await desktopService.startInteractiveCapture({
@@ -544,7 +547,7 @@ export function createLiveStreamInteractionRouter(
             sessionId,
             streamId,
             streamType: 'app',
-            captureTarget: { type: 'app', bundleId, windowId },
+            captureTarget: { type: 'app', appId, windowId },
             intervalMs,
           });
 

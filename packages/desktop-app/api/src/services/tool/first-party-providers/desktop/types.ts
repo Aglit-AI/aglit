@@ -46,7 +46,7 @@ export interface DesktopSessionRecord {
   endTime?: string;
   duration?: number;
   appName?: string;
-  bundleId?: string;
+  appId?: string;
   recordingPath?: string; // Session asset URI
   thumbnailPath?: string; // Session asset URI
   status: 'active' | 'ended' | 'failed';
@@ -81,7 +81,7 @@ export type ClickActionType = ClickType | 'touchpad_expand';
 export type MenuBarTarget = 'app' | 'system' | 'help' | 'apple' | 'services' | 'window' | number;
 
 export interface MenuSelectionRequest {
-  bundleId?: string;
+  appId?: string;
   processName?: string;
   menuPath: string[];
   menuBar?: MenuBarTarget;
@@ -92,7 +92,7 @@ export interface MenuSelectionRequest {
 }
 
 export interface MenuStructureRequest {
-  bundleId?: string;
+  appId?: string;
   processName?: string;
   menuBar?: MenuBarTarget;
   maxDepth?: number;
@@ -133,7 +133,7 @@ export interface DesktopWindow {
   id: number;
   numericId?: number;
   title: string;
-  bundleId: string;
+  appId: string;
   ownerName: string;
   ownerPath?: string;
   ownerProcessId?: number;
@@ -164,13 +164,13 @@ export interface CoordinateValidation {
 
 export interface RunningApplicationInfo {
   name: string;
-  bundleId?: string;
+  appId?: string;
   frontmost: boolean;
   hidden?: boolean;
 }
 
 export interface DesktopApplicationLaunchOptions {
-  bundleId?: string | null;
+  appId?: string | null;
   appName?: string | null;
   waitForLaunch?: boolean;
   activate?: boolean;
@@ -180,7 +180,7 @@ export interface DesktopApplicationLaunchOptions {
 export interface DesktopApplicationLaunchResult {
   success: boolean;
   message?: string;
-  bundleId?: string;
+  appId?: string;
   appName?: string;
   alreadyRunning?: boolean;
   launchConfirmed?: boolean;
@@ -190,7 +190,7 @@ export interface DesktopApplicationLaunchResult {
 }
 
 export interface AccessibilityTreeRequest {
-  bundleId: string;
+  appId: string;
   processName?: string;
   windowId?: number;
   maxDepth?: number;
@@ -217,7 +217,7 @@ export interface AccessibilityTreeNode {
 
 export interface AccessibilityTreeResponse {
   success: boolean;
-  bundleId?: string;
+  appId?: string;
   windowId?: number;
   tree?: AccessibilityTreeNode | null;
   message?: string;

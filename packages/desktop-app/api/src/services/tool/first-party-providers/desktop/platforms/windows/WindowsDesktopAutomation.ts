@@ -433,7 +433,7 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
   async getWindows(appIdentifier?: string): Promise<DesktopWindow[]> {
     try {
       const enumerated = await enumerateWindows({
-        bundleId: appIdentifier,
+        appId: appIdentifier,
         appName: appIdentifier,
       });
       return enumerated.map((window, index) => {
@@ -443,8 +443,8 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
         return {
           id: resolvedId,
           numericId: Number.isNaN(numericId) ? undefined : numericId,
-          title: window.title || window.appName || window.ownerName || window.bundleId,
-          bundleId: window.bundleId,
+          title: window.title || window.appName || window.ownerName || window.appId,
+          appId: window.appId,
           ownerName: window.ownerName || window.appName,
           ownerPath: undefined,
           ownerProcessId: window.pid,
@@ -489,14 +489,14 @@ if (-not [NativeAutomation.User32]::SetForegroundWindow($handle)) {
 
   async setWindowBounds(
     windowId: number,
-    bundleId: string,
+    appId: string,
     bounds: { x: number; y: number; width: number; height: number }
   ): Promise<boolean> {
     if (process.platform !== 'win32') {
       return false;
     }
 
-    const handle = await this.resolveWindowHandle(windowId, bundleId);
+    const handle = await this.resolveWindowHandle(windowId, appId);
     if (handle === null) {
       console.warn('⚠️ [WindowsAutomation] No matching window handle found to update bounds');
       return false;
@@ -527,7 +527,7 @@ if (-not $result) { exit 1 }
 
     const handle = await this.resolveWindowHandle(
       request.focusWindowId,
-      request.bundleId ?? request.processName,
+      request.appId ?? request.processName,
       request.processName
     );
     if (handle === null) {
@@ -596,7 +596,7 @@ $Result | ConvertTo-Json -Compress
 
     const handle = await this.resolveWindowHandle(
       undefined,
-      request.bundleId ?? request.processName,
+      request.appId ?? request.processName,
       request.processName
     );
     if (handle === null) {
@@ -682,11 +682,11 @@ $Result | ConvertTo-Json -Compress
       return null;
     }
 
-    const identifier = (options.bundleId ?? options.appName ?? '').trim();
+    const identifier = (options.appId ?? options.appName ?? '').trim();
     if (!identifier.length) {
       return {
         success: false,
-        message: 'Application identifier (bundleId or appName) is required on Windows',
+        message: 'Application identifier (appId or appName) is required on Windows',
         error: 'missing_identifier',
       };
     }
@@ -697,7 +697,7 @@ $Result | ConvertTo-Json -Compress
     type LaunchResult = {
       pid?: number;
       processName?: string;
-      bundleId?: string;
+      appId?: string;
       alreadyRunning?: boolean;
       launchConfirmed?: boolean;
     };
@@ -747,7 +747,7 @@ $processPath = if ($process -ne $null) { Get-DesktopProcessPath $process } else 
 $result = [PSCustomObject]@{
   pid = if ($process -ne $null) { $process.Id } else { $null }
   processName = if ($process -ne $null -and $process.ProcessName) { $process.ProcessName } else { $targetInfo.ProcessName }
-  bundleId = if ($processPath) { $processPath } elseif ($targetInfo.Path) { $targetInfo.Path } else { $targetInfo.Original }
+  appId = if ($processPath) { $processPath } elseif ($targetInfo.Path) { $targetInfo.Path } else { $targetInfo.Original }
   alreadyRunning = $alreadyRunning
   launchConfirmed = $launchConfirmed
 }
@@ -758,7 +758,7 @@ $result | ConvertTo-Json -Compress
     if (!response) {
       return {
         success: false,
-        bundleId: identifier,
+        appId: identifier,
         appName: identifier,
         error: 'launch_failed',
         message: 'Windows automation could not confirm launch',
@@ -767,7 +767,7 @@ $result | ConvertTo-Json -Compress
 
     return {
       success: true,
-      bundleId: response.bundleId ?? identifier,
+      appId: response.appId ?? identifier,
       appName: response.processName ?? identifier,
       message: response.alreadyRunning ? 'Application already running' : 'Application launched',
       alreadyRunning: response.alreadyRunning,
@@ -776,12 +776,12 @@ $result | ConvertTo-Json -Compress
     };
   }
 
-  async closeApplication(bundleId: string, force?: boolean): Promise<void> {
+  async closeApplication(appId: string, force?: boolean): Promise<void> {
     if (process.platform !== 'win32') {
       return;
     }
 
-    const identifier = bundleId?.trim();
+    const identifier = appId?.trim();
     if (!identifier) {
       throw new Error('Application identifier is required to close processes on Windows');
     }
@@ -816,7 +816,7 @@ foreach ($proc in $processes) {
       return [];
     }
 
-    type ProcessInfo = { name?: string; bundleId?: string; frontmost?: boolean; hidden?: boolean };
+    type ProcessInfo = { name?: string; appId?: string; frontmost?: boolean; hidden?: boolean };
     const script = String.raw`
 $ErrorActionPreference = 'Stop';
 $foreground = [IntPtr]::Zero;
@@ -838,7 +838,7 @@ foreach ($proc in Get-Process) {
   $path = Get-DesktopProcessPath $proc;
   $result += [PSCustomObject]@{
     name = $proc.ProcessName
-    bundleId = if ($path) { $path } else { $proc.ProcessName }
+    appId = if ($path) { $path } else { $proc.ProcessName }
     frontmost = ($proc.Id -eq $foregroundPid)
     hidden = [string]::IsNullOrWhiteSpace($proc.MainWindowTitle)
   }
@@ -854,7 +854,7 @@ $result | ConvertTo-Json -Compress
       .filter(proc => !!proc.name)
       .map(proc => ({
         name: proc.name ?? 'unknown',
-        bundleId: proc.bundleId,
+        appId: proc.appId,
         frontmost: proc.frontmost ?? false,
         hidden: proc.hidden ?? false,
       }));
@@ -963,12 +963,12 @@ $result | ConvertTo-Json -Compress
     try {
       const normalized = identifier.toLowerCase();
       const windows = await enumerateWindows({
-        bundleId: identifier,
+        appId: identifier,
         appName: identifier,
       });
 
       for (const window of windows) {
-        const bundleMatch = (window.bundleId || '').toLowerCase().includes(normalized);
+        const bundleMatch = (window.appId || '').toLowerCase().includes(normalized);
         const nameMatch = (window.appName || '').toLowerCase().includes(normalized);
         if (bundleMatch || nameMatch) {
           const parsed = this.parseWindowId(window.id);

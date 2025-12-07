@@ -7,7 +7,7 @@ import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
 import { DesktopWindow } from '../types';
 
 type FocusWindowArgs = {
-  bundleId?: string;
+  appId?: string;
   appName?: string;
   windowTitle?: string;
   windowId?: number;
@@ -57,7 +57,7 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
     return {
       type: 'object' as const,
       properties: {
-        bundleId: {
+        appId: {
           type: 'string',
           description:
             'Bundle ID of the application (e.g., "com.apple.Safari"). Preferred when known.',
@@ -88,14 +88,14 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
   }
 
   validateArgs(args: any): void {
-    const hasBundleId = typeof args.bundleId === 'string' && args.bundleId.trim().length > 0;
+    const hasBundleId = typeof args.appId === 'string' && args.appId.trim().length > 0;
     const hasAppName = typeof args.appName === 'string' && args.appName.trim().length > 0;
     const hasWindowTitle = typeof args.windowTitle === 'string' && args.windowTitle.trim().length > 0;
     const normalizedWindowId = this.normalizeWindowId(args.windowId);
 
     if (!hasBundleId && !hasAppName && !hasWindowTitle && normalizedWindowId === undefined) {
       throw new Error(
-        'Provide at least one selector (bundleId, appName, windowTitle, or windowId) to focus a window.'
+        'Provide at least one selector (appId, appName, windowTitle, or windowId) to focus a window.'
       );
     }
   }
@@ -106,14 +106,14 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
       this.validateArgs(args);
 
       const normalizedWindowId = this.normalizeWindowId(args.windowId);
-      const bundleId = typeof args.bundleId === 'string' ? args.bundleId.trim() : undefined;
+      const appId = typeof args.appId === 'string' ? args.appId.trim() : undefined;
       const appName = typeof args.appName === 'string' ? args.appName.trim() : undefined;
       const windowTitle =
         typeof args.windowTitle === 'string' ? args.windowTitle.trim() : undefined;
       const reason = typeof args.reason === 'string' ? args.reason.trim() : undefined;
 
       const targetWindow = await this.findTargetWindow({
-        bundleId,
+        appId,
         appName,
         windowTitle,
         windowId: normalizedWindowId,
@@ -121,7 +121,7 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
 
       if (!targetWindow) {
         return this.formatErrorResult(ERROR_MESSAGES.WINDOW_NOT_FOUND, {
-          bundleId,
+          appId,
           appName,
           windowTitle,
           windowId: normalizedWindowId,
@@ -129,45 +129,45 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
       }
 
       const focusSucceeded = await this.desktopService.focusWindow(
-        targetWindow.bundleId,
+        targetWindow.appId,
         targetWindow.id,
-        targetWindow.ownerName || targetWindow.bundleId
+        targetWindow.ownerName || targetWindow.appId
       );
 
       if (!focusSucceeded) {
         return this.formatErrorResult(ERROR_MESSAGES.WINDOW_FOCUS_FAILED, {
-          bundleId: targetWindow.bundleId,
+          appId: targetWindow.appId,
           windowId: targetWindow.id,
           appName: targetWindow.ownerName,
         });
       }
 
       void this.captureAppFrameAfterAction(context, {
-        bundleId: targetWindow.bundleId,
+        appId: targetWindow.appId,
         windowId: targetWindow.id,
-        appName: targetWindow.ownerName || targetWindow.bundleId,
+        appName: targetWindow.ownerName || targetWindow.appId,
         windowName: targetWindow.title,
         label: formatAppStreamLabel(
           targetWindow.ownerName,
           targetWindow.title,
-          targetWindow.bundleId
+          targetWindow.appId
         ),
       });
 
       const summary =
         `🎯 **Window Focused**` +
-        `\n\n- **Application:** ${targetWindow.ownerName || targetWindow.bundleId}` +
+        `\n\n- **Application:** ${targetWindow.ownerName || targetWindow.appId}` +
         `\n- **Window Title:** ${targetWindow.title || 'Untitled'}` +
-        `\n- **Bundle ID:** ${targetWindow.bundleId}` +
+        `\n- **Bundle ID:** ${targetWindow.appId}` +
         `\n- **Window ID:** ${targetWindow.id}` +
         (windowTitle ? `\n- **Matched Title Filter:** ${windowTitle}` : '') +
         (appName ? `\n- **Matched App Filter:** ${appName}` : '') +
-        (bundleId ? `\n- **Requested Bundle ID:** ${bundleId}` : '') +
+        (appId ? `\n- **Requested Bundle ID:** ${appId}` : '') +
         (reason ? `\n- **Reason:** ${reason}` : '');
 
       const metadata = {
         action: 'focus_window',
-        bundleId: targetWindow.bundleId,
+        appId: targetWindow.appId,
         windowId: targetWindow.id,
         ...(reason ? { reason } : {}),
       };
@@ -175,7 +175,7 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
       return this.formatSuccessResult(
         summary,
         {
-          bundleId: targetWindow.bundleId,
+          appId: targetWindow.appId,
           windowId: targetWindow.id,
           windowTitle: targetWindow.title,
           appName: targetWindow.ownerName,
@@ -189,7 +189,7 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
   }
 
   private async findTargetWindow(filters: FocusWindowArgs): Promise<DesktopWindow | null> {
-    const effectiveBundleId = filters.bundleId?.length ? filters.bundleId : undefined;
+    const effectiveBundleId = filters.appId?.length ? filters.appId : undefined;
     const windows = await this.desktopService.getWindows(effectiveBundleId);
 
     if (!windows || windows.length === 0) {
@@ -208,7 +208,7 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
       if (!byId) {
         throw new Error(
           `Window ID ${filters.windowId} not found${this.describeFilter(
-            filters.bundleId,
+            filters.appId,
             filters.appName
           )}.`
         );
@@ -221,7 +221,7 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
       if (!match) {
         throw new Error(
           `No window titled "${filters.windowTitle}" matched${this.describeFilter(
-            filters.bundleId,
+            filters.appId,
             filters.appName
           )}.`
         );
@@ -243,7 +243,7 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
     const normalizedTarget = appName.trim().toLowerCase();
     return windows.filter(window => {
       const owner = window.ownerName?.toLowerCase() ?? '';
-      const bundle = window.bundleId?.toLowerCase() ?? '';
+      const bundle = window.appId?.toLowerCase() ?? '';
       return owner.includes(normalizedTarget) || bundle.includes(normalizedTarget);
     });
   }
@@ -262,12 +262,12 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
     return windows.find(window => window.title?.toLowerCase().includes(normalized));
   }
 
-  private describeFilter(bundleId?: string, appName?: string): string {
-    if (bundleId && appName) {
-      return ` for ${appName} (${bundleId})`;
+  private describeFilter(appId?: string, appName?: string): string {
+    if (appId && appName) {
+      return ` for ${appName} (${appId})`;
     }
-    if (bundleId) {
-      return ` for bundle ${bundleId}`;
+    if (appId) {
+      return ` for bundle ${appId}`;
     }
     if (appName) {
       return ` for app ${appName}`;

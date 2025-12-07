@@ -74,7 +74,7 @@ export class ListOpenApplicationsTool extends BaseDesktopTool {
       const frontmost = applications.find(app => app.frontmost);
       const lines = applications.map(app => {
         const marker = app.frontmost ? '⭐ ' : '';
-        const bundle = app.bundleId ? ` (${app.bundleId})` : '';
+        const bundle = app.appId ? ` (${app.appId})` : '';
         const hidden = app.hidden ? ' *(hidden)*' : '';
         return `${marker}**${app.name}**${bundle}${hidden}`;
       });
@@ -83,7 +83,7 @@ export class ListOpenApplicationsTool extends BaseDesktopTool {
         '### Running Applications',
         frontmost
           ? `Frontmost app: **${frontmost.name}**${
-              frontmost.bundleId ? ` (${frontmost.bundleId})` : ''
+              frontmost.appId ? ` (${frontmost.appId})` : ''
             }`
           : '',
         '',

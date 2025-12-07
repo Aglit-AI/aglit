@@ -57,12 +57,12 @@ export function extractReasonFromArgs(args: Record<string, unknown>, defaultReas
  * Format a stream label for app streams in the format "App Name: Window Title"
  * - If appName and windowTitle are different: "App Name: Window Title"
  * - If they're the same or only one exists: use just the available name
- * - Falls back to bundleId if nothing else available
+ * - Falls back to appId if nothing else available
  */
 export function formatAppStreamLabel(
   appName?: string | null,
   windowTitle?: string | null,
-  bundleId?: string | null
+  appId?: string | null
 ): string {
   const app = appName?.trim() || null;
   const window = windowTitle?.trim() || null;
@@ -73,11 +73,11 @@ export function formatAppStreamLabel(
   }
 
   // Otherwise use whichever is available
-  return app || window || bundleId || 'App';
+  return app || window || appId || 'App';
 }
 
 interface FrontmostAppSnapshot {
-  bundleId?: string;
+  appId?: string;
   windowId?: number;
   processName?: string;
 }
@@ -132,7 +132,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
    * Returns metadata about the captured asset when successful.
    */
   protected async captureApplicationScreenshot(
-    bundleId: string,
+    appId: string,
     context?: ToolExecutionContext,
     options?: {
       appName?: string;
@@ -146,7 +146,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     format: 'webp' | 'png' | 'jpg';
     windowTitle: string;
     appName: string;
-    bundleId: string;
+    appId: string;
     windowId: number;
     bounds: {
       x: number;
@@ -161,18 +161,18 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   } | null> {
     try {
       const format: 'webp' | 'png' | 'jpg' = options?.format ?? 'webp';
-      const appName = options?.appName ?? (await this.getAppNameFromBundleId(bundleId));
-      const windows = await this.desktopService.getWindows(bundleId);
+      const appName = options?.appName ?? (await this.getAppNameFromBundleId(appId));
+      const windows = await this.desktopService.getWindows(appId);
       const targetWindow = windows[0];
 
       if (!targetWindow) {
-        console.warn(`⚠️ [DesktopTool] No visible window found for ${bundleId}`);
+        console.warn(`⚠️ [DesktopTool] No visible window found for ${appId}`);
         return null;
       }
 
       const capture = await this.captureWindowScreenshot(targetWindow, context, {
         appName,
-        bundleId,
+        appId,
         filename: options?.filename,
         format,
         recordLatest: true,
@@ -181,7 +181,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
 
       return capture;
     } catch (error) {
-      console.warn(`⚠️ [DesktopTool] Failed to capture screenshot for ${bundleId}:`, error);
+      console.warn(`⚠️ [DesktopTool] Failed to capture screenshot for ${appId}:`, error);
       return null;
     }
   }
@@ -194,7 +194,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     context?: ToolExecutionContext,
     options?: {
       appName?: string;
-      bundleId?: string;
+      appId?: string;
       filename?: string;
       format?: 'webp' | 'png' | 'jpg';
       recordLatest?: boolean;
@@ -209,7 +209,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     format: 'webp' | 'png' | 'jpg';
     windowTitle: string;
     appName: string;
-    bundleId: string;
+    appId: string;
     windowId: number;
     bounds: {
       x: number;
@@ -223,8 +223,8 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     screenshotSessionAssetUri?: string;
   }> {
     const format: 'webp' | 'png' | 'jpg' = options?.format ?? 'webp';
-    const bundleId = options?.bundleId ?? window.bundleId;
-    const appName = options?.appName ?? window.ownerName ?? bundleId;
+    const appId = options?.appId ?? window.appId;
+    const appName = options?.appName ?? window.ownerName ?? appId;
     const allowFocus = options?.allowFocus === true;
     const sessionDirs = options?.sessionDirs ?? this.resolveSessionDirectories(context);
     if (!sessionDirs) {
@@ -238,7 +238,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       this.generateTimestampedFilename(DEFAULT_PATHS.SCREENSHOT_PREFIX, format);
     const filename = this.ensureFilenameWithExtension(initialFilename, format);
     const bundleSegment =
-      this.sanitizePathSegment(options?.bundleId || window.bundleId || 'unknown-app') ||
+      this.sanitizePathSegment(options?.appId || window.appId || 'unknown-app') ||
       'unknown-app';
     const windowSegment =
       this.sanitizePathSegment(window.id ? `window-${window.id}` : 'window-unknown') ||
@@ -265,7 +265,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         numericId: window.numericId ?? window.id,
         title: window.title,
         appName: window.ownerName,
-        bundleId: window.bundleId,
+        appId: window.appId,
         bounds: window.bounds, // Required for CLI fallback to verify window is viable size
       },
       outputPath,
@@ -292,8 +292,8 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       context,
       {
         appName,
-        bundleId,
-        appBundleId: bundleId,
+        appId,
+        appBundleId: appId,
         windowTitle: window.title,
       },
       sessionDirs,
@@ -307,8 +307,8 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     if (options?.recordLatest) {
       await this.recordLatestScreenshotMetadata(context, {
         appName,
-        bundleId,
-        appBundleId: bundleId,
+        appId,
+        appBundleId: appId,
         windowTitle: window.title,
         screenshotPath,
         timestamp: new Date().toISOString(),
@@ -317,7 +317,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
 
     await this.publishScreenshotFrame({
       context,
-      bundleId,
+      appId,
       hostPath: screenshotPath,
       metadata: {
         toolId: this.id,
@@ -333,7 +333,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       format,
       windowTitle: window.title,
       appName,
-      bundleId,
+      appId,
       windowId: window.id,
       bounds: { ...window.bounds },
       isFrontmost: window.isFrontmost,
@@ -416,7 +416,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       context,
       {
         appName: `Display ${display.id}`,
-        bundleId: undefined,
+        appId: undefined,
         windowTitle: `Display ${display.id}`,
       },
       sessionDirs,
@@ -430,7 +430,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     if (options?.recordLatest) {
       await this.recordLatestScreenshotMetadata(context, {
         appName: `Display ${display.id}`,
-        bundleId: undefined,
+        appId: undefined,
         appBundleId: undefined,
         windowTitle: `Display ${display.id}`,
         screenshotPath,
@@ -523,7 +523,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         context,
         {
           appName: 'Menu Bar',
-          bundleId: undefined,
+          appId: undefined,
           windowTitle: 'macOS Menu Bar',
         },
         sessionDirs,
@@ -560,7 +560,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     sourcePath: string,
     filename: string,
     context?: ToolExecutionContext,
-    metadata?: { appName?: string; bundleId?: string; appBundleId?: string; windowTitle?: string },
+    metadata?: { appName?: string; appId?: string; appBundleId?: string; windowTitle?: string },
     sessionDirs?: SessionDirectoryInfo | null,
     assetPathSegments?: string[]
   ): Promise<string | null> {
@@ -624,7 +624,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
 
   protected async publishScreenshotFrame(options: {
     context?: ToolExecutionContext;
-    bundleId?: string;
+    appId?: string;
     displayId?: number | string;
     hostPath: string;
     metadata?: Record<string, unknown>;
@@ -636,10 +636,10 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     }
 
     const streamId = deriveDesktopStreamId(sessionId, {
-      bundleId: options.bundleId,
+      appId: options.appId,
       displayId: options.displayId,
       metadata: {
-        desktopStreamMode: options.bundleId ? 'app' : 'desktop',
+        desktopStreamMode: options.appId ? 'app' : 'desktop',
         ...(options.metadata || {}),
       },
     });
@@ -651,7 +651,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       hostPath: options.hostPath,
       metadata: {
         ...options.metadata,
-        bundleId: options.bundleId,
+        appId: options.appId,
         displayId: options.displayId,
       },
     });
@@ -746,6 +746,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
 
   /**
    * Format a successful result for tool output
+   * Ensures appId and windowId are echoed in metadata when provided
    */
   protected formatSuccessResult(
     message: string,
@@ -757,6 +758,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       metaPayload.data = data;
     }
 
+    // Ensure appId and windowId are present in both metadata and _meta for stream identification
+    const resultMetadata: Record<string, unknown> = metadata ? { ...metadata } : {};
+
     return {
       content: [
         {
@@ -765,7 +769,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         },
       ],
       isError: false,
-      metadata: metadata ? { ...metadata } : undefined,
+      metadata: Object.keys(resultMetadata).length > 0 ? resultMetadata : undefined,
       _meta: Object.keys(metaPayload).length > 0 ? metaPayload : undefined,
     };
   }
@@ -861,7 +865,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       }
 
       return {
-        bundleId: frontmostWindow.bundleId,
+        appId: frontmostWindow.appId,
         windowId: frontmostWindow.id,
         processName: frontmostWindow.ownerName,
       };
@@ -876,7 +880,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
    */
   protected async getFrontmostBundleId(): Promise<string | undefined> {
     const snapshot = await this.saveFrontmostApp();
-    return snapshot?.bundleId || undefined;
+    return snapshot?.appId || undefined;
   }
 
   /**
@@ -884,40 +888,40 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
    * Used to return focus to user's previous app after automation
    */
   protected async restoreFrontmostApp(snapshot: FrontmostAppSnapshot | null): Promise<void> {
-    if (!snapshot?.bundleId) {
+    if (!snapshot?.appId) {
       return; // Nothing to restore
     }
 
     try {
       if (snapshot.windowId && snapshot.processName) {
         await this.desktopService.focusWindow(
-          snapshot.bundleId,
+          snapshot.appId,
           snapshot.windowId,
           snapshot.processName
         );
-        verboseLog(`✅ [Focus Preservation] Restored focus to ${snapshot.bundleId}`);
+        verboseLog(`✅ [Focus Preservation] Restored focus to ${snapshot.appId}`);
         return;
       }
 
-      const windows = await this.desktopService.getWindows(snapshot.bundleId);
+      const windows = await this.desktopService.getWindows(snapshot.appId);
       const fallbackWindow =
         windows.find(window => window.id === snapshot.windowId) ?? windows[0] ?? null;
       if (!fallbackWindow) {
         console.warn(
-          `⚠️ [Focus Preservation] No windows available to restore focus for ${snapshot.bundleId}`
+          `⚠️ [Focus Preservation] No windows available to restore focus for ${snapshot.appId}`
         );
         return;
       }
 
       await this.desktopService.focusWindow(
-        fallbackWindow.bundleId,
+        fallbackWindow.appId,
         fallbackWindow.id,
-        fallbackWindow.ownerName || snapshot.processName || fallbackWindow.bundleId
+        fallbackWindow.ownerName || snapshot.processName || fallbackWindow.appId
       );
-      verboseLog(`✅ [Focus Preservation] Restored focus to ${fallbackWindow.bundleId}`);
+      verboseLog(`✅ [Focus Preservation] Restored focus to ${fallbackWindow.appId}`);
     } catch (error: any) {
       console.warn(
-        `⚠️ [Focus Preservation] Could not restore focus to ${snapshot.bundleId}:`,
+        `⚠️ [Focus Preservation] Could not restore focus to ${snapshot.appId}:`,
         error.message
       );
       // Non-fatal - continue even if restore fails
@@ -934,7 +938,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     verboseLog(`🔄 [Focus Preservation] Saving frontmost app`);
     const previousApp = await this.saveFrontmostApp();
     verboseLog(
-      `🔄 [Focus Preservation] Previous app: ${previousApp?.bundleId ?? 'none'} (window ${previousApp?.windowId ?? 'n/a'})`
+      `🔄 [Focus Preservation] Previous app: ${previousApp?.appId ?? 'none'} (window ${previousApp?.windowId ?? 'n/a'})`
     );
     let actionError: Error | null = null;
 
@@ -958,7 +962,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
           // Small delay to ensure action completes before restoring focus
           await new Promise(resolve => setTimeout(resolve, 100));
           verboseLog(
-            `🔄 [Focus Preservation] Restoring focus to: ${previousApp?.bundleId ?? 'unknown'}`
+            `🔄 [Focus Preservation] Restoring focus to: ${previousApp?.appId ?? 'unknown'}`
           );
           await this.restoreFrontmostApp(previousApp);
           verboseLog(`✅ [Focus Preservation] Focus restored successfully`);
@@ -971,7 +975,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         } catch (restoreError: any) {
           // If restore fails, log but don't throw - the original error is more important
           console.error(
-            `❌ [Focus Preservation] Failed to restore focus to ${previousApp?.bundleId ?? 'unknown'}:`,
+            `❌ [Focus Preservation] Failed to restore focus to ${previousApp?.appId ?? 'unknown'}:`,
             restoreError.message
           );
           console.error(
@@ -988,19 +992,19 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   /**
    * Get app name from bundle ID
    */
-  protected async getAppNameFromBundleId(bundleId: string): Promise<string> {
+  protected async getAppNameFromBundleId(appId: string): Promise<string> {
     try {
-      const windows = await this.desktopService.getWindows(bundleId);
+      const windows = await this.desktopService.getWindows(appId);
       const match = windows[0];
       if (match?.ownerName) {
         return match.ownerName;
       }
     } catch (error: any) {
-      console.warn(`⚠️ Could not get app name for ${bundleId}:`, error.message);
+      console.warn(`⚠️ Could not get app name for ${appId}:`, error.message);
     }
 
     // If we can't get the name, return the bundle ID
-    return bundleId;
+    return appId;
   }
 
   /**
@@ -1011,7 +1015,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   protected async captureAppFrameAfterAction(
     context: ToolExecutionContext | undefined,
     params: {
-      bundleId: string;
+      appId: string;
       windowId: number;
       appName?: string;
       windowName?: string;
@@ -1022,22 +1026,22 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       return;
     }
 
-    const { bundleId, windowId, appName, windowName, label } = params;
-    if (!bundleId) {
+    const { appId, windowId, appName, windowName, label } = params;
+    if (!appId) {
       return;
     }
 
     try {
       const normalizedWindowId = String(windowId);
       const streamId = deriveDesktopStreamId(context.sessionId, {
-        bundleId,
+        appId,
         windowId: normalizedWindowId,
       });
       await this.desktopService.captureAppFrame({
         agentId: context.agentId,
         sessionId: context.sessionId,
         streamId,
-        bundleId,
+        appId,
         windowId: normalizedWindowId,
         appName,
         windowName,

@@ -329,7 +329,7 @@ export function AppSessionHistory({
           params: {
             name: 'p1_desktop_close',
             arguments: {
-              bundleId: session.appId,
+              appId: session.appId,
               windowId: session.windowId,
               x_aglit_ai_tool_reason: `User closed ${session.windowName || appDisplayName} session from UI`,
             },

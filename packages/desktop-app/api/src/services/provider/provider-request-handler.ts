@@ -28,7 +28,6 @@ import {
   setSessionAutoApproveTools,
   unregisterProviderInvocation,
 } from '../chat/chat-orchestrator-service';
-import type { ChatQueueService } from '../chat/chat-queue-service';
 import type { SessionTodoService } from '../chat/session-todo-service';
 import type { BrowserService } from '../core/browser/browser-automation-service';
 import type { WindowRecordingService } from '../core/window/window-recording-service';
@@ -70,8 +69,7 @@ export interface ProviderRequestHandlerDependencies {
   apiKeyService: ApiKeyService;
   liveStreamStateService: StreamStateRepository;
   liveStreamEventStore: LiveStreamEventStore;
-  sessionQueueService: ChatQueueService;
-  sessionTodoService?: SessionTodoService;
+  sessionTodoService: SessionTodoService;
   systemSettingsService?: SystemSettingsService;
 }
 
@@ -84,7 +82,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     apiKeyService,
     // liveStreamStateService,
     // liveStreamEventStore,
-    sessionQueueService,
     sessionTodoService,
     systemSettingsService,
   } = deps;
@@ -127,12 +124,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
   const broadcastQueueState = async (agentId: string, sessionId: string) => {
     try {
-      const items = await sessionQueueService.list(agentId, sessionId);
+      const items = await sessionTodoService.list(agentId, sessionId);
+      const summary = await sessionTodoService.getSummary(agentId, sessionId);
       emitEventToSession(sessionId, {
-        type: 'queued_messages_updated',
+        type: 'todos_updated',
         data: {
-          pendingCount: items.filter(item => item.status === 'pending').length,
+          pendingCount: summary.pending,
           items,
+          summary,
         },
       });
     } catch (error) {
@@ -179,7 +178,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       return;
     }
 
-    const claimed = await sessionQueueService.claimNextPending(agentId, sessionId);
+    const claimed = await sessionTodoService.claimNextPending(agentId, sessionId);
     if (!claimed) {
       verboseLog(`🔄 [ChatQueue] No pending messages to process`);
       return;
@@ -197,7 +196,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
     if (!fetchImpl) {
       console.warn('⚠️ [ChatQueue] Fetch API unavailable; queued message cannot be processed');
-      await sessionQueueService.markPending(agentId, sessionId, claimed.id);
+      await sessionTodoService.markPending(agentId, sessionId, claimed.id);
       queueProcessingSessions.delete(queueKey);
       await broadcastQueueState(agentId, sessionId);
       return;
@@ -215,7 +214,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
     } catch {
       console.warn('⚠️ [ChatQueue] Server not ready, deferring queue processing');
-      await sessionQueueService.markPending(agentId, sessionId, claimed.id);
+      await sessionTodoService.markPending(agentId, sessionId, claimed.id);
       queueProcessingSessions.delete(queueKey);
       // Retry after a delay instead of immediately
       setTimeout(() => {
@@ -289,7 +288,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (done) break;
       }
 
-      await sessionQueueService.markCompleted(agentId, sessionId, claimed.id);
+      await sessionTodoService.markCompleted(agentId, sessionId, claimed.id);
       // Successfully processed - check for more messages immediately
       queueProcessingSessions.delete(queueKey);
       await broadcastQueueState(agentId, sessionId);
@@ -298,7 +297,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       });
     } catch (error) {
       console.error('❌ [ChatQueue] Failed to process queued message:', error);
-      await sessionQueueService.markPending(agentId, sessionId, claimed.id);
+      await sessionTodoService.markPending(agentId, sessionId, claimed.id);
       queueProcessingSessions.delete(queueKey);
       await broadcastQueueState(agentId, sessionId);
       // Delay retry on error to prevent tight loops
@@ -419,9 +418,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           queuedMessageFinalized = true;
           try {
             if (status === 'completed') {
-              await sessionQueueService.markCompleted(agentId, actualSessionId, queuedMessageId);
+              await sessionTodoService.markCompleted(agentId, actualSessionId, queuedMessageId);
             } else {
-              await sessionQueueService.markPending(agentId, actualSessionId, queuedMessageId);
+              await sessionTodoService.markPending(agentId, actualSessionId, queuedMessageId);
             }
           } catch (error) {
             console.warn('⚠️ [ProviderInvocationRouter] Failed to finalize queued message:', error);

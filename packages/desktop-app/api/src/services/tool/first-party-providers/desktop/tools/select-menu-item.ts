@@ -49,7 +49,7 @@ export class DesktopSelectMenuItemTool extends BaseDesktopTool {
     return {
       type: 'object' as const,
       properties: {
-        bundleId: {
+        appId: {
           type: 'string',
           description:
             'Bundle ID of the target application (e.g., "org.freecadweb.FreeCAD"). Required unless selecting the system menu bar.',
@@ -57,7 +57,7 @@ export class DesktopSelectMenuItemTool extends BaseDesktopTool {
         processName: {
           type: 'string',
           description:
-            'Process name to target (e.g., "FreeCAD"). If omitted, the tool resolves it from bundleId. Use "SystemUIServer" for system tray items.',
+            'Process name to target (e.g., "FreeCAD"). If omitted, the tool resolves it from appId. Use "SystemUIServer" for system tray items.',
         },
         menuPath: {
           type: 'array',
@@ -118,8 +118,8 @@ export class DesktopSelectMenuItemTool extends BaseDesktopTool {
       }
     }
 
-    if (!args.bundleId && !args.processName && args.menuBar !== 'system') {
-      throw new Error('Provide bundleId or processName when targeting application menus.');
+    if (!args.appId && !args.processName && args.menuBar !== 'system') {
+      throw new Error('Provide appId or processName when targeting application menus.');
     }
 
     if (args.windowId !== undefined) {
@@ -139,11 +139,11 @@ export class DesktopSelectMenuItemTool extends BaseDesktopTool {
 
       if (!context?.agentId || !context?.sessionId) {
         return this.formatErrorResult(ERROR_MESSAGES.SESSION_CONTEXT_REQUIRED, {
-          bundleId: args.bundleId,
+          appId: args.appId,
         });
       }
 
-      const bundleId: string | undefined = args.bundleId;
+      const appId: string | undefined = args.appId;
       const windowId = this.normalizeWindowId(args.windowId);
       const includeHidden = Boolean(args.includeHidden);
       const exactMatch = args.exactMatch !== undefined ? Boolean(args.exactMatch) : true;
@@ -160,8 +160,8 @@ export class DesktopSelectMenuItemTool extends BaseDesktopTool {
       let processName: string | undefined = args.processName;
       let appName = processName;
 
-      if (bundleId) {
-        appName = await this.getAppNameFromBundleId(bundleId);
+      if (appId) {
+        appName = await this.getAppNameFromBundleId(appId);
         if (!processName) {
           processName = appName;
         }
@@ -180,7 +180,7 @@ export class DesktopSelectMenuItemTool extends BaseDesktopTool {
       }
 
       const request: MenuSelectionRequest = {
-        bundleId,
+        appId,
         processName,
         menuPath,
         menuBar,
@@ -200,7 +200,7 @@ export class DesktopSelectMenuItemTool extends BaseDesktopTool {
 
       if (!success) {
         const suggestion = await this.describeAvailableMenus({
-          bundleId,
+          appId,
           processName,
           menuBar,
           includeHidden,
@@ -211,7 +211,7 @@ export class DesktopSelectMenuItemTool extends BaseDesktopTool {
           : ERROR_MESSAGES.MENU_SELECTION_FAILED;
 
         return this.formatErrorResult(errorMessage, {
-          bundleId,
+          appId,
           processName,
           menuPath,
           menuBar,
@@ -222,7 +222,7 @@ export class DesktopSelectMenuItemTool extends BaseDesktopTool {
       const successSummary =
         `Menu item selected in ${appName}` +
         `\n\n**Menu Path:** ${formattedPath}` +
-        (bundleId ? `\n**Bundle ID:** ${bundleId}` : '') +
+        (appId ? `\n**Bundle ID:** ${appId}` : '') +
         (processName ? `\n**Process:** ${processName}` : '') +
         (menuBar ? `\n**Menu Bar:** ${String(menuBar)}` : '') +
         (windowId !== undefined ? `\n**Window ID:** ${windowId}` : '') +
@@ -232,7 +232,7 @@ export class DesktopSelectMenuItemTool extends BaseDesktopTool {
       return this.formatSuccessResult(
         successSummary,
         {
-          bundleId,
+          appId,
           processName,
           appName,
           menuPath,
@@ -240,10 +240,10 @@ export class DesktopSelectMenuItemTool extends BaseDesktopTool {
           windowId,
           includeHidden,
           exactMatch,
-          desktopAppleBundleId: bundleId,
+          desktopAppleBundleId: appId,
         },
         {
-          bundleId,
+          appId,
           appName,
           menuBar,
           menuPath,
@@ -253,7 +253,7 @@ export class DesktopSelectMenuItemTool extends BaseDesktopTool {
     } catch (error: any) {
       console.error('❌ [AppMenuSelect] Error selecting menu item:', error);
       return this.formatErrorResult(error?.message || ERROR_MESSAGES.MENU_SELECTION_FAILED, {
-        bundleId: args?.bundleId,
+        appId: args?.appId,
         processName: args?.processName,
         menuPath: args?.menuPath,
       });
@@ -261,18 +261,18 @@ export class DesktopSelectMenuItemTool extends BaseDesktopTool {
   }
 
   private async describeAvailableMenus(options: {
-    bundleId?: string;
+    appId?: string;
     processName?: string;
     menuBar?: MenuBarTarget;
     includeHidden?: boolean;
   }): Promise<{ message: string; menus: string[] } | null> {
-    if (!options.bundleId || options.menuBar === 'system') {
+    if (!options.appId || options.menuBar === 'system') {
       return null;
     }
 
     try {
       const structure = await this.desktopService.getMenuStructure({
-        bundleId: options.bundleId,
+        appId: options.appId,
         processName: options.processName,
         menuBar: options.menuBar,
         includeHidden: options.includeHidden ?? false,

@@ -92,10 +92,15 @@ type StreamEvent = {
 };
 
 type ToolStreamPayload = {
-  id?: string;
+  /** Unique ID for this tool execution - always required */
+  id: string;
+  /** Tool name (canonical ID) */
   toolName?: string;
+  /** Tool name (alternative field) */
   name?: string;
+  /** Tool arguments */
   arguments?: unknown;
+  /** Additional metadata */
   metadata?: Record<string, unknown> | null;
   [key: string]: unknown;
 };
@@ -427,7 +432,7 @@ type SessionEvent =
       payload: ToolStreamPayload;
     }
   | {
-      kind: 'tool_result';
+      kind: 'tool_complete';
       timestamp: Date;
       payload: ToolStreamPayload;
       phase: 'complete' | 'error';
@@ -564,19 +569,12 @@ const serializeEvent = (event: StreamEvent): string | null => {
   }
 };
 
-const deriveToolExecutionId = (sessionId: string, payload: ToolStreamPayload): string => {
-  const rawId =
-    (typeof payload.id === 'string' && payload.id.trim()) ||
-    (typeof payload.metadata?.callId === 'string' && payload.metadata.callId.trim()) ||
-    (typeof payload.metadata?.id === 'string' && payload.metadata.id.trim()) ||
-    (typeof (payload as Record<string, unknown>).callId === 'string'
-      ? ((payload as Record<string, unknown>).callId as string).trim()
-      : undefined);
-
-  if (rawId && rawId.length > 0) {
-    return rawId;
+const deriveToolExecutionId = (sessionId: string, payload: Partial<ToolStreamPayload>): string => {
+  // Standardized: use payload.id as the canonical tool execution ID
+  if (typeof payload.id === 'string' && payload.id.trim()) {
+    return payload.id.trim();
   }
-
+  // Generate a unique ID if none provided (should not happen with properly formed payloads)
   return `${sessionId}:tool:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 };
 
@@ -625,60 +623,13 @@ const buildConversationFromEvents = (
         }
         break;
       }
-      case 'tool_result': {
-        let executionId =
-          (event.payload?.id as string) ??
-          (event.payload?.metadata?.callId as string) ??
-          `${context.sessionId}:tool:${Date.now()}`;
+      case 'tool_complete': {
+        // Standardized: use payload.id as the canonical tool execution ID
+        const executionId = deriveToolExecutionId(context.sessionId, event.payload ?? {});
 
-        let startKey: string | null = null;
+        // Remove from pending starts if matched
         if (toolStarts.has(executionId)) {
-          startKey = executionId;
-        } else if (event.payload) {
-          const meta = (event.payload.metadata ?? {}) as Record<string, unknown>;
-          const metaCallIdRaw =
-            typeof meta['callId'] === 'string' ? (meta['callId'] as string).trim() : '';
-          const callId = metaCallIdRaw.length > 0 ? metaCallIdRaw : null;
-          if (callId) {
-            const callMatch = Array.from(toolStarts.entries()).find(([_key, payload]) => {
-              const payloadMeta =
-                (payload.metadata as Record<string, unknown> | null | undefined) ?? {};
-              const payloadCallId =
-                typeof payloadMeta['callId'] === 'string'
-                  ? (payloadMeta['callId'] as string).trim()
-                  : null;
-              return payloadCallId && payloadCallId === callId;
-            });
-            if (callMatch) {
-              startKey = callMatch[0];
-            }
-          }
-
-          if (!startKey) {
-            const toolName =
-              (event.payload.toolName as string) || (event.payload.name as string) || null;
-            if (toolName) {
-              const nameMatch = Array.from(toolStarts.entries()).find(
-                ([, payload]) =>
-                  (payload.toolName as string) === toolName || (payload.name as string) === toolName
-              );
-              if (nameMatch) {
-                startKey = nameMatch[0];
-              }
-            }
-          }
-
-          if (!startKey) {
-            const firstPending = toolStarts.keys().next();
-            if (!firstPending.done) {
-              startKey = firstPending.value;
-            }
-          }
-        }
-
-        if (startKey) {
-          toolStarts.delete(startKey);
-          executionId = startKey;
+          toolStarts.delete(executionId);
         }
 
         const resultRecord =
@@ -697,7 +648,10 @@ const buildConversationFromEvents = (
         const baseRecord: ToolExecutionRecord = {
           id: executionId,
           toolName,
-          displayName: (event.payload?.displayName as string) || toolName,
+          displayName:
+            (event.payload?.displayName as string) ||
+            (event.payload?.metadata?.displayName as string) ||
+            toolName,
           arguments: (event.payload?.arguments as Record<string, any>) ?? {},
           result: event.result ?? null,
           isError: isResultError,
@@ -854,7 +808,10 @@ const buildConversationFromEvents = (
     const pendingRecord: ToolExecutionRecord = {
       id,
       toolName,
-      displayName: (payload.displayName as string) || toolName,
+      displayName:
+        (payload.displayName as string) ||
+        (payload.metadata?.displayName as string) ||
+        toolName,
       arguments: (payload.arguments as Record<string, any>) ?? {},
       result: null,
       isError: false,
@@ -1341,37 +1298,34 @@ export function useChatDialogController({
       try {
         // Use context-aware path: IPC routes don't have remote-access prefix
         const isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI;
-        // Fetch from the todos endpoint which includes proof of completion
-        const basePath = `/chats/${encodeURIComponent(activeSessionId)}/todos`;
+        // Fetch from the queue endpoint (same as where we POST to)
+        // Add cache-busting parameter to prevent HTTP 304 cached responses
+        const cacheBuster = `_t=${Date.now()}`;
+        const basePath = `/chats/${encodeURIComponent(activeSessionId)}/queue`;
         const path = isElectron
-          ? `${basePath}?agentId=${encodeURIComponent(agentId)}`
+          ? `${basePath}?agentId=${encodeURIComponent(agentId)}&${cacheBuster}`
           : `${
-              REMOTE_ACCESS_ROUTES.user.chatTodos?.replace(
+              REMOTE_ACCESS_ROUTES.user.chatQueue?.replace(
                 ':sessionId',
                 encodeURIComponent(activeSessionId)
               ) ?? basePath
-            }?agentId=${encodeURIComponent(agentId)}`;
+            }?agentId=${encodeURIComponent(agentId)}&${cacheBuster}`;
         const response = await api.call<{
-          todos?: SessionTodoItem[];
-          summary?: {
-            total: number;
-            pending: number;
-            inProgress: number;
-            completed: number;
-            notPossible: number;
-          };
+          queued?: SessionTodoItem[];
+          pendingCount?: number;
         } | null>({
           method: 'GET',
           path,
         });
 
         const items =
-          response && Array.isArray((response as any).todos)
-            ? ((response as any).todos as SessionTodoItem[])
+          response && Array.isArray((response as any).queued)
+            ? ((response as any).queued as SessionTodoItem[])
             : [];
-        const pendingCount = response?.summary
-          ? (response.summary.pending ?? 0) + (response.summary.inProgress ?? 0)
-          : items.filter(item => item.status === 'pending' || item.status === 'in_progress').length;
+        const pendingCount =
+          typeof response?.pendingCount === 'number'
+            ? response.pendingCount
+            : items.filter(item => item.status === 'pending' || item.status === 'in_progress').length;
 
         setQueuedMessages(items);
         setQueuedPendingCount(pendingCount);
@@ -1608,11 +1562,20 @@ export function useChatDialogController({
     appliedSnapshotVersionRef.current = null;
   }, [sessionId]);
 
+  // Track when we last submitted to prevent refresh from overwriting optimistic updates
+  const lastQueueSubmitTimeRef = useRef<number>(0);
+
   useEffect(() => {
     const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
     if (!activeSessionId) {
       setQueuedMessages([]);
       setQueuedPendingCount(0);
+      return;
+    }
+    // Skip refresh if we just submitted (within last 2 seconds) to prevent overwriting optimistic updates
+    // The SSE event will update the state correctly
+    const timeSinceLastSubmit = Date.now() - lastQueueSubmitTimeRef.current;
+    if (timeSinceLastSubmit < 2000) {
       return;
     }
     void refreshQueuedMessages(activeSessionId);
@@ -2909,16 +2872,10 @@ export function useChatDialogController({
         };
 
         const executionId = deriveToolExecutionId(trackedSessionId, toolData);
-        if (!toolData.id) {
-          toolData.id = executionId;
-        }
         if (!toolData.metadata || typeof toolData.metadata !== 'object') {
           toolData.metadata = {};
         }
         const startMetadata = toolData.metadata as Record<string, unknown>;
-        if (typeof startMetadata.callId !== 'string' || !(startMetadata.callId as string).trim()) {
-          startMetadata.callId = executionId;
-        }
         startMetadata.isExecuting = true;
 
         const eventTimestamp = parseEventTimestamp(event.timestamp ?? Date.now());
@@ -2960,12 +2917,8 @@ export function useChatDialogController({
         return;
       }
 
-      if (
-        !hideToolEvents &&
-        (event.type === 'tool_complete' ||
-          event.type === 'tool_error' ||
-          event.type === 'tool_result')
-      ) {
+      // Handle tool completion events (tool_complete or tool_error)
+      if (!hideToolEvents && (event.type === 'tool_complete' || event.type === 'tool_error')) {
         if (!event.data || typeof event.data !== 'object') {
           return;
         }
@@ -2977,19 +2930,10 @@ export function useChatDialogController({
         };
 
         const executionId = deriveToolExecutionId(trackedSessionId, toolData);
-        if (!toolData.id) {
-          toolData.id = executionId;
-        }
         if (!toolData.metadata || typeof toolData.metadata !== 'object') {
           toolData.metadata = {};
         }
         const completionMetadata = toolData.metadata as Record<string, unknown>;
-        if (
-          typeof completionMetadata.callId !== 'string' ||
-          !(completionMetadata.callId as string).trim()
-        ) {
-          completionMetadata.callId = executionId;
-        }
         completionMetadata.isExecuting = false;
 
         const eventTimestamp = parseEventTimestamp(event.timestamp ?? Date.now());
@@ -3052,9 +2996,16 @@ export function useChatDialogController({
             Boolean(mergedMetadata.timedOut) ||
             Boolean(reportedResult?.isError);
 
+          // Preserve displayName from previous record if available, otherwise use fallback
+          const resolvedDisplayName: string =
+            (typeof toolData.displayName === 'string' && toolData.displayName)
+              ? toolData.displayName
+              : baseRecord.displayName;
+
           return {
             ...baseRecord,
             toolName: toolData.toolName || toolData.name || baseRecord.toolName,
+            displayName: resolvedDisplayName,
             arguments: (toolData.arguments as Record<string, any>) ?? baseRecord.arguments,
             result: toolData.result ?? baseRecord.result ?? resultText,
             isError: nextIsError,
@@ -3113,6 +3064,20 @@ export function useChatDialogController({
           );
           return;
         }
+        // Check if agent mode (autoApproveTools) is enabled - skip notifications if so
+        const isAgentModeEnabled = currentSession?.sessionContext?.autoApproveTools === true;
+        if (isAgentModeEnabled) {
+          console.log(
+            '🤖 [ChatDialogController] Agent mode enabled - skipping approval notification:',
+            {
+              actionId: pausedAction.id,
+              toolName: pausedAction.tool?.name,
+            }
+          );
+          // Don't set pendingToolApproval or show notification - tool should auto-approve
+          return;
+        }
+
         setPendingToolApproval(pausedAction);
 
         // Show desktop notification for tool approval (Electron or Web)
@@ -3792,30 +3757,44 @@ export function useChatDialogController({
     setQueueSubmitting(true);
     // Optimistically increment the pending count for immediate UI feedback
     setQueuedPendingCount(prev => prev + 1);
+    // Mark the time to prevent refreshQueuedMessages from overwriting the optimistic update
+    lastQueueSubmitTimeRef.current = Date.now();
     try {
-      // Use context-aware path: IPC routes don't have remote-access prefix
+      // Use the execute tool API with p1_system_add_todos to add to the unified todo list
+      // This ensures user-queued messages and agent todos go into the same list
       const isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI;
-      const basePath = `/chats/${encodeURIComponent(activeSessionId)}/queue`;
+      const basePath = `/agents/${encodeURIComponent(agentId)}/tools/execute`;
       const path = isElectron
         ? basePath
-        : REMOTE_ACCESS_ROUTES.user.chatQueue.replace(
-            ':sessionId',
-            encodeURIComponent(activeSessionId)
+        : REMOTE_ACCESS_ROUTES.user.toolExecute.replace(
+            ':agentId',
+            encodeURIComponent(agentId)
           );
       await api.call({
         method: 'POST',
         path,
         body: {
-          agentId,
-          message: trimmed,
+          // MCP format: params contains the tool name and arguments
+          params: {
+            name: 'p1_system_add_todos',
+            arguments: {
+              items: [trimmed],
+              // Required for root agent - provide a reason for tool invocation
+              x_aglit_ai_tool_reason: 'User adding task to session checklist',
+            },
+          },
+          _meta: {
+            sessionId: activeSessionId,
+            origin: 'user', // Mark as user-initiated for proper attribution
+          },
         },
       });
       setMessage('');
-      info('Message queued. Stop this session if you want to send the message immediately.');
-      await refreshQueuedMessages(activeSessionId);
+      info('Task added to checklist.');
+      // The SSE event (todos_updated) will update the state
     } catch (error) {
-      console.error('❌ [ChatDialog] Failed to enqueue checklist message:', error);
-      showError('Failed to queue message. Please try again.');
+      console.error('❌ [ChatDialog] Failed to add task to checklist:', error);
+      showError('Failed to add task. Please try again.');
       // Revert optimistic count increment on failure
       setQueuedPendingCount(prev => Math.max(0, prev - 1));
     } finally {
@@ -3827,9 +3806,9 @@ export function useChatDialogController({
     currentSession?.id,
     info,
     message,
-    refreshQueuedMessages,
     sessionId,
     sessionIdRef,
+    setMessage,
     showError,
   ]);
 
@@ -4134,20 +4113,8 @@ export function useChatDialogController({
       console.error('❌ [abortStreaming] Failed to stop session:', error);
     }
 
-    // Dequeue any pending messages into the chat input so user can send them immediately
-    if (queuedMessages.length > 0) {
-      const dequeuedContent = queuedMessages.map(msg => msg.content).join('\n');
-      setMessage(prev => {
-        const trimmedPrev = prev.trim();
-        if (trimmedPrev) {
-          return `${trimmedPrev}\n${dequeuedContent}`;
-        }
-        return dequeuedContent;
-      });
-      // Clear the local queue state - backend queue will be cleared when messages are sent
-      setQueuedMessages([]);
-      setQueuedPendingCount(0);
-    }
+    // Keep queued messages intact - they will be processed when the session is resumed
+    // (Previously this dequeued messages into the chat input, but user wants to preserve queue)
 
     // Reset local UI state only - session active state comes from SSE stream
     setLoading(false);
@@ -4159,7 +4126,6 @@ export function useChatDialogController({
     agentId,
     storeSessionKey,
     markSessionStoppedLocally,
-    queuedMessages,
   ]);
 
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;

@@ -81,8 +81,8 @@ export function createDesktopSessionRouter(
   // Get windows for a specific application
   const getWindowsHandler = async (req: Request, res: Response) => {
     try {
-      const { bundleId } = req.query;
-      const filter = typeof bundleId === 'string' ? { bundleId } : {};
+      const { appId } = req.query;
+      const filter = typeof appId === 'string' ? { appId } : {};
       const windows = await enumerateWindows(filter);
       res.json({ windows });
     } catch (error) {
@@ -94,7 +94,7 @@ export function createDesktopSessionRouter(
   // Capture a screenshot of a specific window
   const captureWindowHandler = async (req: Request, res: Response) => {
     try {
-      const { bundleId, windowId } = req.body;
+      const { appId, windowId } = req.body;
       const normalizedWindowId =
         typeof windowId === 'string'
           ? windowId.trim()
@@ -106,7 +106,7 @@ export function createDesktopSessionRouter(
         return res.status(400).json({ error: 'windowId is required' });
       }
 
-      const canonicalBundleId = typeof bundleId === 'string' ? bundleId : undefined;
+      const canonicalBundleId = typeof appId === 'string' ? appId : undefined;
 
       const capturerService = deps.desktopCapturerService;
       if (!capturerService) {
@@ -123,7 +123,7 @@ export function createDesktopSessionRouter(
         return res.status(404).json({ error: 'Window not found' });
       }
       const identity = await getWindowIdentity(normalizedWindowId);
-      const resolvedAppId = identity?.appId ?? windowInfo.bundleId ?? '';
+      const resolvedAppId = identity?.appId ?? windowInfo.appId ?? '';
       const resolvedAppName =
         identity?.appName ?? windowInfo.appName ?? windowInfo.ownerName ?? 'Application';
       const resolvedWindowId = identity?.windowId ?? String(windowInfo.id);
@@ -161,7 +161,7 @@ export function createDesktopSessionRouter(
         {
           id: String(windowInfo.id),
           numericId: windowInfo.windowNumber,
-          bundleId: windowInfo.bundleId,
+          appId: windowInfo.appId,
           appName: windowInfo.ownerName,
           bounds,
         },
@@ -190,9 +190,8 @@ export function createDesktopSessionRouter(
           windowTitle: resolvedWindowName,
           windowName: resolvedWindowName,
           appName: resolvedAppName,
-          bundleId: resolvedAppId,
-          windowId: resolvedWindowId,
           appId: resolvedAppId,
+          windowId: resolvedWindowId,
           appIcon: resolvedAppIcon,
         },
       });

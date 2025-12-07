@@ -217,9 +217,13 @@ const SecuritySettingsTabContent = ({
   />
 );
 
-const SessionHistoryTabContent = ({ item }: { item: BrowserProfile }) => (
-  <SessionHistoryTab item={item as any} />
-);
+const SessionHistoryTabContent = ({
+  item,
+  onProfileStateChange,
+}: {
+  item: BrowserProfile;
+  onProfileStateChange?: () => void | Promise<void>;
+}) => <SessionHistoryTab item={item as any} onProfileStateChange={onProfileStateChange} />;
 
 export function BrowserPage() {
   const toast = useToast();
@@ -1296,20 +1300,25 @@ export function BrowserPage() {
     try {
       setIsClosingAllBrowsers(true);
 
-      await api.call({
-        method: 'POST',
-        path: '/agents/root-agent/tools/execute',
-        body: {
-          params: {
-            name: 'p1_desktop_close',
-            arguments: {
-              bundleId: 'browser',
-              closeAll: true,
-              x_aglit_ai_tool_reason: 'User requested to close all browser sessions from settings',
-            },
-          },
-        },
-      });
+      if (selectedProfileId) {
+        // Close browser resources for the selected profile
+        await api.call({
+          method: 'DELETE',
+          path: `/browser-profiles/${encodeURIComponent(selectedProfileId)}/resources`,
+        });
+      } else {
+        // Close resources for all profiles
+        for (const profile of profiles) {
+          await api
+            .call({
+              method: 'DELETE',
+              path: `/browser-profiles/${encodeURIComponent(profile.id)}/resources`,
+            })
+            .catch(error => {
+              console.warn(`Failed to close browsers for profile ${profile.id}:`, error);
+            });
+        }
+      }
 
       toast.success('All browser sessions closed successfully');
       setShowSettingsModal(false);

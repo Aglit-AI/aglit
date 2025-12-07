@@ -180,11 +180,11 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
   }
 
-  async getWindows(bundleId?: string): Promise<DesktopWindow[]> {
+  async getWindows(appId?: string): Promise<DesktopWindow[]> {
     this.ensureMacPlatform();
     await this.prewarm();
     try {
-      const windows = await enumerateWindows({ bundleId });
+      const windows = await enumerateWindows({ appId });
       return windows
         .filter((win: EnumeratedWindow) => win.bounds !== undefined)
         .map((win: EnumeratedWindow) => {
@@ -196,14 +196,14 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
             title: win.title,
             bounds: win.bounds!,
             ownerName: win.ownerName,
-            bundleId: win.bundleId,
+            appId: win.appId,
             ownerProcessId: win.pid,
             isFrontmost: win.isFrontmost ?? false,
           };
         });
     } catch (error) {
       console.error(
-        `❌ [MacOSDesktopAutomation] Failed to get windows for bundleId ${bundleId}:`,
+        `❌ [MacOSDesktopAutomation] Failed to get windows for appId ${appId}:`,
         error
       );
       return [];
@@ -321,18 +321,18 @@ end tell`;
 
   // ... (rest of the class)
 
-  async focusWindow(windowId: number, bundleId: string, processName?: string): Promise<boolean> {
+  async focusWindow(windowId: number, appId: string, processName?: string): Promise<boolean> {
     this.ensureMacPlatform();
     await this.prewarm();
 
-    const resolvedProcessName = processName ?? (await this.resolveProcessName(bundleId));
+    const resolvedProcessName = processName ?? (await this.resolveProcessName(appId));
     if (!resolvedProcessName) {
       return false;
     }
 
     const scriptLines = [
       `set targetWindowId to ${windowId}`,
-      `set targetBundle to "${escapeAppleScriptString(bundleId)}"`,
+      `set targetBundle to "${escapeAppleScriptString(appId)}"`,
       `set targetProcess to "${escapeAppleScriptString(resolvedProcessName)}"`,
       'tell application id targetBundle to activate',
       'delay 0.15',
@@ -360,20 +360,20 @@ end tell`;
 
   async setWindowBounds(
     windowId: number,
-    bundleId: string,
+    appId: string,
     bounds: { x: number; y: number; width: number; height: number }
   ): Promise<boolean> {
     this.ensureMacPlatform();
     await this.prewarm();
 
-    const processName = await this.resolveProcessName(bundleId);
+    const processName = await this.resolveProcessName(appId);
     if (!processName) {
       return false;
     }
 
     const script = [
       `set targetWindowId to ${windowId}`,
-      `set targetBundle to "${escapeAppleScriptString(bundleId)}"`,
+      `set targetBundle to "${escapeAppleScriptString(appId)}"`,
       `set targetProcess to "${escapeAppleScriptString(processName)}"`,
       `set newBounds to {${Math.round(bounds.x)}, ${Math.round(bounds.y)}, ${Math.round(
         bounds.width
@@ -632,8 +632,8 @@ end tell`;
       throw new Error('menuPath must contain at least one entry');
     }
 
-    const bundleId = request.bundleId;
-    const processName = await this.resolveProcessName(bundleId, request.processName);
+    const appId = request.appId;
+    const processName = await this.resolveProcessName(appId, request.processName);
     const menuPath = request.menuPath.filter(Boolean).map(name => name.trim());
     const normalizedMenuBar = normalizeMenuBarTarget(request.menuBar, processName);
     const timeout = request.timeoutMs ?? 5000;
@@ -643,10 +643,10 @@ end tell`;
       return false;
     }
 
-    if (bundleId) {
+    if (appId) {
       try {
         await this.executeAppleScript(
-          `tell application id "${escapeAppleScriptString(bundleId)}" to activate`,
+          `tell application id "${escapeAppleScriptString(appId)}" to activate`,
           2000
         );
       } catch (error) {
@@ -654,9 +654,9 @@ end tell`;
       }
     }
 
-    if (request.focusWindowId !== undefined && bundleId) {
+    if (request.focusWindowId !== undefined && appId) {
       try {
-        await this.focusWindow(request.focusWindowId, bundleId, processName);
+        await this.focusWindow(request.focusWindowId, appId, processName);
       } catch (error) {
         console.warn('⚠️  [MacOSAutomation] Failed to focus window before menu selection:', error);
       }
@@ -664,7 +664,7 @@ end tell`;
 
     try {
       const script = buildMenuSelectionAppleScript({
-        bundleId: bundleId ?? '',
+        appId: appId ?? '',
         processName,
         menuPath,
         menuBar: normalizedMenuBar,
@@ -687,17 +687,17 @@ end tell`;
     this.ensureMacPlatform();
     await this.prewarm();
 
-    const processName = await this.resolveProcessName(request.bundleId, request.processName);
+    const processName = await this.resolveProcessName(request.appId, request.processName);
     if (!processName) {
       throw new Error(
-        `Unable to resolve process name${request.bundleId ? ` for ${request.bundleId}` : ''}. Provide processName explicitly.`
+        `Unable to resolve process name${request.appId ? ` for ${request.appId}` : ''}. Provide processName explicitly.`
       );
     }
 
-    if (request.bundleId) {
+    if (request.appId) {
       try {
         await this.executeAppleScript(
-          `tell application id "${escapeAppleScriptString(request.bundleId)}" to activate`,
+          `tell application id "${escapeAppleScriptString(request.appId)}" to activate`,
           2000
         );
       } catch (error) {
@@ -706,7 +706,7 @@ end tell`;
     }
 
     const script = buildMenuStructureAppleScript({
-      bundleId: request.bundleId ?? '',
+      appId: request.appId ?? '',
       processName,
       menuBar: normalizeMenuBarTarget(request.menuBar, processName),
       includeHidden: request.includeHidden ?? false,
@@ -726,7 +726,7 @@ end tell`;
   }
 
   getAppIdentifierFromWindow(window: DesktopWindow): string {
-    return window.bundleId || window.ownerName || '';
+    return window.appId || window.ownerName || '';
   }
 
   async openApplication(
@@ -735,13 +735,13 @@ end tell`;
     this.ensureMacPlatform();
     await this.prewarm();
 
-    const bundleId = options.bundleId?.trim() ?? '';
+    const appId = options.appId?.trim() ?? '';
     const appName = options.appName?.trim() ?? '';
 
-    if (!bundleId && !appName) {
+    if (!appId && !appName) {
       return {
         success: false,
-        message: 'Either bundleId or appName is required to open an application',
+        message: 'Either appId or appName is required to open an application',
       };
     }
 
@@ -752,9 +752,9 @@ end tell`;
 
     // Remove quarantine attribute to bypass Gatekeeper "downloaded from Internet" prompts
     try {
-      if (bundleId) {
+      if (appId) {
         const { stdout: appPath } = await execAsync(
-          `mdfind "kMDItemCFBundleIdentifier == '${bundleId.replace(/'/g, "'\\''")}'" | head -1`,
+          `mdfind "kMDItemCFBundleIdentifier == '${appId.replace(/'/g, "'\\''")}'" | head -1`,
           { timeout: 3000 }
         );
         const trimmedPath = appPath.trim();
@@ -776,8 +776,8 @@ end tell`;
     }
 
     try {
-      if (bundleId) {
-        await execAsync(`open -b "${bundleId}"`, { timeout: 5000 });
+      if (appId) {
+        await execAsync(`open -b "${appId}"`, { timeout: 5000 });
       } else if (appName) {
         await execAsync(`open -a "${appName.replace(/"/g, '\\"')}"`, { timeout: 5000 });
       }
@@ -789,7 +789,7 @@ end tell`;
       };
     }
 
-    let resolvedBundleId: string | null = bundleId || null;
+    let resolvedBundleId: string | null = appId || null;
     let resolvedProcessName: string | null = appName || null;
 
     if (!resolvedBundleId && appName) {
@@ -868,20 +868,20 @@ end tell`;
       launchConfirmed,
       alreadyRunning: false,
       message: launchConfirmed ? undefined : 'Application launch timed out',
-      bundleId: finalBundleId,
+      appId: finalBundleId,
       appName: finalAppName,
       frontmost: undefined,
       timedOut: !launchConfirmed && waitForLaunch,
     };
   }
 
-  async closeApplication(bundleId: string, force?: boolean): Promise<void> {
+  async closeApplication(appId: string, force?: boolean): Promise<void> {
     this.ensureMacPlatform();
     await this.prewarm();
 
-    const normalized = bundleId?.trim();
+    const normalized = appId?.trim();
     if (!normalized) {
-      throw new Error('bundleId is required to close an application');
+      throw new Error('appId is required to close an application');
     }
 
     // First try graceful quit via AppleScript
@@ -963,13 +963,13 @@ end tell`;
         .map(line => line.trim())
         .filter(Boolean)
         .map(line => {
-          const [name = '', bundleId = '', frontRaw = 'false', hiddenRaw = 'false'] =
+          const [name = '', appId = '', frontRaw = 'false', hiddenRaw = 'false'] =
             line.split('|||');
           const frontmost = frontRaw.toLowerCase() === 'true';
           const hidden = hiddenRaw.toLowerCase() === 'true';
           return {
-            name: name || bundleId || 'Application',
-            bundleId: bundleId || undefined,
+            name: name || appId || 'Application',
+            appId: appId || undefined,
             frontmost,
             hidden: hidden ? true : undefined,
           } satisfies RunningApplicationInfo;
@@ -986,19 +986,19 @@ end tell`;
     this.ensureMacPlatform();
     await this.prewarm();
 
-    const bundleId = request.bundleId?.trim();
-    if (!bundleId) {
+    const appId = request.appId?.trim();
+    if (!appId) {
       return {
         success: false,
-        message: 'bundleId is required to inspect the accessibility tree.',
+        message: 'appId is required to inspect the accessibility tree.',
       };
     }
 
-    const processName = await this.resolveProcessName(bundleId, request.processName);
+    const processName = await this.resolveProcessName(appId, request.processName);
     if (!processName) {
       return {
         success: false,
-        message: `Unable to resolve process name for bundle ${bundleId}`,
+        message: `Unable to resolve process name for bundle ${appId}`,
       };
     }
 
@@ -1007,7 +1007,7 @@ end tell`;
     const includeAttributes = request.includeAttributes !== false;
 
     const script = buildAccessibilityTreeAppleScript({
-      bundleId,
+      appId,
       processName,
       windowId,
       maxDepth,
@@ -1025,7 +1025,7 @@ end tell`;
       }
       return {
         success: true,
-        bundleId,
+        appId,
         windowId: tree.windowId,
         tree: tree.node,
       };
@@ -1067,19 +1067,19 @@ end tell`;
   }
 
   private async resolveProcessName(
-    bundleId?: string | null,
+    appId?: string | null,
     explicit?: string | null
   ): Promise<string | null> {
     if (explicit && explicit.trim().length > 0) {
       return explicit.trim();
     }
 
-    if (!bundleId || bundleId.trim().length === 0) {
+    if (!appId || appId.trim().length === 0) {
       return explicit?.trim() ?? null;
     }
 
     const script = [
-      `set targetBundle to "${escapeAppleScriptString(bundleId)}"`,
+      `set targetBundle to "${escapeAppleScriptString(appId)}"`,
       'tell application "System Events"',
       '  repeat with proc in every process whose background only is false',
       '    try',
@@ -1258,7 +1258,7 @@ end tell`;
   /**
    * Get PID for a running application by bundle ID
    */
-  async getPidByBundleId(bundleId: string): Promise<number | null> {
+  async getPidByBundleId(appId: string): Promise<number | null> {
     this.ensureMacPlatform();
 
     const script = `
@@ -1268,7 +1268,7 @@ end tell`;
       for (let i = 0; i < apps.count; i++) {
         const app = apps.objectAtIndex(i);
         const bid = ObjC.unwrap(app.bundleIdentifier);
-        if (bid === '${bundleId.replace(/'/g, "\\'")}') {
+        if (bid === '${appId.replace(/'/g, "\\'")}') {
           print(app.processIdentifier);
           $.exit(0);
         }
@@ -1281,7 +1281,7 @@ end tell`;
       const pid = parseInt(stdout.trim(), 10);
       return pid > 0 ? pid : null;
     } catch (error) {
-      console.warn('⚠️ [MacOSDesktopAutomation] Failed to get PID for bundle:', bundleId, error);
+      console.warn('⚠️ [MacOSDesktopAutomation] Failed to get PID for bundle:', appId, error);
       return null;
     }
   }
@@ -1785,7 +1785,7 @@ function buildTypingStatements(text: string, delayMs: number): SwiftStatement[] 
 }
 
 function buildMenuSelectionAppleScript(options: {
-  bundleId: string;
+  appId: string;
   processName: string;
   menuPath: string[];
   menuBar: MenuBarTarget;
@@ -1894,7 +1894,7 @@ function normalizeMenuBarTarget(
 }
 
 function buildMenuStructureAppleScript(options: {
-  bundleId: string;
+  appId: string;
   processName: string;
   menuBar: MenuBarTarget;
   includeHidden: boolean;
@@ -1974,14 +1974,14 @@ function transformAppleScriptMenuStructure(result: string, maxDepth: number): Me
 }
 
 function buildAccessibilityTreeAppleScript(options: {
-  bundleId: string;
+  appId: string;
   processName: string;
   windowId: number;
   maxDepth: number;
   includeAttributes: boolean;
 }): string {
   const escapedProcess = escapeAppleScriptString(options.processName);
-  const escapedBundle = escapeAppleScriptString(options.bundleId);
+  const escapedBundle = escapeAppleScriptString(options.appId);
   const includeAttributes = options.includeAttributes ? 'true' : 'false';
 
   return [

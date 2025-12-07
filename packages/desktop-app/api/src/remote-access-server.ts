@@ -166,7 +166,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     const origin = req.headers.origin || '*';
     res.set({
       'Access-Control-Allow-Origin': origin,
-      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
       'Access-Control-Allow-Headers': [
         'Content-Type',
         'Authorization',
@@ -952,7 +952,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
    * @param path - Route path (without prefix, e.g., '/tools/execute')
    * @param handler - Request handler function
    */
-  type HttpMethod = 'get' | 'post' | 'put' | 'delete';
+  type HttpMethod = 'get' | 'post' | 'put' | 'delete' | 'patch';
   const registerChatRoute = (
     method: HttpMethod,
     routePath: string,
@@ -2039,6 +2039,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   const handleToolExecutionProxy = async (req: any, res: any, agentId: string) => {
     const targetPath = `/agents/${encodeURIComponent(agentId)}/tools/execute`;
     console.log(`🔄 [RemoteAccess] Proxying tool execution for ${agentId}: POST ${targetPath}`);
+    console.log(`🔄 [RemoteAccess] Tool execution body:`, JSON.stringify(req.body, null, 2));
 
     try {
       const url = `${MAIN_SERVER_URL}${targetPath}`;
@@ -2109,6 +2110,45 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
 
     await handleToolExecutionProxy(req, res, agentId);
+  });
+
+  // Proxy agent-mode (auto-approve) toggle to main server
+  registerChatRoute('patch', '/chats/:sessionId/agent-mode', async (req: any, res: any) => {
+    const { sessionId } = req.params;
+    const agentId = req.query?.agentId || req.body?.agentId;
+
+    if (!sessionId || !agentId) {
+      return res.status(400).json({
+        success: false,
+        error: 'sessionId and agentId are required',
+      });
+    }
+
+    const targetPath = `/chats/${encodeURIComponent(sessionId)}/agent-mode?agentId=${encodeURIComponent(agentId)}`;
+    console.log(`🔄 [RemoteAccess] Proxying agent-mode toggle: PATCH ${targetPath}`);
+
+    try {
+      const url = `${MAIN_SERVER_URL}${targetPath}`;
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+      };
+
+      const response = await fetch(url, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify(req.body ?? {}),
+      });
+
+      const data = await response.json();
+      res.status(response.status).json(data);
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Agent-mode proxy error:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to update agent mode',
+      });
+    }
   });
 
   // Proxy session hydration endpoint with agent context

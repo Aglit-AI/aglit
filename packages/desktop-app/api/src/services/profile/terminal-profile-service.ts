@@ -52,6 +52,20 @@ export interface UpdateTerminalProfileRequest {
   settings?: { [key: string]: any };
 }
 
+import { BaseProfileService, ProfileResource } from './base-profile-service';
+
+/**
+ * Terminal-specific resource tracked for terminal/container profiles.
+ */
+export interface TerminalProfileResource extends ProfileResource {
+  /** Working directory of the terminal */
+  workingDirectory?: string;
+  /** Shell being used (e.g., bash, zsh) */
+  shell?: string;
+  /** Whether the terminal is currently active */
+  isActive?: boolean;
+}
+
 const DEFAULT_ALLOWED_READ_DIRECTORIES = [...DEFAULT_TERMINAL_ALLOWED_READ_DIRECTORIES];
 const DEFAULT_ALLOWED_WRITE_DIRECTORIES = [...DEFAULT_TERMINAL_ALLOWED_WRITE_DIRECTORIES];
 const DEFAULT_ALLOWED_COMMANDS = [...DEFAULT_TERMINAL_ALLOWED_COMMANDS];
@@ -61,7 +75,9 @@ const MANAGED_TERMINAL_PROFILES = MANAGED_TERMINAL_PROFILE_DEFINITIONS;
 const DEPRECATED_TERMINAL_PROFILE_NAMES = ['Default Global'];
 
 @singleton()
-export class TerminalProfileService {
+export class TerminalProfileService extends BaseProfileService<TerminalProfileResource> {
+  protected readonly resourceTypeName = 'Terminal';
+
   private readonly databaseKey = 'terminal-profiles';
   private readonly metadataKey = '__metadata__';
   private profiles: Map<string, TerminalProfile> = new Map();
@@ -69,6 +85,7 @@ export class TerminalProfileService {
   private initializationPromise: Promise<void> | null = null;
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
+    super();
     void this.ensureInitialized();
   }
 

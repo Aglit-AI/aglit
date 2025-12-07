@@ -54,7 +54,7 @@ const SECURITY_HEADERS: Record<string, string> = {
 };
 
 // CORS configuration
-const CORS_ALLOW_METHODS = 'GET, POST, PUT, DELETE, OPTIONS';
+const CORS_ALLOW_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
 const CORS_ALLOW_HEADERS = [
   'Content-Type',
   'Authorization',

@@ -355,4 +355,115 @@ export function resolveToolIcon(
   return deriveToolIcon(toolName);
 }
 
+// =============================================================================
+// Tool Event Types (SSE)
+// =============================================================================
+// Strongly typed tool event payloads for SSE streams.
+// These types enforce that all required fields are present in tool events.
+
+/**
+ * Status of a tool execution context
+ */
+export type ToolEventExecutionStatus = 'pending' | 'executing' | 'completed' | 'error';
+
+/**
+ * Tool execution context included in tool events
+ */
+export interface ToolEventExecutionContext {
+  /** Unique ID for this tool execution (same as parent event id) */
+  id: string;
+  /** Current execution status */
+  status: ToolEventExecutionStatus;
+  /** Canonical tool identifier (e.g., p1_browser_navigate) */
+  resolvedToolId?: string;
+  /** Tool source (mcp, first-party, etc.) */
+  source?: string;
+}
+
+/**
+ * Base interface for all tool event payloads.
+ * These fields are REQUIRED for all tool events.
+ */
+export interface ToolEventPayloadBase {
+  /** Unique execution ID - REQUIRED for all tool events */
+  id: string;
+  /** Tool name (canonical ID) - REQUIRED for all tool events */
+  toolName: string;
+  /** Human-readable display name - REQUIRED for all tool events */
+  displayName: string;
+}
+
+/**
+ * Payload for tool_start events.
+ * Emitted when a tool begins execution.
+ */
+export interface ToolStartEventPayload extends ToolEventPayloadBase {
+  /** Tool arguments */
+  arguments?: Record<string, unknown>;
+  /** ISO timestamp when execution started */
+  timestamp?: string;
+  /** Additional metadata */
+  metadata?: Record<string, unknown>;
+  /** Execution context */
+  toolExecutionContext?: ToolEventExecutionContext;
+}
+
+/**
+ * Payload for tool_complete events.
+ * Emitted when a tool finishes execution successfully.
+ */
+export interface ToolCompleteEventPayload extends ToolEventPayloadBase {
+  /** Tool arguments */
+  arguments?: Record<string, unknown>;
+  /** Tool execution result */
+  result?: unknown;
+  /** Whether the result indicates an error */
+  isError?: boolean;
+  /** ISO timestamp when execution completed */
+  timestamp?: string;
+  /** Additional metadata */
+  metadata?: Record<string, unknown>;
+  /** Execution context */
+  toolExecutionContext?: ToolEventExecutionContext;
+}
+
+/**
+ * Payload for tool_error events.
+ * Emitted when a tool execution fails.
+ */
+export interface ToolErrorEventPayload extends ToolEventPayloadBase {
+  /** Tool arguments */
+  arguments?: Record<string, unknown>;
+  /** Error message */
+  error?: string;
+  /** ISO timestamp when error occurred */
+  timestamp?: string;
+  /** Additional metadata */
+  metadata?: Record<string, unknown>;
+  /** Execution context */
+  toolExecutionContext?: ToolEventExecutionContext;
+}
+
+/**
+ * Union type for all tool event payloads
+ */
+export type ToolEventPayload =
+  | ToolStartEventPayload
+  | ToolCompleteEventPayload
+  | ToolErrorEventPayload;
+
+/**
+ * Tool event types - standardized to tool_start, tool_complete, tool_error
+ */
+export type ToolEventType = 'tool_start' | 'tool_complete' | 'tool_error';
+
+/**
+ * SSE tool event structure
+ */
+export interface ToolSSEEvent {
+  type: ToolEventType;
+  timestamp?: string | number;
+  data: ToolEventPayload;
+}
+
 // Re-export schema-derived tool builder types for convenience

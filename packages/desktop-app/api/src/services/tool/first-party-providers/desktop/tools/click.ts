@@ -30,7 +30,7 @@ export class DesktopClickTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Click at specific coordinates within a macOS application window without stealing focus. Provide the app bundleId to scope clicks to that window, or pass `"desktop"` as the bundleId to perform a raw desktop/screen click.';
+    return 'Click at specific coordinates within a macOS application window without stealing focus. Provide the app appId to scope clicks to that window, or pass `"desktop"` as the appId to perform a raw desktop/screen click.';
   }
 
   get shortDescription(): string {
@@ -53,7 +53,7 @@ export class DesktopClickTool extends BaseDesktopTool {
     return {
       type: 'object' as const,
       properties: {
-        bundleId: {
+        appId: {
           type: 'string',
           description:
             'Bundle ID of the application to click in (e.g., "com.apple.reminders"). Set this to "desktop" to click directly on the macOS desktop or dialogs without targeting a specific app.',
@@ -88,15 +88,15 @@ export class DesktopClickTool extends BaseDesktopTool {
           default: 'screen',
         },
       },
-      required: ['bundleId', 'x', 'y'],
+      required: ['appId', 'x', 'y'],
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.bundleId || typeof args.bundleId !== 'string') {
-      throw new Error('bundleId is required and must be a string');
+    if (!args.appId || typeof args.appId !== 'string') {
+      throw new Error('appId is required and must be a string');
     }
-    const normalizedBundle = args.bundleId.trim().toLowerCase();
+    const normalizedBundle = args.appId.trim().toLowerCase();
     const isDesktopTarget = normalizedBundle === 'desktop';
 
     if (typeof args.x !== 'number' || typeof args.y !== 'number') {
@@ -139,14 +139,14 @@ export class DesktopClickTool extends BaseDesktopTool {
 
       if (!context?.agentId || !context?.sessionId) {
         return this.formatErrorResult(ERROR_MESSAGES.SESSION_CONTEXT_REQUIRED, {
-          bundleId: args.bundleId,
+          appId: args.appId,
           x: args.x,
           y: args.y,
         });
       }
 
-      const bundleId: string = args.bundleId;
-      const normalizedBundleId = bundleId.trim().toLowerCase();
+      const appId: string = args.appId;
+      const normalizedBundleId = appId.trim().toLowerCase();
       const isDesktopTarget = normalizedBundleId === 'desktop';
       const clickType: ClickActionType = (args.clickType as ClickActionType) || 'left';
       const originalWindowId = args.windowId;
@@ -173,17 +173,17 @@ export class DesktopClickTool extends BaseDesktopTool {
       let coordinateReinterpreted = false;
 
       // Get app name for logging
-      const appName = await this.getAppNameFromBundleId(bundleId);
+      const appName = await this.getAppNameFromBundleId(appId);
 
       const initiatedByUser = args?.initiatedBy === 'user';
       const interactionSource = initiatedByUser ? 'user' : 'automation';
 
-      const targetWindow = await this.desktopService.getWindowById(normalizedWindowId, bundleId);
+      const targetWindow = await this.desktopService.getWindowById(normalizedWindowId, appId);
       const windowId = normalizedWindowId;
 
       if (!targetWindow) {
         return this.formatErrorResult(ERROR_MESSAGES.WINDOW_NOT_FOUND, {
-          bundleId,
+          appId,
           appName,
           windowId: originalWindowId ?? windowId,
           coordinateSystem,
@@ -226,7 +226,7 @@ export class DesktopClickTool extends BaseDesktopTool {
             return this.formatErrorResult(
               `Window-relative coordinates must be within the window bounds (width ${windowBounds.width}, height ${windowBounds.height})`,
               {
-                bundleId,
+                appId,
                 appName,
                 windowId,
                 coordinateSystem,
@@ -262,7 +262,7 @@ export class DesktopClickTool extends BaseDesktopTool {
             `Y: ${bounds.minY} to ${bounds.maxY}`;
         }
         return this.formatErrorResult(errorMsg, {
-          bundleId,
+          appId,
           appName,
           x: screenX,
           y: screenY,
@@ -335,7 +335,7 @@ export class DesktopClickTool extends BaseDesktopTool {
 
       // Capture app frame after click
       await this.captureAppFrameAfterAction(context, {
-        bundleId,
+        appId,
         windowId,
         appName,
         windowName: targetWindow?.title,
@@ -365,7 +365,7 @@ export class DesktopClickTool extends BaseDesktopTool {
               : ''
         }\n\n` +
           `**App:** ${appName}\n` +
-          `**Bundle ID:** ${bundleId}\n` +
+          `**Bundle ID:** ${appId}\n` +
           (windowId ? `**Window ID:** ${windowId}\n` : '') +
           `**Type:** ${clickType}\n` +
           `**Method:** ${method}\n` +
@@ -378,8 +378,8 @@ export class DesktopClickTool extends BaseDesktopTool {
             ? `**Window Bounds:** x=${windowBounds.x}, y=${windowBounds.y}, width=${windowBounds.width}, height=${windowBounds.height}\n`
             : '') +
           {
-            bundleId,
-            appBundleId: bundleId,
+            appId,
+            appBundleId: appId,
             appName,
             x: screenX,
             y: screenY,
@@ -394,11 +394,11 @@ export class DesktopClickTool extends BaseDesktopTool {
             windowTitle: targetWindow?.title,
             windowBounds,
             timestamp: new Date().toISOString(),
-            desktopAppleBundleId: bundleId,
+            desktopAppleBundleId: appId,
             coordinateReinterpreted,
           },
         {
-          bundleId,
+          appId,
           appName,
           windowId,
           windowTitle: targetWindow?.title,
@@ -420,7 +420,7 @@ export class DesktopClickTool extends BaseDesktopTool {
       });
 
       // Build toolReason for app click
-      const toolReason = `Click at (${screenX}, ${screenY}) in ${appName || bundleId}`;
+      const toolReason = `Click at (${screenX}, ${screenY}) in ${appName || appId}`;
 
       const finalResult = (
         annotation
@@ -449,11 +449,11 @@ export class DesktopClickTool extends BaseDesktopTool {
 
       // Provide more helpful error messages for common issues
       if (errorMessage.includes('timed out')) {
-        errorMessage = `Click operation timed out. The app may be unresponsive.\n\n**Troubleshooting:**\n- Make sure ${args.bundleId || 'the app'} is running and responsive\n- Try taking a screenshot first to verify the app is available\n- Check if the app requires special permissions`;
+        errorMessage = `Click operation timed out. The app may be unresponsive.\n\n**Troubleshooting:**\n- Make sure ${args.appId || 'the app'} is running and responsive\n- Try taking a screenshot first to verify the app is available\n- Check if the app requires special permissions`;
       }
 
       return this.formatErrorResult(errorMessage, {
-        bundleId: args.bundleId,
+        appId: args.appId,
         x: args.x,
         y: args.y,
         clickType: args.clickType,
@@ -561,7 +561,7 @@ export class DesktopClickTool extends BaseDesktopTool {
 
     const metadata = {
       action: 'click',
-      bundleId: 'desktop',
+      appId: 'desktop',
       desktopAppleBundleId: 'desktop',
       screenCoordinates: { x, y },
       clickType,

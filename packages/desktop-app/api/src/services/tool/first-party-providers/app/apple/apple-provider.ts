@@ -529,12 +529,12 @@ Some tools may require user permissions on first use:
       }
 
       // Get the bundle ID from the tool or result metadata
-      const bundleId =
+      const appId =
         tool?.desktopAppleBundleId ||
         (result._meta as any)?.desktopAppleBundleId ||
-        (result._meta as any)?.bundleId;
+        (result._meta as any)?.appId;
 
-      const normalizedBundleId = this.normalizeBundleId(bundleId);
+      const normalizedBundleId = this.normalizeBundleId(appId);
       if (!normalizedBundleId) {
         // No bundle ID means no app stream to annotate
         return;
@@ -544,7 +544,7 @@ Some tools may require user permissions on first use:
         ...(result._meta as Record<string, unknown> | undefined),
         action: toolId,
         toolId,
-        bundleId: normalizedBundleId,
+        appId: normalizedBundleId,
         desktopAppleBundleId: normalizedBundleId,
       };
 
@@ -560,7 +560,7 @@ Some tools may require user permissions on first use:
 
       const streamId = deriveDesktopStreamId(sessionId, {
         metadata,
-        bundleId: normalizedBundleId,
+        appId: normalizedBundleId,
         windowId: resolvedWindowId,
       });
 
@@ -581,7 +581,7 @@ Some tools may require user permissions on first use:
         streamType: 'app',
         captureTarget: {
           type: 'app',
-          bundleId: normalizedBundleId,
+          appId: normalizedBundleId,
           windowId: resolvedWindowId,
           appName: appNameValue || windowTitleValue || normalizedBundleId || 'App',
         },
@@ -650,7 +650,7 @@ Some tools may require user permissions on first use:
   }
 
   private async resolveAppWindowId(
-    bundleId: string,
+    appId: string,
     metadata: Record<string, unknown>,
     args?: Record<string, any>
   ): Promise<number | null> {
@@ -672,7 +672,7 @@ Some tools may require user permissions on first use:
     }
 
     try {
-      const windows = await this.desktopService.getWindows(bundleId);
+      const windows = await this.desktopService.getWindows(appId);
       const frontmost = windows.find(w => w.isFrontmost) ?? windows[0];
       if (frontmost && typeof frontmost.id === 'number') {
         metadata.windowTitle =
@@ -683,7 +683,7 @@ Some tools may require user permissions on first use:
       }
     } catch (error) {
       logger.warn(
-        `⚠️ [AppleProvider] Failed to enumerate windows for bundle ${bundleId}:`,
+        `⚠️ [AppleProvider] Failed to enumerate windows for bundle ${appId}:`,
         error instanceof Error ? error.message : error
       );
     }
@@ -694,7 +694,7 @@ Some tools may require user permissions on first use:
   /**
    * Get a human-readable app name from a bundle ID
    */
-  private getAppNameFromBundleId(bundleId: string): string {
+  private getAppNameFromBundleId(appId: string): string {
     const bundleToNameMap: Record<string, string> = {
       'com.apple.Notes': 'Notes',
       'com.apple.reminders': 'Reminders',
@@ -706,6 +706,6 @@ Some tools may require user permissions on first use:
       'com.apple.Photos': 'Photos',
       'com.apple.Maps': 'Maps',
     };
-    return bundleToNameMap[bundleId] || bundleId.split('.').pop() || bundleId;
+    return bundleToNameMap[appId] || appId.split('.').pop() || appId;
   }
 }

@@ -13,6 +13,8 @@ interface ToolLiveStreamPreviewProps {
   footer?: ReactNode;
   hideHeader?: boolean;
   headerVariant?: 'default' | 'compact';
+  /** Max height for the image (e.g. '120px', '8rem'). If set, constrains the preview size. */
+  maxHeight?: string;
 }
 
 export const ToolLiveStreamPreview = ({
@@ -26,6 +28,7 @@ export const ToolLiveStreamPreview = ({
   footer,
   hideHeader = false,
   headerVariant = 'default',
+  maxHeight,
 }: ToolLiveStreamPreviewProps) => {
   const emptyLabel =
     typeof rawEmptyLabel === 'string'
@@ -66,6 +69,7 @@ export const ToolLiveStreamPreview = ({
               src={frameSrc}
               alt="Live stream preview"
               className="h-auto w-full select-none object-contain"
+              style={maxHeight ? { maxHeight } : undefined}
               draggable={false}
             />
             {overlay ? (

@@ -22,7 +22,7 @@ export interface LiveStreamWindowProps extends LiveStreamWindowBaseProps {
  * stream-type-specific window based on the event's appId.
  *
  * - terminal → TerminalLiveStreamWindow
- * - browser/desktop/app (bundleId) → VisualLiveStreamWindow
+ * - browser/desktop/app (appId) → VisualLiveStreamWindow
  * - file → FileLiveStreamWindow (handles all file types: code, images, PDFs, etc.)
  */
 export function LiveStreamWindow({
@@ -78,7 +78,7 @@ export function LiveStreamWindow({
     case WELL_KNOWN_APP_IDS.BROWSER:
     case WELL_KNOWN_APP_IDS.DESKTOP:
     default:
-      // browser, desktop, or any native app bundleId → visual stream
+      // browser, desktop, or any native app appId → visual stream
       return (
         <VisualLiveStreamWindow
           event={event}

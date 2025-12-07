@@ -46,7 +46,7 @@ export class OpenElectronTool extends BaseBrowserTool {
           description:
             'Agent identifier used for session ownership. When omitted, the current session context must provide one.',
         },
-        browserId: {
+        windowId: {
           type: 'string',
           description:
             'Optional identifier for the browser instance. Provide a unique value to control multiple Electron sessions concurrently.',
@@ -92,7 +92,7 @@ export class OpenElectronTool extends BaseBrowserTool {
     args: any,
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
-    const browserId = this.getBrowserId(args, context);
+    const windowId = this.getBrowserId(args, context);
     const sessionId = context?.sessionId || this.browserService.generateSessionId();
     const enableStream = args.enableStream === true;
     const showDebugger = args.showDebugger === true;
@@ -107,7 +107,7 @@ export class OpenElectronTool extends BaseBrowserTool {
         console.log(
           `🧹 [OpenElectron] Session ${sessionId} already exists, clearing stored data before relaunch.`
         );
-        await this.browserService.clearSessionData(sessionId, agentId, browserId).catch(error => {
+        await this.browserService.clearSessionData(sessionId, agentId, windowId).catch(error => {
           console.warn(`⚠️ [OpenElectron] Failed to clear session data, continuing:`, error);
         });
       }
@@ -120,18 +120,18 @@ export class OpenElectronTool extends BaseBrowserTool {
           electronMainPath: args.mainEntryPath,
         },
         agentId,
-        browserId
+        windowId
       );
 
       // Enable CDP debugger session by default for Electron apps
       // This allows all debugger tools to work with Electron
-      const internalSessionId = this.browserService.getInternalSessionId(sessionId, browserId);
+      const internalSessionId = this.browserService.getInternalSessionId(sessionId, windowId);
       if (internalSessionId) {
         try {
           await this.browserService.getDebuggerSession(internalSessionId, {
             agentId,
             sessionId,
-            browserId,
+            windowId,
           });
           console.log(
             `🐛 [OpenElectron] CDP debugger session enabled for ${sessionId} (agent: ${agentId})`
@@ -171,7 +171,7 @@ export class OpenElectronTool extends BaseBrowserTool {
               requestedBy: this.id,
               requestedAt: new Date().toISOString(),
               runtime: 'electron',
-              browserId,
+              windowId,
             },
           };
 
@@ -196,7 +196,7 @@ export class OpenElectronTool extends BaseBrowserTool {
               '🎯 Electron session opened successfully!',
               '',
               `**Session ID**: ${sessionId}`,
-              `**Browser ID**: ${browserId}`,
+              `**Browser ID**: ${windowId}`,
               args.mainEntryPath ? `**Main Entry**: ${args.mainEntryPath}` : null,
               '**CDP Debugger**: enabled (use debugger tools for breakpoints, stepping, etc.)',
               enableStream
@@ -214,7 +214,7 @@ export class OpenElectronTool extends BaseBrowserTool {
           sessionId,
           agentId: session.agentId,
           runtime: 'electron',
-          browserId,
+          windowId,
           mainEntryPath: args.mainEntryPath,
           wasExistingSession: !!existingSession,
           streamRequested,
@@ -246,7 +246,7 @@ export class OpenElectronTool extends BaseBrowserTool {
         isError: true,
         _meta: {
           sessionId,
-          browserId,
+          windowId,
           agentId: args.agentId || context?.agentId,
           enableStream,
           streamRequested,

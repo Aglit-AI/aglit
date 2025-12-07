@@ -81,8 +81,8 @@ export const resolveTerminalStreamContext = (
     }
 
     const candidateSessionId =
-      typeof record.terminalId === 'string' && record.terminalId.trim().length > 0
-        ? record.terminalId.trim()
+      typeof record.windowId === 'string' && record.windowId.trim().length > 0
+        ? record.windowId.trim()
         : typeof record.terminalSessionId === 'string' && record.terminalSessionId.trim().length > 0
           ? record.terminalSessionId.trim()
           : typeof record.sessionId === 'string' && record.sessionId.trim().length > 0
@@ -99,8 +99,8 @@ export const resolveTerminalStreamContext = (
 
   terminalRecords.forEach(record => {
     const candidateSessionId =
-      typeof record.terminalId === 'string' && record.terminalId.trim().length > 0
-        ? record.terminalId.trim()
+      typeof record.windowId === 'string' && record.windowId.trim().length > 0
+        ? record.windowId.trim()
         : typeof record.terminalSessionId === 'string' && record.terminalSessionId.trim().length > 0
           ? record.terminalSessionId.trim()
           : typeof record.sessionId === 'string' && record.sessionId.trim().length > 0
@@ -173,9 +173,9 @@ export const resolveTerminalStreamContext = (
   } else if (
     metadata.terminal &&
     typeof metadata.terminal === 'object' &&
-    typeof (metadata.terminal as Record<string, unknown>).terminalId === 'string'
+    typeof (metadata.terminal as Record<string, unknown>).windowId === 'string'
   ) {
-    metadata.terminalSessionId = ((metadata.terminal as Record<string, unknown>).terminalId as string).trim();
+    metadata.terminalSessionId = ((metadata.terminal as Record<string, unknown>).windowId as string).trim();
   }
   if (sanitizedTerminalId) {
     metadata.terminalStreamId = sanitizedTerminalId;

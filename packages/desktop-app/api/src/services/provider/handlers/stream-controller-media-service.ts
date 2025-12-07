@@ -21,8 +21,8 @@ export const extractAppNameFromTool = (toolEventData: any): string | null => {
         ? metadata.desktopAppleBundleId
         : typeof metadata.appBundleId === 'string'
           ? metadata.appBundleId
-          : typeof metadata.bundleId === 'string'
-            ? metadata.bundleId
+          : typeof metadata.appId === 'string'
+            ? metadata.appId
             : null;
     if (metaBundle && typeof metaBundle === 'string' && metaBundle.trim().length > 0) {
       return metaBundle.trim();
@@ -43,8 +43,8 @@ export const extractAppNameFromTool = (toolEventData: any): string | null => {
     }
   }
 
-  if (typeof toolEventData.bundleId === 'string') {
-    const direct = toolEventData.bundleId.trim();
+  if (typeof toolEventData.appId === 'string') {
+    const direct = toolEventData.appId.trim();
     if (direct.length > 0) {
       return direct;
     }
@@ -56,8 +56,8 @@ export const extractAppNameFromTool = (toolEventData: any): string | null => {
       : null;
   if (args) {
     const argBundle =
-      typeof args.bundleId === 'string'
-        ? args.bundleId
+      typeof args.appId === 'string'
+        ? args.appId
         : typeof args.appBundleId === 'string'
           ? args.appBundleId
           : null;

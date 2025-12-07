@@ -2,17 +2,17 @@
  * Live Stream Types
  *
  * All streams use a unified app/window model:
- * - appId: unique app identifier (bundleId for native apps, or well-known IDs)
+ * - appId: unique app identifier (appId for native apps, or well-known IDs)
  * - appName: human-readable app name
  * - windowId: unique window identifier within the app
  * - windowName: human-readable window name/title
  *
  * Well-known appIds:
- * - "browser": web browser (windowId = browserId, windowName = page title)
+ * - "browser": web browser (windowId = windowId, windowName = page title)
  * - "terminal": terminal/shell (windowId = terminalSessionId, windowName = shell/cwd)
  * - "file": file editor (windowId = filePath, windowName = filename)
  * - "desktop": full screen capture (windowId = displayId, windowName = "Display #N")
- * - Any bundleId: native macOS app (windowId = windowId, windowName = window title)
+ * - Any appId: native macOS app (windowId = windowId, windowName = window title)
  *
  * Display title is derived as: "AppName: WindowName" (or just AppName if same)
  */
@@ -56,7 +56,7 @@ export interface WindowIdentity {
   /**
    * Unique window identifier within the app.
    * - For native apps: CGWindowNumber as string (e.g., "window:1234:0")
-   * - For browser: browserId
+   * - For browser: windowId
    * - For terminal: terminalSessionId
    * - For file: filePath
    * - For desktop: displayId (as string)
@@ -147,7 +147,7 @@ export const getStreamTypeFromAppId = (appId: string): LiveStreamType => {
     case WELL_KNOWN_APP_IDS.DESKTOP:
       return 'desktop';
     default:
-      return 'app'; // Any bundleId is an app
+      return 'app'; // Any appId is an app
   }
 };
 
@@ -295,7 +295,7 @@ export type BaseAnnotationFields = {
 export type BrowserAnnotationFields = BaseAnnotationFields & {
   type: 'browser';
   /** Browser context/profile ID */
-  browserId?: string;
+  windowId?: string;
   /** Current page URL */
   url?: string;
   /** Page title */
@@ -316,7 +316,6 @@ export type AppAnnotationFields = BaseAnnotationFields & {
   /** Window title */
   windowTitle?: string;
   /** @deprecated Use appId instead */
-  bundleId?: string;
 };
 
 /**
@@ -851,7 +850,7 @@ export interface LiveStream {
   /**
    * Unique window identifier within the app.
    * - For native apps: window ID (number as string)
-   * - For browser: browserId
+   * - For browser: windowId
    * - For terminal: terminalSessionId
    * - For file: filePath
    * - For desktop: displayId (as string)

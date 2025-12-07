@@ -57,12 +57,6 @@ export class GeminiAdapter implements ProviderAdapter {
       logged: boolean;
     }
   >();
-  private readonly toolStates = new Map<
-    string,
-    {
-      toolName?: string;
-    }
-  >();
   private readonly sessionConfigState = new Map<string, SessionOverlayState>();
 
   private ensureStreamState(sessionId: string) {
@@ -90,37 +84,6 @@ export class GeminiAdapter implements ProviderAdapter {
       return combined;
     }
     return combined.slice(combined.length - maxLength);
-  }
-
-  private normalizeToolId(rawId?: unknown): string {
-    if (typeof rawId === 'string' && rawId.trim().length > 0) {
-      return rawId.trim();
-    }
-    return `gemini-tool-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  }
-
-  private normalizeToolName(rawName?: unknown): string {
-    if (typeof rawName === 'string' && rawName.trim().length > 0) {
-      return rawName.trim();
-    }
-    return 'Gemini Tool';
-  }
-
-  private normalizeToolArguments(parameters: unknown): unknown {
-    if (!parameters) {
-      return {};
-    }
-    if (typeof parameters === 'string') {
-      try {
-        return JSON.parse(parameters);
-      } catch {
-        return parameters;
-      }
-    }
-    if (typeof parameters === 'object' || Array.isArray(parameters)) {
-      return parameters;
-    }
-    return { value: parameters };
   }
 
   private getSessionHomeDir(sessionPath: string): string {
@@ -294,101 +257,6 @@ export class GeminiAdapter implements ProviderAdapter {
     }
 
     this.sessionConfigState.delete(sessionId);
-  }
-
-  private parseTimestamp(value?: unknown): string {
-    if (typeof value === 'string') {
-      const parsed = new Date(value);
-      if (!Number.isNaN(parsed.getTime())) {
-        return parsed.toISOString();
-      }
-    }
-    return new Date().toISOString();
-  }
-
-  private flushPendingAssistantMessage(context: AdapterInvocationContext): void {
-    this.finalizeStreamState(context.sessionId, context);
-  }
-
-  private handleToolUseEvent(event: any, context: AdapterInvocationContext): StreamEventResult {
-    const { safeWrite } = context;
-    this.flushPendingAssistantMessage(context);
-
-    const toolId = this.normalizeToolId(event.tool_id);
-    const toolName = this.normalizeToolName(event.tool_name);
-    const timestamp = this.parseTimestamp(event.timestamp);
-    const argumentsPayload = this.normalizeToolArguments(event.parameters);
-
-    this.toolStates.set(toolId, { toolName });
-
-    safeWrite({
-      type: 'tool_start',
-      timestamp,
-      data: {
-        id: toolId,
-        toolName,
-        arguments: argumentsPayload,
-        timestamp,
-        toolExecutionContext: {
-          callId: toolId,
-          status: 'executing',
-        },
-      },
-    });
-
-    return { handled: true };
-  }
-
-  private handleToolResultEvent(event: any, context: AdapterInvocationContext): StreamEventResult {
-    const { safeWrite } = context;
-    this.flushPendingAssistantMessage(context);
-
-    const toolId = this.normalizeToolId(event.tool_id);
-    const cached = this.toolStates.get(toolId);
-    this.toolStates.delete(toolId);
-    const toolName = this.normalizeToolName(cached?.toolName ?? event.tool_name);
-    const timestamp = this.parseTimestamp(event.timestamp);
-    const status = typeof event.status === 'string' ? event.status.toLowerCase() : 'success';
-    const isError = status === 'error';
-    const resultOutput =
-      event.output !== undefined && event.output !== null ? event.output : (event.error ?? null);
-
-    safeWrite({
-      type: 'tool_result',
-      timestamp,
-      data: {
-        id: toolId,
-        toolName,
-        result: resultOutput,
-        isError,
-        toolExecutionContext: {
-          callId: toolId,
-          status: isError ? 'error' : 'completed',
-        },
-      },
-    });
-
-    if (isError && event.error) {
-      const errorMessage =
-        typeof event.error.message === 'string' && event.error.message.trim().length > 0
-          ? event.error.message
-          : 'Tool execution failed.';
-      safeWrite({
-        type: 'tool_error',
-        timestamp,
-        data: {
-          id: toolId,
-          toolName,
-          error: errorMessage,
-          toolExecutionContext: {
-            callId: toolId,
-            status: 'error',
-          },
-        },
-      });
-    }
-
-    return { handled: true };
   }
 
   private finalizeStreamState(
@@ -888,12 +756,16 @@ export class GeminiAdapter implements ProviderAdapter {
     this.cleanupOldAglitMcpServers(projectEntry, serverName, params.projectPath);
 
     const nodeExecutable = PathManager.getNodeExecutablePath();
+    // Set timeout to ~24 days (max safe value for 32-bit signed int setTimeout)
+    // JavaScript setTimeout uses 32-bit signed int, max is 2^31-1 = 2147483647ms (~24.8 days)
+    const mcpTimeoutMs = 2147483647;
     projectEntry.mcpServers = projectEntry.mcpServers ?? {};
     projectEntry.mcpServers[serverName] = {
       type: 'stdio',
       command: nodeExecutable,
       args: [params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId],
       env,
+      timeout: mcpTimeoutMs,
     };
 
     if (params.env?.AGLIT_TERMINAL_PROFILE_SUMMARY) {
@@ -1000,6 +872,9 @@ export class GeminiAdapter implements ProviderAdapter {
 
       const nodeExecutable = PathManager.getNodeExecutablePath();
       const env = this.buildServerEnvironment(params.sessionPath, params.env);
+      // Set timeout to ~24 days (max safe value for 32-bit signed int setTimeout)
+      // JavaScript setTimeout uses 32-bit signed int, max is 2^31-1 = 2147483647ms (~24.8 days)
+      const mcpTimeoutMs = 2147483647;
       const serverConfig = {
         type: 'stdio',
         command: nodeExecutable,
@@ -1011,6 +886,7 @@ export class GeminiAdapter implements ProviderAdapter {
           params.sessionId,
         ],
         env,
+        timeout: mcpTimeoutMs,
       };
 
       const existingServers: Record<string, any> =
@@ -1165,10 +1041,15 @@ export class GeminiAdapter implements ProviderAdapter {
     const sessionHomeDir = this.getSessionHomeDir(context.sessionPath);
     const sessionConfigDir = this.getSessionConfigDir(context.sessionPath);
 
-    // Set MCP timeouts to effectively infinite (~100 years in milliseconds)
-    // This prevents Gemini CLI from timing out on long-running MCP tool calls.
+    // Set MCP timeouts to ~24 days (max safe value for 32-bit signed int setTimeout)
+    // JavaScript setTimeout uses 32-bit signed int, max is 2^31-1 = 2147483647ms (~24.8 days)
     // MCP_TIMEOUT = server startup timeout, MCP_TOOL_TIMEOUT = tool execution timeout
-    const mcpTimeoutMs = String(100 * 365 * 24 * 60 * 60 * 1000); // ~100 years
+    const mcpTimeoutMs = String(2147483647);
+
+    // Get the real user data path BEFORE setting HOME to the fake session home
+    // This is critical because the MCP stdio server uses AGLIT_USER_DATA_PATH
+    // to derive session paths, and it would otherwise use the fake HOME
+    const realUserDataPath = PathManager.getUserDataPath();
 
     const env: Record<string, string> = {
       GEMINI_SESSION_PATH: context.sessionPath,
@@ -1183,6 +1064,10 @@ export class GeminiAdapter implements ProviderAdapter {
       // Set MCP timeouts to effectively infinite to allow long-running operations
       MCP_TIMEOUT: mcpTimeoutMs,
       MCP_TOOL_TIMEOUT: mcpTimeoutMs,
+      // Pass the real session path and user data path to the MCP stdio server
+      // This prevents the doubled path issue when HOME is set to .gemini-home
+      AGLIT_SESSION_PATH: context.sessionPath,
+      AGLIT_USER_DATA_PATH: realUserDataPath,
     };
 
     if (context.terminalProfileSummary) {
@@ -1438,12 +1323,9 @@ export class GeminiAdapter implements ProviderAdapter {
       return { handled: true };
     }
 
-    if (event.type === 'tool_use') {
-      return this.handleToolUseEvent(event, context);
-    }
-
-    if (event.type === 'tool_result') {
-      return this.handleToolResultEvent(event, context);
+    // Tool events are handled by agent-management-service, not adapters
+    if (event.type === 'tool_use' || event.type === 'tool_result') {
+      return { handled: true };
     }
 
     if (event.type === 'result') {

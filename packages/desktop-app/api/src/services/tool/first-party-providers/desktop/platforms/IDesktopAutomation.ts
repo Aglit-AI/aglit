@@ -66,7 +66,7 @@ export interface IDesktopAutomation {
    */
   setWindowBounds(
     windowId: number,
-    bundleId: string,
+    appId: string,
     bounds: { x: number; y: number; width: number; height: number }
   ): Promise<boolean>;
 
@@ -139,17 +139,17 @@ export interface IDesktopAutomation {
 
   /**
    * Optional: request the automation backend to close an application gracefully
-   * @param bundleId - The bundle ID of the application to close
+   * @param appId - The bundle ID of the application to close
    * @param force - If true, force quit the application (SIGKILL) if graceful quit fails
    */
-  closeApplication?(bundleId: string, force?: boolean): Promise<void>;
+  closeApplication?(appId: string, force?: boolean): Promise<void>;
 
   /**
    * Optional: close a specific window within an application
-   * @param bundleId - The bundle ID of the application
+   * @param appId - The bundle ID of the application
    * @param windowId - The window ID to close
    */
-  closeWindow?(bundleId: string, windowId: number | string): Promise<void>;
+  closeWindow?(appId: string, windowId: number | string): Promise<void>;
 
   /**
    * Optional: list applications via native automation (preferred over AppleScript)
@@ -178,7 +178,6 @@ export interface IDesktopAutomation {
   typeToProcess?(
     pid: number,
     text: string,
-    options?: { charDelayMs?: number; pressEnter?: boolean }
   ): Promise<{ success: boolean; error?: string }>;
 
   /**
@@ -230,7 +229,7 @@ export interface IDesktopAutomation {
    *
    * @param bundleId - The bundle identifier (e.g., 'com.apple.Terminal')
    */
-  getPidByBundleId?(bundleId: string): Promise<number | null>;
+  getPidByBundleId?(appId: string): Promise<number | null>;
 }
 
 /**

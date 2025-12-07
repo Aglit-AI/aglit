@@ -5,27 +5,27 @@ import { Square } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import {
-  AppClickPreview,
-  AppScrollPreview,
-  AppTypePreview,
-  AppViewPreview,
-  BrowserCheckDownloadProgressPreview,
-  BrowserDownloadPreview,
-  BrowserJavaScriptPreview,
-  BrowserNavigatePreview,
-  DesktopClickPreview,
-  DesktopDragPreview,
-  DesktopScrollPreview,
-  DesktopViewPreview,
-  FileDeletePreview,
-  FileUpdatePreview,
-  FileViewPreview,
-  FileWritePreview,
-  TerminalCommandPreview,
-  TerminalOpenPreview,
-  TerminalSnapshotPreview,
-  getLanguageFromPath,
-  resolveToolId,
+    AppClickPreview,
+    AppScrollPreview,
+    AppTypePreview,
+    AppViewPreview,
+    BrowserCheckDownloadProgressPreview,
+    BrowserDownloadPreview,
+    BrowserJavaScriptPreview,
+    BrowserNavigatePreview,
+    DesktopClickPreview,
+    DesktopDragPreview,
+    DesktopScrollPreview,
+    DesktopViewPreview,
+    FileDeletePreview,
+    FileUpdatePreview,
+    FileViewPreview,
+    FileWritePreview,
+    TerminalCommandPreview,
+    TerminalOpenPreview,
+    TerminalSnapshotPreview,
+    getLanguageFromPath,
+    resolveToolId,
 } from './tool-previews';
 import { canonicalizeToolIdentifier } from './toolIdentifiers';
 
@@ -95,7 +95,7 @@ const resolveAppIdFromArgs = (
   if (!args || typeof args !== 'object') {
     return undefined;
   }
-  const candidateKeys = ['appId', 'app_id', 'bundleId', 'bundle_id', 'app'] as const;
+  const candidateKeys = ['appId', 'app_id', 'appId', 'bundle_id', 'app'] as const;
   for (const key of candidateKeys) {
     const rawValue = args[key];
     if (typeof rawValue === 'string') {
@@ -225,13 +225,18 @@ function FormattedToolRequestAndResponseComponent({
       const meta = (
         result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
       ) as Record<string, unknown> | undefined;
+      const terminal = meta?.terminal as Record<string, unknown> | undefined;
+      // Output can come from meta.output or meta.terminal.lastOutputPreview
+      const output =
+        (meta?.output as string | undefined) ||
+        (terminal?.lastOutputPreview as string | undefined);
       return (
         <TerminalCommandPreview
           command={
             args.command || args.text || args.input || args.text_to_be_typed || args.textToBeTyped
           }
-          terminalId={args.terminal_id || args.terminalId}
-          output={meta?.output as string | undefined}
+          windowId={args.windowId || args.windowId}
+          output={output}
         />
       );
     }
@@ -244,8 +249,8 @@ function FormattedToolRequestAndResponseComponent({
         <TerminalSnapshotPreview
           reason={args.reason}
           commandCount={meta?.commandCount as number | undefined}
-          terminalId={
-            args.terminal_id || args.terminalId || (meta?.terminalId as string | undefined)
+          windowId={
+            args.windowId || args.windowId || (meta?.windowId as string | undefined)
           }
         />
       );
@@ -259,12 +264,12 @@ function FormattedToolRequestAndResponseComponent({
             <span className="font-medium">Close Terminal</span>
           </div>
           {args.reason && <div className="text-sm text-slate-400 italic">{args.reason}</div>}
-          {(args.terminal_id || args.terminalId) && (
+          {(args.windowId || args.windowId) && (
             <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3">
               <div className="flex items-center gap-2 text-sm">
                 <span className="text-slate-500">Terminal:</span>
                 <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
-                  {args.terminal_id || args.terminalId}
+                  {args.windowId || args.windowId}
                 </code>
               </div>
             </div>

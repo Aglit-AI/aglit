@@ -65,25 +65,27 @@ type ProviderKey = keyof typeof PROVIDER_DEFINITIONS;
  */
 export class ListToolNamesTool extends BaseAgentBuilderTool {
   get id(): string {
-    return 'p1_system_list_tool_names';
+    return 'p1_system_list_tools';
   }
 
   get name(): string {
-    return 'p1_system_list_tool_names';
+    return 'p1_system_list_tools';
   }
 
   get displayName(): string {
-    return 'List Tool Names';
+    return 'List Tools';
   }
 
   get description(): string {
-    return `Discover available tools with full schemas, optionally filtered by provider (p1_browser, p1_terminal, p1_desktop, p1_file, p1_app, p1_system, etc.).
+    return `Discover available tools with full schemas, optionally filtered by provider.
+
+Use the \`provider\` parameter to filter tools by type. Call this to find additional tools you may need to complete a task.
 
 Returns complete tool information including inputSchema so you can immediately call p1_system_execute_tool with the correct parameters.`;
   }
 
   get shortDescription(): string {
-    return 'List all available tool names';
+    return 'Discover available tools with full schemas';
   }
 
   get categories(): string[] {

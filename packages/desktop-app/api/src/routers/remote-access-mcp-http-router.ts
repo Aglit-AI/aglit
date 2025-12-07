@@ -177,7 +177,7 @@ export async function createRemoteAccessMCPHttpRouter(
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Headers':
         'Content-Type, Authorization, mcp-protocol-version, Mcp-Session-Id, x-requested-with, accept',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS, HEAD, DELETE',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD',
       'Access-Control-Expose-Headers': 'Mcp-Session-Id, mcp-protocol-version',
       'Access-Control-Allow-Credentials': 'false',
       Vary: 'Origin',
@@ -273,7 +273,7 @@ export async function createRemoteAccessMCPHttpRouter(
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Headers':
         'Content-Type, Authorization, mcp-protocol-version, Mcp-Session-Id, x-requested-with, accept',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS, HEAD, DELETE',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD',
       'Access-Control-Expose-Headers': 'Mcp-Session-Id, mcp-protocol-version',
       'Access-Control-Max-Age': '86400',
       'Access-Control-Allow-Credentials': 'false',
@@ -871,6 +871,7 @@ export async function createRemoteAccessMCPHttpRouter(
               );
               const systemToolsProvider = container.resolve(SystemToolsProvider);
               const result = await systemToolsProvider.executeTool(name, normalizedArgs || {}, {
+                id: `mcp:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
                 sessionId: executionSessionId, // 👈 session id visible to UI
                 agentId,
               });
@@ -902,6 +903,7 @@ export async function createRemoteAccessMCPHttpRouter(
             }
 
             const result = await toolsProviderService.executeTool(name, normalizedArgs || {}, {
+              id: `mcp:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
               sessionId: executionSessionId, // 👈 session id for Recent Conversations panel
               agentId,
             });

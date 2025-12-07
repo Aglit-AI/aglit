@@ -12,6 +12,8 @@ import {
 type ProviderCtor = new (...args: any[]) => FirstPartyToolProvider;
 type ProviderLoader = () => Promise<ProviderCtor>;
 
+import type { ToolsProviderService } from './tools-provider-service';
+
 /**
  * Contract implemented by first-party tool providers.
  */
@@ -24,6 +26,8 @@ export interface FirstPartyToolProvider {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult>;
+  /** Optional method to receive reference to ToolsProviderService after initialization */
+  setToolsProviderService?(service: ToolsProviderService): void;
 }
 
 export type RegisteredTool = ProviderTool & {
@@ -128,6 +132,19 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       } catch (error) {
         const providerName = ProviderClass?.name || 'UnknownProvider';
         console.warn(`⚠️ [FirstPartyTools] Skipping provider ${providerName}:`, error);
+      }
+    }
+  }
+
+  /**
+   * Propagate ToolsProviderService reference to all registered first-party providers
+   * that implement setToolsProviderService (e.g., SystemToolsProvider for list_tools).
+   * This should be called by ToolsProviderService after construction.
+   */
+  public injectToolsProviderService(service: ToolsProviderService): void {
+    for (const provider of this.providers.values()) {
+      if (typeof provider.setToolsProviderService === 'function') {
+        provider.setToolsProviderService(service);
       }
     }
   }
@@ -318,7 +335,15 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       incrementToolsUsedCount(context.sessionId);
     }
 
-    return tool.execute(args, context || {});
+    // Ensure context has a valid id
+    const resolvedContext = context ?? {
+      id: `tool:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    };
+    if (!resolvedContext.id) {
+      resolvedContext.id = `tool:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    }
+
+    return tool.execute(args, resolvedContext);
   }
 
   getOAuthProviderIdForTool(_toolName: string): string | undefined {

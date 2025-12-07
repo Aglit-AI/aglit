@@ -472,7 +472,7 @@ export class PushNotificationService {
     agentId: string,
     agentName: string,
     sessionId: string,
-    toolExecutionId: string,
+    id: string,
     toolName: string,
     toolReason?: string
   ): Promise<PushNotificationDeliveryResult[]> {
@@ -489,7 +489,7 @@ export class PushNotificationService {
         agentId,
         agentName,
         sessionId,
-        toolExecutionId,
+        id,
         toolName,
         toolReason,
         deepLink: `aglit-ai://session/${agentId}/${sessionId}`,

@@ -30,7 +30,7 @@ export class OpenTerminalTool {
   }
 
   get description(): string {
-    return 'Create a new terminal session with a dedicated terminalId for command execution. Supports terminal app selection and profile-based security controls. Always capture the returned terminalId and pass it to other terminal tools when you want multiple terminals in the same conversation.';
+    return 'Create a new terminal session with a dedicated windowId for command execution. Supports terminal app selection and profile-based security controls. Always capture the returned windowId and pass it to other terminal tools when you want multiple terminals in the same conversation.';
   }
 
   get shortDescription(): string {
@@ -217,11 +217,11 @@ export class OpenTerminalTool {
         }
       }
 
-      const terminalId =
-        securityOptions.terminalId && typeof securityOptions.terminalId === 'string'
-          ? securityOptions.terminalId.trim()
+      const windowId =
+        securityOptions.windowId && typeof securityOptions.windowId === 'string'
+          ? securityOptions.windowId.trim()
           : terminalService.generateTerminalId();
-      securityOptions.terminalId = terminalId;
+      securityOptions.windowId = windowId;
 
       const session = await terminalService.getOrCreateSession(
         sessionId,
@@ -233,8 +233,8 @@ export class OpenTerminalTool {
       const maxWaitMs = 3000; // Wait up to 3 seconds
       const startWait = Date.now();
       while (Date.now() - startWait < maxWaitMs) {
-        if (terminalService.hasLiveSession(session.terminalId)) {
-          console.log(`✅ [OpenTerminalTool] Terminal ${session.terminalId} is active and ready`);
+        if (terminalService.hasLiveSession(session.windowId)) {
+          console.log(`✅ [OpenTerminalTool] Terminal ${session.windowId} is active and ready`);
           break;
         }
         // Wait 100ms before checking again
@@ -242,14 +242,14 @@ export class OpenTerminalTool {
       }
 
       // Final check after wait loop
-      if (!terminalService.hasLiveSession(session.terminalId)) {
+      if (!terminalService.hasLiveSession(session.windowId)) {
         console.warn(
-          `⚠️ [OpenTerminalTool] Terminal ${session.terminalId} may not be fully active yet`
+          `⚠️ [OpenTerminalTool] Terminal ${session.windowId} may not be fully active yet`
         );
       }
 
       // Flush terminal session backlog to ensure persistence after terminal creation
-      const terminalSession = terminalService.getSession(session.terminalId);
+      const terminalSession = terminalService.getSession(session.windowId);
       if (terminalSession) {
         await terminalService.flushSessionBacklog(terminalSession);
       }
@@ -261,7 +261,7 @@ export class OpenTerminalTool {
           {
             type: 'text',
             text: `🆔 **Terminal Session ID:** \`${session.sessionId}\`
-🆔 **Terminal ID:** \`${session.terminalId}\`
+🆔 **Terminal ID:** \`${session.windowId}\`
 
 ✅ Terminal session created successfully
 
@@ -281,7 +281,7 @@ Available terminal apps on this system: ${availableApps.join(', ')}
         isError: false,
         _meta: {
           sessionId: session.sessionId,
-          terminalId: session.terminalId,
+          windowId: session.windowId,
           workingDirectory: session.workingDirectory,
           shell: session.shell,
           executionMode: session.executionMode,
@@ -297,14 +297,14 @@ Available terminal apps on this system: ${availableApps.join(', ')}
       const augmentedResult = augmentResultWithTerminalHistory(
         baseResult,
         session.sessionId,
-        session.terminalId,
+        session.windowId,
         context?.agentId
       );
 
       await annotateTerminalToolResult({
         agentId: context?.agentId ?? session.agentId,
         sessionId: session.sessionId,
-        terminalId: session.terminalId,
+        windowId: session.windowId,
         toolResult: augmentedResult,
         loggerPrefix: 'OpenTerminalTool',
       });

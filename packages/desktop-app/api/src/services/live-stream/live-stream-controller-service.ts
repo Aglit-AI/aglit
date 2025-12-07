@@ -53,7 +53,6 @@ export type StreamIdentityHints = {
   streamType?: LiveStreamType | string | null;
   displayId?: string | null;
   screenIndex?: string | null;
-  browserId?: string | null;
 };
 
 /**
@@ -401,6 +400,29 @@ export class LiveStreamControllerService implements LiveStreamController {
       if (!event.windowName) {
         event.windowName = resolvedWindowName ?? 'Window';
       }
+      // Log when we're missing identity fields after resolution
+      if (!event.appName || event.appName === 'App' || event.appName === 'Application') {
+        console.warn(
+          `⚠️ [LiveStreamController] Missing appName for stream, using fallback:`,
+          {
+            streamId: event.streamId,
+            appId: event.appId,
+            appName: event.appName,
+            resolvedAppName,
+          }
+        );
+      }
+      if (!event.windowName || event.windowName === 'Window') {
+        console.warn(
+          `⚠️ [LiveStreamController] Missing windowName for stream, using fallback:`,
+          {
+            streamId: event.streamId,
+            windowId: event.windowId,
+            windowName: event.windowName,
+            resolvedWindowName,
+          }
+        );
+      }
       if (typeof resolvedIdentity.appIcon !== 'undefined') {
         event.appIcon = resolvedIdentity.appIcon;
       }
@@ -424,10 +446,27 @@ export class LiveStreamControllerService implements LiveStreamController {
       inferredType ?? 'app',
       event.windowId ?? event.streamId
     );
+    // Log when using fallback identity (no resolvedIdentity available)
+    const usedFallbackAppName = !event.appName;
+    const usedFallbackWindowName = !event.windowName;
     event.appId = event.appId ?? fallbackIdentity.appId;
     event.appName = event.appName ?? fallbackIdentity.appName;
     event.windowId = event.windowId ?? fallbackIdentity.windowId;
     event.windowName = event.windowName ?? fallbackIdentity.windowName;
+    if (usedFallbackAppName || usedFallbackWindowName) {
+      console.warn(
+        `⚠️ [LiveStreamController] Using fallback identity (no resolvedIdentity):`,
+        {
+          streamId: event.streamId,
+          inferredType,
+          usedFallbackAppName,
+          usedFallbackWindowName,
+          appName: event.appName,
+          windowName: event.windowName,
+          fallbackIdentity,
+        }
+      );
+    }
     if (!event.appIcon) {
       if (event.appId === WELL_KNOWN_APP_IDS.TERMINAL) {
         event.appIcon = DEFAULT_TERMINAL_APP_ICON;
@@ -1054,7 +1093,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       toolReason: capitalizedReason,
       action: actionType,
       toolId: toolResult._meta?.toolId || toolResult._meta?.toolName || undefined,
-      toolDisplayName: toolResult._meta?.toolDisplayName || undefined,
+      displayName: toolResult._meta?.displayName || undefined,
       executionId: toolResult._meta?.executionId || undefined,
     };
 
@@ -1188,7 +1227,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
     const candidateKeys = [
       'desktopAppleBundleId',
-      'bundleId',
+      'appId',
       'bundleID',
       'appBundleId',
       'applicationBundleId',
@@ -1387,7 +1426,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       this.pickFirstString(sources, [
         'desktopAppleBundleId',
         'appBundleId',
-        'bundleId',
+        'appId',
         'appId',
         'targetAppId',
       ]) ?? null;
@@ -1401,7 +1440,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         'windowID',
         'windowIdentifier',
         'window',
-        'browserId',
+        'browserID',
       ]) ?? null;
     const windowName =
       this.pickFirstString(sources, ['windowName', 'windowTitle', 'title']) ?? null;
@@ -1413,7 +1452,6 @@ export class LiveStreamControllerService implements LiveStreamController {
       'screenID',
       'screen',
     ]);
-    const browserId = this.pickFirstIdentifier(sources, ['browserId', 'browserID']);
     const screenIndex = this.pickFirstScreenIndex(sources) ?? null;
 
     return {
@@ -1423,7 +1461,6 @@ export class LiveStreamControllerService implements LiveStreamController {
       windowName,
       displayId,
       screenIndex,
-      browserId,
       streamType,
     };
   }
@@ -1635,7 +1672,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         ? String(hints.windowId)
         : typeof hints.windowId === 'string'
           ? hints.windowId
-          : (hints.browserId ?? undefined);
+          : (hints.windowId ?? undefined);
     if (windowIdHint) {
       const byWindowId = streams.find(stream => stream.windowId === windowIdHint);
       if (byWindowId) {
@@ -1659,14 +1696,14 @@ export class LiveStreamControllerService implements LiveStreamController {
     };
 
     const browserMatch = () => {
-      const browserId =
-        hints.browserId ??
+      const windowId =
+        hints.windowId ??
         (typeof hints.windowId === 'string' || typeof hints.windowId === 'number'
           ? String(hints.windowId)
           : undefined);
       return (
         findByAppId(WELL_KNOWN_APP_IDS.BROWSER, stream =>
-          browserId ? stream.windowId === browserId : true
+          windowId ? stream.windowId === windowId : true
         ) ?? null
       );
     };
@@ -1698,24 +1735,24 @@ export class LiveStreamControllerService implements LiveStreamController {
     };
 
     const appMatch = () => {
-      const bundleId = hints.appId ?? undefined;
+      const appId = hints.appId ?? undefined;
       const windowId =
         typeof hints.windowId === 'number'
           ? String(hints.windowId)
           : typeof hints.windowId === 'string'
             ? hints.windowId
             : undefined;
-      if (bundleId) {
+      if (appId) {
         const exact = streams.find(
           stream =>
-            stream.appId?.toLowerCase() === bundleId.toLowerCase() &&
+            stream.appId?.toLowerCase() === appId.toLowerCase() &&
             (!windowId || stream.windowId === windowId)
         );
         if (exact) {
           return exact;
         }
         return (
-          streams.find(stream => stream.appId?.toLowerCase() === bundleId.toLowerCase()) ?? null
+          streams.find(stream => stream.appId?.toLowerCase() === appId.toLowerCase()) ?? null
         );
       }
       return null;
@@ -2110,23 +2147,23 @@ export class LiveStreamControllerService implements LiveStreamController {
         verboseLog(
           `🔍 [LiveStreamControllerService] Found ${terminalIds.length} terminal(s) in storage for session ${sessionId}`
         );
-        for (const terminalId of terminalIds) {
+        for (const windowId of terminalIds) {
           try {
             const backlog = await terminalService.getTerminalBacklogSnapshot(
-              terminalId,
+              windowId,
               sessionId,
               agentId
             );
-            verboseLog(`🔍 [LiveStreamControllerService] Got backlog for ${terminalId}:`, {
+            verboseLog(`🔍 [LiveStreamControllerService] Got backlog for ${windowId}:`, {
               backlogLength: backlog?.length ?? 0,
               hasBacklog: Boolean(backlog && backlog.trim().length > 0),
             });
             if (backlog && backlog.trim().length > 0) {
-              terminalBacklogs.set(terminalId, backlog);
+              terminalBacklogs.set(windowId, backlog);
             }
           } catch (terminalError) {
             console.warn(
-              `⚠️ [LiveStreamControllerService] Failed to capture terminal backlog for ${terminalId}:`,
+              `⚠️ [LiveStreamControllerService] Failed to capture terminal backlog for ${windowId}:`,
               terminalError
             );
           }
@@ -2168,18 +2205,18 @@ export class LiveStreamControllerService implements LiveStreamController {
       if (streamType === 'terminal') {
         // Extract terminal ID from windowId or streamId
         const terminalService = container.resolve<TerminalService>('TerminalService');
-        let terminalId = entry.windowId || streamId.split(':').pop();
-        terminalId = terminalService.normalizeTerminalId(terminalId || streamId);
+        let windowId = entry.windowId || streamId.split(':').pop();
+        windowId = terminalService.normalizeTerminalId(windowId || streamId);
 
         verboseLog(`🔍 [LiveStreamControllerService] Finalizing terminal stream ${streamId}:`, {
-          terminalId,
-          hasBacklog: Boolean(terminalBacklogs.get(terminalId)),
-          backlogLength: terminalBacklogs.get(terminalId)?.length ?? 0,
+          windowId,
+          hasBacklog: Boolean(terminalBacklogs.get(windowId)),
+          backlogLength: terminalBacklogs.get(windowId)?.length ?? 0,
         });
 
         // Check if terminal has frames (content)
         const hasFrames = Array.isArray(entry.frames) && entry.frames.length > 0;
-        const hasBacklog = terminalBacklogs.has(terminalId);
+        const hasBacklog = terminalBacklogs.has(windowId);
 
         if (!hasFrames && !hasBacklog) {
           verboseLog(
@@ -2192,7 +2229,7 @@ export class LiveStreamControllerService implements LiveStreamController {
           continue;
         }
 
-        const backlog = terminalId ? terminalBacklogs.get(terminalId) : undefined;
+        const backlog = windowId ? terminalBacklogs.get(windowId) : undefined;
         await this.finalizeTerminalStream(agentId, sessionId, streamId, entry, backlog);
         continue;
       }

@@ -4,10 +4,10 @@ import { setSessionPendingApproval } from '../chat/chat-orchestrator-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 
 export interface PendingApprovalEntry {
-  toolExecutionId: string;
+  id: string;
   agentId: string;
   toolName: string;
-  toolDisplayName?: string;
+  displayName?: string;
   resolvedToolId: string;
   arguments: Record<string, any>;
   sessionId?: string;
@@ -138,10 +138,10 @@ export class ToolApprovalService {
 
   private async saveToStorage(entry: PendingApprovalEntry): Promise<void> {
     try {
-      await this.storageManager.put(STORAGE_NAMESPACE, entry.toolExecutionId, entry);
+      await this.storageManager.put(STORAGE_NAMESPACE, entry.id, entry);
     } catch (error) {
       console.error(
-        `❌ [ToolApprovalService] Failed to save approval ${entry.toolExecutionId}:`,
+        `❌ [ToolApprovalService] Failed to save approval ${entry.id}:`,
         error
       );
     }
@@ -163,7 +163,7 @@ export class ToolApprovalService {
       ...entry,
       status: entry.status ?? 'pending',
     };
-    this.pendingApprovals.set(entry.toolExecutionId, approvalEntry);
+    this.pendingApprovals.set(entry.id, approvalEntry);
     this.saveToStorage(approvalEntry);
   }
 
@@ -286,7 +286,7 @@ export class ToolApprovalService {
 
 export function toSessionPausedAction(entry: PendingApprovalEntry): SessionPausedAction {
   return {
-    id: entry.toolExecutionId,
+    id: entry.id,
     type: 'tool',
     status: entry.status,
     createdAt: new Date(entry.requestedAt),
@@ -295,7 +295,7 @@ export function toSessionPausedAction(entry: PendingApprovalEntry): SessionPause
     sessionId: entry.sessionId,
     tool: {
       name: entry.toolName,
-      displayName: entry.toolDisplayName,
+      displayName: entry.displayName,
       resolvedId: entry.resolvedToolId,
       arguments: entry.arguments,
     },
