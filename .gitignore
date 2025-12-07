@@ -1,4 +1,5 @@
 packages/web-app/dist-app
+packages/web-app/dist-store
 .DS_Store
 *tsconfig.tsbuildinfo
 *.tsbuildinfo

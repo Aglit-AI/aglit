@@ -3,9 +3,8 @@ import { container } from 'tsyringe';
 
 import type { BrowserToolMetadata } from '../../../core/browser/browser-automation-service';
 import { BrowserService } from '../../../core/browser/browser-automation-service';
+import { DesktopService } from '../../../core/desktop-automation-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
-import { LiveStreamStreamIdService } from '../../../live-stream/stream-id-service';
-import { WindowManagementService } from '../../../core/window';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { buildDefaultToolReason } from '../../tool-reason';
@@ -101,11 +100,7 @@ export abstract class BaseBrowserTool extends BaseTool {
     const preferredSessionId = requestedSessionId ?? context?.sessionId;
 
     if (preferredSessionId) {
-      const session = this.browserService.getSessionForAgent(
-        agentId,
-        preferredSessionId,
-        windowId
-      );
+      const session = this.browserService.getSessionForAgent(agentId, preferredSessionId, windowId);
       if (session) {
         return session;
       }
@@ -355,6 +350,9 @@ export abstract class BaseBrowserTool extends BaseTool {
       runResult.sessionId
     );
 
+    // Start browser stream BEFORE annotation so the stream exists when we try to annotate
+    await this.ensureBrowserStreamStarted(resultWithCapture, args, context);
+
     await this.annotateBrowserAction(resultWithCapture, runResult.sessionId, args, context);
 
     return this.stripScreenshotMetadata(resultWithCapture);
@@ -594,6 +592,79 @@ export abstract class BaseBrowserTool extends BaseTool {
     return captureMeta;
   }
 
+  /**
+   * Ensure the browser stream is started before annotation.
+   * This must be called before annotateBrowserAction to avoid the "stream not found" issue.
+   */
+  private async ensureBrowserStreamStarted(
+    result: CallToolResult,
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<void> {
+    try {
+      const agentId = (args?.agentId as string | undefined) ?? context?.agentId;
+      const sessionId = context?.sessionId;
+
+      if (!agentId || !sessionId) {
+        return;
+      }
+
+      // Get appId and windowId from result metadata
+      const appId =
+        (result._meta && typeof (result._meta as any).appId === 'string'
+          ? ((result._meta as any).appId as string)
+          : undefined) ??
+        (result.metadata && typeof (result.metadata as any).appId === 'string'
+          ? ((result.metadata as any).appId as string)
+          : undefined);
+
+      const windowId =
+        (result._meta && typeof (result._meta as any).windowId === 'string'
+          ? ((result._meta as any).windowId as string)
+          : undefined) ??
+        (result.metadata && typeof (result.metadata as any).windowId === 'string'
+          ? ((result.metadata as any).windowId as string)
+          : undefined) ??
+        (typeof args?.windowId === 'string' ? args.windowId : undefined);
+
+      if (!appId || !windowId) {
+        console.log(
+          `[BaseBrowserTool] Cannot start stream - missing appId (${appId}) or windowId (${windowId})`
+        );
+        return;
+      }
+
+      const streamId = windowId;
+
+      console.log(`[BaseBrowserTool] Ensuring browser stream started:`, {
+        agentId,
+        sessionId,
+        appId,
+        windowId,
+        streamId,
+      });
+
+      // Start the stream via DesktopService
+      const desktopService = container.resolve(DesktopService);
+      await desktopService.ensureDesktopStreamStarted({
+        agentId,
+        sessionId,
+        streamId,
+        streamType: 'app',
+        label: appId,
+        captureTarget: {
+          type: 'app',
+          appId,
+          windowId,
+        },
+      });
+
+      console.log(`[BaseBrowserTool] Browser stream started: ${streamId}`);
+    } catch (error) {
+      console.warn('[BaseBrowserTool] Failed to start browser stream:', error);
+    }
+  }
+
   private async annotateBrowserAction(
     result: CallToolResult,
     sessionIdentifier: string | string[] | undefined,
@@ -629,17 +700,21 @@ export abstract class BaseBrowserTool extends BaseTool {
         return;
       }
 
+      // Get windowId from result metadata first (most reliable for browser tools)
+      // Don't fall back to context.windowId as that might be a different app's window
       const windowId =
         (result._meta && typeof (result._meta as any).windowId === 'string'
           ? ((result._meta as any).windowId as string)
           : undefined) ??
-        (typeof args?.windowId === 'string' ? args.windowId : undefined) ??
-        (typeof (context as any)?.windowId === 'string'
-          ? ((context as any).windowId as string)
-          : undefined);
+        (result.metadata && typeof (result.metadata as any).windowId === 'string'
+          ? ((result.metadata as any).windowId as string)
+          : undefined) ??
+        (typeof args?.windowId === 'string' ? args.windowId : undefined);
 
       if (!windowId) {
-        console.warn('⚠️ [BaseBrowserTool] Skipping stream annotation due to missing windowId');
+        console.warn(
+          '⚠️ [BaseBrowserTool] Skipping stream annotation due to missing windowId in result metadata'
+        );
         return;
       }
 
@@ -650,6 +725,14 @@ export abstract class BaseBrowserTool extends BaseTool {
         !activeSession &&
         typeof browserSessionId === 'string' &&
         this.browserService.isOSASession(browserSessionId, agentId, windowId);
+
+      console.log(`🔍 [BaseBrowserTool] Session check:`, {
+        browserSessionId,
+        agentId,
+        windowId,
+        hasActiveSession: !!activeSession,
+        hasDesktopSession,
+      });
 
       if (!activeSession && !hasDesktopSession) {
         console.warn(
@@ -686,24 +769,26 @@ export abstract class BaseBrowserTool extends BaseTool {
         return;
       }
 
-      // Resolve the browser's bundle ID (appId) from the window manager for proper stream ID derivation
-      const windowManager = container.resolve(WindowManagementService);
-      let appId = 'com.google.Chrome'; // Default fallback
-      try {
-        const windowInfo = await windowManager.resolveWindow(windowId);
-        if (windowInfo?.appId) {
-          appId = windowInfo.appId;
-        }
-      } catch (err) {
-        console.warn('⚠️ [BaseBrowserTool] Failed to resolve window appId, using default:', err);
+      // Get appId from result metadata - tools must set this, no window manager lookup (can return wrong app)
+      const appId =
+        (result._meta && typeof (result._meta as any).appId === 'string'
+          ? ((result._meta as any).appId as string)
+          : undefined) ??
+        (result.metadata && typeof (result.metadata as any).appId === 'string'
+          ? ((result.metadata as any).appId as string)
+          : undefined);
+
+      if (!appId) {
+        console.warn(
+          '⚠️ [BaseBrowserTool] Skipping stream annotation - no appId in result metadata'
+        );
+        return;
       }
 
-      // Use unified deriveStreamId with the actual bundle ID for consistency with stream creation
-      const streamId = LiveStreamStreamIdService.deriveStreamId(effectiveSessionId, appId, windowId);
+      // Stream ID is just the windowId
+      const streamId = windowId;
 
       console.log(`🔍 [BaseBrowserTool] Derived stream ID for annotation:`, {
-        effectiveSessionId,
-        appId,
         windowId,
         streamId,
       });

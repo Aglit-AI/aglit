@@ -103,7 +103,29 @@ export class BrowserProfileService extends BaseProfileService<BrowserProfileReso
     void this.ensureInitialized();
   }
 
-  private normalizeSettings(settings?: BrowserProfileSettings | null): BrowserProfileSettings {
+  /**
+   * Reserved categories that can only be used by managed/system profiles.
+   */
+  private static readonly RESERVED_CATEGORIES = ['System'];
+
+  /**
+   * Strip reserved categories from a categories array.
+   * Used to prevent user-created or imported profiles from using system-only categories.
+   */
+  private stripReservedCategories(categories?: string[]): string[] | undefined {
+    if (!Array.isArray(categories)) {
+      return undefined;
+    }
+    const filtered = categories.filter(
+      cat => !BrowserProfileService.RESERVED_CATEGORIES.includes(cat)
+    );
+    return filtered.length > 0 ? filtered : undefined;
+  }
+
+  private normalizeSettings(
+    settings?: BrowserProfileSettings | null,
+    options?: { preserveReservedCategories?: boolean }
+  ): BrowserProfileSettings {
     const normalized: BrowserProfileSettings = { ...(settings || {}) };
     const currentSessionOptions =
       normalized.sessionOptions && typeof normalized.sessionOptions === 'object'
@@ -116,6 +138,14 @@ export class BrowserProfileService extends BaseProfileService<BrowserProfileReso
       delete normalized.securitySettings.allowedOrigins;
     }
 
+    // Strip reserved categories unless explicitly preserving them (for managed profiles)
+    if (!options?.preserveReservedCategories && normalized.metadata?.categories) {
+      normalized.metadata = {
+        ...normalized.metadata,
+        categories: this.stripReservedCategories(normalized.metadata.categories),
+      };
+    }
+
     return normalized;
   }
 
@@ -124,7 +154,6 @@ export class BrowserProfileService extends BaseProfileService<BrowserProfileReso
       ensureDirectory: true,
     });
   }
-
 
   private async ensureInitialized(): Promise<void> {
     if (!this.initializationPromise) {
@@ -729,13 +758,18 @@ export class BrowserProfileService extends BaseProfileService<BrowserProfileReso
     if (existingById) {
       const existingSecurity = existingById.settings?.securitySettings || {};
       const metadata = existingById.settings?.metadata || {};
+      const existingCategories = Array.isArray(metadata.categories) ? metadata.categories : [];
+      const definitionCategories = Array.isArray(definitionMetadata.categories)
+        ? definitionMetadata.categories
+        : [];
       const needsUpdate =
         existingById.name !== definition.name ||
         existingById.description !== definition.description ||
         metadata.slug !== definition.slug ||
         metadata.managed !== true ||
         JSON.stringify(existingSecurity.allowedOrigins || []) !==
-          JSON.stringify(definitionSecurity.allowedOrigins || []);
+          JSON.stringify(definitionSecurity.allowedOrigins || []) ||
+        JSON.stringify(existingCategories) !== JSON.stringify(definitionCategories);
 
       if (!needsUpdate) {
         return;
@@ -773,7 +807,9 @@ export class BrowserProfileService extends BaseProfileService<BrowserProfileReso
       metadata: mergedMetadata,
     };
 
-    const mergedSettings = this.normalizeSettings(combinedSettings);
+    const mergedSettings = this.normalizeSettings(combinedSettings, {
+      preserveReservedCategories: true,
+    });
 
     const managedProfile: BrowserProfile = {
       id: definition.id,

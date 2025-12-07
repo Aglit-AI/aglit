@@ -1,4 +1,10 @@
-import { CallToolResult, LiveStream, ToolAnnotation, VisualFrame, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
+import {
+  CallToolResult,
+  LiveStream,
+  ToolAnnotation,
+  VisualFrame,
+  WELL_KNOWN_APP_IDS,
+} from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
 import { container } from 'tsyringe';
@@ -6,8 +12,10 @@ import { container } from 'tsyringe';
 import { BoundingBox, ImageAnnotator } from '../../../../../utils/image-annotator';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
-import { sanitizeStreamId } from '../../../../live-stream/stream-snapshot-service';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
+
+/** Sanitize a string for use in file paths/stream IDs */
+const sanitizeForPath = (value: string): string => value.replace(/[^a-zA-Z0-9_-]+/g, '_');
 import { ToolExecutionContext } from '../../../tool-provider-types';
 
 interface AnnotateArgs {
@@ -434,7 +442,9 @@ export class FileAnnotateTool {
       .join('/')}`;
   }
 
-  private validateBoundingBox(boundingBox: any): asserts boundingBox is AnnotateArgs['boundingBox'] {
+  private validateBoundingBox(
+    boundingBox: any
+  ): asserts boundingBox is AnnotateArgs['boundingBox'] {
     const requiredKeys = ['topLeft', 'topRight', 'bottomRight', 'bottomLeft'];
     for (const key of requiredKeys) {
       const corner = boundingBox?.[key];
@@ -463,7 +473,7 @@ export class FileAnnotateTool {
     }
 
     const timestamp = Date.now();
-    const sanitizedId = sanitizeStreamId(`${params.annotationId}-${params.annotatedAssetPath}`);
+    const sanitizedId = sanitizeForPath(`${params.annotationId}-${params.annotatedAssetPath}`);
     const streamId = `${sessionId}:asset:${sanitizedId}`;
     const frame: VisualFrame = {
       type: 'visual',

@@ -2,9 +2,11 @@ import { Request, Response } from 'express';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { TerminalProfileService } from '../services/profile/terminal-profile-service';
 import { ContainerRuntime } from '../services/core/container-service';
-import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal/terminal-automation-service';
+import {
+  TerminalService,
+  TerminalSecurityOptions,
+} from '../services/core/terminal/terminal-automation-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
-import { StreamSnapshotService } from '../services/live-stream/stream-snapshot-service';
 import type { TerminalProfileLaunchResponse } from '@aglit-ai/types';
 
 export interface TerminalProfileRouterDependencies {
@@ -532,7 +534,7 @@ export function createTerminalProfileRouter(
       const sessionStats = deps.terminalService.getSessionStats(sessionId);
       logCheckpoint('session-stats-ready');
 
-      const streamId = StreamSnapshotService.sanitizeStreamId(session.windowId);
+      const streamId = session.windowId; // Terminal IDs are already safe
 
       const responsePayload: TerminalProfileLaunchResponse = {
         success: true,

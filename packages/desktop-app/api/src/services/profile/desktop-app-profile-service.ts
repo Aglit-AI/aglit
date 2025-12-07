@@ -73,6 +73,25 @@ export class DesktopAppProfileService extends BaseProfileService<DesktopAppProfi
     void this.ensureInitialized();
   }
 
+  /**
+   * Reserved categories that can only be used by managed/system profiles.
+   */
+  private static readonly RESERVED_CATEGORIES = ['System'];
+
+  /**
+   * Strip reserved categories from a categories array.
+   * Used to prevent user-created or imported profiles from using system-only categories.
+   */
+  private stripReservedCategories(categories?: string[]): string[] | undefined {
+    if (!Array.isArray(categories)) {
+      return undefined;
+    }
+    const filtered = categories.filter(
+      cat => !DesktopAppProfileService.RESERVED_CATEGORIES.includes(cat)
+    );
+    return filtered.length > 0 ? filtered : undefined;
+  }
+
   async listProfiles(): Promise<DesktopAppProfile[]> {
     await this.ensureInitialized();
     return Array.from(this.profiles.values()).map(profile => ({ ...profile }));
@@ -272,11 +291,23 @@ export class DesktopAppProfileService extends BaseProfileService<DesktopAppProfi
       definition.settings.securitySettings.allowedAppIds
     );
 
+    const definitionMetadata = definition.settings.metadata || {};
+    const existingMetadata = (existing?.settings?.metadata || {}) as Record<string, unknown>;
+    const existingCategories = Array.isArray(existingMetadata.categories)
+      ? existingMetadata.categories
+      : [];
+    const definitionCategories = Array.isArray(definitionMetadata.categories)
+      ? definitionMetadata.categories
+      : [];
+
     if (
       existing &&
       existing.settings.securitySettings.allowedAppIds.join(',') === allowedAppIds.join(',') &&
       existing.name === definition.name &&
-      existing.description === definition.description
+      existing.description === definition.description &&
+      existingMetadata.slug === definition.slug &&
+      existingMetadata.managed === true &&
+      JSON.stringify(existingCategories) === JSON.stringify(definitionCategories)
     ) {
       return;
     }
@@ -290,15 +321,16 @@ export class DesktopAppProfileService extends BaseProfileService<DesktopAppProfi
       lastUsed: existing?.lastUsed,
       isActive: existing?.isActive ?? true,
       isDefault: true,
-      version: existing ? (existing.version ?? 1) + 1 : definition.version ?? 1,
+      version: existing ? (existing.version ?? 1) + 1 : (definition.version ?? 1),
       settings: {
         securitySettings: {
           allowedAppIds,
         },
         metadata: {
-          ...(definition.settings.metadata || {}),
+          ...definitionMetadata,
           managed: true,
           slug: definition.slug,
+          categories: definitionCategories.length > 0 ? definitionCategories : undefined,
         },
       },
     };

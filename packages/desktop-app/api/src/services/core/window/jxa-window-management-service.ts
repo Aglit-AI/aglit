@@ -158,7 +158,7 @@ for (let i = 0; i < windowCount; i++) {
     const isOnScreen = !!unwrapValue(dict.objectForKey('kCGWindowIsOnscreen'));
 
     results.push({
-        id: 'window:' + windowNumber + ':0',
+        id: String(windowNumber),
         windowNumber: windowNumber,
         title: windowName,
         appName: ownerName,
@@ -200,44 +200,28 @@ async function ensureWindowManagementScript(): Promise<string> {
 const normalizeFilterValue = (value?: string) =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : null;
 
-function normalizeWindowIdInput(value: string | number): { raw: string; numeric?: number } {
+function normalizeWindowIdInput(value: string | number): { raw: string; numeric: number } | null {
   if (typeof value === 'number' && Number.isFinite(value)) {
-    return { raw: String(Math.trunc(value)), numeric: Math.trunc(value) };
+    const num = Math.trunc(value);
+    return { raw: String(num), numeric: num };
   }
   if (typeof value === 'string') {
-    const trimmed = value.trim();
-    const match = trimmed.match(/window:(\d+)/i);
-    if (match) {
-      return { raw: trimmed, numeric: Number(match[1]) };
+    const num = Number(value.trim());
+    if (Number.isFinite(num)) {
+      return { raw: String(Math.trunc(num)), numeric: Math.trunc(num) };
     }
-    const asNumber = Number(trimmed);
-    if (Number.isFinite(asNumber)) {
-      return { raw: trimmed, numeric: Math.trunc(asNumber) };
-    }
-    return { raw: trimmed };
   }
-  return { raw: '' };
+  // Not a numeric CGWindowNumber - could be a terminal ID, file path, etc.
+  return null;
 }
 
-function windowMatchesId(window: EnumeratedWindow, target: { raw: string; numeric?: number }): boolean {
-  if (!window || !target.raw) {
-    return false;
-  }
-  if (String(window.id) === target.raw) {
-    return true;
-  }
-  if (typeof target.numeric === 'number') {
-    if (window.windowNumber && window.windowNumber === target.numeric) {
-      return true;
-    }
-    if (!window.id.startsWith('window:')) {
-      const numericId = Number(window.id);
-      if (Number.isFinite(numericId) && numericId === target.numeric) {
-        return true;
-      }
-    }
-  }
-  return false;
+function windowMatchesId(
+  window: EnumeratedWindow,
+  target: { raw: string; numeric: number }
+): boolean {
+  if (!window) return false;
+  // Window ID is just the CGWindowNumber as string
+  return window.id === target.raw || window.windowNumber === target.numeric;
 }
 
 export async function enumerateWindows(filter: WindowFilter = {}): Promise<EnumeratedWindow[]> {
@@ -415,13 +399,20 @@ async function enumerateWindowsLinux(filter: WindowFilter): Promise<EnumeratedWi
       return true;
     });
   } catch (error) {
-    console.warn('⚠️ [WindowManagementService] Failed to enumerate Linux windows via wmctrl:', error);
+    console.warn(
+      '⚠️ [WindowManagementService] Failed to enumerate Linux windows via wmctrl:',
+      error
+    );
     return [];
   }
 }
 
 export async function getWindowById(windowId: string | number): Promise<EnumeratedWindow | null> {
   const target = normalizeWindowIdInput(windowId);
+  if (!target) {
+    // Not a valid CGWindowNumber - could be a terminal ID, file path, etc.
+    return null;
+  }
 
   // First check if we have a valid cached result
   const filterKey = JSON.stringify({});
@@ -434,10 +425,12 @@ export async function getWindowById(windowId: string | number): Promise<Enumerat
     if (cachedWindow) {
       return cachedWindow;
     }
-    // Window not found in cache - refresh to see if it appeared
+    // Window not found in cache - force a refresh to see if it appeared
+    // (invalidate the cache so enumerateWindows will fetch fresh data)
+    windowCache.delete(filterKey);
   }
 
-  // Enumerate windows (uses cache internally if still valid)
+  // Enumerate windows (cache was either stale or invalidated above)
   const windows = await enumerateWindows();
   return windows.find(window => windowMatchesId(window, target)) || null;
 }
@@ -480,10 +473,7 @@ export async function listRunningApplications(): Promise<RunningApplicationInfo[
     if (EXCLUDED_BUNDLE_IDS.has(appId)) {
       continue;
     }
-    if (
-      window.bounds &&
-      (window.bounds.width < 100 || window.bounds.height < 100)
-    ) {
+    if (window.bounds && (window.bounds.width < 100 || window.bounds.height < 100)) {
       continue;
     }
     const existing = grouped.get(appId);
@@ -534,10 +524,10 @@ export async function getAppIconBase64(appId: string): Promise<string | null> {
   }
 
   try {
-    const appPath = execSync(
-      `mdfind "kMDItemCFBundleIdentifier == '${appId}'" | head -1`,
-      { encoding: 'utf-8', timeout: 2000 }
-    ).trim();
+    const appPath = execSync(`mdfind "kMDItemCFBundleIdentifier == '${appId}'" | head -1`, {
+      encoding: 'utf-8',
+      timeout: 2000,
+    }).trim();
 
     if (!appPath) {
       appIconCache.set(appId, null);
@@ -569,9 +559,12 @@ export async function getAppIconBase64(appId: string): Promise<string | null> {
 
     const convertIconToBase64 = (sourcePath: string): string | null => {
       try {
-        execSync(`sips -s format png "${sourcePath}" --out "${tmpPng}" --resampleHeight 64 2>/dev/null`, {
-          timeout: 2000,
-        });
+        execSync(
+          `sips -s format png "${sourcePath}" --out "${tmpPng}" --resampleHeight 64 2>/dev/null`,
+          {
+            timeout: 2000,
+          }
+        );
         const pngData = fsSync.readFileSync(tmpPng);
         fsSync.unlinkSync(tmpPng);
         return `data:image/png;base64,${pngData.toString('base64')}`;

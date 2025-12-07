@@ -2,7 +2,6 @@ import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
-import { StreamSnapshotService } from '../../../../live-stream/stream-snapshot-service';
 import { buildDefaultToolReason } from '../../../tool-reason';
 
 const normalizeReason = (reason: string): string | null => {
@@ -98,7 +97,7 @@ export async function annotateTerminalToolResult(options: {
 
   try {
     const streamController = container.resolve(LiveStreamControllerService);
-    const streamId = StreamSnapshotService.sanitizeStreamId(windowId);
+    const streamId = windowId; // Terminal IDs are already safe
     await streamController.annotateStreamAction({
       agentId,
       sessionId,

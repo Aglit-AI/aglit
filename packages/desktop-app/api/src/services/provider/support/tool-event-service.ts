@@ -1,5 +1,3 @@
-import { LiveStreamStreamIdService } from '../../live-stream/stream-id-service';
-
 export const resolveToolIdentifier = (
   toolName: string | undefined,
   metadata: Record<string, unknown> | null | undefined
@@ -86,15 +84,17 @@ export const isDesktopToolEvent = (eventData: any): boolean => {
   return false;
 };
 
+/** @deprecated Just use windowId directly as streamId */
 export const deriveDesktopStreamId = (
-  sessionId: string,
+  _sessionId: string,
   payload: Record<string, unknown> | undefined
-): string => LiveStreamStreamIdService.deriveDesktopStreamId(sessionId, payload);
+): string => payload?.windowId as string;
 
+/** @deprecated Just use windowId directly as streamId */
 export const deriveBrowserStreamId = (
-  sessionId: string,
+  _sessionId: string,
   options?: { windowId?: string | null; metadata?: Record<string, unknown> | null }
-): string => LiveStreamStreamIdService.deriveBrowserStreamId(sessionId, options);
+): string => options?.windowId as string;
 
-export const deriveTerminalStreamId = (sessionId: string, windowId?: string | null): string =>
-  LiveStreamStreamIdService.deriveTerminalStreamId(sessionId, windowId);
+/** @deprecated Just use windowId directly as streamId */
+export const deriveTerminalStreamId = (_sessionId: string, windowId: string): string => windowId;

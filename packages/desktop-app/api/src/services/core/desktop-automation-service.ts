@@ -33,7 +33,6 @@ import {
 } from '../tool/first-party-providers/desktop/types';
 import { WindowRecordingService } from './window/window-recording-service';
 import { FileStorageManager } from './file-storage-manager';
-import { deriveDesktopStreamId } from '../provider/support/tool-event-service';
 import { WindowManagementService } from './window';
 
 const execAsync = promisify(exec);
@@ -522,7 +521,8 @@ export class DesktopService {
         return undefined;
       }
 
-      const streamId = deriveDesktopStreamId(sessionId, { displayId: primaryDisplay.id });
+      const windowId = `display-${primaryDisplay.id}`;
+      const streamId = windowId;
       const label = options?.label ?? `Desktop (${primaryDisplay.id})`;
       await this.ensureDesktopStreamStarted({
         agentId,
@@ -1366,7 +1366,8 @@ export class DesktopService {
       return false;
     }
     try {
-      const resourceId = params.streamId.split(':').pop();
+      const streamIdStr = String(params.streamId ?? '');
+      const resourceId = streamIdStr.split(':').pop();
       if (!resourceId) {
         return false;
       }
@@ -1376,7 +1377,7 @@ export class DesktopService {
           : ['agents', params.agentId, 'sessions', params.sessionId, 'app', resourceId];
 
       const framesDir = this.storageManager.getFullFilePath(
-        [...baseSegments, 'live-stream', params.streamType, params.streamId],
+        [...baseSegments, 'live-stream', params.streamType, streamIdStr],
         { ensureDirectory: true }
       );
 
@@ -1389,13 +1390,13 @@ export class DesktopService {
       await this.publishDesktopFrame({
         agentId: params.agentId,
         sessionId: params.sessionId,
-        streamId: params.streamId,
+        streamId: streamIdStr,
         hostPath,
         metadata: { ...cached.metadata, cacheSource: cacheKey },
       });
 
       console.log(
-        `🗂️ [DesktopService] Seeded desktop stream ${params.streamId} with cached frame (${cacheKey})`
+        `🗂️ [DesktopService] Seeded desktop stream ${streamIdStr} with cached frame (${cacheKey})`
       );
       return true;
     } catch (error) {
@@ -1408,28 +1409,19 @@ export class DesktopService {
   }
 
   private buildWindowSessionId(windowId: number | string): string {
-    if (typeof windowId === 'string') {
-      return windowId.startsWith('window:') ? windowId : `window:${windowId}`;
-    }
-    return `window:${windowId}:0`;
+    // Window ID is just the CGWindowNumber as string
+    return String(windowId);
   }
 
   private resolveWindowNumericId(windowId: number | string | undefined): number | null {
+    // Window ID is just the CGWindowNumber
     if (typeof windowId === 'number' && Number.isFinite(windowId)) {
       return windowId;
     }
-
     if (typeof windowId === 'string') {
-      const match = windowId.match(/window:(\d+)/i);
-      if (match) {
-        const parsed = Number.parseInt(match[1], 10);
-        return Number.isFinite(parsed) ? parsed : null;
-      }
-
       const parsed = Number.parseInt(windowId, 10);
       return Number.isFinite(parsed) ? parsed : null;
     }
-
     return null;
   }
 
@@ -1710,7 +1702,8 @@ export class DesktopService {
       return null;
     }
 
-    const resourceId = params.streamId.split(':').pop();
+    const streamIdStr = String(params.streamId ?? '');
+    const resourceId = streamIdStr.split(':').pop();
     if (!resourceId) {
       console.warn('⚠️  [DesktopService] Invalid streamId - no resource ID found');
       return null;
@@ -1726,7 +1719,7 @@ export class DesktopService {
         : ['agents', params.agentId, 'sessions', params.sessionId, 'app', resourceId];
 
     const framesDir = this.storageManager.getFullFilePath(
-      [...baseSegments, 'live-stream', params.streamType, params.streamId],
+      [...baseSegments, 'live-stream', params.streamType, streamIdStr],
       { ensureDirectory: true }
     );
 
@@ -1829,7 +1822,7 @@ export class DesktopService {
     await this.publishDesktopFrame({
       agentId: params.agentId,
       sessionId: params.sessionId,
-      streamId: params.streamId,
+      streamId: streamIdStr,
       hostPath,
       metadata: metadataForPublish,
     });

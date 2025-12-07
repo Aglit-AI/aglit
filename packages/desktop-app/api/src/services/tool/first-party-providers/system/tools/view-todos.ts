@@ -83,7 +83,7 @@ Use this to check what tasks remain before calling p1_system_finalize_task.`;
             i => i.status === 'pending' || i.status === 'in_progress' || i.status === 'processing'
           );
         } else if (statusFilter === 'resolved') {
-          items = items.filter(i => i.status === 'completed' || i.status === 'not_possible');
+          items = items.filter(i => i.status === 'completed' || i.status === 'cancelled');
         } else {
           items = items.filter(i => i.status === statusFilter);
         }
@@ -98,7 +98,7 @@ Use this to check what tasks remain before calling p1_system_finalize_task.`;
         processing: '◔',
         in_progress: '◐',
         completed: '●',
-        not_possible: '✗',
+        cancelled: '✗',
       };
 
       const todoListText =
@@ -114,15 +114,18 @@ Use this to check what tasks remain before calling p1_system_finalize_task.`;
                 if (item.status === 'completed' && item.proof && includeProofs) {
                   const proofSummary = `Tool: ${item.proof.displayName || item.proof.toolName} (${item.proof.id})`;
                   line += `\n   Proof: ${proofSummary}`;
-                } else if (item.status === 'not_possible' && item.reasonNotPossible) {
-                  line += `\n   Reason: ${item.reasonNotPossible}`;
+                } else if (
+                  item.status === 'cancelled' &&
+                  (item.cancelledReason || item.reasonNotPossible)
+                ) {
+                  line += `\n   Reason: ${item.cancelledReason || item.reasonNotPossible}`;
                 }
 
                 return line;
               })
               .join('\n');
 
-      const summaryText = `\nSummary: ${summary.total} total | ${summary.pending} pending | ${summary.inProgress} in progress | ${summary.completed} completed | ${summary.notPossible} not possible`;
+      const summaryText = `\nSummary: ${summary.total} total | ${summary.pending} pending | ${summary.inProgress} in progress | ${summary.completed} completed | ${summary.cancelled} cancelled`;
 
       // Only check todo-type items for finalization
       const todoItems = items.filter(i => i.type === 'todo');
@@ -167,8 +170,15 @@ Use this to check what tasks remain before calling p1_system_finalize_task.`;
       formatted.notes = item.metadata.notes;
     }
 
-    if (item.status === 'not_possible' && item.reasonNotPossible) {
-      formatted.reasonNotPossible = item.reasonNotPossible;
+    if (item.status === 'cancelled') {
+      if (item.cancelledType) {
+        formatted.cancelledType = item.cancelledType;
+      }
+      if (item.cancelledReason || item.reasonNotPossible) {
+        formatted.cancelledReason = item.cancelledReason || item.reasonNotPossible;
+        // Keep for backwards compatibility
+        formatted.reasonNotPossible = item.cancelledReason || item.reasonNotPossible;
+      }
     }
 
     if (item.status === 'completed' && item.proof && includeProofs) {

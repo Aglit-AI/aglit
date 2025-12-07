@@ -17,8 +17,10 @@ import { inject, singleton } from 'tsyringe';
 import { BoundingBox, ImageAnnotator } from '../../../../utils/image-annotator';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
-import { sanitizeStreamId } from '../../../live-stream/stream-snapshot-service';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
+
+/** Sanitize a string for use in file paths/stream IDs */
+const sanitizeForPath = (value: string): string => value.replace(/[^a-zA-Z0-9_-]+/g, '_');
 
 @singleton()
 export class AssetProvider {
@@ -386,7 +388,7 @@ export class AssetProvider {
     }
 
     const timestamp = Date.now();
-    const sanitizedId = sanitizeStreamId(`${params.annotationId}-${params.annotatedAssetPath}`);
+    const sanitizedId = sanitizeForPath(`${params.annotationId}-${params.annotatedAssetPath}`);
     const streamId = `${sessionId}:asset:${sanitizedId}`;
     const frame: VisualFrame = {
       type: 'visual',

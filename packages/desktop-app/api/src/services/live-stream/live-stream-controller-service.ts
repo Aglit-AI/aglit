@@ -33,7 +33,6 @@ import type { JsDebugService } from '../core/js-debug-service';
 import type { TerminalService } from '../core/terminal/terminal-automation-service';
 import type { RemoteAccessService } from '../remote/remote-access-service';
 import { LiveStreamEventStore } from './live-stream-event-store';
-import { StreamSnapshotService } from './stream-snapshot-service';
 import { StreamStateRepository } from './stream-state-repository';
 
 type StreamStatus = 'running' | 'ended' | 'error';
@@ -402,26 +401,20 @@ export class LiveStreamControllerService implements LiveStreamController {
       }
       // Log when we're missing identity fields after resolution
       if (!event.appName || event.appName === 'App' || event.appName === 'Application') {
-        console.warn(
-          `⚠️ [LiveStreamController] Missing appName for stream, using fallback:`,
-          {
-            streamId: event.streamId,
-            appId: event.appId,
-            appName: event.appName,
-            resolvedAppName,
-          }
-        );
+        console.warn(`⚠️ [LiveStreamController] Missing appName for stream, using fallback:`, {
+          streamId: event.streamId,
+          appId: event.appId,
+          appName: event.appName,
+          resolvedAppName,
+        });
       }
       if (!event.windowName || event.windowName === 'Window') {
-        console.warn(
-          `⚠️ [LiveStreamController] Missing windowName for stream, using fallback:`,
-          {
-            streamId: event.streamId,
-            windowId: event.windowId,
-            windowName: event.windowName,
-            resolvedWindowName,
-          }
-        );
+        console.warn(`⚠️ [LiveStreamController] Missing windowName for stream, using fallback:`, {
+          streamId: event.streamId,
+          windowId: event.windowId,
+          windowName: event.windowName,
+          resolvedWindowName,
+        });
       }
       if (typeof resolvedIdentity.appIcon !== 'undefined') {
         event.appIcon = resolvedIdentity.appIcon;
@@ -454,18 +447,15 @@ export class LiveStreamControllerService implements LiveStreamController {
     event.windowId = event.windowId ?? fallbackIdentity.windowId;
     event.windowName = event.windowName ?? fallbackIdentity.windowName;
     if (usedFallbackAppName || usedFallbackWindowName) {
-      console.warn(
-        `⚠️ [LiveStreamController] Using fallback identity (no resolvedIdentity):`,
-        {
-          streamId: event.streamId,
-          inferredType,
-          usedFallbackAppName,
-          usedFallbackWindowName,
-          appName: event.appName,
-          windowName: event.windowName,
-          fallbackIdentity,
-        }
-      );
+      console.warn(`⚠️ [LiveStreamController] Using fallback identity (no resolvedIdentity):`, {
+        streamId: event.streamId,
+        inferredType,
+        usedFallbackAppName,
+        usedFallbackWindowName,
+        appName: event.appName,
+        windowName: event.windowName,
+        fallbackIdentity,
+      });
     }
     if (!event.appIcon) {
       if (event.appId === WELL_KNOWN_APP_IDS.TERMINAL) {
@@ -608,15 +598,11 @@ export class LiveStreamControllerService implements LiveStreamController {
 
     // Persist stream content immediately (with throttling to prevent excessive writes)
     if (finalEvent.streamId) {
-      // Determine stream type; prefer appId (canonical), fall back to type for legacy callers
+      // Determine stream type from appId
       const streamType: ManagedStreamType | null =
         normalizeManagedStreamType(
           finalEvent.appId ? getStreamTypeFromAppId(finalEvent.appId) : null
-        ) ??
-        (finalEvent.type === 'live_stream_action'
-          ? this.inferStreamType(finalEvent.streamId)
-          : null) ??
-        normalizeManagedStreamType(finalEvent.type as LiveStreamType | string | undefined);
+        ) ?? normalizeManagedStreamType(finalEvent.type as LiveStreamType | string | undefined);
 
       if (streamType === 'terminal') {
         await this.persistTerminalBacklogContinuously(agentId, sessionId, finalEvent.streamId);
@@ -1285,42 +1271,17 @@ export class LiveStreamControllerService implements LiveStreamController {
   }
 
   private normalizeWindowIdentifier(value: unknown): string[] {
-    const result = new Set<string>();
+    // Window ID is just the CGWindowNumber as string
     if (typeof value === 'number' && Number.isFinite(value)) {
-      const normalized = String(Math.trunc(value));
-      result.add(normalized);
-      result.add(`window:${normalized}:0`);
-      return Array.from(result);
+      return [String(Math.trunc(value))];
     }
-
     if (typeof value === 'string') {
       const trimmed = value.trim();
-      if (!trimmed) {
-        return [];
-      }
-      result.add(trimmed);
-      const match = trimmed.match(/window:(\d+)/i);
-      if (match) {
-        result.add(match[1]);
-      } else if (/^\d+$/.test(trimmed)) {
-        result.add(`window:${trimmed}:0`);
+      if (/^\d+$/.test(trimmed)) {
+        return [trimmed];
       }
     }
-
-    return Array.from(result);
-  }
-
-  private inferStreamType(streamId: string): ManagedStreamType {
-    if (streamId.includes(':app_')) {
-      return 'app';
-    }
-    if (streamId.includes(':desktop')) {
-      return 'desktop';
-    }
-    if (streamId.includes(':browser')) {
-      return 'browser';
-    }
-    return 'terminal';
+    return [];
   }
 
   private buildActionDescription(actionType: string, meta: Record<string, any>): string | null {
@@ -1751,9 +1712,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         if (exact) {
           return exact;
         }
-        return (
-          streams.find(stream => stream.appId?.toLowerCase() === appId.toLowerCase()) ?? null
-        );
+        return streams.find(stream => stream.appId?.toLowerCase() === appId.toLowerCase()) ?? null;
       }
       return null;
     };
@@ -2006,7 +1965,6 @@ export class LiveStreamControllerService implements LiveStreamController {
     _entry: any
   ): Promise<{ frameCount: number; framePaths: string[]; localPaths: string[] } | null> {
     try {
-      const sanitizedStreamId = StreamSnapshotService.sanitizeStreamId(streamId);
       const sourcePath = this.resolveBrowserFrameSourcePath(agentId, sessionId, streamId);
       if (!sourcePath) {
         console.warn(
@@ -2034,7 +1992,7 @@ export class LiveStreamControllerService implements LiveStreamController {
 
       // Create destination frames directory
       const destPath = this.storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', sessionId, 'live-streams', sanitizedStreamId, 'frames'],
+        ['agents', agentId, 'sessions', sessionId, 'live-streams', streamId, 'frames'],
         { ensureDirectory: true }
       );
 
@@ -2058,7 +2016,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         frameTimestampsForSnapshot[i] = timestampInMs;
 
         // Generate aglit-ai://session/ URL
-        const aglitSessionUrl = `aglit-ai://session/agents/${agentId}/sessions/${sessionId}/live-streams/${sanitizedStreamId}/frames/${destFilename}`;
+        const aglitSessionUrl = `aglit-ai://session/agents/${agentId}/sessions/${sessionId}/live-streams/${streamId}/frames/${destFilename}`;
         framePaths.push(aglitSessionUrl);
         localPaths.push(destFilePath);
       }
@@ -2306,14 +2264,13 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
 
     try {
-      const sanitizedStream = StreamSnapshotService.sanitizeStreamId(streamId) || 'terminal';
       const relativeDir = path.join('terminal-assets');
       const directory = this.storageManager.getFullFilePath(
         ['agents', agentId, 'sessions', sessionId, relativeDir],
         { ensureDirectory: true }
       );
 
-      const fileName = `${sanitizedStream}.ansi`;
+      const fileName = `${streamId}.ansi`;
       const filePath = path.join(directory, fileName);
       await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
 

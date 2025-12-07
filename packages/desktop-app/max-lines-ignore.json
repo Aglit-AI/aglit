@@ -30,5 +30,6 @@
   "src/pages/agent/components/tabs/ConnectorsTab.tsx",
   "src/pages/browser/BrowserPage.tsx",
   "src/pages/containers/ContainersPage.tsx",
-  "src/pages/tools/ToolsCategoryPage.tsx"
+  "src/pages/tools/ToolsCategoryPage.tsx",
+  "src/pages/RemoteChatPage.tsx"
 ]

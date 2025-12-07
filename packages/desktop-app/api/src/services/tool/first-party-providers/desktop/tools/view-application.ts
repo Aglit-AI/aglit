@@ -12,7 +12,11 @@ import {
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
-import { BaseDesktopTool, extractReasonFromArgs, formatAppStreamLabel } from '../../desktop/base-desktop-tool';
+import {
+  BaseDesktopTool,
+  extractReasonFromArgs,
+  formatAppStreamLabel,
+} from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 
 type WindowScreenshotCapture = Awaited<ReturnType<BaseDesktopTool['captureWindowScreenshot']>>;
@@ -432,10 +436,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
             });
           }
         } catch (error: any) {
-          console.warn(
-            `⚠️ [DesktopView] Failed to annotate live stream:`,
-            error?.message || error
-          );
+          console.warn(`⚠️ [DesktopView] Failed to annotate live stream:`, error?.message || error);
         }
       }
 
@@ -599,10 +600,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
           });
         }
       } catch (error: any) {
-        console.warn(
-          `⚠️ [DesktopView] Failed to annotate live stream:`,
-          error?.message || error
-        );
+        console.warn(`⚠️ [DesktopView] Failed to annotate live stream:`, error?.message || error);
       }
     }
 
@@ -664,16 +662,19 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
             return null;
           }
 
-          const { frame, stream, streamId: resolvedStreamId } =
-            await streamControllerService.getLatestVisualFrameForIdentity({
-              agentId,
-              sessionId,
-              appId: typeof entry.appId === 'string' ? entry.appId : 'desktop',
-              windowId: entry.windowId ?? undefined,
-              windowName: entry.windowName ?? undefined,
-              streamId,
-              streamType: entry.streamType ?? 'desktop',
-            });
+          const {
+            frame,
+            stream,
+            streamId: resolvedStreamId,
+          } = await streamControllerService.getLatestVisualFrameForIdentity({
+            agentId,
+            sessionId,
+            appId: typeof entry.appId === 'string' ? entry.appId : 'desktop',
+            windowId: entry.windowId ?? undefined,
+            windowName: entry.windowName ?? undefined,
+            streamId,
+            streamType: entry.streamType ?? 'desktop',
+          });
 
           if (!frame?.path) {
             return null;
@@ -710,7 +711,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
 
           const metadataRecord: Record<string, unknown> | null =
             stream && typeof stream === 'object'
-              ? ((stream as unknown) as Record<string, unknown>)
+              ? (stream as unknown as Record<string, unknown>)
               : entry && typeof entry === 'object'
                 ? (entry as Record<string, unknown>)
                 : null;
@@ -869,10 +870,10 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
     try {
       const liveStreamStateService =
         container.resolve<StreamStateRepository>(StreamStateRepository);
-      const targets = windows.length > 0 ? windows : [{ id: 'window:0:0' }];
+      if (windows.length === 0) return;
 
-      for (const window of targets) {
-        const windowId = typeof window.id === 'string' ? window.id : `window:${window.id}:0`;
+      for (const window of windows) {
+        const windowId = String(window.id);
         const streamId = deriveDesktopStreamId(context.sessionId, {
           metadata: { desktopAppleBundleId: appId, windowId },
         });

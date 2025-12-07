@@ -103,7 +103,7 @@ The todos are visible to the user and must all be marked as done (with proof) or
         pending: allItems.filter(i => i.status === 'pending').length,
         inProgress: allItems.filter(i => i.status === 'in_progress').length,
         completed: allItems.filter(i => i.status === 'completed').length,
-        notPossible: allItems.filter(i => i.status === 'not_possible').length,
+        cancelled: allItems.filter(i => i.status === 'cancelled').length,
       };
 
       return this.createSuccessResult(
@@ -112,7 +112,7 @@ The todos are visible to the user and must all be marked as done (with proof) or
           addedItems: addedItems.map(i => ({ id: i.id, content: i.content })),
           summary,
         },
-        `Added ${addedItems.length} todo(s):\n${addedList}\n\nTotal todos: ${summary.total} (${summary.pending} pending, ${summary.inProgress} in progress, ${summary.completed} completed, ${summary.notPossible} not possible)`
+        `Added ${addedItems.length} todo(s):\n${addedList}\n\nTotal todos: ${summary.total} (${summary.pending} pending, ${summary.inProgress} in progress, ${summary.completed} completed, ${summary.cancelled} cancelled)`
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);

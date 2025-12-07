@@ -7,7 +7,6 @@ import type { LiveStream, LiveStreamType, ToolAnnotation } from '@aglit-ai/types
 import { getStreamTypeFromAppId } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { RemoteAccessService, StreamSnapshotUpdates } from '../remote/remote-access-service';
-import { StreamSnapshotService } from './stream-snapshot-service';
 
 interface FileStreamHistoryEntry {
   id: string;
@@ -31,8 +30,8 @@ const normalizeTerminalStreamKey = (value: string): string => {
   if (!value || typeof value !== 'string') {
     return 'terminal';
   }
-  const sanitized = StreamSnapshotService.sanitizeStreamId(value.trim());
-  return sanitized || 'terminal';
+  // IDs are already safe (CGWindowNumbers or terminal UUIDs)
+  return value.trim() || 'terminal';
 };
 
 interface PersistFrameResult {
@@ -171,11 +170,10 @@ export class StreamStateRepository {
         );
         uriBase = `aglit-ai://session/agents/${agent}/sessions/${session}/${appId}/${resourceId}/live-stream/${appId}/${encodeURIComponent(streamId)}`;
       } else {
-        // Browser: {session}/live-streams/{sanitizedId}/frames/
-        const sanitized = StreamSnapshotService.sanitizeStreamId(streamId);
+        // Browser: {session}/live-streams/{streamId}/frames/
         const { baseDir } = this.getStatePaths(agent, session);
-        framesDir = path.join(baseDir, sanitized, 'frames');
-        uriBase = `aglit-ai://session/agents/${agent}/sessions/${session}/live-streams/${sanitized}/frames`;
+        framesDir = path.join(baseDir, streamId, 'frames');
+        uriBase = `aglit-ai://session/agents/${agent}/sessions/${session}/live-streams/${streamId}/frames`;
       }
 
       if (!fs.existsSync(framesDir)) return null;
@@ -352,8 +350,7 @@ export class StreamStateRepository {
         typeof nextValue === 'undefined' ||
         nextValue === '' ||
         (treatNullAsPlaceholder && nextValue === null) ||
-        (typeof nextValue === 'string' &&
-          placeholderValues.includes(nextValue));
+        (typeof nextValue === 'string' && placeholderValues.includes(nextValue));
 
       const hasMeaningfulCurrent = this.hasMeaningfulIdentityValue(
         current?.[key],
@@ -379,22 +376,19 @@ export class StreamStateRepository {
         return;
       }
       const nextValue = sanitized[key];
-      const normalizedIcon =
-        typeof nextValue === 'string' ? nextValue.trim() : nextValue ?? null;
+      const normalizedIcon = typeof nextValue === 'string' ? nextValue.trim() : (nextValue ?? null);
       const currentValue = current?.[key];
       const hasMeaningfulCurrent =
         typeof currentValue === 'string' && currentValue.trim().length > 0;
       const isPlaceholder =
-        normalizedIcon === null ||
-        normalizedIcon === '' ||
-        typeof normalizedIcon === 'undefined';
+        normalizedIcon === null || normalizedIcon === '' || typeof normalizedIcon === 'undefined';
 
       if (isPlaceholder && hasMeaningfulCurrent) {
         delete sanitized[key];
         return;
       }
       sanitized[key] =
-        typeof normalizedIcon === 'string' ? normalizedIcon : normalizedIcon ?? null;
+        typeof normalizedIcon === 'string' ? normalizedIcon : (normalizedIcon ?? null);
     };
 
     cleanStringField('appId', ['unknown-app']);
@@ -584,9 +578,7 @@ export class StreamStateRepository {
       const iconUpdates = Object.prototype.hasOwnProperty.call(update, 'appIcon')
         ? this.sanitizeIdentityUpdates(existing, { appIcon: update.appIcon })
         : null;
-      const normalizeIconValue = (
-        value: string | null | undefined
-      ): string | null | undefined => {
+      const normalizeIconValue = (value: string | null | undefined): string | null | undefined => {
         if (typeof value === 'string') {
           const trimmed = value.trim();
           return trimmed.length > 0 ? trimmed : null;
@@ -677,7 +669,7 @@ export class StreamStateRepository {
       const timestamp =
         typeof update.timestamp === 'number' && Number.isFinite(update.timestamp)
           ? update.timestamp
-          : existing.timestamp ?? now;
+          : (existing.timestamp ?? now);
 
       const existingAnnotations = Array.isArray(existing.annotations)
         ? (existing.annotations as ToolAnnotation[])
@@ -698,7 +690,7 @@ export class StreamStateRepository {
         incomingLatestAnnotationTimestamp ??
         (lastAnnotation && typeof lastAnnotation.timestamp === 'number'
           ? lastAnnotation.timestamp
-          : existing.latestAnnotationTimestamp ?? null);
+          : (existing.latestAnnotationTimestamp ?? null));
 
       const next: LiveStream = {
         streamId: normalizedStreamId,
@@ -868,9 +860,8 @@ export class StreamStateRepository {
       }
       const extension = this.formatToExtension(format);
       const mimeType = this.formatToMimeType(format);
-      const sanitized = StreamSnapshotService.sanitizeStreamId(streamId);
       const { baseDir } = this.getStatePaths(agent, session);
-      const streamDir = path.join(baseDir, sanitized);
+      const streamDir = path.join(baseDir, streamId);
       const framesDir = path.join(streamDir, 'frames');
 
       // Use index-based frame naming for FFmpeg compatibility
@@ -899,7 +890,7 @@ export class StreamStateRepository {
           );
         }
       );
-      const sessionUri = `aglit-ai://session/agents/${agent}/sessions/${session}/live-streams/${sanitized}/frames/${frameFileName}`;
+      const sessionUri = `aglit-ai://session/agents/${agent}/sessions/${session}/live-streams/${streamId}/frames/${frameFileName}`;
       return { path: sessionUri, mimeType, localPath: assetPath };
     } catch (error) {
       console.warn(
@@ -997,9 +988,8 @@ export class StreamStateRepository {
    * Wait for all pending frame writes for a specific stream to complete
    */
   async waitForPendingFrameWrites(agent: string, session: string, streamId: string): Promise<void> {
-    const sanitized = StreamSnapshotService.sanitizeStreamId(streamId);
     const { baseDir } = this.getStatePaths(agent, session);
-    const framesDir = path.join(baseDir, sanitized, 'frames');
+    const framesDir = path.join(baseDir, streamId, 'frames');
 
     // Find all pending frame write promises for this stream
     const pendingPromises: Promise<unknown>[] = [];
@@ -1031,9 +1021,8 @@ export class StreamStateRepository {
     streamId: string
   ): Array<{ path: string; localPath: string; index: number; timestamp: number }> {
     try {
-      const sanitized = StreamSnapshotService.sanitizeStreamId(streamId);
       const { baseDir } = this.getStatePaths(agent, session);
-      const framesDir = path.join(baseDir, sanitized, 'frames');
+      const framesDir = path.join(baseDir, streamId, 'frames');
 
       if (!fs.existsSync(framesDir)) {
         return [];
@@ -1049,7 +1038,7 @@ export class StreamStateRepository {
           const match = entry.name.match(/frame-(\d+)\./);
           const index = match ? Number.parseInt(match[1], 10) : -1;
           const localPath = path.join(framesDir, entry.name);
-          const sessionUri = `aglit-ai://session/agents/${agent}/sessions/${session}/live-streams/${sanitized}/frames/${entry.name}`;
+          const sessionUri = `aglit-ai://session/agents/${agent}/sessions/${session}/live-streams/${streamId}/frames/${entry.name}`;
 
           // Get timestamp from metadata, fallback to file modification time
           let timestamp = timestampMetadata[String(index)];

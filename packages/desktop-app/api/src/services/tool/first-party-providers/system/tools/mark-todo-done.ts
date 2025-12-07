@@ -22,17 +22,19 @@ export class MarkTodoDoneTool extends BaseTool {
   }
 
   get description(): string {
-    return `Mark a todo item as completed with proof, or as not possible with a reason.
+    return `Mark a todo item as completed with proof, or as cancelled with a reason.
 
 To mark as COMPLETED, provide proofViaTool with a reference to a tool execution that proves the task was done. The tool execution contains any frames/screenshots captured during execution.
 
-To mark as NOT POSSIBLE, provide reasonCannotBeDone with an explanation of why the task cannot be completed.
+IMPORTANT: For the best proof of completion, prefer visual tools (browser interactions, screenshots, screen captures with annotations) over terminal/text-based tools. A screenshot clearly showing the completed work is ideal evidence.
+
+To mark as CANCELLED, provide reasonCannotBeDone with an explanation of why the task cannot be completed.
 
 All todos must be resolved before the session can be finalized.`;
   }
 
   get shortDescription(): string {
-    return 'Mark a todo as done with proof or as not possible';
+    return 'Mark a todo as done with proof or as cancelled';
   }
 
   get categories(): string[] {
@@ -134,7 +136,7 @@ All todos must be resolved before the session can be finalized.`;
       }
 
       // Already resolved?
-      if (existingTodo.status === 'completed' || existingTodo.status === 'not_possible') {
+      if (existingTodo.status === 'completed' || existingTodo.status === 'cancelled') {
         return this.createErrorResult(
           `Todo '${todoId}' is already ${existingTodo.status}. Cannot update resolved todos.`
         );

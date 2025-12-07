@@ -1762,7 +1762,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const handleViewProof = useCallback(
     (proof: SessionTodoProof) => {
       console.log('[ChatDialog] handleViewProof called with proof:', proof);
-      console.log('[ChatDialog] toolExecutions count:', currentSession?.toolExecutions?.length ?? 0);
+      console.log(
+        '[ChatDialog] toolExecutions count:',
+        currentSession?.toolExecutions?.length ?? 0
+      );
       const execution = currentSession?.toolExecutions?.find(e => e.id === proof.id);
       console.log('[ChatDialog] Found execution:', execution?.id ?? 'NOT FOUND');
       if (execution) {
@@ -1904,7 +1907,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     } finally {
       setCloseResourcesLoading(false);
     }
-  }, [abortStreaming, currentSession?.agentId, currentSession?.id, agent?.id, agentId, sessionId, showError]);
+  }, [
+    abortStreaming,
+    currentSession?.agentId,
+    currentSession?.id,
+    agent?.id,
+    agentId,
+    sessionId,
+    showError,
+  ]);
 
   const handleSaveChatTitle = useCallback(
     async (newTitle: string) => {
@@ -1968,7 +1979,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (enabled && pendingToolApproval) {
           console.log(
             '🤖 [ChatDialog] Agent mode enabled with pending approval, auto-approving:',
-            pendingToolApproval.tool?.displayName || pendingToolApproval.tool?.name || pendingToolApproval.id
+            pendingToolApproval.tool?.displayName ||
+              pendingToolApproval.tool?.name ||
+              pendingToolApproval.id
           );
           void handleApproveTool(pendingToolApproval.id);
         }
@@ -2412,8 +2425,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const sessionBaseIds = new Map<string, typeof dedupedStreams>();
     for (const stream of dedupedStreams) {
       // Extract session base (everything before the first colon suffix like :app, :desktop, etc.)
-      const colonIdx = stream.streamId.indexOf(':');
-      const sessionBase = colonIdx > 0 ? stream.streamId.slice(0, colonIdx) : stream.streamId;
+      const streamIdStr = String(stream.streamId ?? '');
+      const colonIdx = streamIdStr.indexOf(':');
+      const sessionBase = colonIdx > 0 ? streamIdStr.slice(0, colonIdx) : streamIdStr;
       if (!sessionBaseIds.has(sessionBase)) {
         sessionBaseIds.set(sessionBase, []);
       }
@@ -3329,7 +3343,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         streamId: resolvedStreamId,
       };
     }
-    const frameSrc = resolveSessionAssetSrc([frame.path]) ?? frame.path;
+    // Don't use .ansi files as image sources - they're text files
+    const isTerminalAsset = frame.path?.toLowerCase().endsWith('.ansi');
+    const frameSrc = isTerminalAsset ? null : (resolveSessionAssetSrc([frame.path]) ?? frame.path);
     const overlay = isClickToolIdentifier(normalizedToolId)
       ? (computeClickOverlay(args, frame) ?? deriveOverlayFromAnnotations(stream, frame))
       : null;
@@ -3497,9 +3513,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               )}
             </div>
             {proofToolExecution.duration != null && (
-              <span className="text-xs text-slate-500">
-                {proofToolExecution.duration}ms
-              </span>
+              <span className="text-xs text-slate-500">{proofToolExecution.duration}ms</span>
             )}
           </div>
         </div>

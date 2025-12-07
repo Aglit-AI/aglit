@@ -9,6 +9,7 @@ import {
   DEFAULT_TERMINAL_ALLOWED_WRITE_DIRECTORIES,
   MANAGED_TERMINAL_PROFILE_DEFINITIONS,
   ManagedTerminalProfileDefinition,
+  TerminalProfileMetadataDefinition,
   TerminalSecuritySettingsDefinition,
 } from './defaults';
 
@@ -34,6 +35,7 @@ export interface TerminalProfile {
     metadata?: {
       managed?: boolean;
       slug?: string;
+      categories?: string[];
     };
     // Future extensibility for profile-specific settings
     [key: string]: any;
@@ -87,6 +89,25 @@ export class TerminalProfileService extends BaseProfileService<TerminalProfileRe
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     super();
     void this.ensureInitialized();
+  }
+
+  /**
+   * Reserved categories that can only be used by managed/system profiles.
+   */
+  private static readonly RESERVED_CATEGORIES = ['System'];
+
+  /**
+   * Strip reserved categories from a categories array.
+   * Used to prevent user-created or imported profiles from using system-only categories.
+   */
+  private stripReservedCategories(categories?: string[]): string[] | undefined {
+    if (!Array.isArray(categories)) {
+      return undefined;
+    }
+    const filtered = categories.filter(
+      cat => !TerminalProfileService.RESERVED_CATEGORIES.includes(cat)
+    );
+    return filtered.length > 0 ? filtered : undefined;
   }
 
   private async ensureInitialized(): Promise<void> {
@@ -398,6 +419,13 @@ export class TerminalProfileService extends BaseProfileService<TerminalProfileRe
         profile.settings.securitySettings.networkAccess ?? 'proxy';
     }
 
+    // Strip reserved categories from user-created profiles
+    if (profile.settings?.metadata?.categories) {
+      profile.settings.metadata.categories = this.stripReservedCategories(
+        profile.settings.metadata.categories
+      );
+    }
+
     await this.saveProfile(profile);
     this.profiles.set(profileId, profile);
 
@@ -530,6 +558,13 @@ export class TerminalProfileService extends BaseProfileService<TerminalProfileRe
       );
       profile.settings.securitySettings.networkAccess =
         profile.settings.securitySettings.networkAccess ?? 'proxy';
+    }
+
+    // Strip reserved categories from user-updated profiles
+    if (profile.settings?.metadata?.categories) {
+      profile.settings.metadata.categories = this.stripReservedCategories(
+        profile.settings.metadata.categories
+      );
     }
 
     profile.version = (profile.version ?? 1) + 1;
@@ -672,15 +707,22 @@ export class TerminalProfileService extends BaseProfileService<TerminalProfileRe
     );
     securitySettings.networkAccess = securitySettings.networkAccess ?? 'proxy';
 
+    const definitionMetadata = definition.metadata || {};
+
     if (existingById) {
       const existingSecurity = existingById.settings?.securitySettings || {};
       const definitionSecurity = securitySettings;
       const metadata = existingById.settings?.metadata || {};
+      const existingCategories = Array.isArray(metadata.categories) ? metadata.categories : [];
+      const definitionCategories = Array.isArray(definitionMetadata.categories)
+        ? definitionMetadata.categories
+        : [];
       const needsUpdate =
         existingById.name !== definition.name ||
         existingById.description !== definition.description ||
         metadata.slug !== definition.slug ||
         metadata.managed !== true ||
+        JSON.stringify(existingCategories) !== JSON.stringify(definitionCategories) ||
         existingSecurity.shell !== definitionSecurity.shell ||
         existingSecurity.timeoutSeconds !== definitionSecurity.timeoutSeconds ||
         existingSecurity.maxProcesses !== definitionSecurity.maxProcesses ||
@@ -700,6 +742,19 @@ export class TerminalProfileService extends BaseProfileService<TerminalProfileRe
       }
     }
 
+    // Build merged metadata, including categories from definition
+    const mergedMetadata: TerminalProfileMetadataDefinition & Record<string, unknown> = {
+      ...(baseProfile?.settings?.metadata || {}),
+      ...definitionMetadata,
+      managed: true,
+      slug: definition.slug,
+    };
+
+    // Ensure categories from definition are preserved
+    if (Array.isArray(definitionMetadata.categories) && definitionMetadata.categories.length > 0) {
+      mergedMetadata.categories = definitionMetadata.categories;
+    }
+
     const managedProfile: TerminalProfile = {
       id: definition.id,
       name: definition.name,
@@ -713,11 +768,7 @@ export class TerminalProfileService extends BaseProfileService<TerminalProfileRe
       settings: {
         ...(baseProfile?.settings || {}),
         securitySettings,
-        metadata: {
-          ...(baseProfile?.settings?.metadata || {}),
-          managed: true,
-          slug: definition.slug,
-        },
+        metadata: mergedMetadata,
       },
     };
 
