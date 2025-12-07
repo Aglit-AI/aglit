@@ -8,7 +8,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 /**
- * Plugin to serve store.html instead of index.html for SPA routing
+ * Plugin to serve store.html instead of index.html for SPA routing (dev server)
+ * and rename store.html to index.html after build (for Cloudflare Pages)
  */
 function storeHtmlPlugin(): Plugin {
   return {
@@ -25,6 +26,16 @@ function storeHtmlPlugin(): Plugin {
         }
         next();
       });
+    },
+    closeBundle() {
+      // After build, rename store.html to index.html for Cloudflare Pages
+      const outDir = resolve(__dirname, 'dist-store');
+      const storeHtml = resolve(outDir, 'store.html');
+      const indexHtml = resolve(outDir, 'index.html');
+      if (fs.existsSync(storeHtml)) {
+        fs.renameSync(storeHtml, indexHtml);
+        console.log('Renamed store.html to index.html for Cloudflare Pages');
+      }
     },
   };
 }

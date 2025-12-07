@@ -9,36 +9,69 @@ const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
 
+function parseEnvFile(filePath) {
+  const vars = {};
+  if (fs.existsSync(filePath)) {
+    const content = fs.readFileSync(filePath, 'utf8');
+    content.split('\n').forEach(line => {
+      const match = line.match(/^([^=:#]+)=(.*)$/);
+      if (match) {
+        const key = match[1].trim();
+        const value = match[2].trim();
+        vars[key] = value;
+      }
+    });
+  }
+  return vars;
+}
+
 function loadEnvFile() {
   if (process.env.SKIP_CODE_SIGNING === '1') {
     console.log('⚠️  SKIP_CODE_SIGNING=1 - skipping code signing configuration');
     return;
   }
 
-  // Try .env.development first, then .env.production
-  let envPath = path.join(__dirname, '..', '.env.development');
-  let envName = '.env.development';
+  const envVars = {};
+  const loadedFiles = [];
 
-  if (!fs.existsSync(envPath)) {
-    envPath = path.join(__dirname, '..', '.env.production');
-    envName = '.env.production';
+  // 1. Load .env.shared first (contains APPLE_TEAM_ID, CSC_NAME, etc.)
+  const sharedPath = path.join(__dirname, '..', '..', '..', '.env.shared');
+  if (fs.existsSync(sharedPath)) {
+    Object.assign(envVars, parseEnvFile(sharedPath));
+    loadedFiles.push('.env.shared');
   }
 
-  if (fs.existsSync(envPath)) {
-    console.log(`🔐 Loading code signing configuration from ${envName}`);
+  // 2. Load root .env.development or .env.production (contains APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD)
+  let rootEnvPath = path.join(__dirname, '..', '..', '..', '.env.development');
+  let rootEnvName = '.env.development';
+  if (!fs.existsSync(rootEnvPath)) {
+    rootEnvPath = path.join(__dirname, '..', '..', '..', '.env.production');
+    rootEnvName = '.env.production';
+  }
+  if (fs.existsSync(rootEnvPath)) {
+    Object.assign(envVars, parseEnvFile(rootEnvPath));
+    loadedFiles.push(`root ${rootEnvName}`);
+  }
 
-    const envContent = fs.readFileSync(envPath, 'utf8');
-    const envVars = {};
+  // 3. Load local .env.development or .env.production (overrides)
+  let localEnvPath = path.join(__dirname, '..', '.env.development');
+  let localEnvName = '.env.development';
+  if (!fs.existsSync(localEnvPath)) {
+    localEnvPath = path.join(__dirname, '..', '.env.production');
+    localEnvName = '.env.production';
+  }
+  if (fs.existsSync(localEnvPath)) {
+    Object.assign(envVars, parseEnvFile(localEnvPath));
+    loadedFiles.push(`local ${localEnvName}`);
+  }
 
-    envContent.split('\n').forEach(line => {
-      const match = line.match(/^([^=:#]+)=(.*)$/);
-      if (match) {
-        const key = match[1].trim();
-        const value = match[2].trim();
-        envVars[key] = value;
-        process.env[key] = value;
-      }
-    });
+  if (loadedFiles.length > 0) {
+    console.log(`🔐 Loading code signing configuration from: ${loadedFiles.join(', ')}`);
+
+    // Apply all loaded variables to process.env
+    for (const [key, value] of Object.entries(envVars)) {
+      process.env[key] = value;
+    }
 
     // Show which signing variables are set
     const signingVars = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID', 'CSC_NAME'];
@@ -53,10 +86,11 @@ function loadEnvFile() {
       console.log('✅ Notarization credentials loaded');
     } else {
       console.warn('⚠️  Incomplete notarization credentials');
+      console.warn('   Missing:', signingVars.filter(v => !envVars[v]).join(', '));
     }
   } else {
     console.log(
-      '⚠️  No .env.development or .env.production file found - building without code signing'
+      '⚠️  No .env files found - building without code signing'
     );
     console.log(
       '   To enable code signing, create .env.development (see .env.development.example)'

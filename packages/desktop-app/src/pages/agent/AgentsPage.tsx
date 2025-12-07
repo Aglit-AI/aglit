@@ -413,6 +413,8 @@ interface PublishingTabContentProps {
   onOpenPublicChatUrl: () => void;
   copiedPublicChatUrl: boolean;
   agentId?: string | null;
+  // Local publish state with URLs and public agent ID
+  localPublishState?: { shareUrl?: string; pageUrl?: string; publicAgentId?: string } | null;
   // Connectors props
   item: Agent;
   onLaunchAgent: (agentId: string, message?: string) => void;
@@ -431,6 +433,7 @@ const PublishingTabContent = ({
   onOpenPublicChatUrl,
   copiedPublicChatUrl,
   agentId,
+  localPublishState,
   item,
   onLaunchAgent,
 }: PublishingTabContentProps) => (
@@ -447,6 +450,7 @@ const PublishingTabContent = ({
     onOpenPublicChatUrl={onOpenPublicChatUrl}
     copiedPublicChatUrl={copiedPublicChatUrl}
     agentId={agentId}
+    localPublishState={localPublishState}
     agent={item as any}
     onLaunchAgent={onLaunchAgent}
   />
@@ -795,11 +799,21 @@ export function AgentsPage() {
       }, 250);
     };
 
+    const handleNavigateAgent = (event: Event) => {
+      const customEvent = event as CustomEvent<{ agentId: string }>;
+      const { agentId } = customEvent.detail;
+      if (agentId) {
+        setCurrentAgent(agentId);
+      }
+    };
+
     window.addEventListener('builder:agents-updated', handleAgentsUpdated);
+    window.addEventListener('chat-dialog:navigate-agent', handleNavigateAgent);
     return () => {
       window.removeEventListener('builder:agents-updated', handleAgentsUpdated);
+      window.removeEventListener('chat-dialog:navigate-agent', handleNavigateAgent);
     };
-  }, [refetchAgents]);
+  }, [refetchAgents, setCurrentAgent]);
   const [toolIdToAgentSpecificToolContext, settoolIdToAgentSpecificToolContext] = useState<
     Partial<Record<string, AgentToolContext>>
   >({});
@@ -944,7 +958,9 @@ export function AgentsPage() {
   const [importUrl, setImportUrl] = useState('');
   const [isLocalPublishLoading, setIsLocalPublishLoading] = useState(false);
   const [isLocalUnpublishLoading, setIsLocalUnpublishLoading] = useState(false);
-  const [localPublishStates, setLocalPublishStates] = useState<Record<string, boolean>>({});
+  const [localPublishStates, setLocalPublishStates] = useState<
+    Record<string, { shareUrl?: string; pageUrl?: string; publicAgentId?: string } | null>
+  >({});
 
   // Get the agent store URL from environment
   const agentStoreUrl = import.meta.env.VITE_AGENT_STORE_URL || 'https://store.aglit.ai';
@@ -1246,25 +1262,22 @@ export function AgentsPage() {
         success: boolean;
         shareUrl?: string;
         pageUrl?: string;
+        publicAgentId?: string;
+        localAgentId?: string;
         userId?: string;
       }>({
         method: 'POST',
         path: `/agents/${current.id}/publish/local`,
       });
 
-      const shareUrl = response?.shareUrl ?? null;
-      const pageUrl = response?.pageUrl ?? null;
-      toast.success(
-        pageUrl
-          ? `Agent published!\n\nView page: ${pageUrl}\n\nDownload: ${shareUrl}`
-          : shareUrl
-            ? `Agent published. Share this download link:\n${shareUrl}`
-            : 'Agent published for download.'
-      );
+      const shareUrl = response?.shareUrl ?? undefined;
+      const pageUrl = response?.pageUrl ?? undefined;
+      const publicAgentId = response?.publicAgentId ?? undefined;
+      toast.success('Agent published successfully.');
       if (agentId) {
         setLocalPublishStates(prev => ({
           ...prev,
-          [agentId]: true,
+          [agentId]: { shareUrl, pageUrl, publicAgentId },
         }));
       }
     } catch (error) {
@@ -1289,18 +1302,26 @@ export function AgentsPage() {
       return;
     }
     const agentId = current.id;
+    const publishState = localPublishStates[agentId];
+    const publicAgentId = publishState?.publicAgentId;
+
+    if (!publicAgentId) {
+      toast.error('No published agent found to unpublish.');
+      return;
+    }
 
     setIsLocalUnpublishLoading(true);
     try {
       await api.call({
         method: 'DELETE',
         path: `/agents/${current.id}/publish/local`,
+        body: { publicAgentId },
       });
       toast.success('Agent unpublished.');
       if (agentId) {
         setLocalPublishStates(prev => ({
           ...prev,
-          [agentId]: false,
+          [agentId]: null,
         }));
       }
     } catch (error) {
@@ -1310,7 +1331,7 @@ export function AgentsPage() {
     } finally {
       setIsLocalUnpublishLoading(false);
     }
-  }, [current, isSystemAgent, toast, setLocalPublishStates]);
+  }, [current, isSystemAgent, toast, setLocalPublishStates, localPublishStates]);
 
   const canPublishLocalAgent = Boolean(current && !isSystemAgent);
   const hasLocalAgentPublish = current?.id ? Boolean(localPublishStates[current.id]) : false;
@@ -2719,6 +2740,7 @@ export function AgentsPage() {
           onOpenPublicChatUrl: handleOpenUrl,
           copiedPublicChatUrl: copiedUrl,
           agentId: current?.id ?? null,
+          localPublishState: current?.id ? localPublishStates[current.id] : null,
           onLaunchAgent: handleLaunchAgent,
         },
       },
@@ -2793,6 +2815,7 @@ export function AgentsPage() {
       handleCopyUrl,
       handleOpenUrl,
       copiedUrl,
+      localPublishStates,
     ]
   );
 

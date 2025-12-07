@@ -4546,10 +4546,13 @@ function setupAutoUpdaterHandlers() {
 
   // Install update and restart
   ipcMain.handle('updater:install-update', async () => {
+    console.log('📥 [IPC] updater:install-update called');
     try {
       if (!autoUpdaterService) {
+        console.error('❌ [IPC] Auto-updater service not available');
         return { success: false, error: 'Auto-updater service not available' };
       }
+      console.log('📥 [IPC] Calling autoUpdaterService.installUpdate()...');
       autoUpdaterService.installUpdate();
       return { success: true };
     } catch (error) {

@@ -13,8 +13,13 @@ import {
   MANAGED_TERMINAL_PROFILES,
   getProviderLogoFile,
 } from '@aglit-ai/types';
+import {
+  BrowserSecurityCard,
+  DesktopAppSecurityCard,
+  TerminalSecurityCard,
+} from '@aglit-ai/shared-ui';
 import { Switch } from '@headlessui/react';
-import { Bot, Download, Globe, Monitor, Shield, Terminal } from 'lucide-react';
+import { Bot, Download, Shield } from 'lucide-react';
 
 import { getAssetPath } from '../../../utils/assets';
 import { Dialog } from '../../Dialog';
@@ -76,10 +81,28 @@ export interface SessionConfigSummary {
   agentName: string | null;
 }
 
+/** Full profile data for security display */
+export interface ProfileSecurityData {
+  id?: string;
+  name?: string;
+  description?: string;
+  allowedOrigins?: string[];
+  allowedCommands?: string[];
+  allowedReadDirectories?: string[];
+  allowedWriteDirectories?: string[];
+  allowedAppIds?: string[];
+}
+
 interface SessionProfilesSummary {
   browserProfileId?: string;
   terminalProfileId?: string;
   desktopAppProfileId?: string;
+  /** Full browser profile data (when available) */
+  browserProfile?: ProfileSecurityData;
+  /** Full terminal profile data (when available) */
+  terminalProfile?: ProfileSecurityData;
+  /** Full desktop app profile data (when available) */
+  desktopAppProfile?: ProfileSecurityData;
 }
 
 interface ChatSessionSettingsDialogProps {
@@ -332,8 +355,8 @@ export function ChatSessionSettingsDialog({
         {/* Session ID row */}
         <div className="flex items-center justify-between gap-2 px-3 py-2">
           <span className="text-slate-400 shrink-0">Session ID</span>
-          <div className="flex items-center gap-1">
-            <code className="font-mono text-xs text-slate-100 truncate max-w-[200px]">
+          <div className="flex items-center gap-1 min-w-0">
+            <code className="font-mono text-xs text-slate-100 truncate sm:truncate-none sm:whitespace-nowrap">
               {displaySessionId}
             </code>
             <button
@@ -378,9 +401,29 @@ export function ChatSessionSettingsDialog({
   );
 
   const renderSecurityTab = () => {
-    const browserProfile = getBrowserProfileSettings(sessionProfiles.browserProfileId);
-    const terminalProfile = getTerminalProfileSettings(sessionProfiles.terminalProfileId);
-    const desktopAppProfile = getDesktopAppProfileSettings(sessionProfiles.desktopAppProfileId);
+    // Use full profile data if available, otherwise fall back to managed profile lookup
+    const browserProfileDef = getBrowserProfileSettings(sessionProfiles.browserProfileId);
+    const terminalProfileDef = getTerminalProfileSettings(sessionProfiles.terminalProfileId);
+    const desktopAppProfileDef = getDesktopAppProfileSettings(sessionProfiles.desktopAppProfileId);
+
+    // Merge full profile data with managed profile definitions (full data takes precedence)
+    const browserData = sessionProfiles.browserProfile ?? {
+      name: browserProfileDef?.name,
+      description: browserProfileDef?.description,
+      allowedOrigins: browserProfileDef?.settings.securitySettings?.allowedOrigins,
+    };
+    const terminalData = sessionProfiles.terminalProfile ?? {
+      name: terminalProfileDef?.name,
+      description: terminalProfileDef?.description,
+      allowedCommands: (terminalProfileDef?.settings.securitySettings as any)?.allowedCommands,
+      allowedReadDirectories: (terminalProfileDef?.settings.securitySettings as any)?.allowedReadDirectories,
+      allowedWriteDirectories: (terminalProfileDef?.settings.securitySettings as any)?.allowedWriteDirectories,
+    };
+    const desktopAppData = sessionProfiles.desktopAppProfile ?? {
+      name: desktopAppProfileDef?.name,
+      description: desktopAppProfileDef?.description,
+      allowedAppIds: desktopAppProfileDef?.settings.securitySettings.allowedAppIds,
+    };
 
     return (
       <div className="space-y-4 text-sm text-slate-200">
@@ -391,159 +434,31 @@ export function ChatSessionSettingsDialog({
         </div>
 
         <div className="space-y-3">
-          {/* Browser Profile - always shown */}
-          <div className="rounded-lg border border-slate-700/50 bg-slate-800/30 p-4">
-            <div className="flex items-center gap-2 mb-2">
-              <Globe className="h-5 w-5 text-blue-400" />
-              <span className="text-sm font-medium text-white">Browser</span>
-              {browserProfile && (
-                <span className="ml-auto text-xs text-slate-500">{browserProfile.name}</span>
-              )}
-            </div>
-            {browserProfile?.description && (
-              <p className="text-xs text-slate-400 mb-3">{browserProfile.description}</p>
-            )}
-            <div>
-              <span className="text-xs text-blue-300/60 block mb-2">Allowed Origins:</span>
-              {browserProfile?.settings.securitySettings?.allowedOrigins &&
-              browserProfile.settings.securitySettings.allowedOrigins.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5">
-                  {browserProfile.settings.securitySettings.allowedOrigins.map(
-                    (origin: string, idx: number) => (
-                      <span
-                        key={idx}
-                        className="px-2 py-1 rounded bg-slate-700/50 text-xs text-blue-200/70 font-mono"
-                      >
-                        {origin}
-                      </span>
-                    )
-                  )}
-                </div>
-              ) : (
-                <span className="px-2 py-1 rounded bg-yellow-500/20 border border-yellow-400/30 text-xs text-yellow-200/80">
-                  All websites (no restrictions)
-                </span>
-              )}
-            </div>
-          </div>
+          {/* Browser Profile */}
+          <BrowserSecurityCard
+            name={browserData.name}
+            description={browserData.description}
+            allowedOrigins={browserData.allowedOrigins}
+            variant="preview"
+          />
 
-          {/* Terminal/Container Profile - always shown */}
-          <div className="rounded-lg border border-slate-700/50 bg-slate-800/30 p-4">
-            <div className="flex items-center gap-2 mb-2">
-              <Terminal className="h-5 w-5 text-green-400" />
-              <span className="text-sm font-medium text-white">Terminal</span>
-              {terminalProfile && (
-                <span className="ml-auto text-xs text-slate-500">{terminalProfile.name}</span>
-              )}
-            </div>
-            {terminalProfile?.description && (
-              <p className="text-xs text-slate-400 mb-3">{terminalProfile.description}</p>
-            )}
-            {(() => {
-              // Safely access security settings from the generic settings object
-              const securitySettings = terminalProfile?.settings.securitySettings as
-                | {
-                    allowedCommands?: string[];
-                    allowedReadDirectories?: string[];
-                    allowedWriteDirectories?: string[];
-                  }
-                | undefined;
-              const allowedCommands = securitySettings?.allowedCommands;
-              const allowedReadDirs = securitySettings?.allowedReadDirectories;
-              const allowedWriteDirs = securitySettings?.allowedWriteDirectories;
+          {/* Terminal/Container Profile */}
+          <TerminalSecurityCard
+            name={terminalData.name}
+            description={terminalData.description}
+            allowedCommands={terminalData.allowedCommands}
+            allowedReadDirectories={terminalData.allowedReadDirectories}
+            allowedWriteDirectories={terminalData.allowedWriteDirectories}
+            variant="preview"
+          />
 
-              if (allowedCommands && allowedCommands.length > 0) {
-                return (
-                  <div className="space-y-2">
-                    <div>
-                      <span className="text-xs text-green-300/60 block mb-1">Allowed Commands</span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {allowedCommands.map((cmd: string, idx: number) => (
-                          <span
-                            key={idx}
-                            className="px-2 py-0.5 rounded bg-slate-700/50 text-xs text-green-200/70 font-mono"
-                          >
-                            {cmd}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                    {allowedReadDirs && allowedReadDirs.length > 0 && (
-                      <div>
-                        <span className="text-xs text-blue-300/60 block mb-1">Read Access</span>
-                        <div className="flex flex-wrap gap-1.5">
-                          {allowedReadDirs.map((dir: string, idx: number) => (
-                            <span
-                              key={idx}
-                              className="px-2 py-0.5 rounded bg-slate-700/50 text-xs text-blue-200/70 font-mono"
-                            >
-                              {dir}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                    {allowedWriteDirs && allowedWriteDirs.length > 0 && (
-                      <div>
-                        <span className="text-xs text-yellow-300/60 block mb-1">Write Access</span>
-                        <div className="flex flex-wrap gap-1.5">
-                          {allowedWriteDirs.map((dir: string, idx: number) => (
-                            <span
-                              key={idx}
-                              className="px-2 py-0.5 rounded bg-slate-700/50 text-xs text-yellow-200/70 font-mono"
-                            >
-                              {dir}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              }
-              return (
-                <span className="px-2 py-1 rounded bg-yellow-500/20 border border-yellow-400/30 text-xs text-yellow-200/80">
-                  All commands (no sandbox)
-                </span>
-              );
-            })()}
-          </div>
-
-          {/* Desktop App Profile - always shown */}
-          <div className="rounded-lg border border-slate-700/50 bg-slate-800/30 p-4">
-            <div className="flex items-center gap-2 mb-2">
-              <Monitor className="h-5 w-5 text-purple-400" />
-              <span className="text-sm font-medium text-white">Desktop Apps</span>
-              {desktopAppProfile && (
-                <span className="ml-auto text-xs text-slate-500">{desktopAppProfile.name}</span>
-              )}
-            </div>
-            {desktopAppProfile?.description && (
-              <p className="text-xs text-slate-400 mb-3">{desktopAppProfile.description}</p>
-            )}
-            <div>
-              {desktopAppProfile?.settings.securitySettings.allowedAppIds &&
-              desktopAppProfile.settings.securitySettings.allowedAppIds.length > 0 &&
-              !desktopAppProfile.settings.securitySettings.allowedAppIds.includes('*') ? (
-                <div className="flex flex-wrap gap-1.5">
-                  {desktopAppProfile.settings.securitySettings.allowedAppIds.map(
-                    (appId: string, idx: number) => (
-                      <span
-                        key={idx}
-                        className="px-2 py-1 rounded bg-slate-700/50 text-xs text-purple-200/70 font-mono"
-                      >
-                        {appId}
-                      </span>
-                    )
-                  )}
-                </div>
-              ) : (
-                <span className="px-2 py-1 rounded bg-yellow-500/20 border border-yellow-400/30 text-xs text-yellow-200/80">
-                  All applications (no restrictions)
-                </span>
-              )}
-            </div>
-          </div>
+          {/* Desktop App Profile */}
+          <DesktopAppSecurityCard
+            name={desktopAppData.name}
+            description={desktopAppData.description}
+            allowedAppIds={desktopAppData.allowedAppIds}
+            variant="preview"
+          />
         </div>
       </div>
     );

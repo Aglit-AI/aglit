@@ -97,13 +97,17 @@ export const useAutoUpdater = () => {
   }, [isElectron]);
 
   const installUpdate = useCallback(async () => {
+    console.log('[useAutoUpdater] installUpdate called, isElectron:', isElectron);
     if (!isElectron) {
       console.warn('Auto-updater only available in Electron context');
       return { success: false, error: 'Not available in web context' };
     }
 
     try {
-      return await window.electronAPI.updater.installUpdate();
+      console.log('[useAutoUpdater] Calling window.electronAPI.updater.installUpdate()...');
+      const result = await window.electronAPI.updater.installUpdate();
+      console.log('[useAutoUpdater] installUpdate result:', result);
+      return result;
     } catch (error) {
       console.error('Failed to install update:', error);
       return {

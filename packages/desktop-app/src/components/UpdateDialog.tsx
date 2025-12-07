@@ -47,9 +47,17 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
   };
 
   const handleInstall = async () => {
+    console.log('[UpdateDialog] handleInstall called');
     setIsProcessing(true);
-    const result = await onInstall();
-    if (result && !result.success) {
+    try {
+      console.log('[UpdateDialog] Calling onInstall()...');
+      const result = await onInstall();
+      console.log('[UpdateDialog] onInstall result:', result);
+      if (result && !result.success) {
+        setIsProcessing(false);
+      }
+    } catch (error) {
+      console.error('[UpdateDialog] handleInstall error:', error);
       setIsProcessing(false);
     }
   };

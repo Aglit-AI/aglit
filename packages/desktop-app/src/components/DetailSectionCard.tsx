@@ -3,6 +3,8 @@ import React from 'react';
 interface DetailSectionCardProps {
   title: string;
   titleIcon?: React.ReactNode;
+  /** Badge or small element to show right after the title */
+  titleBadge?: React.ReactNode;
   description?: string;
   children: React.ReactNode;
   className?: string;
@@ -12,6 +14,7 @@ interface DetailSectionCardProps {
 export function DetailSectionCard({
   title,
   titleIcon,
+  titleBadge,
   description,
   children,
   className,
@@ -26,6 +29,7 @@ export function DetailSectionCard({
           <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-200">
             {titleIcon}
             {title}
+            {titleBadge}
           </h3>
           {description && <p className="mt-1 text-sm text-slate-400">{description}</p>}
         </div>

@@ -4,6 +4,8 @@ import path from 'node:path';
 import {
   AgentConfig,
   AgentExamplePhrase,
+  DEFAULT_BROWSER_PROFILE_IDS,
+  DEFAULT_DESKTOP_APP_PROFILE_IDS,
   DEFAULT_TERMINAL_PROFILE_IDS,
   ToolId,
 } from '@aglit-ai/types';
@@ -490,7 +492,9 @@ export const ROOT_AGENT: AgentConfig = {
   toolIds: ROOT_AGENT_TOOLS,
   examplePhrases: ROOT_AGENT_EXAMPLE_PHRASES,
   securityConfig: {
+    browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
+    desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   },
   toolTimeoutSeconds: 60,
   toolIdToAgentSpecificToolContext: {},

@@ -3043,11 +3043,21 @@ app.on('window-all-closed', () => {
 
       // Reduced verbosity: navigation success
 
-      return { title, currentUrl, sessionPath };
+      // Resolve the actual desktop window ID from the browser PID
+      const windowIdentity = await this.resolveChromiumWindowIdentity(session, {
+        fallbackWindowName: title || url,
+      });
+      const desktopWindowId = windowIdentity.desktopWindowId;
+
+      return { title, currentUrl, sessionPath, session, desktopWindowId };
     };
 
     try {
-      const { title, currentUrl, sessionPath } = await attemptNavigation();
+      const { title, currentUrl, sessionPath, session, desktopWindowId } = await attemptNavigation();
+
+      // Return the desktop window ID (CGWindowNumber) for stream tracking
+      // Fall back to the Playwright browser ID if desktop window couldn't be resolved
+      const resolvedWindowId = desktopWindowId ?? session?.windowId ?? normalizedBrowserId;
 
       return {
         sessionId,
@@ -3055,6 +3065,7 @@ app.on('window-all-closed', () => {
         title,
         success: true,
         sessionPath,
+        windowId: resolvedWindowId,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);

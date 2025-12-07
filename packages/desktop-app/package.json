@@ -82,6 +82,7 @@
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",
     "@aglit-ai/published-agents": "workspace:*",
+    "@aglit-ai/shared-ui": "workspace:*",
     "@aglit-ai/types": "workspace:*",
     "@anthropic-ai/claude-code": "^2.0.56",
     "@google/gemini-cli": "^0.18.4",

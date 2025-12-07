@@ -53,9 +53,9 @@ function getPublicApiDir(): string {
 }
 
 /**
- * Run wrangler KV command to put a value
+ * Run wrangler KV command to put a value (local development)
  */
-function wranglerKVPut(key: string, value: string | Buffer, isFile = false): void {
+function wranglerKVPutLocal(key: string, value: string | Buffer): void {
   const publicApiDir = getPublicApiDir();
   const tempFile = path.join(publicApiDir, '.temp-kv-value');
 
@@ -81,6 +81,34 @@ function wranglerKVPut(key: string, value: string | Buffer, isFile = false): voi
 }
 
 /**
+ * Run wrangler KV command to put a value (production)
+ */
+function wranglerKVPutProduction(key: string, value: string | Buffer): void {
+  const publicApiDir = getPublicApiDir();
+  const tempFile = path.join(publicApiDir, '.temp-kv-value');
+
+  try {
+    // Write value to temp file
+    if (Buffer.isBuffer(value)) {
+      fs.writeFileSync(tempFile, value);
+    } else {
+      fs.writeFileSync(tempFile, value, 'utf8');
+    }
+
+    // Use wrangler to put the value to production KV namespace (--remote for production)
+    execSync(
+      `npx wrangler kv key put --namespace-id ${AGENT_STORE_KV_ID} --remote "${key}" --path "${tempFile}"`,
+      { cwd: publicApiDir, stdio: 'pipe' }
+    );
+  } finally {
+    // Clean up temp file
+    if (fs.existsSync(tempFile)) {
+      fs.unlinkSync(tempFile);
+    }
+  }
+}
+
+/**
  * Deploy agent archive to local wrangler KV (development)
  */
 async function deployArchiveToLocal(
@@ -92,8 +120,8 @@ async function deployArchiveToLocal(
   const key = `${AGENT_ARCHIVE_PREFIX}${ownerId}:${agentId}`;
 
   try {
-    wranglerKVPut(key, archive, true);
-    console.log(`  📦 Archive key: ${key}`);
+    wranglerKVPutLocal(key, archive);
+    console.log(`   📦 Archive key: ${key}`);
 
     return {
       agentId,
@@ -124,16 +152,16 @@ async function deployInfoToLocal(
   try {
     // Deploy agent info
     const infoJson = JSON.stringify(info);
-    wranglerKVPut(infoKey, infoJson);
-    console.log(`  📄 Info key: ${infoKey}`);
+    wranglerKVPutLocal(infoKey, infoJson);
+    console.log(`   📄 Info key: ${infoKey}`);
 
     // Deploy agent index (agentId -> userId mapping for store lookups)
     const indexJson = JSON.stringify({
       userId: ownerId,
       publishedAt: info.uploadedAt,
     });
-    wranglerKVPut(indexKey, indexJson);
-    console.log(`  🔑 Index key: ${indexKey}`);
+    wranglerKVPutLocal(indexKey, indexJson);
+    console.log(`   🔑 Index key: ${indexKey}`);
 
     return {
       agentId,
@@ -151,165 +179,75 @@ async function deployInfoToLocal(
 }
 
 /**
- * Deploy agent archive to production Cloudflare KV
+ * Deploy agent archive to production Cloudflare KV (using wrangler)
  */
 async function deployArchiveToProduction(
   agentId: string,
   archive: Buffer,
   filename: string
 ): Promise<DeployResult> {
-  const apiToken = process.env.CLOUDFLARE_API_TOKEN;
-  if (!apiToken) {
-    return {
-      agentId,
-      success: false,
-      message: 'CLOUDFLARE_API_TOKEN environment variable is required for production deployment',
-    };
-  }
-
   const ownerId = process.env.AGLIT_USER_ID || DEFAULT_OWNER_ID;
   const key = `${AGENT_ARCHIVE_PREFIX}${ownerId}:${agentId}`;
 
-  const url = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${AGENT_STORE_KV_ID}/values/${encodeURIComponent(key)}`;
-
-  const metadata = {
-    contentType: 'application/zip',
-    uploadedAt: new Date().toISOString(),
-    size: archive.length,
-    filename,
-  };
-
   try {
-    const response = await fetch(url, {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${apiToken}`,
-        'Content-Type': 'application/octet-stream',
-      },
-      body: archive,
-    });
+    wranglerKVPutProduction(key, archive);
+    console.log(`   📦 Archive key: ${key}`);
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      return {
-        agentId,
-        success: false,
-        message: `Cloudflare API error: ${response.status} ${errorText}`,
-      };
-    }
-
-    // Also set the metadata
-    const metadataUrl = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${AGENT_STORE_KV_ID}/metadata/${encodeURIComponent(key)}`;
-    await fetch(metadataUrl, {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${apiToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(metadata),
-    });
-
-    const shareUrl = `https://app.aglit.ai/api/users/${ownerId}/agents/${agentId}`;
+    const shareUrl = `https://store.aglit.ai/agents/${agentId}`;
 
     return {
       agentId,
       success: true,
-      message: 'Archive deployed to production',
+      message: 'Archive deployed to production KV via wrangler',
       shareUrl,
     };
   } catch (error) {
     return {
       agentId,
       success: false,
-      message: `Network error: ${error instanceof Error ? error.message : String(error)}`,
+      message: `Failed to deploy archive: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
 }
 
 /**
- * Deploy agent info JSON to production Cloudflare KV
+ * Deploy agent info JSON to production Cloudflare KV (using wrangler)
  */
 async function deployInfoToProduction(
   agentId: string,
   info: PublishableAgentInfo
 ): Promise<DeployResult> {
-  const apiToken = process.env.CLOUDFLARE_API_TOKEN;
-  if (!apiToken) {
-    return {
-      agentId,
-      success: false,
-      message: 'CLOUDFLARE_API_TOKEN environment variable is required for production deployment',
-    };
-  }
-
   const ownerId = process.env.AGLIT_USER_ID || DEFAULT_OWNER_ID;
-  const key = `${AGENT_INFO_PREFIX}${ownerId}:${agentId}`;
-
-  const url = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${AGENT_STORE_KV_ID}/values/${encodeURIComponent(key)}`;
-
-  const infoJson = JSON.stringify(info);
+  const infoKey = `${AGENT_INFO_PREFIX}${ownerId}:${agentId}`;
+  const indexKey = `${AGENT_INDEX_PREFIX}${agentId}`;
 
   try {
-    const response = await fetch(url, {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${apiToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: infoJson,
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      return {
-        agentId,
-        success: false,
-        message: `Cloudflare API error for info: ${response.status} ${errorText}`,
-      };
-    }
-
-    // Also set the metadata
-    const metadataUrl = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${AGENT_STORE_KV_ID}/metadata/${encodeURIComponent(key)}`;
-    await fetch(metadataUrl, {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${apiToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        uploadedAt: info.uploadedAt,
-        agentName: info.name,
-      }),
-    });
+    // Deploy agent info
+    const infoJson = JSON.stringify(info);
+    wranglerKVPutProduction(infoKey, infoJson);
+    console.log(`   📄 Info key: ${infoKey}`);
 
     // Deploy agent index (agentId -> userId mapping for store lookups)
-    const indexKey = `${AGENT_INDEX_PREFIX}${agentId}`;
-    const indexUrl = `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/storage/kv/namespaces/${AGENT_STORE_KV_ID}/values/${encodeURIComponent(indexKey)}`;
-    await fetch(indexUrl, {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${apiToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        userId: ownerId,
-        publishedAt: info.uploadedAt,
-      }),
+    const indexJson = JSON.stringify({
+      userId: ownerId,
+      publishedAt: info.uploadedAt,
     });
+    wranglerKVPutProduction(indexKey, indexJson);
+    console.log(`   🔑 Index key: ${indexKey}`);
 
     const pageUrl = `https://store.aglit.ai/agents/${agentId}`;
 
     return {
       agentId,
       success: true,
-      message: 'Info deployed to production',
+      message: 'Info deployed to production KV via wrangler',
       pageUrl,
     };
   } catch (error) {
     return {
       agentId,
       success: false,
-      message: `Network error: ${error instanceof Error ? error.message : String(error)}`,
+      message: `Failed to deploy info: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
 }

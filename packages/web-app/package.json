@@ -31,7 +31,9 @@
     "deploy:production": "pnpm run release:patch && pnpm run release:push && pnpm run deploy"
   },
   "dependencies": {
+    "@aglit-ai/shared-ui": "workspace:*",
     "@aglit-ai/types": "workspace:*",
+    "lucide-react": "^0.460.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-markdown": "^10.1.0",

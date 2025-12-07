@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import {
   AgentSecurityConfig,
   TerminalProfile as ContainerProfile,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
 } from '@aglit-ai/types';
+import { getAppDisplay } from '@aglit-ai/shared-ui';
 import { Chrome, Earth as Globe, Monitor, Terminal } from 'lucide-react';
 
 import { GradientButton } from '../../../../components/GradientButton';
@@ -33,24 +34,6 @@ interface AgentSecurityProps {
 }
 
 const DEFAULT_BROWSER_PROFILE_ID = 'browser-profile-no-sandbox';
-
-// App ID display names and icons for well-known IDs
-const APP_ID_DISPLAY: Record<string, { name: string; icon: React.ReactNode }> = {
-  browser: { name: 'Sandboxed Browser', icon: <Chrome className="h-3.5 w-3.5 text-blue-400" /> },
-  desktop: { name: 'Desktop Surface', icon: <Monitor className="h-3.5 w-3.5 text-indigo-400" /> },
-  '*': { name: 'All Applications', icon: null },
-};
-
-/**
- * Get display info for an app ID
- */
-function getAppDisplay(appId: string): { name: string; icon: React.ReactNode | null } {
-  const display = APP_ID_DISPLAY[appId.toLowerCase()];
-  if (display) {
-    return display;
-  }
-  return { name: appId, icon: null };
-}
 
 interface DesktopAppProfile {
   id: string;
@@ -332,14 +315,14 @@ export function AgentSecurity({
             ) : (
               <div className="flex flex-wrap gap-2">
                 {selectedAllowedAppIds.slice(0, 10).map(appId => {
-                  const { name, icon } = getAppDisplay(appId);
+                  const { name, iconType } = getAppDisplay(appId);
                   return (
                     <span
                       key={appId}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800/60 px-2 py-1 text-[11px] text-slate-100"
                     >
-                      {icon}
-                      <span className={icon ? '' : 'font-mono'}>{name}</span>
+                      {iconType === 'chrome' && <Chrome className="h-3.5 w-3.5 text-blue-400" />}
+                      <span className={iconType ? '' : 'font-mono'}>{name}</span>
                     </span>
                   );
                 })}

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { TerminalSecuritySettings as ContainerSecuritySettings } from '@aglit-ai/types';
-import { AlertCircle, CheckCircle, HelpCircle, RotateCcw } from 'lucide-react';
+import { AlertCircle, CheckCircle, RotateCcw } from 'lucide-react';
+import { TerminalSecurityCard } from '@aglit-ai/shared-ui';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 
@@ -94,13 +95,9 @@ export function SecuritySettingsTab({
     [item.settings?.securitySettings, item.settings?.sandbox]
   );
 
-  const [commandsInput, setCommandsInput] = useState('');
-  const [readDirectoriesInput, setReadDirectoriesInput] = useState(
-    DEFAULT_ALLOWED_READ_DIRECTORIES.join('\n')
-  );
-  const [writeDirectoriesInput, setWriteDirectoriesInput] = useState(
-    DEFAULT_ALLOWED_WRITE_DIRECTORIES.join('\n')
-  );
+  const [commands, setCommands] = useState<string[]>([]);
+  const [readDirectories, setReadDirectories] = useState<string[]>(DEFAULT_ALLOWED_READ_DIRECTORIES);
+  const [writeDirectories, setWriteDirectories] = useState<string[]>(DEFAULT_ALLOWED_WRITE_DIRECTORIES);
   const [containerRuntime, setContainerRuntime] = useState<'podman' | 'docker'>(
     DEFAULT_CONTAINER_RUNTIME
   );
@@ -112,50 +109,48 @@ export function SecuritySettingsTab({
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const initialCommandsRef = useRef('');
-  const initialReadDirectoriesRef = useRef(DEFAULT_ALLOWED_READ_DIRECTORIES.join('\n'));
-  const initialWriteDirectoriesRef = useRef(DEFAULT_ALLOWED_WRITE_DIRECTORIES.join('\n'));
+  const initialCommandsRef = useRef<string[]>([]);
+  const initialReadDirectoriesRef = useRef<string[]>(DEFAULT_ALLOWED_READ_DIRECTORIES);
+  const initialWriteDirectoriesRef = useRef<string[]>(DEFAULT_ALLOWED_WRITE_DIRECTORIES);
   const initialRuntimeRef = useRef<'podman' | 'docker'>(DEFAULT_CONTAINER_RUNTIME);
   const initialPortMappingsRef = useRef(DEFAULT_PORT_MAPPINGS_TEXT);
   const initialNetworkAccessRef = useRef<'proxy' | 'host' | 'none'>(DEFAULT_NETWORK_ACCESS);
   const lastSaveSignalRef = useRef<number | undefined>(saveSignal);
 
   useEffect(() => {
-    const commandsString = (() => {
+    const commandsArray = (() => {
       if (currentSecurity?.allowedCommands?.length) {
         if (currentSecurity.allowedCommands.includes('*')) {
-          return '*';
+          return ['*'];
         }
-        return currentSecurity.allowedCommands.join('\n');
+        return [...currentSecurity.allowedCommands];
       }
-      return DEFAULT_ALLOWED_COMMANDS.join('\n');
+      return [...DEFAULT_ALLOWED_COMMANDS];
     })();
 
-    const readDirectories = currentSecurity?.allowedReadDirectories?.length
-      ? currentSecurity.allowedReadDirectories
-      : DEFAULT_ALLOWED_READ_DIRECTORIES;
-    const writeDirectories = currentSecurity?.allowedWriteDirectories?.length
-      ? currentSecurity.allowedWriteDirectories
-      : DEFAULT_ALLOWED_WRITE_DIRECTORIES;
-    const readDirectoriesString = readDirectories.join('\n');
-    const writeDirectoriesString = writeDirectories.join('\n');
+    const readDirs = currentSecurity?.allowedReadDirectories?.length
+      ? [...currentSecurity.allowedReadDirectories]
+      : [...DEFAULT_ALLOWED_READ_DIRECTORIES];
+    const writeDirs = currentSecurity?.allowedWriteDirectories?.length
+      ? [...currentSecurity.allowedWriteDirectories]
+      : [...DEFAULT_ALLOWED_WRITE_DIRECTORIES];
     const runtimeValue = currentSecurity?.containerRuntime === 'docker' ? 'docker' : 'podman';
     const portMappingsString = stringifyPortMappings(
       currentSecurity?.portMappings ?? DEFAULT_PORT_MAPPINGS
     );
     const networkValue = currentSecurity?.networkAccess ?? DEFAULT_NETWORK_ACCESS;
 
-    setCommandsInput(commandsString);
-    setReadDirectoriesInput(readDirectoriesString);
-    setWriteDirectoriesInput(writeDirectoriesString);
+    setCommands(commandsArray);
+    setReadDirectories(readDirs);
+    setWriteDirectories(writeDirs);
     setContainerRuntime(runtimeValue);
     setPortMappingsInput(portMappingsString);
     setNetworkAccess(networkValue);
     setSuccessMessage(null);
     setErrorMessage(null);
-    initialCommandsRef.current = commandsString;
-    initialReadDirectoriesRef.current = readDirectoriesString;
-    initialWriteDirectoriesRef.current = writeDirectoriesString;
+    initialCommandsRef.current = commandsArray;
+    initialReadDirectoriesRef.current = readDirs;
+    initialWriteDirectoriesRef.current = writeDirs;
     initialRuntimeRef.current = runtimeValue;
     initialPortMappingsRef.current = portMappingsString;
     initialNetworkAccessRef.current = networkValue;
@@ -173,9 +168,9 @@ export function SecuritySettingsTab({
     if (disabled) {
       return;
     }
-    setCommandsInput(DEFAULT_ALLOWED_COMMANDS.join('\n'));
-    setReadDirectoriesInput(DEFAULT_ALLOWED_READ_DIRECTORIES.join('\n'));
-    setWriteDirectoriesInput(DEFAULT_ALLOWED_WRITE_DIRECTORIES.join('\n'));
+    setCommands([...DEFAULT_ALLOWED_COMMANDS]);
+    setReadDirectories([...DEFAULT_ALLOWED_READ_DIRECTORIES]);
+    setWriteDirectories([...DEFAULT_ALLOWED_WRITE_DIRECTORIES]);
     setContainerRuntime(DEFAULT_CONTAINER_RUNTIME);
     setPortMappingsInput(DEFAULT_PORT_MAPPINGS_TEXT);
     setNetworkAccess(DEFAULT_NETWORK_ACCESS);
@@ -236,41 +231,30 @@ export function SecuritySettingsTab({
     setSuccessMessage(null);
     setErrorMessage(null);
 
-    const readDirectories = readDirectoriesInput
-      .split('\n')
-      .map(dir => dir.trim())
-      .filter(Boolean);
+    const sanitizedReadDirs = readDirectories.map(d => d.trim()).filter(Boolean);
+    const sanitizedWriteDirs = writeDirectories.map(d => d.trim()).filter(Boolean);
+    const sanitizedCommands = commands.map(c => c.trim()).filter(Boolean);
 
-    const writeDirectories = writeDirectoriesInput
-      .split('\n')
-      .map(dir => dir.trim())
-      .filter(Boolean);
-
-    const commands = commandsInput
-      .split('\n')
-      .map(cmd => cmd.trim())
-      .filter(Boolean);
-
-    const effectiveReadDirectories = readDirectories.length
-      ? readDirectories
+    const effectiveReadDirectories = sanitizedReadDirs.length
+      ? sanitizedReadDirs
       : DEFAULT_ALLOWED_READ_DIRECTORIES;
-    const effectiveWriteDirectories = writeDirectories.length
-      ? writeDirectories
+    const effectiveWriteDirectories = sanitizedWriteDirs.length
+      ? sanitizedWriteDirs
       : DEFAULT_ALLOWED_WRITE_DIRECTORIES;
     const mergedReadDirectories = Array.from(
       new Set([...effectiveReadDirectories, ...effectiveWriteDirectories])
     );
 
     const effectiveCommands = (() => {
-      if (!commands.length) {
+      if (!sanitizedCommands.length) {
         return [...DEFAULT_ALLOWED_COMMANDS];
       }
 
-      if (commands.includes('*')) {
+      if (sanitizedCommands.includes('*')) {
         return ['*'];
       }
 
-      return commands;
+      return sanitizedCommands;
     })();
 
     const { mappings: parsedPortMappings, error: portMappingError } =
@@ -298,9 +282,9 @@ export function SecuritySettingsTab({
     try {
       await onUpdateSecurity(item.id, config);
       setSuccessMessage('Security settings updated.');
-      initialCommandsRef.current = commandsInput;
-      initialReadDirectoriesRef.current = readDirectoriesInput;
-      initialWriteDirectoriesRef.current = writeDirectoriesInput;
+      initialCommandsRef.current = [...commands];
+      initialReadDirectoriesRef.current = [...readDirectories];
+      initialWriteDirectoriesRef.current = [...writeDirectories];
       initialRuntimeRef.current = containerRuntime;
       initialPortMappingsRef.current = portMappingsInput;
       initialNetworkAccessRef.current = networkAccess;
@@ -311,7 +295,8 @@ export function SecuritySettingsTab({
       onSavingChange?.(false);
     }
   }, [
-    commandsInput,
+    commands,
+    containerRuntime,
     currentSecurity?.workingDirectory,
     disabled,
     item.id,
@@ -320,8 +305,8 @@ export function SecuritySettingsTab({
     onUpdateSecurity,
     parsePortMappings,
     portMappingsInput,
-    readDirectoriesInput,
-    writeDirectoriesInput,
+    readDirectories,
+    writeDirectories,
   ]);
 
   const securitySummary = useMemo(() => {
@@ -373,39 +358,41 @@ export function SecuritySettingsTab({
     currentSecurity?.portMappings,
   ]);
 
+  const normalizeArray = useCallback((arr: string[]) => {
+    return arr.map(item => item.trim()).filter(Boolean).sort();
+  }, []);
+
   const normalizeMultiline = useCallback((value: string) => {
-    return value
-      .split('\n')
-      .map(line => line.trim())
-      .filter(Boolean);
+    return value.split('\n').map(line => line.trim()).filter(Boolean).sort();
   }, []);
 
   const hasPendingChanges = useMemo(() => {
-    const currentCommands = normalizeMultiline(initialCommandsRef.current);
-    const nextCommands = normalizeMultiline(commandsInput);
-    const currentReadDirectories = normalizeMultiline(initialReadDirectoriesRef.current);
-    const nextReadDirectories = normalizeMultiline(readDirectoriesInput);
-    const currentWriteDirectories = normalizeMultiline(initialWriteDirectoriesRef.current);
-    const nextWriteDirectories = normalizeMultiline(writeDirectoriesInput);
+    const currentCommands = normalizeArray(initialCommandsRef.current);
+    const nextCommands = normalizeArray(commands);
+    const currentReadDirs = normalizeArray(initialReadDirectoriesRef.current);
+    const nextReadDirs = normalizeArray(readDirectories);
+    const currentWriteDirs = normalizeArray(initialWriteDirectoriesRef.current);
+    const nextWriteDirs = normalizeArray(writeDirectories);
     const currentPortMappings = normalizeMultiline(initialPortMappingsRef.current);
     const nextPortMappings = normalizeMultiline(portMappingsInput);
 
     return (
       JSON.stringify(nextCommands) !== JSON.stringify(currentCommands) ||
-      JSON.stringify(nextReadDirectories) !== JSON.stringify(currentReadDirectories) ||
-      JSON.stringify(nextWriteDirectories) !== JSON.stringify(currentWriteDirectories) ||
+      JSON.stringify(nextReadDirs) !== JSON.stringify(currentReadDirs) ||
+      JSON.stringify(nextWriteDirs) !== JSON.stringify(currentWriteDirs) ||
       JSON.stringify(nextPortMappings) !== JSON.stringify(currentPortMappings) ||
       containerRuntime !== initialRuntimeRef.current ||
       networkAccess !== initialNetworkAccessRef.current
     );
   }, [
-    commandsInput,
+    commands,
     containerRuntime,
     networkAccess,
+    normalizeArray,
     normalizeMultiline,
     portMappingsInput,
-    readDirectoriesInput,
-    writeDirectoriesInput,
+    readDirectories,
+    writeDirectories,
   ]);
 
   useEffect(() => {
@@ -425,9 +412,9 @@ export function SecuritySettingsTab({
     }
 
     if (resetSignal !== lastResetSignalRef.current) {
-      setCommandsInput(initialCommandsRef.current);
-      setReadDirectoriesInput(initialReadDirectoriesRef.current);
-      setWriteDirectoriesInput(initialWriteDirectoriesRef.current);
+      setCommands([...initialCommandsRef.current]);
+      setReadDirectories([...initialReadDirectoriesRef.current]);
+      setWriteDirectories([...initialWriteDirectoriesRef.current]);
       setContainerRuntime(initialRuntimeRef.current);
       setPortMappingsInput(initialPortMappingsRef.current);
       setNetworkAccess(initialNetworkAccessRef.current);
@@ -552,118 +539,28 @@ export function SecuritySettingsTab({
                   to skip port forwarding.
                 </p>
 
-                <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                  Allowed commands (one per line)
-                </label>
-                <textarea
-                  value={commandsInput}
-                  onChange={event => {
-                    setCommandsInput(event.target.value);
+                <TerminalSecurityCard
+                  allowedCommands={commands}
+                  allowedReadDirectories={readDirectories}
+                  allowedWriteDirectories={writeDirectories}
+                  onCommandsChange={values => {
+                    setCommands(values);
                     setSuccessMessage(null);
                     setErrorMessage(null);
                   }}
-                  placeholder="ls\nnpm\ngit"
-                  rows={4}
-                  className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
+                  onReadDirectoriesChange={values => {
+                    setReadDirectories(values);
+                    setSuccessMessage(null);
+                    setErrorMessage(null);
+                  }}
+                  onWriteDirectoriesChange={values => {
+                    setWriteDirectories(values);
+                    setSuccessMessage(null);
+                    setErrorMessage(null);
+                  }}
                   disabled={disabled}
+                  variant="settings"
                 />
-                <p className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">
-                  Leave blank to keep the default safe commands and list additional binaries to
-                  expand the allowlist.
-                </p>
-              </div>
-
-              <div className="grid gap-6 lg:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                    Allowed read directories (one per line)
-                  </label>
-                  <textarea
-                    value={readDirectoriesInput}
-                    onChange={event => {
-                      setReadDirectoriesInput(event.target.value);
-                      setSuccessMessage(null);
-                      setErrorMessage(null);
-                    }}
-                    placeholder={'${workspace}\n${session}\n~\n/tmp'}
-                    rows={4}
-                    className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
-                    disabled={disabled}
-                  />
-                  <p className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
-                    <span className="flex items-center gap-1">
-                      <code className="font-mono">{'${workspace}'}</code>
-                      <span className="group relative inline-flex items-center">
-                        <HelpCircle
-                          className="h-3.5 w-3.5 cursor-help text-neutral-400 dark:text-neutral-500"
-                          aria-label="Workspace placeholder information"
-                        />
-                        <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 px-2 py-1 text-[10px] text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 dark:bg-neutral-100 dark:text-neutral-900">
-                          Expands to the root of your current project workspace.
-                        </span>
-                      </span>
-                    </span>
-                    <span>and</span>
-                    <span className="flex items-center gap-1">
-                      <code className="font-mono">{'${session}'}</code>
-                      <span className="group relative inline-flex items-center">
-                        <HelpCircle
-                          className="h-3.5 w-3.5 cursor-help text-neutral-400 dark:text-neutral-500"
-                          aria-label="Session placeholder information"
-                        />
-                        <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 px-2 py-1 text-[10px] text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 dark:bg-neutral-100 dark:text-neutral-900">
-                          Resolves to the isolated storage directory for this agent session.
-                        </span>
-                      </span>
-                    </span>
-                    <span>placeholders to scope what the agent can inspect.</span>
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                    Allowed write directories (one per line)
-                  </label>
-                  <textarea
-                    value={writeDirectoriesInput}
-                    onChange={event => {
-                      setWriteDirectoriesInput(event.target.value);
-                      setSuccessMessage(null);
-                      setErrorMessage(null);
-                    }}
-                    placeholder={'${session}\n${session_tools}\n/tmp'}
-                    rows={4}
-                    className="mt-2 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
-                    disabled={disabled}
-                  />
-                  <p className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
-                    <span className="flex items-center gap-1">
-                      <code className="font-mono">{'${session}'}</code>
-                      <span className="group relative inline-flex items-center">
-                        <HelpCircle
-                          className="h-3.5 w-3.5 cursor-help text-neutral-400 dark:text-neutral-500"
-                          aria-label="Session placeholder information"
-                        />
-                        <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 px-2 py-1 text-[10px] text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 dark:bg-neutral-100 dark:text-neutral-900">
-                          Resolves to the isolated storage directory for this agent session.
-                        </span>
-                      </span>
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <code className="font-mono">{'${session_tools}'}</code>
-                      <span className="group relative inline-flex items-center">
-                        <HelpCircle
-                          className="h-3.5 w-3.5 cursor-help text-neutral-400 dark:text-neutral-500"
-                          aria-label="Tool directory placeholder information"
-                        />
-                        <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-neutral-900 px-2 py-1 text-[10px] text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 dark:bg-neutral-100 dark:text-neutral-900">
-                          Points to ~/.aglit-ai/tools/&lt;session-id&gt; for the active session.
-                        </span>
-                      </span>
-                    </span>
-                    <span>to control where the agent can write output.</span>
-                  </p>
-                </div>
               </div>
 
               {!disabled && errorMessage ? (

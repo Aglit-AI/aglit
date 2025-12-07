@@ -90,7 +90,8 @@ export default defineConfig(async ({ mode }) => {
         ignored: ['**/__tests__/**', '**/*.test.*', '**/*.spec.*', '**/tests/**'],
       },
       fs: {
-        allow: [path.resolve(__dirname, '..')],
+        // Allow serving files from workspace packages (for shared-ui HMR)
+        allow: [path.resolve(__dirname, '..'), path.resolve(__dirname, '../../node_modules')],
       },
       proxy: {
         '/api': {
@@ -187,6 +188,10 @@ export default defineConfig(async ({ mode }) => {
       alias: {
         react: reactPath,
         'react-dom': reactDomPath,
+        // Workspace packages - resolve to source for HMR
+        '@aglit-ai/shared-ui': path.resolve(__dirname, '../shared-ui/src/index.ts'),
+        '@aglit-ai/types': path.resolve(__dirname, '../types/src/index.ts'),
+        // Local aliases
         '@/shared': path.resolve(__dirname, 'shared'),
         '@/components': path.resolve(__dirname, 'src/components'),
         '@/hooks': path.resolve(__dirname, 'src/hooks'),
@@ -198,7 +203,8 @@ export default defineConfig(async ({ mode }) => {
       },
     },
     optimizeDeps: {
-      exclude: ['electron'],
+      // Exclude workspace packages from pre-bundling to enable HMR
+      exclude: ['electron', '@aglit-ai/shared-ui', '@aglit-ai/types'],
       // Enable dependency pre-bundling for faster dev startup
       esbuildOptions: {
         target: 'esnext',
