@@ -28,7 +28,6 @@ import { PathManager } from '../../../utils/path-manager';
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 import type { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
 import type { StreamStateRepository } from '../../live-stream/stream-state-repository';
-import { deriveBrowserStreamId as buildBrowserStreamId } from '../../provider/support/tool-event-service';
 import {
   IBrowserProvider,
   BrowserProviderCapabilities,
@@ -929,28 +928,18 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
   }
 
   private async deriveWindowIdentity(
-    sessionId: string,
     appleScriptWindowId?: number | string,
     bundleId?: string
-  ): Promise<string> {
+  ): Promise<string | null> {
     // Use resolveWindow which handles AppleScript ID to CGWindowNumber translation
-    try {
-      const windowInfo = await this.windowManager.resolveWindow(appleScriptWindowId, bundleId);
-      if (windowInfo?.id && typeof windowInfo.id === 'string') {
-        const trimmed = windowInfo.id.trim();
-        if (trimmed.length > 0) {
-          return trimmed;
-        }
+    const windowInfo = await this.windowManager.resolveWindow(appleScriptWindowId, bundleId);
+    if (windowInfo?.id && typeof windowInfo.id === 'string') {
+      const trimmed = windowInfo.id.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
       }
-    } catch (error) {
-      console.warn(
-        `⚠️ [DesktopAutomationBrowserProvider] Failed to resolve window identity:`,
-        error
-      );
     }
-
-    // Last resort fallback
-    return `window:${sessionId}`;
+    return null;
   }
 
   private async registerWindowStreamIdentity(
@@ -969,9 +958,7 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
       return;
     }
 
-    const streamId = buildBrowserStreamId(session.sessionId, {
-      windowId: captureTarget.windowId,
-    });
+    const streamId = captureTarget.windowId;
 
     streamStateRepository.updateStream(session.agentId, session.sessionId, streamId, {
       appId: captureTarget.appId,
@@ -1037,7 +1024,10 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
 
     // Create new session - resolve the CGWindowNumber from the AppleScript window ID
     const bundleId = this.getBrowserBundleId(browserType);
-    const browserIdentity = await this.deriveWindowIdentity(sessionId, windowId, bundleId);
+    const browserIdentity = await this.deriveWindowIdentity(windowId, bundleId);
+    if (!browserIdentity) {
+      throw new Error(`Failed to resolve window identity for ${browserType} window ${windowId}`);
+    }
 
     const session: DesktopAutomationBrowserSession = {
       sessionId,
@@ -1235,7 +1225,10 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
       const title = await this.runAppleScript(commands.getTitle(windowId));
 
       const bundleId = this.getBrowserBundleId(browserType);
-      const browserIdentity = await this.deriveWindowIdentity(sessionId, windowId, bundleId);
+      const browserIdentity = await this.deriveWindowIdentity(windowId, bundleId);
+      if (!browserIdentity) {
+        throw new Error(`Failed to resolve window identity for ${browserType} window ${windowId}`);
+      }
 
       // Step 6: Create session
       const session: DesktopAutomationBrowserSession = {
@@ -1534,7 +1527,7 @@ for _ in 1...${clickCount} {
       appName: this.getBrowserAppName(session.browserType),
       candidateWindowIds: [
         session.windowId,
-        session.osaWindowId ? `window:${session.osaWindowId}:0` : undefined,
+        session.osaWindowId ? String(session.osaWindowId) : undefined,
       ],
       forceRefresh,
     });
@@ -1615,7 +1608,9 @@ for _ in 1...${clickCount} {
               session.jsAccessVerified = true;
               // Retry the JS execution
               const commands = BROWSER_COMMANDS[session.browserType];
-              const result = await this.runAppleScript(commands.executeJs(code, session.osaWindowId));
+              const result = await this.runAppleScript(
+                commands.executeJs(code, session.osaWindowId)
+              );
               return {
                 success: true,
                 returnValue: result,

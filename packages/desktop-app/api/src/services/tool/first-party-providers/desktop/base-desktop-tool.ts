@@ -238,8 +238,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       this.generateTimestampedFilename(DEFAULT_PATHS.SCREENSHOT_PREFIX, format);
     const filename = this.ensureFilenameWithExtension(initialFilename, format);
     const bundleSegment =
-      this.sanitizePathSegment(options?.appId || window.appId || 'unknown-app') ||
-      'unknown-app';
+      this.sanitizePathSegment(options?.appId || window.appId || 'unknown-app') || 'unknown-app';
     const windowSegment =
       this.sanitizePathSegment(window.id ? `window-${window.id}` : 'window-unknown') ||
       'window-unknown';
@@ -261,7 +260,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     const captureStart = performance.now();
     await this.desktopService.desktopCapturerService.captureWindowScreenshot(
       {
-        id: `window:${window.id}:0`,
+        id: String(window.id),
         numericId: window.numericId ?? window.id,
         title: window.title,
         appName: window.ownerName,
@@ -534,12 +533,12 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         return null;
       }
 
-    await this.publishScreenshotFrame({
-      context,
-      hostPath: screenshotPath,
-      metadata: {
-        toolId: this.id,
-        region,
+      await this.publishScreenshotFrame({
+        context,
+        hostPath: screenshotPath,
+        metadata: {
+          toolId: this.id,
+          region,
           displayId: targetDisplay.id,
         },
       });

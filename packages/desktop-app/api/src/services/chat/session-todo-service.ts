@@ -28,7 +28,7 @@ export interface TodoListSummary {
   inProgress: number;
   processing: number;
   completed: number;
-  notPossible: number;
+  cancelled: number;
   allResolved: boolean;
   unresolvedIds: string[];
   unresolvedItems: Array<{
@@ -294,12 +294,33 @@ export class SessionTodoService {
   }
 
   /**
-   * Mark a todo as not possible with reason
+   * Mark a todo as cancelled with reason and type
+   * @deprecated Use markCancelled instead
    */
   async markNotPossible(
     agentId: string,
     sessionId: string,
     itemId: string,
+    reason: string,
+    notes?: string
+  ): Promise<SessionTodoItem | null> {
+    return this.markCancelled(agentId, sessionId, itemId, 'not_possible', reason, notes);
+  }
+
+  /**
+   * Mark a todo as cancelled with reason and type
+   */
+  async markCancelled(
+    agentId: string,
+    sessionId: string,
+    itemId: string,
+    cancelledType:
+      | 'not_possible'
+      | 'no_longer_needed'
+      | 'user_cancelled'
+      | 'blocked'
+      | 'error'
+      | 'other',
     reason: string,
     notes?: string
   ): Promise<SessionTodoItem | null> {
@@ -310,9 +331,12 @@ export class SessionTodoService {
     const item = todoList.items.find(i => i.id === itemId);
     if (!item) return null;
 
-    item.status = 'not_possible';
+    item.status = 'cancelled';
     item.updatedAt = now;
     item.completedAt = now;
+    item.cancelledType = cancelledType;
+    item.cancelledReason = reason;
+    // Keep deprecated field for backwards compatibility
     item.reasonNotPossible = reason;
     if (notes) {
       item.metadata = { ...item.metadata, notes };
@@ -340,7 +364,7 @@ export class SessionTodoService {
 
     item.status = status;
     item.updatedAt = now;
-    if (status === 'completed' || status === 'not_possible') {
+    if (status === 'completed' || status === 'cancelled') {
       item.completedAt = now;
     }
 
@@ -370,7 +394,7 @@ export class SessionTodoService {
     const inProgress = items.filter(i => i.status === 'in_progress');
     const processing = items.filter(i => i.status === 'processing');
     const completed = items.filter(i => i.status === 'completed');
-    const notPossible = items.filter(i => i.status === 'not_possible');
+    const cancelled = items.filter(i => i.status === 'cancelled');
 
     // Unresolved = pending, in_progress, or processing
     const unresolvedItems = [...pending, ...inProgress, ...processing];
@@ -381,7 +405,7 @@ export class SessionTodoService {
       inProgress: inProgress.length,
       processing: processing.length,
       completed: completed.length,
-      notPossible: notPossible.length,
+      cancelled: cancelled.length,
       allResolved: unresolvedItems.length === 0,
       unresolvedIds: unresolvedItems.map(i => i.id),
       unresolvedItems: unresolvedItems.map(i => ({

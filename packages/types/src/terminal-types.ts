@@ -37,6 +37,7 @@ export type TerminalSandboxSettings = Pick<
 export interface TerminalProfileMetadata {
   managed?: boolean;
   slug?: string;
+  categories?: string[];
 }
 
 // Terminal Profile interface

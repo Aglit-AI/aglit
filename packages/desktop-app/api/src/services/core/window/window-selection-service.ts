@@ -69,22 +69,15 @@ export class WindowSelectionService {
     const identifiers = new Set<string>();
     for (const value of values) {
       if (typeof value === 'number' && Number.isFinite(value)) {
-        const numeric = String(Math.trunc(value));
-        identifiers.add(numeric);
-        identifiers.add(`window:${numeric}:0`);
+        identifiers.add(String(Math.trunc(value)));
         continue;
       }
       if (typeof value === 'string') {
         const trimmed = value.trim();
-        if (!trimmed) {
-          continue;
-        }
-        identifiers.add(trimmed);
-        const match = trimmed.match(/window:(\d+)/i);
-        if (match) {
-          identifiers.add(match[1]);
-        } else if (/^\d+$/.test(trimmed)) {
-          identifiers.add(`window:${trimmed}:0`);
+        if (!trimmed) continue;
+        // Window ID is just the CGWindowNumber as string
+        if (/^\d+$/.test(trimmed)) {
+          identifiers.add(trimmed);
         }
       }
     }

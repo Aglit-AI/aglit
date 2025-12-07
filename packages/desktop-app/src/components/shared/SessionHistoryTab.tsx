@@ -11,10 +11,10 @@ import {
   X,
 } from 'lucide-react';
 
-import { DetailSectionCard } from '../DetailSectionCard';
-import { Dialog } from '../Dialog';
 import api from '../../hooks/api';
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
+import { DetailSectionCard } from '../DetailSectionCard';
+import { Dialog } from '../Dialog';
 
 export type SessionType = 'browser' | 'terminal' | 'desktop';
 
@@ -70,6 +70,37 @@ const deriveLatestFrameThumbnailPath = (path?: string | null): string | undefine
   }
   const [, prefix, extension, suffix = ''] = match;
   return `${prefix}/latest.${extension}${suffix}`;
+};
+
+/**
+ * Sanitize streamId to match the format used in live stream frame storage.
+ * Same logic as sanitizeStreamId in stream-snapshot-service.ts
+ */
+const sanitizeStreamId = (value: string): string => value.replace(/[^a-zA-Z0-9_-]+/g, '_');
+
+/**
+ * Generate a thumbnail path for an active session based on its streamId.
+ * For active streams, the latest frame is available at the session asset path:
+ * aglit-ai://session/agents/{agentId}/sessions/{sessionId}/live-streams/{sanitizedStreamId}/latest.webp
+ */
+const generateLiveStreamThumbnailPath = (
+  streamId?: string | null,
+  agentId?: string | null,
+  sessionId?: string | null
+): string | undefined => {
+  if (typeof streamId !== 'string' || streamId.trim().length === 0) {
+    return undefined;
+  }
+  if (typeof agentId !== 'string' || agentId.trim().length === 0) {
+    return undefined;
+  }
+  if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+    return undefined;
+  }
+  // Sanitize streamId to match the format used in frame storage
+  const sanitized = sanitizeStreamId(streamId.trim());
+  // Return the proper session asset URI format
+  return `aglit-ai://session/agents/${encodeURIComponent(agentId)}/sessions/${encodeURIComponent(sessionId)}/live-streams/${sanitized}/latest.webp`;
 };
 
 function formatRelativeTime(dateString: string): string {
@@ -283,11 +314,23 @@ export function SessionHistoryTab({
 
             const rawThumbnailPath =
               typeof session.thumbnailPath === 'string' ? session.thumbnailPath : undefined;
+            const rawStreamId = typeof session.streamId === 'string' ? session.streamId : undefined;
+            const rawAgentId = typeof session.agentId === 'string' ? session.agentId : undefined;
+            const rawSessionId =
+              typeof session.sessionId === 'string' ? session.sessionId : session.id;
             const derivedThumbnailPath =
               deriveLatestFrameThumbnailPath(rawThumbnailPath) ??
               deriveLatestFrameThumbnailPath(
                 typeof session.recordingPath === 'string' ? session.recordingPath : undefined
               );
+
+            // For active sessions, generate thumbnail from streamId if no explicit thumbnail
+            const thumbnailPath =
+              derivedThumbnailPath ??
+              rawThumbnailPath ??
+              (sessionIsActive
+                ? generateLiveStreamThumbnailPath(rawStreamId, rawAgentId, rawSessionId)
+                : undefined);
 
             return {
               id: session.sessionId || session.id,
@@ -305,8 +348,8 @@ export function SessionHistoryTab({
               duration: formatDuration(startTime, endTime, sessionIsActive),
               recordingPath:
                 typeof session.recordingPath === 'string' ? session.recordingPath : undefined,
-              thumbnailPath: derivedThumbnailPath ?? rawThumbnailPath,
-              streamId: typeof session.streamId === 'string' ? session.streamId : undefined,
+              thumbnailPath,
+              streamId: rawStreamId,
               closable: session.closable !== false,
               historyAvailable: session.historyAvailable !== false,
             };

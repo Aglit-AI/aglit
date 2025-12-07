@@ -17,6 +17,12 @@ export interface TerminalSecuritySettingsDefinition {
   networkAccess?: 'proxy' | 'host' | 'none';
 }
 
+export interface TerminalProfileMetadataDefinition {
+  managed?: boolean;
+  slug?: string;
+  categories?: string[];
+}
+
 export interface ManagedTerminalProfileDefinition {
   id: (typeof DEFAULT_TERMINAL_PROFILE_IDS)[keyof typeof DEFAULT_TERMINAL_PROFILE_IDS];
   slug: string;
@@ -24,6 +30,7 @@ export interface ManagedTerminalProfileDefinition {
   description: string;
   version: number;
   securitySettings: TerminalSecuritySettingsDefinition;
+  metadata?: TerminalProfileMetadataDefinition;
 }
 
 export const DEFAULT_TERMINAL_ALLOWED_COMMANDS = [
@@ -90,7 +97,7 @@ export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfi
     slug: 'session-sandbox',
     name: 'Session Sandbox',
     description: 'Restricts execution to the current session directory with limited commands.',
-    version: 5, // Updated for system category
+    version: 6, // Updated for system category
     securitySettings: {
       shell: 'bash',
       executionMode: 'container',
@@ -107,13 +114,17 @@ export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfi
       })),
       networkAccess: 'proxy',
     },
+    metadata: {
+      managed: true,
+      categories: ['System'],
+    },
   },
   {
     id: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
     slug: 'no-sandbox',
     name: 'Full Terminal Access',
     description: 'Full terminal access with no restrictions. Use with caution.',
-    version: 2, // Updated name and system category
+    version: 3, // Updated name and system category
     securitySettings: {
       shell: 'bash',
       executionMode: 'unrestricted',
@@ -121,6 +132,10 @@ export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfi
       allowedReadDirectories: ['*', '${session}', '${session_tools}'],
       allowedWriteDirectories: ['*', '${session}', '${session_tools}'],
       primaryProvider: 'default',
+    },
+    metadata: {
+      managed: true,
+      categories: ['System'],
     },
   },
 ] as const;

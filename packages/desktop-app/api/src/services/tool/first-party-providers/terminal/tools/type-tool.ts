@@ -5,15 +5,14 @@ import { DesktopService } from '../../../../core/desktop-automation-service';
 import type { DesktopAutomationTerminalProvider } from '../../../../core/terminal/desktop-automation-terminal-provider';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
-import { StreamSnapshotService } from '../../../../live-stream/stream-snapshot-service';
 import {
-    PTYTextProcessor,
-    TYPING_TOOL_DESCRIPTION_TEMPLATE,
+  PTYTextProcessor,
+  TYPING_TOOL_DESCRIPTION_TEMPLATE,
 } from '../../../shared/text-input-processor';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import {
-    augmentResultWithTerminalHistory,
-    resolveTerminalIdSelection,
+  augmentResultWithTerminalHistory,
+  resolveTerminalIdSelection,
 } from '../terminal-history-service';
 import { extractReasonFromArgs } from './terminal-tool-utils';
 
@@ -108,7 +107,9 @@ Terminal-specific tips:
       throw new Error('text is required and must be a non-empty string.');
     }
     if (typeof args.submit_command !== 'boolean') {
-      throw new Error('submit_command is required and must be a boolean (true to execute, false for partial input).');
+      throw new Error(
+        'submit_command is required and must be a boolean (true to execute, false for partial input).'
+      );
     }
   }
 
@@ -156,7 +157,8 @@ Terminal-specific tips:
       const candidateId = requestedTerminalId || contextTerminalId;
       const isOsaTerminal =
         extContext?.isOsaTerminal ||
-        (candidateId && (candidateId.startsWith('osa-terminal-') || candidateId.startsWith('external-')));
+        (candidateId &&
+          (candidateId.startsWith('osa-terminal-') || candidateId.startsWith('external-')));
 
       if (isOsaTerminal && extContext?.osaTerminalProvider && candidateId) {
         return this.typeOsaTerminal(extContext.osaTerminalProvider, candidateId, rawArgs, context);
@@ -281,7 +283,7 @@ Live output continues in the terminal stream. Use \`view_terminal\` if you need 
       if (context?.agentId && sessionId && resolvedTerminalId) {
         try {
           const streamController = container.resolve(LiveStreamControllerService);
-          const streamId = StreamSnapshotService.sanitizeStreamId(resolvedTerminalId);
+          const streamId = resolvedTerminalId; // Terminal IDs are already safe
           await streamController.annotateStreamAction({
             agentId: context.agentId,
             sessionId,

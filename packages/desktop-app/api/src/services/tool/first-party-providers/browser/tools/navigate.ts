@@ -1,7 +1,14 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 
-import { type BrowserSecurityOptions, BrowserService } from '../../../../core/browser/browser-automation-service';
+import {
+  type BrowserSecurityOptions,
+  BrowserService,
+} from '../../../../core/browser/browser-automation-service';
+import {
+  getBrowserBundleId,
+  type SupportedBrowserType,
+} from '../../../../core/browser/desktop-automation-browser-provider';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
 /**
@@ -263,7 +270,7 @@ export class NavigateTool extends BaseBrowserTool {
         ],
       });
 
-      let summaryMessage = summary.message;
+      const summaryMessage = summary.message;
       const navigationSummary =
         navigationResult.url && navigationResult.url.trim().length > 0
           ? `Navigated to ${navigationResult.url}`
@@ -275,6 +282,10 @@ export class NavigateTool extends BaseBrowserTool {
         : navigationResult.url
           ? `Navigate: ${navigationResult.url}`
           : 'Navigate';
+
+      // Get the browser's bundle ID for stream identification
+      const browserType = (args.browserType as SupportedBrowserType) || 'chrome';
+      const appId = getBrowserBundleId(browserType);
 
       const result: CallToolResult = {
         content: [
@@ -290,6 +301,7 @@ export class NavigateTool extends BaseBrowserTool {
         isError: false,
         _meta: {
           action: 'navigate',
+          appId,
           windowId: resolvedBrowserId,
           url: navigationResult.url,
           title: navigationResult.title,
@@ -297,6 +309,7 @@ export class NavigateTool extends BaseBrowserTool {
           resources: summary.resources,
         },
         metadata: {
+          appId,
           windowId: resolvedBrowserId,
           url: navigationResult.url,
           title: navigationResult.title,

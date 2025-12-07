@@ -8,7 +8,6 @@ import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 import { openNativeTerminalWindow } from '../../../utils/open-native-terminal';
 import { AgentManagementService } from '../../agent/agent-management-service';
-import { StreamSnapshotService } from '../../live-stream/stream-snapshot-service';
 import {
   TerminalEvent,
   TerminalStreamParser,
@@ -25,8 +24,12 @@ import { WarmSessionManager } from '../warm-session-manager';
 import { TerminalSecurityService } from './terminal-security-service';
 import { TerminalBacklogService } from './terminal-backlog-service';
 import type { DesktopAutomationTerminalProvider } from './desktop-automation-terminal-provider';
-import type { ExternalTerminalWindow, TerminalReadResult, TerminalTypeResult, TerminalSessionInfo } from './terminal-provider-interface';
-
+import type {
+  ExternalTerminalWindow,
+  TerminalReadResult,
+  TerminalTypeResult,
+  TerminalSessionInfo,
+} from './terminal-provider-interface';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -2102,7 +2105,7 @@ This README is generated once per session and provides guidance for analyzing te
   }): { windowId: string; streamId: string } {
     const windowId = this.generateTerminalId();
     const sessionId = windowId; // Use same ID for simplicity
-    const streamId = StreamSnapshotService.sanitizeStreamId(windowId);
+    const streamId = windowId; // Terminal IDs are already safe (alphanumeric + hyphens)
 
     const workingDirectory = options?.workingDirectory || os.homedir();
     const environmentVariables = options?.environment || {};
@@ -2699,7 +2702,9 @@ This README is generated once per session and provides guidance for analyzing te
       // Enter: \x1b[?1049h or \x1b[?47h  Exit: \x1b[?1049l or \x1b[?47l
       if (data.includes('\x1b[?1049h') || data.includes('\x1b[?47h')) {
         session.alternateScreenActive = true;
-        verboseLog(`📺 [TerminalService] Alternate screen activated, title: ${session.terminalTitle || 'unknown'}`);
+        verboseLog(
+          `📺 [TerminalService] Alternate screen activated, title: ${session.terminalTitle || 'unknown'}`
+        );
       } else if (data.includes('\x1b[?1049l') || data.includes('\x1b[?47l')) {
         session.alternateScreenActive = false;
         verboseLog('📺 [TerminalService] Alternate screen deactivated');
@@ -3223,12 +3228,12 @@ This README is generated once per session and provides guidance for analyzing te
       return session.streamContextCache.streamId;
     }
 
-    const streamId = StreamSnapshotService.sanitizeStreamId(normalizedKey);
+    // Terminal IDs are already safe (alphanumeric + hyphens)
     session.streamContextCache = {
-      streamId,
+      streamId: normalizedKey,
       terminalKey: normalizedKey,
     };
-    return streamId;
+    return normalizedKey;
   }
 
   private buildTerminalBacklogPath(agentId: string, sessionId: string, streamId: string): string {
@@ -3680,10 +3685,7 @@ This README is generated once per session and provides guidance for analyzing te
         rawContentBase64,
       };
     } catch (error) {
-      console.warn(
-        `⚠️ [TerminalService] Failed to load persisted backlog for ${windowId}:`,
-        error
-      );
+      console.warn(`⚠️ [TerminalService] Failed to load persisted backlog for ${windowId}:`, error);
       const fallbackContent = await this.buildCommandHistoryBacklog(baseKey);
       return {
         content: this.stripExitMarkers(fallbackContent),
@@ -4276,11 +4278,16 @@ This README is generated once per session and provides guidance for analyzing te
     }
 
     try {
-      const { DesktopAutomationTerminalProvider } = require('./desktop-automation-terminal-provider');
+      const {
+        DesktopAutomationTerminalProvider,
+      } = require('./desktop-automation-terminal-provider');
       this.osaTerminalProvider = container.resolve(DesktopAutomationTerminalProvider);
       console.log('🍎 [TerminalService] Desktop automation terminal provider initialized');
     } catch (error) {
-      console.warn('⚠️ [TerminalService] Desktop automation terminal provider not available:', error);
+      console.warn(
+        '⚠️ [TerminalService] Desktop automation terminal provider not available:',
+        error
+      );
     }
 
     return this.osaTerminalProvider;
@@ -4362,7 +4369,10 @@ This README is generated once per session and provides guidance for analyzing te
     }
 
     if (!sessionInfo) {
-      return { success: false, error: `External terminal session ${sessionIdOrTerminalId} not found` };
+      return {
+        success: false,
+        error: `External terminal session ${sessionIdOrTerminalId} not found`,
+      };
     }
 
     return provider.readContent(sessionInfo.sessionId, options);
@@ -4389,7 +4399,10 @@ This README is generated once per session and provides guidance for analyzing te
     }
 
     if (!sessionInfo) {
-      return { success: false, error: `External terminal session ${sessionIdOrTerminalId} not found` };
+      return {
+        success: false,
+        error: `External terminal session ${sessionIdOrTerminalId} not found`,
+      };
     }
 
     return provider.type(sessionInfo.sessionId, text, options);

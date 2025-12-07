@@ -10,7 +10,6 @@ import { DesktopScrollTool } from '../services/tool/first-party-providers/deskto
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { container } from 'tsyringe';
 import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
-import { LiveStreamStreamIdService } from '../services/live-stream/stream-id-service';
 
 const extractErrorMessage = (error: unknown): string => {
   if (error instanceof Error) {
@@ -114,8 +113,7 @@ export function createLiveStreamInteractionRouter(
     return req.params.sessionId || (req.body as { sessionId?: string })?.sessionId;
   };
 
-  const resolveBrowserStreamId = (sessionId: string, windowId?: string | null): string =>
-    LiveStreamStreamIdService.deriveBrowserStreamId(sessionId, { windowId });
+  const resolveBrowserStreamId = (_sessionId: string, windowId: string): string => windowId;
 
   baseRouter.registerRoutes([
     {

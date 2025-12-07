@@ -29,7 +29,6 @@ import type {
 import { promisify } from 'util';
 import { PathManager } from '../../../utils/path-manager';
 import { AgentManagementService } from '../../agent/agent-management-service';
-import { sanitizeStreamId } from '../../live-stream/stream-snapshot-service';
 import { BrowserProfileService, type BrowserProfile } from '../../profile/browser-profile-service';
 import { deriveBrowserStreamId } from '../../provider/support/tool-event-service';
 import { FileStorageManager } from '../file-storage-manager';
@@ -3190,11 +3189,7 @@ app.on('window-all-closed', () => {
         console.log(`📄 ${logPrefix} Starting background capture for session: ${sessionId}`);
 
         const session = this.requireSession(sessionId);
-        const sessionPath = this.getSessionFolderPath(
-          sessionId,
-          session.agentId,
-          session.windowId
-        );
+        const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.windowId);
         const captureUrl = (() => {
           if (typeof url === 'string' && url.trim().length > 0) {
             return url.trim();

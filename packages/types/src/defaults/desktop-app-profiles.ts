@@ -38,14 +38,14 @@ export const MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS: ReadonlyArray<ManagedDeskt
       slug: 'all-apps-desktop',
       name: 'All Apps & Desktop Access',
       description: 'Allows interacting with any macOS application and the raw desktop.',
-      version: 1,
+      version: 2,
       settings: {
         securitySettings: {
           allowedAppIds: ['*', 'desktop'],
         },
         metadata: {
           managed: true,
-          categories: ['Default'],
+          categories: ['System'],
         },
       },
     },
@@ -54,16 +54,15 @@ export const MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS: ReadonlyArray<ManagedDeskt
       slug: 'browser-only',
       name: 'Browser Only',
       description: 'Restricts desktop automation to browser applications only.',
-      version: 1,
+      version: 2,
       settings: {
         securitySettings: {
           allowedAppIds: ['browser'],
         },
         metadata: {
           managed: true,
-          categories: ['Default'],
+          categories: ['System'],
         },
       },
     },
   ];
-

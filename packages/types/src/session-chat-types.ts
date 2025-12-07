@@ -160,7 +160,18 @@ export type SessionTodoItemStatus =
   | 'processing'
   | 'in_progress'
   | 'completed'
-  | 'not_possible';
+  | 'cancelled';
+
+/**
+ * Reason category for cancelled todo items
+ */
+export type SessionTodoCancelledType =
+  | 'not_possible' // Task cannot be done (missing permissions, external blocker, etc.)
+  | 'no_longer_needed' // Task is obsolete or superseded
+  | 'user_cancelled' // User explicitly cancelled the task
+  | 'blocked' // Blocked by another task/dependency
+  | 'error' // Failed due to an error
+  | 'other'; // Other reason
 
 /**
  * Proof that a todo was completed.
@@ -206,6 +217,15 @@ export interface SessionTodoItem {
    */
   proof?: SessionTodoProof;
   /**
+   * Category of cancellation (for status='cancelled')
+   */
+  cancelledType?: SessionTodoCancelledType;
+  /**
+   * Human-readable reason for cancellation (for status='cancelled')
+   */
+  cancelledReason?: string;
+  /**
+   * @deprecated Use cancelledReason instead
    * Reason why the task cannot be completed (for status='not_possible')
    */
   reasonNotPossible?: string;

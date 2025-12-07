@@ -275,7 +275,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
     switch (status) {
       case 'completed':
         return <CheckCircle2 className="h-4 w-4 text-emerald-400" />;
-      case 'not_possible':
+      case 'cancelled':
         return <XCircle className="h-4 w-4 text-rose-400" />;
       case 'in_progress':
       case 'processing':
@@ -287,12 +287,20 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   };
 
   /** Get status label text */
-  const getStatusLabel = (status: SessionTodoItem['status']) => {
+  const getStatusLabel = (status: SessionTodoItem['status'], item?: SessionTodoItem) => {
     switch (status) {
       case 'completed':
         return 'Done';
-      case 'not_possible':
-        return 'Not Possible';
+      case 'cancelled': {
+        // Show specific label based on cancelled type
+        const cancelledType = item?.cancelledType;
+        if (cancelledType === 'not_possible') return 'Not Possible';
+        if (cancelledType === 'no_longer_needed') return 'No Longer Needed';
+        if (cancelledType === 'user_cancelled') return 'Cancelled';
+        if (cancelledType === 'blocked') return 'Blocked';
+        if (cancelledType === 'error') return 'Error';
+        return 'Cancelled';
+      }
       case 'in_progress':
         return 'In Progress';
       case 'processing':
@@ -448,9 +456,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                   : 'bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
               }`}
               type="button"
-              aria-label={
-                recordingState === 'recording' ? 'Stop recording' : 'Start voice input'
-              }
+              aria-label={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
               title={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
             >
               {recordingState === 'recording' ? <Square size={16} /> : <Mic size={16} />}
@@ -590,7 +596,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                       className={`rounded-lg border transition-colors ${
                         item.status === 'completed'
                           ? 'border-emerald-500/30 bg-emerald-500/5'
-                          : item.status === 'not_possible'
+                          : item.status === 'cancelled'
                             ? 'border-rose-500/30 bg-rose-500/5'
                             : item.status === 'in_progress' || item.status === 'processing'
                               ? 'border-sky-500/30 bg-sky-500/5'
@@ -603,31 +609,32 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                         <div className="flex-1 min-w-0">
                           <p
                             className={`text-sm leading-relaxed break-words ${
-                              item.status === 'completed' || item.status === 'not_possible'
+                              item.status === 'completed' || item.status === 'cancelled'
                                 ? 'text-slate-300/80'
                                 : 'text-slate-100'
                             }`}
                           >
                             {item.content}
                           </p>
-                          {item.status === 'not_possible' && item.reasonNotPossible && (
-                            <p className="mt-1.5 text-xs text-rose-300/80 italic">
-                              Reason: {item.reasonNotPossible}
-                            </p>
-                          )}
+                          {item.status === 'cancelled' &&
+                            (item.cancelledReason || item.reasonNotPossible) && (
+                              <p className="mt-1.5 text-xs text-rose-300/80 italic">
+                                Reason: {item.cancelledReason || item.reasonNotPossible}
+                              </p>
+                            )}
                           <div className="mt-2 flex items-center gap-3 text-[11px]">
                             <span
                               className={`inline-flex items-center rounded-full px-2 py-0.5 font-medium ${
                                 item.status === 'completed'
                                   ? 'bg-emerald-500/20 text-emerald-300'
-                                  : item.status === 'not_possible'
+                                  : item.status === 'cancelled'
                                     ? 'bg-rose-500/20 text-rose-300'
                                     : item.status === 'in_progress' || item.status === 'processing'
                                       ? 'bg-sky-500/20 text-sky-300'
                                       : 'bg-slate-500/20 text-slate-300'
                               }`}
                             >
-                              {getStatusLabel(item.status)}
+                              {getStatusLabel(item.status, item)}
                             </span>
                             {item.createdAt && (
                               <span className="text-slate-400/70 font-mono">
@@ -636,17 +643,19 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                             )}
                           </div>
                         </div>
-                        {onCancelTodo && item.status !== 'completed' && item.status !== 'not_possible' && (
-                          <button
-                            type="button"
-                            onClick={() => onCancelTodo(item.id)}
-                            className="flex-shrink-0 rounded-full p-1.5 text-slate-400/60 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
-                            aria-label="Cancel task"
-                            title="Cancel task"
-                          >
-                            <X size={14} />
-                          </button>
-                        )}
+                        {onCancelTodo &&
+                          item.status !== 'completed' &&
+                          item.status !== 'cancelled' && (
+                            <button
+                              type="button"
+                              onClick={() => onCancelTodo(item.id)}
+                              className="flex-shrink-0 rounded-full p-1.5 text-slate-400/60 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
+                              aria-label="Cancel task"
+                              title="Cancel task"
+                            >
+                              <X size={14} />
+                            </button>
+                          )}
                       </div>
                       {/* Proof preview using ToolLiveStreamPreview */}
                       {item.status === 'completed' && item.proof && (
@@ -681,16 +690,16 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
               {(() => {
                 const total = queuedMessages!.length;
                 const completed = queuedMessages!.filter(i => i.status === 'completed').length;
-                const notPossible = queuedMessages!.filter(i => i.status === 'not_possible').length;
+                const cancelled = queuedMessages!.filter(i => i.status === 'cancelled').length;
                 const pending = queuedMessages!.filter(i => i.status === 'pending').length;
                 const inProgress = queuedMessages!.filter(
                   i => i.status === 'in_progress' || i.status === 'processing'
                 ).length;
-                const resolved = completed + notPossible;
+                const resolved = completed + cancelled;
                 return (
                   <span>
-                    {total} total • {resolved} resolved ({completed} done, {notPossible} not
-                    possible) • {pending + inProgress} remaining
+                    {total} total • {resolved} resolved ({completed} done, {cancelled} cancelled) •{' '}
+                    {pending + inProgress} remaining
                   </span>
                 );
               })()}

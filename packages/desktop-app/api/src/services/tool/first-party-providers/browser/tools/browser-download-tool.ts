@@ -121,7 +121,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
             content: [
               {
                 type: 'text',
-                text: `✅ Download started in existing browser window ${windowId}. Chrome will save the file using your current session/cookies.`,
+                text: `✅ Download started in native browser window ${windowId}. The browser will save the file to your system Downloads folder.\n\n⚠️ Note: Progress tracking (p1_browser_check_download_progress) is not available for native browser downloads. Check ~/Downloads or the browser's download manager to monitor progress.`,
               },
             ],
             isError: false,
@@ -132,6 +132,8 @@ export class BrowserDownloadTool extends BaseBrowserTool {
               action: 'browser_stream_download',
               reason: downloadReason,
               url: args.url,
+              nativeBrowser: true,
+              progressTrackingAvailable: false,
             },
           },
           sessionId,
@@ -141,7 +143,12 @@ export class BrowserDownloadTool extends BaseBrowserTool {
         const errorMessage = error instanceof Error ? error.message : String(error);
         return {
           result: {
-            content: [{ type: 'text', text: `❌ Failed to trigger download in desktop browser: ${errorMessage}` }],
+            content: [
+              {
+                type: 'text',
+                text: `❌ Failed to trigger download in desktop browser: ${errorMessage}`,
+              },
+            ],
             isError: true,
             _meta: {
               sessionId,
