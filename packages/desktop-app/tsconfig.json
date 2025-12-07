@@ -13,6 +13,7 @@
     "types": ["node", "react", "react-dom"],
     "baseUrl": ".",
     "paths": {
+      "@aglit-ai/shared-ui": ["../shared-ui/src/index"],
       "@aglit-ai/types": ["../types/src/index"],
       "@aglit-ai/types/*": ["../types/src/*"],
       "@/components/*": ["src/components/*"],

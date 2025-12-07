@@ -207,18 +207,40 @@ export class DesktopAppProfileService extends BaseProfileService<DesktopAppProfi
 
   async getAllowedAppIds(profileId?: string | null): Promise<string[]> {
     await this.ensureInitialized();
-    const resolvedId = profileId || DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP;
-    const profile =
-      this.profiles.get(resolvedId) ||
-      this.profiles.get(DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP);
-    if (!profile) {
-      return ['*', 'desktop'];
+
+    // If no profile ID specified, use default all-access profile
+    if (!profileId) {
+      const defaultProfile = this.profiles.get(DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP);
+      return defaultProfile?.settings.securitySettings.allowedAppIds ?? ['*', 'desktop'];
     }
+
+    // Profile ID was explicitly specified - look it up
+    const profile = this.profiles.get(profileId);
+    if (!profile) {
+      // Security: if a specific profile was requested but not found,
+      // return empty array (no access) rather than falling back to all-access.
+      // This prevents granting unintended access when imported profiles
+      // haven't been loaded or don't exist.
+      console.warn(
+        `[DesktopAppProfileService] Profile ${profileId} not found, returning empty allowedAppIds for security`
+      );
+      return [];
+    }
+
     return profile.settings.securitySettings.allowedAppIds;
   }
 
   getDefaultProfileId(): string {
     return DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP;
+  }
+
+  /**
+   * Reload all profiles from storage.
+   * Call this after importing profiles to ensure they're available in memory.
+   */
+  async reloadProfiles(): Promise<void> {
+    await this.loadProfiles();
+    await this.ensureManagedProfiles();
   }
 
   private async ensureInitialized(): Promise<void> {
@@ -253,11 +275,18 @@ export class DesktopAppProfileService extends BaseProfileService<DesktopAppProfi
             continue;
           }
 
+          // Helper to safely parse dates, returning current time for invalid values
+          const safeParseDate = (value: unknown): Date => {
+            if (!value) return new Date();
+            const date = new Date(value as string | number);
+            return Number.isNaN(date.getTime()) ? new Date() : date;
+          };
+
           const profile: DesktopAppProfile = {
             ...storedProfile,
-            createdAt: new Date(storedProfile.createdAt),
-            updatedAt: new Date(storedProfile.updatedAt),
-            lastUsed: storedProfile.lastUsed ? new Date(storedProfile.lastUsed) : undefined,
+            createdAt: safeParseDate(storedProfile.createdAt),
+            updatedAt: safeParseDate(storedProfile.updatedAt),
+            lastUsed: storedProfile.lastUsed ? safeParseDate(storedProfile.lastUsed) : undefined,
             settings: {
               ...(storedProfile.settings || {}),
               securitySettings: {

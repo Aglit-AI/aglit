@@ -8,47 +8,123 @@
 const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 
 // Configuration
 const RELEASE_REPO = 'Aglit-AI/desktop-app-release';
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
 
-function log(message) {
-  console.log(`🚀 [Deploy] ${message}`);
+// Deploy log file path
+const DEPLOY_LOG_DIR = path.join(os.homedir(), 'Library', 'Logs', '@aglit-ai', 'desktop-app');
+const DEPLOY_LOG_PATH = path.join(DEPLOY_LOG_DIR, 'deploy.log');
+
+// Ensure log directory exists
+function ensureLogDir() {
+  if (!fs.existsSync(DEPLOY_LOG_DIR)) {
+    fs.mkdirSync(DEPLOY_LOG_DIR, { recursive: true });
+  }
 }
 
-// Load environment variables from .env.development or .env.production
-function loadEnvFile() {
-  let envPath = path.join(__dirname, '..', '.env.development');
-  let envName = '.env.development';
+function logToFile(message) {
+  ensureLogDir();
+  const timestamp = new Date().toISOString();
+  const logLine = `[${timestamp}] ${message}\n`;
+  fs.appendFileSync(DEPLOY_LOG_PATH, logLine);
+}
 
-  if (!fs.existsSync(envPath)) {
-    envPath = path.join(__dirname, '..', '.env.production');
-    envName = '.env.production';
-  }
+function log(message) {
+  console.log(`🚀 [Deploy] ${message}`);
+  logToFile(`[INFO] ${message}`);
+}
 
-  if (fs.existsSync(envPath)) {
-    const envContent = fs.readFileSync(envPath, 'utf8');
-    envContent.split('\n').forEach(line => {
+function parseEnvFile(filePath) {
+  const vars = {};
+  if (fs.existsSync(filePath)) {
+    const content = fs.readFileSync(filePath, 'utf8');
+    content.split('\n').forEach(line => {
       const match = line.match(/^([^=:#]+)=(.*)$/);
       if (match) {
         const key = match[1].trim();
         const value = match[2].trim();
-        process.env[key] = value;
+        vars[key] = value;
       }
     });
-    log(`Loaded environment from ${envName}`);
+  }
+  return vars;
+}
+
+// Load environment variables from .env.shared, .env.development or .env.production
+function loadEnvFile() {
+  const envVars = {};
+  const loadedFiles = [];
+
+  // 1. Load .env.shared first (contains APPLE_TEAM_ID, CSC_NAME, etc.)
+  const sharedPath = path.join(__dirname, '..', '..', '..', '.env.shared');
+  if (fs.existsSync(sharedPath)) {
+    Object.assign(envVars, parseEnvFile(sharedPath));
+    loadedFiles.push('.env.shared');
+  }
+
+  // 2. Load root .env.development or .env.production (contains APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD)
+  let rootEnvPath = path.join(__dirname, '..', '..', '..', '.env.development');
+  let rootEnvName = '.env.development';
+  if (!fs.existsSync(rootEnvPath)) {
+    rootEnvPath = path.join(__dirname, '..', '..', '..', '.env.production');
+    rootEnvName = '.env.production';
+  }
+  if (fs.existsSync(rootEnvPath)) {
+    Object.assign(envVars, parseEnvFile(rootEnvPath));
+    loadedFiles.push(`root ${rootEnvName}`);
+  }
+
+  // 3. Load local .env.development or .env.production (overrides)
+  let localEnvPath = path.join(__dirname, '..', '.env.development');
+  let localEnvName = '.env.development';
+  if (!fs.existsSync(localEnvPath)) {
+    localEnvPath = path.join(__dirname, '..', '.env.production');
+    localEnvName = '.env.production';
+  }
+  if (fs.existsSync(localEnvPath)) {
+    Object.assign(envVars, parseEnvFile(localEnvPath));
+    loadedFiles.push(`local ${localEnvName}`);
+  }
+
+  if (loadedFiles.length > 0) {
+    log(`Loaded environment from: ${loadedFiles.join(', ')}`);
+
+    // Apply all loaded variables to process.env
+    for (const [key, value] of Object.entries(envVars)) {
+      process.env[key] = value;
+    }
+
+    // Verify notarization credentials
+    const signingVars = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID', 'CSC_NAME'];
+    const setVars = signingVars.filter(v => envVars[v]);
+    const missingVars = signingVars.filter(v => !envVars[v]);
+
+    if (setVars.length > 0) {
+      log(`Code signing variables set: ${setVars.join(', ')}`);
+    }
+
+    if (envVars['APPLE_ID'] && envVars['APPLE_APP_SPECIFIC_PASSWORD'] && envVars['APPLE_TEAM_ID']) {
+      log('✅ All notarization credentials loaded');
+    } else {
+      log(`⚠️  Missing notarization credentials: ${missingVars.join(', ')}`);
+      logToFile(`[WARN] Notarization may be skipped due to missing credentials`);
+    }
   } else {
-    log('No .env.development or .env.production file found - code signing may be disabled');
+    log('No .env files found - code signing may be disabled');
   }
 }
 
 function error(message) {
   console.error(`❌ [Deploy] ${message}`);
+  logToFile(`[ERROR] ${message}`);
 }
 
 function success(message) {
   console.log(`✅ [Deploy] ${message}`);
+  logToFile(`[SUCCESS] ${message}`);
 }
 
 function run(command, options = {}) {

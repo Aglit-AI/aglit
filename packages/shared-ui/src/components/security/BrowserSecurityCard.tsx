@@ -1,0 +1,136 @@
+/**
+ * Browser security settings card component.
+ * Displays and optionally allows editing of allowed origins for browser profiles.
+ */
+import { useMemo } from 'react';
+import { Globe, Shield } from 'lucide-react';
+import { SecuritySectionCard } from './SecuritySectionCard';
+import { StringListEditor } from './StringListEditor';
+import { sanitizeDisplayText } from '../../utils/sanitize';
+
+export interface BrowserSecurityCardProps {
+  /** Profile name (optional, for display) */
+  name?: string;
+  /** Profile description */
+  description?: string;
+  /** List of allowed origins */
+  allowedOrigins?: string[];
+  /** Callback when origins change (enables edit mode) */
+  onOriginsChange?: (origins: string[]) => void;
+  /** Whether editing is disabled */
+  disabled?: boolean;
+  /** Tooltip shown when disabled */
+  disabledTooltip?: string;
+  /** Theme variant */
+  variant?: 'preview' | 'settings';
+  /** Validation errors for each origin (parallel array) */
+  errors?: (string | undefined)[];
+  /** Custom placeholder for input fields */
+  placeholder?: string;
+  /** Custom placeholder for add input */
+  addPlaceholder?: string;
+  /** Custom label for add button */
+  addButtonLabel?: string;
+  /** Custom help text */
+  helpText?: string;
+  /** Additional CSS class names */
+  className?: string;
+}
+
+export function BrowserSecurityCard({
+  name,
+  description,
+  allowedOrigins = [],
+  onOriginsChange,
+  disabled = false,
+  disabledTooltip,
+  variant = 'preview',
+  errors,
+  placeholder = 'https://example.com/*',
+  addPlaceholder = 'https://app.company.com/*',
+  addButtonLabel = 'Add',
+  helpText = 'Add origin patterns to restrict which websites this profile can access. Leave empty for unrestricted access.',
+  className = '',
+}: BrowserSecurityCardProps) {
+  const isReadOnly = !onOriginsChange;
+
+  // Sanitize user-controlled content for XSS prevention
+  const safeName = sanitizeDisplayText(name, 128);
+  const safeDescription = sanitizeDisplayText(description, 500);
+  const safeOrigins = allowedOrigins.map(o => sanitizeDisplayText(o, 256));
+
+  const hasRestrictions = safeOrigins.length > 0;
+
+  const statusText = useMemo(() => {
+    if (!hasRestrictions) {
+      return 'No restrictions (full internet access)';
+    }
+    return `Restricted to ${safeOrigins.length} origin${safeOrigins.length === 1 ? '' : 's'}`;
+  }, [safeOrigins.length, hasRestrictions]);
+
+  const icon = (
+    <Globe className={`h-5 w-5 ${
+      variant === 'preview' ? 'text-blue-400' : 'text-sky-500'
+    }`} />
+  );
+
+  if (variant === 'preview') {
+    return (
+      <SecuritySectionCard
+        title={safeName || 'Browser Profile'}
+        description={safeDescription}
+        icon={icon}
+        variant="preview"
+        className={className}
+      >
+        <div>
+          <span className="text-xs text-blue-300/60 block mb-2">
+            Allowed Origins:
+          </span>
+          {hasRestrictions ? (
+            <div className="flex flex-wrap gap-1.5">
+              {safeOrigins.map((origin, idx) => (
+                <span
+                  key={idx}
+                  className="px-2 py-1 rounded bg-slate-700/50 text-xs text-blue-200/70 font-mono"
+                >
+                  {origin}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <span className="px-2 py-1 rounded bg-yellow-500/20 border border-yellow-400/30 text-xs text-yellow-200/80">
+              Has access to all websites (no restrictions)
+            </span>
+          )}
+        </div>
+      </SecuritySectionCard>
+    );
+  }
+
+  // Settings variant (editable)
+  return (
+    <div className={`space-y-4 ${className}`}>
+      <div className="flex items-center gap-2 text-sm text-neutral-600 dark:text-neutral-300">
+        <Shield size={16} />
+        <span>{statusText}</span>
+      </div>
+
+      <StringListEditor
+        values={allowedOrigins}
+        onChange={onOriginsChange}
+        placeholder={placeholder}
+        addPlaceholder={addPlaceholder}
+        addButtonLabel={addButtonLabel}
+        helpText={helpText}
+        errors={errors}
+        readOnly={isReadOnly}
+        disabled={disabled}
+        disabledTooltip={disabledTooltip}
+        variant="settings"
+      />
+    </div>
+  );
+}
+
+export default BrowserSecurityCard;

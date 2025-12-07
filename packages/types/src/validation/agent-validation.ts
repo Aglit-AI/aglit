@@ -94,7 +94,7 @@ const MAX_SHORT_DESCRIPTION_LENGTH = 500;
 const MAX_SYSTEM_PROMPT_LENGTH = 50000;
 // Note: Tool ID length is imported from tool-validation.ts (TOOL_ID_MAX_LENGTH = 50)
 const MAX_TOOL_COUNT = 200;
-const MAX_EXAMPLE_PHRASE_LENGTH = 50;
+const MAX_EXAMPLE_PHRASE_LENGTH = 200; // Increased from 50 to allow longer examples
 const MAX_EXAMPLE_COUNT = 20;
 const MAX_CATEGORY_LENGTH = 64;
 const MAX_CATEGORY_COUNT = 10;
@@ -104,8 +104,8 @@ const MAX_ORIGIN_LENGTH = 256;
 const MAX_ORIGINS_COUNT = 100;
 
 // Patterns for validation
-// Allow alphanumeric, hyphens, underscores for identifiers
-const SAFE_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
+// Allow alphanumeric, hyphens, underscores, and dots for identifiers (dots needed for profile IDs like "imported.xxx")
+const SAFE_ID_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 // Detect potential XSS/injection patterns
 const DANGEROUS_PATTERNS = [
   /<script[\s>]/i,

@@ -109,6 +109,17 @@ export class BrowserProfileService extends BaseProfileService<BrowserProfileReso
   private static readonly RESERVED_CATEGORIES = ['System'];
 
   /**
+   * Normalize categories to lowercase.
+   */
+  private normalizeCategories(categories?: string[]): string[] | undefined {
+    if (!Array.isArray(categories)) {
+      return undefined;
+    }
+    const normalized = categories.map(cat => cat.toLowerCase());
+    return normalized.length > 0 ? normalized : undefined;
+  }
+
+  /**
    * Strip reserved categories from a categories array.
    * Used to prevent user-created or imported profiles from using system-only categories.
    */
@@ -116,9 +127,9 @@ export class BrowserProfileService extends BaseProfileService<BrowserProfileReso
     if (!Array.isArray(categories)) {
       return undefined;
     }
-    const filtered = categories.filter(
-      cat => !BrowserProfileService.RESERVED_CATEGORIES.includes(cat)
-    );
+    const filtered = categories
+      .map(cat => cat.toLowerCase())
+      .filter(cat => !BrowserProfileService.RESERVED_CATEGORIES.map(r => r.toLowerCase()).includes(cat));
     return filtered.length > 0 ? filtered : undefined;
   }
 
@@ -182,16 +193,26 @@ export class BrowserProfileService extends BaseProfileService<BrowserProfileReso
             continue;
           }
 
-          const profile: BrowserProfile = {
-            ...storedProfile,
-            createdAt: new Date(storedProfile.createdAt),
-            updatedAt: new Date(storedProfile.updatedAt),
-            lastUsed: storedProfile.lastUsed ? new Date(storedProfile.lastUsed) : undefined,
+          // Helper to safely parse dates, returning current time for invalid values
+          const safeParseDate = (value: unknown): Date => {
+            if (!value) return new Date();
+            const date = new Date(value as string | number);
+            return Number.isNaN(date.getTime()) ? new Date() : date;
           };
 
-          profile.settings = this.normalizeSettings(profile.settings);
+          const profile: BrowserProfile = {
+            ...storedProfile,
+            createdAt: safeParseDate(storedProfile.createdAt),
+            updatedAt: safeParseDate(storedProfile.updatedAt),
+            lastUsed: storedProfile.lastUsed ? safeParseDate(storedProfile.lastUsed) : undefined,
+          };
+
+          const isManaged = storedProfile.settings?.metadata?.managed === true;
+          profile.settings = this.normalizeSettings(profile.settings, {
+            preserveReservedCategories: isManaged,
+          });
           profile.version = typeof storedProfile.version === 'number' ? storedProfile.version : 1;
-          profile.isDefault = profile.settings?.metadata?.managed === true;
+          profile.isDefault = isManaged;
           profile.usageStats = this.normalizeUsageStats(storedProfile.usageStats);
 
           this.profiles.set(profileId, profile);
@@ -222,8 +243,11 @@ export class BrowserProfileService extends BaseProfileService<BrowserProfileReso
 
   private async saveProfile(profile: BrowserProfile): Promise<void> {
     try {
-      profile.isDefault = profile.settings?.metadata?.managed === true;
-      profile.settings = this.normalizeSettings(profile.settings);
+      const isManaged = profile.settings?.metadata?.managed === true;
+      profile.isDefault = isManaged;
+      profile.settings = this.normalizeSettings(profile.settings, {
+        preserveReservedCategories: isManaged,
+      });
 
       const serializedUsageStats = profile.usageStats
         ? {

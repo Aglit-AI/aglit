@@ -60,6 +60,7 @@ export default defineConfig(({ mode }) => ({
   resolve: {
     alias: {
       '@aglit-ai/types': resolve(__dirname, '../types/src/index.ts'),
+      '@aglit-ai/shared-ui': resolve(__dirname, '../shared-ui/src/index.ts'),
       react: resolve(__dirname, 'node_modules/react'),
       'react-dom': resolve(__dirname, 'node_modules/react-dom'),
       'react/jsx-runtime': resolve(__dirname, 'node_modules/react/jsx-runtime.js'),
@@ -80,7 +81,8 @@ export default defineConfig(({ mode }) => ({
     },
   },
   optimizeDeps: {
-    include: ['@aglit-ai/types'],
+    // Exclude workspace packages from pre-bundling to enable HMR
+    exclude: ['@aglit-ai/types', '@aglit-ai/shared-ui'],
     force: true, // Always re-optimize deps to prevent stale cache issues
   },
   esbuild: {

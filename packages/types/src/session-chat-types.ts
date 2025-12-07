@@ -86,6 +86,7 @@ export interface SessionContext {
   profiles?: {
     browserProfileId?: string;
     terminalProfileId?: string;
+    desktopAppProfileId?: string;
   };
   channel?: 'local' | 'public-chat' | 'user-chat' | 'remote-mcp' | 'task';
   /** Agent mode: auto-approve tools without user confirmation */

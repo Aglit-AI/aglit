@@ -1,10 +1,8 @@
-import { CallToolResult } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
-import { BrowserDownloadManager } from '../browser-download-manager';
-import { formatFileSize } from '../../file/file-tool-service';
+import { BrowserDownloadManager, formatFileSize } from '../browser-download-manager';
 
 @singleton()
 export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
@@ -23,8 +21,12 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
     return 'p1_browser_check_download_progress';
   }
 
+  get displayName(): string {
+    return 'Check Download Progress';
+  }
+
   get description(): string {
-    return 'Checks the progress of an active or completed file download initiated by p1_browser_download_file.';
+    return 'Checks the progress of a file download started by p1_browser_download_file. Monitors the ~/Downloads folder for the file.';
   }
 
   get shortDescription(): string {
@@ -45,7 +47,7 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
       properties: {
         streamId: {
           type: 'string',
-          description: 'The stream ID returned by the download tool.',
+          description: 'The stream ID returned by the p1_browser_download_file tool.',
         },
       },
       required: ['streamId'],
@@ -67,21 +69,19 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
   ): Promise<BrowserToolRunResult> {
     this.validateArgs(args);
     const { streamId } = args;
-    let state = this.downloadManager.getDownloadState(streamId);
 
-    // Recover state if the process restarted and in-memory tracking was lost
-    if (!state) {
-      state = this.downloadManager.recoverDownloadState(
-        streamId,
-        context?.agentId,
-        context?.sessionId
-      );
-    }
+    // Check progress using filesystem-based tracking
+    const state = this.downloadManager.checkDownloadProgress(streamId);
 
     if (!state) {
       return {
         result: {
-          content: [{ type: 'text', text: `❌ Download with stream ID "${streamId}" not found.` }],
+          content: [
+            {
+              type: 'text',
+              text: `❌ Download with stream ID "${streamId}" not found. Make sure you're using the stream ID returned by p1_browser_download_file.`,
+            },
+          ],
           isError: true,
         },
         sessionId: context?.sessionId,
@@ -89,34 +89,44 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
       };
     }
 
-    const percent =
-      state.totalBytesExpected > 0
-        ? Math.round((state.totalBytesDownloaded / state.totalBytesExpected) * 100)
-        : 0;
-
-    const progressStr =
-      state.totalBytesExpected > 0
-        ? `${percent}% (${formatFileSize(state.totalBytesDownloaded)} / ${formatFileSize(state.totalBytesExpected)})`
-        : `${formatFileSize(state.totalBytesDownloaded)} downloaded`;
-
     let message = '';
-    if (state.status === 'running') {
-      message = `⏳ Download in progress: ${state.fileName}\nProgress: ${progressStr}`;
-    } else if (state.status === 'completed') {
-      message = `✅ Download completed: ${state.fileName}\nSize: ${formatFileSize(state.totalBytesDownloaded)}\nPath: ${state.filePath}`;
-    } else {
-      message = `❌ Download failed: ${state.fileName}\nError: ${state.error}`;
+    let isError = false;
+
+    switch (state.status) {
+      case 'pending':
+        message = `⏳ Download pending: ${state.expectedFileName}\n\nThe browser is starting the download. Check again in a few seconds.`;
+        break;
+
+      case 'running': {
+        const progress =
+          state.totalBytesExpected > 0
+            ? `${Math.round((state.totalBytesDownloaded / state.totalBytesExpected) * 100)}%`
+            : formatFileSize(state.totalBytesDownloaded);
+        message = `⏳ Download in progress: ${state.expectedFileName}\n\nProgress: ${progress} downloaded\nLocation: ${state.filePath}`;
+        break;
+      }
+
+      case 'completed':
+        message = `✅ Download completed: ${state.fileName}\n\nSize: ${formatFileSize(state.totalBytesDownloaded)}\nLocation: ${state.filePath}`;
+        break;
+
+      case 'error':
+        message = `❌ Download failed: ${state.expectedFileName}\n\nError: ${state.error || 'Unknown error'}`;
+        isError = true;
+        break;
     }
 
     return {
       result: {
         content: [{ type: 'text', text: message }],
-        isError: state.status === 'error',
+        isError,
         _meta: {
           streamId: state.streamId,
           status: state.status,
-          progress: percent,
           fileName: state.fileName,
+          filePath: state.filePath,
+          bytesDownloaded: state.totalBytesDownloaded,
+          bytesExpected: state.totalBytesExpected,
         },
       },
       sessionId: context?.sessionId,

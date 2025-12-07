@@ -1601,11 +1601,15 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
 
   const unpublishLocalAgentHandler = async (req: Request, res: Response) => {
     const { agentId } = req.params;
+    const { publicAgentId } = (req.body ?? {}) as { publicAgentId?: string };
     try {
       if (!agentId) {
         return res.status(400).json({ success: false, error: 'Agent ID is required.' });
       }
-      await agentSyncService.deletePublishedAgent(agentId);
+      if (!publicAgentId) {
+        return res.status(400).json({ success: false, error: 'Public agent ID is required.' });
+      }
+      await agentSyncService.deletePublishedAgent(publicAgentId);
       res.json({ success: true });
     } catch (error) {
       console.error('❌ [AgentRouter] Failed to unpublish agent archive:', error);

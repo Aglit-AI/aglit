@@ -172,16 +172,21 @@ app.use('*', async (c, next) => {
         let agentName = agentId;
         let agentDescription = 'Download this AI agent from the Aglit AI Agent Store';
         let agentCategories: string[] = [];
+        let examplePhrases: string[] = [];
 
         if (infoResponse.ok) {
           const agentInfo = await infoResponse.json() as {
             name?: string;
             shortDescription?: string;
             categories?: string[];
+            examplePhrases?: Array<{ phrase: string }>;
           };
           if (agentInfo.name) agentName = agentInfo.name;
           if (agentInfo.shortDescription) agentDescription = agentInfo.shortDescription;
           if (agentInfo.categories) agentCategories = agentInfo.categories;
+          if (agentInfo.examplePhrases) {
+            examplePhrases = agentInfo.examplePhrases.map(e => e.phrase).slice(0, 3);
+          }
         }
 
         // Determine base URL for the HTML template
@@ -206,7 +211,43 @@ app.use('*', async (c, next) => {
         const ogUrl = `https://store.aglit.ai/agents/${agentId}`;
         const ogTitle = `${agentName} | Aglit AI Agent Store`;
         const ogDescription = agentDescription;
-        const ogKeywords = ['AI agent', agentName, ...agentCategories].join(', ');
+
+        // Build comprehensive keywords from name, categories, and example phrases
+        const keywordParts = [
+          'AI agent',
+          'download AI agent',
+          agentName,
+          ...agentCategories,
+          // Extract key terms from example phrases (first 2-3 words of each)
+          ...examplePhrases.flatMap(phrase => {
+            const words = phrase.split(' ').slice(0, 4).join(' ');
+            return [words];
+          })
+        ].filter(Boolean);
+        const ogKeywords = [...new Set(keywordParts)].join(', ');
+
+        // Build JSON-LD structured data for the agent
+        const jsonLd = {
+          '@context': 'https://schema.org',
+          '@type': 'SoftwareApplication',
+          'name': agentName,
+          'description': agentDescription,
+          'url': ogUrl,
+          'applicationCategory': 'AI Agent',
+          'operatingSystem': 'macOS, Windows, Linux',
+          'offers': {
+            '@type': 'Offer',
+            'price': '0',
+            'priceCurrency': 'USD'
+          },
+          'publisher': {
+            '@type': 'Organization',
+            'name': 'Aglit AI Inc.',
+            'url': 'https://aglit.ai'
+          },
+          ...(agentCategories.length > 0 && { 'keywords': agentCategories.join(', ') })
+        };
+        const jsonLdScript = `<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>`;
 
         // Replace static OG tags with dynamic ones
         let modifiedHtml = baseHtml
@@ -254,6 +295,11 @@ app.use('*', async (c, next) => {
           .replace(
             /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/,
             `<link rel="canonical" href="${escapeHtml(ogUrl)}" />`
+          )
+          // Replace the store JSON-LD with agent-specific JSON-LD
+          .replace(
+            /<script type="application\/ld\+json">[\s\S]*?<\/script>/,
+            jsonLdScript
           );
 
         return new Response(modifiedHtml, {

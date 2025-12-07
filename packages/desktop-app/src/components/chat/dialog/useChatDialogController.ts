@@ -116,6 +116,15 @@ const toAgentSummary = (input: Agent | AgentConfig | null | undefined): ChatAgen
       : typeof withPicture.avatarUrl === 'string' && withPicture.avatarUrl.trim()
         ? withPicture.avatarUrl
         : null;
+  // Extract security config with profile IDs
+  const inputSecurityConfig = (input as AgentConfig).securityConfig;
+  const securityConfig = inputSecurityConfig
+    ? {
+        browserProfileId: inputSecurityConfig.browserProfileId,
+        terminalProfileId: inputSecurityConfig.terminalProfileId,
+        desktopAppProfileId: inputSecurityConfig.desktopAppProfileId,
+      }
+    : undefined;
   return {
     id: input.id,
     name: input.name,
@@ -124,6 +133,7 @@ const toAgentSummary = (input: Agent | AgentConfig | null | undefined): ChatAgen
     picture: resolvedPicture,
     examplePhrases: input.examplePhrases ?? [],
     version: typeof input.version === 'number' ? input.version : null,
+    securityConfig,
   };
 };
 

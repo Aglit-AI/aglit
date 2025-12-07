@@ -22,8 +22,9 @@ routes = [
   { pattern = "app.aglit.ai/agents/*", zone_name = "aglit.ai" },
   # Apple Sign In callback (Apple POSTs form data here)
   { pattern = "app.aglit.ai/auth/apple/callback", zone_name = "aglit.ai" },
-  # Agent Store routes (store.aglit.ai)
-  { pattern = "store.aglit.ai/*", zone_name = "aglit.ai" }
+  # Agent Store API routes (store.aglit.ai) - only handle /agents/* paths
+  # Static assets are served by Cloudflare Pages (aglit-store project)
+  { pattern = "store.aglit.ai/agents/*", zone_name = "aglit.ai" }
 ]
 
 [assets]

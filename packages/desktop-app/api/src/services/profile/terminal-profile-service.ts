@@ -247,11 +247,18 @@ export class TerminalProfileService extends BaseProfileService<TerminalProfileRe
             security.networkAccess = security.networkAccess ?? 'proxy';
           }
 
+          // Helper to safely parse dates, returning current time for invalid values
+          const safeParseDate = (value: unknown): Date => {
+            if (!value) return new Date();
+            const date = new Date(value as string | number);
+            return Number.isNaN(date.getTime()) ? new Date() : date;
+          };
+
           const profile: TerminalProfile = {
             ...storedProfile,
-            createdAt: new Date(storedProfile.createdAt),
-            updatedAt: new Date(storedProfile.updatedAt),
-            lastUsed: storedProfile.lastUsed ? new Date(storedProfile.lastUsed) : undefined,
+            createdAt: safeParseDate(storedProfile.createdAt),
+            updatedAt: safeParseDate(storedProfile.updatedAt),
+            lastUsed: storedProfile.lastUsed ? safeParseDate(storedProfile.lastUsed) : undefined,
           };
 
           profile.version = typeof storedProfile.version === 'number' ? storedProfile.version : 1;

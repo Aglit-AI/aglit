@@ -259,6 +259,8 @@ type AgentArchiveMetadata = {
   uploadedAt: string;
   size: number;
   filename?: string;
+  /** The local agent ID from the desktop app (may contain user-defined names) */
+  localAgentId?: string;
 };
 
 const proxyDesktopWithRetries = async (
@@ -1678,11 +1680,16 @@ app.put('/:userId/agents/:agentId', requireAuth, async c => {
       );
     }
 
+    // The agentId from the route is the local agent ID from the desktop app.
+    // We generate a public UUID for the store URL to prevent guessing.
+    const localAgentId = agentId;
+    const publicAgentId = crypto.randomUUID();
+
     const filenameHeader =
       c.req.header(AGENT_FILENAME_HEADER) ?? c.req.header(AGENT_FILENAME_HEADER.toUpperCase());
     const resolvedFilename = sanitizeFilename(
       filenameHeader,
-      `${agentId}${agentId.endsWith('.zip') ? '' : '.zip'}`
+      `${localAgentId}${localAgentId.endsWith('.zip') ? '' : '.zip'}`
     );
 
     const metadata: AgentArchiveMetadata = {
@@ -1690,26 +1697,37 @@ app.put('/:userId/agents/:agentId', requireAuth, async c => {
       uploadedAt: new Date().toISOString(),
       size: archiveBuffer.byteLength,
       filename: resolvedFilename,
+      localAgentId,
     };
 
-    await c.env.AGENT_STORE.put(buildAgentArchiveKey(resolvedUser.userId, agentId), archiveBuffer, {
-      metadata,
-    });
-
-    // Create agent index entry for store lookups (agentId -> userId mapping)
+    // Store using the public UUID as the key (not the local agent ID)
     await c.env.AGENT_STORE.put(
-      buildAgentIndexKey(agentId),
+      buildAgentArchiveKey(resolvedUser.userId, publicAgentId),
+      archiveBuffer,
+      { metadata }
+    );
+
+    // Create agent index entry for store lookups (publicAgentId -> userId mapping)
+    await c.env.AGENT_STORE.put(
+      buildAgentIndexKey(publicAgentId),
       JSON.stringify({
         userId: resolvedUser.userId,
+        localAgentId,
         publishedAt: metadata.uploadedAt,
       })
     );
 
+    const shareUrl = `https://store.aglit.ai/agents/${publicAgentId}`;
+    const pageUrl = `https://store.aglit.ai/agents/${publicAgentId}`;
+
     return c.json({
       success: true,
       message: 'Agent archive uploaded successfully.',
-      userId: resolvedUser.publicUserId, // Return public UUID for sharing
-      agentId,
+      userId: resolvedUser.publicUserId,
+      localAgentId,
+      publicAgentId,
+      shareUrl,
+      pageUrl,
       bytesStored: archiveBuffer.byteLength,
       uploadedAt: metadata.uploadedAt,
     });
@@ -1731,12 +1749,13 @@ app.get('/:userId/agents/:agentId', optionalAuth, async c => {
     const routeAgentId = c.req.param('agentId');
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
 
-    const agentId = routeAgentId?.trim();
-    if (!agentId) {
+    // The agentId here is the publicAgentId (UUID) - not the local agent ID
+    const publicAgentId = routeAgentId?.trim();
+    if (!publicAgentId) {
       return c.json(
         {
           error: 'Bad Request',
-          message: 'Agent identifier is required.',
+          message: 'Public agent identifier (UUID) is required.',
         },
         400
       );
@@ -1764,7 +1783,7 @@ app.get('/:userId/agents/:agentId', optionalAuth, async c => {
     }
 
     const stored = await c.env.AGENT_STORE.getWithMetadata<AgentArchiveMetadata>(
-      buildAgentArchiveKey(lookupUserId, agentId),
+      buildAgentArchiveKey(lookupUserId, publicAgentId),
       'arrayBuffer'
     );
 
@@ -1784,7 +1803,7 @@ app.get('/:userId/agents/:agentId', optionalAuth, async c => {
     headers.set('Content-Length', `${stored.value.byteLength}`);
     headers.set(
       'Content-Disposition',
-      `attachment; filename="${sanitizeFilename(metadata?.filename, `${agentId}.zip`)}"`
+      `attachment; filename="${sanitizeFilename(metadata?.filename, `${publicAgentId}.zip`)}"`
     );
     headers.set('Cache-Control', 'private, max-age=0, must-revalidate');
 
@@ -1823,12 +1842,13 @@ app.delete('/:userId/agents/:agentId', requireAuth, async c => {
       );
     }
 
-    const agentId = routeAgentId?.trim();
-    if (!agentId) {
+    // The agentId here is the publicAgentId (UUID) - not the local agent ID
+    const publicAgentId = routeAgentId?.trim();
+    if (!publicAgentId) {
       return c.json(
         {
           error: 'Bad Request',
-          message: 'Agent identifier is required.',
+          message: 'Public agent identifier (UUID) is required.',
         },
         400
       );
@@ -1836,16 +1856,16 @@ app.delete('/:userId/agents/:agentId', requireAuth, async c => {
 
     // Delete agent archive, info, and index entry
     await Promise.all([
-      c.env.AGENT_STORE.delete(buildAgentArchiveKey(resolvedUser.userId, agentId)),
-      c.env.AGENT_STORE.delete(buildAgentInfoKey(resolvedUser.userId, agentId)),
-      c.env.AGENT_STORE.delete(buildAgentIndexKey(agentId)),
+      c.env.AGENT_STORE.delete(buildAgentArchiveKey(resolvedUser.userId, publicAgentId)),
+      c.env.AGENT_STORE.delete(buildAgentInfoKey(resolvedUser.userId, publicAgentId)),
+      c.env.AGENT_STORE.delete(buildAgentIndexKey(publicAgentId)),
     ]);
 
     return c.json({
       success: true,
       message: 'Agent archive deleted (if it existed).',
-      userId: resolvedUser.publicUserId, // Return public UUID for consistency
-      agentId,
+      userId: resolvedUser.publicUserId,
+      publicAgentId,
     });
   } catch (error) {
     console.error('Delete agent archive error:', error);
@@ -1886,12 +1906,13 @@ app.put('/:userId/agents/:agentId/info', requireAuth, async c => {
       );
     }
 
-    const agentId = routeAgentId?.trim();
-    if (!agentId) {
+    // The agentId here is the publicAgentId (UUID) - not the local agent ID
+    const publicAgentId = routeAgentId?.trim();
+    if (!publicAgentId) {
       return c.json(
         {
           error: 'Bad Request',
-          message: 'Agent identifier is required.',
+          message: 'Public agent identifier (UUID) is required.',
         },
         400
       );
@@ -1926,8 +1947,8 @@ app.put('/:userId/agents/:agentId/info', requireAuth, async c => {
       );
     }
 
-    // Ensure required fields are set
-    agentInfo.agentId = agentId;
+    // Ensure required fields are set (agentId in PublishableAgentInfo is the public UUID)
+    agentInfo.agentId = publicAgentId;
     agentInfo.ownerId = resolvedUser.publicUserId;
     agentInfo.uploadedAt = new Date().toISOString();
 
@@ -1948,7 +1969,7 @@ app.put('/:userId/agents/:agentId/info', requireAuth, async c => {
     // Store the sanitized info
     const sanitizedInfo = validationResult.sanitized!;
     await c.env.AGENT_STORE.put(
-      buildAgentInfoKey(resolvedUser.userId, agentId),
+      buildAgentInfoKey(resolvedUser.userId, publicAgentId),
       JSON.stringify(sanitizedInfo),
       {
         metadata: {
@@ -1959,14 +1980,14 @@ app.put('/:userId/agents/:agentId/info', requireAuth, async c => {
     );
 
     console.log(
-      `✅ [AgentInfo] Stored agent info for ${resolvedUser.publicUserId}/${agentId}: ${sanitizedInfo.name}`
+      `✅ [AgentInfo] Stored agent info for ${resolvedUser.publicUserId}/${publicAgentId}: ${sanitizedInfo.name}`
     );
 
     return c.json({
       success: true,
       message: 'Agent info uploaded successfully.',
       userId: resolvedUser.publicUserId,
-      agentId,
+      publicAgentId,
       uploadedAt: sanitizedInfo.uploadedAt,
     });
   } catch (error) {
@@ -1993,20 +2014,21 @@ app.get('/:userId/agents/:agentId/info', async c => {
     const routeAgentId = c.req.param('agentId');
 
     const userId = routeUserId?.trim();
-    const agentId = routeAgentId?.trim();
+    // The agentId here is the publicAgentId (UUID) - not the local agent ID
+    const publicAgentId = routeAgentId?.trim();
 
-    if (!userId || !agentId) {
+    if (!userId || !publicAgentId) {
       return c.json(
         {
           error: 'Bad Request',
-          message: 'User ID and agent ID are required.',
+          message: 'User ID and public agent ID (UUID) are required.',
         },
         400
       );
     }
 
     // Try to fetch the agent info
-    const infoJson = await c.env.AGENT_STORE.get(buildAgentInfoKey(userId, agentId), 'text');
+    const infoJson = await c.env.AGENT_STORE.get(buildAgentInfoKey(userId, publicAgentId), 'text');
 
     if (!infoJson) {
       return c.json(
@@ -2022,7 +2044,7 @@ app.get('/:userId/agents/:agentId/info', async c => {
     try {
       agentInfo = JSON.parse(infoJson);
     } catch (parseError) {
-      console.error(`Failed to parse stored agent info for ${userId}/${agentId}:`, parseError);
+      console.error(`Failed to parse stored agent info for ${userId}/${publicAgentId}:`, parseError);
       return c.json(
         {
           error: 'Internal Server Error',
@@ -2071,24 +2093,25 @@ app.delete('/:userId/agents/:agentId/info', requireAuth, async c => {
       );
     }
 
-    const agentId = routeAgentId?.trim();
-    if (!agentId) {
+    // The agentId here is the publicAgentId (UUID) - not the local agent ID
+    const publicAgentId = routeAgentId?.trim();
+    if (!publicAgentId) {
       return c.json(
         {
           error: 'Bad Request',
-          message: 'Agent identifier is required.',
+          message: 'Public agent identifier (UUID) is required.',
         },
         400
       );
     }
 
-    await c.env.AGENT_STORE.delete(buildAgentInfoKey(resolvedUser.userId, agentId));
+    await c.env.AGENT_STORE.delete(buildAgentInfoKey(resolvedUser.userId, publicAgentId));
 
     return c.json({
       success: true,
       message: 'Agent info deleted (if it existed).',
       userId: resolvedUser.publicUserId,
-      agentId,
+      publicAgentId,
     });
   } catch (error) {
     console.error('Delete agent info error:', error);
@@ -2209,6 +2232,77 @@ app.delete('/me/remote-access', requireAuth, async c => {
     return await deregisterRemoteAccess(c);
   } catch (error) {
     console.error('Deregister tunnel error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+/**
+ * GET /me/published-agents
+ * List all published agents for the authenticated user
+ *
+ * Returns metadata about all agent archives the user has published to the store.
+ */
+app.get('/me/published-agents', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+    if (!authenticatedUser?.id) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Authentication required.',
+        },
+        401
+      );
+    }
+
+    const userId = authenticatedUser.id;
+
+    // List all agent archives for this user
+    const archivePrefix = `${AGENT_ARCHIVE_PREFIX}${userId}:`;
+    const agents: Array<{
+      publicAgentId: string;
+      localAgentId?: string;
+      shareUrl: string;
+      pageUrl: string;
+      uploadedAt?: string;
+      size?: number;
+      filename?: string;
+    }> = [];
+
+    let cursor: string | undefined;
+    do {
+      const list = await c.env.AGENT_STORE.list({ prefix: archivePrefix, cursor });
+      for (const key of list.keys) {
+        // Extract public agent ID from key (format: agent-archive:{userId}:{publicAgentId})
+        const publicAgentId = key.name.replace(archivePrefix, '');
+        const metadata = key.metadata as AgentArchiveMetadata | undefined;
+
+        agents.push({
+          publicAgentId,
+          localAgentId: metadata?.localAgentId,
+          shareUrl: `https://store.aglit.ai/agents/${publicAgentId}`,
+          pageUrl: `https://store.aglit.ai/agents/${publicAgentId}`,
+          uploadedAt: metadata?.uploadedAt,
+          size: metadata?.size,
+          filename: metadata?.filename,
+        });
+      }
+      cursor = list.list_complete ? undefined : list.cursor;
+    } while (cursor);
+
+    return c.json({
+      success: true,
+      agents,
+      count: agents.length,
+    });
+  } catch (error) {
+    console.error('List published agents error:', error);
     return c.json(
       {
         error: 'Internal Server Error',

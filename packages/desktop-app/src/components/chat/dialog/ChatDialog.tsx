@@ -59,6 +59,7 @@ import {
   type ChatConfigSection,
   ChatSessionSettingsDialog,
   type ChatSessionSettingsTab,
+  type ProfileSecurityData,
 } from './ChatSessionSettingsDialog';
 import type { ChatDialogProps } from './types';
 import type { AttachmentPayload } from './useChatDialogController';
@@ -1144,6 +1145,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [dismissedApprovalId, setDismissedApprovalId] = useState<string | null>(null);
   // State for viewing a tool execution from todo proof
   const [proofToolExecution, setProofToolExecution] = useState<ToolExecutionRecord | null>(null);
+  // State for fetched full profile security data
+  const [fetchedProfiles, setFetchedProfiles] = useState<{
+    browserProfile?: ProfileSecurityData;
+    terminalProfile?: ProfileSecurityData;
+    desktopAppProfile?: ProfileSecurityData;
+  }>({});
   const { error: showError } = useToast();
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const refreshSessionHistory = useSessionHistoryStore(state => state.loadRecentConversations);
@@ -1152,21 +1159,117 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [currentSession?.title, initialSession?.title]
   );
 
-  const sessionProfiles = useMemo(() => {
+  const sessionProfileIds = useMemo(() => {
     const profiles = currentSession?.sessionContext?.profiles;
+    const agentSecurity = agent?.securityConfig;
     const browserProfileId =
       profiles?.browserProfileId ??
       (currentSession as any)?.profiles?.browserProfileId ??
+      agentSecurity?.browserProfileId ??
       undefined;
     const terminalProfileId =
       profiles?.terminalProfileId ??
       (currentSession as any)?.profiles?.terminalProfileId ??
+      agentSecurity?.terminalProfileId ??
+      undefined;
+    const desktopAppProfileId =
+      profiles?.desktopAppProfileId ??
+      (currentSession as any)?.profiles?.desktopAppProfileId ??
+      agentSecurity?.desktopAppProfileId ??
       undefined;
     return {
       browserProfileId,
       terminalProfileId,
+      desktopAppProfileId,
     };
-  }, [currentSession]);
+  }, [currentSession, agent?.securityConfig]);
+
+  // Fetch full profile data when profile IDs change
+  useEffect(() => {
+    const fetchProfiles = async () => {
+      const newProfiles: typeof fetchedProfiles = {};
+
+      // Fetch browser profile
+      if (sessionProfileIds.browserProfileId) {
+        try {
+          const response = await api.call({
+            method: 'GET',
+            path: '/browser-profiles/:profileId',
+            params: { profileId: sessionProfileIds.browserProfileId },
+          });
+          const profile = (response as any)?.profile;
+          if (profile) {
+            newProfiles.browserProfile = {
+              id: profile.id,
+              name: profile.name,
+              description: profile.description,
+              allowedOrigins: profile.settings?.securitySettings?.allowedOrigins,
+            };
+          }
+        } catch (err) {
+          // Ignore fetch errors - will fall back to managed profile lookup
+        }
+      }
+
+      // Fetch terminal profile
+      if (sessionProfileIds.terminalProfileId) {
+        try {
+          const response = await api.call({
+            method: 'GET',
+            path: '/terminals/profiles/:profileId',
+            params: { profileId: sessionProfileIds.terminalProfileId },
+          });
+          const profile = (response as any)?.profile;
+          if (profile) {
+            newProfiles.terminalProfile = {
+              id: profile.id,
+              name: profile.name,
+              description: profile.description,
+              allowedCommands: profile.settings?.securitySettings?.allowedCommands,
+              allowedReadDirectories: profile.settings?.securitySettings?.allowedReadDirectories,
+              allowedWriteDirectories: profile.settings?.securitySettings?.allowedWriteDirectories,
+            };
+          }
+        } catch (err) {
+          // Ignore fetch errors - will fall back to managed profile lookup
+        }
+      }
+
+      // Fetch desktop app profile
+      if (sessionProfileIds.desktopAppProfileId) {
+        try {
+          const response = await api.call({
+            method: 'GET',
+            path: '/desktop-app-profiles/:profileId',
+            params: { profileId: sessionProfileIds.desktopAppProfileId },
+          });
+          const profile = (response as any)?.profile;
+          if (profile) {
+            newProfiles.desktopAppProfile = {
+              id: profile.id,
+              name: profile.name,
+              description: profile.description,
+              allowedAppIds: profile.settings?.securitySettings?.allowedAppIds,
+            };
+          }
+        } catch (err) {
+          // Ignore fetch errors - will fall back to managed profile lookup
+        }
+      }
+
+      setFetchedProfiles(newProfiles);
+    };
+
+    fetchProfiles();
+  }, [sessionProfileIds.browserProfileId, sessionProfileIds.terminalProfileId, sessionProfileIds.desktopAppProfileId]);
+
+  // Combine profile IDs with fetched profile data
+  const sessionProfiles = useMemo(() => ({
+    ...sessionProfileIds,
+    browserProfile: fetchedProfiles.browserProfile,
+    terminalProfile: fetchedProfiles.terminalProfile,
+    desktopAppProfile: fetchedProfiles.desktopAppProfile,
+  }), [sessionProfileIds, fetchedProfiles]);
 
   const sessionIdForStreams = useMemo(
     () => currentSession?.id ?? sessionId ?? initialSession?.id ?? null,

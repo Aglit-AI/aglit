@@ -76,6 +76,10 @@ export function serializeRecord<T>(record: T): T {
   }
 
   if (record instanceof Date) {
+    // Handle invalid dates gracefully - return undefined instead of throwing
+    if (Number.isNaN(record.getTime())) {
+      return undefined as unknown as T;
+    }
     return record.toISOString() as unknown as T;
   }
 

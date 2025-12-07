@@ -1,7 +1,7 @@
-import { ReactNode } from 'react';
+import { ReactNode, useState } from 'react';
 
 import { AgentConfig } from '@aglit-ai/types';
-import { Sparkles, Upload } from 'lucide-react';
+import { Check, Copy, ExternalLink, Sparkles, Trash2, Upload } from 'lucide-react';
 
 import { GradientButton } from '../../../../components/GradientButton';
 import { ApiKeyGenerator } from '../shared/ApiKeyGenerator';
@@ -37,6 +37,8 @@ interface PublishingTabProps {
   onOpenPublicChatUrl: () => void;
   copiedPublicChatUrl: boolean;
   agentId?: string | null;
+  // Local publish state with URLs and public agent ID
+  localPublishState?: { shareUrl?: string; pageUrl?: string; publicAgentId?: string } | null;
   // Connectors props
   agent?: AgentConfig | null;
   onLaunchAgent?: (agentId: string, message?: string) => void;
@@ -45,9 +47,9 @@ interface PublishingTabProps {
 export function PublishingTab({
   onOpenPublishDialog,
   onPublishLocalAgent,
-  onUnpublishLocalAgent: _onUnpublishLocalAgent,
+  onUnpublishLocalAgent,
   localPublishLoading,
-  localUnpublishLoading: _localUnpublishLoading,
+  localUnpublishLoading,
   canPublishLocal,
   isPublicChatPublished = false,
   publicChatUrl = '',
@@ -55,9 +57,28 @@ export function PublishingTab({
   onOpenPublicChatUrl,
   copiedPublicChatUrl,
   agentId,
+  localPublishState,
   agent,
   onLaunchAgent,
 }: PublishingTabProps) {
+  const [copiedShareUrl, setCopiedShareUrl] = useState(false);
+
+  const isLocalPublished = Boolean(localPublishState?.shareUrl);
+  const localShareUrl = localPublishState?.shareUrl || '';
+
+  const handleCopyShareUrl = () => {
+    if (localShareUrl) {
+      navigator.clipboard.writeText(localShareUrl);
+      setCopiedShareUrl(true);
+      setTimeout(() => setCopiedShareUrl(false), 2000);
+    }
+  };
+
+  const handleOpenShareUrl = () => {
+    if (localShareUrl) {
+      window.open(localShareUrl, '_blank');
+    }
+  };
   const publicChatOption: PublishOptionContent = {
     title: 'Public Chat',
     description:
@@ -97,19 +118,66 @@ export function PublishingTab({
 
   const sharableAgentOption: PublishOptionContent = {
     title: 'Sharable Agent',
-    description:
-      'Publish an agent (and its related resources) as a downloadable zip so other users can import it locally.',
-    actions: [
-      {
-        label: localPublishLoading ? 'Publishing…' : 'Publish',
-        onClick: onPublishLocalAgent,
-        disabled: !canPublishLocal || localPublishLoading,
-        icon: <Upload className="h-4 w-4" />,
-      },
-    ],
-    helperText: canPublishLocal
-      ? 'Share the generated download URL with collaborators who want to import the agent.'
-      : 'Select an editable agent to enable publishing.',
+    description: isLocalPublished
+      ? 'Your agent is published and can be imported by other users.'
+      : 'Publish an agent (and its related resources) as a downloadable zip so other users can import it locally.',
+    actions: isLocalPublished
+      ? [
+          {
+            label: localUnpublishLoading ? 'Unpublishing…' : 'Unpublish',
+            onClick: onUnpublishLocalAgent,
+            disabled: localUnpublishLoading,
+            icon: <Trash2 className="h-4 w-4" />,
+            variant: 'secondary',
+          },
+        ]
+      : [
+          {
+            label: localPublishLoading ? 'Publishing…' : 'Publish',
+            onClick: onPublishLocalAgent,
+            disabled: !canPublishLocal || localPublishLoading,
+            icon: <Upload className="h-4 w-4" />,
+          },
+        ],
+    content: isLocalPublished ? (
+      <div className="mt-3 rounded-lg border border-slate-200/60 bg-slate-50/50 p-3 dark:border-slate-700/60 dark:bg-slate-800/50">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="mb-1 text-xs font-medium text-slate-500 dark:text-slate-400">
+              Share URL
+            </p>
+            <p className="truncate text-sm font-mono text-slate-700 dark:text-slate-200">
+              {localShareUrl}
+            </p>
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={handleCopyShareUrl}
+              className="rounded-md p-2 text-slate-500 hover:bg-slate-200/60 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-700/60 dark:hover:text-slate-200"
+              title="Copy URL"
+            >
+              {copiedShareUrl ? (
+                <Check className="h-4 w-4 text-green-500" />
+              ) : (
+                <Copy className="h-4 w-4" />
+              )}
+            </button>
+            <button
+              onClick={handleOpenShareUrl}
+              className="rounded-md p-2 text-slate-500 hover:bg-slate-200/60 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-700/60 dark:hover:text-slate-200"
+              title="Open in browser"
+            >
+              <ExternalLink className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+    ) : null,
+    helperText: isLocalPublished
+      ? undefined
+      : canPublishLocal
+        ? 'Share the generated download URL with collaborators who want to import the agent.'
+        : 'Select an editable agent to enable publishing.',
   };
 
   const renderOptionCard = (option: PublishOptionContent) => (

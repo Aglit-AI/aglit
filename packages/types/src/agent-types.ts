@@ -9,11 +9,20 @@ import type {
 export interface AgentSecurityConfig {
   /** Execution mode - always 'real-machine' now that VMs are removed */
   mode?: 'real-machine';
-  /** Reference to browser profile for sandboxed browsing */
+  /**
+   * Reference to browser profile for sandboxed browsing.
+   * Should be explicitly set - if undefined, defaults to NO_SANDBOX profile.
+   */
   browserProfileId?: string;
-  /** Reference to terminal/container profile for sandboxed shell execution */
+  /**
+   * Reference to terminal/container profile for sandboxed shell execution.
+   * Should be explicitly set - if undefined, defaults to NO_SANDBOX profile.
+   */
   terminalProfileId?: string;
-  /** Reference to desktop/app automation profile controlling allowed bundle IDs */
+  /**
+   * Reference to desktop/app automation profile controlling allowed bundle IDs.
+   * Should be explicitly set - if undefined, defaults to ALL_APPS_AND_DESKTOP profile.
+   */
   desktopAppProfileId?: string;
 
   browserPreferences?: {

@@ -28,7 +28,12 @@ To mark as COMPLETED, provide proofViaTool with a reference to a tool execution 
 
 IMPORTANT: For the best proof of completion, prefer visual tools (browser interactions, screenshots, screen captures with annotations) over terminal/text-based tools. A screenshot clearly showing the completed work is ideal evidence.
 
-To mark as CANCELLED, provide reasonCannotBeDone with an explanation of why the task cannot be completed.
+To mark as CANCELLED, provide cancelledType and cancelledReason. Types:
+- "not_possible": Task cannot be done (missing permissions, external blocker, etc.)
+- "no_longer_needed": Task is obsolete or superseded
+- "blocked": Blocked by another task or dependency
+- "error": Failed due to an error
+- "other": Other reason
 
 All todos must be resolved before the session can be finalized.`;
   }
@@ -73,10 +78,16 @@ All todos must be resolved before the session can be finalized.`;
           },
           required: ['id', 'toolName'],
         },
-        reasonCannotBeDone: {
+        cancelledType: {
+          type: 'string',
+          enum: ['not_possible', 'no_longer_needed', 'blocked', 'error', 'other'],
+          description:
+            'Type of cancellation. Use "not_possible" if task cannot be done, "no_longer_needed" if obsolete, "blocked" if waiting on something else, "error" if failed due to error, "other" for other reasons.',
+        },
+        cancelledReason: {
           type: 'string',
           description:
-            'If the task cannot be completed, provide the reason here. This marks the todo as "not_possible" instead of "completed".',
+            'If the task is cancelled, provide the reason here. Required when cancelledType is provided.',
         },
         notes: {
           type: 'string',
@@ -108,24 +119,29 @@ All todos must be resolved before the session can be finalized.`;
     }
 
     const proofViaTool = args.proofViaTool as Record<string, unknown> | undefined;
-    const reasonCannotBeDone = args.reasonCannotBeDone as string | undefined;
+    const cancelledType = args.cancelledType as string | undefined;
+    const cancelledReason = args.cancelledReason as string | undefined;
     const notes = args.notes as string | undefined;
 
-    // Validate that exactly one proof type is provided
+    // Validate that exactly one action type is provided
     const hasToolProof = proofViaTool && typeof proofViaTool === 'object';
-    const hasReason =
-      typeof reasonCannotBeDone === 'string' && reasonCannotBeDone.trim().length > 0;
+    const hasCancellation = typeof cancelledType === 'string' && cancelledType.trim().length > 0;
 
-    const proofCount = [hasToolProof, hasReason].filter(Boolean).length;
+    const actionCount = [hasToolProof, hasCancellation].filter(Boolean).length;
 
-    if (proofCount === 0) {
+    if (actionCount === 0) {
       return this.createErrorResult(
-        'Must provide either proofViaTool (tool execution reference) or reasonCannotBeDone'
+        'Must provide either proofViaTool (tool execution reference for completion) or cancelledType (for cancellation)'
       );
     }
 
-    if (proofCount > 1) {
-      return this.createErrorResult('Provide only ONE of: proofViaTool or reasonCannotBeDone');
+    if (actionCount > 1) {
+      return this.createErrorResult('Provide only ONE of: proofViaTool or cancelledType');
+    }
+
+    // Validate cancellation reason is provided when cancelling
+    if (hasCancellation && (!cancelledReason || cancelledReason.trim().length === 0)) {
+      return this.createErrorResult('cancelledReason is required when cancelledType is provided');
     }
 
     try {
@@ -142,13 +158,19 @@ All todos must be resolved before the session can be finalized.`;
         );
       }
 
-      // Handle "not possible" case
-      if (hasReason) {
-        const updatedItem = await this.todoService.markNotPossible(
+      // Handle cancellation case
+      if (hasCancellation) {
+        const validTypes = ['not_possible', 'no_longer_needed', 'blocked', 'error', 'other'] as const;
+        const typedCancelledType = validTypes.includes(cancelledType as typeof validTypes[number])
+          ? (cancelledType as typeof validTypes[number])
+          : 'other';
+
+        const updatedItem = await this.todoService.markCancelled(
           agentId,
           sessionId,
           todoId,
-          reasonCannotBeDone!.trim(),
+          typedCancelledType,
+          cancelledReason!.trim(),
           notes
         );
 
@@ -156,14 +178,23 @@ All todos must be resolved before the session can be finalized.`;
           return this.createErrorResult(`Failed to update todo '${todoId}'`);
         }
 
+        const typeLabel = {
+          not_possible: 'not possible',
+          no_longer_needed: 'no longer needed',
+          blocked: 'blocked',
+          error: 'error',
+          other: 'cancelled',
+        }[typedCancelledType];
+
         return this.createSuccessResult(
           {
             todoId: updatedItem.id,
             content: updatedItem.content,
             status: updatedItem.status,
-            reasonNotPossible: updatedItem.reasonNotPossible,
+            cancelledType: updatedItem.cancelledType,
+            cancelledReason: updatedItem.cancelledReason,
           },
-          `Marked todo as not possible: "${updatedItem.content}"\nReason: ${updatedItem.reasonNotPossible}`
+          `Marked todo as ${typeLabel}: "${updatedItem.content}"\nReason: ${updatedItem.cancelledReason}`
         );
       }
 

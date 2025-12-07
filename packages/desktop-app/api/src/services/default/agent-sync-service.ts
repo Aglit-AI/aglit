@@ -29,6 +29,7 @@ import {
 
 import { AgentManagementService } from '../agent/agent-management-service';
 import { BrowserProfileService } from '../profile/browser-profile-service';
+import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import { TerminalProfileService } from '../profile/terminal-profile-service';
 import { LocalToolsProviderService } from '../tool/local-tools-provider-service';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -109,6 +110,8 @@ export class AgentSyncService {
     private readonly agentManagementService: AgentManagementService,
     @inject(BrowserProfileService) private readonly browserProfileService: BrowserProfileService,
     @inject(TerminalProfileService) private readonly terminalProfileService: TerminalProfileService,
+    @inject(DesktopAppProfileService)
+    private readonly desktopAppProfileService: DesktopAppProfileService,
     @inject(LocalToolsProviderService)
     private readonly localToolsProviderService: LocalToolsProviderService,
     @inject('StorageManager') private readonly storageManager: FileStorageManager
@@ -411,20 +414,23 @@ export class AgentSyncService {
 
     // Update security config with prefixed profile IDs
     if (clone.securityConfig) {
+      const prefixedBrowser = this.prefixResourceId(
+        clone.securityConfig.browserProfileId,
+        importPrefix
+      );
+      const prefixedTerminal = this.prefixResourceId(
+        clone.securityConfig.terminalProfileId,
+        importPrefix
+      );
+      const prefixedDesktopApp = this.prefixResourceId(
+        clone.securityConfig.desktopAppProfileId,
+        importPrefix
+      );
       clone.securityConfig = {
         ...clone.securityConfig,
-        browserProfileId: this.prefixResourceId(
-          clone.securityConfig.browserProfileId,
-          importPrefix
-        ),
-        terminalProfileId: this.prefixResourceId(
-          clone.securityConfig.terminalProfileId,
-          importPrefix
-        ),
-        desktopAppProfileId: this.prefixResourceId(
-          clone.securityConfig.desktopAppProfileId,
-          importPrefix
-        ),
+        ...(prefixedBrowser && { browserProfileId: prefixedBrowser }),
+        ...(prefixedTerminal && { terminalProfileId: prefixedTerminal }),
+        ...(prefixedDesktopApp && { desktopAppProfileId: prefixedDesktopApp }),
       };
     }
 
@@ -580,6 +586,8 @@ export class AgentSyncService {
               importSource,
             });
           }
+          // Reload profiles so the newly imported ones are available in memory
+          await this.desktopAppProfileService.reloadProfiles();
         }
       } catch (error) {
         console.warn('⚠️ [AgentSync] Failed to import desktop app profiles:', error);
@@ -678,6 +686,8 @@ export class AgentSyncService {
   async uploadAgent(agentId: string): Promise<{
     userId: string;
     agentId: string;
+    localAgentId: string;
+    publicAgentId: string;
     uploadedAt: string;
     shareUrl: string;
     pageUrl: string;
@@ -712,6 +722,11 @@ export class AgentSyncService {
       throw new Error(message);
     }
 
+    // Extract the publicAgentId and URLs from the API response
+    const publicAgentId = archivePayload?.publicAgentId ?? '';
+    const shareUrl = archivePayload?.shareUrl ?? '';
+    const pageUrl = archivePayload?.pageUrl ?? '';
+
     // Get the agent config to extract publishable info
     const agent = await this.agentManagementService.getAgent(agentId);
     if (!agent) {
@@ -731,14 +746,16 @@ export class AgentSyncService {
       return {
         userId,
         agentId,
+        localAgentId: agentId,
+        publicAgentId,
         uploadedAt: archive.uploadedAt,
-        shareUrl: this.buildAgentArchiveUrl(userId, agentId),
+        shareUrl,
         pageUrl: '', // No page URL if validation failed
       };
     }
 
-    // Upload the agent info JSON
-    const infoResponse = await fetch(this.buildAgentInfoUrl(userId, agentId), {
+    // Upload the agent info JSON - use publicAgentId in the URL
+    const infoResponse = await fetch(this.buildAgentInfoUrl(userId, publicAgentId), {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -764,11 +781,11 @@ export class AgentSyncService {
     return {
       userId,
       agentId,
+      localAgentId: agentId,
+      publicAgentId,
       uploadedAt: archive.uploadedAt,
-      shareUrl: this.buildAgentArchiveUrl(userId, agentId),
-      pageUrl: infoResponse.ok
-        ? `https://aglit.ai/users/${encodeURIComponent(userId)}/agents/${encodeURIComponent(agentId)}`
-        : '',
+      shareUrl,
+      pageUrl: infoResponse.ok ? pageUrl : '',
     };
   }
 

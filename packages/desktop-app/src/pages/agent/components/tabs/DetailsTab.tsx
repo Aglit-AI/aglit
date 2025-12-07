@@ -220,20 +220,20 @@ export function DetailsTab({
       <DetailSectionCard
         title="Agent Overview"
         description="Update how teammates discover and launch this agent."
+        titleBadge={
+          item.importSource ? (
+            <ImportedPill
+              importSource={item.importSource}
+              onShowDetails={() => setShowImportSourceDialog(true)}
+            />
+          ) : undefined
+        }
       >
         <div className="space-y-4">
           <div>
-            <div className="flex items-center gap-2">
-              <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                Name
-              </label>
-              {item.importSource && (
-                <ImportedPill
-                  importSource={item.importSource}
-                  onShowDetails={() => setShowImportSourceDialog(true)}
-                />
-              )}
-            </div>
+            <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+              Name
+            </label>
             <input
               type="text"
               className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"

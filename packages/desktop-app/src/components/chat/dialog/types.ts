@@ -93,4 +93,10 @@ export type ChatAgentSummary = {
   picture?: string | null;
   examplePhrases?: AgentExamplePhrase[];
   version?: number | null;
+  /** Security config with profile IDs for browser, terminal, and desktop app */
+  securityConfig?: {
+    browserProfileId?: string;
+    terminalProfileId?: string;
+    desktopAppProfileId?: string;
+  };
 };
