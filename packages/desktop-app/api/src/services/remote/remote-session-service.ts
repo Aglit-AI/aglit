@@ -615,7 +615,9 @@ export class RemoteSessionService {
     }
 
     // Verify signature
-    const dataToVerify = JSON.stringify(body) + nonce;
+    // Express's json() middleware sets req.body = {} for GET requests with no body
+    const bodyToSign = body === undefined ? {} : body;
+    const dataToVerify = JSON.stringify(bodyToSign) + nonce;
     const algorithm = session.signingKeyAlgorithm ?? 'Ed25519';
 
     try {
@@ -627,7 +629,11 @@ export class RemoteSessionService {
       );
 
       if (!isValid) {
-        console.warn(`🚫 [RemoteSessionService] Invalid signature for session ${sessionId}`);
+        console.warn(
+          `🚫 [RemoteSessionService] Invalid signature for session ${sessionId}, ` +
+            `bodyType=${typeof body}, bodyJson=${JSON.stringify(bodyToSign).slice(0, 100)}, ` +
+            `dataToVerify=${dataToVerify.slice(0, 100)}`
+        );
         return { valid: false, reason: 'invalid_signature' };
       }
 
@@ -642,6 +648,99 @@ export class RemoteSessionService {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       console.error(
         `❌ [RemoteSessionService] Signature verification error for session ${sessionId}:`,
+        errorMessage
+      );
+      return {
+        valid: false,
+        reason: 'invalid_signature',
+        error: errorMessage,
+      };
+    }
+  }
+
+  /**
+   * Verify a cryptographic signature on a URL (for browser-initiated requests).
+   *
+   * This is used for requests that can't add headers, like <img> and <video> tags.
+   * The signature is passed via URL query parameters and signs the path.
+   *
+   * @param sessionId - The session ID from the validated session
+   * @param path - The URL path that was signed
+   * @param nonce - Unique nonce for this request (prevents replay)
+   * @param timestamp - Timestamp when signature was generated (for expiry check)
+   * @param signature - Base64 encoded signature
+   * @returns Verification result with reason if failed
+   */
+  async verifyUrlSignature(
+    sessionId: string,
+    path: string,
+    nonce: string,
+    timestamp: string,
+    signature: string
+  ): Promise<SignatureVerificationResult> {
+    await this.ensureInitialized();
+
+    const session = this.sessions.get(sessionId);
+    if (!session || session.status !== 'active') {
+      return { valid: false, reason: 'invalid_session' };
+    }
+
+    // Check if session has a signing key
+    if (!session.signingPublicKey) {
+      return { valid: false, reason: 'no_signing_key' };
+    }
+
+    // Check timestamp is valid and not too old (5 minute window)
+    const ts = parseInt(timestamp, 10);
+    if (isNaN(ts)) {
+      return { valid: false, reason: 'invalid_timestamp' };
+    }
+
+    const now = Date.now();
+    const maxAge = 5 * 60 * 1000; // 5 minutes
+    if (now - ts > maxAge) {
+      console.warn(
+        `🚫 [RemoteSessionService] URL signature expired for session ${sessionId}: age=${now - ts}ms`
+      );
+      return { valid: false, reason: 'signature_expired' };
+    }
+
+    // Check nonce hasn't been used
+    if (this.usedNonces.has(nonce)) {
+      console.warn(
+        `🚫 [RemoteSessionService] URL nonce replay attempt for session ${sessionId}: ${nonce}`
+      );
+      return { valid: false, reason: 'nonce_reused' };
+    }
+
+    // Verify signature - format matches frontend: path:nonce:timestamp
+    const dataToVerify = `${path}:${nonce}:${timestamp}`;
+    const algorithm = session.signingKeyAlgorithm ?? 'Ed25519';
+
+    try {
+      const isValid = this.verifySignature(
+        dataToVerify,
+        signature,
+        session.signingPublicKey,
+        algorithm
+      );
+
+      if (!isValid) {
+        console.warn(`🚫 [RemoteSessionService] Invalid URL signature for session ${sessionId}`);
+        return { valid: false, reason: 'invalid_signature' };
+      }
+
+      // Record nonce usage to prevent replay
+      this.usedNonces.set(nonce, {
+        sessionId,
+        expiresAt: Date.now() + NONCE_LIFETIME_MS,
+      });
+
+      return { valid: true };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      console.error(
+        `❌ [RemoteSessionService] URL signature verification error for session ${sessionId}:`,
         errorMessage
       );
       return {

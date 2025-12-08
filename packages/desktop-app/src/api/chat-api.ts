@@ -237,7 +237,7 @@ const buildUrlForContext = (context: ChatContext, path: string): string => {
 const buildHeaders = async (
   context: ChatContext,
   _path: string, // Reserved for path-specific header logic
-  method: string,
+  _method: string, // Reserved for method-specific header logic
   body?: any
 ): Promise<Record<string, string>> => {
   const headers: Record<string, string> = {
@@ -274,6 +274,10 @@ const buildHeaders = async (
       if (signingHeaders) {
         headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
         headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+      } else {
+        console.warn(
+          `[ChatAPI] No signing key found for session ${remoteSessionId.slice(0, 8)}... (path=${_path})`
+        );
       }
     } catch (err) {
       console.warn('[ChatAPI] Failed to sign request:', err);
@@ -536,6 +540,65 @@ export class ChatAPI {
   }
 
   // ---------------------------------------------------------------------------
+  // Session Assets
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Get live stream state for a session.
+   * Returns the persisted state.json with all live stream metadata.
+   */
+  async getLiveStreamState(
+    sessionId: string,
+    agentId?: string
+  ): Promise<Record<string, any> | null> {
+    const targetAgentId = agentId ?? this.agentId;
+    if (!targetAgentId) {
+      throw new Error('Agent ID is required');
+    }
+
+    const path = `/session-assets/${encodeURIComponent(targetAgentId)}/${encodeURIComponent(sessionId)}/live-streams/state.json`;
+
+    try {
+      const response = await this.fetchRaw('GET', path);
+      if (!response.ok) {
+        return null;
+      }
+      return response.json();
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Fetch a session asset file.
+   * Returns null if the asset doesn't exist.
+   */
+  async getSessionAsset(
+    sessionId: string,
+    assetPath: string,
+    agentId?: string
+  ): Promise<Response | null> {
+    const targetAgentId = agentId ?? this.agentId;
+    if (!targetAgentId) {
+      throw new Error('Agent ID is required');
+    }
+
+    // Normalize asset path - remove leading slash if present
+    const normalizedAssetPath = assetPath.startsWith('/') ? assetPath.slice(1) : assetPath;
+    const path = `/session-assets/${encodeURIComponent(targetAgentId)}/${encodeURIComponent(sessionId)}/${normalizedAssetPath}`;
+
+    try {
+      const response = await this.fetchRaw('GET', path);
+      if (!response.ok) {
+        return null;
+      }
+      return response;
+    } catch {
+      return null;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Authentication
   // ---------------------------------------------------------------------------
 
@@ -711,6 +774,49 @@ export class ChatAPI {
     const path = `/chats/${encodeURIComponent(targetSessionId)}/queue`;
     return makeRequest<{ position: number; total: number }>(this.context, 'GET', path);
   }
+
+  // ---------------------------------------------------------------------------
+  // Generic Fetch
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Make a signed HTTP request to any path.
+   *
+   * This is the unified way to make API requests that require authentication
+   * and signing. Use this instead of raw fetch() to ensure requests are properly
+   * signed when 2FA is enabled.
+   *
+   * @param method - HTTP method (GET, POST, etc.)
+   * @param path - API path (e.g., '/session-assets/agent/session/...')
+   * @param body - Optional request body
+   * @returns Parsed JSON response
+   */
+  async fetchJson<T = any>(method: string, path: string, body?: any): Promise<T> {
+    return makeRequest<T>(this.context, method, path, body);
+  }
+
+  /**
+   * Make a signed HTTP request and return the raw Response object.
+   *
+   * Use this when you need access to the response status, headers, or
+   * want to handle non-JSON responses. The request will be properly signed.
+   *
+   * @param method - HTTP method (GET, POST, etc.)
+   * @param path - API path (e.g., '/session-assets/agent/session/...')
+   * @param body - Optional request body
+   * @returns Raw fetch Response object
+   */
+  async fetchRaw(method: string, path: string, body?: any): Promise<Response> {
+    const headers = await buildHeaders(this.context, path, method, body);
+    const url = buildUrlForContext(this.context, path);
+
+    return fetch(url, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+      credentials: 'include',
+    });
+  }
 }
 
 // ============================================================================
@@ -806,6 +912,31 @@ export const chatAPI = {
     options?: { agentId?: string; contentType?: string }
   ): Promise<Record<string, string>> {
     return getChatAPI().getRequestHeaders(method, body, options);
+  },
+
+  // Session asset methods
+  getLiveStreamState(
+    sessionId: string,
+    agentId?: string
+  ): Promise<Record<string, any> | null> {
+    return getChatAPI().getLiveStreamState(sessionId, agentId);
+  },
+
+  getSessionAsset(
+    sessionId: string,
+    assetPath: string,
+    agentId?: string
+  ): Promise<Response | null> {
+    return getChatAPI().getSessionAsset(sessionId, assetPath, agentId);
+  },
+
+  // Generic fetch methods
+  fetchJson<T = any>(method: string, path: string, body?: any): Promise<T> {
+    return getChatAPI().fetchJson<T>(method, path, body);
+  },
+
+  fetchRaw(method: string, path: string, body?: any): Promise<Response> {
+    return getChatAPI().fetchRaw(method, path, body);
   },
 };
 

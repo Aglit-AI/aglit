@@ -3026,6 +3026,28 @@ app.put('/me/provider-settings', requireAuth, async c => {
 // =============================================================================
 
 /**
+ * POST /me/push/diagnostic
+ * Receive diagnostic info from mobile app when push notification registration fails
+ * This helps debug why real devices aren't getting push tokens
+ */
+app.post('/me/push/diagnostic', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser');
+    const userId = authenticatedUser?.id;
+    const oauthEmail = authenticatedUser?.email;
+
+    const diagnostic = await c.req.json();
+
+    console.log(`🔔 [Push Diagnostic] User: ${oauthEmail}, userId: ${userId}`, diagnostic);
+
+    return c.json({ success: true, received: true });
+  } catch (error) {
+    console.error('❌ [Push Diagnostic] Error:', error);
+    return c.json({ success: false, error: 'Failed to process diagnostic' }, 500);
+  }
+});
+
+/**
  * POST /me/push/devices
  * Proxy request to user's desktop /me/push/devices endpoint
  *

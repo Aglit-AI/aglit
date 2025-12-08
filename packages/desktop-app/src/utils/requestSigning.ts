@@ -11,11 +11,22 @@
  * 3. The private key is stored in IndexedDB (non-extractable)
  * 4. For each mutating request, signRequest() signs the body + nonce
  * 5. Server verifies the signature before executing the request
+ *
+ * For browser-initiated requests (img, video), use signUrl() to append
+ * signature query parameters instead of headers.
  */
+
+import { getRemoteSessionId } from '../config/api';
 
 const DB_NAME = 'aglit-request-signing';
 const STORE_NAME = 'signing-keys';
 const DB_VERSION = 1;
+
+/**
+ * In-memory cache for private keys to avoid repeated IndexedDB lookups.
+ * Keys are cached per session ID after first retrieval.
+ */
+const privateKeyCache = new Map<string, CryptoKey | null>();
 
 /** Key entry stored in IndexedDB */
 interface StoredKeyEntry {
@@ -31,10 +42,27 @@ interface StoredKeyEntry {
   createdAt: string;
 }
 
+/** Cached database connection to avoid repeated open calls */
+let cachedDb: IDBDatabase | null = null;
+
 /**
  * Open the IndexedDB database for key storage.
+ * Uses a cached connection when available.
  */
 function openDatabase(): Promise<IDBDatabase> {
+  // Return cached connection if still open
+  if (cachedDb) {
+    try {
+      // Verify the connection is still usable by checking object stores
+      if (cachedDb.objectStoreNames.contains(STORE_NAME)) {
+        return Promise.resolve(cachedDb);
+      }
+    } catch {
+      // Connection was closed, clear cache
+      cachedDb = null;
+    }
+  }
+
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
 
@@ -43,6 +71,11 @@ function openDatabase(): Promise<IDBDatabase> {
     };
 
     request.onsuccess = () => {
+      cachedDb = request.result;
+      // Clear cache if connection closes
+      cachedDb.onclose = () => {
+        cachedDb = null;
+      };
       resolve(request.result);
     };
 
@@ -119,7 +152,8 @@ export async function storeKeyPair(
     request.onsuccess = () => resolve();
   });
 
-  db.close();
+  // Update the in-memory cache
+  privateKeyCache.set(sessionId, privateKey);
 }
 
 /**
@@ -141,8 +175,14 @@ export async function generateAndStoreKeyPair(
 
 /**
  * Get the stored private key for a session.
+ * Uses in-memory cache to avoid repeated IndexedDB lookups.
  */
 async function getPrivateKey(sessionId: string): Promise<CryptoKey | null> {
+  // Check cache first
+  if (privateKeyCache.has(sessionId)) {
+    return privateKeyCache.get(sessionId) ?? null;
+  }
+
   const db = await openDatabase();
 
   const entry = await new Promise<StoredKeyEntry | undefined>((resolve, reject) => {
@@ -154,8 +194,11 @@ async function getPrivateKey(sessionId: string): Promise<CryptoKey | null> {
     request.onsuccess = () => resolve(request.result);
   });
 
-  db.close();
-  return entry?.privateKey ?? null;
+  const privateKey = entry?.privateKey ?? null;
+  // Cache the result (including null for "no key found")
+  privateKeyCache.set(sessionId, privateKey);
+
+  return privateKey;
 }
 
 /**
@@ -242,17 +285,24 @@ export async function getSigningHeaders(
   sessionId: string,
   body: unknown
 ): Promise<{ 'x-aglit-request-nonce': string; 'x-aglit-request-signature': string } | null> {
-  const hasKey = await hasSigningKey(sessionId);
-  if (!hasKey) {
+  // Get the private key directly (uses cache after first lookup)
+  const privateKey = await getPrivateKey(sessionId);
+  if (!privateKey) {
     return null;
   }
 
   const nonce = crypto.randomUUID();
-  const signature = await signRequest(sessionId, body, nonce);
+
+  // Sign directly with the key we already have
+  const dataToSign = JSON.stringify(body) + nonce;
+  const encoder = new TextEncoder();
+  const data = encoder.encode(dataToSign);
+
+  const signature = await crypto.subtle.sign({ name: 'Ed25519' }, privateKey, data);
 
   return {
     'x-aglit-request-nonce': nonce,
-    'x-aglit-request-signature': signature,
+    'x-aglit-request-signature': arrayBufferToBase64(signature),
   };
 }
 
@@ -272,7 +322,8 @@ export async function deleteSigningKey(sessionId: string): Promise<void> {
     request.onsuccess = () => resolve();
   });
 
-  db.close();
+  // Clear from cache
+  privateKeyCache.delete(sessionId);
 }
 
 /**
@@ -300,7 +351,8 @@ export async function deleteAllSigningKeysForUser(userEmail: string): Promise<vo
     };
   });
 
-  db.close();
+  // Clear all cached keys
+  privateKeyCache.clear();
 }
 
 /**
@@ -319,8 +371,6 @@ export async function getSigningKeyInfo(
     request.onerror = () => reject(new Error('Failed to retrieve signing key'));
     request.onsuccess = () => resolve(request.result);
   });
-
-  db.close();
 
   if (!entry) {
     return null;
@@ -360,154 +410,83 @@ export async function isEd25519Supported(): Promise<boolean> {
 }
 
 // ============================================================================
-// Session Signature Cookie
+// URL-based Request Signing
 // ============================================================================
-// Instead of signing every request, generate a time-limited signature cookie
-// that's refreshed periodically. This allows <img>, <video>, etc. to work
-// without custom headers.
-
-const SESSION_SIG_COOKIE_NAME = 'aglit_session_sig';
-const SESSION_SIG_VALIDITY_MS = 10 * 60 * 1000; // 10 minutes
-const SESSION_SIG_REFRESH_MS = 5 * 60 * 1000; // Refresh every 5 minutes
-
-/** Current signature state */
-let currentSessionSig: {
-  sessionId: string;
-  signature: string;
-  timestamp: number;
-  expiresAt: number;
-} | null = null;
-
-let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+// For browser-initiated requests (img, video, etc.) that can't add headers,
+// we sign the URL itself by appending query parameters.
 
 /**
- * Generate a session signature cookie value.
- * Format: {timestamp}:{expiresAt}:{signature}
- * The signature is over: sessionId + timestamp + expiresAt
+ * Sign a URL for browser-initiated requests.
+ * Appends signature query parameters: _sig, _nonce, _ts
+ *
+ * The signature signs: path + nonce + timestamp
+ * Server validates before serving the resource.
+ *
+ * @param url - The URL to sign (can be relative or absolute)
+ * @returns The URL with signature query params, or original URL if signing fails/not needed
  */
-export async function generateSessionSignature(sessionId: string): Promise<string | null> {
-  const privateKey = await getPrivateKey(sessionId);
-  if (!privateKey) {
-    return null;
-  }
+export async function signUrl(url: string): Promise<string> {
+  if (!url) return url;
 
-  const timestamp = Date.now();
-  const expiresAt = timestamp + SESSION_SIG_VALIDITY_MS;
-
-  // Sign: sessionId + timestamp + expiresAt
-  const dataToSign = `${sessionId}:${timestamp}:${expiresAt}`;
-  const encoder = new TextEncoder();
-  const data = encoder.encode(dataToSign);
-
-  const signatureBuffer = await crypto.subtle.sign({ name: 'Ed25519' }, privateKey, data);
-  const signature = arrayBufferToBase64(signatureBuffer);
-
-  return `${timestamp}:${expiresAt}:${signature}`;
-}
-
-/**
- * Set the session signature cookie.
- */
-function setSessionSigCookie(value: string, host?: string): void {
-  if (typeof document === 'undefined') return;
-
-  const domain = host?.includes('aglit.ai') ? '.aglit.ai' : undefined;
-  const secure = typeof window !== 'undefined' && window.location.protocol === 'https:';
-  const sameSite = 'Lax';
-
-  let cookieString = `${SESSION_SIG_COOKIE_NAME}=${encodeURIComponent(value)}; path=/; SameSite=${sameSite}`;
-  if (domain) {
-    cookieString += `; Domain=${domain}`;
-  }
-  if (secure) {
-    cookieString += '; Secure';
-  }
-
-  document.cookie = cookieString;
-}
-
-/**
- * Clear the session signature cookie.
- */
-export function clearSessionSigCookie(): void {
-  if (typeof document === 'undefined') return;
-
-  document.cookie = `${SESSION_SIG_COOKIE_NAME}=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT`;
-  document.cookie = `${SESSION_SIG_COOKIE_NAME}=; path=/; Domain=.aglit.ai; expires=Thu, 01 Jan 1970 00:00:00 GMT`;
-
-  currentSessionSig = null;
-  if (refreshTimer) {
-    clearTimeout(refreshTimer);
-    refreshTimer = null;
-  }
-}
-
-/**
- * Refresh the session signature cookie.
- * Call this on page load and periodically (every 5 minutes).
- * Also call on 4XX errors to regenerate immediately.
- */
-export async function refreshSessionSignature(sessionId?: string): Promise<boolean> {
-  const targetSessionId = sessionId ?? currentSessionSig?.sessionId;
-  if (!targetSessionId) {
-    return false;
+  const sessionId = getRemoteSessionId();
+  if (!sessionId) {
+    // Not in remote session mode, no signing needed
+    return url;
   }
 
   try {
-    const sigValue = await generateSessionSignature(targetSessionId);
-    if (!sigValue) {
-      return false;
+    const privateKey = await getPrivateKey(sessionId);
+    if (!privateKey) {
+      // No signing key available
+      return url;
     }
 
-    const [timestampStr, expiresAtStr] = sigValue.split(':');
-    const timestamp = parseInt(timestampStr, 10);
-    const expiresAt = parseInt(expiresAtStr, 10);
-
-    currentSessionSig = {
-      sessionId: targetSessionId,
-      signature: sigValue,
-      timestamp,
-      expiresAt,
-    };
-
-    // Get host for cookie domain
-    const host = typeof window !== 'undefined' ? window.location.hostname : undefined;
-    setSessionSigCookie(sigValue, host);
-
-    // Schedule next refresh
-    if (refreshTimer) {
-      clearTimeout(refreshTimer);
+    // Parse the URL to get the path
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(url, window.location.origin);
+    } catch {
+      // Invalid URL, return as-is
+      return url;
     }
-    refreshTimer = setTimeout(() => {
-      refreshSessionSignature(targetSessionId);
-    }, SESSION_SIG_REFRESH_MS);
 
-    return true;
+    const nonce = crypto.randomUUID();
+    const timestamp = Date.now();
+    const path = parsedUrl.pathname;
+
+    // Sign: path + nonce + timestamp
+    const dataToSign = `${path}:${nonce}:${timestamp}`;
+    const encoder = new TextEncoder();
+    const data = encoder.encode(dataToSign);
+
+    const signatureBuffer = await crypto.subtle.sign({ name: 'Ed25519' }, privateKey, data);
+    const signature = arrayBufferToBase64(signatureBuffer);
+
+    // Append signature params to URL
+    parsedUrl.searchParams.set('_sig', signature);
+    parsedUrl.searchParams.set('_nonce', nonce);
+    parsedUrl.searchParams.set('_ts', timestamp.toString());
+
+    return parsedUrl.toString();
   } catch (error) {
-    console.error('[RequestSigning] Failed to refresh session signature:', error);
-    return false;
+    console.warn('[RequestSigning] Failed to sign URL:', error);
+    return url;
   }
 }
 
 /**
- * Initialize session signature management for a session.
- * Call this after successful 2FA verification.
+ * Check if a URL needs signing (is a remote session asset URL).
  */
-export async function initializeSessionSignature(sessionId: string): Promise<boolean> {
-  return refreshSessionSignature(sessionId);
-}
+export function urlNeedsSigning(url: string): boolean {
+  if (!url) return false;
 
-/**
- * Check if the current session signature is still valid.
- */
-export function isSessionSignatureValid(): boolean {
-  if (!currentSessionSig) return false;
-  return Date.now() < currentSessionSig.expiresAt;
-}
+  const sessionId = getRemoteSessionId();
+  if (!sessionId) return false;
 
-/**
- * Get the current session signature value (for debugging).
- */
-export function getCurrentSessionSignature(): typeof currentSessionSig {
-  return currentSessionSig;
+  // Check if this is a session asset or API URL that needs signing
+  return (
+    url.includes('/session-assets/') ||
+    url.includes('/remote-access/') ||
+    url.includes('/api/')
+  );
 }

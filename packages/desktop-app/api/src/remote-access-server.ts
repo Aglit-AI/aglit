@@ -40,7 +40,6 @@ import {
   PUBLIC_CHAT_SESSION_COOKIE,
   RemoteAccessService,
 } from './services/remote/remote-access-service.js';
-import { RemoteTunnelService } from './services/remote/remote-tunnel-service.js';
 import { SystemSettingsService } from './services/system-settings-service.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
 
@@ -2347,26 +2346,18 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
 /**
  * Start the remote access server
+ * The Cloudflare tunnel points directly to this server.
  */
 export async function startRemoteAccessServer(config: RemoteAccessServerConfig = {}): Promise<any> {
-  const gatewayPort = parseInt(process.env.REMOTE_ACCESS_GATEWAY_PORT || '49118', 10);
-  const backendPort =
-    config.port || parseInt(process.env.REMOTE_ACCESS_BACKEND_PORT || '51118', 10);
-  const port = backendPort;
+  const port = config.port || parseInt(process.env.REMOTE_ACCESS_SERVER_PORT || '49118', 10);
   const host = config.host || process.env.SERVER_HOST || '0.0.0.0';
 
   let remoteAccessSvc: RemoteAccessService | null = null;
-  let remoteTunnelSvc: RemoteTunnelService | null = null;
   let sessionsService: ChatHistoryService | null = null;
   try {
     remoteAccessSvc = container.resolve<RemoteAccessService>('RemoteAccessService');
   } catch {
     remoteAccessSvc = null;
-  }
-  try {
-    remoteTunnelSvc = container.resolve(RemoteTunnelService);
-  } catch {
-    remoteTunnelSvc = null;
   }
   try {
     sessionsService = container.resolve(ChatHistoryService);
@@ -2388,27 +2379,14 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
       server.keepAliveTimeout = 0; // Disable keep-alive timeout
 
       console.log(`🌐 Remote Access Server running on http://${host}:${port}`);
-      if (port !== gatewayPort) {
-        console.log(
-          `🌉 Remote gateway proxy listening on ${gatewayPort} and forwarding to this server`
-        );
-      }
       console.log(`📊 Health check: http://${host}:${port}/health`);
       console.log(`💬 Chat endpoint: http://${host}:${port}/chat`);
       console.log(`🌍 Public Agents: http://${host}:${port}/public-agents`);
       console.log(`💬 Remote Chats: http://${host}:${port}/public-chats`);
       console.log(`🔒 MCP endpoints: http://${host}:${port}/ (via subdomain routing)`);
-      console.log('⚠️  This server is exposed to the internet via Cloudflare tunnel');
+      console.log('⚠️  Cloudflare tunnel points directly to this server');
       console.log('⏱️  Server timeouts disabled for SSE streaming support');
       remoteAccessSvc?.markRemoteGatewayReady('ready');
-      if (remoteTunnelSvc) {
-        remoteTunnelSvc.ensureGatewayProxyRunning().catch(error => {
-          console.warn(
-            '⚠️  [RemoteAccess] Gateway proxy not ready yet:',
-            error instanceof Error ? error.message : error
-          );
-        });
-      }
       resolve(server);
     });
 

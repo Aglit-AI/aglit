@@ -213,6 +213,10 @@ class UnifiedAPIService {
           if (signingHeaders) {
             headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
             headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+          } else {
+            console.warn(
+              `[API] No signing key found for session ${remoteSessionId.slice(0, 8)}... (${request.method} ${resolvedPath})`
+            );
           }
         } catch (signingError) {
           // Non-fatal: request proceeds without signing (server may reject if it requires signing)

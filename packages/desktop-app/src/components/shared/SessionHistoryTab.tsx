@@ -15,6 +15,7 @@ import api from '../../hooks/api';
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import { DetailSectionCard } from '../DetailSectionCard';
 import { Dialog } from '../Dialog';
+import { SecureImage, SecureVideo } from './SecureMedia';
 
 export type SessionType = 'browser' | 'terminal' | 'desktop';
 
@@ -626,7 +627,7 @@ export function SessionHistoryTab({
                           <div className="flex flex-1 items-start gap-3">
                             {resolvedThumbnail ? (
                               <div className="relative h-16 w-24 flex-shrink-0 overflow-hidden rounded-lg border border-neutral-200/60 bg-neutral-100 dark:border-slate-700/60 dark:bg-slate-800">
-                                <img
+                                <SecureImage
                                   src={resolvedThumbnail}
                                   alt="Session preview"
                                   className="h-full w-full object-cover"
@@ -800,14 +801,12 @@ export function SessionHistoryTab({
 
           {recordingDialog?.url ? (
             <div className="overflow-hidden rounded-2xl border border-neutral-200/70 bg-black/90 shadow-lg dark:border-neutral-700/70">
-              <video
+              <SecureVideo
                 src={recordingDialog.url}
                 poster={recordingDialog.thumbnail ?? undefined}
                 controls
                 className="h-full w-full"
-              >
-                Your browser does not support embedded videos.
-              </video>
+              />
             </div>
           ) : !recordingError && recordingDialog ? (
             <div className="rounded-xl border border-dashed border-neutral-300/70 bg-neutral-50/80 p-6 text-center text-sm text-neutral-500 dark:border-slate-700/60 dark:bg-slate-900/30 dark:text-neutral-400">

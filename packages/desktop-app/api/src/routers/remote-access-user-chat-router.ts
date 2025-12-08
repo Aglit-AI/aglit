@@ -95,12 +95,52 @@ const getDeviceLabel = (req: RemoteAccessRequest): string | null =>
 interface SignatureInfo {
   nonce: string | null;
   signature: string | null;
+  timestamp: string | null;
+  source: 'header' | 'query' | null;
 }
 
-const getSignatureInfo = (req: RemoteAccessRequest): SignatureInfo => ({
-  nonce: getHeaderValue(req, HEADER_REQUEST_NONCE),
-  signature: getHeaderValue(req, HEADER_REQUEST_SIGNATURE),
-});
+/**
+ * Extract signature info from either headers or URL query params.
+ * Headers are used for fetch() requests, query params for browser-initiated requests (img, video).
+ *
+ * Header-based: signs the request body
+ * Query-based: signs the URL path
+ */
+const getSignatureInfo = (req: RemoteAccessRequest): SignatureInfo => {
+  // First check headers (for fetch requests)
+  const headerNonce = getHeaderValue(req, HEADER_REQUEST_NONCE);
+  const headerSig = getHeaderValue(req, HEADER_REQUEST_SIGNATURE);
+
+  if (headerNonce && headerSig) {
+    return {
+      nonce: headerNonce,
+      signature: headerSig,
+      timestamp: null,
+      source: 'header',
+    };
+  }
+
+  // Then check query params (for browser-initiated requests like <img>, <video>)
+  const queryNonce = typeof req.query?._nonce === 'string' ? req.query._nonce : null;
+  const querySig = typeof req.query?._sig === 'string' ? req.query._sig : null;
+  const queryTs = typeof req.query?._ts === 'string' ? req.query._ts : null;
+
+  if (queryNonce && querySig && queryTs) {
+    return {
+      nonce: queryNonce,
+      signature: querySig,
+      timestamp: queryTs,
+      source: 'query',
+    };
+  }
+
+  return {
+    nonce: null,
+    signature: null,
+    timestamp: null,
+    source: null,
+  };
+};
 
 const getSessionTokenDetails = (
   req: RemoteAccessRequest
@@ -258,11 +298,11 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       // Verify request signature for ALL requests if session has a signing key
       // This ensures both read (GET) and write (POST/PUT/DELETE) operations are protected
       if (await remoteSessionService.sessionHasSigningKey(session.sessionId)) {
-        const { nonce, signature } = getSignatureInfo(remoteReq);
+        const sigInfo = getSignatureInfo(remoteReq);
 
-        if (!nonce || !signature) {
+        if (!sigInfo.nonce || !sigInfo.signature || !sigInfo.source) {
           console.warn(
-            `⚠️ [UserChat] Missing signature for request (session=${session.sessionId}, method=${req.method}, path=${req.path})`
+            `⚠️ [UserChat] Missing signature for request (session=${session.sessionId}, method=${req.method}, path=${req.originalUrl.split('?')[0]})`
           );
           return response.status(401).json({
             authenticated: false,
@@ -271,16 +311,35 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
           });
         }
 
-        const verificationResult = await remoteSessionService.verifyRequestSignature(
-          session.sessionId,
-          req.body,
-          nonce,
-          signature
-        );
+        let verificationResult;
+
+        if (sigInfo.source === 'header') {
+          // Header-based signature: verify against request body
+          verificationResult = await remoteSessionService.verifyRequestSignature(
+            session.sessionId,
+            req.body,
+            sigInfo.nonce,
+            sigInfo.signature
+          );
+        } else {
+          // Query-based signature: verify against URL path
+          // Used for browser-initiated requests (img, video) that can't add headers
+          // IMPORTANT: Use originalUrl to get the full path the client signed,
+          // not req.path which has the router mount prefix stripped
+          const originalPath = req.originalUrl.split('?')[0];
+          verificationResult = await remoteSessionService.verifyUrlSignature(
+            session.sessionId,
+            originalPath,
+            sigInfo.nonce,
+            sigInfo.timestamp!,
+            sigInfo.signature
+          );
+        }
 
         if (!verificationResult.valid) {
+          const logPath = sigInfo.source === 'query' ? req.originalUrl.split('?')[0] : req.path;
           console.warn(
-            `⚠️ [UserChat] Invalid signature for request (session=${session.sessionId}, method=${req.method}, path=${req.path}, reason=${verificationResult.reason})`
+            `⚠️ [UserChat] Invalid signature for request (session=${session.sessionId}, method=${req.method}, path=${logPath}, source=${sigInfo.source}, reason=${verificationResult.reason})`
           );
           return response.status(401).json({
             authenticated: false,

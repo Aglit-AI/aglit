@@ -29,7 +29,7 @@ import {
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
 } from '@aglit-ai/types';
-import { ensureRemoteAgentContext, getApiUrl } from '../../../config/api';
+import { chatAPI } from '../../../api/chat-api';
 import api from '../../../hooks/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { sseSubscriptionManager } from '../../../hooks/internal/sseSubscriptionManager';
@@ -45,7 +45,6 @@ import {
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
-import { buildSessionAssetUrl } from '../../../utils/sessionAssetUtils';
 
 const ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS = false;
 
@@ -2002,19 +2001,10 @@ export function useChatDialogController({
         // Always merge persisted state.json snapshots to recover ended streams
         // (handles cases where backend returns no snapshots).
         try {
-          const assetPath = buildSessionAssetUrl(
-            `/session-assets/${targetAgentId}/${targetSessionId}/live-streams/state.json`
-          );
-          const normalized = ensureRemoteAgentContext(assetPath ?? '');
-          const response = await fetch(
-            /^https?:\/\//i.test(normalized)
-              ? normalized
-              : getApiUrl(normalized.startsWith('/') ? normalized : `/${normalized}`),
-            { credentials: 'include' }
-          );
-          if (response.ok) {
-            const json = (await response.json()) as Record<string, LiveStream>;
-            const fallbackSnapshots = Object.values(json ?? {});
+          // Use chatAPI.getLiveStreamState for proper request signing when 2FA is enabled
+          const json = await chatAPI.getLiveStreamState(targetSessionId, targetAgentId);
+          if (json) {
+            const fallbackSnapshots = Object.values(json) as LiveStream[];
             if (fallbackSnapshots.length > 0) {
               const fallbackEntries = fallbackSnapshots
                 .map(snapshot =>
@@ -2057,19 +2047,10 @@ export function useChatDialogController({
         // If backend returned no snapshots, try loading persisted state.json directly
         if (snapshotEntries.length === 0) {
           try {
-            const assetPath = buildSessionAssetUrl(
-              `/session-assets/${targetAgentId}/${targetSessionId}/live-streams/state.json`
-            );
-            const normalized = ensureRemoteAgentContext(assetPath ?? '');
-            const response = await fetch(
-              /^https?:\/\//i.test(normalized)
-                ? normalized
-                : getApiUrl(normalized.startsWith('/') ? normalized : `/${normalized}`),
-              { credentials: 'include' }
-            );
-            if (response.ok) {
-              const json = (await response.json()) as Record<string, LiveStream>;
-              const fallbackSnapshots = Object.values(json ?? {});
+            // Use chatAPI.getLiveStreamState for proper request signing when 2FA is enabled
+            const json = await chatAPI.getLiveStreamState(targetSessionId, targetAgentId);
+            if (json) {
+              const fallbackSnapshots = Object.values(json) as LiveStream[];
               if (fallbackSnapshots.length > 0) {
                 snapshotValues = fallbackSnapshots;
                 snapshotEntries = fallbackSnapshots

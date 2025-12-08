@@ -163,7 +163,13 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
       const allWindowIds = windows.map(w => ({ id: String(w.id), title: w.title }));
 
       // If a specific windowId is requested, filter to just that window
-      let prioritizedWindows: typeof windows;
+      let prioritizedWindows: Array<{
+        id: number;
+        title: string;
+        isFrontmost: boolean;
+        bounds: any;
+        ownerName?: string;
+      }>;
       if (targetWindowId !== undefined && !isNaN(targetWindowId)) {
         const targetWindow = windows.find(w => w.id === targetWindowId);
         if (!targetWindow) {
@@ -218,10 +224,10 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
             screenshot,
           });
 
-          // Seed live stream frame
+          // Seed live stream frame - await to ensure stream exists before tool result
           if (screenshot.windowId) {
             const streamLabel = formatAppStreamLabel(appName, screenshot.windowTitle, appId);
-            void this.captureAppFrameAfterAction(context, {
+            await this.captureAppFrameAfterAction(context, {
               appId,
               windowId: screenshot.windowId,
               appName: appName || appId || 'App',

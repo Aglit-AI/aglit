@@ -303,18 +303,12 @@ export class LiveStreamControllerService implements LiveStreamController {
     const key = `${agentId}/${sessionId}/${streamId}`;
     if (intervalMs === null) {
       this.frameBroadcastIntervalOverride.delete(key);
-      console.log(
-        `🔄 [LiveStreamControllerService] Reset frame broadcast interval to default for ${key}`
-      );
     } else {
       const clampedInterval = Math.max(
         100,
         Math.min(intervalMs, LiveStreamControllerService.FRAME_BROADCAST_MIN_MS)
       );
       this.frameBroadcastIntervalOverride.set(key, clampedInterval);
-      console.log(
-        `🔄 [LiveStreamControllerService] Set frame broadcast interval to ${clampedInterval}ms for ${key}`
-      );
     }
   }
 
@@ -346,11 +340,9 @@ export class LiveStreamControllerService implements LiveStreamController {
       if (identity) {
         return identity;
       }
-    } catch (error) {
-      console.warn(
-        `⚠️ [LiveStreamControllerService] Failed to resolve window identity for ${windowId}:`,
-        error
-      );
+    } catch {
+      // Window identity resolution can fail for various reasons (window closed, etc.)
+      // This is expected and not an error - fallback identity will be used
     }
     return null;
   }
@@ -399,23 +391,8 @@ export class LiveStreamControllerService implements LiveStreamController {
       if (!event.windowName) {
         event.windowName = resolvedWindowName ?? 'Window';
       }
-      // Log when we're missing identity fields after resolution
-      if (!event.appName || event.appName === 'App' || event.appName === 'Application') {
-        console.warn(`⚠️ [LiveStreamController] Missing appName for stream, using fallback:`, {
-          streamId: event.streamId,
-          appId: event.appId,
-          appName: event.appName,
-          resolvedAppName,
-        });
-      }
-      if (!event.windowName || event.windowName === 'Window') {
-        console.warn(`⚠️ [LiveStreamController] Missing windowName for stream, using fallback:`, {
-          streamId: event.streamId,
-          windowId: event.windowId,
-          windowName: event.windowName,
-          resolvedWindowName,
-        });
-      }
+      // Identity fields after resolution - only log in debug mode
+      // These are expected for many stream types and not worth warning about
       if (typeof resolvedIdentity.appIcon !== 'undefined') {
         event.appIcon = resolvedIdentity.appIcon;
       }
@@ -439,24 +416,12 @@ export class LiveStreamControllerService implements LiveStreamController {
       inferredType ?? 'app',
       event.windowId ?? event.streamId
     );
-    // Log when using fallback identity (no resolvedIdentity available)
-    const usedFallbackAppName = !event.appName;
-    const usedFallbackWindowName = !event.windowName;
+    // Apply fallback identity when no resolvedIdentity available
+    // This is normal for many stream types (browser, file, etc.) - no need to warn
     event.appId = event.appId ?? fallbackIdentity.appId;
     event.appName = event.appName ?? fallbackIdentity.appName;
     event.windowId = event.windowId ?? fallbackIdentity.windowId;
     event.windowName = event.windowName ?? fallbackIdentity.windowName;
-    if (usedFallbackAppName || usedFallbackWindowName) {
-      console.warn(`⚠️ [LiveStreamController] Using fallback identity (no resolvedIdentity):`, {
-        streamId: event.streamId,
-        inferredType,
-        usedFallbackAppName,
-        usedFallbackWindowName,
-        appName: event.appName,
-        windowName: event.windowName,
-        fallbackIdentity,
-      });
-    }
     if (!event.appIcon) {
       if (event.appId === WELL_KNOWN_APP_IDS.TERMINAL) {
         event.appIcon = DEFAULT_TERMINAL_APP_ICON;
@@ -665,16 +630,8 @@ export class LiveStreamControllerService implements LiveStreamController {
 
   async annotateStreamAction(params: AnnotateParams): Promise<void> {
     const { agentId, sessionId, streamId, streamType, toolResult } = params;
-    console.log('[LiveStreamControllerService] annotateStreamAction called:', {
-      agentId,
-      sessionId,
-      streamId,
-      streamType,
-      hasToolResult: !!toolResult,
-      action: toolResult?._meta?.action,
-    });
     if (!agentId || !sessionId || !streamId) {
-      console.warn('[LiveStreamControllerService] Missing identifiers for annotation', params);
+      // Missing identifiers is expected in some cases - not worth warning
       return;
     }
 
@@ -999,9 +956,6 @@ export class LiveStreamControllerService implements LiveStreamController {
     fallbackStreamType: ManagedStreamType
   ): Promise<void> {
     if (!toolResult._meta?.action) {
-      console.log(
-        '[LiveStreamControllerService] annotateLiveStreamWithAction - no action in _meta, skipping'
-      );
       return;
     }
 
@@ -1017,15 +971,6 @@ export class LiveStreamControllerService implements LiveStreamController {
     const state = this.streamStateRepository.loadState(agentId, sessionId);
     let resolvedStreamId = streamId;
     let currentStream = state[resolvedStreamId];
-
-    console.log('[LiveStreamControllerService] annotateLiveStreamWithAction stream lookup:', {
-      agentId,
-      sessionId,
-      streamId,
-      resolvedStreamId,
-      hasCurrentStream: !!currentStream,
-      stateKeys: Object.keys(state),
-    });
 
     if (!currentStream) {
       const reusedStreamId = this.findMatchingStreamFromMetadata(
@@ -1048,10 +993,6 @@ export class LiveStreamControllerService implements LiveStreamController {
       // Auto-create stream from tool metadata for resumed sessions or late annotations
       const appId = toolResult._meta?.appId as string | undefined;
       const windowId = toolResult._meta?.windowId as string | undefined;
-      console.log(
-        `[LiveStreamControllerService] Auto-creating stream ${resolvedStreamId} from annotation metadata`,
-        { appId, windowId, fallbackStreamType }
-      );
       const now = Date.now();
       currentStream = {
         streamId: resolvedStreamId,

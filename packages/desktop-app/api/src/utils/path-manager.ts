@@ -391,38 +391,6 @@ export class PathManager {
     return env;
   }
 
-  static getRemoteTunnelProxyPath(): string {
-    const candidates = this.getBundledResourceCandidates([
-      ['dist-electron', 'runtime', 'remote-tunnel-proxy.js'],
-    ]);
-
-    for (const candidatePath of candidates) {
-      if (fs.existsSync(candidatePath)) {
-        return path.resolve(candidatePath);
-      }
-    }
-
-    throw new Error(
-      `Remote tunnel proxy helper not found.\n` + `Paths checked:\n${candidates.join('\n')}`
-    );
-  }
-
-  static getRemoteAccessGatewayPath(): string {
-    const candidates = this.getBundledResourceCandidates([
-      ['dist-electron', 'runtime', 'remote-access-gateway.js'],
-    ]);
-
-    for (const candidatePath of candidates) {
-      if (fs.existsSync(candidatePath)) {
-        return path.resolve(candidatePath);
-      }
-    }
-
-    throw new Error(
-      `Remote access gateway helper not found.\n` + `Paths checked:\n${candidates.join('\n')}`
-    );
-  }
-
   static getProviderModuleInstallerPath(): string {
     const candidates = this.getProviderModuleInstallerCandidates();
 

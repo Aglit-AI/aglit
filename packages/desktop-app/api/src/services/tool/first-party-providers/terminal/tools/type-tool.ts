@@ -449,7 +449,6 @@ Keystrokes have been sent via AppleScript. Use \`view_terminal\` to see the term
         providerType: 'osa',
       },
     };
-    result.metadata = { toolReason: reason, appId: 'terminal', windowId: sessionInfo.windowId };
     return result;
   }
 }

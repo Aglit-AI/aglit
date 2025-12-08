@@ -6,9 +6,9 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import type { TerminalEvent } from '../terminal-events';
 import { augmentResultWithTerminalHistory } from '../terminal-history-service';
 import {
-    annotateTerminalToolResult,
-    applyTerminalReasonMetadata,
-    extractReasonFromArgs,
+  annotateTerminalToolResult,
+  applyTerminalReasonMetadata,
+  extractReasonFromArgs,
 } from './terminal-tool-utils';
 
 /**
@@ -62,7 +62,7 @@ export class ViewTerminalTool {
   }
 
   get description(): string {
-    return 'View the current terminal output by session ID using the recorded headless stream.';
+    return 'View the current terminal output by session ID using the recorded headless stream. This is only for terminals that were opened via the open-terminal tool that result in pty instances. If trying to view apps like iterm ot terminal, use the desktop view app tool.';
   }
 
   get shortDescription(): string {

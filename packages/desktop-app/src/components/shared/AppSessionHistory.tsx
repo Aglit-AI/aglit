@@ -8,6 +8,7 @@ import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import { DetailSectionCard } from '../DetailSectionCard';
 import { Dialog } from '../Dialog';
 import { LiveStreamWindow } from '../chat/live-stream/LiveStreamWindow';
+import { SecureImage, SecureVideo } from './SecureMedia';
 
 // Cache for live stream snapshots by session ID
 type StreamSnapshotsCache = Map<string, Record<string, LiveStream>>;
@@ -457,7 +458,7 @@ export function AppSessionHistory({
                           showControls={false}
                         />
                       ) : session.thumbnailPath ? (
-                        <img
+                        <SecureImage
                           src={resolveSessionAssetSrc([session.thumbnailPath])}
                           alt={`${session.windowName || appDisplayName} thumbnail`}
                           className="h-full w-full object-cover"
@@ -562,7 +563,7 @@ export function AppSessionHistory({
               </div>
             ) : (
               <div className="aspect-video rounded-xl overflow-hidden bg-slate-900">
-                <video
+                <SecureVideo
                   src={recordingDialog.url}
                   controls
                   className="h-full w-full"

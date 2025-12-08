@@ -76,6 +76,8 @@ export type RemoteSessionFailureReason =
   | 'challenge_required'
   | 'signature_required'
   | 'invalid_signature'
+  | 'invalid_timestamp'
+  | 'signature_expired'
   | 'nonce_reused'
   | 'no_signing_key';
 

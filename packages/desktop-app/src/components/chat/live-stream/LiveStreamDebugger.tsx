@@ -529,6 +529,7 @@ export const LiveStreamDebugger = memo(function LiveStreamDebugger({
       title="Live Stream Debugger"
       maxWidth="3xl"
       showCloseButton
+      zIndex={100005}
     >
       <div className="min-h-[500px]">
         {/* Tabs */}

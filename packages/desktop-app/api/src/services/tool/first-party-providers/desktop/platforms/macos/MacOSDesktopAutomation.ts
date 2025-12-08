@@ -925,6 +925,57 @@ end tell`;
 
   async listRunningApplications(): Promise<RunningApplicationInfo[]> {
     this.ensureMacPlatform();
+    // Note: We don't call prewarm() here because NSWorkspace doesn't require accessibility permissions
+
+    // Use JXA with NSWorkspace - much faster than System Events AppleScript approach
+    // NSWorkspace.runningApplications is a public Cocoa API that doesn't require
+    // accessibility permissions, making it more reliable and faster
+    const jxaScript = `
+ObjC.import("Cocoa");
+const apps = $.NSWorkspace.sharedWorkspace.runningApplications;
+const result = [];
+for (let i = 0; i < apps.count; i++) {
+  const app = apps.objectAtIndex(i);
+  // NSApplicationActivationPolicyRegular = 0 = regular foreground apps
+  // Skip background-only and accessory apps
+  if (app.activationPolicy == 0) {
+    result.push({
+      name: ObjC.unwrap(app.localizedName) || "",
+      appId: ObjC.unwrap(app.bundleIdentifier) || "",
+      frontmost: app.active == 1,
+      hidden: app.hidden == 1
+    });
+  }
+}
+JSON.stringify(result);
+`;
+
+    try {
+      const result = await this.executeJXA(jxaScript, 10000);
+      const apps = JSON.parse(result) as Array<{
+        name: string;
+        appId: string;
+        frontmost: boolean;
+        hidden: boolean;
+      }>;
+      return apps.map(app => ({
+        name: app.name || app.appId || 'Application',
+        appId: app.appId || undefined,
+        frontmost: app.frontmost,
+        hidden: app.hidden ? true : undefined,
+      }));
+    } catch (error) {
+      console.warn('⚠️  [MacOSAutomation] JXA list applications failed:', error);
+      // Fall back to AppleScript method if JXA fails
+      return this.listRunningApplicationsViaAppleScript();
+    }
+  }
+
+  /**
+   * Fallback method using traditional AppleScript via System Events.
+   * This is slower and requires accessibility permissions, but serves as a backup.
+   */
+  private async listRunningApplicationsViaAppleScript(): Promise<RunningApplicationInfo[]> {
     await this.prewarm();
 
     const script = [
@@ -957,7 +1008,7 @@ end tell`;
     ].join('\n');
 
     try {
-      const result = await this.executeAppleScript(script, 4000);
+      const result = await this.executeAppleScript(script, 15000);
       return result
         .split('\n')
         .map(line => line.trim())
@@ -1178,6 +1229,72 @@ end tell`;
         } else {
           const message = stderr.trim() || `AppleScript exited with code ${code}`;
           reject(new Error(`AppleScript error: ${message}`));
+        }
+      });
+
+      child.stdin.end(script);
+    });
+  }
+
+  /**
+   * Execute JavaScript for Automation (JXA) script using osascript -l JavaScript.
+   * JXA is faster than AppleScript for many operations and supports ObjC bridge.
+   */
+  private async executeJXA(script: string, timeoutMs: number = 10000): Promise<string> {
+    return await new Promise<string>((resolve, reject) => {
+      let timedOut = false;
+      const child = spawn('osascript', ['-l', 'JavaScript'], { stdio: ['pipe', 'pipe', 'pipe'] });
+      const timer = setTimeout(() => {
+        timedOut = true;
+        child.kill('SIGTERM');
+      }, timeoutMs);
+
+      let stdout = '';
+      let stderr = '';
+
+      child.stdout.on('data', chunk => {
+        stdout += chunk.toString();
+      });
+
+      child.stderr.on('data', chunk => {
+        stderr += chunk.toString();
+      });
+
+      child.on('error', (error: any) => {
+        clearTimeout(timer);
+        if (timedOut) {
+          reject(
+            new Error(
+              `JXA execution timed out after ${timeoutMs}ms. The target app may be unresponsive.`
+            )
+          );
+          return;
+        }
+
+        if (error?.code === 'ENOENT') {
+          reject(new Error('JXA error: osascript command not found'));
+        } else {
+          reject(
+            new Error(`JXA error: ${typeof error?.message === 'string' ? error.message : error}`)
+          );
+        }
+      });
+
+      child.on('close', code => {
+        clearTimeout(timer);
+        if (timedOut) {
+          reject(
+            new Error(
+              `JXA execution timed out after ${timeoutMs}ms. The target app may be unresponsive.`
+            )
+          );
+          return;
+        }
+        if (code === 0) {
+          resolve(stdout.trim());
+        } else {
+          const message = stderr.trim() || `JXA exited with code ${code}`;
+          reject(new Error(`JXA error: ${message}`));
         }
       });
 

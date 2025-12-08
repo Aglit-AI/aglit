@@ -511,7 +511,6 @@ import {
   PdfConversionService,
   PushNotificationService,
   RemoteAccessService,
-  RemoteTunnelService,
   RouteRegistry,
   SessionManager,
   setupCSRFMiddleware,
@@ -3779,23 +3778,11 @@ async function initializeServices() {
       console.log('✅ MCP Service and Express Server started successfully');
 
       // Start the Remote Access Server (separate server for published agents)
+      // The Cloudflare tunnel points directly to this server
       console.log('\n🔧 Starting Remote Access Server...');
       try {
-        let remoteAccessServerConfig: RemoteAccessServerConfig = {};
-        try {
-          const tunnelService = container.resolve(RemoteTunnelService);
-          const backendPort = tunnelService?.getBackendPort?.();
-          if (typeof backendPort === 'number' && Number.isFinite(backendPort)) {
-            remoteAccessServerConfig = { port: backendPort };
-          }
-        } catch (configError) {
-          console.warn(
-            '⚠️  [RemoteAccess] Unable to determine backend port for remote access server:',
-            configError instanceof Error ? configError.message : configError
-          );
-        }
-
-        await startRemoteAccessServer(remoteAccessServerConfig);
+        const remoteAccessPort = parseInt(process.env.REMOTE_ACCESS_SERVER_PORT || '49118', 10);
+        await startRemoteAccessServer({ port: remoteAccessPort });
         console.log('✅ Remote Access Server started successfully');
       } catch (remoteServerError) {
         console.error('❌ Failed to start Remote Access Server:', remoteServerError);

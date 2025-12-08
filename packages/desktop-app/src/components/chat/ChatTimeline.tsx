@@ -45,6 +45,7 @@ import {
 } from '../../utils/sessionAssetUtils';
 import { Dialog } from '../Dialog';
 import MarkdownRenderer from '../MarkdownRenderer';
+import { SecureImage } from '../shared/SecureMedia';
 import { stripPastedTags } from './PastedContentInput';
 import { ToolDetailDialog } from './ToolDetailDialog';
 import { canonicalizeToolIdentifier, normalizeToolIdentifier } from './toolIdentifiers';
@@ -1519,7 +1520,7 @@ const renderToolContentBlocks = (
             className="flex flex-col gap-2 rounded-lg border border-slate-700/60 bg-slate-950/40 p-3"
           >
             <div className="relative">
-              <img
+              <SecureImage
                 src={resolvedUri}
                 alt={displayLabel}
                 referrerPolicy="no-referrer"
@@ -2073,6 +2074,8 @@ const MessageItem = memo(
                       `${item.timestamp instanceof Date ? item.timestamp.getTime() : 'tool'}-${toolIdx}`
                     );
                     const metadata = (tool.metadata ?? {}) as Record<string, unknown>;
+                    // _meta from tool result has stream matching hints (appId, windowId)
+                    const resultMeta = ((tool as Record<string, unknown>)._meta ?? {}) as Record<string, unknown>;
                     const matchesPendingApproval = doesExecutionMatchPendingApproval(
                       tool,
                       pendingToolApproval
@@ -2087,7 +2090,7 @@ const MessageItem = memo(
                     const { stream: matchedStream } = resolveToolPreviewFrame({
                       normalizedToolId,
                       args,
-                      metadata,
+                      metadata: resultMeta,
                       streams: liveStreams,
                       resolveStreamById,
                     });
@@ -2344,14 +2347,14 @@ export const ChatTimeline = memo(function ChatTimeline({
       selectedTool.arguments && typeof selectedTool.arguments === 'object'
         ? (selectedTool.arguments as Record<string, any>)
         : {};
-    const previewMetadata =
-      selectedTool.metadata && typeof selectedTool.metadata === 'object'
-        ? (selectedTool.metadata as Record<string, any>)
-        : undefined;
+    // _meta from tool result has stream matching hints (appId, windowId)
+    const toolMeta = (selectedTool as Record<string, unknown>)._meta;
+    const previewMeta =
+      toolMeta && typeof toolMeta === 'object' ? (toolMeta as Record<string, any>) : undefined;
     const { stream, frame, streamIcon } = resolveToolPreviewFrame({
       normalizedToolId,
       args: previewArgs,
-      metadata: previewMetadata,
+      metadata: previewMeta,
       streams: liveStreams,
       resolveStreamById,
     });
@@ -2615,12 +2618,28 @@ export const ChatTimeline = memo(function ChatTimeline({
     if (!assistantDialogTargetKey) {
       return;
     }
-    const targetEntry = displayItems.find(
+    // First try to find by exact key match
+    let targetEntry = displayItems.find(
       entry =>
         entry.type === 'message' &&
         entry.data?.role === 'assistant' &&
         buildAssistantMessageKey(entry.data as AssistantChainMessage) === assistantDialogTargetKey
     );
+    // If not found and session is active, use the latest assistant message
+    // This handles the case where new thoughts arrive and the key changes
+    if (!targetEntry && isSessionActive) {
+      const assistantEntries = displayItems.filter(
+        entry => entry.type === 'message' && entry.data?.role === 'assistant'
+      );
+      targetEntry = assistantEntries[assistantEntries.length - 1];
+      // Update the target key to match the new entry
+      if (targetEntry) {
+        const newKey = buildAssistantMessageKey(targetEntry.data as AssistantChainMessage);
+        if (newKey !== assistantDialogTargetKey) {
+          setAssistantDialogTargetKey(newKey);
+        }
+      }
+    }
     if (targetEntry) {
       const latestChain = buildAssistantDialogChain(targetEntry.data as AssistantChainMessage);
       setAssistantDialogPayload(prev => {
@@ -2630,7 +2649,7 @@ export const ChatTimeline = memo(function ChatTimeline({
         return { messages: latestChain };
       });
     }
-  }, [assistantDialogTargetKey, displayItems]);
+  }, [assistantDialogTargetKey, displayItems, isSessionActive]);
 
   useEffect(() => {
     onToolDialogToggle?.(Boolean(selectedTool));
@@ -3370,9 +3389,13 @@ export const ChatTimeline = memo(function ChatTimeline({
       const resolveActionStream = (execution: ToolExecutionRecord): LiveStream | null => {
         const args = (execution.arguments as Record<string, unknown>) ?? {};
         const metadata = (execution.metadata as Record<string, unknown>) ?? {};
+        // _meta from tool result has stream matching hints (appId, windowId)
+        const resultMeta = ((execution as Record<string, unknown>)._meta as Record<string, unknown>) ?? {};
         const candidateIds = [
           args.streamId,
           args.streamID,
+          resultMeta.streamId,
+          resultMeta.streamID,
           metadata.streamId,
           metadata.streamID,
           (metadata.stream as Record<string, unknown> | undefined)?.streamId,
@@ -3392,12 +3415,11 @@ export const ChatTimeline = memo(function ChatTimeline({
 
         const bundleCandidates = [
           args.appId,
-          args.appId,
-          metadata.appId,
+          resultMeta.appId,
           metadata.appId,
           metadata.appIdentifier,
         ];
-        const windowCandidates = [args.windowId, metadata.windowId, metadata.windowIdentifier];
+        const windowCandidates = [args.windowId, resultMeta.windowId, metadata.windowId, metadata.windowIdentifier];
 
         const normalizedBundle =
           bundleCandidates

@@ -124,24 +124,42 @@ function findSystemPython() {
   return null;
 }
 
-async function setupEnvironment(env) {
+async function setupEnvironment(env, retryCount = 0) {
   const { name, packages, testImport, description, postInstall } = env;
+  const MAX_RETRIES = 1;
 
   console.log(`\n🔧 Setting up ${name} environment (${description})...`);
 
   const venvDir = path.join(VENV_BASE, name);
   const venvPython = path.join(venvDir, 'bin', 'python3');
 
-  // Check if already set up
+  // Check if already set up and fully functional
   if (fs.existsSync(venvPython)) {
-    const checkResult = spawnSync(venvPython, ['-c', testImport], { encoding: 'utf8' });
-    if (checkResult.status === 0) {
-      console.log(`✅ ${name} environment already exists and is valid`);
-      writeStatusMarker(name);
-      return true;
+    // First verify the Python binary is executable
+    const versionCheck = spawnSync(venvPython, ['--version'], { encoding: 'utf8' });
+    if (versionCheck.status !== 0) {
+      console.log(`⚠️  ${name} venv Python is not executable, recreating...`);
+      fs.rmSync(venvDir, { recursive: true, force: true });
+    } else {
+      // Check if pip is healthy
+      const pipCheck = spawnSync(venvPython, ['-m', 'pip', 'check'], { encoding: 'utf8' });
+      if (pipCheck.status !== 0) {
+        console.log(`⚠️  ${name} venv has dependency conflicts, recreating...`);
+        console.log(`   pip check output: ${pipCheck.stdout || pipCheck.stderr}`);
+        fs.rmSync(venvDir, { recursive: true, force: true });
+      } else {
+        // Check if the actual package import works
+        const checkResult = spawnSync(venvPython, ['-c', testImport], { encoding: 'utf8' });
+        if (checkResult.status === 0) {
+          console.log(`✅ ${name} environment already exists and is valid`);
+          writeStatusMarker(name);
+          return true;
+        }
+        console.log(`⚠️  ${name} environment exists but import test failed, recreating...`);
+        console.log(`   Import error: ${checkResult.stderr || 'unknown'}`);
+        fs.rmSync(venvDir, { recursive: true, force: true });
+      }
     }
-    console.log(`⚠️  ${name} environment exists but is invalid, recreating...`);
-    fs.rmSync(venvDir, { recursive: true, force: true });
   }
 
   // Find system Python
@@ -153,8 +171,11 @@ async function setupEnvironment(env) {
 
   console.log(`Using ${systemPython} to create virtual environment`);
 
-  // Create venv directory
-  fs.mkdirSync(venvDir, { recursive: true });
+  // Ensure parent directory exists and venv directory is clean
+  fs.mkdirSync(VENV_BASE, { recursive: true });
+  if (fs.existsSync(venvDir)) {
+    fs.rmSync(venvDir, { recursive: true, force: true });
+  }
 
   // Create virtual environment
   console.log('📦 Creating virtual environment...');
@@ -168,21 +189,40 @@ async function setupEnvironment(env) {
     return false;
   }
 
-  // Upgrade pip
+  // Upgrade pip first (important for compatibility with newer packages)
   console.log('⬆️  Upgrading pip...');
-  spawnSync(venvPython, ['-m', 'pip', 'install', '--upgrade', 'pip'], {
+  const pipUpgrade = spawnSync(venvPython, ['-m', 'pip', 'install', '--upgrade', 'pip'], {
     stdio: 'inherit',
   });
+  if (pipUpgrade.status !== 0) {
+    console.warn(`⚠️  pip upgrade failed, continuing with existing pip version`);
+  }
 
-  // Install packages
+  // Install packages with --no-cache-dir to avoid stale cache issues
   console.log(`📥 Installing packages: ${packages.join(', ')}...`);
-  const installResult = spawnSync(venvPython, ['-m', 'pip', 'install', ...packages], {
-    encoding: 'utf8',
-    stdio: 'inherit',
-  });
+  const installResult = spawnSync(
+    venvPython,
+    ['-m', 'pip', 'install', '--no-cache-dir', ...packages],
+    {
+      encoding: 'utf8',
+      stdio: 'inherit',
+    }
+  );
 
   if (installResult.status !== 0) {
     console.error(`❌ Failed to install packages for ${name}`);
+
+    // On failure, try to clean up and retry once
+    if (retryCount < MAX_RETRIES) {
+      console.log(`🔄 Retrying ${name} setup with fresh environment...`);
+      fs.rmSync(venvDir, { recursive: true, force: true });
+
+      // Also clear pip cache for this package to avoid version conflicts
+      console.log(`🧹 Clearing pip cache...`);
+      spawnSync(systemPython, ['-m', 'pip', 'cache', 'purge'], { stdio: 'inherit' });
+
+      return setupEnvironment(env, retryCount + 1);
+    }
     return false;
   }
 
@@ -195,15 +235,28 @@ async function setupEnvironment(env) {
   if (verifyResult.status !== 0) {
     console.error(`❌ Failed to verify ${name} installation`);
     console.error(verifyResult.stderr);
+
+    // On verification failure, retry once with clean slate
+    if (retryCount < MAX_RETRIES) {
+      console.log(`🔄 Verification failed, retrying ${name} setup...`);
+      fs.rmSync(venvDir, { recursive: true, force: true });
+      return setupEnvironment(env, retryCount + 1);
+    }
     return false;
   }
 
   // Run post-install if defined
   if (postInstall) {
-    await postInstall(venvPython);
+    try {
+      await postInstall(venvPython);
+    } catch (postInstallError) {
+      console.warn(`⚠️  Post-install for ${name} failed: ${postInstallError}`);
+      // Don't fail the entire setup for post-install issues
+    }
   }
 
   console.log(`✅ ${name} environment ready`);
+  writeStatusMarker(name);
   return true;
 }
 

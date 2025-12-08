@@ -6,6 +6,7 @@ import { File, FileText, Save } from 'lucide-react';
 
 import api from '../../../hooks/api';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import { SecureImage, SecureVideo } from '../../shared/SecureMedia';
 import { CodePreview } from './CodePreview';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
@@ -668,7 +669,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         {/* Image files */}
         {fileCategory === 'image' && latestVisualSrc ? (
           <div className="h-full flex items-center justify-center bg-slate-900/50 p-2">
-            <img
+            <SecureImage
               src={latestVisualSrc}
               alt={windowName || 'Image preview'}
               className="max-h-full max-w-full object-contain rounded"
@@ -677,7 +678,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         ) : fileCategory === 'video' && latestVisualSrc ? (
           /* Video files */
           <div className="h-full flex items-center justify-center bg-slate-900/50 p-2">
-            <video src={latestVisualSrc} controls className="max-h-full max-w-full rounded" />
+            <SecureVideo src={latestVisualSrc} controls className="max-h-full max-w-full rounded" />
           </div>
         ) : fileCategory === 'pdf' && latestVisualSrc ? (
           /* PDF files */
@@ -761,7 +762,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         ) : latestVisualSrc ? (
           /* Fallback: if we have visual frames but unknown category, show as image */
           <div className="h-full flex items-center justify-center bg-slate-900/50 p-2">
-            <img
+            <SecureImage
               src={latestVisualSrc}
               alt={windowName || 'File preview'}
               className="max-h-full max-w-full object-contain rounded"
