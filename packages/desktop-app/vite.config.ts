@@ -157,7 +157,9 @@ export default defineConfig(async ({ mode }) => {
       },
     },
     build: {
-      outDir: 'dist',
+      // Use separate output folders for dev vs prod to prevent conflicts
+      // Dev watch mode uses dist-dev/, production builds use dist/
+      outDir: mode === 'production' ? 'dist' : 'dist-dev',
       sourcemap: false, // Disable for faster builds
       minify: mode === 'production' ? 'esbuild' : false, // Minify production builds
       target: 'esnext',

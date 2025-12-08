@@ -773,6 +773,72 @@ function buildTimelineItems(
 
   items.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
 
+  // Handle thought messages that were logged AFTER the finalize message due to provider buffering.
+  // Some providers (like Gemini) buffer text and only persist it on process exit, which happens
+  // after finalize_message writes its finalMessage. These thoughts logically belong BEFORE the
+  // finalize message (they represent the reasoning that led to the tools being called).
+  //
+  // Strategy: Move any thought messages that come after the finalize message to appear right
+  // after the last user message (where they logically belong as the start of reasoning).
+  const finalizeMessageIndex = items.findIndex(
+    item =>
+      item.type === 'message' &&
+      item.data?.role === 'assistant' &&
+      (item.data as any)?.messageType === 'message'
+  );
+
+  let filteredItems = items;
+  if (finalizeMessageIndex !== -1) {
+    const finalizeTimestamp = items[finalizeMessageIndex].timestamp.getTime();
+
+    // Find thoughts that come after finalize
+    const thoughtsAfterFinalize: ChatTimelineItem[] = [];
+    const otherItems: ChatTimelineItem[] = [];
+
+    items.forEach(item => {
+      const isThoughtAfterFinalize =
+        item.type === 'message' &&
+        item.data?.role === 'assistant' &&
+        (item.data as any)?.messageType !== 'message' &&
+        (item.timestamp?.getTime() ?? 0) > finalizeTimestamp;
+
+      if (isThoughtAfterFinalize) {
+        thoughtsAfterFinalize.push(item);
+      } else {
+        otherItems.push(item);
+      }
+    });
+
+    // If there are thoughts after finalize, reorder them to appear after the last user message
+    if (thoughtsAfterFinalize.length > 0) {
+      // Find the last user message before finalize
+      let lastUserIndex = -1;
+      for (let i = 0; i < otherItems.length; i++) {
+        if (
+          otherItems[i].type === 'message' &&
+          otherItems[i].data?.role === 'user' &&
+          (otherItems[i].timestamp?.getTime() ?? 0) < finalizeTimestamp
+        ) {
+          lastUserIndex = i;
+        }
+      }
+
+      if (lastUserIndex !== -1) {
+        // Update timestamps of thoughts to be just after the user message
+        const userTimestamp = otherItems[lastUserIndex].timestamp.getTime();
+        thoughtsAfterFinalize.forEach((thought, idx) => {
+          // Give each thought a timestamp just after user message (1ms apart to maintain order)
+          thought.timestamp = new Date(userTimestamp + 1 + idx);
+        });
+
+        // Insert thoughts right after the user message
+        otherItems.splice(lastUserIndex + 1, 0, ...thoughtsAfterFinalize);
+      }
+
+      filteredItems = otherItems;
+    }
+  }
+
   // Associate tools with their preceding assistant message based on timestamp proximity
   const timeline: ChatTimelineItem[] = [];
   const syntheticToolPlaceholders: ChatTimelineItem[] = [];
@@ -827,6 +893,13 @@ function buildTimelineItems(
       return;
     }
 
+    // Don't transfer tools to the finalize message (messageType === 'message')
+    // Those tools belong to the reasoning chain, not the final answer
+    const isFinalizeMessage = (messageItem.data as any)?.messageType === 'message';
+    if (isFinalizeMessage) {
+      return;
+    }
+
     const messageTimestamp = messageItem.timestamp.getTime();
 
     // Find the most recent user message before this assistant message
@@ -876,7 +949,7 @@ function buildTimelineItems(
     }
   };
 
-  for (const item of items) {
+  for (const item of filteredItems) {
     if (item.type === 'message') {
       const existingTools =
         item.data && Array.isArray((item.data as any).tools) ? [...(item.data as any).tools] : [];

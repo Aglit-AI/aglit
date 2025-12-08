@@ -147,9 +147,7 @@ type PushRegistration = {
 // Strip <x_aglit_ai_pasted> tags from text (used in chat input for pill rendering)
 const stripPastedTags = (text: string): string => {
   if (!text) return text;
-  return text
-    .replace(/<x_aglit_ai_pasted>/g, '')
-    .replace(/<\/x_aglit_ai_pasted>/g, '');
+  return text.replace(/<x_aglit_ai_pasted>/g, '').replace(/<\/x_aglit_ai_pasted>/g, '');
 };
 
 // Function to detect if we're on a tablet
@@ -971,8 +969,7 @@ export default function App(): JSX.Element {
               storedRegistration = {
                 token: parsed.token,
                 platform: parsed.platform,
-                service:
-                  parsed.service === 'fcm' && parsed.platform === 'android' ? 'fcm' : 'apns',
+                service: parsed.service === 'fcm' && parsed.platform === 'android' ? 'fcm' : 'apns',
               };
             } else {
               storedRegistration = {
@@ -1004,25 +1001,24 @@ export default function App(): JSX.Element {
           return;
         }
 
-        // Register with backend if token is new or changed
-        const hasChanged =
-          !storedRegistration ||
-          storedRegistration.token !== registration.token ||
-          storedRegistration.platform !== registration.platform;
+        // Always register with backend - it handles deduplication
+        // This ensures we don't miss registration due to stale stored tokens
+        console.log('[PushNotifications] Registering token with backend:', {
+          tokenPreview: registration.token.substring(0, 20) + '...',
+          platform: registration.platform,
+          hasStoredToken: !!storedRegistration,
+          storedTokenPreview: storedRegistration?.token?.substring(0, 20),
+        });
 
-        if (hasChanged) {
-          const success = await registerDeviceWithBackend(registration, accessToken, userEmail);
-          if (success) {
-            await SecureStore.setItemAsync(
-              PUSH_TOKEN_STORAGE_KEY,
-              JSON.stringify(registration)
-            );
-            setNotificationsEnabled(true);
-            console.log('[PushNotifications] Successfully registered device');
-          }
-        } else {
+        const success = await registerDeviceWithBackend(registration, accessToken, userEmail);
+        if (success) {
+          await SecureStore.setItemAsync(PUSH_TOKEN_STORAGE_KEY, JSON.stringify(registration));
           setNotificationsEnabled(true);
-          console.log('[PushNotifications] Push token already registered');
+          console.log('[PushNotifications] Successfully registered device');
+        } else {
+          console.warn('[PushNotifications] Backend registration failed');
+          // Still enable local notifications even if backend registration fails
+          setNotificationsEnabled(true);
         }
       } catch (error) {
         console.error('[PushNotifications] Setup failed:', error);
@@ -1085,8 +1081,12 @@ export default function App(): JSX.Element {
       response => {
         console.log('[Notifications] Response received:', JSON.stringify(response, null, 2));
         // On iOS, custom APNs data is in trigger.payload, not content.data
-        const trigger = response.notification.request.trigger as { payload?: { deepLink?: string } } | undefined;
-        const contentData = response.notification.request.content.data as { deepLink?: string } | undefined;
+        const trigger = response.notification.request.trigger as
+          | { payload?: { deepLink?: string } }
+          | undefined;
+        const contentData = response.notification.request.content.data as
+          | { deepLink?: string }
+          | undefined;
         const deepLink = trigger?.payload?.deepLink || contentData?.deepLink;
         console.log('[Notifications] Extracted deepLink:', deepLink);
         if (deepLink) {
@@ -1115,10 +1115,17 @@ export default function App(): JSX.Element {
     // Check for notification that opened the app (while killed)
     void Notifications.getLastNotificationResponseAsync().then(response => {
       if (response) {
-        console.log('[Notifications] Last response (app was killed):', JSON.stringify(response, null, 2));
+        console.log(
+          '[Notifications] Last response (app was killed):',
+          JSON.stringify(response, null, 2)
+        );
         // On iOS, custom APNs data is in trigger.payload, not content.data
-        const trigger = response.notification.request.trigger as { payload?: { deepLink?: string } } | undefined;
-        const contentData = response.notification.request.content.data as { deepLink?: string } | undefined;
+        const trigger = response.notification.request.trigger as
+          | { payload?: { deepLink?: string } }
+          | undefined;
+        const contentData = response.notification.request.content.data as
+          | { deepLink?: string }
+          | undefined;
         const deepLink = trigger?.payload?.deepLink || contentData?.deepLink;
         console.log('[Notifications] Last response deepLink:', deepLink);
         if (deepLink) {
@@ -2001,12 +2008,7 @@ true;
       cancelPendingChatSchedule();
       pendingChatTargetRef.current = target;
     },
-    [
-      openBuilderChat,
-      cancelPendingChatSchedule,
-      showAccountDrawer,
-      showNavDrawer,
-    ]
+    [openBuilderChat, cancelPendingChatSchedule, showAccountDrawer, showNavDrawer]
   );
 
   useEffect(() => {
@@ -3763,7 +3765,8 @@ true;
                               {conversation.title || conversation.agentName || 'Untitled chat'}
                             </Text>
                             <Text style={styles.menuItemSubtitle} numberOfLines={2}>
-                              {stripPastedTags(conversation.preview || '') || 'Continue the conversation from any device.'}
+                              {stripPastedTags(conversation.preview || '') ||
+                                'Continue the conversation from any device.'}
                             </Text>
                             <View style={styles.menuItemMetaRow}>
                               <Text style={styles.menuItemMeta}>

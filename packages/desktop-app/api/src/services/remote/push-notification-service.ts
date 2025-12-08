@@ -32,6 +32,22 @@ function isDevMode(): boolean {
 }
 
 /**
+ * Check if a push token looks like a valid APNs device token.
+ * Real APNs tokens are 64-character hex strings.
+ * Simulator tokens typically start with "simulator-" or "test-".
+ */
+function isValidApnsToken(token: string): boolean {
+  // Simulator/test tokens - never valid for APNs
+  if (token.startsWith('simulator-') || token.startsWith('test-')) {
+    return false;
+  }
+  // Real APNs tokens are 64 hex characters (sometimes with spaces/brackets that get cleaned)
+  const cleanToken = token.replace(/[<>\s]/g, '');
+  // Must be 64 hex characters
+  return /^[a-fA-F0-9]{64}$/.test(cleanToken);
+}
+
+/**
  * Get all booted iOS simulator UDIDs
  */
 function getBootedSimulatorUdids(): string[] {
@@ -380,6 +396,20 @@ export class PushNotificationService {
       };
     }
 
+    // In production, skip simulator/invalid tokens - they will never work with real APNs
+    // In dev mode, we use simctl push instead (handled in sendToUser)
+    if (!isDevMode() && !isValidApnsToken(device.pushToken)) {
+      console.log(
+        `🔔 [PushNotificationService] Skipping invalid/simulator token for device ${device.deviceId}: ${device.pushToken.substring(0, 20)}...`
+      );
+      return {
+        deviceId: device.deviceId,
+        success: false,
+        error: 'Invalid or simulator token - not sending to APNs',
+        timestamp,
+      };
+    }
+
     try {
       // Use dedicated push relay URL if set, otherwise fall back to production.
       // APNs requires HTTP/2 which wrangler dev doesn't support, so we always
@@ -515,16 +545,18 @@ export class PushNotificationService {
   ): Promise<PushNotificationDeliveryResult[]> {
     // Truncate user message for title (keep it readable)
     const MAX_TITLE_USER_MSG_LENGTH = 50;
-    const truncatedUserMsg = initialUserMessage.length > MAX_TITLE_USER_MSG_LENGTH
-      ? `${initialUserMessage.slice(0, MAX_TITLE_USER_MSG_LENGTH)}…`
-      : initialUserMessage;
+    const truncatedUserMsg =
+      initialUserMessage.length > MAX_TITLE_USER_MSG_LENGTH
+        ? `${initialUserMessage.slice(0, MAX_TITLE_USER_MSG_LENGTH)}…`
+        : initialUserMessage;
     const title = `${agentName} responded to "${truncatedUserMsg}"`;
 
     // Truncate finalMessage for notification body (iOS limits to ~178 chars visible)
     const MAX_BODY_LENGTH = 150;
-    const body = finalMessage.length > MAX_BODY_LENGTH
-      ? `${finalMessage.slice(0, MAX_BODY_LENGTH)}…`
-      : finalMessage;
+    const body =
+      finalMessage.length > MAX_BODY_LENGTH
+        ? `${finalMessage.slice(0, MAX_BODY_LENGTH)}…`
+        : finalMessage;
 
     const payload: PushNotificationPayload = {
       type: 'session_completed',

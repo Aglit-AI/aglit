@@ -262,11 +262,11 @@ const buildHeaders = async (
     }
   }
 
-  // Add request signing for mutating requests
-  const isMutating = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
+  // Add request signing for ALL requests when 2FA is enabled
+  // This protects both read (GET) and write (POST/PUT/DELETE) operations
   const remoteSessionId = getRemoteSessionId();
 
-  if (isMutating && remoteSessionId) {
+  if (remoteSessionId) {
     try {
       // Use {} for empty body to match Express's json() middleware behavior
       // Express sets req.body = {} when no body is provided, so we must sign {}
