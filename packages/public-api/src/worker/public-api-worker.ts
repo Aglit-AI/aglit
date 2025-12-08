@@ -143,7 +143,10 @@ app.use('*', async (c, next) => {
   // In local dev, wrangler rewrites URLs to match production routes, so we also
   // need to check for any hostname with /agents/* path (excludes /api/agents/*)
   const isStoreSubdomain = hostname === 'store.aglit.ai';
-  const isAgentsPath = path.startsWith('/agents/') && !path.startsWith('/api/');
+  // Exclude /agents/*/chats* paths - those are Anywhere Access chat routes handled by remote chat proxy
+  const isAgentsChatPath = /^\/agents\/[^/]+\/chats/.test(path);
+  const isAgentsPath =
+    path.startsWith('/agents/') && !path.startsWith('/api/') && !isAgentsChatPath;
 
   if (isStoreSubdomain || isAgentsPath) {
     // Check if this is a request for agent info API (ends with /info)
@@ -164,10 +167,7 @@ app.use('*', async (c, next) => {
       try {
         // Fetch agent info for OG tags
         const infoUrl = new URL(`/agents/${agentId}/info`, c.req.url);
-        const infoResponse = await storeApp.fetch(
-          new Request(infoUrl.toString()),
-          c.env
-        );
+        const infoResponse = await storeApp.fetch(new Request(infoUrl.toString()), c.env);
 
         let agentName = agentId;
         let agentDescription = 'Download this AI agent from the Aglit AI Agent Store';
@@ -175,7 +175,7 @@ app.use('*', async (c, next) => {
         let examplePhrases: string[] = [];
 
         if (infoResponse.ok) {
-          const agentInfo = await infoResponse.json() as {
+          const agentInfo = (await infoResponse.json()) as {
             name?: string;
             shortDescription?: string;
             categories?: string[];
@@ -222,7 +222,7 @@ app.use('*', async (c, next) => {
           ...examplePhrases.flatMap(phrase => {
             const words = phrase.split(' ').slice(0, 4).join(' ');
             return [words];
-          })
+          }),
         ].filter(Boolean);
         const ogKeywords = [...new Set(keywordParts)].join(', ');
 
@@ -230,32 +230,29 @@ app.use('*', async (c, next) => {
         const jsonLd = {
           '@context': 'https://schema.org',
           '@type': 'SoftwareApplication',
-          'name': agentName,
-          'description': agentDescription,
-          'url': ogUrl,
-          'applicationCategory': 'AI Agent',
-          'operatingSystem': 'macOS, Windows, Linux',
-          'offers': {
+          name: agentName,
+          description: agentDescription,
+          url: ogUrl,
+          applicationCategory: 'AI Agent',
+          operatingSystem: 'macOS, Windows, Linux',
+          offers: {
             '@type': 'Offer',
-            'price': '0',
-            'priceCurrency': 'USD'
+            price: '0',
+            priceCurrency: 'USD',
           },
-          'publisher': {
+          publisher: {
             '@type': 'Organization',
-            'name': 'Aglit AI Inc.',
-            'url': 'https://aglit.ai'
+            name: 'Aglit AI Inc.',
+            url: 'https://aglit.ai',
           },
-          ...(agentCategories.length > 0 && { 'keywords': agentCategories.join(', ') })
+          ...(agentCategories.length > 0 && { keywords: agentCategories.join(', ') }),
         };
         const jsonLdScript = `<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>`;
 
         // Replace static OG tags with dynamic ones
-        let modifiedHtml = baseHtml
+        const modifiedHtml = baseHtml
           // Update title
-          .replace(
-            /<title>[^<]*<\/title>/,
-            `<title>${escapeHtml(ogTitle)}</title>`
-          )
+          .replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(ogTitle)}</title>`)
           // Update meta description
           .replace(
             /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/,
@@ -297,10 +294,7 @@ app.use('*', async (c, next) => {
             `<link rel="canonical" href="${escapeHtml(ogUrl)}" />`
           )
           // Replace the store JSON-LD with agent-specific JSON-LD
-          .replace(
-            /<script type="application\/ld\+json">[\s\S]*?<\/script>/,
-            jsonLdScript
-          );
+          .replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, jsonLdScript);
 
         return new Response(modifiedHtml, {
           status: 200,

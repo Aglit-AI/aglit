@@ -2,14 +2,30 @@
 
 /**
  * Electron builder beforePack hook
- * Fixes monorepo issues with missing LICENSE files
+ * - Validates dist assets before packaging
+ * - Fixes monorepo issues with missing LICENSE files
  */
 
 const fs = require('fs');
 const path = require('path');
+const { validateDistAssets } = require('./validate-dist-assets');
 
 module.exports = async function beforePack(context) {
   console.log('🔧 Running beforePack hook...');
+
+  // CRITICAL: Validate dist assets match index.html before packaging
+  // This prevents shipping builds with mismatched/stale assets
+  const distPath = path.join(__dirname, '..', 'dist');
+  console.log('🔍 Validating dist assets before packaging...');
+  try {
+    validateDistAssets(distPath);
+  } catch (error) {
+    console.error('\n❌ PACKAGING ABORTED: Asset validation failed');
+    console.error(error.message);
+    console.error('\nTo fix this, run:');
+    console.error('  pnpm run clean:dist && pnpm run build:ui\n');
+    process.exit(1);
+  }
 
   // Fix node-pty LICENSE missing in monorepo
   const projectRoot = path.join(__dirname, '..', '..', '..');

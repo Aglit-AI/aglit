@@ -255,19 +255,14 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         RemoteAccessChatPageService.setRemoteSessionCookie(response, token, host);
       }
 
-      // For mutating requests (non-GET), verify request signature if session has a signing key
-      const isMutatingRequest =
-        req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS';
-
-      if (
-        isMutatingRequest &&
-        (await remoteSessionService.sessionHasSigningKey(session.sessionId))
-      ) {
+      // Verify request signature for ALL requests if session has a signing key
+      // This ensures both read (GET) and write (POST/PUT/DELETE) operations are protected
+      if (await remoteSessionService.sessionHasSigningKey(session.sessionId)) {
         const { nonce, signature } = getSignatureInfo(remoteReq);
 
         if (!nonce || !signature) {
           console.warn(
-            `⚠️ [UserChat] Missing signature for mutating request (session=${session.sessionId}, path=${req.path})`
+            `⚠️ [UserChat] Missing signature for request (session=${session.sessionId}, method=${req.method}, path=${req.path})`
           );
           return response.status(401).json({
             authenticated: false,
@@ -285,7 +280,7 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
 
         if (!verificationResult.valid) {
           console.warn(
-            `⚠️ [UserChat] Invalid signature for request (session=${session.sessionId}, path=${req.path}, reason=${verificationResult.reason})`
+            `⚠️ [UserChat] Invalid signature for request (session=${session.sessionId}, method=${req.method}, path=${req.path}, reason=${verificationResult.reason})`
           );
           return response.status(401).json({
             authenticated: false,

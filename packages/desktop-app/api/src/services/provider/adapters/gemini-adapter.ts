@@ -55,17 +55,57 @@ export class GeminiAdapter implements ProviderAdapter {
       messageId: string | null;
       text: string;
       logged: boolean;
+      flushTimer: ReturnType<typeof setTimeout> | null;
+      flushContext: StreamEventContext | null;
     }
   >();
   private readonly sessionConfigState = new Map<string, SessionOverlayState>();
 
+  // Time in ms to wait after last chunk before auto-flushing as a thought.
+  // Set high enough to avoid splitting mid-sentence during normal streaming pauses,
+  // but low enough to flush before tool execution starts.
+  private readonly THOUGHT_FLUSH_DELAY_MS = 2500;
+
   private ensureStreamState(sessionId: string) {
     let state = this.streamSessions.get(sessionId);
     if (!state) {
-      state = { messageId: null, text: '', logged: false };
+      state = { messageId: null, text: '', logged: false, flushTimer: null, flushContext: null };
       this.streamSessions.set(sessionId, state);
     }
     return state;
+  }
+
+  private scheduleThoughtFlush(sessionId: string, context: StreamEventContext): void {
+    const state = this.streamSessions.get(sessionId);
+    if (!state) return;
+
+    // Clear any existing timer
+    if (state.flushTimer) {
+      clearTimeout(state.flushTimer);
+      state.flushTimer = null;
+    }
+
+    // Store context for the delayed flush
+    state.flushContext = context;
+
+    // Schedule a new flush
+    state.flushTimer = setTimeout(() => {
+      const currentState = this.streamSessions.get(sessionId);
+      if (currentState && currentState.text.trim() && currentState.flushContext) {
+        this.finalizeStreamState(sessionId, currentState.flushContext, { clear: false });
+      }
+      if (currentState) {
+        currentState.flushTimer = null;
+      }
+    }, this.THOUGHT_FLUSH_DELAY_MS);
+  }
+
+  private cancelThoughtFlush(sessionId: string): void {
+    const state = this.streamSessions.get(sessionId);
+    if (state?.flushTimer) {
+      clearTimeout(state.flushTimer);
+      state.flushTimer = null;
+    }
   }
 
   private getRuntime(context: AdapterInvocationContext): GeminiInvocationRuntime {
@@ -1130,12 +1170,36 @@ export class GeminiAdapter implements ProviderAdapter {
       const state = this.ensureStreamState(sessionId);
       state.text += event.delta.text;
       appendAssistantOutput(event.delta.text);
+      // Schedule a delayed flush - if no more text arrives within THOUGHT_FLUSH_DELAY_MS,
+      // we'll persist the thought. This handles cases where Gemini doesn't emit message_stop.
+      this.scheduleThoughtFlush(sessionId, context);
       return { handled: true, suppressDefault: true };
     }
 
     if (event.type === 'message_stop') {
+      // Cancel any pending timed flush since we're flushing now
+      this.cancelThoughtFlush(sessionId);
+      // Persist the accumulated thought text to conversation.jsonl
       this.finalizeStreamState(sessionId, context, { clear: true });
       return { handled: true };
+    }
+
+    // When a tool_use event arrives, flush any buffered thought text first.
+    // This marks the end of the current reasoning block before the tool executes.
+    if (event.type === 'tool_use') {
+      this.cancelThoughtFlush(sessionId);
+      this.finalizeStreamState(sessionId, context, { clear: false });
+      // Don't return handled - let it continue to handleInvocationEvent
+      return null;
+    }
+
+    // When a tool_result event arrives, flush any buffered thought text.
+    // This separates the reasoning before the tool result from what comes after.
+    if (event.type === 'tool_result') {
+      this.cancelThoughtFlush(sessionId);
+      this.finalizeStreamState(sessionId, context, { clear: false });
+      // Don't return handled - let it continue to handleInvocationEvent
+      return null;
     }
 
     if (event.type === 'error' && event.error) {
@@ -1294,10 +1358,13 @@ export class GeminiAdapter implements ProviderAdapter {
           const state = this.ensureStreamState(sessionId);
           state.text += chunk;
           appendAssistantOutput(chunk);
+          // Schedule a delayed flush for when text stops arriving
+          this.scheduleThoughtFlush(sessionId, context);
         }
         const shouldFinalize =
           event.delta === false || event.finished === true || typeof event.delta === 'undefined';
         if (shouldFinalize) {
+          this.cancelThoughtFlush(sessionId);
           this.finalizeStreamState(sessionId, context, { clear: true });
         }
         return { handled: true, suppressDefault: true };
@@ -1324,11 +1391,24 @@ export class GeminiAdapter implements ProviderAdapter {
     }
 
     // Tool events are handled by agent-management-service, not adapters
-    if (event.type === 'tool_use' || event.type === 'tool_result') {
+    // When a tool_use event arrives, flush any buffered thought text first.
+    // This marks the end of the current reasoning block - the LLM has finished
+    // thinking and is now calling a tool. The next text will be a new thought.
+    if (event.type === 'tool_use') {
+      this.cancelThoughtFlush(context.sessionId);
+      this.finalizeStreamState(context.sessionId, context, { clear: false });
+      return { handled: true };
+    }
+    if (event.type === 'tool_result') {
+      // Flush any buffered thought text before the tool result.
+      // This separates the reasoning that led to the tool call from the reasoning that follows.
+      this.cancelThoughtFlush(context.sessionId);
+      this.finalizeStreamState(context.sessionId, context, { clear: false });
       return { handled: true };
     }
 
     if (event.type === 'result') {
+      this.cancelThoughtFlush(context.sessionId);
       this.finalizeStreamState(context.sessionId, context, { clear: true });
       verboseLog('💰 [Gemini] Cost:', event.total_cost_usd, 'Usage:', event.usage);
       return { handled: true };
@@ -1351,6 +1431,7 @@ export class GeminiAdapter implements ProviderAdapter {
   }
 
   handleProcessExit(context: AdapterInvocationContext): ProcessExitResult | void {
+    this.cancelThoughtFlush(context.sessionId);
     this.finalizeStreamState(context.sessionId, context, { clear: true });
     const runtime = this.getRuntime(context);
     const assistantOutput = context.getAssistantOutput()?.trim();

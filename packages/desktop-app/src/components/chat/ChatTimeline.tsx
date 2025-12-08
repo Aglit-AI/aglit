@@ -33,7 +33,7 @@ import {
   Wrench,
 } from 'lucide-react';
 
-import { deriveStreamTargetHints } from '../../stores/liveStreamStore';
+import { deriveStreamTargetHints, findStreamForToolPreview } from '../../stores/liveStreamStore';
 import {
   computeNormalizedAnnotationBox,
   extractAnnotationMetadata,
@@ -378,6 +378,14 @@ const resolveToolPreviewFrame = ({
     }
     if (!resolvedStreamId) {
       resolvedStreamId = candidate;
+    }
+  }
+
+  // If no direct streamId match, try matching by appId/windowId using hints
+  if (!resolvedStream && streams.length > 0) {
+    resolvedStream = findStreamForToolPreview(normalizedToolId, streams, hints);
+    if (resolvedStream) {
+      resolvedStreamId = resolvedStream.streamId;
     }
   }
 
@@ -4380,6 +4388,53 @@ export const ChatTimeline = memo(function ChatTimeline({
             className="flex max-h-[70vh] flex-col gap-4 overflow-y-auto pr-1"
           >
             {assistantDialogPayload.messages.map((chainMessage, chainIndex) => {
+              const messageContent =
+                typeof chainMessage.content === 'string' ? chainMessage.content.trim() : '';
+              const tools = (chainMessage.tools || []) as ToolExecutionRecord[];
+              const hasContent = messageContent.length > 0;
+              const hasTools = tools.length > 0;
+
+              // If message has no content but has tools, show each tool with its reason
+              if (!hasContent && hasTools) {
+                return (
+                  <div key={`assistant-chain-tools-${chainIndex}`} className="pb-4 last:pb-0">
+                    <div className="flex flex-col gap-2">
+                      {tools.map((tool, toolIdx) => {
+                        const toolReason =
+                          (tool.arguments as Record<string, unknown>)?.x_aglit_ai_tool_reason ||
+                          (tool.arguments as Record<string, unknown>)?.toolReason ||
+                          (tool.arguments as Record<string, unknown>)?.reason ||
+                          (tool.arguments as Record<string, unknown>)?.description;
+                        const reasonText =
+                          typeof toolReason === 'string' && toolReason.trim()
+                            ? toolReason.trim()
+                            : `Using ${tool.toolName || 'tool'}`;
+                        const displayText =
+                          reasonText.charAt(0).toUpperCase() + reasonText.slice(1);
+
+                        return (
+                          <div
+                            key={`tool-reason-${chainIndex}-${toolIdx}`}
+                            className="flex items-start gap-2 rounded-lg bg-slate-800/40 px-3 py-2"
+                          >
+                            <div className="flex-1">
+                              <p className="text-sm text-slate-300">{displayText}</p>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedTool(tool)}
+                                className="mt-1 text-xs text-blue-400 hover:text-blue-300 hover:underline"
+                              >
+                                {tool.toolName || 'View tool'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              }
+
               const chainItem: ChatTimelineItem = {
                 type: 'message',
                 timestamp:

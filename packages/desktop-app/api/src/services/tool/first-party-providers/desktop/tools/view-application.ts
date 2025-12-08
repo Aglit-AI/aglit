@@ -27,6 +27,8 @@ interface AppViewResult {
   appId: string;
   timestamp: string;
   windows: AppViewWindow[];
+  /** All available windows for this app (use windowId to target specific windows) */
+  availableWindows: { id: string; title: string }[];
   failedWindows: { windowId: number; title: string; reason: string }[];
   /** Accessibility tree for the frontmost window (if requested) */
   accessibilityTree?: any;
@@ -35,7 +37,7 @@ interface AppViewResult {
 }
 
 interface AppViewWindow {
-  windowId: number;
+  windowId: string;
   title: string;
   isFrontmost: boolean;
   bounds: { x: number; y: number; width: number; height: number };
@@ -92,6 +94,11 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
           description:
             'Bundle ID of the application to capture (e.g., "com.apple.reminders", "com.apple.mail").',
         },
+        windowId: {
+          type: 'string',
+          description:
+            'Optional window ID to capture a specific window. If omitted, captures the frontmost/prioritized window. Use this when you need to target a specific window from a previous view result.',
+        },
         format: {
           type: 'string',
           enum: ['webp', 'png', 'jpg'],
@@ -106,6 +113,9 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
   validateArgs(args: any): void {
     if (!args.appId || typeof args.appId !== 'string') {
       throw new Error('appId is required and must be a string');
+    }
+    if (args.windowId !== undefined && typeof args.windowId !== 'string') {
+      throw new Error('windowId must be a string');
     }
     if (args.format && !['webp', 'png', 'jpg'].includes(args.format)) {
       throw new Error('format must be one of: webp, png, jpg');
@@ -135,6 +145,10 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
     try {
       appName = await this.getAppNameFromBundleId(appId);
       const format: 'webp' | 'png' | 'jpg' = args.format || 'webp';
+      const targetWindowIdStr: string | undefined = args.windowId;
+      const targetWindowId: number | undefined = targetWindowIdStr
+        ? parseInt(targetWindowIdStr, 10)
+        : undefined;
 
       const windows = await this.desktopService.getWindows(appId);
 
@@ -145,7 +159,23 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         );
       }
 
-      const prioritizedWindows = this.prioritizeWindows(windows);
+      // Collect all available window IDs for the response
+      const allWindowIds = windows.map(w => ({ id: String(w.id), title: w.title }));
+
+      // If a specific windowId is requested, filter to just that window
+      let prioritizedWindows: typeof windows;
+      if (targetWindowId !== undefined && !isNaN(targetWindowId)) {
+        const targetWindow = windows.find(w => w.id === targetWindowId);
+        if (!targetWindow) {
+          return this.formatErrorResult(
+            `Window ${targetWindowId} not found for ${appName} (${appId}). Available windows: ${allWindowIds.map(w => `${w.id} (${w.title})`).join(', ')}`,
+            { appId, appName, requestedWindowId: targetWindowIdStr, availableWindows: allWindowIds }
+          );
+        }
+        prioritizedWindows = [targetWindow];
+      } else {
+        prioritizedWindows = this.prioritizeWindows(windows);
+      }
       const sessionDirs =
         this.resolveSessionDirectories(context) ?? ensureDetachedSessionDirectories();
 
@@ -256,7 +286,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         appId,
         timestamp: new Date().toISOString(),
         windows: captures.map(capture => ({
-          windowId: capture.windowId,
+          windowId: String(capture.windowId),
           title: capture.title,
           isFrontmost: capture.isFrontmost,
           bounds: capture.bounds,
@@ -266,6 +296,8 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
             this.toSessionAssetUri(capture.screenshot.screenshotPath) ??
             capture.screenshot.screenshotPath,
         })),
+        // Include all available windows so agent knows what other windows exist
+        availableWindows: allWindowIds,
         failedWindows: failures,
         accessibilityTree: accessibilityResult?.success ? accessibilityResult.tree : undefined,
         scriptingInfo: scriptingInfo || undefined,
@@ -279,6 +311,9 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
       const toolReason = `View ${appName || appId}`;
       const appIcon = await getAppIconBase64(appId).catch(() => null);
 
+      // Extract windowId from first captured window for stream matching (as string)
+      const primaryWindowId = String(captures[0]?.windowId ?? prioritizedWindows[0]?.id ?? '');
+
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
         isError: false,
@@ -288,6 +323,8 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
           visualTarget: 'app',
           toolReason,
           appIcon: appIcon ?? undefined,
+          // Include windowId at top level for stream matching
+          windowId: primaryWindowId || undefined,
         },
       };
     } catch (error: any) {

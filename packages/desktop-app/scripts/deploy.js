@@ -183,12 +183,20 @@ function bumpVersion(type = 'patch') {
 function buildApp() {
   log('Building application...');
 
+  // Clean dist folder first to prevent stale asset issues
+  log('Cleaning dist folder...');
+  run('pnpm run clean:dist');
+
   // Build desktop app
   run('pnpm run build');
 
   // Validate DI container to catch circular dependency issues
   log('Validating DI container...');
   run('pnpm run validate:di');
+
+  // Validate dist assets match index.html references
+  log('Validating dist assets...');
+  run('pnpm run validate:dist');
 
   success('Application built and validated successfully');
 }

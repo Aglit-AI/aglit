@@ -358,3 +358,156 @@ export async function isEd25519Supported(): Promise<boolean> {
     return false;
   }
 }
+
+// ============================================================================
+// Session Signature Cookie
+// ============================================================================
+// Instead of signing every request, generate a time-limited signature cookie
+// that's refreshed periodically. This allows <img>, <video>, etc. to work
+// without custom headers.
+
+const SESSION_SIG_COOKIE_NAME = 'aglit_session_sig';
+const SESSION_SIG_VALIDITY_MS = 10 * 60 * 1000; // 10 minutes
+const SESSION_SIG_REFRESH_MS = 5 * 60 * 1000; // Refresh every 5 minutes
+
+/** Current signature state */
+let currentSessionSig: {
+  sessionId: string;
+  signature: string;
+  timestamp: number;
+  expiresAt: number;
+} | null = null;
+
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Generate a session signature cookie value.
+ * Format: {timestamp}:{expiresAt}:{signature}
+ * The signature is over: sessionId + timestamp + expiresAt
+ */
+export async function generateSessionSignature(sessionId: string): Promise<string | null> {
+  const privateKey = await getPrivateKey(sessionId);
+  if (!privateKey) {
+    return null;
+  }
+
+  const timestamp = Date.now();
+  const expiresAt = timestamp + SESSION_SIG_VALIDITY_MS;
+
+  // Sign: sessionId + timestamp + expiresAt
+  const dataToSign = `${sessionId}:${timestamp}:${expiresAt}`;
+  const encoder = new TextEncoder();
+  const data = encoder.encode(dataToSign);
+
+  const signatureBuffer = await crypto.subtle.sign({ name: 'Ed25519' }, privateKey, data);
+  const signature = arrayBufferToBase64(signatureBuffer);
+
+  return `${timestamp}:${expiresAt}:${signature}`;
+}
+
+/**
+ * Set the session signature cookie.
+ */
+function setSessionSigCookie(value: string, host?: string): void {
+  if (typeof document === 'undefined') return;
+
+  const domain = host?.includes('aglit.ai') ? '.aglit.ai' : undefined;
+  const secure = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const sameSite = 'Lax';
+
+  let cookieString = `${SESSION_SIG_COOKIE_NAME}=${encodeURIComponent(value)}; path=/; SameSite=${sameSite}`;
+  if (domain) {
+    cookieString += `; Domain=${domain}`;
+  }
+  if (secure) {
+    cookieString += '; Secure';
+  }
+
+  document.cookie = cookieString;
+}
+
+/**
+ * Clear the session signature cookie.
+ */
+export function clearSessionSigCookie(): void {
+  if (typeof document === 'undefined') return;
+
+  document.cookie = `${SESSION_SIG_COOKIE_NAME}=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT`;
+  document.cookie = `${SESSION_SIG_COOKIE_NAME}=; path=/; Domain=.aglit.ai; expires=Thu, 01 Jan 1970 00:00:00 GMT`;
+
+  currentSessionSig = null;
+  if (refreshTimer) {
+    clearTimeout(refreshTimer);
+    refreshTimer = null;
+  }
+}
+
+/**
+ * Refresh the session signature cookie.
+ * Call this on page load and periodically (every 5 minutes).
+ * Also call on 4XX errors to regenerate immediately.
+ */
+export async function refreshSessionSignature(sessionId?: string): Promise<boolean> {
+  const targetSessionId = sessionId ?? currentSessionSig?.sessionId;
+  if (!targetSessionId) {
+    return false;
+  }
+
+  try {
+    const sigValue = await generateSessionSignature(targetSessionId);
+    if (!sigValue) {
+      return false;
+    }
+
+    const [timestampStr, expiresAtStr] = sigValue.split(':');
+    const timestamp = parseInt(timestampStr, 10);
+    const expiresAt = parseInt(expiresAtStr, 10);
+
+    currentSessionSig = {
+      sessionId: targetSessionId,
+      signature: sigValue,
+      timestamp,
+      expiresAt,
+    };
+
+    // Get host for cookie domain
+    const host = typeof window !== 'undefined' ? window.location.hostname : undefined;
+    setSessionSigCookie(sigValue, host);
+
+    // Schedule next refresh
+    if (refreshTimer) {
+      clearTimeout(refreshTimer);
+    }
+    refreshTimer = setTimeout(() => {
+      refreshSessionSignature(targetSessionId);
+    }, SESSION_SIG_REFRESH_MS);
+
+    return true;
+  } catch (error) {
+    console.error('[RequestSigning] Failed to refresh session signature:', error);
+    return false;
+  }
+}
+
+/**
+ * Initialize session signature management for a session.
+ * Call this after successful 2FA verification.
+ */
+export async function initializeSessionSignature(sessionId: string): Promise<boolean> {
+  return refreshSessionSignature(sessionId);
+}
+
+/**
+ * Check if the current session signature is still valid.
+ */
+export function isSessionSignatureValid(): boolean {
+  if (!currentSessionSig) return false;
+  return Date.now() < currentSessionSig.expiresAt;
+}
+
+/**
+ * Get the current session signature value (for debugging).
+ */
+export function getCurrentSessionSignature(): typeof currentSessionSig {
+  return currentSessionSig;
+}
