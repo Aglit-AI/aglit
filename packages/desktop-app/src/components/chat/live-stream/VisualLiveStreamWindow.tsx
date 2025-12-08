@@ -151,6 +151,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   onKeyEvent,
   className,
   startFrame,
+  zIndex,
 }: VisualLiveStreamWindowProps) {
   const {
     streamId,
@@ -227,7 +228,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     streamType,
     // windowId is unified: for browser it's the browser context ID (string),
     // for app it's the window number (pass as string), for desktop it's displayId
-    windowId: streamType === 'browser' ? windowId : streamType === 'app' ? String(windowIdNum ?? '') : windowId,
+    windowId:
+      streamType === 'browser'
+        ? windowId
+        : streamType === 'app'
+          ? String(windowIdNum ?? '')
+          : windowId,
     appId: streamType === 'app' ? appId : undefined,
     displayId: desktopDisplayId,
     enabled: isInteractive && hasInteractionContext,
@@ -1125,11 +1131,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   return (
     <div
       className={`${containerClasses} ${className ?? ''}`}
-      style={
-        isPreview
+      style={{
+        ...(isPreview
           ? { height: `${previewHeight - 10}px`, minHeight: `${previewHeight - 10}px` }
-          : undefined
-      }
+          : {}),
+        ...(zIndex !== undefined ? { zIndex, position: 'relative' as const } : {}),
+      }}
     >
       {/* Header */}
       <LiveStreamWindowHeader

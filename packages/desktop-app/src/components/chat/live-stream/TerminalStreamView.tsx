@@ -487,7 +487,8 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       ) : null}
       <div className={BODY_BASE_CLASSES}>
         <div ref={containerRef} className="h-full w-full text-left flex flex-col" />
-        {!memoizedContent || memoizedContent.trim().length === 0 ? (
+        {/* Only show loading spinner if terminal hasn't initialized yet (no terminal ref) */}
+        {!terminal && (!memoizedContent || memoizedContent.trim().length === 0) ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/40 backdrop-blur-sm">
             <Loader2 className="h-5 w-5 animate-spin text-sky-300" />
           </div>

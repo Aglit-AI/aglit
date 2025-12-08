@@ -404,44 +404,41 @@ export class ChatHistoryService {
     // Always check allToolExecutions for paused action, even when not including full tool data
     // This ensures status is accurate for summary views that don't need full tool execution details
     let pausedAction: SessionPausedAction | null = null;
-            if (allToolExecutions.length > 0) {
-              for (let index = allToolExecutions.length - 1; index >= 0; index -= 1) {
-                const execution = allToolExecutions[index];
-                if (execution.approvalStatus === 'pending') {
-                  const executionResult = typeof execution.result === 'string' ? execution.result : '';
-                  if (executionResult === 'PENDING_APPROVAL' || executionResult === '') {
-                    const metadata = execution.metadata as Record<string, any> | undefined;
-                    const resolvedId =
-                      metadata && typeof metadata.resolvedToolId === 'string'
-                        ? metadata.resolvedToolId
-                        : undefined;
-                    const message =
-                      metadata && typeof metadata.message === 'string' ? metadata.message : undefined;
-                    const displayName = resolveDisplayName(
-                      execution.displayName,
-                      metadata?.displayName
-                    );
-                    const pausedTool: SessionPausedAction['tool'] = {
-                      name: execution.toolName,
-                      resolvedId,
-                      arguments: execution.arguments || {},
-                    };
-                    if (displayName) {
-                      pausedTool.displayName = displayName;
-                    }
-                    pausedAction = {
-                      id: execution.id,
-                      type: 'tool',
-                      status: 'pending',
-                      createdAt: execution.timestamp,
-                      agentId,
-                      sessionId,
-                      tool: pausedTool,
-                      message,
-                    };
-                    break;
-                  }
-                }
+    if (allToolExecutions.length > 0) {
+      for (let index = allToolExecutions.length - 1; index >= 0; index -= 1) {
+        const execution = allToolExecutions[index];
+        if (execution.approvalStatus === 'pending') {
+          const executionResult = typeof execution.result === 'string' ? execution.result : '';
+          if (executionResult === 'PENDING_APPROVAL' || executionResult === '') {
+            const metadata = execution.metadata as Record<string, any> | undefined;
+            const resolvedId =
+              metadata && typeof metadata.resolvedToolId === 'string'
+                ? metadata.resolvedToolId
+                : undefined;
+            const message =
+              metadata && typeof metadata.message === 'string' ? metadata.message : undefined;
+            const displayName = resolveDisplayName(execution.displayName, metadata?.displayName);
+            const pausedTool: SessionPausedAction['tool'] = {
+              name: execution.toolName,
+              resolvedId,
+              arguments: execution.arguments || {},
+            };
+            if (displayName) {
+              pausedTool.displayName = displayName;
+            }
+            pausedAction = {
+              id: execution.id,
+              type: 'tool',
+              status: 'pending',
+              createdAt: execution.timestamp,
+              agentId,
+              sessionId,
+              tool: pausedTool,
+              message,
+            };
+            break;
+          }
+        }
       }
     }
 
@@ -871,12 +868,26 @@ ${toolsList}
           }
           // Extract messageType from metadata ('thought' or 'message')
           const messageType = entry.metadata?.messageType as 'thought' | 'message' | undefined;
+          // Preserve metadata for user action messages (terminal typing, desktop interactions, etc.)
+          const preservedMetadata =
+            entry.metadata && typeof entry.metadata === 'object'
+              ? { ...entry.metadata }
+              : undefined;
+          // Remove internal fields from preserved metadata
+          if (preservedMetadata) {
+            delete preservedMetadata.attachments;
+            delete preservedMetadata.toolUse;
+            delete preservedMetadata.messageType;
+          }
           const message: SessionMessage = {
             role: entry.role,
             content: entry.content,
             timestamp: new Date(entry.timestamp),
             toolUseId: entry.metadata?.toolUse,
             ...(messageType ? { messageType } : {}),
+            ...(preservedMetadata && Object.keys(preservedMetadata).length > 0
+              ? { metadata: preservedMetadata }
+              : {}),
           };
           if (attachments.length > 0) {
             message.attachments = attachments;
@@ -1447,8 +1458,10 @@ ${toolsList}
       content: message.content,
       timestamp: message.timestamp,
       metadata: {
+        // Spread base metadata first, then add defaults only if not already set
         ...baseMetadata,
-        source: 'user_interaction',
+        // Only set source to 'user_interaction' if not already provided
+        ...(baseMetadata.source ? {} : { source: 'user_interaction' }),
         excludeFromLLM: true, // Flag to prevent LLM from seeing this in context
       },
       hiddenFromConversation: hiddenFromConversation ? true : undefined,
@@ -1619,7 +1632,9 @@ export async function updateSessionAgentMode(
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
     await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
-    console.log(`✅ [SessionConfig] Updated autoApproveTools=${autoApproveTools} for ${sessionPath}`);
+    console.log(
+      `✅ [SessionConfig] Updated autoApproveTools=${autoApproveTools} for ${sessionPath}`
+    );
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update session agent mode:', error);
   }

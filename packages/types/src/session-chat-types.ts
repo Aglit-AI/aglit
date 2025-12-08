@@ -112,7 +112,7 @@ export interface SessionConversation {
   /** @deprecated Use sessionContext instead */
   metadata?: SessionContext;
   liveStreamSnapshots?: Record<string, LiveStream>;
-  /** Follow-up suggestions from p1_system_finalize_task */
+  /** Follow-up suggestions from p1_system_finalize_message */
   followUpSuggestions?: string[];
 }
 
@@ -138,7 +138,7 @@ export interface SessionMessage {
   /**
    * Message type for rendering:
    * - 'thought': LLM direct output (shown with gradient effect while streaming)
-   * - 'message': Final answer from p1_system_finalize_task (white text, no animation)
+   * - 'message': Final answer from p1_system_finalize_message (white text, no animation)
    * If not specified, defaults to 'thought' for assistant messages
    */
   messageType?: 'thought' | 'message';

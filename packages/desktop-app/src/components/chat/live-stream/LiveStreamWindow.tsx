@@ -38,6 +38,7 @@ export function LiveStreamWindow({
   onTerminalInput,
   className,
   startFrame,
+  zIndex,
 }: LiveStreamWindowProps) {
   const { appId } = event;
 
@@ -58,6 +59,7 @@ export function LiveStreamWindow({
           className={className}
           hideUserActionsFromAgent={hideUserActionsFromAgent}
           startFrame={startFrame}
+          zIndex={zIndex}
         />
       );
 
@@ -75,6 +77,7 @@ export function LiveStreamWindow({
           className={className}
           hideUserActionsFromAgent={hideUserActionsFromAgent}
           startFrame={startFrame}
+          zIndex={zIndex}
         />
       );
 
@@ -95,6 +98,7 @@ export function LiveStreamWindow({
           showControls={showControls}
           className={className}
           startFrame={startFrame}
+          zIndex={zIndex}
         />
       );
   }

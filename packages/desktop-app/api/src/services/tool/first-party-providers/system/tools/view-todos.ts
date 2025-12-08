@@ -23,7 +23,7 @@ export class ViewTodosTool extends BaseTool {
   get description(): string {
     return `View the current session todo list with status and proof of completion. Shows all todos in FIFO order. Completed items remain visible with their proof (tool execution reference).
 
-Use this to check what tasks remain before calling p1_system_finalize_task.`;
+Use this to check what tasks remain before calling p1_system_finalize_message.`;
   }
 
   get shortDescription(): string {
@@ -66,7 +66,9 @@ Use this to check what tasks remain before calling p1_system_finalize_task.`;
     const sessionId = context?.sessionId;
 
     if (!agentId || !sessionId) {
-      return this.createErrorResult('Missing agentId or sessionId in context', { windowId: 'system' });
+      return this.createErrorResult('Missing agentId or sessionId in context', {
+        windowId: 'system',
+      });
     }
 
     const statusFilter = args.statusFilter as string | undefined;
@@ -148,7 +150,9 @@ Use this to check what tasks remain before calling p1_system_finalize_task.`;
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Failed to view todos: ${errorMessage}`, { windowId: 'system' });
+      return this.createErrorResult(`Failed to view todos: ${errorMessage}`, {
+        windowId: 'system',
+      });
     }
   }
 

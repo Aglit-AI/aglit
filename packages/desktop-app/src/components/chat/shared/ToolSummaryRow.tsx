@@ -13,7 +13,7 @@ export interface ToolSummaryItem {
 const FILTERED_TOOL_PATTERNS = [
   /^p1_terminal_open_terminal$/i,
   /^p1_browser_launch$/i,
-  /^p1_system_finalize_task$/i,
+  /^p1_system_finalize_message$/i,
 ];
 
 /**

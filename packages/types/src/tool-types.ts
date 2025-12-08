@@ -214,12 +214,12 @@ export interface ToolExecutionOptions {
 }
 
 // System tools that represent completion/final actions (should not auto-continue)
-export const SYSTEM_TOOLS = ['p1_system_get_system_prompt', 'p1_system_finalize_task'] as const;
+export const SYSTEM_TOOLS = ['p1_system_get_system_prompt', 'p1_system_finalize_message'] as const;
 
 export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 
 // The finalize tool ID - always available to all agents
-export const FINALIZE_TOOL_ID = 'p1_system_finalize_task' as const;
+export const FINALIZE_TOOL_ID = 'p1_system_finalize_message' as const;
 
 // Todo tools - always available to all agents
 export const TODO_TOOL_IDS = [

@@ -5,11 +5,11 @@ import * as path from 'path';
 
 // Shared finalize tool description
 const FINALIZE_TASK_DESCRIPTION =
-  'Call p1_system_finalize_task to submit your evaluation, optionally rewrite the agent’s memory, and surface 1-6 actionable follow-up suggestions via followUpSuggestions. Provide a concise summary, any structured feedback, a memory rewrite (<=5KB) highlighting reusable context, and the follow-up options the user should consider once the session closes.';
+  "Call p1_system_finalize_message to submit your evaluation, optionally rewrite the agent's memory, and surface 1-6 actionable follow-up suggestions via followUpSuggestions. Provide a concise summary, any structured feedback, a memory rewrite (<=5KB) highlighting reusable context, and the follow-up options the user should consider once the session closes.";
 
 // Shared memory guideline description
 const MEMORY_GUIDELINES =
-  'Each agent can store a 5KB memory rewrite via p1_system_finalize_task. Mention session IDs, relevant files or assets, and the lessons you want the agent to recall in later sessions.';
+  'Each agent can store a 5KB memory rewrite via p1_system_finalize_message. Mention session IDs, relevant files or assets, and the lessons you want the agent to recall in later sessions.';
 
 const ASSET_TYPE_LABELS: Record<AgentAsset['type'], string> = {
   file: 'File',
@@ -60,7 +60,7 @@ function formatMemoriesForSystemPrompt(memories?: string | null): string | null 
   const truncated = trimmed.slice(0, maxChars);
   const lastNewline = truncated.lastIndexOf('\n');
   const sliced = lastNewline > 0 ? truncated.slice(0, lastNewline) : truncated;
-  return `Stored Memories:\n${sliced}\n\n(More memories available — use p1_system_finalize_task to rewrite or revisit the full memory.)`;
+  return `Stored Memories:\n${sliced}\n\n(More memories available — use p1_system_finalize_message to rewrite or revisit the full memory.)`;
 }
 
 export function buildSystemPromptWithAssets(
@@ -151,7 +151,7 @@ export function buildSystemPromptWithAssets(
     'REQUIRED WORKFLOW:',
     '1. FIRST: Call p1_system_add_todos with a breakdown of all steps needed',
     '2. THEN: Work through each subtask, marking them done with p1_system_mark_todo_done',
-    '3. FINALLY: Call p1_system_finalize_task only after ALL todos are marked done',
+    '3. FINALLY: Call p1_system_finalize_message only after ALL todos are marked done',
     '',
     '=== TOOL USAGE EXAMPLES ===',
     '',
@@ -187,15 +187,15 @@ export function buildSystemPromptWithAssets(
     '2. Do the work (browser navigation, etc.), then mark each done:',
     '   { "todoId": "abc-123", "proofViaTool": { "toolExecutionId": "exec-001", "toolName": "p1_browser_navigate" } }',
     '',
-    '3. After ALL todos marked done, call p1_system_finalize_task',
+    '3. After ALL todos marked done, call p1_system_finalize_message',
     '',
     'The todo list is visible to the user with proof screenshots. Finalization FAILS if todos are unresolved.',
   ].join('\n');
 
   const sessionCompletionGuidance = [
     'Session Completion (CRITICAL):',
-    '- You MUST call p1_system_finalize_task when you have completed the task or cannot make further progress.',
-    '- Sessions that end without calling p1_system_finalize_task will be automatically continued.',
+    '- You MUST call p1_system_finalize_message when you have completed the task or cannot make further progress.',
+    '- Sessions that end without calling p1_system_finalize_message will be automatically continued.',
     '- The finalMessage field is REQUIRED - this is the message shown to the user when the session ends.',
     '- Format finalMessage as a well-structured summary with results, next steps, and any relevant details.',
     '- Do NOT simply stop responding - always finalize properly so the session ends cleanly.',
