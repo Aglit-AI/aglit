@@ -2255,13 +2255,26 @@ export class AgentManagementService {
           resolvedToolId,
           args,
         });
+
+        // Compute preview metadata (e.g., diff for file updates) before approval
+        let argsWithPreview = args;
+        try {
+          const toolsProvider = this.requireToolsProviderService();
+          const previewMeta = await toolsProvider.getToolPreview(resolvedToolId, args, requestSessionId);
+          if (previewMeta) {
+            argsWithPreview = { ...args, ...previewMeta };
+          }
+        } catch {
+          // Preview computation is best-effort, ignore failures
+        }
+
         const pendingEntry: PendingApprovalEntry = {
           id: crypto.randomUUID(),
           agentId,
           toolName,
           displayName: toolDisplayName,
           resolvedToolId,
-          arguments: args,
+          arguments: argsWithPreview,
           sessionId: requestSessionId,
           sessionPath,
           requestedAt: new Date().toISOString(),
@@ -2886,7 +2899,7 @@ export class AgentManagementService {
       result._meta && typeof result._meta === 'object'
         ? ({ ...(result._meta as Record<string, unknown>) } as Record<string, unknown>)
         : ({} as Record<string, unknown>);
-    metaRecord['toolExecutionId'] = toolExecutionId;
+    metaRecord['executionId'] = toolExecutionId;
     if (displayName) {
       metaRecord['displayName'] = displayName;
     }
@@ -3172,6 +3185,27 @@ export class AgentManagementService {
           : null;
 
       const now = Date.now();
+
+      // Write terminal message to asset file
+      let terminalPath: string | undefined;
+      if (message && message.length > 0) {
+        try {
+          const backlogFilename = `${context.streamId}-${now}.ansi`;
+          const backlogFullPath = this.storageManager.getFullFilePath(
+            ['agents', agentId, 'sessions', sessionId, 'terminal-assets', backlogFilename],
+            { ensureParent: true }
+          );
+          const fsSync = require('fs');
+          fsSync.writeFileSync(backlogFullPath, message, 'utf-8');
+          terminalPath = `/session-assets/${agentId}/${sessionId}/terminal-assets/${backlogFilename}`;
+        } catch (writeError) {
+          console.warn(
+            '⚠️ [AgentManagementService] Failed to write terminal asset file:',
+            writeError instanceof Error ? writeError.message : writeError
+          );
+        }
+      }
+
       const snapshot: PersistedStreamSnapshot = {
         streamId: context.streamId,
         sessionId,
@@ -3182,14 +3216,16 @@ export class AgentManagementService {
         windowName: context.title ?? 'Terminal',
         timestamp: now,
         updatedAt: now,
-        frames: [
-          {
-            type: 'terminal' as const,
-            text: message,
-            format: 'ansi' as const,
-            timestamp: now,
-          },
-        ],
+        frames: terminalPath
+          ? [
+              {
+                type: 'terminal' as const,
+                path: terminalPath,
+                format: 'ansi' as const,
+                timestamp: now,
+              },
+            ]
+          : undefined,
       };
 
       const updates: StreamSnapshotUpdates = {
@@ -3343,6 +3379,8 @@ export class AgentManagementService {
       }
 
       const hiddenFlags = this.buildHiddenConversationFlags(hiddenFromConversation);
+      // Note: _meta lives in result._meta (the single source of truth for stream lookup)
+      // Do NOT duplicate it in metadata - consumers should access it from result._meta
       const metadata = {
         provider: 'mcp',
         agentId: agentId,
@@ -3619,7 +3657,15 @@ export class AgentManagementService {
     }
   }
 
-  async approvePendingTool(agentId: string, toolExecutionId: string): Promise<CallToolResult> {
+  async approvePendingTool(
+    agentId: string,
+    toolExecutionId: string,
+    fallbackToolInfo?: {
+      toolName: string;
+      arguments: Record<string, any>;
+      sessionId: string;
+    }
+  ): Promise<CallToolResult> {
     // IMPORTANT: Check for active poller BEFORE consuming the approval to avoid race condition.
     // When consumePendingApproval is called, it notifies the resolver in waitForApprovalResolution.
     // The poller then starts unwinding and unregisters itself from activePollers in its finally block.
@@ -3631,7 +3677,28 @@ export class AgentManagementService {
       status: 'approved',
       resolvedAt: new Date().toISOString(),
     });
+
+    // If entry not found but we have fallback info from UI, use that instead
     if (!entry || entry.agentId !== agentId) {
+      if (fallbackToolInfo && fallbackToolInfo.toolName && fallbackToolInfo.sessionId) {
+        console.log(
+          `🔄 [AgentManagementService] Pending approval not found, using fallback tool info:`,
+          {
+            toolExecutionId,
+            agentId,
+            toolName: fallbackToolInfo.toolName,
+            sessionId: fallbackToolInfo.sessionId,
+          }
+        );
+        // Execute tool directly with fallback info
+        return this.executeToolWithFallback(
+          agentId,
+          toolExecutionId,
+          fallbackToolInfo.toolName,
+          fallbackToolInfo.arguments,
+          fallbackToolInfo.sessionId
+        );
+      }
       throw new Error(`Pending approval not found for toolExecutionId ${toolExecutionId}`);
     }
 
@@ -3951,21 +4018,273 @@ export class AgentManagementService {
     };
   }
 
+  /**
+   * Execute a tool when the pending approval entry is not found (e.g., after app restart).
+   * Uses fallback info provided by the UI to execute the tool and resume the session.
+   */
+  private async executeToolWithFallback(
+    agentId: string,
+    toolExecutionId: string,
+    toolName: string,
+    toolArgs: Record<string, any>,
+    sessionId: string
+  ): Promise<CallToolResult> {
+    const toolsProviderService = this.requireToolsProviderService();
+    const storageManager = container.resolve<FileStorageManager>('StorageManager');
+    const sessionPath = storageManager.getFullFilePath(
+      ['agents', agentId, 'sessions', sessionId],
+      { ensureParent: false }
+    );
+
+    let agentConfig: AgentConfig | null = null;
+    try {
+      agentConfig = await this.getAgent(agentId);
+    } catch (error) {
+      console.warn(
+        '⚠️ [AgentManagementService] Failed to load agent config for fallback execution:',
+        { agentId, toolExecutionId, error }
+      );
+    }
+
+    const toolTimeoutMs = this.resolveToolTimeoutMillis(agentConfig ?? null, toolName);
+
+    // Execute tool in background, similar to approvePendingTool
+    void (async () => {
+      const toolStartTime = Date.now();
+      let timeoutHandle: NodeJS.Timeout | null = null;
+      let timeoutPromise: Promise<CallToolResult> | null = null;
+
+      if (toolTimeoutMs !== null) {
+        timeoutPromise = new Promise<CallToolResult>((_, reject) => {
+          timeoutHandle = setTimeout(() => {
+            reject(new Error(`Tool execution timed out after ${Math.round(toolTimeoutMs / 1000)}s`));
+          }, toolTimeoutMs);
+        });
+      }
+
+      const cancellationController = this.registerActiveToolExecution(sessionId, toolExecutionId);
+      const abortSignal = cancellationController?.signal;
+
+      let tool: ProviderTool | null | undefined;
+      try {
+        tool = await toolsProviderService.findTool(toolName);
+        const cleanedToolArgs = { ...toolArgs };
+        delete cleanedToolArgs.__userInitiated;
+
+        const executionPromise = toolsProviderService.executeTool(toolName, cleanedToolArgs, {
+          id: toolExecutionId,
+          agentId,
+          sessionId,
+          timeoutMs: toolTimeoutMs ?? undefined,
+          toolContext: { autoExecute: true },
+          abortSignal,
+          displayName: tool?.displayName,
+          toolId: tool?.id,
+        });
+
+        const racePromises: Array<Promise<CallToolResult>> = [executionPromise];
+        if (timeoutPromise) {
+          racePromises.push(timeoutPromise);
+        }
+
+        const result =
+          racePromises.length > 1 ? await Promise.race(racePromises) : await executionPromise;
+
+        if (sessionPath) {
+          await this.logToolExecution(agentId, toolName, toolArgs, result, sessionPath, {
+            toolExecutionId,
+            approvalStatus: 'approved',
+            message: 'Executed via fallback after approval entry not found',
+            displayName: tool?.displayName,
+          });
+        }
+
+        console.log(
+          `✅ [AgentManagementService] Fallback tool execution completed:`,
+          {
+            toolExecutionId,
+            toolName,
+            durationMs: Date.now() - toolStartTime,
+          }
+        );
+
+        // Trigger session resume with the result
+        if (sessionPath) {
+          void this.triggerSessionResume({
+            agentId,
+            sessionId,
+            sessionPath,
+            toolName,
+            toolResult: result,
+          });
+        }
+      } catch (error) {
+        console.error('❌ [AgentManagementService] Fallback tool execution failed:', error);
+        const errorMessage = error instanceof Error ? error.message : 'Tool execution failed';
+        const errorResult: CallToolResult = {
+          content: [{ type: 'text' as const, text: `Error: ${errorMessage}` }],
+          isError: true,
+        };
+
+        if (sessionPath) {
+          await this.logToolExecution(agentId, toolName, toolArgs, errorResult, sessionPath, {
+            toolExecutionId,
+            approvalStatus: 'approved',
+            message: `Error (fallback): ${errorMessage}`,
+            displayName: tool?.displayName,
+          });
+
+          void this.triggerSessionResume({
+            agentId,
+            sessionId,
+            sessionPath,
+            toolName,
+            toolResult: errorResult,
+          });
+        }
+      } finally {
+        if (timeoutHandle) {
+          clearTimeout(timeoutHandle);
+        }
+        this.unregisterActiveToolExecution(sessionId, toolExecutionId);
+      }
+    })();
+
+    // Return immediately with a placeholder result
+    return {
+      content: [{ type: 'text' as const, text: 'Tool execution started in background (fallback mode)...' }],
+    };
+  }
+
+  /**
+   * Handle tool rejection when the pending approval entry is not found (e.g., after app restart).
+   * This logs the rejection to the conversation and triggers a session resume with the rejection message.
+   */
+  private async rejectToolWithFallback(
+    agentId: string,
+    toolExecutionId: string,
+    toolName: string,
+    toolArgs: Record<string, any>,
+    sessionId: string,
+    reason?: string,
+    hideReasonFromConversation?: boolean
+  ): Promise<void> {
+    const storageManager = container.resolve<FileStorageManager>('StorageManager');
+    const sessionPath = storageManager.getFullFilePath(
+      ['agents', agentId, 'sessions', sessionId],
+      { ensureParent: false }
+    );
+
+    const rejectedAt = new Date().toISOString();
+
+    // Log the rejection to the conversation
+    if (sessionPath) {
+      await this.logToolRejection(
+        agentId,
+        toolName,
+        toolArgs,
+        {
+          toolExecutionId,
+          rejectedAt,
+          requestedAt: rejectedAt, // We don't know the original request time
+          reason,
+          displayName: undefined,
+          resolvedToolId: toolName,
+          hiddenFromConversation: hideReasonFromConversation,
+        },
+        sessionPath
+      );
+    }
+
+    console.log(
+      `✅ [AgentManagementService] Fallback tool rejection logged:`,
+      {
+        toolExecutionId,
+        toolName,
+        sessionId,
+        sessionPath,
+        reason,
+      }
+    );
+
+    // Trigger session resume with the rejection message
+    if (sessionPath) {
+      const reasonText = reason?.trim() || 'User rejected the request.';
+      const resumeMessage = `The tool "${toolName}" that was pending approval has been REJECTED by the user.\n\nRejection reason: ${reasonText}\n\nPlease acknowledge this rejection and continue with the task accordingly. You may need to take a different approach or ask the user for guidance.`;
+
+      console.log(
+        `🔄 [AgentManagementService] Triggering session resume after tool rejection:`,
+        {
+          agentId,
+          sessionId,
+          toolName,
+          resumeMessageLength: resumeMessage.length,
+        }
+      );
+
+      try {
+        await this.sendSessionResumeRequest({
+          agentId,
+          sessionId,
+          sessionPath,
+          resumeMessage,
+        });
+        console.log(`✅ [AgentManagementService] Session resume request sent successfully`);
+      } catch (error) {
+        console.error(`❌ [AgentManagementService] Failed to send session resume request:`, error);
+      }
+    } else {
+      console.warn(
+        `⚠️ [AgentManagementService] Cannot trigger session resume - sessionPath is empty`,
+        { agentId, sessionId, toolName }
+      );
+    }
+  }
+
   async rejectPendingTool(
     agentId: string,
     toolExecutionId: string,
     reason?: string,
     options?: {
       hideReasonFromConversation?: boolean;
+      fallbackToolInfo?: {
+        toolName: string;
+        arguments: Record<string, any>;
+        sessionId: string;
+      };
     }
   ): Promise<void> {
     const hideReasonFromConversation = options?.hideReasonFromConversation === true;
+    const fallbackToolInfo = options?.fallbackToolInfo;
     const entry = this.toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'rejected',
       resolvedAt: new Date().toISOString(),
       message: reason,
     });
+
+    // If entry not found but we have fallback info from UI, use that instead
     if (!entry || entry.agentId !== agentId) {
+      if (fallbackToolInfo && fallbackToolInfo.toolName && fallbackToolInfo.sessionId) {
+        console.log(
+          `🔄 [AgentManagementService] Pending approval not found for rejection, using fallback tool info:`,
+          {
+            toolExecutionId,
+            agentId,
+            toolName: fallbackToolInfo.toolName,
+            sessionId: fallbackToolInfo.sessionId,
+          }
+        );
+        // Handle rejection with fallback info
+        return this.rejectToolWithFallback(
+          agentId,
+          toolExecutionId,
+          fallbackToolInfo.toolName,
+          fallbackToolInfo.arguments,
+          fallbackToolInfo.sessionId,
+          reason,
+          hideReasonFromConversation
+        );
+      }
       throw new Error(`Pending approval not found for toolExecutionId ${toolExecutionId}`);
     }
 
@@ -4039,10 +4358,31 @@ export class AgentManagementService {
           ? {}
           : { reason: reason || 'User rejected the request.' }),
       };
-      emitEventToSession(sessionId, {
+      const emitted = emitEventToSession(sessionId, {
         type: 'paused_action_resolved',
         data: resolvedAction,
       });
+
+      // If emitEventToSession failed (no active provider), trigger session resume
+      // This happens when the app was restarted and the provider process died
+      if (!emitted && sessionPath && !this.isSessionProviderActive(sessionId)) {
+        verboseLog(
+          '🔄 [AgentManagementService] Provider not active after rejection, triggering session resume:',
+          {
+            sessionId,
+            toolExecutionId,
+          }
+        );
+        const reasonText = reason?.trim() || 'User rejected the request.';
+        const resumeMessage = `The tool "${resolvedToolId}" that was pending approval has been REJECTED by the user.\n\nRejection reason: ${reasonText}\n\nPlease acknowledge this rejection and continue with the task accordingly. You may need to take a different approach or ask the user for guidance.`;
+
+        void this.sendSessionResumeRequest({
+          agentId,
+          sessionId,
+          sessionPath,
+          resumeMessage,
+        });
+      }
     }
   }
 
@@ -4216,9 +4556,10 @@ export class AgentManagementService {
 
     try {
       // Build a resume message that includes the tool result context
+      const contentArray = Array.isArray(toolResult.content) ? toolResult.content : [];
       const resultText =
-        toolResult.content
-          ?.map((c: any) => (typeof c === 'string' ? c : c?.text || ''))
+        contentArray
+          .map((c: any) => (typeof c === 'string' ? c : c?.text || ''))
           .filter(Boolean)
           .join('\n') || 'Tool execution completed.';
 
@@ -4363,20 +4704,28 @@ export class AgentManagementService {
     }
   }
 
-  private resolveProviderForSession(sessionPath: string): string {
-    const metadataPath = path.join(sessionPath, 'metadata.json');
+  private resolveProviderAndModelForSession(sessionPath: string): {
+    provider: string;
+    model: string | null;
+  } {
+    // Session config is stored in session-config.json, not metadata.json
+    const configPath = path.join(sessionPath, 'session-config.json');
     let provider = 'claude';
-    if (fs.existsSync(metadataPath)) {
+    let model: string | null = null;
+    if (fs.existsSync(configPath)) {
       try {
-        const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
-        if (metadata.provider) {
-          provider = metadata.provider;
+        const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+        if (config.provider) {
+          provider = config.provider;
+        }
+        if (typeof config.model === 'string' && config.model.trim().length > 0) {
+          model = config.model.trim();
         }
       } catch (err) {
-        console.warn('⚠️ [AgentManagementService] Failed to read session metadata:', err);
+        console.warn('⚠️ [AgentManagementService] Failed to read session config:', err);
       }
     }
-    return provider;
+    return { provider, model };
   }
 
   private async sendSessionResumeRequest(options: {
@@ -4387,12 +4736,13 @@ export class AgentManagementService {
   }): Promise<void> {
     const { agentId, sessionId, sessionPath, resumeMessage } = options;
 
-    const provider = this.resolveProviderForSession(sessionPath);
+    const { provider, model } = this.resolveProviderAndModelForSession(sessionPath);
     const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
     const http = await import('http');
 
     const requestBody = JSON.stringify({
       provider,
+      model,
       query: resumeMessage,
       sessionId,
       suppressUserMessageLog: true,

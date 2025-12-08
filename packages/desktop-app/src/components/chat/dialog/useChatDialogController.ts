@@ -688,6 +688,9 @@ const buildConversationFromEvents = (
           ...(baseRecord.metadata ?? {}),
           isExecuting: false,
         };
+        if (resultRecord?._meta) {
+          (baseRecord as ToolExecutionRecord & { _meta?: unknown })._meta = resultRecord._meta;
+        }
         toolExecutions.push(baseRecord);
 
         // Handle auto-open URLs (e.g., OAuth flows)
@@ -1101,8 +1104,8 @@ type ChatDialogController = {
   canSend: boolean;
   sessionMessages: SessionConversation['messages'];
   approvalToolName: string;
-  handleApproveTool: (toolExecutionId: string, options?: { silent?: boolean }) => Promise<void>;
-  handleRejectTool: (toolExecutionId: string, reason?: string) => Promise<boolean>;
+  handleApproveTool: (toolExecutionId: string, options?: { silent?: boolean; pendingApproval?: SessionPausedAction }) => Promise<void>;
+  handleRejectTool: (toolExecutionId: string, reason?: string, pendingApprovalOverride?: SessionPausedAction) => Promise<boolean>;
   handleSendMessage: (options?: { attachment?: AttachmentPayload | null }) => Promise<void>;
   handleExamplePhraseClick: (phrase: string) => void;
   resetAndClose: () => void;
@@ -2542,8 +2545,11 @@ export function useChatDialogController({
   }, [onClose]);
 
   const handleApproveTool = useCallback(
-    async (toolExecutionId: string, options?: { silent?: boolean }) => {
-      if (!pendingToolApproval) return;
+    async (toolExecutionId: string, options?: { silent?: boolean; pendingApproval?: SessionPausedAction }) => {
+      // Use provided pendingApproval or fall back to state
+      const approval = options?.pendingApproval ?? pendingToolApproval;
+      console.log('🔵 [handleApproveTool] Called:', { toolExecutionId, hasApproval: !!approval, approval });
+      if (!approval) return;
       const silent = options?.silent ?? false;
       try {
         setApprovingToolId(toolExecutionId);
@@ -2553,13 +2559,21 @@ export function useChatDialogController({
           return next;
         });
         const path = resolveApproveToolPath(toolExecutionId, agentId);
+        console.log('🔵 [handleApproveTool] Resolved path:', path);
         if (!path) {
           throw new Error('Unable to resolve approval endpoint');
         }
-        await api.call({
+        // Include tool info in body as fallback for cases where pending approval
+        // entry is not found (e.g., after app restart or race condition)
+        const response = await api.call({
           method: 'POST',
           path,
+          body: {
+            tool: approval.tool,
+            sessionId: approval.sessionId ?? currentSession?.id,
+          },
         });
+        console.log('✅ [handleApproveTool] API response:', response);
         // Clear pending approval immediately after API success.
         // The tool executes in the background and results will appear in the session.
         // Previously we waited for paused_action_resolved SSE event, but after app restart
@@ -2589,12 +2603,14 @@ export function useChatDialogController({
         }
       }
     },
-    [agentId, info, pendingToolApproval, resolveApproveToolPath, showError, storeSessionKey]
+    [agentId, currentSession?.id, info, pendingToolApproval, resolveApproveToolPath, showError, storeSessionKey]
   );
 
   const handleRejectTool = useCallback(
-    async (toolExecutionId: string, reason?: string) => {
-      if (!pendingToolApproval) return false;
+    async (toolExecutionId: string, reason?: string, pendingApprovalOverride?: SessionPausedAction) => {
+      // Use override if provided (e.g., from sticky approval after controller state was cleared)
+      const approval = pendingApprovalOverride ?? pendingToolApproval;
+      if (!approval) return false;
       setRejectingToolId(toolExecutionId);
       try {
         const path = resolveRejectToolPath(toolExecutionId, agentId);
@@ -2604,7 +2620,13 @@ export function useChatDialogController({
         await api.call({
           method: 'POST',
           path,
-          body: { reason: reason?.trim() || undefined },
+          body: {
+            reason: reason?.trim() || undefined,
+            // Include tool info as fallback for cases where pending approval
+            // entry is not found (e.g., after app restart)
+            tool: approval.tool,
+            sessionId: approval.sessionId ?? currentSession?.id,
+          },
         });
         setPendingToolApproval(null);
         info('Tool rejected. You can continue with a follow-up message.');
@@ -2619,6 +2641,7 @@ export function useChatDialogController({
     },
     [
       agentId,
+      currentSession?.id,
       info,
       pendingToolApproval,
       pruneToolStreams,

@@ -44,6 +44,8 @@ export interface DesktopAppSecurityCardProps {
   disabledTooltip?: string;
   /** Theme variant */
   variant?: 'preview' | 'settings';
+  /** Whether to show "Desktop App Profile:" prefix in title (default: true) */
+  showProfileTypePrefix?: boolean;
   /** Validation errors for each app ID (parallel array) */
   errors?: (string | undefined)[];
   /** Custom placeholder for input fields */
@@ -76,6 +78,7 @@ export function DesktopAppSecurityCard({
   disabled = false,
   disabledTooltip,
   variant = 'preview',
+  showProfileTypePrefix = true,
   errors,
   placeholder = 'com.apple.Safari',
   addPlaceholder = 'browser, com.apple.Safari, * (for all)',
@@ -109,11 +112,19 @@ export function DesktopAppSecurityCard({
     }`} />
   );
 
+  // Build title based on whether to show profile type prefix
+  const title = (() => {
+    if (showProfileTypePrefix) {
+      return safeName ? `Desktop App Profile: ${safeName}` : 'Desktop App Profile';
+    }
+    return safeName || 'Allowed Apps';
+  })();
+
   // Preview variant - read-only display
   if (variant === 'preview') {
     return (
       <SecuritySectionCard
-        title={safeName || 'Allowed Apps'}
+        title={title}
         description={safeDescription}
         icon={icon}
         variant="preview"

@@ -92,9 +92,7 @@ export interface LiveStreamState {
 // ============================================================================
 
 /**
- * Merge frames based on type:
- * - Terminal: replace (latest is full snapshot)
- * - Visual/File: accumulate (for scrubbing)
+ * Merge frames: all frame types now accumulate for history scrubbing
  */
 function mergeFrames(
   existing: LiveStreamFrameEntry[] | undefined,
@@ -109,12 +107,7 @@ function mergeFrames(
     return existing || [];
   }
 
-  // Terminal frames replace (they contain full text)
-  if (firstIncoming.type === 'terminal') {
-    return incoming;
-  }
-
-  // Visual and file frames accumulate
+  // All frames accumulate (dedupe by timestamp)
   const currentFrames = existing || [];
   const existingTimestamps = new Set(currentFrames.map(f => f.timestamp));
   const uniqueNewFrames = incoming.filter(f => !existingTimestamps.has(f.timestamp));
@@ -570,7 +563,8 @@ export function getLatestVisualPath(event: LiveStream): string | null {
 }
 
 /**
- * Get the latest terminal text for a stream
+ * Get the latest terminal asset path for a stream.
+ * Terminal frames now store content in asset files instead of inline text.
  */
 export function getLatestTerminalText(event: LiveStream): string | null {
   const frames = event.frames;
@@ -579,7 +573,8 @@ export function getLatestTerminalText(event: LiveStream): string | null {
   for (let i = frames.length - 1; i >= 0; i--) {
     const frame = frames[i];
     if (frame.type === 'terminal') {
-      return (frame as TerminalFrame).text;
+      // Return the path to the terminal asset file
+      return (frame as TerminalFrame).path ?? null;
     }
   }
   return null;

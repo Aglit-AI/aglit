@@ -91,7 +91,7 @@ export class ContainerBuilderProvider {
     const tool = this.tools.get(toolName);
 
     if (!tool) {
-      throw new Error(`Unknown container builder tool: ${toolName}`);
+      throw new Error(`Unknown terminal profile builder tool: ${toolName}`);
     }
 
     tool.setDependencies(this.containerProfileService);

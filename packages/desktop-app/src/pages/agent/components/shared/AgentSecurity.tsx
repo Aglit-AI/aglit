@@ -2,11 +2,15 @@ import { useEffect, useState } from 'react';
 
 import {
   AgentSecurityConfig,
-  TerminalProfile as ContainerProfile,
+  TerminalProfile,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
 } from '@aglit-ai/types';
-import { getAppDisplay } from '@aglit-ai/shared-ui';
-import { Chrome, Earth as Globe, Monitor, Terminal } from 'lucide-react';
+import {
+  BrowserSecurityCard,
+  TerminalSecurityCard,
+  DesktopAppSecurityCard,
+} from '@aglit-ai/shared-ui';
+import { Earth as Globe, Monitor, Terminal } from 'lucide-react';
 
 import { GradientButton } from '../../../../components/GradientButton';
 import api from '../../../../hooks/api';
@@ -56,7 +60,7 @@ export function AgentSecurity({
   securityConfigOverride,
 }: AgentSecurityProps) {
   const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
-  const [containerProfiles, setContainerProfiles] = useState<ContainerProfile[]>([]);
+  const [terminalProfiles, setTerminalProfiles] = useState<TerminalProfile[]>([]);
   const [desktopAppProfiles, setDesktopAppProfiles] = useState<DesktopAppProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -90,20 +94,20 @@ export function AgentSecurity({
         setBrowserProfiles([]);
       }
 
-      // Load container profiles
+      // Load terminal profiles
       try {
-        const containerResponse = await api.call<{ profiles: any[] }>({
+        const terminalResponse = await api.call<{ profiles: any[] }>({
           method: 'GET',
           path: '/terminals/profiles',
         });
-        setContainerProfiles(containerResponse.profiles || []);
-      } catch (containerError: any) {
-        // Silently handle 404 - container profiles feature not implemented yet
-        if (containerError?.message?.includes('404') || containerError?.status === 404) {
-          setContainerProfiles([]);
+        setTerminalProfiles(terminalResponse.profiles || []);
+      } catch (terminalError: any) {
+        // Silently handle 404 - terminal profiles feature not implemented yet
+        if (terminalError?.message?.includes('404') || terminalError?.status === 404) {
+          setTerminalProfiles([]);
         } else {
-          console.warn('Container profiles not available:', containerError);
-          setContainerProfiles([]);
+          console.warn('Terminal profiles not available:', terminalError);
+          setTerminalProfiles([]);
         }
       }
 
@@ -138,7 +142,7 @@ export function AgentSecurity({
     onSecurityConfigChange(updatedConfig);
   };
 
-  const handleContainerProfileChange = (profileId: string) => {
+  const handleTerminalProfileChange = (profileId: string) => {
     const updatedConfig = {
       ...(effectiveSecurityConfig || {}),
       terminalProfileId: profileId || undefined,
@@ -154,6 +158,27 @@ export function AgentSecurity({
     onSecurityConfigChange(updatedConfig);
   };
 
+  // Resolve selected browser profile
+  const resolvedBrowserProfileId =
+    effectiveSecurityConfig?.browserProfileId ||
+    browserProfiles.find(profile => profile.id === DEFAULT_BROWSER_PROFILE_ID)?.id ||
+    browserProfiles[0]?.id ||
+    '';
+
+  const selectedBrowserProfile =
+    browserProfiles.find(profile => profile.id === resolvedBrowserProfileId) || null;
+
+  // Resolve selected terminal profile
+  const resolvedTerminalProfileId =
+    effectiveSecurityConfig?.terminalProfileId ||
+    terminalProfiles.find(profile => profile.id === 'terminal-profile-no-sandbox')?.id ||
+    terminalProfiles[0]?.id ||
+    '';
+
+  const selectedTerminalProfile =
+    terminalProfiles.find(profile => profile.id === resolvedTerminalProfileId) || null;
+
+  // Resolve selected desktop app profile
   const resolvedDesktopAppProfileId =
     effectiveSecurityConfig?.desktopAppProfileId ||
     desktopAppProfiles.find(
@@ -164,9 +189,6 @@ export function AgentSecurity({
 
   const selectedDesktopAppProfile =
     desktopAppProfiles.find(profile => profile.id === resolvedDesktopAppProfileId) || null;
-
-  const selectedAllowedAppIds =
-    selectedDesktopAppProfile?.settings?.securitySettings?.allowedAppIds || [];
 
   if (loading) {
     return (
@@ -206,12 +228,7 @@ export function AgentSecurity({
           Select which browser profile to use for web automation tasks
         </p>
         <select
-          value={
-            effectiveSecurityConfig?.browserProfileId ??
-            browserProfiles.find(profile => profile.id === DEFAULT_BROWSER_PROFILE_ID)?.id ??
-            browserProfiles[0]?.id ??
-            ''
-          }
+          value={resolvedBrowserProfileId}
           onChange={e => handleBrowserProfileChange(e.target.value)}
           className="w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none disabled:opacity-60"
           disabled={disabled || browserProfiles.length === 0}
@@ -228,39 +245,58 @@ export function AgentSecurity({
             No browser profiles available. Create one in the Browser page.
           </p>
         )}
+        {selectedBrowserProfile && (
+          <div className="mt-3">
+            <BrowserSecurityCard
+              name={selectedBrowserProfile.name}
+              description={selectedBrowserProfile.description}
+              allowedOrigins={selectedBrowserProfile.settings?.securitySettings?.allowedOrigins}
+              variant="preview"
+              showProfileTypePrefix={false}
+            />
+          </div>
+        )}
       </div>
 
-      {/* Container Profile Section */}
+      {/* Terminal Profile Section */}
       <div>
         <div className="flex items-center gap-2 mb-3">
           <Terminal className="w-4 h-4 text-green-500" />
-          <h3 className="text-sm font-semibold text-slate-100">Container Profile</h3>
+          <h3 className="text-sm font-semibold text-slate-100">Terminal Profile</h3>
         </div>
         <p className="text-xs text-slate-400 mb-3">
-          Select which containerized profile to use for command execution
+          Select which terminal profile to use for command execution
         </p>
         <select
-          value={
-            effectiveSecurityConfig?.terminalProfileId ??
-            containerProfiles.find(profile => profile.id === 'terminal-profile-no-sandbox')?.id ??
-            containerProfiles[0]?.id ??
-            ''
-          }
-          onChange={e => handleContainerProfileChange(e.target.value)}
+          value={resolvedTerminalProfileId}
+          onChange={e => handleTerminalProfileChange(e.target.value)}
           className="w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none disabled:opacity-60"
-          disabled={disabled || containerProfiles.length === 0}
+          disabled={disabled || terminalProfiles.length === 0}
         >
-          {containerProfiles.map(profile => (
+          {terminalProfiles.map(profile => (
             <option key={profile.id} value={profile.id}>
               {profile.name}
               {profile.description ? ` • ${profile.description}` : ''}
             </option>
           ))}
         </select>
-        {containerProfiles.length === 0 && (
+        {terminalProfiles.length === 0 && (
           <p className="text-xs text-slate-500 mt-2">
-            No container profiles available. Create one in the Container page.
+            No terminal profiles available. Create one in the Terminal page.
           </p>
+        )}
+        {selectedTerminalProfile && (
+          <div className="mt-3">
+            <TerminalSecurityCard
+              name={selectedTerminalProfile.name}
+              description={selectedTerminalProfile.description}
+              allowedCommands={selectedTerminalProfile.settings?.securitySettings?.allowedCommands}
+              allowedReadDirectories={selectedTerminalProfile.settings?.securitySettings?.allowedReadDirectories}
+              allowedWriteDirectories={selectedTerminalProfile.settings?.securitySettings?.allowedWriteDirectories}
+              variant="preview"
+              showProfileTypePrefix={false}
+            />
+          </div>
         )}
       </div>
 
@@ -268,7 +304,7 @@ export function AgentSecurity({
       <div>
         <div className="flex items-center gap-2 mb-3">
           <Monitor className="w-4 h-4 text-indigo-400" />
-          <h3 className="text-sm font-semibold text-slate-100">Desktop & App Access</h3>
+          <h3 className="text-sm font-semibold text-slate-100">Desktop App Profile</h3>
         </div>
         <p className="text-xs text-slate-400 mb-3">
           Choose which desktop/app profile this agent uses. Profiles control the bundle IDs the
@@ -295,48 +331,15 @@ export function AgentSecurity({
             Apps & Desktop Access&rdquo; profile.
           </p>
         )}
-
         {selectedDesktopAppProfile && (
-          <div className="mt-4 rounded-xl border border-slate-800/80 bg-slate-900/40 p-3">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Allowed bundle IDs
-              </span>
-              <span className="text-[11px] text-slate-400">
-                {selectedAllowedAppIds.length === 0
-                  ? 'None'
-                  : `${selectedAllowedAppIds.length} item(s)`}
-              </span>
-            </div>
-            {selectedAllowedAppIds.length === 0 ? (
-              <p className="text-xs text-red-300">
-                This profile does not allow any apps. Add at least one bundle ID (or `*`) to use it.
-              </p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {selectedAllowedAppIds.slice(0, 10).map(appId => {
-                  const { name, iconType } = getAppDisplay(appId);
-                  return (
-                    <span
-                      key={appId}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800/60 px-2 py-1 text-[11px] text-slate-100"
-                    >
-                      {iconType === 'chrome' && <Chrome className="h-3.5 w-3.5 text-blue-400" />}
-                      <span className={iconType ? '' : 'font-mono'}>{name}</span>
-                    </span>
-                  );
-                })}
-                {selectedAllowedAppIds.length > 10 && (
-                  <span className="text-[11px] text-slate-400">
-                    +{selectedAllowedAppIds.length - 10} more
-                  </span>
-                )}
-              </div>
-            )}
-            <p className="mt-3 text-[11px] text-slate-500">
-              Use <code className="text-slate-200">*</code> to allow every app or{' '}
-              <code className="text-slate-200">desktop</code> to enable raw desktop clicks.
-            </p>
+          <div className="mt-3">
+            <DesktopAppSecurityCard
+              name={selectedDesktopAppProfile.name}
+              description={selectedDesktopAppProfile.description}
+              allowedAppIds={selectedDesktopAppProfile.settings?.securitySettings?.allowedAppIds}
+              variant="preview"
+              showProfileTypePrefix={false}
+            />
           </div>
         )}
       </div>

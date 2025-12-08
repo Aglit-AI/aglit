@@ -174,6 +174,7 @@ export class DebuggerGetCallStackTool extends BaseBrowserTool {
       ],
       isError: false,
       _meta: {
+        windowId,
         action: 'debugger_get_call_stack',
         frameCount: callStack.length,
         pauseReason: debuggerState.pauseReason,

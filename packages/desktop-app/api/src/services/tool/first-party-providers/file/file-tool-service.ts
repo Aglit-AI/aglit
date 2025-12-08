@@ -185,7 +185,8 @@ function resolveSessionAssetsPath(assetUrl: string): string | null {
 export function resolveAbsoluteFilePath(
   normalizedPath: string,
   terminalService: TerminalService,
-  windowId?: string
+  windowId?: string,
+  fallbackWorkingDirectory?: string
 ): string {
   if (!normalizedPath) {
     return normalizedPath;
@@ -211,7 +212,20 @@ export function resolveAbsoluteFilePath(
     }
   }
 
+  // Use fallback working directory if provided (e.g., session directory for preview)
+  if (fallbackWorkingDirectory) {
+    return path.resolve(fallbackWorkingDirectory, normalizedPath);
+  }
+
   return path.resolve(process.cwd(), normalizedPath);
+}
+
+/**
+ * Build session directory path from agentId and sessionId.
+ */
+export function buildSessionPath(agentId: string, sessionId: string): string {
+  const basePath = PathManager.getUserDataPath();
+  return path.join(basePath, 'agents', agentId, 'sessions', sessionId);
 }
 
 export function ensureParentDirectoryExists(targetPath: string): void {

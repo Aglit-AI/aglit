@@ -25,9 +25,7 @@ import {
     TerminalOpenPreview,
     TerminalSnapshotPreview,
     getLanguageFromPath,
-    resolveToolId,
 } from './tool-previews';
-import { canonicalizeToolIdentifier } from './toolIdentifiers';
 
 interface FormattedToolRequestAndResponseProps {
   execution: ToolExecutionRecord;
@@ -135,23 +133,20 @@ const TOOLS_WITH_FORMATTED_VIEW = new Set<string>([
 ]);
 
 export const hasFormattedView = (execution: ToolExecutionRecord): boolean => {
-  const toolId = canonicalizeToolIdentifier(resolveToolId(execution));
-  return TOOLS_WITH_FORMATTED_VIEW.has(toolId);
+  return TOOLS_WITH_FORMATTED_VIEW.has(execution.toolName);
 };
 
 function FormattedToolRequestAndResponseComponent({
   execution,
   showResponse = true,
 }: FormattedToolRequestAndResponseProps): React.ReactElement | null {
-  const toolId = canonicalizeToolIdentifier(resolveToolId(execution)) as ToolId;
+  const toolId = execution.toolName as ToolId;
   const args = execution.arguments || {};
   const result = execution.result;
 
-  const filePath = args.file_path || args.filePath || args.path || args.file;
-  const content = args.content || args.text || args.data;
-  const oldContent = args.old_content || args.oldContent || args.old_string || args.oldString;
-  const newContent =
-    args.new_content || args.newContent || args.new_string || args.newString || content;
+  // Standard field names - all tools should use these
+  const filePath = args.file_path as string | undefined;
+  const content = args.content as string | undefined;
   const language = getLanguageFromPath(filePath);
 
   // Extract diff from result metadata (file_update tool stores it here)
@@ -164,7 +159,7 @@ function FormattedToolRequestAndResponseComponent({
     return metadata;
   }, [result]);
 
-  const diff = args.diff || args.patch || resultMeta?.diffText;
+  const diff = (resultMeta?.diffText as string | undefined) ?? (args.previewDiff as string | undefined) ?? (args.diff as string | undefined);
 
   const resultContent = useMemo(() => {
     if (!result) return null;
@@ -187,15 +182,7 @@ function FormattedToolRequestAndResponseComponent({
 
     case 'p1_file_update':
       if (!filePath) return null;
-      return (
-        <FileUpdatePreview
-          filePath={filePath}
-          oldContent={oldContent}
-          newContent={newContent}
-          diff={typeof diff === 'string' ? diff : undefined}
-          language={language}
-        />
-      );
+      return <FileUpdatePreview filePath={filePath} diff={diff} content={content} language={language} />;
 
     case 'p1_file_delete':
       if (!filePath) return null;

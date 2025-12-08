@@ -28,6 +28,14 @@ export interface FirstPartyToolProvider {
   ): Promise<CallToolResult>;
   /** Optional method to receive reference to ToolsProviderService after initialization */
   setToolsProviderService?(service: ToolsProviderService): void;
+  /** Optional method to compute preview metadata before tool execution */
+  getToolPreview?(toolName: string, args: Record<string, any>, sessionId?: string): Record<string, any> | null;
+}
+
+/** Context for preview computation */
+export interface PreviewContext {
+  sessionId?: string;
+  agentId?: string;
 }
 
 export type RegisteredTool = ProviderTool & {
@@ -348,6 +356,26 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
 
   getOAuthProviderIdForTool(_toolName: string): string | undefined {
     return undefined;
+  }
+
+  /**
+   * Get preview metadata for a tool before execution.
+   * Delegates to the provider's getToolPreview if available.
+   */
+  async getToolPreview(toolName: string, args: Record<string, any>, sessionId?: string): Promise<Record<string, any> | null> {
+    await this.ensureInitialized();
+
+    const providerKey = this.toolToProviderId.get(toolName);
+    if (!providerKey) return null;
+
+    const provider = this.providers.get(providerKey);
+    if (!provider?.getToolPreview) return null;
+
+    try {
+      return provider.getToolPreview(toolName, args, sessionId);
+    } catch {
+      return null;
+    }
   }
 
   private deriveDisplayName(toolId: string, _providerName: string): string {

@@ -114,7 +114,7 @@ export class DebuggerListBreakpointsTool extends BaseBrowserTool {
           },
         ],
         isError: false,
-        _meta: { action: 'debugger_list_breakpoints', count: 0 },
+        _meta: { windowId, action: 'debugger_list_breakpoints', count: 0 },
       };
       return { result, skipAutomaticCapture: true };
     }
@@ -134,6 +134,7 @@ export class DebuggerListBreakpointsTool extends BaseBrowserTool {
       ],
       isError: false,
       _meta: {
+        windowId,
         action: 'debugger_list_breakpoints',
         count: breakpoints.length,
       },

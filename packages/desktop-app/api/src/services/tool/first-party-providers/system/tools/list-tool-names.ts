@@ -241,10 +241,11 @@ Returns complete tool information including inputSchema so you can immediately c
 
       return this.createSuccessResult(
         result,
+        'system',
         `Found ${filteredTools.length} tools${filterDescription ? ` matching ${filterDescription}` : ''} with full schemas:\n\n${JSON.stringify(result, null, 2)}`
       );
     } catch (error) {
-      return this.createErrorResult(`Failed to list tool names: ${error}`);
+      return this.createErrorResult(`Failed to list tool names: ${error}`, { windowId: 'system' });
     }
   }
 }

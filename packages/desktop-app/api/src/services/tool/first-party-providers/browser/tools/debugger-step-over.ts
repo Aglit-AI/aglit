@@ -150,6 +150,7 @@ export class DebuggerStepOverTool extends BaseBrowserTool {
       ],
       isError: false,
       _meta: {
+        windowId,
         action: 'debugger_step',
         stepType: 'over',
         debugState: newState,

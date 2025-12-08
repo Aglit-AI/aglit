@@ -43,7 +43,7 @@ function deepMergeWithNull<T extends Record<string, any>>(
 }
 
 /**
- * Unified tool for creating or updating container profiles.
+ * Unified tool for creating or updating terminal profiles.
  *
  * - If `profileId` is provided and the profile exists, updates it
  * - If `profileId` is not provided, creates a new profile
@@ -60,15 +60,15 @@ export class CreateOrUpdateContainerProfileTool extends BaseContainerBuilderTool
   }
 
   get description(): string {
-    return 'Create a new container sandbox profile or update an existing one. If profileId is provided and exists, updates that profile. If cloneFrom is provided, creates a new profile based on the source profile. Uses deep merge: nested objects are merged recursively, null removes fields.';
+    return 'Create a new terminal sandbox profile or update an existing one. If profileId is provided and exists, updates that profile. If cloneFrom is provided, creates a new profile based on the source profile. Uses deep merge: nested objects are merged recursively, null removes fields.';
   }
 
   get shortDescription(): string {
-    return 'Create or update container profile';
+    return 'Create or update terminal profile';
   }
 
   get categories(): string[] {
-    return ['Profiles', 'Container'];
+    return ['Profiles', 'Terminal'];
   }
 
   get providerId(): string {
@@ -83,7 +83,7 @@ export class CreateOrUpdateContainerProfileTool extends BaseContainerBuilderTool
     const schema = JSON.parse(JSON.stringify(containerProfileSchema)) as ExtendedJSONSchema;
     (schema.properties as Record<string, any>).cloneFrom = {
       type: 'string',
-      description: 'ID of a container profile to clone from. The new profile will inherit settings from this profile with your overrides applied.',
+      description: 'ID of a terminal profile to clone from. The new profile will inherit settings from this profile with your overrides applied.',
     };
     schema.required = [];
     return schema;
@@ -97,7 +97,7 @@ export class CreateOrUpdateContainerProfileTool extends BaseContainerBuilderTool
         operation: { type: 'string', description: 'Operation performed: "created", "updated", or "cloned"' },
         profile: {
           type: 'object',
-          description: 'Container profile serialized with ISO timestamps',
+          description: 'Terminal profile serialized with ISO timestamps',
         },
       },
       required: ['success', 'operation', 'profile'],
@@ -121,7 +121,7 @@ export class CreateOrUpdateContainerProfileTool extends BaseContainerBuilderTool
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Failed to create/update container profile: ${message}`);
+      return this.createErrorResult(`Failed to create/update terminal profile: ${message}`);
     }
   }
 
@@ -129,7 +129,7 @@ export class CreateOrUpdateContainerProfileTool extends BaseContainerBuilderTool
     const { name, description, securitySettings, settings } = config;
 
     if (!name || typeof name !== 'string' || !name.trim()) {
-      return this.createErrorResult('name is required to create a container profile.');
+      return this.createErrorResult('name is required to create a terminal profile.');
     }
 
     const service = this.ensureService();
@@ -158,7 +158,7 @@ export class CreateOrUpdateContainerProfileTool extends BaseContainerBuilderTool
 
     return this.createSuccessResult(
       { success: true, operation: 'created', profile: serialized },
-      `Container profile created successfully.\n\n${JSON.stringify(serialized, null, 2)}`
+      `Terminal profile created successfully.\n\n${JSON.stringify(serialized, null, 2)}`
     );
   }
 
@@ -176,7 +176,7 @@ export class CreateOrUpdateContainerProfileTool extends BaseContainerBuilderTool
       );
     }
 
-    this.logExecution('Updating container profile', {
+    this.logExecution('Updating terminal profile', {
       profileId,
       hasSecuritySettings: Boolean(securitySettings),
     });
@@ -214,7 +214,7 @@ export class CreateOrUpdateContainerProfileTool extends BaseContainerBuilderTool
 
     return this.createSuccessResult(
       { success: true, operation: 'updated', profile: serialized },
-      `Container profile updated successfully.\n\n${JSON.stringify(serialized, null, 2)}`
+      `Terminal profile updated successfully.\n\n${JSON.stringify(serialized, null, 2)}`
     );
   }
 
@@ -223,7 +223,7 @@ export class CreateOrUpdateContainerProfileTool extends BaseContainerBuilderTool
     const sourceProfile = await service.getProfile(sourceProfileId);
 
     if (!sourceProfile) {
-      return this.createErrorResult(`Source container profile not found: ${sourceProfileId}`);
+      return this.createErrorResult(`Source terminal profile not found: ${sourceProfileId}`);
     }
 
     // Deep merge source with overrides
@@ -250,7 +250,7 @@ export class CreateOrUpdateContainerProfileTool extends BaseContainerBuilderTool
 
     return this.createSuccessResult(
       { success: true, operation: 'cloned', profile: serialized, clonedFrom: sourceProfileId },
-      `Container profile cloned successfully.\nCloned from: ${sourceProfile.name} [${sourceProfileId}]\n\n${JSON.stringify(serialized, null, 2)}`
+      `Terminal profile cloned successfully.\nCloned from: ${sourceProfile.name} [${sourceProfileId}]\n\n${JSON.stringify(serialized, null, 2)}`
     );
   }
 }

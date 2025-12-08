@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react';
+import { memo } from 'react';
 
 import { Eye, FileEdit, FilePlus, FileText, Trash2 } from 'lucide-react';
 
@@ -6,25 +6,14 @@ import { CodePreview } from '../live-stream/CodePreview';
 import { SplitDiffPreview } from '../live-stream/SplitDiffPreview';
 import { shortenPath } from './helpers';
 
-// Generate a unified diff string where all lines are additions
-const generateAdditionsDiff = (filePath: string, content: string): string => {
-  if (!content) return '';
-  const lines = content.split('\n');
-  const lineCount = lines.length;
-  const header = `--- /dev/null\n+++ ${filePath}\n@@ -0,0 +1,${lineCount} @@\n`;
-  const addedLines = lines.map(line => `+${line}`).join('\n');
-  return header + addedLines;
-};
-
 interface FileWritePreviewProps {
   filePath: string;
   content: string;
   language: string | null;
 }
 
-export const FileWritePreview = memo(({ filePath, content }: FileWritePreviewProps) => {
-  const diffText = useMemo(() => generateAdditionsDiff(filePath, content), [filePath, content]);
-
+// Create file: show the proposed file content
+export const FileWritePreview = memo(({ filePath, content, language }: FileWritePreviewProps) => {
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2 text-emerald-300">
@@ -38,7 +27,19 @@ export const FileWritePreview = memo(({ filePath, content }: FileWritePreviewPro
             {shortenPath(filePath)}
           </span>
         </div>
-        <SplitDiffPreview diffText={diffText} className="rounded-none border-0 max-h-[400px]" />
+        {content ? (
+          <CodePreview
+            value={content}
+            language={language}
+            showLineNumbers
+            textSize="xs"
+            className="max-h-[400px]"
+          />
+        ) : (
+          <div className="px-4 py-3 text-sm text-slate-400 italic">
+            Content will be shown after execution
+          </div>
+        )}
       </div>
     </div>
   );
@@ -47,108 +48,63 @@ FileWritePreview.displayName = 'FileWritePreview';
 
 interface FileUpdatePreviewProps {
   filePath: string;
-  oldContent?: string;
-  newContent?: string;
   diff?: string;
+  content?: string; // Content to write (shown before execution when diff not available)
   language: string | null;
 }
 
-export const FileUpdatePreview = memo(
-  ({ filePath, oldContent, newContent, diff, language }: FileUpdatePreviewProps) => {
-    if (diff) {
-      return (
-        <div className="space-y-3">
-          <div className="flex items-center gap-2 text-amber-300">
-            <FileEdit size={16} />
-            <span className="font-medium">Editing file</span>
-          </div>
-          <div className="rounded-lg border border-slate-700/60 overflow-hidden">
-            <div className="flex items-center gap-2 px-3 py-2 bg-slate-900/80 border-b border-slate-700/60">
-              <FileText size={14} className="text-slate-400" />
-              <span className="text-xs font-mono text-slate-300" title={filePath}>
-                {shortenPath(filePath)}
-              </span>
-            </div>
-            <SplitDiffPreview diffText={diff} className="rounded-none border-0" />
-          </div>
+// Edit file: show diff after execution, or content before execution
+export const FileUpdatePreview = memo(({ filePath, diff, content, language }: FileUpdatePreviewProps) => {
+  // After execution: show the diff
+  if (diff) {
+    return (
+      <div className="space-y-3">
+        <div className="flex items-center gap-2 text-amber-300">
+          <FileEdit size={16} />
+          <span className="font-medium">Editing file</span>
         </div>
-      );
-    }
-
-    if (oldContent !== undefined && newContent !== undefined) {
-      return (
-        <div className="space-y-3">
-          <div className="flex items-center gap-2 text-amber-300">
-            <FileEdit size={16} />
-            <span className="font-medium">Editing file</span>
+        <div className="rounded-lg border border-slate-700/60 overflow-hidden">
+          <div className="flex items-center gap-2 px-3 py-2 bg-slate-900/80 border-b border-slate-700/60">
+            <FileText size={14} className="text-slate-400" />
+            <span className="text-xs font-mono text-slate-300" title={filePath}>
+              {shortenPath(filePath)}
+            </span>
           </div>
-          <div className="rounded-lg border border-slate-700/60 overflow-hidden">
-            <div className="flex items-center gap-2 px-3 py-2 bg-slate-900/80 border-b border-slate-700/60">
-              <FileText size={14} className="text-slate-400" />
-              <span className="text-xs font-mono text-slate-300" title={filePath}>
-                {shortenPath(filePath)}
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-px bg-slate-800">
-              <div>
-                <div className="px-2 py-1 bg-rose-500/20 text-rose-300 text-[10px] uppercase tracking-wide font-semibold">
-                  Before
-                </div>
-                <CodePreview
-                  value={oldContent}
-                  language={language}
-                  showLineNumbers
-                  textSize="xs"
-                  className="max-h-[300px]"
-                />
-              </div>
-              <div>
-                <div className="px-2 py-1 bg-emerald-500/20 text-emerald-300 text-[10px] uppercase tracking-wide font-semibold">
-                  After
-                </div>
-                <CodePreview
-                  value={newContent}
-                  language={language}
-                  showLineNumbers
-                  textSize="xs"
-                  className="max-h-[300px]"
-                />
-              </div>
-            </div>
-          </div>
+          <SplitDiffPreview diffText={diff} className="rounded-none border-0" />
         </div>
-      );
-    }
-
-    if (newContent) {
-      return (
-        <div className="space-y-3">
-          <div className="flex items-center gap-2 text-amber-300">
-            <FileEdit size={16} />
-            <span className="font-medium">Editing file</span>
-          </div>
-          <div className="rounded-lg border border-slate-700/60 overflow-hidden">
-            <div className="flex items-center gap-2 px-3 py-2 bg-slate-900/80 border-b border-slate-700/60">
-              <FileText size={14} className="text-slate-400" />
-              <span className="text-xs font-mono text-slate-300" title={filePath}>
-                {shortenPath(filePath)}
-              </span>
-            </div>
-            <CodePreview
-              value={newContent}
-              language={language}
-              showLineNumbers
-              textSize="xs"
-              className="max-h-[400px]"
-            />
-          </div>
-        </div>
-      );
-    }
-
-    return null;
+      </div>
+    );
   }
-);
+
+  // Before execution: show the content that will be written
+  if (content) {
+    return (
+      <div className="space-y-3">
+        <div className="flex items-center gap-2 text-amber-300">
+          <FileEdit size={16} />
+          <span className="font-medium">Editing file</span>
+        </div>
+        <div className="rounded-lg border border-slate-700/60 overflow-hidden">
+          <div className="flex items-center gap-2 px-3 py-2 bg-slate-900/80 border-b border-slate-700/60">
+            <FileText size={14} className="text-slate-400" />
+            <span className="text-xs font-mono text-slate-300" title={filePath}>
+              {shortenPath(filePath)}
+            </span>
+          </div>
+          <CodePreview
+            value={content}
+            language={language}
+            showLineNumbers
+            textSize="xs"
+            className="max-h-[400px]"
+          />
+        </div>
+      </div>
+    );
+  }
+
+  return null;
+});
 FileUpdatePreview.displayName = 'FileUpdatePreview';
 
 interface FileDeletePreviewProps {

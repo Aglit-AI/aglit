@@ -45,6 +45,13 @@ export abstract class BaseTool {
   abstract execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult>;
 
   /**
+   * Optional method to compute preview metadata before tool execution.
+   * Used to show users what will change (e.g., file diffs) before approval.
+   * Returns additional fields to merge into the tool arguments for display.
+   */
+  getToolPreview?(args: Record<string, any>, context?: ToolExecutionContext): Promise<Record<string, any> | null> | Record<string, any> | null;
+
+  /**
    * Default validation that checks for required parameters
    * Tools can override this for custom validation logic
    */
@@ -61,15 +68,27 @@ export abstract class BaseTool {
 
   /**
    * Helper method to create successful tool result
+   * @param data - The result data
+   * @param messageOrWindowId - Either a message string (legacy) or windowId for stream correlation
+   * @param message - Optional message if second arg is windowId
+   *
+   * NOTE: For proper live stream correlation, provide windowId as second argument.
+   * System tools should use 'system'. If debugging live stream issues, ensure windowId is set.
    */
-  protected createSuccessResult(data: any, message?: string): CallToolResult {
+  protected createSuccessResult(data: any, messageOrWindowId?: string, message?: string): CallToolResult {
+    // Determine if second arg is windowId or message based on whether third arg exists
+    const hasWindowId = message !== undefined;
+    const windowId = hasWindowId ? messageOrWindowId : undefined;
+    const resultMessage = hasWindowId ? message : messageOrWindowId;
+
     return {
       content: [{
         type: 'text',
-        text: message || `Tool execution successful:\n\n${JSON.stringify(data, null, 2)}`
+        text: resultMessage || `Tool execution successful:\n\n${JSON.stringify(data, null, 2)}`
       }],
       isError: false,
       _meta: {
+        ...(windowId && { windowId }),
         toolName: this.name,
         result: data
       }
@@ -78,8 +97,13 @@ export abstract class BaseTool {
 
   /**
    * Helper method to create error tool result
+   * @param error - Error message or Error object
+   * @param meta - Optional metadata. For live stream correlation, include windowId.
+   *               System tools should use { windowId: 'system' }.
+   *
+   * NOTE: If debugging live stream issues, ensure windowId is set in meta.
    */
-  protected createErrorResult(error: string | Error, meta?: any): CallToolResult {
+  protected createErrorResult(error: string | Error, meta?: Record<string, any>): CallToolResult {
     const errorMessage = error instanceof Error ? error.message : error;
     return {
       content: [{
@@ -90,7 +114,7 @@ export abstract class BaseTool {
       _meta: {
         toolName: this.name,
         error: errorMessage,
-        ...meta
+        ...(meta || {})
       }
     };
   }

@@ -188,6 +188,7 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
       ],
       isError: false,
       _meta: {
+        windowId,
         sessionId: resolvedSessionId,
         pagination: {
           page: snapshot.page,
@@ -211,7 +212,10 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
     };
   }
 
-  private buildErrorResult(message: string, meta?: Record<string, unknown>): CallToolResult {
+  private buildErrorResult(
+    message: string,
+    meta: { windowId: string } & Record<string, unknown>
+  ): CallToolResult {
     return {
       content: [
         {

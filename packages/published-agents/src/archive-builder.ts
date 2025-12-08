@@ -21,7 +21,7 @@ export interface AgentArchiveMetadata {
   counts: {
     agents: number;
     browserProfiles: number;
-    containerProfiles: number;
+    terminalProfiles: number;
     desktopAppProfiles?: number;
     customTools: number;
     toolDirectoriesIncluded: boolean;
@@ -43,8 +43,8 @@ export interface AgentArchiveInput {
   agent: AgentConfig;
   /** Browser profiles to include */
   browserProfiles?: unknown[];
-  /** Container/terminal profiles to include */
-  containerProfiles?: unknown[];
+  /** Terminal profiles to include */
+  terminalProfiles?: unknown[];
   /** Desktop app profiles to include */
   desktopAppProfiles?: unknown[];
   /** Custom tools metadata to include */
@@ -61,8 +61,8 @@ export interface DefaultsArchiveInput {
   agents: unknown[];
   /** All browser profiles to include */
   browserProfiles: unknown[];
-  /** All container profiles to include */
-  containerProfiles: unknown[];
+  /** All terminal profiles to include */
+  terminalProfiles: unknown[];
   /** All custom tools to include */
   customTools: unknown[];
 }
@@ -118,7 +118,7 @@ export function generateArchiveFilename(name: string, timestamp: string, suffix 
  * - defaults/metadata.json
  * - defaults/agents/user-agents.json
  * - defaults/browsers/browser-profiles.json
- * - defaults/containers/container-profiles.json
+ * - defaults/terminals/terminal-profiles.json
  * - defaults/desktop-apps/desktop-app-profiles.json (optional)
  * - defaults/tools/custom-tools.json
  * - defaults/tools/directories/ (if custom tools have files)
@@ -127,7 +127,7 @@ export function buildSingleAgentArchive(input: AgentArchiveInput): AgentArchive 
   const {
     agent,
     browserProfiles = [],
-    containerProfiles = [],
+    terminalProfiles = [],
     desktopAppProfiles = [],
     customTools = [],
   } = input;
@@ -141,7 +141,7 @@ export function buildSingleAgentArchive(input: AgentArchiveInput): AgentArchive 
     counts: {
       agents: 1,
       browserProfiles: browserProfiles.length,
-      containerProfiles: containerProfiles.length,
+      terminalProfiles: terminalProfiles.length,
       desktopAppProfiles: desktopAppProfiles.length,
       customTools: customTools.length,
       toolDirectoriesIncluded: false,
@@ -158,7 +158,7 @@ export function buildSingleAgentArchive(input: AgentArchiveInput): AgentArchive 
   writeJson('defaults/metadata.json', metadata);
   writeJson('defaults/agents/user-agents.json', [serializeRecord(agent)]);
   writeJson('defaults/browsers/browser-profiles.json', serializeRecord(browserProfiles));
-  writeJson('defaults/containers/container-profiles.json', serializeRecord(containerProfiles));
+  writeJson('defaults/terminals/terminal-profiles.json', serializeRecord(terminalProfiles));
   writeJson('defaults/desktop-apps/desktop-app-profiles.json', serializeRecord(desktopAppProfiles));
   writeJson('defaults/tools/custom-tools.json', serializeRecord(customTools));
 
@@ -176,7 +176,7 @@ export function buildSingleAgentArchive(input: AgentArchiveInput): AgentArchive 
  * Build a ZIP archive containing all defaults (multiple agents)
  */
 export function buildDefaultsArchive(input: DefaultsArchiveInput): AgentArchive {
-  const { agents, browserProfiles, containerProfiles, customTools } = input;
+  const { agents, browserProfiles, terminalProfiles, customTools } = input;
 
   const now = new Date().toISOString();
 
@@ -185,7 +185,7 @@ export function buildDefaultsArchive(input: DefaultsArchiveInput): AgentArchive 
     counts: {
       agents: agents.length,
       browserProfiles: browserProfiles.length,
-      containerProfiles: containerProfiles.length,
+      terminalProfiles: terminalProfiles.length,
       customTools: customTools.length,
       toolDirectoriesIncluded: false,
     },
@@ -201,7 +201,7 @@ export function buildDefaultsArchive(input: DefaultsArchiveInput): AgentArchive 
   writeJson('defaults/metadata.json', metadata);
   writeJson('defaults/agents/user-agents.json', serializeRecord(agents));
   writeJson('defaults/browsers/browser-profiles.json', serializeRecord(browserProfiles));
-  writeJson('defaults/containers/container-profiles.json', serializeRecord(containerProfiles));
+  writeJson('defaults/terminals/terminal-profiles.json', serializeRecord(terminalProfiles));
   writeJson('defaults/tools/custom-tools.json', serializeRecord(customTools));
 
   const filename = generateArchiveFilename('aglit-defaults', now, '');
@@ -238,7 +238,7 @@ export function buildAgentArchive(published: PublishedAgent, toolsDir?: string):
   const archive = buildSingleAgentArchive({
     agent,
     browserProfiles: profiles.browserProfile ? [profiles.browserProfile] : [],
-    containerProfiles: profiles.terminalProfile ? [profiles.terminalProfile] : [],
+    terminalProfiles: profiles.terminalProfile ? [profiles.terminalProfile] : [],
     desktopAppProfiles: profiles.desktopAppProfile ? [profiles.desktopAppProfile] : [],
     customTools,
     zip,

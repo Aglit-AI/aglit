@@ -202,6 +202,7 @@ export class DebuggerListScriptsTool extends BaseBrowserTool {
       ],
       isError: false,
       _meta: {
+        windowId,
         action: 'debugger_list_scripts',
         totalScripts: totalCount,
         returnedScripts: scripts.length,

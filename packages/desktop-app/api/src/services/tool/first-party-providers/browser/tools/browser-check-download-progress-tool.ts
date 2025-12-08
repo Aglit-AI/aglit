@@ -121,7 +121,11 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
         content: [{ type: 'text', text: message }],
         isError,
         _meta: {
-          streamId: state.streamId,
+          // Use windowId as streamId for proof matching (matches browser live stream)
+          // Fall back to downloadStreamId if windowId not available (legacy downloads)
+          windowId: state.windowId || state.streamId,
+          streamId: state.windowId || state.streamId,
+          downloadStreamId: state.streamId,
           status: state.status,
           fileName: state.fileName,
           filePath: state.filePath,

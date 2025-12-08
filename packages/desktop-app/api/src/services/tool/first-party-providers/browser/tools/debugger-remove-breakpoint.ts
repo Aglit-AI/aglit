@@ -147,6 +147,7 @@ export class DebuggerRemoveBreakpointTool extends BaseBrowserTool {
       ],
       isError: false,
       _meta: {
+        windowId,
         action: 'debugger_breakpoint_removed',
         breakpointId: args.breakpointId,
         remainingCount: remainingBreakpoints.length,

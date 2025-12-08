@@ -57,6 +57,12 @@ export function supportsInteractMode(appId: string): boolean {
 export type LiveStreamDockPlacement = 'top' | 'side' | 'bottom';
 
 /**
+ * Start frame specification for jumping to a specific frame in the timeline.
+ * A timestamp (number, ms since epoch) to find the closest frame.
+ */
+export type StartFrameSpec = number;
+
+/**
  * Base props shared by all LiveStreamWindow components.
  * Individual window components extend this with stream-type-specific props.
  *
@@ -84,6 +90,11 @@ export interface LiveStreamWindowBaseProps {
   showControls?: boolean;
   /** Additional CSS classes */
   className?: string;
+  /**
+   * Start frame to display on mount (timestamp in ms since epoch).
+   * When provided, finds the closest frame to this timestamp instead of showing latest.
+   */
+  startFrame?: StartFrameSpec;
 }
 
 // ============================================================================

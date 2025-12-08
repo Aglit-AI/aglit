@@ -266,8 +266,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       const now = new Date();
 
       if (!history.has(sessionId)) {
-        // Create new session record
-        const streamId = `${sessionId}:browser:${windowId}`;
+        // Create new session record - streamId is just windowId (no legacy prefix)
         history.set(sessionId, {
           sessionId,
           profileId: browserProfileId,
@@ -277,7 +276,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           lastUrl: currentUrl,
           status: 'active' as const,
           windowId,
-          streamId,
+          streamId: windowId,
         });
         console.log(
           `📝 [BrowserAutomationService] Registered desktop session ${sessionId} with profile ${browserProfileId}`

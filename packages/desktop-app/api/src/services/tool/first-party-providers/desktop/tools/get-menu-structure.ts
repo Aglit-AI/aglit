@@ -217,10 +217,12 @@ export class DesktopMenuStructureTool extends BaseDesktopTool {
         }
       );
 
-      result.content?.push({
-        type: 'text',
-        text: JSON.stringify(payload, null, 2),
-      });
+      if (Array.isArray(result.content)) {
+        result.content.push({
+          type: 'text',
+          text: JSON.stringify(payload, null, 2),
+        });
+      }
 
       return result;
     } catch (error: any) {

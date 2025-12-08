@@ -43,6 +43,8 @@ export interface TerminalSecurityCardProps {
   disabledTooltip?: string;
   /** Theme variant */
   variant?: 'preview' | 'settings';
+  /** Whether to show "Terminal Profile:" prefix in title (default: true) */
+  showProfileTypePrefix?: boolean;
   /** Additional CSS class names */
   className?: string;
 }
@@ -66,6 +68,7 @@ export function TerminalSecurityCard({
   disabled = false,
   disabledTooltip,
   variant = 'preview',
+  showProfileTypePrefix = true,
   className = '',
 }: TerminalSecurityCardProps) {
 
@@ -82,11 +85,19 @@ export function TerminalSecurityCard({
     }`} />
   );
 
+  // Build title based on whether to show profile type prefix
+  const title = (() => {
+    if (showProfileTypePrefix) {
+      return safeName ? `Terminal Profile: ${safeName}` : 'Terminal Profile';
+    }
+    return safeName || 'Terminal Settings';
+  })();
+
   // Preview variant - read-only display
   if (variant === 'preview') {
     return (
       <SecuritySectionCard
-        title={safeName || 'Container Profile'}
+        title={title}
         description={safeDescription}
         icon={icon}
         variant="preview"

@@ -134,14 +134,14 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
   },
   container_profile_builder: {
     id: 'container_profile_builder',
-    label: 'Container Profile Builder',
+    label: 'Terminal Profile Builder',
     sessionContext: join([
-      '# Container Profile Builder Context',
-      'Use container builder tools to review command allowlists, filesystem mounts, environment variables, and metadata. Report the current posture, explain risks, and propose well-scoped updates or new profiles tailored to the requested runtime.',
+      '# Terminal Profile Builder Context',
+      'Use terminal profile builder tools to review command allowlists, filesystem mounts, environment variables, and metadata. Report the current posture, explain risks, and propose well-scoped updates or new profiles tailored to the requested runtime.',
       'Document onboarding steps, logging, and post-change validation (e.g., smoke tests, dry-run commands) so operators can verify the sandbox behaves as intended.',
     ]),
     defaultInitialMessage:
-      'Create a new read-only container profile that permits git, npm, and test runners.',
+      'Create a new read-only terminal profile that permits git, npm, and test runners.',
     examplePhraseTagFilter: 'container_profile_builder',
   },
   chat_builder: {

@@ -66,7 +66,7 @@ Use this to check what tasks remain before calling p1_system_finalize_task.`;
     const sessionId = context?.sessionId;
 
     if (!agentId || !sessionId) {
-      return this.createErrorResult('Missing agentId or sessionId in context');
+      return this.createErrorResult('Missing agentId or sessionId in context', { windowId: 'system' });
     }
 
     const statusFilter = args.statusFilter as string | undefined;
@@ -143,11 +143,12 @@ Use this to check what tasks remain before calling p1_system_finalize_task.`;
           summary,
           canFinalize: unresolvedTodos.length === 0,
         },
+        'system',
         `Todo List:\n${todoListText}${summaryText}${canFinalizeText}`
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Failed to view todos: ${errorMessage}`);
+      return this.createErrorResult(`Failed to view todos: ${errorMessage}`, { windowId: 'system' });
     }
   }
 

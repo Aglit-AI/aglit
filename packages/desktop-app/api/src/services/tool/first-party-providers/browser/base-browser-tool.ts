@@ -5,6 +5,7 @@ import type { BrowserToolMetadata } from '../../../core/browser/browser-automati
 import { BrowserService } from '../../../core/browser/browser-automation-service';
 import { DesktopService } from '../../../core/desktop-automation-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
+import { getWindowById } from '../../../core/window/jxa-window-management-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { buildDefaultToolReason } from '../../tool-reason';
@@ -480,7 +481,7 @@ export abstract class BaseBrowserTool extends BaseTool {
     if (result._meta && typeof result._meta === 'object') {
       sanitized = {
         ...sanitized,
-        _meta: this.removeScreenshotPaths(result._meta as Record<string, unknown>, false),
+        _meta: this.removeScreenshotPaths(result._meta as Record<string, unknown>, false) as typeof result._meta,
       };
     }
 
@@ -538,7 +539,7 @@ export abstract class BaseBrowserTool extends BaseTool {
       updatedResult = {
         ...updatedResult,
         _meta: {
-          ...updatedResult._meta,
+          ...updatedResult._meta!,
           capture: this.formatCaptureMeta(captureData),
         },
       };
@@ -610,7 +611,7 @@ export abstract class BaseBrowserTool extends BaseTool {
       }
 
       // Get appId and windowId from result metadata
-      const appId =
+      let appId =
         (result._meta && typeof (result._meta as any).appId === 'string'
           ? ((result._meta as any).appId as string)
           : undefined) ??
@@ -627,9 +628,32 @@ export abstract class BaseBrowserTool extends BaseTool {
           : undefined) ??
         (typeof args?.windowId === 'string' ? args.windowId : undefined);
 
-      if (!appId || !windowId) {
+      if (!windowId) {
+        console.log(`[BaseBrowserTool] Cannot start stream - missing windowId`);
+        return;
+      }
+
+      // If appId is missing but we have windowId, look it up from window management service
+      if (!appId) {
+        try {
+          const windowInfo = await getWindowById(windowId);
+          if (windowInfo?.appId) {
+            appId = windowInfo.appId;
+            console.log(
+              `[BaseBrowserTool] Looked up appId from windowId: ${windowId} -> ${appId}`
+            );
+          }
+        } catch (lookupError) {
+          console.warn(
+            `[BaseBrowserTool] Failed to look up appId for windowId ${windowId}:`,
+            lookupError
+          );
+        }
+      }
+
+      if (!appId) {
         console.log(
-          `[BaseBrowserTool] Cannot start stream - missing appId (${appId}) or windowId (${windowId})`
+          `[BaseBrowserTool] Cannot start stream - missing appId and could not look it up from windowId (${windowId})`
         );
         return;
       }
@@ -718,28 +742,9 @@ export abstract class BaseBrowserTool extends BaseTool {
         return;
       }
 
-      const activeSession = browserSessionId
-        ? this.browserService.getSessionForAgent(agentId, browserSessionId, windowId)
-        : undefined;
-      const hasDesktopSession =
-        !activeSession &&
-        typeof browserSessionId === 'string' &&
-        this.browserService.isOSASession(browserSessionId, agentId, windowId);
-
-      console.log(`🔍 [BaseBrowserTool] Session check:`, {
-        browserSessionId,
-        agentId,
-        windowId,
-        hasActiveSession: !!activeSession,
-        hasDesktopSession,
-      });
-
-      if (!activeSession && !hasDesktopSession) {
-        console.warn(
-          `⚠️ [BaseBrowserTool] Skipping stream annotation; no active session for windowId "${windowId}"`
-        );
-        return;
-      }
+      // Note: We no longer gate on activeSession/hasDesktopSession - always annotate
+      // The session check was too strict and prevented valid stream annotations
+      // when the browser session wasn't yet registered in browserService
 
       const baseMeta = (result._meta as Record<string, unknown> | undefined) ?? {};
 
@@ -769,8 +774,8 @@ export abstract class BaseBrowserTool extends BaseTool {
         return;
       }
 
-      // Get appId from result metadata - tools must set this, no window manager lookup (can return wrong app)
-      const appId =
+      // Get appId from result metadata first, fall back to window manager lookup
+      let appId =
         (result._meta && typeof (result._meta as any).appId === 'string'
           ? ((result._meta as any).appId as string)
           : undefined) ??
@@ -778,9 +783,27 @@ export abstract class BaseBrowserTool extends BaseTool {
           ? ((result.metadata as any).appId as string)
           : undefined);
 
+      // If appId is missing but we have windowId, look it up from window management service
+      if (!appId && windowId) {
+        try {
+          const windowInfo = await getWindowById(windowId);
+          if (windowInfo?.appId) {
+            appId = windowInfo.appId;
+            console.log(
+              `[BaseBrowserTool] Looked up appId from windowId for annotation: ${windowId} -> ${appId}`
+            );
+          }
+        } catch (lookupError) {
+          console.warn(
+            `[BaseBrowserTool] Failed to look up appId for windowId ${windowId}:`,
+            lookupError
+          );
+        }
+      }
+
       if (!appId) {
         console.warn(
-          '⚠️ [BaseBrowserTool] Skipping stream annotation - no appId in result metadata'
+          '⚠️ [BaseBrowserTool] Skipping stream annotation - no appId in result metadata and could not look up from windowId'
         );
         return;
       }

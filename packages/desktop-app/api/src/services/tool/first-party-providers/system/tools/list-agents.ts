@@ -98,10 +98,11 @@ export class ListAgentsTool extends BaseAgentBuilderTool {
 
       return this.createSuccessResult(
         result,
+        'system',
         `Found ${agents.length} agents:\n\n${JSON.stringify(result, null, 2)}`
       );
     } catch (error) {
-      return this.createErrorResult(`Failed to list agents: ${error}`);
+      return this.createErrorResult(`Failed to list agents: ${error}`, { windowId: 'system' });
     }
   }
 }

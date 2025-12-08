@@ -287,7 +287,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
           action: 'view_app',
           visualTarget: 'app',
           toolReason,
-          appIcon,
+          appIcon: appIcon ?? undefined,
         },
       };
     } catch (error: any) {

@@ -5,6 +5,7 @@ import { TerminalService } from '../../../../core/terminal/terminal-automation-s
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
+    buildSessionPath,
     createTextAssetEventMetadata,
     ensureTerminalSessionForFileOps,
     inferTextFormatFromPath,
@@ -404,5 +405,83 @@ Usage:
     const addedLines = added.map(line => `+${line}`);
     const body = [...removedLines, ...addedLines].join('\n');
     return body ? `${header}${body}` : `${header}(no changes)`;
+  }
+
+  /**
+   * Compute preview diff before execution for approval UI.
+   */
+  getToolPreview(
+    terminalService: TerminalService,
+    args: any,
+    sessionId?: string
+  ): { previewDiff: string } | null {
+    try {
+      if (!args?.file_path) {
+        return null;
+      }
+
+      const mode = args.mode === 'delete' || args.mode === 'insert_after' ? args.mode : 'replace';
+      // Content is required for replace and insert_after modes, but not for delete
+      if (mode !== 'delete' && !args?.content) {
+        return null;
+      }
+
+      const normalizedPath = normalizeInputPath(args.file_path);
+      if (!normalizedPath) return null;
+
+      // Build session path as fallback for relative path resolution
+      const sessionPath = sessionId ? buildSessionPath('root-agent', sessionId) : undefined;
+      const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, args.windowId, sessionPath);
+      if (!fs.existsSync(absolutePath)) return null;
+
+      const stats = fs.statSync(absolutePath);
+      if (stats.isDirectory()) return null;
+
+      const originalRaw = fs.readFileSync(absolutePath, 'utf8');
+      const normalizedOriginal = originalRaw.replace(/\r\n/g, '\n');
+      const originalLines = normalizedOriginal.length === 0 ? [] : normalizedOriginal.split('\n');
+      const totalLines = originalLines.length || 1;
+
+      const { startLine, endLine } = this.resolveLineRange(args, totalLines);
+      const startIndex = startLine - 1;
+      const endIndex = endLine - 1;
+
+      const workingLines = [...originalLines];
+      if (workingLines.length === 0) workingLines.push('');
+      if (endLine > workingLines.length) {
+        workingLines.push(...new Array(endLine - workingLines.length).fill(''));
+      }
+
+      const replaced = workingLines.slice(startIndex, endIndex + 1);
+
+      let removedForDiff: string[] = [];
+      let addedForDiff: string[] = [];
+
+      const replacementNormalized = (args.content ?? '').replace(/\r\n/g, '\n');
+      const replacementLines = replacementNormalized.length === 0 ? [] : replacementNormalized.split('\n');
+
+      if (mode === 'delete') {
+        removedForDiff = replaced;
+        addedForDiff = [];
+      } else if (mode === 'insert_after') {
+        removedForDiff = [];
+        addedForDiff = replacementLines;
+      } else {
+        removedForDiff = replaced;
+        addedForDiff = replacementLines;
+      }
+
+      const previewDiff = this.buildUnifiedDiff(
+        absolutePath,
+        mode === 'insert_after' ? endLine + 1 : startLine,
+        removedForDiff,
+        addedForDiff
+      );
+
+      return { previewDiff };
+    } catch (error) {
+      console.warn('[FileUpdateTool] Failed to compute preview diff:', error);
+      return null;
+    }
   }
 }

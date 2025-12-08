@@ -97,6 +97,17 @@ export class TerminalProfileService extends BaseProfileService<TerminalProfileRe
   private static readonly RESERVED_CATEGORIES = ['System'];
 
   /**
+   * Normalize categories to lowercase.
+   */
+  private normalizeCategories(categories?: string[]): string[] | undefined {
+    if (!Array.isArray(categories)) {
+      return undefined;
+    }
+    const normalized = categories.map(cat => cat.toLowerCase());
+    return normalized.length > 0 ? normalized : undefined;
+  }
+
+  /**
    * Strip reserved categories from a categories array.
    * Used to prevent user-created or imported profiles from using system-only categories.
    */
@@ -104,9 +115,9 @@ export class TerminalProfileService extends BaseProfileService<TerminalProfileRe
     if (!Array.isArray(categories)) {
       return undefined;
     }
-    const filtered = categories.filter(
-      cat => !TerminalProfileService.RESERVED_CATEGORIES.includes(cat)
-    );
+    const filtered = categories
+      .map(cat => cat.toLowerCase())
+      .filter(cat => !TerminalProfileService.RESERVED_CATEGORIES.map(r => r.toLowerCase()).includes(cat));
     return filtered.length > 0 ? filtered : undefined;
   }
 

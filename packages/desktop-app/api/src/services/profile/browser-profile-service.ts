@@ -149,11 +149,13 @@ export class BrowserProfileService extends BaseProfileService<BrowserProfileReso
       delete normalized.securitySettings.allowedOrigins;
     }
 
-    // Strip reserved categories unless explicitly preserving them (for managed profiles)
-    if (!options?.preserveReservedCategories && normalized.metadata?.categories) {
+    // Normalize categories: strip reserved categories for non-managed profiles, always lowercase
+    if (normalized.metadata?.categories) {
       normalized.metadata = {
         ...normalized.metadata,
-        categories: this.stripReservedCategories(normalized.metadata.categories),
+        categories: options?.preserveReservedCategories
+          ? this.normalizeCategories(normalized.metadata.categories)
+          : this.stripReservedCategories(normalized.metadata.categories),
       };
     }
 

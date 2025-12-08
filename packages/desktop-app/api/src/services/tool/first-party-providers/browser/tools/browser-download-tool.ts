@@ -115,6 +115,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       agentId,
       sessionId,
       browserType,
+      windowId,
     });
 
     // For OSA (native browser) sessions, trigger via AppleScript

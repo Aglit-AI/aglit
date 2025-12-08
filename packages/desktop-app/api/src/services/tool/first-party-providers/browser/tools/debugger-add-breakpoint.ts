@@ -208,6 +208,7 @@ export class DebuggerAddBreakpointTool extends BaseBrowserTool {
       ],
       isError: false,
       _meta: {
+        windowId,
         action: 'debugger_breakpoint_set',
         breakpointId: breakpoint.breakpointId,
         url: breakpoint.url,

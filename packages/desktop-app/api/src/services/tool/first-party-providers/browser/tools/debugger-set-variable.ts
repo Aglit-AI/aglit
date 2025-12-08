@@ -226,6 +226,7 @@ export class DebuggerSetVariableTool extends BaseBrowserTool {
       ],
       isError: false,
       _meta: {
+        windowId,
         action: 'debugger_set_variable',
         variableName: args.variableName,
         newValue: args.newValue,

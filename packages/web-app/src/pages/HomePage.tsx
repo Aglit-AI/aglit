@@ -54,7 +54,7 @@ function MarketingHomePage() {
       agents: ROOT_AGENT_CONTEXT_IDS.agentBuilder,
       tasks: ROOT_AGENT_CONTEXT_IDS.taskBuilder,
       browsers: ROOT_AGENT_CONTEXT_IDS.browserProfile,
-      containers: ROOT_AGENT_CONTEXT_IDS.containerProfile,
+      terminals: ROOT_AGENT_CONTEXT_IDS.terminalProfile,
     }),
     []
   );
@@ -650,7 +650,7 @@ function MarketingHomePage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => openBuilderChat(builderContextIds.containers)}
+                          onClick={() => openBuilderChat(builderContextIds.terminals)}
                           className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
                         >
                           <span className="flex items-center gap-3">

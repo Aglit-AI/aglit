@@ -201,7 +201,7 @@ IMPORTANT: The toolName goes at the TOP level, NOT inside parameters.`;
       const effectiveToolName = args.toolName || parameters.toolName;
 
       if (!effectiveToolName || typeof effectiveToolName !== 'string') {
-        return this.createErrorResult('toolName is required');
+        return this.createErrorResult('toolName is required', { windowId: 'system' });
       }
 
       // Support x_aglit_ai_tool_reason at top level OR inside parameters
@@ -238,7 +238,7 @@ IMPORTANT: The toolName goes at the TOP level, NOT inside parameters.`;
       // Return the verbatim response from the nested tool
       return result as CallToolResult;
     } catch (error: any) {
-      return this.createErrorResult(`Failed to execute tool: ${error.message || error}`);
+      return this.createErrorResult(`Failed to execute tool: ${error.message || error}`, { windowId: 'system' });
     }
   }
 }

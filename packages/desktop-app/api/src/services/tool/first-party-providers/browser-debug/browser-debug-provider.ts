@@ -161,6 +161,10 @@ export class BrowserDebugProvider {
 
       // Check if should run in background
       if (executionOptions.run_in_background) {
+        if (!args.windowId) {
+          throw new Error('Browser debug tools running in background require a windowId');
+        }
+
         const executeFunction = async () => {
           return await (tool as any).execute(toolArgsWithContext, executionContext);
         };
@@ -186,6 +190,7 @@ export class BrowserDebugProvider {
           ],
           isError: false,
           _meta: {
+            windowId: args.windowId,
             backgroundExecution: execution,
             executionId: execution.id,
           },

@@ -58,6 +58,9 @@ export function applyTerminalReasonMetadata(
   // Resolve windowId from context or existing meta
   const windowId = context?.windowId ?? (existingMeta.windowId as string | undefined);
 
+  // streamId is the same as windowId for terminal streams
+  const streamId = windowId;
+
   result._meta = {
     ...existingMeta,
     action: existingAction,
@@ -67,6 +70,7 @@ export function applyTerminalReasonMetadata(
     toolId: context?.toolId ?? existingMeta.toolId,
     appId: 'terminal',
     windowId,
+    streamId,
   } as CallToolResult['_meta'];
 
   const metadataRecord =
@@ -77,6 +81,7 @@ export function applyTerminalReasonMetadata(
   metadataRecord.appId = 'terminal';
   if (windowId) {
     metadataRecord.windowId = windowId;
+    metadataRecord.streamId = windowId; // streamId is the same as windowId for terminal streams
   }
   result.metadata = metadataRecord;
 

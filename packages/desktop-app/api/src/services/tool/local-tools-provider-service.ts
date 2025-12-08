@@ -170,12 +170,13 @@ export async function truncateToolOutput(
   const fullPath = storageManager.getFullFilePath([storagePath], { ensureDirectory: false });
 
   // Extract text content and truncate at the end
-  const textContent = result.content
+  const contentArray = Array.isArray(result.content) ? result.content : [];
+  const textContent = contentArray
     .filter((c: any) => c.type === 'text')
     .map((c: any) => c.text)
     .join('\n\n');
 
-  const nonTextContent = result.content.filter((c: any) => c.type !== 'text');
+  const nonTextContent = contentArray.filter((c: any) => c.type !== 'text');
   const preservedContent = nonTextContent.slice(0, 5); // keep a few non-text entries (screenshots, etc.)
 
   // Keep first ~3900 chars, leave room for truncation notice
@@ -391,6 +392,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
   getOAuthProviderIdForTool(): string | undefined {
     return undefined;
+  }
+
+  async getToolPreview(_toolName: string, _args: Record<string, any>): Promise<Record<string, any> | null> {
+    // Local/custom tools don't support preview metadata
+    return null;
   }
 
   public toProviderTool(record: CustomToolApiModel): ProviderTool {

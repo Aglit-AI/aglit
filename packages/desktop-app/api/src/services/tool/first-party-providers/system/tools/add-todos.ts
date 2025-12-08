@@ -69,12 +69,12 @@ The todos are visible to the user and must all be marked as done (with proof) or
     const sessionId = context?.sessionId;
 
     if (!agentId || !sessionId) {
-      return this.createErrorResult('Missing agentId or sessionId in context');
+      return this.createErrorResult('Missing agentId or sessionId in context', { windowId: 'system' });
     }
 
     const items = args.items;
     if (!Array.isArray(items) || items.length === 0) {
-      return this.createErrorResult('items must be a non-empty array of strings');
+      return this.createErrorResult('items must be a non-empty array of strings', { windowId: 'system' });
     }
 
     // Filter and validate items
@@ -84,7 +84,7 @@ The todos are visible to the user and must all be marked as done (with proof) or
       .filter(item => item.length > 0);
 
     if (validItems.length === 0) {
-      return this.createErrorResult('No valid todo items provided');
+      return this.createErrorResult('No valid todo items provided', { windowId: 'system' });
     }
 
     try {
@@ -112,11 +112,12 @@ The todos are visible to the user and must all be marked as done (with proof) or
           addedItems: addedItems.map(i => ({ id: i.id, content: i.content })),
           summary,
         },
+        'system',
         `Added ${addedItems.length} todo(s):\n${addedList}\n\nTotal todos: ${summary.total} (${summary.pending} pending, ${summary.inProgress} in progress, ${summary.completed} completed, ${summary.cancelled} cancelled)`
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Failed to add todos: ${errorMessage}`);
+      return this.createErrorResult(`Failed to add todos: ${errorMessage}`, { windowId: 'system' });
     }
   }
 }

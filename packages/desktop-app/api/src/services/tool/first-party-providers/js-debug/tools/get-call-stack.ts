@@ -38,11 +38,15 @@ export class GetJsDebugCallStackTool extends BaseJsDebugTool {
       )
       .join('\n');
 
+    // Use the first frame's URL/file path as windowId for stream correlation
+    const filePath = frames[0]?.url || 'js-debug';
     return {
       content: [{ type: 'text', text: formatted }],
       isError: false,
       _meta: {
         toolName: this.name,
+        windowId: filePath,
+        appId: 'file',
         result: frames,
       },
     };

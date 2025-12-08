@@ -536,6 +536,8 @@ interface ChatTimelineProps {
   isAgentModeEnabled?: boolean;
   /** Callback to toggle agent mode - shows warning dialog when enabling */
   onToggleAgentMode?: () => void;
+  /** Counter that increments when user sends a message - triggers scroll to bottom */
+  userMessageSentCounter?: number;
 }
 
 type AssistantChainMessage = SessionConversation['messages'][number] & {
@@ -2129,6 +2131,7 @@ export const ChatTimeline = memo(function ChatTimeline({
   resolveStreamById,
   isAgentModeEnabled,
   onToggleAgentMode,
+  userMessageSentCounter,
 }: ChatTimelineProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const updateIsAtBottomRef = useRef<() => void>(() => {});
@@ -2621,6 +2624,27 @@ export const ChatTimeline = memo(function ChatTimeline({
     return () => cancelAnimationFrame(raf);
   }, [isDialogOpen, displayItems.length, scrollToTimelineEnd]);
 
+  // Scroll to bottom when user sends a message (triggered by counter increment)
+  useEffect(() => {
+    if (userMessageSentCounter === undefined || userMessageSentCounter === 0) {
+      return;
+    }
+
+    if (!scrollContainerRef.current) {
+      return;
+    }
+
+    // Use multiple RAF frames to ensure DOM has updated with the new message
+    const raf = requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        setIsAtBottom(true);
+        scrollToTimelineEnd('smooth');
+      });
+    });
+
+    return () => cancelAnimationFrame(raf);
+  }, [userMessageSentCounter, scrollToTimelineEnd]);
+
   const renderSingleTool = (
     execution: ToolExecutionRecord,
     toolKey: string,
@@ -3046,10 +3070,13 @@ export const ChatTimeline = memo(function ChatTimeline({
             latestAssistantMessage as AssistantChainMessage
           )
       );
-      const isFinalized = Boolean((messageData as any)?.finalized);
-      // Only truncate if session is still running and it's the latest message
-      // Never truncate finalized messages or completed sessions
-      const shouldTruncate = !isFinalized && isLatest && isSessionActive && isLastTimelineEntry;
+      // messageType === 'message' means this is the final answer from p1_system_finalize_task
+      const isFinalAnswer = (messageData as any)?.messageType === 'message';
+      // Truncate all assistant "thought" messages to one line in chat history
+      // EXCEPT: the final answer (messageType === 'message') shows full text
+      // EXCEPT: during active session, the latest streaming message expands
+      const isActivelyStreaming = isLatest && isSessionActive && isLastTimelineEntry;
+      const shouldTruncate = isAssistant && !isFinalAnswer && !isActivelyStreaming;
 
       return (
         <MessageItem

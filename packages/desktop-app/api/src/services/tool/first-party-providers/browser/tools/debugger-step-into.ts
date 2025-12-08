@@ -151,6 +151,7 @@ export class DebuggerStepIntoTool extends BaseBrowserTool {
       ],
       isError: false,
       _meta: {
+        windowId,
         action: 'debugger_step',
         stepType: 'into',
         debugState: newState,

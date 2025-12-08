@@ -195,7 +195,7 @@ IMPORTANT: Each tool object needs toolName and parameters. The tools array goes 
       const { tools } = args;
 
       if (!Array.isArray(tools) || tools.length === 0) {
-        return this.createErrorResult('tools array is required and must not be empty');
+        return this.createErrorResult('tools array is required and must not be empty', { windowId: 'system' });
       }
 
       const sessionId = context?.sessionId || `execute-tools-${Date.now()}`;
@@ -274,10 +274,11 @@ IMPORTANT: Each tool object needs toolName and parameters. The tools array goes 
 
       return this.createSuccessResult(
         { results, successCount, errorCount },
+        'system',
         `Executed ${results.length} tools: ${successCount} succeeded, ${errorCount} failed`
       );
     } catch (error: any) {
-      return this.createErrorResult(`Failed to execute tools: ${error.message || error}`);
+      return this.createErrorResult(`Failed to execute tools: ${error.message || error}`, { windowId: 'system' });
     }
   }
 }

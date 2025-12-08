@@ -149,6 +149,7 @@ export class DebuggerStepOutTool extends BaseBrowserTool {
       ],
       isError: false,
       _meta: {
+        windowId,
         action: 'debugger_step',
         stepType: 'out',
         debugState: newState,

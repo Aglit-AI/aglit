@@ -6,8 +6,18 @@
 //   GoogleGmailMessage,
 // } from './tool-types';
 
-// Re-export MCP types from the official SDK first
-export type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+// Re-export MCP types from the official SDK
+export type { CallToolResult as MCPCallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult as MCPCallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { ToolResultMeta } from './tool-types';
+
+/**
+ * Extended CallToolResult that enforces ToolResultMeta structure for _meta.
+ * This ensures all tools provide required fields like windowId.
+ */
+export interface CallToolResult extends Omit<MCPCallToolResult, '_meta'> {
+  _meta?: ToolResultMeta;
+}
 
 // Base response interface
 export interface ApiResponse<T = unknown> {
