@@ -84,6 +84,13 @@ id = "dec161853df14bf9845976e24d824604"
 binding = "EMAIL_TO_USER_ID"
 id = "a3b06746c2b44d8b88d8b332e29cd792"
 
+# Push notification device tokens
+# Keys: push-device:{userId}:{deviceId} -> RegisteredPushDevice
+# Keys: push-devices:{userId} -> string[] (list of device IDs for user)
+[[kv_namespaces]]
+binding = "PUSH_DEVICES"
+id = "f32cf82978244297becfaa91f60f542b"
+
 # Enable observability logs
 [observability]
 enabled = true

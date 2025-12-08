@@ -2572,6 +2572,11 @@ export function useChatDialogController({
         // The tool executes in the background and results will appear in the session.
         // Previously we waited for paused_action_resolved SSE event, but after app restart
         // the session isn't in the active registry so the event never arrives.
+        //
+        // Set loading=true BEFORE clearing pendingToolApproval to maintain continuous
+        // UI active state (stop button visible) through the approval->execution transition.
+        setLoading(true);
+        sessionEndedRef.current = false;
         setApprovingToolId(null);
         setRejectingToolId(null);
         setPendingToolApproval(prev => (prev && prev.id === toolExecutionId ? null : prev));
@@ -2903,6 +2908,14 @@ export function useChatDialogController({
         if (!event.data || typeof event.data !== 'object') {
           return;
         }
+
+        // A tool starting means the session is actively running - reset sessionEndedRef
+        // to ensure UI stays in active state (stop button visible, etc.)
+        if (sessionEndedRef.current) {
+          sessionEndedRef.current = false;
+          setLoading(true);
+        }
+
         const toolData = event.data as ToolStreamPayload & {
           id?: string;
           timestamp?: string | number;
@@ -3093,15 +3106,18 @@ export function useChatDialogController({
             },
           ]);
         }
+        // If we receive a paused_action_created event, the session is actively running
+        // even if sessionEndedRef was set (perhaps due to a premature session_stop event
+        // during approval transitions). Reset the flag and process the event.
         if (sessionEndedRef.current) {
           console.log(
-            '⏭️ [ChatDialogController] Ignoring paused_action_created after session ended:',
+            '🔄 [ChatDialogController] Received paused_action_created - resetting sessionEndedRef:',
             {
               actionId: pausedAction.id,
               sessionId: trackedSessionId,
             }
           );
-          return;
+          sessionEndedRef.current = false;
         }
         // Check if agent mode (autoApproveTools) is enabled - skip notifications if so
         const isAgentModeEnabled = currentSession?.sessionContext?.autoApproveTools === true;
@@ -3255,10 +3271,31 @@ export function useChatDialogController({
               },
             ]);
           }
+
+          // When a tool is approved, set loading=true to maintain the active UI state
+          // (stop button visible) until tool execution completes. This prevents a brief
+          // gap where all active flags are false between approval and tool output.
+          // Also reset sessionEndedRef since the session is continuing after approval.
+          if (resolvedStatus === 'approved') {
+            setLoading(true);
+            sessionEndedRef.current = false;
+          }
+
+          // Update the pending approval status before clearing it.
+          // This ensures the sticky approval in ChatDialog sees the resolved status
+          // and clears properly (it only clears when status !== 'pending').
+          setPendingToolApproval(prev =>
+            prev && prev.id === toolExecutionId
+              ? { ...prev, status: resolvedStatus as 'approved' | 'rejected' }
+              : prev
+          );
         }
 
-        setPendingToolApproval(null);
-        setApprovingToolId(null);
+        // Clear after a microtask to ensure the status update renders first
+        queueMicrotask(() => {
+          setPendingToolApproval(null);
+          setApprovingToolId(null);
+        });
         if (ENABLE_SESSION_DEBUG_LOGS) {
           sessionDebugLog('✅ [ChatDialogController] Cleared pendingToolApproval state');
         }

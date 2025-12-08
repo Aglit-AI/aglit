@@ -3564,16 +3564,18 @@ export class AgentManagementService {
       return;
     }
 
-    const userEmail = await this.getCurrentUserEmail();
-    console.log(`🔔 [AgentManagementService] User email for notification: ${userEmail || 'none'}`);
-    if (!userEmail) {
-      console.log('🔔 [AgentManagementService] No user email available for push notification');
+    const accessToken = await this.getCurrentUserAccessToken();
+    console.log(
+      `🔔 [AgentManagementService] Access token for notification: ${accessToken ? 'present' : 'none'}`
+    );
+    if (!accessToken) {
+      console.log('🔔 [AgentManagementService] No access token available for push notification');
       return;
     }
 
     try {
       const results = await this.pushNotificationService.sendSessionCompletedNotification(
-        userEmail,
+        accessToken,
         agentId,
         agentName,
         sessionId,
@@ -3611,16 +3613,16 @@ export class AgentManagementService {
       return;
     }
 
-    // Get the current user's email from the user information service
-    const userEmail = await this.getCurrentUserEmail();
-    if (!userEmail) {
-      verboseLog('🔔 [AgentManagementService] No user email available for push notification');
+    // Get the current user's access token
+    const accessToken = await this.getCurrentUserAccessToken();
+    if (!accessToken) {
+      verboseLog('🔔 [AgentManagementService] No access token available for push notification');
       return;
     }
 
     try {
       const results = await this.pushNotificationService.sendToolApprovalNotification(
-        userEmail,
+        accessToken,
         agentId,
         agentName,
         sessionId,
@@ -3657,6 +3659,24 @@ export class AgentManagementService {
       return null;
     } catch (error) {
       verboseLog('⚠️ [AgentManagementService] Failed to get current user email:', error);
+      return null;
+    }
+  }
+
+  private async getCurrentUserAccessToken(): Promise<string | null> {
+    try {
+      // OAuth sessions are stored under 'oauth' namespace with 'sessions' key
+      const sessions = await this.storageManager.get<any>('oauth', 'sessions');
+      if (sessions?.userSessions) {
+        const sessionValues = Object.values(sessions.userSessions) as any[];
+        const activeSession = sessionValues.find(s => s?.session?.isActive);
+        if (activeSession?.tokens?.accessToken) {
+          return activeSession.tokens.accessToken;
+        }
+      }
+      return null;
+    } catch (error) {
+      verboseLog('⚠️ [AgentManagementService] Failed to get current user access token:', error);
       return null;
     }
   }

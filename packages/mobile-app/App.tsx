@@ -158,9 +158,32 @@ const isTablet = () => {
   return screenDiagonalInches >= 7; // Consider devices with >= 7" diagonal as tablets
 };
 
+// Simple remote diagnostic logger for debugging push notifications in production
+async function logPushDiagnostic(stage: string, data?: Record<string, unknown>): Promise<void> {
+  try {
+    await fetch(`${API_BASE_URL}/users/me/push/diagnostic`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        stage,
+        ...data,
+        platform: Platform.OS,
+        osVersion: Platform.Version?.toString() ?? 'unknown',
+        appVersion: APP_VERSION,
+        timestamp: Date.now(),
+      }),
+    });
+  } catch {
+    // Silently fail
+  }
+}
+
 // Push notification registration helpers (iOS + Android)
 async function registerForPushNotificationsAsync(): Promise<PushRegistration | null> {
+  await logPushDiagnostic('fn_start');
+
   if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
+    await logPushDiagnostic('platform_unsupported', { detectedPlatform: Platform.OS });
     console.log(
       `[PushNotifications] Platform ${Platform.OS} does not support native tokens in this build`
     );
@@ -168,25 +191,38 @@ async function registerForPushNotificationsAsync(): Promise<PushRegistration | n
   }
 
   try {
+    await logPushDiagnostic('checking_permissions');
     const { status: existingStatus, canAskAgain } = await Notifications.getPermissionsAsync();
+    await logPushDiagnostic('got_existing_status', { existingStatus, canAskAgain });
     let finalStatus = existingStatus;
 
     if (existingStatus !== 'granted') {
       if (canAskAgain !== false) {
+        await logPushDiagnostic('requesting_permission');
         const { status } = await Notifications.requestPermissionsAsync();
         finalStatus = status;
+        await logPushDiagnostic('permission_result', { finalStatus });
+      } else {
+        await logPushDiagnostic('cannot_ask_again');
       }
     }
 
     if (finalStatus !== 'granted') {
+      await logPushDiagnostic('permission_denied', { finalStatus });
       console.log('[PushNotifications] Permission not granted');
       return null;
     }
 
+    await logPushDiagnostic('getting_device_token');
     const tokenData = await Notifications.getDevicePushTokenAsync();
+    await logPushDiagnostic('got_token_data', {
+      hasData: !!tokenData?.data,
+      dataType: typeof tokenData?.data,
+    });
     const token = typeof tokenData?.data === 'string' ? tokenData.data : null;
 
     if (!token) {
+      await logPushDiagnostic('token_empty');
       console.warn('[PushNotifications] Native push API returned an empty token');
       return null;
     }
@@ -194,9 +230,13 @@ async function registerForPushNotificationsAsync(): Promise<PushRegistration | n
     const platform = Platform.OS === 'ios' ? 'ios' : 'android';
     const service: PushRegistration['service'] = platform === 'ios' ? 'apns' : 'fcm';
 
+    await logPushDiagnostic('token_success', { tokenLength: token.length, platform, service });
     console.log('[PushNotifications] Got native push token:', token);
     return { token, platform, service };
   } catch (error) {
+    await logPushDiagnostic('exception', {
+      error: error instanceof Error ? error.message : String(error),
+    });
     console.error('[PushNotifications] Failed to get push token:', error);
     return null;
   }
@@ -2844,6 +2884,14 @@ true;
         const list = Array.isArray(data?.conversations)
           ? (data.conversations as ConversationSummary[])
           : [];
+
+        // Sort by lastActivity descending (most recent first) to match desktop behavior
+        list.sort((a, b) => {
+          const aTime = new Date(a.lastActivity).getTime();
+          const bTime = new Date(b.lastActivity).getTime();
+          return bTime - aTime;
+        });
+
         const totalCount =
           typeof data?.totalCount === 'number'
             ? data.totalCount
