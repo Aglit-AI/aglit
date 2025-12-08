@@ -319,9 +319,12 @@ export class PushNotificationService {
    *
    * In dev mode on macOS, uses xcrun simctl push to send to booted simulators
    * instead of the APNs relay (which requires real device tokens).
+   *
+   * In production, calls the cloud /me/push/send endpoint which authenticates
+   * via access token, reads device tokens from KV storage, and sends via APNs.
    */
   async sendToUser(
-    userEmail: string,
+    accessToken: string,
     payload: PushNotificationPayload
   ): Promise<PushNotificationDeliveryResult[]> {
     const results: PushNotificationDeliveryResult[] = [];
@@ -354,143 +357,65 @@ export class PushNotificationService {
       return results;
     }
 
-    // Production mode: send to registered devices via APNs relay
-    const devices = await this.getUserDevices(userEmail);
-
-    if (devices.length === 0) {
-      console.log(`🔔 [PushNotificationService] No devices registered for user: ${userEmail}`);
-      return results;
-    }
-
-    console.log(
-      `🔔 [PushNotificationService] Sending notification to ${devices.length} devices for user: ${userEmail}`
-    );
-
-    for (const device of devices) {
-      const result = await this.sendToDevice(device, payload);
-      results.push(result);
-    }
-
-    return results;
-  }
-
-  /**
-   * Send a push notification to a specific device via the APNs relay
-   */
-  private async sendToDevice(
-    device: RegisteredPushDevice,
-    payload: PushNotificationPayload
-  ): Promise<PushNotificationDeliveryResult> {
-    const timestamp = new Date().toISOString();
-
-    // Only iOS devices are supported for native APNs
-    if (device.platform !== 'ios') {
-      console.log(
-        `🔔 [PushNotificationService] Skipping non-iOS device ${device.deviceId} (platform: ${device.platform})`
-      );
-      return {
-        deviceId: device.deviceId,
-        success: false,
-        error: 'Only iOS devices are supported',
-        timestamp,
-      };
-    }
-
-    // In production, skip simulator/invalid tokens - they will never work with real APNs
-    // In dev mode, we use simctl push instead (handled in sendToUser)
-    if (!isDevMode() && !isValidApnsToken(device.pushToken)) {
-      console.log(
-        `🔔 [PushNotificationService] Skipping invalid/simulator token for device ${device.deviceId}: ${device.pushToken.substring(0, 20)}...`
-      );
-      return {
-        deviceId: device.deviceId,
-        success: false,
-        error: 'Invalid or simulator token - not sending to APNs',
-        timestamp,
-      };
-    }
-
+    // Production mode: call cloud API to send to registered devices
+    // Device tokens are now stored in Cloudflare KV, not locally
+    // The cloud API authenticates the user via access token
     try {
-      // Use dedicated push relay URL if set, otherwise fall back to production.
-      // APNs requires HTTP/2 which wrangler dev doesn't support, so we always
-      // use the deployed worker for push notifications.
       const config = getRemoteInfraConfig();
-      const pushRelayBaseUrl =
+      const pushSendBaseUrl =
         process.env.AGLIT_PUSH_RELAY_URL ||
         (config.managementApiUrl.includes('localhost')
           ? 'https://app.aglit.ai/api'
           : config.managementApiUrl);
-      const relayUrl = `${pushRelayBaseUrl}/push/relay`;
+      const sendUrl = `${pushSendBaseUrl}/users/me/push/send`;
 
-      console.log(
-        `🔔 [PushNotificationService] Sending notification to device ${device.deviceId} via ${relayUrl}`
-      );
+      console.log(`🔔 [PushNotificationService] Sending notification via ${sendUrl}`);
 
-      const response = await fetch(relayUrl, {
+      const response = await fetch(sendUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
         },
-        body: JSON.stringify({
-          // APNs device token
-          deviceToken: device.pushToken,
-          // Notification content
-          title: payload.title,
-          body: payload.body,
-          // Custom data payload for the app
-          data: {
-            ...payload.data,
-            type: payload.type,
-          },
-        }),
+        body: JSON.stringify({ payload }),
       });
 
       if (!response.ok) {
         const errorBody = await response.json().catch(() => ({}));
         const errorMessage = (errorBody as { error?: string }).error || `HTTP ${response.status}`;
-
-        // Handle specific APNs errors
-        if (response.status === 410) {
-          // Device token is no longer valid - mark device as expired
-          console.log(
-            `🔔 [PushNotificationService] Device token expired, marking device as expired: ${device.deviceId}`
-          );
-          await this.storageManager.put(STORAGE_NAMESPACE, device.deviceId, {
-            ...device,
-            status: 'expired',
-            updatedAt: timestamp,
-          });
-        }
-
         throw new Error(errorMessage);
       }
 
-      // Update last notification timestamp
-      await this.storageManager.put(STORAGE_NAMESPACE, device.deviceId, {
-        ...device,
-        lastNotificationAt: timestamp,
-        updatedAt: timestamp,
-      });
-
-      console.log(`✅ [PushNotificationService] Notification sent to device ${device.deviceId}`);
-
-      return {
-        deviceId: device.deviceId,
-        success: true,
-        timestamp,
+      const responseData = (await response.json()) as {
+        success: boolean;
+        sent: number;
+        results: Array<{ deviceId: string; success: boolean; error?: string }>;
       };
+
+      console.log(`✅ [PushNotificationService] Cloud API sent ${responseData.sent} notifications`);
+
+      // Convert cloud response to our result format
+      for (const result of responseData.results) {
+        results.push({
+          deviceId: result.deviceId,
+          success: result.success,
+          error: result.error,
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      return results;
     } catch (error) {
-      console.error(
-        `❌ [PushNotificationService] Failed to send notification to device ${device.deviceId}:`,
-        error
-      );
+      console.error(`❌ [PushNotificationService] Failed to send notifications:`, error);
 
-      return {
-        deviceId: device.deviceId,
-        success: false,
-        error: error instanceof Error ? error.message : 'Unknown error',
-        timestamp,
-      };
+      return [
+        {
+          deviceId: 'cloud-api',
+          success: false,
+          error: error instanceof Error ? error.message : 'Unknown error',
+          timestamp: new Date().toISOString(),
+        },
+      ];
     }
   }
 
@@ -498,7 +423,7 @@ export class PushNotificationService {
    * Send a tool approval notification
    */
   async sendToolApprovalNotification(
-    userEmail: string,
+    accessToken: string,
     agentId: string,
     agentName: string,
     sessionId: string,
@@ -526,7 +451,7 @@ export class PushNotificationService {
       },
     };
 
-    return this.sendToUser(userEmail, payload);
+    return this.sendToUser(accessToken, payload);
   }
 
   /**
@@ -536,7 +461,7 @@ export class PushNotificationService {
    * Body: The final answer from finalize_task
    */
   async sendSessionCompletedNotification(
-    userEmail: string,
+    accessToken: string,
     agentId: string,
     agentName: string,
     sessionId: string,
@@ -570,14 +495,14 @@ export class PushNotificationService {
       },
     };
 
-    return this.sendToUser(userEmail, payload);
+    return this.sendToUser(accessToken, payload);
   }
 
   /**
    * Send a session error notification
    */
   async sendSessionErrorNotification(
-    userEmail: string,
+    accessToken: string,
     agentId: string,
     agentName: string,
     sessionId: string,
@@ -595,7 +520,7 @@ export class PushNotificationService {
       },
     };
 
-    return this.sendToUser(userEmail, payload);
+    return this.sendToUser(accessToken, payload);
   }
 
   /**

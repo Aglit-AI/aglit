@@ -5,48 +5,48 @@
  * Uses CGWindowListCopyWindowInfo for efficient window enumeration.
  */
 
-import * as fsPromises from 'node:fs/promises';
-import * as fsSync from 'node:fs';
 import { execFile, execSync } from 'child_process';
-import { promisify } from 'util';
-import * as path from 'path';
+import * as fsSync from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
 import * as os from 'os';
+import * as path from 'path';
 import { singleton } from 'tsyringe';
+import { promisify } from 'util';
 
 import {
-  IWindowManagementService,
+  ApplicationWindowInfo,
   EnumeratedWindow,
+  IWindowManagementService,
+  RunningApplicationInfo,
   WindowFilter,
   WindowIdentity,
-  ApplicationWindowInfo,
-  RunningApplicationInfo,
 } from './window-management-interface';
 
 // Re-export types for backwards compatibility
 export type {
+  ApplicationWindowInfo,
   EnumeratedWindow,
+  RunningApplicationInfo,
   WindowFilter,
   WindowIdentity,
-  ApplicationWindowInfo,
-  RunningApplicationInfo,
 } from './window-management-interface';
 
 // Re-export tool category icons from @aglit-ai/types
 // This centralizes all icon management (native app icons + tool category icons)
 export {
-  TOOL_ICON_BROWSER,
-  TOOL_ICON_TERMINAL,
-  TOOL_ICON_DESKTOP,
-  TOOL_ICON_FILE,
-  TOOL_ICON_APP,
-  TOOL_ICON_SYSTEM,
-  TOOL_ICON_IMAGE,
-  TOOL_ICON_DEBUGGER,
-  TOOL_ICON_ASSET,
-  TOOL_ICON_CODE_DEBUGGER,
-  TOOL_CATEGORY_ICONS,
   deriveToolIcon,
   resolveToolIcon,
+  TOOL_CATEGORY_ICONS,
+  TOOL_ICON_APP,
+  TOOL_ICON_ASSET,
+  TOOL_ICON_BROWSER,
+  TOOL_ICON_CODE_DEBUGGER,
+  TOOL_ICON_DEBUGGER,
+  TOOL_ICON_DESKTOP,
+  TOOL_ICON_FILE,
+  TOOL_ICON_IMAGE,
+  TOOL_ICON_SYSTEM,
+  TOOL_ICON_TERMINAL,
 } from '@aglit-ai/types';
 
 const execFileAsync = promisify(execFile);
@@ -270,9 +270,6 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
       const execTime = performance.now() - execStart;
 
       const parsed = stdout.trim().length ? (JSON.parse(stdout) as EnumeratedWindow[]) : [];
-      console.log(
-        `✅ [WindowManagementService] JXA enumeration returned ${parsed.length} windows (exec: ${execTime.toFixed(2)}ms, total: ${Date.now() - startTime}ms)`
-      );
       windowCache.set(filterKey, { timestamp: Date.now(), data: parsed });
       return parsed;
     } catch (error: any) {

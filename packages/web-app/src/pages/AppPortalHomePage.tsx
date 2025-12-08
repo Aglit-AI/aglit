@@ -369,6 +369,7 @@ export function AppPortalHomePage() {
         }
 
         const data = await response.json();
+
         const summaries: ConversationSummary[] = Array.isArray(data?.conversations)
           ? data.conversations.map((conversation: any) => ({
               id: conversation.id,
@@ -379,6 +380,13 @@ export function AppPortalHomePage() {
               lastActivity: conversation.lastActivity ?? new Date().toISOString(),
             }))
           : [];
+
+        // Sort by lastActivity descending (most recent first) to match desktop behavior
+        summaries.sort((a, b) => {
+          const aTime = new Date(a.lastActivity).getTime();
+          const bTime = new Date(b.lastActivity).getTime();
+          return bTime - aTime;
+        });
 
         const totalCount =
           typeof data?.totalCount === 'number'

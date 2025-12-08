@@ -8,8 +8,11 @@
 import {
   CreateUserWithOAuthRequest,
   CreateUserWithOAuthResponse,
+  DeviceRegistrationRequest,
   EnterpriseSeatRecord,
   PublishableAgentInfo,
+  PushNotificationPayload,
+  RegisteredPushDevice,
   UpdateUserRequest,
   User,
   validateAgentInfo,
@@ -59,6 +62,7 @@ interface Env {
   USER_TUNNELS: KVNamespace;
   USER_SESSIONS: KVNamespace;
   SUBSCRIPTION_REGISTRY: KVNamespace;
+  PUSH_DEVICES: KVNamespace;
   ENTERPRISE_SEATS?: KVNamespace;
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
@@ -75,6 +79,11 @@ interface Env {
   STRIPE_BUSINESS_PRICE_ID: string;
   STRIPE_ENTERPRISE_PRICE_ID: string;
   STRIPE_WEBHOOK_SECRET: string;
+  // APNs Push Notification configuration
+  APNS_KEY: string;
+  APNS_KEY_ID: string;
+  APNS_TEAM_ID: string;
+  APNS_USE_SANDBOX?: string;
 }
 
 // Create Hono app with type safety
@@ -125,6 +134,193 @@ const AGENT_FILENAME_HEADER = 'x-aglit-agent-filename';
 // Loaded from env (APPLE_BUNDLE_ID in worker env), falls back to production value
 const getAppleMobileBundleId = (env: Env): string => env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
 
+// =============================================================================
+// PUSH NOTIFICATION HELPERS
+// =============================================================================
+
+// KV key prefixes for push device storage
+const PUSH_DEVICE_PREFIX = 'push-device:'; // {userId}:{deviceId} -> RegisteredPushDevice
+const PUSH_USER_DEVICES_PREFIX = 'push-user-devices:'; // {userId} -> string[] (device IDs)
+const PUSH_TOKEN_TO_DEVICE_PREFIX = 'push-token:'; // {tokenHash} -> {userId}:{deviceId}
+
+/**
+ * Check if a push token looks like a valid APNs device token.
+ * Real APNs tokens are 64-character hex strings.
+ * Simulator tokens typically start with "simulator-" or "test-".
+ */
+function isValidApnsToken(token: string): boolean {
+  // Simulator/test tokens - never valid for APNs
+  if (token.startsWith('simulator-') || token.startsWith('test-')) {
+    return false;
+  }
+  // Real APNs tokens are 64 hex characters (sometimes with spaces/brackets that get cleaned)
+  const cleanToken = token.replace(/[<>\s]/g, '');
+  // Must be 64 hex characters
+  return /^[a-fA-F0-9]{64}$/.test(cleanToken);
+}
+
+/**
+ * Generate a short hash of a token for KV lookups
+ */
+async function hashToken(token: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const data = encoder.encode(token);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  return hashArray
+    .slice(0, 16)
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+/**
+ * Generate a unique device ID
+ */
+function generateDeviceId(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return `device_${Array.from(bytes)
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('')}`;
+}
+
+/**
+ * Base64url encode (no padding, URL-safe)
+ */
+function base64urlEncode(input: string | Uint8Array): string {
+  let base64: string;
+  if (typeof input === 'string') {
+    base64 = btoa(input);
+  } else {
+    let binary = '';
+    for (let i = 0; i < input.length; i++) {
+      binary += String.fromCharCode(input[i]);
+    }
+    base64 = btoa(binary);
+  }
+  return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+}
+
+/**
+ * Import APNs .p8 key (PKCS#8 PEM format) as CryptoKey
+ */
+async function importAPNsKey(pemKey: string): Promise<CryptoKey> {
+  // Remove PEM headers and whitespace
+  const pemContents = pemKey
+    .replace(/REDACTED PRIVATE KEY/, '')
+    .replace(/\s/g, '');
+
+  // Decode base64 to ArrayBuffer
+  const binaryString = atob(pemContents);
+  const bytes = new Uint8Array(binaryString.length);
+  for (let i = 0; i < binaryString.length; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+
+  // Import as ECDSA P-256 private key
+  return crypto.subtle.importKey(
+    'pkcs8',
+    bytes.buffer,
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    false,
+    ['sign']
+  );
+}
+
+/**
+ * Generate a JWT token for APNs authentication
+ * Uses ES256 algorithm (ECDSA with P-256 and SHA-256)
+ */
+async function generateAPNsJWT(env: Env): Promise<string> {
+  const header = {
+    alg: 'ES256',
+    kid: env.APNS_KEY_ID,
+  };
+
+  const now = Math.floor(Date.now() / 1000);
+  const payload = {
+    iss: env.APNS_TEAM_ID,
+    iat: now,
+  };
+
+  // Base64url encode header and payload
+  const encoder = new TextEncoder();
+  const headerB64 = base64urlEncode(JSON.stringify(header));
+  const payloadB64 = base64urlEncode(JSON.stringify(payload));
+  const signatureInput = `${headerB64}.${payloadB64}`;
+
+  // Import the private key
+  const privateKey = await importAPNsKey(env.APNS_KEY);
+
+  // Sign with ECDSA P-256 SHA-256
+  const signature = await crypto.subtle.sign(
+    { name: 'ECDSA', hash: 'SHA-256' },
+    privateKey,
+    encoder.encode(signatureInput)
+  );
+
+  // Convert signature from DER to raw format and base64url encode
+  const signatureB64 = base64urlEncode(new Uint8Array(signature));
+
+  return `${signatureInput}.${signatureB64}`;
+}
+
+/**
+ * Send a push notification via APNs
+ */
+async function sendAPNsNotification(
+  env: Env,
+  deviceToken: string,
+  apnsPayload: object
+): Promise<{ success: boolean; apnsId?: string; error?: string; statusCode?: number }> {
+  const useSandbox = env.APNS_USE_SANDBOX === 'true';
+  const host = useSandbox ? 'api.sandbox.push.apple.com' : 'api.push.apple.com';
+  const url = `https://${host}/3/device/${deviceToken}`;
+
+  try {
+    const jwt = await generateAPNsJWT(env);
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `bearer ${jwt}`,
+        'apns-topic': getAppleMobileBundleId(env),
+        'apns-push-type': 'alert',
+        'apns-priority': '10',
+        'apns-expiration': '0',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(apnsPayload),
+    });
+
+    const apnsId = response.headers.get('apns-id') || undefined;
+
+    if (response.ok) {
+      return { success: true, apnsId, statusCode: response.status };
+    }
+
+    // Handle APNs error response
+    let errorBody: { reason?: string } = {};
+    try {
+      errorBody = await response.json();
+    } catch {
+      // Ignore JSON parse errors
+    }
+
+    return {
+      success: false,
+      apnsId,
+      error: errorBody.reason || `APNs returned ${response.status}`,
+      statusCode: response.status,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error sending to APNs',
+    };
+  }
+}
+
 /**
  * Validate custom tools from an agent archive.
  * Extracts defaults/tools/custom-tools.json and validates each tool's ID and name.
@@ -147,7 +343,10 @@ function validateArchiveCustomTools(
     }
 
     // Parse the JSON
-    let customTools: Array<{ id?: string; tool?: { id?: string; name?: string; normalizedName?: string } }>;
+    let customTools: Array<{
+      id?: string;
+      tool?: { id?: string; name?: string; normalizedName?: string };
+    }>;
     try {
       const jsonStr = new TextDecoder().decode(customToolsData);
       customTools = JSON.parse(jsonStr);
@@ -2044,7 +2243,10 @@ app.get('/:userId/agents/:agentId/info', async c => {
     try {
       agentInfo = JSON.parse(infoJson);
     } catch (parseError) {
-      console.error(`Failed to parse stored agent info for ${userId}/${publicAgentId}:`, parseError);
+      console.error(
+        `Failed to parse stored agent info for ${userId}/${publicAgentId}:`,
+        parseError
+      );
       return c.json(
         {
           error: 'Internal Server Error',
@@ -3022,24 +3224,19 @@ app.put('/me/provider-settings', requireAuth, async c => {
 });
 
 // =============================================================================
-// PUSH NOTIFICATION DEVICE REGISTRATION PROXY
+// PUSH NOTIFICATION DEVICE REGISTRATION (KV STORAGE)
 // =============================================================================
 
 /**
  * POST /me/push/diagnostic
  * Receive diagnostic info from mobile app when push notification registration fails
  * This helps debug why real devices aren't getting push tokens
+ * NOTE: No auth required - this is purely for debugging and just logs to console
  */
-app.post('/me/push/diagnostic', requireAuth, async c => {
+app.post('/me/push/diagnostic', async c => {
   try {
-    const authenticatedUser = c.get('authenticatedUser');
-    const userId = authenticatedUser?.id;
-    const oauthEmail = authenticatedUser?.email;
-
     const diagnostic = await c.req.json();
-
-    console.log(`🔔 [Push Diagnostic] User: ${oauthEmail}, userId: ${userId}`, diagnostic);
-
+    console.log(`🔔 [Push Diagnostic]`, JSON.stringify(diagnostic));
     return c.json({ success: true, received: true });
   } catch (error) {
     console.error('❌ [Push Diagnostic] Error:', error);
@@ -3049,116 +3246,369 @@ app.post('/me/push/diagnostic', requireAuth, async c => {
 
 /**
  * POST /me/push/devices
- * Proxy request to user's desktop /me/push/devices endpoint
- *
- * Registers a mobile device for push notifications
+ * Register a mobile device for push notifications
+ * Stores device token directly in Cloudflare KV
  */
 app.post('/me/push/devices', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser');
     const userId = authenticatedUser?.id;
-    const oauthEmail = authenticatedUser?.email;
+    const userEmail = authenticatedUser?.email;
 
-    console.log(`🔔 [Push] Device registration for user: userId=${userId}, email=${oauthEmail}`);
+    console.log(`🔔 [Push] Device registration for user: userId=${userId}, email=${userEmail}`);
 
-    if (!userId || !oauthEmail) {
-      console.error(`❌ [Push] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
+    if (!userId || !userEmail) {
+      console.error(`❌ [Push] Missing auth data: userId=${userId}, email=${userEmail}`);
+      return c.json({ success: false, error: 'Missing authentication data' }, 403);
+    }
+
+    const body = (await c.req.json()) as DeviceRegistrationRequest;
+
+    // Validate required fields
+    if (!body.pushToken) {
+      return c.json({ success: false, error: 'pushToken is required' }, 400);
+    }
+    if (!body.platform) {
+      return c.json({ success: false, error: 'platform is required' }, 400);
+    }
+    if (!body.deviceLabel) {
+      return c.json({ success: false, error: 'deviceLabel is required' }, 400);
+    }
+
+    // Validate token format for production (allow simulator tokens in dev for testing)
+    const isProduction = c.env.ENVIRONMENT === 'production';
+    if (isProduction && body.platform === 'ios' && !isValidApnsToken(body.pushToken)) {
+      console.warn(
+        `🔔 [Push] Rejecting invalid APNs token for user ${userId}: ${body.pushToken.substring(0, 20)}...`
+      );
       return c.json(
         {
-          error: 'Forbidden',
-          message: 'Missing authentication data',
+          success: false,
+          error: 'Invalid push token format. Simulator tokens are not supported in production.',
         },
-        403
+        400
       );
     }
 
-    // Look up user's tunnel URL
-    const tunnelRecord = await loadUserTunnelRecord(c, userId);
+    // Hash the token to check for existing registration
+    const tokenHash = await hashToken(body.pushToken);
+    const tokenKey = `${PUSH_TOKEN_TO_DEVICE_PREFIX}${tokenHash}`;
 
-    if (!tunnelRecord) {
-      return c.json(
-        {
-          error: 'Not Found',
-          message:
-            'No remote access tunnel registered. Please enable remote access in desktop app.',
-        },
-        404
-      );
+    // Check if device with same push token already exists
+    const existingMapping = await c.env.PUSH_DEVICES.get(tokenKey);
+    let deviceId: string;
+    let isUpdate = false;
+
+    if (existingMapping) {
+      // Token already registered - update existing device
+      const [existingUserId, existingDeviceId] = existingMapping.split(':');
+
+      // If token belongs to a different user, reject (token can only belong to one user)
+      if (existingUserId !== userId) {
+        console.warn(
+          `🔔 [Push] Token collision: token registered to ${existingUserId}, attempted by ${userId}`
+        );
+        // For security, don't reveal that token belongs to another user
+        // Just treat it as a new registration by generating new device ID
+        deviceId = generateDeviceId();
+      } else {
+        deviceId = existingDeviceId;
+        isUpdate = true;
+      }
+    } else {
+      deviceId = generateDeviceId();
     }
 
-    if (!tunnelRecord.enabled) {
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Remote access is disabled',
-        },
-        403
-      );
-    }
+    const now = new Date().toISOString();
+    const service = body.service ?? (body.platform === 'ios' ? 'apns' : 'fcm');
 
-    const body = await c.req.json();
-
-    const baseHeaders = {
-      Authorization: c.req.header('Authorization') || '',
-      'Content-Type': 'application/json',
-      Accept: 'application/json, text/plain, */*',
-      'X-Cloudflare-OAuth-Email': oauthEmail,
+    const device: RegisteredPushDevice = {
+      deviceId,
+      userEmail,
+      pushToken: body.pushToken,
+      platform: body.platform,
+      service,
+      deviceLabel: body.deviceLabel,
+      deviceFingerprint: body.deviceFingerprint ?? null,
+      appVersion: body.appVersion ?? null,
+      osVersion: body.osVersion ?? null,
+      createdAt: isUpdate ? ((await getExistingCreatedAt(c, userId, deviceId)) ?? now) : now,
+      updatedAt: now,
+      lastNotificationAt: null,
+      status: 'active',
     };
 
-    const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
-      url: buildTunnelPath(tunnelUrl, '/me/push/devices'),
-      init: {
-        method: 'POST',
-        headers: baseHeaders,
-        body: JSON.stringify(body),
-      },
-    }));
+    // Store the device record
+    const deviceKey = `${PUSH_DEVICE_PREFIX}${userId}:${deviceId}`;
+    await c.env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
 
-    if (!proxyResult.ok) {
-      if (proxyResult.reason === 'missing') {
-        return c.json(
-          {
-            error: 'Not Found',
-            message:
-              'No remote access tunnel registered. Please enable remote access in desktop app.',
-          },
-          404
-        );
-      }
+    // Update token -> device mapping
+    await c.env.PUSH_DEVICES.put(tokenKey, `${userId}:${deviceId}`);
 
-      if (proxyResult.reason === 'disabled') {
-        return c.json(
-          {
-            error: 'Forbidden',
-            message: 'Remote access is disabled',
-          },
-          403
-        );
-      }
-
-      console.error(
-        `❌ [Push] Failed to register device via desktop tunnel after retries for user ${userId}:`,
-        proxyResult.details
-      );
-
-      return c.json(
-        {
-          error: 'Service Unavailable',
-          message:
-            'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
-        },
-        502
-      );
+    // Update user's device list
+    const userDevicesKey = `${PUSH_USER_DEVICES_PREFIX}${userId}`;
+    const existingDevices = await c.env.PUSH_DEVICES.get(userDevicesKey);
+    const deviceIds: string[] = existingDevices ? JSON.parse(existingDevices) : [];
+    if (!deviceIds.includes(deviceId)) {
+      deviceIds.push(deviceId);
+      await c.env.PUSH_DEVICES.put(userDevicesKey, JSON.stringify(deviceIds));
     }
 
-    console.log(`✅ [Push] Device registered for user ${userId}`);
-    return c.json(proxyResult.data, toStatusCode(proxyResult.status));
+    console.log(
+      `✅ [Push] Device ${isUpdate ? 'updated' : 'registered'}: ${deviceId} for user ${userId}`
+    );
+    return c.json({ success: true, deviceId });
   } catch (error) {
-    console.error('Push device registration proxy error:', error);
+    console.error('❌ [Push] Device registration error:', error);
     return c.json(
       {
-        error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy request',
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to register device',
+      },
+      500
+    );
+  }
+});
+
+/**
+ * Helper to get existing createdAt timestamp for updates
+ */
+async function getExistingCreatedAt(
+  c: WorkerContext,
+  userId: string,
+  deviceId: string
+): Promise<string | null> {
+  try {
+    const deviceKey = `${PUSH_DEVICE_PREFIX}${userId}:${deviceId}`;
+    const existing = await c.env.PUSH_DEVICES.get(deviceKey);
+    if (existing) {
+      const device = JSON.parse(existing) as RegisteredPushDevice;
+      return device.createdAt;
+    }
+  } catch {
+    // Ignore errors
+  }
+  return null;
+}
+
+/**
+ * DELETE /me/push/devices/:deviceId
+ * Unregister a device from push notifications
+ */
+app.delete('/me/push/devices/:deviceId', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser');
+    const userId = authenticatedUser?.id;
+    const deviceId = c.req.param('deviceId');
+
+    if (!userId) {
+      return c.json({ success: false, error: 'Missing authentication data' }, 403);
+    }
+
+    const deviceKey = `${PUSH_DEVICE_PREFIX}${userId}:${deviceId}`;
+    const existingDevice = await c.env.PUSH_DEVICES.get(deviceKey);
+
+    if (!existingDevice) {
+      return c.json({ success: false, error: 'Device not found' }, 404);
+    }
+
+    const device = JSON.parse(existingDevice) as RegisteredPushDevice;
+
+    // Delete device record
+    await c.env.PUSH_DEVICES.delete(deviceKey);
+
+    // Delete token mapping
+    const tokenHash = await hashToken(device.pushToken);
+    await c.env.PUSH_DEVICES.delete(`${PUSH_TOKEN_TO_DEVICE_PREFIX}${tokenHash}`);
+
+    // Update user's device list
+    const userDevicesKey = `${PUSH_USER_DEVICES_PREFIX}${userId}`;
+    const existingDevices = await c.env.PUSH_DEVICES.get(userDevicesKey);
+    if (existingDevices) {
+      const deviceIds: string[] = JSON.parse(existingDevices);
+      const updatedIds = deviceIds.filter(id => id !== deviceId);
+      await c.env.PUSH_DEVICES.put(userDevicesKey, JSON.stringify(updatedIds));
+    }
+
+    console.log(`✅ [Push] Device unregistered: ${deviceId} for user ${userId}`);
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('❌ [Push] Device unregistration error:', error);
+    return c.json(
+      {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to unregister device',
+      },
+      500
+    );
+  }
+});
+
+/**
+ * GET /me/push/devices
+ * List all registered devices for the authenticated user
+ */
+app.get('/me/push/devices', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser');
+    const userId = authenticatedUser?.id;
+
+    if (!userId) {
+      return c.json({ success: false, error: 'Missing authentication data' }, 403);
+    }
+
+    const userDevicesKey = `${PUSH_USER_DEVICES_PREFIX}${userId}`;
+    const existingDevices = await c.env.PUSH_DEVICES.get(userDevicesKey);
+
+    if (!existingDevices) {
+      return c.json({ success: true, devices: [] });
+    }
+
+    const deviceIds: string[] = JSON.parse(existingDevices);
+    const devices: RegisteredPushDevice[] = [];
+
+    for (const deviceId of deviceIds) {
+      const deviceKey = `${PUSH_DEVICE_PREFIX}${userId}:${deviceId}`;
+      const deviceData = await c.env.PUSH_DEVICES.get(deviceKey);
+      if (deviceData) {
+        const device = JSON.parse(deviceData) as RegisteredPushDevice;
+        if (device.status === 'active') {
+          devices.push(device);
+        }
+      }
+    }
+
+    return c.json({ success: true, devices });
+  } catch (error) {
+    console.error('❌ [Push] List devices error:', error);
+    return c.json(
+      {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to list devices',
+      },
+      500
+    );
+  }
+});
+
+/**
+ * POST /me/push/send
+ * Send a push notification to all devices for the authenticated user
+ * Called by desktop app when it needs to send notifications
+ *
+ * Requires authentication via Bearer token
+ */
+app.post('/me/push/send', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser');
+    const userId = authenticatedUser?.id;
+
+    if (!userId) {
+      return c.json({ success: false, error: 'Missing authentication data' }, 403);
+    }
+
+    // Validate APNs configuration
+    if (!c.env.APNS_KEY || !c.env.APNS_KEY_ID || !c.env.APNS_TEAM_ID) {
+      console.error('❌ [Push] APNs not configured - missing secrets');
+      return c.json({ success: false, error: 'APNs not configured on server' }, 503);
+    }
+
+    const body = await c.req.json<{
+      payload: PushNotificationPayload;
+    }>();
+
+    if (!body.payload) {
+      return c.json({ success: false, error: 'payload is required' }, 400);
+    }
+
+    const { payload } = body;
+
+    // Get user's devices
+    const userDevicesKey = `${PUSH_USER_DEVICES_PREFIX}${userId}`;
+    const existingDevices = await c.env.PUSH_DEVICES.get(userDevicesKey);
+
+    if (!existingDevices) {
+      console.log(`🔔 [Push] No devices registered for user ${userId}`);
+      return c.json({ success: true, sent: 0, results: [] });
+    }
+
+    const deviceIds: string[] = JSON.parse(existingDevices);
+    const results: Array<{ deviceId: string; success: boolean; error?: string }> = [];
+    let successCount = 0;
+
+    for (const deviceId of deviceIds) {
+      const deviceKey = `${PUSH_DEVICE_PREFIX}${userId}:${deviceId}`;
+      const deviceData = await c.env.PUSH_DEVICES.get(deviceKey);
+
+      if (!deviceData) {
+        continue;
+      }
+
+      const device = JSON.parse(deviceData) as RegisteredPushDevice;
+
+      if (device.status !== 'active') {
+        continue;
+      }
+
+      // Only send to APNs for iOS devices with valid tokens
+      if (device.platform === 'ios' && device.service === 'apns') {
+        // Skip invalid tokens in production
+        if (!isValidApnsToken(device.pushToken)) {
+          console.log(`🔔 [Push] Skipping invalid token for device ${deviceId}`);
+          results.push({ deviceId, success: false, error: 'Invalid token format' });
+          continue;
+        }
+
+        // Clean device token
+        const cleanToken = device.pushToken.replace(/[<>\s]/g, '');
+
+        // Build APNs payload
+        const apnsPayload = {
+          aps: {
+            alert: {
+              title: payload.title,
+              body: payload.body,
+            },
+            sound: 'default',
+            'mutable-content': 1,
+          },
+          ...payload.data,
+          type: payload.type,
+        };
+
+        console.log(`🔔 [Push] Sending to device ${deviceId.substring(0, 20)}...`);
+        const result = await sendAPNsNotification(c.env, cleanToken, apnsPayload);
+
+        if (result.success) {
+          successCount++;
+          results.push({ deviceId, success: true });
+
+          // Update last notification time
+          device.lastNotificationAt = new Date().toISOString();
+          await c.env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
+        } else {
+          results.push({ deviceId, success: false, error: result.error });
+
+          // If token is no longer valid (410 Gone), mark device as expired
+          if (result.statusCode === 410) {
+            console.log(`🔔 [Push] Device token expired, marking as expired: ${deviceId}`);
+            device.status = 'expired';
+            await c.env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
+          }
+        }
+      }
+    }
+
+    console.log(
+      `✅ [Push] Sent ${successCount}/${deviceIds.length} notifications for user ${userId}`
+    );
+    return c.json({ success: true, sent: successCount, results });
+  } catch (error) {
+    console.error('❌ [Push] Send notification error:', error);
+    return c.json(
+      {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to send notification',
       },
       500
     );

@@ -165,6 +165,7 @@ export class ChatHistoryService {
       }
     }
 
+    // Sort metadata by file mtime first (fast), then reconstruct limited set
     const orderedMetadata = Array.from(dedupedMetadata.values()).sort((a, b) => {
       const aValue = sortBy === 'startTime' ? a.createdAt : a.lastActivity;
       const bValue = sortBy === 'startTime' ? b.createdAt : b.lastActivity;
@@ -172,6 +173,7 @@ export class ChatHistoryService {
       return sortOrder === 'asc' ? comparison : -comparison;
     });
 
+    // Reconstruct conversations (need more than limit to handle failures)
     const conversations: SessionConversation[] = [];
     for (const metadata of orderedMetadata) {
       if (conversations.length >= limit) {
@@ -193,6 +195,16 @@ export class ChatHistoryService {
         );
       }
     }
+
+    // Re-sort by reconstructed lastActivity to ensure consistency with displayed values
+    conversations.sort((a, b) => {
+      const aValue = sortBy === 'startTime' ? a.startTime : a.lastActivity;
+      const bValue = sortBy === 'startTime' ? b.startTime : b.lastActivity;
+      const aTime = aValue instanceof Date ? aValue.getTime() : new Date(aValue).getTime();
+      const bTime = bValue instanceof Date ? bValue.getTime() : new Date(bValue).getTime();
+      const comparison = aTime - bTime;
+      return sortOrder === 'asc' ? comparison : -comparison;
+    });
 
     this.lastScanTime = new Date();
 
@@ -478,16 +490,18 @@ ${toolsList}
       ];
     }
 
-    // Determine last activity
+    // Determine last activity from ALL messages and tool executions (not filtered ones)
+    // This ensures accurate lastActivity even when includeToolExecutions: false
+    // Find the maximum timestamp across all activity (messages may not be in order)
     let lastActivity = createdAt;
-    if (toolExecutions.length > 0) {
-      const latestToolExecution = toolExecutions[toolExecutions.length - 1];
-      lastActivity = latestToolExecution.timestamp;
+    for (const tool of allToolExecutions) {
+      if (tool.timestamp > lastActivity) {
+        lastActivity = tool.timestamp;
+      }
     }
-    if (allMessages.length > 0) {
-      const latestMessage = allMessages[allMessages.length - 1];
-      if (latestMessage.timestamp > lastActivity) {
-        lastActivity = latestMessage.timestamp;
+    for (const msg of allMessages) {
+      if (msg.timestamp > lastActivity) {
+        lastActivity = msg.timestamp;
       }
     }
 
