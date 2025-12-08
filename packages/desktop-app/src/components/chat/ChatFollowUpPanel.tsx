@@ -34,9 +34,10 @@ import {
   XCircle,
 } from 'lucide-react';
 
+import { useLiveStreamStore } from '../../stores/liveStreamStore';
 import { Dialog } from '../Dialog';
-import { LiveStreamWindow } from './live-stream/LiveStreamWindow';
 import { PastedContentInput } from './PastedContentInput';
+import { LiveStreamWindow } from './live-stream/LiveStreamWindow';
 
 interface ProviderOption {
   value: Provider;
@@ -94,6 +95,10 @@ interface ChatFollowUpPanelProps {
   toolExecutions?: ToolExecutionRecord[];
   /** Live streams for the current session - used to display proof with LiveStreamWindow */
   liveStreams?: LiveStream[];
+  /** Function to resolve a stream by ID from the store (preferred over liveStreams for freshest data) */
+  resolveStreamById?: (streamId: string) => LiveStream | null;
+  /** Session ID for subscribing to live stream updates */
+  sessionId?: string | null;
 }
 
 export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
@@ -133,7 +138,12 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   onCancelTodo,
   toolExecutions = [],
   liveStreams = [],
+  resolveStreamById,
+  sessionId,
 }: ChatFollowUpPanelProps) {
+  // Subscribe to live stream store for real-time updates during active sessions
+  const storeStreams = useLiveStreamStore(state => (sessionId ? state.streams[sessionId] : null));
+
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
   const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(10);
@@ -320,19 +330,80 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
 
   /** Find live stream for a proof based on the tool execution's windowId */
   const getProofStream = (proof: SessionTodoProof): LiveStream | null => {
+    console.log(
+      '[getProofStream] proof:',
+      proof.id,
+      'streamId:',
+      proof.streamId,
+      'sessionId:',
+      sessionId
+    );
+    console.log('[getProofStream] storeStreams:', storeStreams ? Object.keys(storeStreams) : null);
+    console.log(
+      '[getProofStream] toolExecutions:',
+      toolExecutions.length,
+      'liveStreams:',
+      liveStreams.length
+    );
+
+    // Try to get the stream from multiple sources (freshest first)
+    const resolveStream = (streamId: string): LiveStream | null => {
+      // 1. Check store subscription (real-time updates during active session)
+      if (storeStreams) {
+        const fromStore = storeStreams[streamId];
+        if (fromStore) return fromStore;
+      }
+      // 2. Try resolveStreamById callback
+      if (resolveStreamById) {
+        const fromResolver = resolveStreamById(streamId);
+        if (fromResolver) return fromResolver;
+      }
+      // 3. Fall back to liveStreams prop
+      return liveStreams.find(s => s.streamId === streamId) ?? null;
+    };
+
+    // 1. Try proof.streamId (set when AI passes windowId to mark_todo_done)
     if (proof.streamId) {
-      const stream = liveStreams.find(s => s.streamId === proof.streamId);
+      const stream = resolveStream(proof.streamId);
       if (stream) return stream;
     }
 
+    // 2. Try looking up the tool execution from props to get windowId
     const execution = toolExecutions.find(e => e.id === proof.id);
-    if (!execution) return null;
+    console.log('[getProofStream] execution lookup:', {
+      proofId: proof.id,
+      found: Boolean(execution),
+      executionIds: toolExecutions.slice(-5).map(e => e.id),
+      executionMeta: execution ? (execution as any)._meta : null,
+    });
+    if (execution) {
+      const meta = (execution as Record<string, unknown>)._meta as
+        | Record<string, unknown>
+        | undefined;
+      const windowId = meta?.windowId as string | undefined;
+      if (windowId) {
+        const stream = resolveStream(windowId);
+        if (stream) return stream;
+      }
+    }
 
-    const meta = (execution as Record<string, unknown>)._meta as Record<string, unknown> | undefined;
-    const windowId = meta?.windowId as string | undefined;
-    if (!windowId) return null;
+    // 3. Fallback: search all streams in the store for one with matching execution ID
+    // This handles the case where toolExecutions prop isn't updated yet but streams are
+    if (storeStreams) {
+      for (const stream of Object.values(storeStreams)) {
+        if (!stream) continue;
+        // Check annotations array for matching execution ID
+        // Annotations are stored as an array: [{ executionId, toolReason, ... }, ...]
+        const annotationsArray = stream.annotations as Array<Record<string, unknown>> | undefined;
+        if (Array.isArray(annotationsArray)) {
+          if (annotationsArray.some(a => a.executionId === proof.id)) {
+            return stream;
+          }
+        }
+      }
+    }
 
-    return liveStreams.find(s => s.streamId === windowId) ?? null;
+    return null;
   };
 
   /** Get the timestamp of a tool execution for frame correlation */
@@ -592,7 +663,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
         onClose={() => setQueueDialogOpen(false)}
         title="Session Todo List"
         maxWidth="3xl"
-        zIndex={100000}
+        zIndex={100002}
       >
         <p className="text-sm text-slate-200/80">
           Tasks to complete before the session can be finalized. Completed items show proof of
@@ -675,7 +746,8 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                                       ? 'bg-emerald-500/20 text-emerald-300'
                                       : item.status === 'cancelled'
                                         ? 'bg-rose-500/20 text-rose-300'
-                                        : item.status === 'in_progress' || item.status === 'processing'
+                                        : item.status === 'in_progress' ||
+                                            item.status === 'processing'
                                           ? 'bg-sky-500/20 text-sky-300'
                                           : 'bg-slate-500/20 text-slate-300'
                                   }`}
@@ -725,6 +797,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                               placement="side"
                               showControls={false}
                               startFrame={getProofTimestamp(item.proof)}
+                              zIndex={100001}
                             />
                           </div>
                         )}

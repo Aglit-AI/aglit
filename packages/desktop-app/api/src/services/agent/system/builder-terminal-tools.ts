@@ -48,4 +48,4 @@ export const BUILDER_DESKTOP_TOOL_IDS = [
 ] as ToolId[];
 
 // Shared system tools surfaced across all builders and orchestrator agents.
-export const BUILDER_EVALUATION_TOOL_IDS = ['p1_system_finalize_task'] as ToolId[];
+export const BUILDER_EVALUATION_TOOL_IDS = ['p1_system_finalize_message'] as ToolId[];

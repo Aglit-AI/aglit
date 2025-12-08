@@ -163,8 +163,8 @@ export class SystemToolsProvider {
     }));
 
     const finalizeTool: ProviderTool = {
-      id: 'p1_system_finalize_task',
-      name: 'p1_system_finalize_task',
+      id: 'p1_system_finalize_message',
+      name: 'p1_system_finalize_message',
       description:
         'Wrap up the conversation by submitting evaluation feedback and providing an updated memory summary. Call this after your final user response and include a concise summary, optional feedback, and any memory rewrite (<=5KB) that captures lessons, session IDs, assets, or other releasable context for future sessions. CRITICAL: You must always use this tool as your final action. CRITCIAL: summary, feedback, and subscores MUST NEVER INCLUDE PII OR SENSITIVE INFORMATION!',
       shortDescription: 'Finalize task with evaluation and memory rewrite',
@@ -280,7 +280,7 @@ export class SystemToolsProvider {
       case 'p1_system_get_system_prompt':
         return this.getSystemPrompt(args, context);
 
-      case 'p1_system_finalize_task':
+      case 'p1_system_finalize_message':
         return this.finalizeTask(args, context);
 
       case 'conversation_complete': // Legacy alias
@@ -474,8 +474,8 @@ export class SystemToolsProvider {
         memorySection,
         '',
         memoryText
-          ? 'Use `p1_system_finalize_task` to revise these memories and keep them fresh for future sessions.'
-          : 'Call `p1_system_finalize_task` with a new memory rewrite (<=5KB) so the agent can remember this session.',
+          ? 'Use `p1_system_finalize_message` to revise these memories and keep them fresh for future sessions.'
+          : 'Call `p1_system_finalize_message` with a new memory rewrite (<=5KB) so the agent can remember this session.',
         '',
         '**Session Storage:**',
         '',
@@ -548,7 +548,7 @@ export class SystemToolsProvider {
     }
 
     const truncated = trimmed.slice(0, MAX_SECTION_LENGTH);
-    return `${truncated}\n\n(Truncated — use \`p1_system_finalize_task\` to rewrite or read the full memory.)`;
+    return `${truncated}\n\n(Truncated — use \`p1_system_finalize_message\` to rewrite or read the full memory.)`;
   }
 
   private ensureObjectSchema(schema?: ExtendedJSONSchema): ExtendedJSONSchema & {

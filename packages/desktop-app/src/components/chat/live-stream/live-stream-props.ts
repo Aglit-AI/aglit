@@ -95,6 +95,8 @@ export interface LiveStreamWindowBaseProps {
    * When provided, finds the closest frame to this timestamp instead of showing latest.
    */
   startFrame?: StartFrameSpec;
+  /** Optional z-index for the container (useful when rendered inside dialogs) */
+  zIndex?: number;
 }
 
 // ============================================================================

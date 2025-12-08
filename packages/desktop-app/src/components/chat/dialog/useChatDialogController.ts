@@ -822,9 +822,7 @@ const buildConversationFromEvents = (
       id,
       toolName,
       displayName:
-        (payload.displayName as string) ||
-        (payload.metadata?.displayName as string) ||
-        toolName,
+        (payload.displayName as string) || (payload.metadata?.displayName as string) || toolName,
       arguments: (payload.arguments as Record<string, any>) ?? {},
       result: null,
       isError: false,
@@ -1104,8 +1102,15 @@ type ChatDialogController = {
   canSend: boolean;
   sessionMessages: SessionConversation['messages'];
   approvalToolName: string;
-  handleApproveTool: (toolExecutionId: string, options?: { silent?: boolean; pendingApproval?: SessionPausedAction }) => Promise<void>;
-  handleRejectTool: (toolExecutionId: string, reason?: string, pendingApprovalOverride?: SessionPausedAction) => Promise<boolean>;
+  handleApproveTool: (
+    toolExecutionId: string,
+    options?: { silent?: boolean; pendingApproval?: SessionPausedAction }
+  ) => Promise<void>;
+  handleRejectTool: (
+    toolExecutionId: string,
+    reason?: string,
+    pendingApprovalOverride?: SessionPausedAction
+  ) => Promise<boolean>;
   handleSendMessage: (options?: { attachment?: AttachmentPayload | null }) => Promise<void>;
   handleExamplePhraseClick: (phrase: string) => void;
   resetAndClose: () => void;
@@ -1338,7 +1343,8 @@ export function useChatDialogController({
         const pendingCount =
           typeof response?.pendingCount === 'number'
             ? response.pendingCount
-            : items.filter(item => item.status === 'pending' || item.status === 'in_progress').length;
+            : items.filter(item => item.status === 'pending' || item.status === 'in_progress')
+                .length;
 
         setQueuedMessages(items);
         setQueuedPendingCount(pendingCount);
@@ -2545,10 +2551,17 @@ export function useChatDialogController({
   }, [onClose]);
 
   const handleApproveTool = useCallback(
-    async (toolExecutionId: string, options?: { silent?: boolean; pendingApproval?: SessionPausedAction }) => {
+    async (
+      toolExecutionId: string,
+      options?: { silent?: boolean; pendingApproval?: SessionPausedAction }
+    ) => {
       // Use provided pendingApproval or fall back to state
       const approval = options?.pendingApproval ?? pendingToolApproval;
-      console.log('🔵 [handleApproveTool] Called:', { toolExecutionId, hasApproval: !!approval, approval });
+      console.log('🔵 [handleApproveTool] Called:', {
+        toolExecutionId,
+        hasApproval: !!approval,
+        approval,
+      });
       if (!approval) return;
       const silent = options?.silent ?? false;
       try {
@@ -2603,11 +2616,23 @@ export function useChatDialogController({
         }
       }
     },
-    [agentId, currentSession?.id, info, pendingToolApproval, resolveApproveToolPath, showError, storeSessionKey]
+    [
+      agentId,
+      currentSession?.id,
+      info,
+      pendingToolApproval,
+      resolveApproveToolPath,
+      showError,
+      storeSessionKey,
+    ]
   );
 
   const handleRejectTool = useCallback(
-    async (toolExecutionId: string, reason?: string, pendingApprovalOverride?: SessionPausedAction) => {
+    async (
+      toolExecutionId: string,
+      reason?: string,
+      pendingApprovalOverride?: SessionPausedAction
+    ) => {
       // Use override if provided (e.g., from sticky approval after controller state was cleared)
       const approval = pendingApprovalOverride ?? pendingToolApproval;
       if (!approval) return false;
@@ -2696,7 +2721,7 @@ export function useChatDialogController({
         return;
       }
 
-      // Handle session_finalized event - this is when the agent properly calls p1_system_finalize_task
+      // Handle session_finalized event - this is when the agent properly calls p1_system_finalize_message
       if (event.type === 'session_finalized') {
         const finalMessage = (event as any)?.finalMessage;
         const followUpSuggestions = (event as any)?.followUpSuggestions as string[] | undefined;
@@ -2777,7 +2802,7 @@ export function useChatDialogController({
           // Don't set loading=false - we're about to continue
           // Send a continuation message to resume the session
           const continueMessage =
-            '[System: Session ended unexpectedly. Please continue from where you left off and complete the task. Remember to call p1_system_finalize_task when finished.]';
+            '[System: Session ended unexpectedly. Please continue from where you left off and complete the task. Remember to call p1_system_finalize_message when finished.]';
           // Use setTimeout to allow current event processing to complete
           setTimeout(() => {
             handleStream({
@@ -3031,7 +3056,7 @@ export function useChatDialogController({
 
           // Preserve displayName from previous record if available, otherwise use fallback
           const resolvedDisplayName: string =
-            (typeof toolData.displayName === 'string' && toolData.displayName)
+            typeof toolData.displayName === 'string' && toolData.displayName
               ? toolData.displayName
               : baseRecord.displayName;
 
@@ -3799,10 +3824,7 @@ export function useChatDialogController({
       const basePath = `/agents/${encodeURIComponent(agentId)}/tools/execute`;
       const path = isElectron
         ? basePath
-        : REMOTE_ACCESS_ROUTES.user.toolExecute.replace(
-            ':agentId',
-            encodeURIComponent(agentId)
-          );
+        : REMOTE_ACCESS_ROUTES.user.toolExecute.replace(':agentId', encodeURIComponent(agentId));
       await api.call({
         method: 'POST',
         path,

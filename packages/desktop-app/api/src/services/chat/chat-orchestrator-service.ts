@@ -105,7 +105,7 @@ interface ProviderInvocationRegistryEntry {
   title?: string;
   provider?: string;
   model?: string;
-  /** True if p1_system_finalize_task was called during this session */
+  /** True if p1_system_finalize_message was called during this session */
   finalized?: boolean;
   /** True when session is waiting for user approval (tool or permission) */
   hasPendingApproval?: boolean;
@@ -126,7 +126,7 @@ const lastToolEventSignature = new Map<string, string>();
 // These should not trigger push notifications
 const userCancelledSessions = new Set<string>();
 
-// Track sessions that were properly finalized (called p1_system_finalize_task)
+// Track sessions that were properly finalized (called p1_system_finalize_message)
 // If a session exits without finalizing, we should restart it
 const finalizedSessions = new Set<string>();
 
@@ -984,7 +984,7 @@ export function getSessionAutoApproveTools(sessionId: string): boolean | undefin
 }
 
 /**
- * Mark a session as properly finalized (p1_system_finalize_task was called).
+ * Mark a session as properly finalized (p1_system_finalize_message was called).
  * Sessions that end without being finalized may be auto-continued.
  */
 export function markSessionFinalized(sessionId: string): boolean {
@@ -1360,7 +1360,7 @@ export function clearUserCancelledFlag(sessionId: string): void {
 }
 
 /**
- * Mark a session as properly finalized (p1_system_finalize_task was called).
+ * Mark a session as properly finalized (p1_system_finalize_message was called).
  */
 export function markSessionAsFinalized(sessionId: string): void {
   // Prevent memory leaks by limiting the set size
@@ -2122,9 +2122,9 @@ export class ChatOrchestratorService {
         // Restart with a continuation prompt that includes conversation history
         // This is critical for Gemini which doesn't have a --resume flag like Claude
         const continuationMessage =
-          `CRITICAL: You exited without calling p1_system_finalize_task. ` +
+          `CRITICAL: You exited without calling p1_system_finalize_message. ` +
           `This is attempt ${attemptNumber} of ${MAX_FINALIZE_RESTART_ATTEMPTS} to complete properly. ` +
-          `You MUST call p1_system_finalize_task with your finalMessage, summary, feedback, and overallScore ` +
+          `You MUST call p1_system_finalize_message with your finalMessage, summary, feedback, and overallScore ` +
           `before ending. Review what you accomplished and provide a proper finalization. ` +
           `If you cannot finalize, explain why in the finalMessage.`;
 

@@ -94,16 +94,19 @@ const isUserInitiatedTool = (execution: ToolExecutionRecord | undefined | null):
   if (!execution) {
     return false;
   }
+  // Check metadata.source
   const directSource = (execution.metadata as Record<string, unknown> | undefined)?.source;
   if (typeof directSource === 'string' && directSource.toLowerCase() === 'user') {
     return true;
   }
+  // Check result._meta.source
   const resultMeta = (execution.result as any)?._meta;
   const resultSource =
     resultMeta && typeof resultMeta.source === 'string' ? resultMeta.source : undefined;
   if (resultSource && resultSource.toLowerCase() === 'user') {
     return true;
   }
+  // Check fullToolData.response._meta.source
   const fullToolData = (execution as any).fullToolData;
   const responseMeta =
     fullToolData && typeof fullToolData === 'object'
@@ -111,11 +114,23 @@ const isUserInitiatedTool = (execution: ToolExecutionRecord | undefined | null):
       : undefined;
   const nestedSource =
     responseMeta && typeof responseMeta.source === 'string' ? responseMeta.source : undefined;
-  return typeof nestedSource === 'string' && nestedSource.toLowerCase() === 'user';
+  if (typeof nestedSource === 'string' && nestedSource.toLowerCase() === 'user') {
+    return true;
+  }
+  // Check arguments.__userInitiated (set by frontend when user types in terminal)
+  const args = execution.arguments as Record<string, unknown> | undefined;
+  if (args?.__userInitiated === true) {
+    return true;
+  }
+  // Check for "User typed in terminal" reason
+  if (args?.x_aglit_ai_tool_reason === 'User typed in terminal') {
+    return true;
+  }
+  return false;
 };
 
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
-const FINALIZE_TOOL_ID = 'p1_system_finalize_task';
+const FINALIZE_TOOL_ID = 'p1_system_finalize_message';
 
 const TRUNCATION_MARKER = '... [Output truncated';
 
@@ -281,7 +296,6 @@ const getLatestTerminalFrameEntry = (stream?: LiveStream | null): TerminalFrame 
   }
   return null;
 };
-
 
 const isClickToolIdentifier = (normalizedToolId: string): boolean => {
   if (!normalizedToolId) {
@@ -1290,15 +1304,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     };
 
     fetchProfiles();
-  }, [sessionProfileIds.browserProfileId, sessionProfileIds.terminalProfileId, sessionProfileIds.desktopAppProfileId]);
+  }, [
+    sessionProfileIds.browserProfileId,
+    sessionProfileIds.terminalProfileId,
+    sessionProfileIds.desktopAppProfileId,
+  ]);
 
   // Combine profile IDs with fetched profile data
-  const sessionProfiles = useMemo(() => ({
-    ...sessionProfileIds,
-    browserProfile: fetchedProfiles.browserProfile,
-    terminalProfile: fetchedProfiles.terminalProfile,
-    desktopAppProfile: fetchedProfiles.desktopAppProfile,
-  }), [sessionProfileIds, fetchedProfiles]);
+  const sessionProfiles = useMemo(
+    () => ({
+      ...sessionProfileIds,
+      browserProfile: fetchedProfiles.browserProfile,
+      terminalProfile: fetchedProfiles.terminalProfile,
+      desktopAppProfile: fetchedProfiles.desktopAppProfile,
+    }),
+    [sessionProfileIds, fetchedProfiles]
+  );
 
   const sessionIdForStreams = useMemo(
     () => currentSession?.id ?? sessionId ?? initialSession?.id ?? null,
@@ -1573,7 +1594,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setLayoutHydrated(true);
   }, [sessionId, layoutAgentId]);
   const [isToolDialogOpen, setIsToolDialogOpen] = useState(false);
-  const [todoSelectedExecution, setTodoSelectedExecution] = useState<ToolExecutionRecord | null>(null);
+  const [todoSelectedExecution, setTodoSelectedExecution] = useState<ToolExecutionRecord | null>(
+    null
+  );
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
   const clearPendingAttachment = useCallback(() => {
     setPendingAttachment(prev => {
@@ -1911,11 +1934,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const execution = currentSession?.toolExecutions?.find(e => e.id === proof.id);
       let executionTimestamp: number | null = null;
       if (execution?.timestamp) {
-        executionTimestamp = execution.timestamp instanceof Date
-          ? execution.timestamp.getTime()
-          : typeof execution.timestamp === 'number'
-            ? execution.timestamp
-            : null;
+        executionTimestamp =
+          execution.timestamp instanceof Date
+            ? execution.timestamp.getTime()
+            : typeof execution.timestamp === 'number'
+              ? execution.timestamp
+              : null;
       }
 
       // First check if proof has streamId persisted (for session reload)
@@ -1930,7 +1954,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       // Fall back to looking up via tool execution's _meta.windowId
       if (!targetStreamId && execution) {
-        const meta = (execution as Record<string, unknown>)._meta as Record<string, unknown> | undefined;
+        const meta = (execution as Record<string, unknown>)._meta as
+          | Record<string, unknown>
+          | undefined;
         const windowId = meta?.windowId as string | undefined;
         if (windowId) {
           const stream = liveStreams.find(s => s.streamId === windowId);
@@ -3092,6 +3118,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           isSessionActive={loading || isChatActive || Boolean(pendingToolApproval)}
           toolExecutions={currentSession?.toolExecutions}
           liveStreams={liveStreams}
+          resolveStreamById={timelineStreamResolver ?? undefined}
+          sessionId={sessionIdForStreams}
           onViewProof={handleViewProof}
           onViewToolExecution={handleViewToolExecution}
           onCancelTodo={handleCancelTodo}
@@ -3607,7 +3635,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
         onApprove={() => {
           if (effectivePendingApproval) {
-            void handleApproveTool(effectivePendingApproval.id, { pendingApproval: effectivePendingApproval });
+            void handleApproveTool(effectivePendingApproval.id, {
+              pendingApproval: effectivePendingApproval,
+            });
           }
         }}
         onReject={() => {
@@ -3805,7 +3835,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             maxWidth="6xl"
             showCloseButton
             headerContent={null}
-            zIndex={100001}
+            zIndex={100003}
             variant="default"
             contentClassName="p-0 overflow-hidden"
             overlayPaddingClassName="px-4 sm:px-8 py-8"
@@ -3912,7 +3942,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           maxWidth="6xl"
           showCloseButton
           headerContent={null}
-          zIndex={100001}
+          zIndex={100003}
           variant="default"
           contentClassName="p-0 overflow-hidden"
           overlayPaddingClassName="px-4 sm:px-8 py-8"

@@ -23,6 +23,7 @@ import {
   broadcastToSubscribers,
   emitEventToSession,
   getActiveProviderInvocations,
+  isSessionFinalized,
   ProviderInvocationHandle,
   registerProviderInvocation,
   setSessionAutoApproveTools,
@@ -1137,7 +1138,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 });
               }
 
-              // NOTE: We no longer emit session_stop here. The p1_system_finalize_task tool
+              // NOTE: We no longer emit session_stop here. The p1_system_finalize_message tool
               // is responsible for properly ending sessions with session_finalized event.
               // If the provider exits without calling finalize, the ChatOrchestratorService
               // will restart it to steer it toward proper finalization (up to 3 attempts).

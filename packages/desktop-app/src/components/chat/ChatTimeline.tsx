@@ -496,6 +496,78 @@ const flattenStructuredData = (value: unknown, prefix: string): string[] => {
   return lines;
 };
 
+/**
+ * Checks if a message is a user action message (like terminal input, desktop click, etc.)
+ * User action messages have metadata with action or toolName fields indicating the action type.
+ */
+const isUserActionMessage = (message: any): boolean => {
+  if (!message || message.role !== 'user') {
+    return false;
+  }
+  const metadata = message.metadata as Record<string, unknown> | undefined;
+  if (!metadata) {
+    return false;
+  }
+  // Check for action-type metadata that indicates this is a user-initiated tool action
+  const hasAction = typeof metadata.action === 'string' && metadata.action.length > 0;
+  const hasToolName = typeof metadata.toolName === 'string' && metadata.toolName.length > 0;
+  const isUserSource = metadata.source === 'user';
+  return isUserSource && (hasAction || hasToolName);
+};
+
+/**
+ * Extracts a tool-like record from a user action message for rendering as a pill
+ */
+const userActionMessageToTool = (message: any): ToolExecutionRecord | null => {
+  if (!isUserActionMessage(message)) {
+    return null;
+  }
+  const metadata = message.metadata as Record<string, unknown>;
+  const toolName = (metadata.toolName as string) || (metadata.action as string) || 'user_action';
+
+  // Derive a user-friendly display name
+  const displayName = (() => {
+    const action = metadata.action as string | undefined;
+    if (action === 'terminal_type') {
+      return 'Terminal Input';
+    }
+    if (action === 'desktop_click') {
+      return 'Click';
+    }
+    if (action === 'desktop_type') {
+      return 'Type';
+    }
+    if (action === 'desktop_scroll') {
+      return 'Scroll';
+    }
+    // Fallback: prettify the tool name
+    return toolName
+      .replace(/^p1_/, '')
+      .replace(/_/g, ' ')
+      .replace(/\b\w/g, c => c.toUpperCase());
+  })();
+
+  return {
+    id: `user-action-${message.timestamp instanceof Date ? message.timestamp.getTime() : Date.now()}`,
+    toolName,
+    displayName,
+    timestamp: message.timestamp,
+    arguments: {
+      text: metadata.rawInput ?? (typeof message.content === 'string' ? message.content : ''),
+      windowId: metadata.terminalSessionId ?? metadata.windowId,
+      streamId: metadata.streamId,
+    },
+    result: null,
+    status: 'completed',
+    isError: false,
+    metadata: {
+      ...metadata,
+      source: 'user',
+      isUserAction: true,
+    },
+  } as unknown as ToolExecutionRecord;
+};
+
 export interface ChatTimelineItem {
   type: 'message' | 'tool' | 'tool-group' | 'user_actions';
   timestamp: Date;
@@ -940,8 +1012,62 @@ const collapseAssistantTimelineItems = (timelineItems: ChatTimelineItem[]): Chat
     collapsed[activeAssistant.startIndex] = aggregatedItem;
   };
 
+  // Track consecutive user action messages for collapsing into a single user message with tools
+  let activeUserAction: {
+    startIndex: number;
+    tools: ToolExecutionRecord[];
+    firstItem: ChatTimelineItem;
+  } | null = null;
+
+  const flushUserActions = () => {
+    if (!activeUserAction || activeUserAction.tools.length === 0) {
+      return;
+    }
+    // Update the first user action item to include all aggregated tools
+    const firstItem = activeUserAction.firstItem;
+    const aggregatedMessage = {
+      ...firstItem.data,
+      tools: activeUserAction.tools,
+      // Clear the content for user action messages - we'll show tools instead
+      __isUserActionAggregate: true,
+    };
+    console.log('🔧 [flushUserActions] Aggregating user actions:', {
+      toolCount: activeUserAction.tools.length,
+      startIndex: activeUserAction.startIndex,
+      hasAggregateFlag: aggregatedMessage.__isUserActionAggregate,
+    });
+    collapsed[activeUserAction.startIndex] = {
+      ...firstItem,
+      data: aggregatedMessage,
+    };
+    activeUserAction = null;
+  };
+
   timelineItems.forEach(item => {
+    // Handle user action messages - aggregate consecutive ones into a single message with tools
+    if (item.type === 'message' && isUserActionMessage(item.data)) {
+      const tool = userActionMessageToTool(item.data);
+      if (tool) {
+        if (!activeUserAction) {
+          activeUserAction = {
+            startIndex: collapsed.length,
+            tools: [],
+            firstItem: item,
+          };
+          // Push the first item (will be updated when flushed)
+          collapsed.push(item);
+        }
+        activeUserAction.tools.push(tool);
+        // Don't push subsequent items - they're aggregated into the first
+        return;
+      }
+    }
+
+    // Handle assistant messages
     if (item.type === 'message' && item.data?.role === 'assistant') {
+      // Flush any pending user actions before assistant message
+      flushUserActions();
+
       if (!activeAssistant) {
         activeAssistant = {
           startIndex: collapsed.length,
@@ -958,14 +1084,22 @@ const collapseAssistantTimelineItems = (timelineItems: ChatTimelineItem[]): Chat
       return;
     }
 
+    // Handle non-assistant, non-user-action messages (regular user messages)
     if (item.type === 'message' && item.data?.role !== 'assistant') {
+      // Flush any pending user actions
+      flushUserActions();
       activeAssistant = null;
       collapsed.push(item);
       return;
     }
 
+    // For other items (tools, etc.), flush user actions
+    flushUserActions();
     collapsed.push(item);
   });
+
+  // Flush any remaining user actions at the end
+  flushUserActions();
 
   return collapsed;
 };
@@ -1580,6 +1714,9 @@ const MessageItem = memo(
         ((message as any)?.metadata as Record<string, unknown> | undefined)?.synthetic === true
       );
     const assistantToolPlaceholder = isSyntheticAssistant && tools.length > 0;
+    // Check if this is a user action aggregate message (user message with tools attached)
+    const isUserActionAggregate =
+      isUserMessage && (message as any).__isUserActionAggregate === true;
     // Extract tool reason from latest tool's arguments for placeholder text
     const latestTool = assistantToolPlaceholder ? tools[tools.length - 1] : null;
     const latestToolReason = latestTool?.arguments
@@ -1609,7 +1746,7 @@ const MessageItem = memo(
 
     // Determine assistant message styling based on messageType and session state
     // messageType: 'thought' = LLM direct output (gradient while streaming, static otherwise)
-    // messageType: 'message' = Final answer from p1_system_finalize_task (white text, no animation)
+    // messageType: 'message' = Final answer from p1_system_finalize_message (white text, no animation)
     // If messageType is not set, default to 'thought' for assistant messages
     const messageType = (message as any)?.messageType as 'thought' | 'message' | undefined;
     const isThought = isAssistantMessage && messageType !== 'message';
@@ -1677,6 +1814,23 @@ const MessageItem = memo(
         if (typeof toolId === 'string' && HIDDEN_WRAPPER_TOOLS.has(toolId)) {
           return false;
         }
+        // For assistant messages, hide user-initiated tools (source: 'user')
+        // These should only appear in user action aggregate messages
+        if (isAssistantMessage) {
+          const toolMeta = tool.metadata as Record<string, unknown> | undefined;
+          const toolArgs = tool.arguments as Record<string, unknown> | undefined;
+          const resultMeta = (tool.result as any)?._meta;
+
+          // Check various indicators of user-initiated tools
+          const isUserSource = toolMeta?.source === 'user' || toolMeta?.isUserAction === true;
+          const isUserResult = resultMeta?.source === 'user';
+          const isUserInitiatedArg = toolArgs?.__userInitiated === true;
+          const isUserTypedReason = toolArgs?.x_aglit_ai_tool_reason === 'User typed in terminal';
+
+          if (isUserSource || isUserResult || isUserInitiatedArg || isUserTypedReason) {
+            return false;
+          }
+        }
         const key = resolveToolExecutionKey(
           tool,
           `${item.timestamp instanceof Date ? item.timestamp.getTime() : item.timestamp}-${toolIdx}`
@@ -1687,11 +1841,11 @@ const MessageItem = memo(
         seen.add(key);
         return true;
       });
-    }, [tools, item.timestamp]);
+    }, [tools, item.timestamp, isAssistantMessage]);
     const previousToolCountRef = useRef<number>(toolDisplayList.length);
 
     useEffect(() => {
-      if (!isAssistantMessage) {
+      if (!isAssistantMessage && !isUserActionAggregate) {
         previousToolCountRef.current = toolDisplayList.length;
         return;
       }
@@ -1705,7 +1859,7 @@ const MessageItem = memo(
         }
       }
       previousToolCountRef.current = toolDisplayList.length;
-    }, [isAssistantMessage, toolDisplayList.length]);
+    }, [isAssistantMessage, isUserActionAggregate, toolDisplayList.length]);
 
     const containerClass =
       isAssistantMessage || isSystemMessage
@@ -1749,7 +1903,7 @@ const MessageItem = memo(
     );
 
     // Prefer the passed agentName prop over session.agentName for remote access reliability
-    const labelText = isAssistantMessage ? (agentName || session.agentName) : 'You';
+    const labelText = isAssistantMessage ? agentName || session.agentName : 'You';
 
     return (
       <div className={containerClass}>
@@ -1781,19 +1935,22 @@ const MessageItem = memo(
 
             <div
               className={`relative break-words ${
-                shouldScrollUser
+                shouldScrollUser && !isUserActionAggregate
                   ? 'max-h-48 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent'
                   : ''
               }`}
               ref={node => {
-                if (shouldScrollUser && node) {
+                if (shouldScrollUser && !isUserActionAggregate && node) {
                   requestAnimationFrame(() => {
                     node.scrollTop = node.scrollHeight;
                   });
                 }
               }}
             >
-              {assistantToolPlaceholder ? (
+              {isUserActionAggregate ? (
+                // User action aggregate: show placeholder text instead of content
+                <div className="text-sm italic text-sky-200/80">Using tools…</div>
+              ) : assistantToolPlaceholder ? (
                 <div
                   className={`text-sm italic ${shouldGlowToolPlaceholder ? 'assistant-text-glow' : 'text-slate-300'}`}
                 >
@@ -1896,7 +2053,7 @@ const MessageItem = memo(
               </div>
             )}
 
-            {isAssistantMessage && toolDisplayList.length > 0 && (
+            {(isAssistantMessage || isUserActionAggregate) && toolDisplayList.length > 0 && (
               <div className="mt-3">
                 <div
                   ref={toolScrollContainerRef}
@@ -3070,7 +3227,7 @@ export const ChatTimeline = memo(function ChatTimeline({
             latestAssistantMessage as AssistantChainMessage
           )
       );
-      // messageType === 'message' means this is the final answer from p1_system_finalize_task
+      // messageType === 'message' means this is the final answer from p1_system_finalize_message
       const isFinalAnswer = (messageData as any)?.messageType === 'message';
       // Truncate all assistant "thought" messages to one line in chat history
       // EXCEPT: the final answer (messageType === 'message') shows full text

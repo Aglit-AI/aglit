@@ -2260,7 +2260,11 @@ export class AgentManagementService {
         let argsWithPreview = args;
         try {
           const toolsProvider = this.requireToolsProviderService();
-          const previewMeta = await toolsProvider.getToolPreview(resolvedToolId, args, requestSessionId);
+          const previewMeta = await toolsProvider.getToolPreview(
+            resolvedToolId,
+            args,
+            requestSessionId
+          );
           if (previewMeta) {
             argsWithPreview = { ...args, ...previewMeta };
           }
@@ -4031,10 +4035,9 @@ export class AgentManagementService {
   ): Promise<CallToolResult> {
     const toolsProviderService = this.requireToolsProviderService();
     const storageManager = container.resolve<FileStorageManager>('StorageManager');
-    const sessionPath = storageManager.getFullFilePath(
-      ['agents', agentId, 'sessions', sessionId],
-      { ensureParent: false }
-    );
+    const sessionPath = storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId], {
+      ensureParent: false,
+    });
 
     let agentConfig: AgentConfig | null = null;
     try {
@@ -4057,7 +4060,9 @@ export class AgentManagementService {
       if (toolTimeoutMs !== null) {
         timeoutPromise = new Promise<CallToolResult>((_, reject) => {
           timeoutHandle = setTimeout(() => {
-            reject(new Error(`Tool execution timed out after ${Math.round(toolTimeoutMs / 1000)}s`));
+            reject(
+              new Error(`Tool execution timed out after ${Math.round(toolTimeoutMs / 1000)}s`)
+            );
           }, toolTimeoutMs);
         });
       }
@@ -4099,14 +4104,11 @@ export class AgentManagementService {
           });
         }
 
-        console.log(
-          `✅ [AgentManagementService] Fallback tool execution completed:`,
-          {
-            toolExecutionId,
-            toolName,
-            durationMs: Date.now() - toolStartTime,
-          }
-        );
+        console.log(`✅ [AgentManagementService] Fallback tool execution completed:`, {
+          toolExecutionId,
+          toolName,
+          durationMs: Date.now() - toolStartTime,
+        });
 
         // Trigger session resume with the result
         if (sessionPath) {
@@ -4152,7 +4154,9 @@ export class AgentManagementService {
 
     // Return immediately with a placeholder result
     return {
-      content: [{ type: 'text' as const, text: 'Tool execution started in background (fallback mode)...' }],
+      content: [
+        { type: 'text' as const, text: 'Tool execution started in background (fallback mode)...' },
+      ],
     };
   }
 
@@ -4170,10 +4174,9 @@ export class AgentManagementService {
     hideReasonFromConversation?: boolean
   ): Promise<void> {
     const storageManager = container.resolve<FileStorageManager>('StorageManager');
-    const sessionPath = storageManager.getFullFilePath(
-      ['agents', agentId, 'sessions', sessionId],
-      { ensureParent: false }
-    );
+    const sessionPath = storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId], {
+      ensureParent: false,
+    });
 
     const rejectedAt = new Date().toISOString();
 
@@ -4196,31 +4199,25 @@ export class AgentManagementService {
       );
     }
 
-    console.log(
-      `✅ [AgentManagementService] Fallback tool rejection logged:`,
-      {
-        toolExecutionId,
-        toolName,
-        sessionId,
-        sessionPath,
-        reason,
-      }
-    );
+    console.log(`✅ [AgentManagementService] Fallback tool rejection logged:`, {
+      toolExecutionId,
+      toolName,
+      sessionId,
+      sessionPath,
+      reason,
+    });
 
     // Trigger session resume with the rejection message
     if (sessionPath) {
       const reasonText = reason?.trim() || 'User rejected the request.';
       const resumeMessage = `The tool "${toolName}" that was pending approval has been REJECTED by the user.\n\nRejection reason: ${reasonText}\n\nPlease acknowledge this rejection and continue with the task accordingly. You may need to take a different approach or ask the user for guidance.`;
 
-      console.log(
-        `🔄 [AgentManagementService] Triggering session resume after tool rejection:`,
-        {
-          agentId,
-          sessionId,
-          toolName,
-          resumeMessageLength: resumeMessage.length,
-        }
-      );
+      console.log(`🔄 [AgentManagementService] Triggering session resume after tool rejection:`, {
+        agentId,
+        sessionId,
+        toolName,
+        resumeMessageLength: resumeMessage.length,
+      });
 
       try {
         await this.sendSessionResumeRequest({
@@ -4664,8 +4661,8 @@ export class AgentManagementService {
     }
 
     const resumeMessage =
-      `The previous run ended before calling p1_system_finalize_task${reason ? ` (${reason})` : ''}. ` +
-      'Please resume from your last state, complete the pending work, and call p1_system_finalize_task when finished or blocked.';
+      `The previous run ended before calling p1_system_finalize_message${reason ? ` (${reason})` : ''}. ` +
+      'Please resume from your last state, complete the pending work, and call p1_system_finalize_message when finished or blocked.';
 
     const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
     if (pendingApprovals.length > 0) {

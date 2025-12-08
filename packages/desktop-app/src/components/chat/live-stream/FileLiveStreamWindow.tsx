@@ -12,8 +12,6 @@ import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { FileStreamWindowProps, LiveStreamInteractionMode } from './live-stream-props';
 import { PREVIEW_HEADER_HEIGHT, PREVIEW_HEIGHT, PREVIEW_HEIGHT_SIDE } from './live-stream-props';
 
-type ViewMode = 'code' | 'diff';
-
 /** File type categories for rendering */
 type FileCategory = 'image' | 'video' | 'pdf' | 'code' | 'unknown';
 
@@ -365,6 +363,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   className,
   hideUserActionsFromAgent,
   startFrame,
+  zIndex,
 }: FileLiveStreamWindowProps) {
   const { sessionId, agentId, appName, windowId, windowName, frames, annotations, status } = event;
 
@@ -416,13 +415,20 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   // 0+ means viewing historical frames (0 = most recent frame, 1 = second most recent, etc.)
   const [selectedFrameIndex, setSelectedFrameIndex] = useState(-1);
 
-  // Track whether startFrame has been applied (to prevent re-applying on frame changes)
-  const [startFrameApplied, setStartFrameApplied] = useState(false);
+  // Track the pinned frame timestamp when startFrame is applied (so we can find it even as new frames arrive)
+  const [pinnedFrameTimestamp, setPinnedFrameTimestamp] = useState<number | null>(null);
+
+  // Track whether the initial startFrame has been applied (to avoid re-applying it when user navigates away)
+  const startFrameAppliedRef = useRef(false);
 
   // Find the starting frame index based on startFrame prop (timestamp in ms)
   const resolveStartFrameIndex = useCallback((): number | null => {
-    if (startFrame === undefined || startFrame === null) return null;
-    if (fileFrames.length === 0) return null;
+    if (startFrame === undefined || startFrame === null) {
+      return null;
+    }
+    if (fileFrames.length === 0) {
+      return null;
+    }
 
     // startFrame is a timestamp - find the closest frame
     if (typeof startFrame === 'number') {
@@ -438,30 +444,56 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         }
       }
 
-      // Return the closest frame regardless of time difference
-      // Return the reversed index (0 = most recent) for the UI
+      // Return the chronological index (we'll convert to reversed UI index when setting)
       if (closestIndex >= 0) {
-        return fileFrames.length - 1 - closestIndex;
+        return closestIndex;
       }
     }
 
     return null;
   }, [startFrame, fileFrames]);
 
-  // Apply startFrame when it's provided and frames are available
+  // Apply startFrame when it's provided and frames are available (only once on mount)
   useEffect(() => {
-    if (startFrameApplied) return;
-    if (fileFrames.length === 0) return;
-
-    const resolvedIndex = resolveStartFrameIndex();
-    if (resolvedIndex !== null) {
-      setSelectedFrameIndex(resolvedIndex);
-      setStartFrameApplied(true);
+    // Skip if we've already applied the initial startFrame
+    if (startFrameAppliedRef.current) {
+      return;
     }
-  }, [fileFrames, startFrameApplied, resolveStartFrameIndex]);
+    if (fileFrames.length === 0) {
+      return;
+    }
 
-  // View mode toggle (code vs diff)
-  const [viewMode, setViewMode] = useState<ViewMode>('code');
+    const chronologicalIndex = resolveStartFrameIndex();
+
+    if (chronologicalIndex !== null) {
+      const pinnedFrame = fileFrames[chronologicalIndex];
+      if (pinnedFrame) {
+        // Convert to reversed UI index (0 = most recent)
+        const reversedIndex = fileFrames.length - 1 - chronologicalIndex;
+        setSelectedFrameIndex(reversedIndex);
+        // Store the timestamp so we can find this frame even as array indices shift
+        setPinnedFrameTimestamp(pinnedFrame.timestamp);
+        // Mark that we've applied the initial startFrame
+        startFrameAppliedRef.current = true;
+      }
+    }
+  }, [fileFrames, resolveStartFrameIndex]);
+
+  // Update selected frame index when frames change to maintain the pinned frame position
+  useEffect(() => {
+    if (fileFrames.length === 0) return;
+    if (pinnedFrameTimestamp === null) return;
+
+    // Find the pinned frame by timestamp in the updated array
+    const chronologicalIndex = fileFrames.findIndex(f => f.timestamp === pinnedFrameTimestamp);
+
+    if (chronologicalIndex !== -1) {
+      // Convert to reversed UI index
+      const reversedIndex = fileFrames.length - 1 - chronologicalIndex;
+      setSelectedFrameIndex(reversedIndex);
+    }
+    // If pinned frame is no longer found, keep current index (it will clamp in currentFrame useMemo)
+  }, [fileFrames, pinnedFrameTimestamp]);
 
   // Interactive editing state
   const [editedContent, setEditedContent] = useState<string | null>(null);
@@ -518,14 +550,6 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     }
     return null;
   }, [currentFrame, filePath]);
-
-  // Compute diff stats
-  const diffStats = useMemo(() => extractDiffStats(diffContent), [diffContent]);
-
-  // Whether diff view is available
-  const hasDiff = Boolean(diffContent);
-
-  // Show history navigation if we have multiple frames
 
   // Save file handler
   const handleSaveFile = useCallback(async () => {
@@ -584,11 +608,12 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   return (
     <div
       className={containerClasses}
-      style={
-        isPreview
+      style={{
+        ...(isPreview
           ? { height: `${previewHeight - 10}px`, minHeight: `${previewHeight - 10}px` }
-          : undefined
-      }
+          : {}),
+        ...(zIndex !== undefined ? { zIndex, position: 'relative' as const } : {}),
+      }}
     >
       {/* Header */}
       <LiveStreamWindowHeader
@@ -605,49 +630,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         mode={mode}
         onModeChange={setMode}
         supportsInteract
-        rightContent={
-          <div className="flex items-center gap-2">
-            {/* Diff stats */}
-            {diffStats && !isPreview && (
-              <span className="text-[10px] font-mono text-slate-400">
-                <span className="text-emerald-400">+{diffStats.added}</span>{' '}
-                <span className="text-rose-400">-{diffStats.removed}</span>
-              </span>
-            )}
-            {/* View mode toggle (full variant only) */}
-            {hasDiff && !isPreview && (
-              <div className="flex rounded-md border border-slate-700/70 bg-slate-900/70 overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setViewMode('code')}
-                  className={`px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.15em] transition-colors ${
-                    viewMode === 'code'
-                      ? 'bg-slate-700/80 text-slate-200'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  Code
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode('diff')}
-                  className={`px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.15em] transition-colors ${
-                    viewMode === 'diff'
-                      ? 'bg-slate-700/80 text-slate-200'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  Diff
-                </button>
-              </div>
-            )}
-            {/* Language badge - temporarily hidden
-            <span className="rounded-full border border-slate-700/70 bg-slate-900/70 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-300">
-              {languageLabel}
-            </span>
-            */}
-          </div>
-        }
+        rightContent={undefined}
       />
       {mode === 'interact' && !hasInteractionContext && !isPreview && (
         <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] uppercase tracking-[0.12em] text-amber-200">
@@ -734,8 +717,8 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                   style={{ minHeight: '200px' }}
                 />
               </div>
-            ) : viewMode === 'diff' && diffContent ? (
-              // Diff view
+            ) : selectedFrameIndex >= 0 && diffContent ? (
+              // Historical frame - show diff (the delta)
               <CodePreview
                 value={diffContent}
                 language="diff"
@@ -744,8 +727,23 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                 textSize={isPreview ? 'xxs' : 'xs'}
                 showLineNumbers={!isPreview}
               />
+            ) : selectedFrameIndex >= 0 && !diffContent && displayContent ? (
+              // Historical frame but no diff available - show file content with message
+              <div className="h-full flex flex-col">
+                <div className="px-3 py-2 border-b border-slate-800/50 bg-slate-900/60 text-[11px] text-slate-400">
+                  No diff available for this frame. Showing file content.
+                </div>
+                <CodePreview
+                  value={displayContent}
+                  language={languageFormat ?? undefined}
+                  className="flex-1"
+                  scrollable={!isPreview}
+                  textSize={isPreview ? 'xxs' : 'xs'}
+                  showLineNumbers={!isPreview}
+                />
+              </div>
             ) : displayContent ? (
-              // Code view
+              // Latest/current - show full file content
               <CodePreview
                 value={displayContent}
                 language={languageFormat ?? undefined}
@@ -799,9 +797,94 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
           </div>
           {/* Clickable frame cards */}
           <div className="flex gap-2 overflow-x-auto p-3 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900">
-            {/* "Latest" card - always first */}
+            {/* Historical frame cards (oldest first, newest on right before Latest) */}
+            {fileFrames.map((frame, chronologicalIdx) => {
+              // Convert chronological index to reversed UI index (0 = most recent)
+              const idx = fileFrames.length - 1 - chronologicalIdx;
+              const isActive = idx === selectedFrameIndex;
+              const frameOp = formatOperationLabel(frame.operation);
+              const frameStyle = getOperationStyle(frame.operation);
+              const frameDiff = frame.diff
+                ? extractDiffStats(frame.diff)
+                : frame.before && frame.after
+                  ? extractDiffStats(generateUnifiedDiff(frame.before, frame.after, filePath || ''))
+                  : null;
+              const timestamp = new Date(frame.timestamp);
+              const timeStr = timestamp.toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              });
+              // Preview of the diff or content
+              const previewText = frame.diff
+                ? frame.diff
+                    .split('\n')
+                    .filter(l => l.startsWith('+') || l.startsWith('-'))
+                    .slice(0, 4)
+                    .join('\n')
+                : (frame.after?.split('\n').slice(0, 4).join('\n') ?? '');
+
+              return (
+                <div
+                  key={`${frame.timestamp}-${idx}`}
+                  onClick={() => {
+                    setSelectedFrameIndex(idx);
+                    setPinnedFrameTimestamp(frame.timestamp); // Pin to this frame's timestamp
+                  }}
+                  className={`flex-shrink-0 cursor-pointer rounded-lg border p-2 transition-all min-w-[140px] max-w-[180px] ${
+                    isActive
+                      ? 'border-sky-500 bg-sky-500/10 ring-1 ring-sky-500/50'
+                      : 'border-slate-700/50 bg-slate-800/30 hover:border-slate-600 hover:bg-slate-800/50'
+                  }`}
+                >
+                  {/* Timestamp and operation */}
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[9px] font-mono text-slate-400">{timeStr}</span>
+                    <span className={`rounded px-1 py-0.5 text-[8px] font-medium ${frameStyle}`}>
+                      {frameOp}
+                    </span>
+                  </div>
+                  {/* Preview of changes */}
+                  <div className="rounded bg-slate-900/80 p-1.5 border border-slate-700/30 mb-1">
+                    <pre className="text-[8px] font-mono leading-tight overflow-hidden max-h-[48px]">
+                      {previewText.split('\n').map((line, i) => (
+                        <div
+                          key={i}
+                          className={
+                            line.startsWith('+')
+                              ? 'text-emerald-400'
+                              : line.startsWith('-')
+                                ? 'text-rose-400'
+                                : 'text-slate-400'
+                          }
+                        >
+                          {line.slice(0, 30) || ' '}
+                        </div>
+                      ))}
+                    </pre>
+                  </div>
+                  {/* Diff stats */}
+                  {frameDiff && (
+                    <div className="text-[9px] font-mono">
+                      <span className="text-emerald-400">+{frameDiff.added}</span>{' '}
+                      <span className="text-rose-400">-{frameDiff.removed}</span>
+                    </div>
+                  )}
+                  {/* Summary (truncated) */}
+                  {frame.summary && (
+                    <div className="text-[9px] text-slate-400 mt-0.5 truncate">{frame.summary}</div>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* "Latest" card - on the right */}
             <div
-              onClick={() => setSelectedFrameIndex(-1)}
+              onClick={e => {
+                e.stopPropagation();
+                setSelectedFrameIndex(-1);
+                setPinnedFrameTimestamp(null); // Clear pinned frame when selecting "Latest"
+              }}
               className={`flex-shrink-0 cursor-pointer rounded-lg border p-2 transition-all min-w-[140px] max-w-[180px] ${
                 selectedFrameIndex < 0
                   ? 'border-sky-500 bg-sky-500/10 ring-1 ring-sky-500/50'
@@ -827,89 +910,6 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                 {latestContent ? `${latestContent.split('\n').length} lines` : '0 lines'}
               </div>
             </div>
-
-            {/* Historical frame cards */}
-            {fileFrames
-              .slice()
-              .reverse()
-              .map((frame, idx) => {
-                const isActive = idx === selectedFrameIndex;
-                const frameOp = formatOperationLabel(frame.operation);
-                const frameStyle = getOperationStyle(frame.operation);
-                const frameDiff = frame.diff
-                  ? extractDiffStats(frame.diff)
-                  : frame.before && frame.after
-                    ? extractDiffStats(
-                        generateUnifiedDiff(frame.before, frame.after, filePath || '')
-                      )
-                    : null;
-                const timestamp = new Date(frame.timestamp);
-                const timeStr = timestamp.toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  second: '2-digit',
-                });
-                // Preview of the diff or content
-                const previewText = frame.diff
-                  ? frame.diff
-                      .split('\n')
-                      .filter(l => l.startsWith('+') || l.startsWith('-'))
-                      .slice(0, 4)
-                      .join('\n')
-                  : (frame.after?.split('\n').slice(0, 4).join('\n') ?? '');
-
-                return (
-                  <div
-                    key={`${frame.timestamp}-${idx}`}
-                    onClick={() => setSelectedFrameIndex(idx)}
-                    className={`flex-shrink-0 cursor-pointer rounded-lg border p-2 transition-all min-w-[140px] max-w-[180px] ${
-                      isActive
-                        ? 'border-sky-500 bg-sky-500/10 ring-1 ring-sky-500/50'
-                        : 'border-slate-700/50 bg-slate-800/30 hover:border-slate-600 hover:bg-slate-800/50'
-                    }`}
-                  >
-                    {/* Timestamp and operation */}
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[9px] font-mono text-slate-400">{timeStr}</span>
-                      <span className={`rounded px-1 py-0.5 text-[8px] font-medium ${frameStyle}`}>
-                        {frameOp}
-                      </span>
-                    </div>
-                    {/* Preview of changes */}
-                    <div className="rounded bg-slate-900/80 p-1.5 border border-slate-700/30 mb-1">
-                      <pre className="text-[8px] font-mono leading-tight overflow-hidden max-h-[48px]">
-                        {previewText.split('\n').map((line, i) => (
-                          <div
-                            key={i}
-                            className={
-                              line.startsWith('+')
-                                ? 'text-emerald-400'
-                                : line.startsWith('-')
-                                  ? 'text-rose-400'
-                                  : 'text-slate-400'
-                            }
-                          >
-                            {line.slice(0, 30) || ' '}
-                          </div>
-                        ))}
-                      </pre>
-                    </div>
-                    {/* Diff stats */}
-                    {frameDiff && (
-                      <div className="text-[9px] font-mono">
-                        <span className="text-emerald-400">+{frameDiff.added}</span>{' '}
-                        <span className="text-rose-400">-{frameDiff.removed}</span>
-                      </div>
-                    )}
-                    {/* Summary (truncated) */}
-                    {frame.summary && (
-                      <div className="text-[9px] text-slate-400 mt-0.5 truncate">
-                        {frame.summary}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
           </div>
         </div>
       )}

@@ -393,7 +393,7 @@ const SYSTEM_RUNTIME_TOOLS: ToolId[] = [
   'p1_system_list_tools' as ToolId, // Discover available tools with full schemas
   'p1_system_execute_tool' as ToolId, // Execute a single tool by name with arguments
   'p1_system_execute_tools' as ToolId, // Execute multiple tools in parallel
-  'p1_system_finalize_task' as ToolId, // Wrap up session with feedback and memory updates
+  'p1_system_finalize_message' as ToolId, // Wrap up session with feedback and memory updates
   'p1_system_speak' as ToolId, // Text-to-speech
   'p1_system_wait' as ToolId, // Wait for a period of time
   // Todo tools

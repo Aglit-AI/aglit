@@ -303,13 +303,10 @@ export class ToolExecutionStreamingInterceptor {
         };
       }
 
-      if (latestFrame.type === 'terminal' && latestFrame.text) {
-        // For terminal frames, the path is the ANSI asset path
-        // Format: /session-assets/{agentId}/{sessionId}/terminal-assets/{terminalId}.ansi
-        const terminalId = target.windowId || streamId.split(':').pop() || 'default';
-        const ansiPath = `/session-assets/${agentId}/${sessionId}/terminal-assets/${terminalId}.ansi`;
+      if (latestFrame.type === 'terminal' && latestFrame.path) {
+        // Terminal frames now use path field directly (asset-based storage)
         return {
-          path: ansiPath,
+          path: latestFrame.path,
           timestamp: latestFrame.timestamp,
           streamId,
         };
@@ -357,10 +354,9 @@ export class ToolExecutionStreamingInterceptor {
       let framePath: string | null = null;
       if (latestFrame.type === 'visual' && latestFrame.path) {
         framePath = latestFrame.path;
-      } else if (latestFrame.type === 'terminal' && latestFrame.text) {
-        // For terminal frames, use the ANSI asset path
-        const terminalId = target.windowId || streamId.split(':').pop() || 'default';
-        framePath = `/session-assets/${agentId}/${sessionId}/terminal-assets/${terminalId}.ansi`;
+      } else if (latestFrame.type === 'terminal' && latestFrame.path) {
+        // Terminal frames now use path field directly (asset-based storage)
+        framePath = latestFrame.path;
       }
 
       if (!framePath) {

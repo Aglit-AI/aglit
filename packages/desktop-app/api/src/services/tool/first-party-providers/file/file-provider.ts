@@ -166,9 +166,21 @@ export class FileProvider implements FirstPartyToolProvider {
       if (result._meta && context?.agentId && context?.sessionId) {
         const meta = result._meta as any;
 
+        logger.log(`📁 [FileProvider] Tool result _meta:`, {
+          hasFilePath: !!meta.filePath,
+          hasAssetEvent: !!meta.assetEvent,
+          filePath: meta.filePath,
+        });
+
         // Create file stream if we have file metadata
         if (meta.filePath && meta.assetEvent) {
           const streamId = this.generateFileStreamId(meta.filePath);
+          logger.log(`📁 [FileProvider] Creating/updating file stream:`, {
+            streamId,
+            filePath: meta.filePath,
+            agentId: context.agentId,
+            sessionId: context.sessionId,
+          });
 
           // Publish file stream event
           const fileName = (meta.filePath as string).split('/').pop() || 'File';
@@ -317,7 +329,11 @@ export class FileProvider implements FirstPartyToolProvider {
   /**
    * Get preview metadata for a tool before execution
    */
-  getToolPreview(toolName: string, args: Record<string, any>, sessionId?: string): Record<string, any> | null {
+  getToolPreview(
+    toolName: string,
+    args: Record<string, any>,
+    sessionId?: string
+  ): Record<string, any> | null {
     const tool = this.tools.get(toolName);
     if (!tool?.getToolPreview) {
       return null;

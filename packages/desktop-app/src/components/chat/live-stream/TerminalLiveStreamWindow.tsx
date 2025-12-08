@@ -110,7 +110,9 @@ async function loadTerminalContent(path: string): Promise<string> {
 
     const response = await fetch(url);
     if (!response.ok) {
-      console.warn(`[TerminalLiveStreamWindow] Failed to load terminal content from ${path}: ${response.status}`);
+      console.warn(
+        `[TerminalLiveStreamWindow] Failed to load terminal content from ${path}: ${response.status}`
+      );
       return '';
     }
 
@@ -152,6 +154,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   className,
   hideUserActionsFromAgent,
   startFrame,
+  zIndex,
 }: TerminalLiveStreamWindowProps) {
   const {
     streamId,
@@ -201,8 +204,17 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   // Derive display title
   const title = useMemo(() => deriveStreamTitle(appName, windowName), [appName, windowName]);
 
-  // Get all terminal frames
-  const terminalFrames = useMemo(() => getTerminalFrames(frames), [frames]);
+  // Get all terminal frames (deduplicated by timestamp)
+  const terminalFrames = useMemo(() => {
+    const rawFrames = getTerminalFrames(frames);
+    // Deduplicate by timestamp - keep the last frame for each timestamp
+    const seenTimestamps = new Map<number, TerminalFrame>();
+    for (const frame of rawFrames) {
+      seenTimestamps.set(frame.timestamp, frame);
+    }
+    // Sort by timestamp to maintain order
+    return Array.from(seenTimestamps.values()).sort((a, b) => a.timestamp - b.timestamp);
+  }, [frames]);
   const hasMultipleFrames = terminalFrames.length > 1;
 
   // Build frame-to-annotation map
@@ -294,40 +306,26 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     if (startFrameIndex !== null) {
       if (startFrameIndex > 0) actionFrameIndices.add(startFrameIndex - 1);
       actionFrameIndices.add(startFrameIndex);
-      if (startFrameIndex < terminalFrames.length - 1)
-        actionFrameIndices.add(startFrameIndex + 1);
+      if (startFrameIndex < terminalFrames.length - 1) actionFrameIndices.add(startFrameIndex + 1);
     }
 
     return terminalFrames.filter((_, index) => actionFrameIndices.has(index));
   }, [terminalFrames, frameToActionMap, showAllFrames, annotations, startFrameIndex]);
 
-  // Find the starting frame index based on startFrame prop (timestamp in ms)
+  // Find the starting frame index in filteredFrames based on startFrame prop (timestamp in ms)
   const resolveStartFrameIndex = useCallback((): number | null => {
-    if (startFrame === undefined || startFrame === null) return null;
+    if (startFrameIndex === null) return null;
     if (filteredFrames.length === 0) return null;
 
-    // startFrame is a timestamp - find the closest frame
-    if (typeof startFrame === 'number') {
-      let closestIndex = -1;
-      let minTimeDiff = Infinity;
+    // The target frame from terminalFrames
+    const targetFrame = terminalFrames[startFrameIndex];
+    if (!targetFrame) return null;
 
-      for (let i = 0; i < filteredFrames.length; i++) {
-        const frame = filteredFrames[i];
-        const timeDiff = Math.abs(startFrame - frame.timestamp);
-        if (timeDiff < minTimeDiff) {
-          minTimeDiff = timeDiff;
-          closestIndex = i;
-        }
-      }
+    // Find the index of this frame in filteredFrames
+    const indexInFiltered = filteredFrames.findIndex(f => f.timestamp === targetFrame.timestamp);
 
-      // Return the closest frame regardless of time difference
-      if (closestIndex >= 0) {
-        return closestIndex;
-      }
-    }
-
-    return null;
-  }, [startFrame, filteredFrames]);
+    return indexInFiltered >= 0 ? indexInFiltered : null;
+  }, [startFrameIndex, filteredFrames, terminalFrames]);
 
   // Track the pinned frame timestamp when startFrame is applied
   const [pinnedFrameTimestamp, setPinnedFrameTimestamp] = useState<number | null>(null);
@@ -364,13 +362,16 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     });
   }, [autoScrollFrames, filteredFrames.length]);
 
-  // Update current frame when filtered frames change (only if not pinned)
+  // Update current frame when filtered frames change (only if not pinned and no startFrame)
   useEffect(() => {
-    if (pinnedFrameTimestamp !== null) return; // Don't auto-update if pinned
+    // Don't auto-update if we have a pinned frame or if startFrame is provided
+    // (startFrame effect will handle positioning)
+    if (pinnedFrameTimestamp !== null) return;
+    if (startFrame !== undefined && startFrame !== null) return;
     if (filteredFrames.length > 0) {
       setCurrentFrameIndex(filteredFrames.length - 1);
     }
-  }, [filteredFrames.length, pinnedFrameTimestamp]);
+  }, [filteredFrames.length, pinnedFrameTimestamp, startFrame]);
 
   // Current frame for display
   const currentFrame = useMemo(() => {
@@ -440,11 +441,12 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   return (
     <div
       className={`${containerClasses} ${className ?? ''}`}
-      style={
-        isPreview
+      style={{
+        ...(isPreview
           ? { height: `${previewHeight - 10}px`, minHeight: `${previewHeight - 10}px` }
-          : undefined
-      }
+          : {}),
+        ...(zIndex !== undefined ? { zIndex, position: 'relative' as const } : {}),
+      }}
     >
       {/* Header */}
       <LiveStreamWindowHeader
