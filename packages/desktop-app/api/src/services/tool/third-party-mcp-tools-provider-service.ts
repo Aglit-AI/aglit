@@ -708,6 +708,11 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     return this.listTools();
   }
 
+  async getToolPreview(_toolName: string, _args: Record<string, any>): Promise<Record<string, any> | null> {
+    // Third-party MCP tools don't support preview metadata
+    return null;
+  }
+
   /**
    * Execute a tool from a specific MCP provider
    */

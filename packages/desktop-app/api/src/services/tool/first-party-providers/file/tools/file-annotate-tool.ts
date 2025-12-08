@@ -301,7 +301,7 @@ export class FileAnnotateTool {
         imageHeight,
       });
 
-      const resultContent: CallToolResult['content'] = [
+      const resultContent: Array<{ type: string; text?: string; data?: string; mimeType?: string }> = [
         {
           type: 'text',
           text: `Highlighted evidence on asset ${originalFileName}. The annotation is now available in the live streams panel.`,
@@ -474,7 +474,7 @@ export class FileAnnotateTool {
 
     const timestamp = Date.now();
     const sanitizedId = sanitizeForPath(`${params.annotationId}-${params.annotatedAssetPath}`);
-    const streamId = `${sessionId}:asset:${sanitizedId}`;
+    const streamId = sanitizedId;
     const frame: VisualFrame = {
       type: 'visual',
       path: params.annotatedAssetPath,

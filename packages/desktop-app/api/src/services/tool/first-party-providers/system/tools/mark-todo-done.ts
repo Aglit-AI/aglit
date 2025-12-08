@@ -1,8 +1,8 @@
 import type { CallToolResult, SessionTodoProof } from '@aglit-ai/types';
 
-import { BaseTool } from '../../base-tool';
-import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { SessionTodoService } from '../../../../chat/session-todo-service';
+import type { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseTool } from '../../base-tool';
 
 /**
  * Tool for marking a todo item as done with proof (tool execution reference),
@@ -78,6 +78,11 @@ All todos must be resolved before the session can be finalized.`;
           },
           required: ['id', 'toolName'],
         },
+        windowId: {
+          type: 'string',
+          description:
+            'Window ID from the tool execution result._meta.windowId. Required for proof to display the associated live stream. Extract this from the tool result that proves completion.',
+        },
         cancelledType: {
           type: 'string',
           enum: ['not_possible', 'no_longer_needed', 'blocked', 'error', 'other'],
@@ -110,15 +115,16 @@ All todos must be resolved before the session can be finalized.`;
     const sessionId = context?.sessionId;
 
     if (!agentId || !sessionId) {
-      return this.createErrorResult('Missing agentId or sessionId in context');
+      return this.createErrorResult('Missing agentId or sessionId in context', { windowId: 'system' });
     }
 
     const todoId = args.todoId;
     if (typeof todoId !== 'string' || !todoId.trim()) {
-      return this.createErrorResult('todoId is required');
+      return this.createErrorResult('todoId is required', { windowId: 'system' });
     }
 
     const proofViaTool = args.proofViaTool as Record<string, unknown> | undefined;
+    const windowIdArg = args.windowId as string | undefined;
     const cancelledType = args.cancelledType as string | undefined;
     const cancelledReason = args.cancelledReason as string | undefined;
     const notes = args.notes as string | undefined;
@@ -131,30 +137,32 @@ All todos must be resolved before the session can be finalized.`;
 
     if (actionCount === 0) {
       return this.createErrorResult(
-        'Must provide either proofViaTool (tool execution reference for completion) or cancelledType (for cancellation)'
+        'Must provide either proofViaTool (tool execution reference for completion) or cancelledType (for cancellation)',
+        { windowId: 'system' }
       );
     }
 
     if (actionCount > 1) {
-      return this.createErrorResult('Provide only ONE of: proofViaTool or cancelledType');
+      return this.createErrorResult('Provide only ONE of: proofViaTool or cancelledType', { windowId: 'system' });
     }
 
     // Validate cancellation reason is provided when cancelling
     if (hasCancellation && (!cancelledReason || cancelledReason.trim().length === 0)) {
-      return this.createErrorResult('cancelledReason is required when cancelledType is provided');
+      return this.createErrorResult('cancelledReason is required when cancelledType is provided', { windowId: 'system' });
     }
 
     try {
       // Check if todo exists
       const existingTodo = await this.todoService.getItem(agentId, sessionId, todoId);
       if (!existingTodo) {
-        return this.createErrorResult(`Todo with id '${todoId}' not found`);
+        return this.createErrorResult(`Todo with id '${todoId}' not found`, { windowId: 'system' });
       }
 
       // Already resolved?
       if (existingTodo.status === 'completed' || existingTodo.status === 'cancelled') {
         return this.createErrorResult(
-          `Todo '${todoId}' is already ${existingTodo.status}. Cannot update resolved todos.`
+          `Todo '${todoId}' is already ${existingTodo.status}. Cannot update resolved todos.`,
+          { windowId: 'system' }
         );
       }
 
@@ -175,7 +183,7 @@ All todos must be resolved before the session can be finalized.`;
         );
 
         if (!updatedItem) {
-          return this.createErrorResult(`Failed to update todo '${todoId}'`);
+          return this.createErrorResult(`Failed to update todo '${todoId}'`, { windowId: 'system' });
         }
 
         const typeLabel = {
@@ -194,6 +202,7 @@ All todos must be resolved before the session can be finalized.`;
             cancelledType: updatedItem.cancelledType,
             cancelledReason: updatedItem.cancelledReason,
           },
+          'system',
           `Marked todo as ${typeLabel}: "${updatedItem.content}"\nReason: ${updatedItem.cancelledReason}`
         );
       }
@@ -205,7 +214,7 @@ All todos must be resolved before the session can be finalized.`;
       const description = proofViaTool!.description as string | undefined;
 
       if (!id || !toolName) {
-        return this.createErrorResult('proofViaTool requires id and toolName');
+        return this.createErrorResult('proofViaTool requires id and toolName', { windowId: 'system' });
       }
 
       const proof: SessionTodoProof = {
@@ -215,6 +224,8 @@ All todos must be resolved before the session can be finalized.`;
         timestamp: Date.now(),
         description,
         success: true,
+        // Persist windowId as streamId for live stream lookup after session reload
+        streamId: windowIdArg,
       };
 
       const updatedItem = await this.todoService.markTodoDone(
@@ -242,11 +253,12 @@ All todos must be resolved before the session can be finalized.`;
             displayName,
           },
         },
+        'system',
         `Marked todo as completed: "${updatedItem.content}"\nProof: ${proofSummary}`
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Failed to mark todo as done: ${errorMessage}`);
+      return this.createErrorResult(`Failed to mark todo as done: ${errorMessage}`, { windowId: 'system' });
     }
   }
 }

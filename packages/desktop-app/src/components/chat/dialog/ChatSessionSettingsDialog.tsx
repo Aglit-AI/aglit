@@ -442,7 +442,7 @@ export function ChatSessionSettingsDialog({
             variant="preview"
           />
 
-          {/* Terminal/Container Profile */}
+          {/* Terminal Profile */}
           <TerminalSecurityCard
             name={terminalData.name}
             description={terminalData.description}

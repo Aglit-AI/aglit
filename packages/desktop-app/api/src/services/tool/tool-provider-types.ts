@@ -332,4 +332,10 @@ export interface ToolProviderAdapter {
     context?: ToolExecutionContext
   ): Promise<CallToolResult>;
   getOAuthProviderIdForTool?(toolName: string): string | undefined;
+  /**
+   * Get preview metadata for a tool before execution.
+   * Used to compute diffs/previews for approval UI before the tool runs.
+   * @param sessionId - Optional session ID for resolving relative file paths
+   */
+  getToolPreview?(toolName: string, args: Record<string, any>, sessionId?: string): Promise<Record<string, any> | null>;
 }

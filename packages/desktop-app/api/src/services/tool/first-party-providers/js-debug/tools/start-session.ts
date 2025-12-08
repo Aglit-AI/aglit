@@ -77,6 +77,8 @@ export class StartJsDebugSessionTool extends BaseJsDebugTool {
       isError: false,
       _meta: {
         toolName: this.name,
+        windowId: streamId || 'js-debug',
+        appId: 'file',
         result: { inspectPort },
       },
     };

@@ -55,6 +55,7 @@ export class WaitTool extends BaseTool {
       return this.createErrorResult(
         `System wait can only pause for up to ${MAX_WAIT_SECONDS} seconds per call. Requested ${requestedSeconds} seconds. Run the wait tool again if you need more time.`,
         {
+          windowId: 'system',
           requestedSeconds,
           maxWaitSeconds: MAX_WAIT_SECONDS,
         }
@@ -86,6 +87,7 @@ export class WaitTool extends BaseTool {
         actualSeconds: parseFloat(actualWaitSeconds),
         reason: reason || null,
       },
+      'system',
       message
     );
   }

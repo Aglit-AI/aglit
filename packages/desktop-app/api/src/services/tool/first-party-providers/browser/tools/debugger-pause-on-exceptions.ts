@@ -150,6 +150,7 @@ export class DebuggerPauseOnExceptionsTool extends BaseBrowserTool {
       ],
       isError: false,
       _meta: {
+        windowId,
         action: 'debugger_pause_on_exceptions',
         mode: args.mode,
       },

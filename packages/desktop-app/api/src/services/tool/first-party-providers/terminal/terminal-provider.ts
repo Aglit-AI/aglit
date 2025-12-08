@@ -265,6 +265,10 @@ export class TerminalProvider {
 
       // Check if should run in background
       if (executionOptions.run_in_background) {
+        if (!windowId) {
+          throw new Error('Terminal tools running in background require a windowId');
+        }
+
         const executeFunction = async () => {
           return await tool.execute(this.terminalService, toolArgs, context);
         };
@@ -290,6 +294,7 @@ export class TerminalProvider {
           ],
           isError: false,
           _meta: {
+            windowId,
             backgroundExecution: execution,
             executionId: execution.id,
           },

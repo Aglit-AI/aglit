@@ -1492,7 +1492,7 @@ export function ContainersPage() {
 
   const applyContainerContext = useCallback(() => {
     const contextPayload = resolveRootAgentContext(
-      ROOT_AGENT_CONTEXT_IDS.containerProfile,
+      ROOT_AGENT_CONTEXT_IDS.terminalProfile,
       containerSessionContext
     );
     setEnhanceSessionContext(contextPayload.sessionContext);
@@ -1999,7 +1999,7 @@ export function ContainersPage() {
             onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
             sessionContext={enhanceSessionContext ?? containerSessionContext}
             examplePhraseTagFilter={
-              enhanceExampleTagFilter || ROOT_AGENT_CONTEXT_IDS.containerProfile
+              enhanceExampleTagFilter || ROOT_AGENT_CONTEXT_IDS.terminalProfile
             }
           />
         )}

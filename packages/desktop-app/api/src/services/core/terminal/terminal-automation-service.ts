@@ -269,6 +269,44 @@ export class TerminalService {
     this.prewarmNodePtyModule();
   }
 
+  /**
+   * Write terminal backlog content to an asset file and return the session-assets path.
+   * Returns undefined if the content is empty or write fails.
+   */
+  private writeTerminalBacklogAsset(
+    agentId: string,
+    sessionId: string,
+    streamId: string,
+    content: string,
+    timestamp: number
+  ): string | undefined {
+    if (!content || content.length === 0) {
+      return undefined;
+    }
+
+    try {
+      // Generate a timestamped filename to support multiple frames
+      const backlogFilename = `${streamId}-${timestamp}.ansi`;
+      const backlogPath = this.storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', sessionId, 'terminal-assets', backlogFilename],
+        { ensureParent: true }
+      );
+
+      // Write content to file synchronously
+      const fsSync = require('fs');
+      fsSync.writeFileSync(backlogPath, content, 'utf-8');
+
+      // Return the session-assets URI path
+      return `/session-assets/${agentId}/${sessionId}/terminal-assets/${backlogFilename}`;
+    } catch (error) {
+      console.warn(
+        `⚠️ [TerminalService] Failed to write terminal backlog asset for ${streamId}:`,
+        error
+      );
+      return undefined;
+    }
+  }
+
   private runtimeEmoji(runtime: ContainerRuntime | undefined): string {
     if (runtime === 'docker') {
       return '🐋';
@@ -1979,6 +2017,16 @@ This README is generated once per session and provides guidance for analyzing te
           session.workingDirectory ||
           session.shell ||
           `Terminal ${(session.terminalSequence ?? 0) + 1}`;
+
+        // Write backlog to asset file and get path
+        const backlogPath = this.writeTerminalBacklogAsset(
+          streamContext.agentId,
+          streamContext.sessionId,
+          streamContext.streamId,
+          session.ptyBacklog || '',
+          now
+        );
+
         const snapshot: LiveStream = {
           streamId: streamContext.streamId,
           sessionId: streamContext.sessionId,
@@ -1990,15 +2038,17 @@ This README is generated once per session and provides guidance for analyzing te
           timestamp: now,
           updatedAt: now,
           status: 'ended',
-          // Include terminal frame with final backlog
-          frames: [
-            {
-              type: 'terminal' as const,
-              text: session.ptyBacklog || '',
-              format: 'ansi' as const,
-              timestamp: now,
-            },
-          ],
+          // Include terminal frame pointing to asset file
+          frames: backlogPath
+            ? [
+                {
+                  type: 'terminal' as const,
+                  path: backlogPath,
+                  format: 'ansi' as const,
+                  timestamp: now,
+                },
+              ]
+            : undefined,
         };
         await this.liveStreamControllerService.persistStreamSnapshot({
           agentId: streamContext.agentId,
@@ -3253,11 +3303,22 @@ This README is generated once per session and provides guidance for analyzing te
     const windowName = session.workingDirectory || session.shell || 'Terminal';
     const timestamp = event.timestamp ?? Date.now();
 
-    // Build terminal frame with full backlog snapshot
-    const terminalFrame = session.ptyBacklog
+    // Write backlog to asset file and get path
+    const backlogPath = session.ptyBacklog
+      ? this.writeTerminalBacklogAsset(
+          context.agentId,
+          context.sessionId,
+          context.streamId,
+          session.ptyBacklog,
+          timestamp
+        )
+      : null;
+
+    // Build terminal frame pointing to asset file
+    const terminalFrame = backlogPath
       ? {
           type: 'terminal' as const,
-          text: session.ptyBacklog,
+          path: backlogPath,
           format: 'ansi' as const,
           timestamp,
         }
@@ -3316,6 +3377,16 @@ This README is generated once per session and provides guidance for analyzing te
           session.workingDirectory ||
           session.shell ||
           `Terminal ${(session.terminalSequence ?? 0) + 1}`;
+
+        // Write initial chunk to asset file and get path
+        const chunkPath = this.writeTerminalBacklogAsset(
+          context.agentId,
+          context.sessionId,
+          context.streamId,
+          chunk,
+          now
+        );
+
         const snapshot: LiveStream = {
           streamId: context.streamId,
           sessionId: context.sessionId,
@@ -3327,15 +3398,17 @@ This README is generated once per session and provides guidance for analyzing te
           timestamp: now,
           updatedAt: now,
           status: 'running',
-          // Include terminal frame with initial chunk
-          frames: [
-            {
-              type: 'terminal' as const,
-              text: chunk,
-              format: 'ansi' as const,
-              timestamp: now,
-            },
-          ],
+          // Include terminal frame pointing to asset file
+          frames: chunkPath
+            ? [
+                {
+                  type: 'terminal' as const,
+                  path: chunkPath,
+                  format: 'ansi' as const,
+                  timestamp: now,
+                },
+              ]
+            : undefined,
         };
         await this.liveStreamControllerService.persistStreamSnapshot({
           agentId: context.agentId,
@@ -3440,6 +3513,18 @@ This README is generated once per session and provides guidance for analyzing te
         session.workingDirectory ||
         session.shell ||
         `Terminal ${(session.terminalSequence ?? 0) + 1}`;
+
+      // Write backlog to asset file and get path
+      const backlogPath = session.ptyBacklog
+        ? this.writeTerminalBacklogAsset(
+            context.agentId,
+            context.sessionId,
+            context.streamId,
+            session.ptyBacklog,
+            now
+          )
+        : null;
+
       const snapshot: LiveStream = {
         streamId: context.streamId,
         sessionId: context.sessionId,
@@ -3451,12 +3536,12 @@ This README is generated once per session and provides guidance for analyzing te
         timestamp: now,
         updatedAt: now,
         status: 'ended',
-        // Include terminal frame with current backlog
-        frames: session.ptyBacklog
+        // Include terminal frame pointing to asset file
+        frames: backlogPath
           ? [
               {
                 type: 'terminal' as const,
-                text: session.ptyBacklog,
+                path: backlogPath,
                 format: 'ansi' as const,
                 timestamp: now,
               },

@@ -665,6 +665,14 @@ export class LiveStreamControllerService implements LiveStreamController {
 
   async annotateStreamAction(params: AnnotateParams): Promise<void> {
     const { agentId, sessionId, streamId, streamType, toolResult } = params;
+    console.log('[LiveStreamControllerService] annotateStreamAction called:', {
+      agentId,
+      sessionId,
+      streamId,
+      streamType,
+      hasToolResult: !!toolResult,
+      action: toolResult?._meta?.action,
+    });
     if (!agentId || !sessionId || !streamId) {
       console.warn('[LiveStreamControllerService] Missing identifiers for annotation', params);
       return;
@@ -819,23 +827,13 @@ export class LiveStreamControllerService implements LiveStreamController {
 
   /**
    * Resolve the canonical browser frame source path.
-   * We standardize on the on-disk browser folder name including the "browser-" prefix.
    */
   private resolveBrowserFrameSourcePath(
     agentId: string,
     sessionId: string,
     streamId: string
   ): string | null {
-    const parts = streamId.split(':');
-    // Expect streamId format: sessionId:browser:sanitizedBrowserId (e.g., uuid, not browser-uuid)
-    if (parts.length < 3 || parts[1] !== 'browser') {
-      return null; // Not a browser stream ID format we expect
-    }
-    const sanitizedBrowserId = parts[2]; // This is the UUID part (e.g., 0123-abcd)
-
-    // The BrowserService's session folder path is constructed with 'browser-UUID'
-    const normalizedBrowserId = `browser-${sanitizedBrowserId}`;
-
+    // streamId is the windowId (UUID format like bd798297-2efb-4dcb-86b5-fa6555a2c92b)
     return this.storageManager.getFullFilePath(
       [
         'agents',
@@ -843,7 +841,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         'sessions',
         sessionId,
         'browsers',
-        normalizedBrowserId, // Use the consistently normalized ID
+        streamId,
         'live-stream',
         'browser',
         streamId,
@@ -928,9 +926,10 @@ export class LiveStreamControllerService implements LiveStreamController {
       }
 
       const truncatedBacklog = this.truncateTerminalBacklog(backlog);
+      const now = Date.now();
 
-      // Determine backlog file path
-      const backlogFilename = `${streamId}.ansi`;
+      // Determine backlog file path (with timestamp for unique frames)
+      const backlogFilename = `${streamId}-${now}.ansi`;
       const backlogPath = this.storageManager.getFullFilePath(
         ['agents', agentId, 'sessions', sessionId, 'terminal-assets', backlogFilename],
         { ensureParent: true } // Only ensure parent directory, not the file itself
@@ -951,11 +950,10 @@ export class LiveStreamControllerService implements LiveStreamController {
           return;
         }
 
-        const now = Date.now();
-        // Create terminal frame with the backlog text
+        // Create terminal frame pointing to the asset file (with timestamp for unique frames)
         const terminalFrame: TerminalFrame = {
           type: 'terminal',
-          text: truncatedBacklog,
+          path: this.buildTerminalBacklogPath(agentId, sessionId, streamId, now),
           format: 'ansi',
           timestamp: now,
         };
@@ -983,8 +981,14 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
   }
 
-  private buildTerminalBacklogPath(agentId: string, sessionId: string, streamId: string): string {
-    return `/session-assets/${agentId}/${sessionId}/terminal-assets/${streamId}.ansi`;
+  private buildTerminalBacklogPath(
+    agentId: string,
+    sessionId: string,
+    streamId: string,
+    timestamp?: number
+  ): string {
+    const filename = timestamp ? `${streamId}-${timestamp}.ansi` : `${streamId}.ansi`;
+    return `/session-assets/${agentId}/${sessionId}/terminal-assets/${filename}`;
   }
 
   private async annotateLiveStreamWithAction(
@@ -1014,6 +1018,15 @@ export class LiveStreamControllerService implements LiveStreamController {
     let resolvedStreamId = streamId;
     let currentStream = state[resolvedStreamId];
 
+    console.log('[LiveStreamControllerService] annotateLiveStreamWithAction stream lookup:', {
+      agentId,
+      sessionId,
+      streamId,
+      resolvedStreamId,
+      hasCurrentStream: !!currentStream,
+      stateKeys: Object.keys(state),
+    });
+
     if (!currentStream) {
       const reusedStreamId = this.findMatchingStreamFromMetadata(
         state,
@@ -1032,11 +1045,27 @@ export class LiveStreamControllerService implements LiveStreamController {
     const streamExisted = Boolean(currentStream);
 
     if (!currentStream) {
-      // Stream should already exist - warn if annotation arrives before stream is created
-      console.warn(
-        `⚠️ [LiveStreamControllerService] Stream ${resolvedStreamId} not found for annotation - stream should be created before annotations. Skipping annotation.`
+      // Auto-create stream from tool metadata for resumed sessions or late annotations
+      const appId = toolResult._meta?.appId as string | undefined;
+      const windowId = toolResult._meta?.windowId as string | undefined;
+      console.log(
+        `[LiveStreamControllerService] Auto-creating stream ${resolvedStreamId} from annotation metadata`,
+        { appId, windowId, fallbackStreamType }
       );
-      return;
+      const now = Date.now();
+      currentStream = {
+        streamId: resolvedStreamId,
+        streamType: fallbackStreamType,
+        appId: appId || resolvedStreamId,
+        windowId: windowId || resolvedStreamId,
+        appName: appId || 'Browser',
+        windowName: 'Window',
+        createdAt: now,
+        updatedAt: now,
+        annotations: [],
+      };
+      // Persist the new stream immediately
+      this.streamStateRepository.updateStream(agentId, sessionId, resolvedStreamId, currentStream);
     }
 
     // Skip duplicate annotations - check last annotation's toolReason

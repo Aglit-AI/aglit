@@ -826,6 +826,7 @@ export function AgentsPage() {
   const [memoryEnabled, setMemoryEnabled] = useState<boolean>(true);
   const prevApprovalStateRef = useRef<boolean | null>(null);
   const prevReasonStateRef = useRef<boolean | null>(null);
+  const prevAgentIdForRefsRef = useRef<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   // Derived state for save-related variables
@@ -1739,10 +1740,17 @@ export function AgentsPage() {
     return Array.from(ids);
   }, [selected, agentConfig?.toolIds]);
 
+  // Reset refs when agent changes - this must be a separate effect to avoid
+  // resetting refs when hasToolContextChanges changes
   useEffect(() => {
-    prevApprovalStateRef.current = null;
-    prevReasonStateRef.current = null;
+    if (agentConfig?.id !== prevAgentIdForRefsRef.current) {
+      prevApprovalStateRef.current = null;
+      prevReasonStateRef.current = null;
+      prevAgentIdForRefsRef.current = agentConfig?.id ?? null;
+    }
+  }, [agentConfig?.id]);
 
+  useEffect(() => {
     if (!agentConfig) {
       return;
     }

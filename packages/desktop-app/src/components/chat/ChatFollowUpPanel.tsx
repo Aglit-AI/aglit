@@ -3,14 +3,15 @@ import {
   type KeyboardEvent,
   type RefObject,
   memo,
-  useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 
 import type {
+  LiveStream,
   Provider,
   SessionTodoItem,
   SessionTodoProof,
@@ -18,10 +19,8 @@ import type {
 } from '@aglit-ai/types';
 import {
   CheckCircle2,
-  ChevronUp,
   Circle,
   CircleDot,
-  ExternalLink,
   ListChecks,
   Loader2,
   Mic,
@@ -36,18 +35,8 @@ import {
 } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
+import { LiveStreamWindow } from './live-stream/LiveStreamWindow';
 import { PastedContentInput } from './PastedContentInput';
-import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
-
-/** Helper to extract frame path from tool execution result */
-function getFramePathFromExecution(execution: ToolExecutionRecord | null): string | null {
-  if (!execution?.result) return null;
-  const meta = (execution.result as any)?._meta;
-  // Prefer afterFrame over latestFrame
-  const framePath = meta?.afterFrame?.path ?? meta?.latestFrame?.path;
-  if (!framePath) return null;
-  return framePath as string;
-}
 
 interface ProviderOption {
   value: Provider;
@@ -97,12 +86,14 @@ interface ChatFollowUpPanelProps {
   isSessionActive?: boolean;
   /** Callback when user clicks on a proof to view tool execution details */
   onViewProof?: (proof: SessionTodoProof) => void;
+  /** Callback when user clicks Done pill to view tool execution dialog */
+  onViewToolExecution?: (executionId: string) => void;
   /** Callback when user clicks to cancel a todo item */
   onCancelTodo?: (todoId: string) => void | Promise<void>;
-  /** Tool executions for the current session - used to look up proof frames */
+  /** Tool executions for the current session - used to look up proof streams */
   toolExecutions?: ToolExecutionRecord[];
-  /** Function to resolve asset paths to URLs for display */
-  resolveAssetUrl?: (path: string) => string;
+  /** Live streams for the current session - used to display proof with LiveStreamWindow */
+  liveStreams?: LiveStream[];
 }
 
 export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
@@ -138,19 +129,21 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   queuedPendingCount = 0,
   isSessionActive = false,
   onViewProof,
+  onViewToolExecution,
   onCancelTodo,
   toolExecutions = [],
-  resolveAssetUrl,
+  liveStreams = [],
 }: ChatFollowUpPanelProps) {
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
   const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
-  const [showAllTodos, setShowAllTodos] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(10);
   const attachmentMenuRef = useRef<HTMLDivElement>(null);
   const todoListRef = useRef<HTMLDivElement>(null);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
   const hasAttachment = Boolean(attachedInput);
 
-  // Number of recent tasks to show by default (lazy loading)
-  const VISIBLE_TODO_COUNT = 4;
+  // Lazy loading batch size
+  const LAZY_BATCH_SIZE = 10;
 
   // Close attachment menu when clicking outside
   useEffect(() => {
@@ -181,25 +174,39 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
     }
   }, [queueDialogOpen, queuedMessages?.length]);
 
-  // Reset showAllTodos when dialog closes
+  // Reset visible count when dialog closes
   useEffect(() => {
     if (!queueDialogOpen) {
-      setShowAllTodos(false);
+      setVisibleCount(LAZY_BATCH_SIZE);
     }
-  }, [queueDialogOpen]);
+  }, [queueDialogOpen, LAZY_BATCH_SIZE]);
 
-  // Get visible todos - show last N by default, or all if expanded
-  const getVisibleTodos = useCallback(() => {
+  // IntersectionObserver for lazy loading more items when scrolling up
+  useEffect(() => {
+    if (!queueDialogOpen || !loadMoreRef.current) return;
+
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleCount(prev => Math.min(prev + LAZY_BATCH_SIZE, queuedMessages?.length ?? 0));
+        }
+      },
+      { threshold: 0.1, root: todoListRef.current }
+    );
+
+    observer.observe(loadMoreRef.current);
+    return () => observer.disconnect();
+  }, [queueDialogOpen, queuedMessages?.length, LAZY_BATCH_SIZE]);
+
+  // Get visible todos - show last N items (lazy loaded as user scrolls up)
+  const visibleTodos = useMemo(() => {
     if (!queuedMessages || queuedMessages.length === 0) return [];
-    if (showAllTodos || queuedMessages.length <= VISIBLE_TODO_COUNT) {
-      return queuedMessages;
-    }
-    // Show last VISIBLE_TODO_COUNT items
-    return queuedMessages.slice(-VISIBLE_TODO_COUNT);
-  }, [queuedMessages, showAllTodos, VISIBLE_TODO_COUNT]);
+    // Show the last visibleCount items
+    const startIndex = Math.max(0, queuedMessages.length - visibleCount);
+    return queuedMessages.slice(startIndex);
+  }, [queuedMessages, visibleCount]);
 
-  const visibleTodos = getVisibleTodos();
-  const hiddenCount = (queuedMessages?.length ?? 0) - visibleTodos.length;
+  const hasMoreToLoad = (queuedMessages?.length ?? 0) > visibleCount;
 
   const handleAttachmentButtonClick = () => {
     // If onSelectAppClick is available, show the menu; otherwise, directly open file picker
@@ -311,13 +318,32 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
     }
   };
 
-  /** Find tool execution by ID and get its frame thumbnail URL */
-  const getProofThumbnailUrl = (proof: SessionTodoProof): string | null => {
+  /** Find live stream for a proof based on the tool execution's windowId */
+  const getProofStream = (proof: SessionTodoProof): LiveStream | null => {
+    if (proof.streamId) {
+      const stream = liveStreams.find(s => s.streamId === proof.streamId);
+      if (stream) return stream;
+    }
+
     const execution = toolExecutions.find(e => e.id === proof.id);
     if (!execution) return null;
-    const framePath = getFramePathFromExecution(execution);
-    if (!framePath || !resolveAssetUrl) return null;
-    return resolveAssetUrl(framePath);
+
+    const meta = (execution as Record<string, unknown>)._meta as Record<string, unknown> | undefined;
+    const windowId = meta?.windowId as string | undefined;
+    if (!windowId) return null;
+
+    return liveStreams.find(s => s.streamId === windowId) ?? null;
+  };
+
+  /** Get the timestamp of a tool execution for frame correlation */
+  const getProofTimestamp = (proof: SessionTodoProof): number | undefined => {
+    const execution = toolExecutions.find(e => e.id === proof.id);
+    if (!execution?.timestamp) return undefined;
+    return execution.timestamp instanceof Date
+      ? execution.timestamp.getTime()
+      : typeof execution.timestamp === 'number'
+        ? execution.timestamp
+        : undefined;
   };
 
   const renderSuggestionChips = () => {
@@ -566,6 +592,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
         onClose={() => setQueueDialogOpen(false)}
         title="Session Todo List"
         maxWidth="3xl"
+        zIndex={100000}
       >
         <p className="text-sm text-slate-200/80">
           Tasks to complete before the session can be finalized. Completed items show proof of
@@ -573,23 +600,18 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
         </p>
         {hasQueuedMessages ? (
           <div className="mt-4 overflow-hidden rounded-xl border border-slate-700/70 bg-slate-900/60">
-            {/* Show more button when there are hidden items */}
-            {hiddenCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowAllTodos(true)}
-                className="flex w-full items-center justify-center gap-2 border-b border-slate-700/50 bg-slate-800/30 px-4 py-2 text-xs text-slate-300 transition-colors hover:bg-slate-800/50 hover:text-slate-100"
-              >
-                <ChevronUp className="h-3.5 w-3.5" />
-                Show {hiddenCount} earlier {hiddenCount === 1 ? 'task' : 'tasks'}
-              </button>
-            )}
             {/* Scrollable task list */}
             <div ref={todoListRef} className="max-h-[60vh] overflow-y-auto">
+              {/* Sentinel for lazy loading more items when scrolling up */}
+              {hasMoreToLoad && (
+                <div ref={loadMoreRef} className="flex items-center justify-center py-2">
+                  <Loader2 className="h-4 w-4 animate-spin text-slate-400" />
+                </div>
+              )}
               {/* Task cards */}
               <div className="space-y-3 p-4">
                 {visibleTodos.map(item => {
-                  const thumbnailUrl = item.proof ? getProofThumbnailUrl(item.proof) : null;
+                  const proofStream = item.proof ? getProofStream(item.proof) : null;
                   return (
                     <div
                       key={item.id}
@@ -603,83 +625,130 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                               : 'border-slate-700/50 bg-slate-800/30'
                       }`}
                     >
-                      {/* Task header */}
-                      <div className="flex items-start gap-3 p-3">
-                        <div className="flex-shrink-0 pt-0.5">{renderStatusIcon(item.status)}</div>
-                        <div className="flex-1 min-w-0">
-                          <p
-                            className={`text-sm leading-relaxed break-words ${
-                              item.status === 'completed' || item.status === 'cancelled'
-                                ? 'text-slate-300/80'
-                                : 'text-slate-100'
-                            }`}
-                          >
-                            {item.content}
-                          </p>
-                          {item.status === 'cancelled' &&
-                            (item.cancelledReason || item.reasonNotPossible) && (
-                              <p className="mt-1.5 text-xs text-rose-300/80 italic">
-                                Reason: {item.cancelledReason || item.reasonNotPossible}
-                              </p>
-                            )}
-                          <div className="mt-2 flex items-center gap-3 text-[11px]">
-                            <span
-                              className={`inline-flex items-center rounded-full px-2 py-0.5 font-medium ${
-                                item.status === 'completed'
-                                  ? 'bg-emerald-500/20 text-emerald-300'
-                                  : item.status === 'cancelled'
-                                    ? 'bg-rose-500/20 text-rose-300'
-                                    : item.status === 'in_progress' || item.status === 'processing'
-                                      ? 'bg-sky-500/20 text-sky-300'
-                                      : 'bg-slate-500/20 text-slate-300'
+                      {/* Responsive layout: stack on mobile, inline on wide screens when proof exists */}
+                      <div
+                        className={`${
+                          item.status === 'completed' && item.proof
+                            ? 'flex flex-col md:flex-row md:items-stretch'
+                            : ''
+                        }`}
+                      >
+                        {/* Task content */}
+                        <div
+                          className={`flex items-start gap-3 p-3 ${
+                            item.status === 'completed' && item.proof ? 'md:flex-1 md:min-w-0' : ''
+                          }`}
+                        >
+                          <div className="flex-shrink-0 pt-0.5">
+                            {renderStatusIcon(item.status)}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p
+                              className={`text-sm leading-relaxed break-words ${
+                                item.status === 'completed' || item.status === 'cancelled'
+                                  ? 'text-slate-300/80'
+                                  : 'text-slate-100'
                               }`}
                             >
-                              {getStatusLabel(item.status, item)}
-                            </span>
-                            {item.createdAt && (
-                              <span className="text-slate-400/70 font-mono">
-                                {formatTimestamp(item.createdAt)}
-                              </span>
-                            )}
+                              {item.content}
+                            </p>
+                            {item.status === 'cancelled' &&
+                              (item.cancelledReason || item.reasonNotPossible) && (
+                                <p className="mt-1.5 text-xs text-rose-300/80 italic">
+                                  Reason: {item.cancelledReason || item.reasonNotPossible}
+                                </p>
+                              )}
+                            <div className="mt-2 flex items-center gap-3 text-[11px]">
+                              {item.status === 'completed' && item.proof && onViewToolExecution ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onViewToolExecution(item.proof!.id)}
+                                  className="inline-flex items-center rounded-full px-2 py-0.5 font-medium bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 transition-colors cursor-pointer"
+                                  title="View tool execution details"
+                                >
+                                  {getStatusLabel(item.status, item)}
+                                </button>
+                              ) : (
+                                <span
+                                  className={`inline-flex items-center rounded-full px-2 py-0.5 font-medium ${
+                                    item.status === 'completed'
+                                      ? 'bg-emerald-500/20 text-emerald-300'
+                                      : item.status === 'cancelled'
+                                        ? 'bg-rose-500/20 text-rose-300'
+                                        : item.status === 'in_progress' || item.status === 'processing'
+                                          ? 'bg-sky-500/20 text-sky-300'
+                                          : 'bg-slate-500/20 text-slate-300'
+                                  }`}
+                                >
+                                  {getStatusLabel(item.status, item)}
+                                </span>
+                              )}
+                              {item.createdAt && (
+                                <span className="text-slate-400/70 font-mono">
+                                  {formatTimestamp(item.createdAt)}
+                                </span>
+                              )}
+                            </div>
                           </div>
+                          {onCancelTodo &&
+                            item.status !== 'completed' &&
+                            item.status !== 'cancelled' && (
+                              <button
+                                type="button"
+                                onClick={() => onCancelTodo(item.id)}
+                                className="flex-shrink-0 rounded-full p-1.5 text-slate-400/60 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
+                                aria-label="Cancel task"
+                                title="Cancel task"
+                              >
+                                <X size={14} />
+                              </button>
+                            )}
                         </div>
-                        {onCancelTodo &&
-                          item.status !== 'completed' &&
-                          item.status !== 'cancelled' && (
-                            <button
-                              type="button"
-                              onClick={() => onCancelTodo(item.id)}
-                              className="flex-shrink-0 rounded-full p-1.5 text-slate-400/60 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
-                              aria-label="Cancel task"
-                              title="Cancel task"
-                            >
-                              <X size={14} />
-                            </button>
-                          )}
+                        {/* Proof preview using LiveStreamWindow - inline on wide screens */}
+                        {item.status === 'completed' && item.proof && proofStream && (
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => {
+                              onViewProof?.(item.proof!);
+                            }}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                onViewProof?.(item.proof!);
+                              }
+                            }}
+                            className="w-full md:flex-1 md:min-w-[280px] border-t md:border-t-0 md:border-l border-slate-700/40 cursor-pointer overflow-hidden"
+                          >
+                            <LiveStreamWindow
+                              event={proofStream}
+                              variant="preview"
+                              placement="side"
+                              showControls={false}
+                              startFrame={getProofTimestamp(item.proof)}
+                            />
+                          </div>
+                        )}
+                        {/* Fallback for completed tasks without a stream */}
+                        {item.status === 'completed' && item.proof && !proofStream && (
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => {
+                              onViewProof?.(item.proof!);
+                            }}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                onViewProof?.(item.proof!);
+                              }
+                            }}
+                            className="flex items-center justify-center w-full md:flex-1 md:min-w-[280px] border-t md:border-t-0 md:border-l border-slate-700/40 bg-slate-800/30 cursor-pointer hover:bg-slate-700/30 p-4"
+                          >
+                            <span className="text-xs text-slate-400">
+                              {item.proof.displayName || item.proof.toolName}
+                            </span>
+                          </div>
+                        )}
                       </div>
-                      {/* Proof preview using ToolLiveStreamPreview */}
-                      {item.status === 'completed' && item.proof && (
-                        <button
-                          type="button"
-                          onClick={() => onViewProof?.(item.proof!)}
-                          className="group block w-full border-t border-slate-700/40 transition-colors hover:bg-slate-800/30"
-                        >
-                          <ToolLiveStreamPreview
-                            title="Proof"
-                            frameSrc={thumbnailUrl}
-                            streamLabel={item.proof.displayName || item.proof.toolName}
-                            emptyLabel={null}
-                            headerVariant="compact"
-                            maxHeight="120px"
-                            footer={
-                              <div className="flex items-center justify-between text-slate-400 group-hover:text-slate-200 transition-colors">
-                                <span>Click to view details</span>
-                                <ExternalLink className="h-3.5 w-3.5" />
-                              </div>
-                            }
-                          />
-                        </button>
-                      )}
                     </div>
                   );
                 })}

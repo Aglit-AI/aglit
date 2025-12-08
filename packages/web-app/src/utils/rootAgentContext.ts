@@ -46,7 +46,7 @@ const CONTEXT_FALLBACKS: Record<
   },
   container_profile_builder: {
     defaultMessage:
-      'Create a new read-only container profile that permits git, npm, and test runners.',
+      'Create a new read-only terminal profile that permits git, npm, and test runners.',
     exampleTag: 'container_profile_builder',
   },
   chat_builder: {
@@ -124,7 +124,7 @@ export const ROOT_AGENT_CONTEXT_IDS = {
   toolBuilderApp: 'tool_builder_app' as RootAgentContextId,
   toolBuilderMcp: 'tool_builder_mcp' as RootAgentContextId,
   browserProfile: 'browser_profile_builder' as RootAgentContextId,
-  containerProfile: 'container_profile_builder' as RootAgentContextId,
+  terminalProfile: 'container_profile_builder' as RootAgentContextId,
   chatBuilder: 'chat_builder' as RootAgentContextId,
   agentEvaluator: 'agent_evaluator' as RootAgentContextId,
   mcpIntegrator: 'mcp_tool_integrator' as RootAgentContextId,
@@ -169,12 +169,12 @@ const BUILDER_AGENT_CONTEXTS: Record<string, BuilderAgentDefinition> = {
     title: 'Browser Profile Builder',
   },
   'container-profile-builder': {
-    contextId: ROOT_AGENT_CONTEXT_IDS.containerProfile,
-    title: 'Container Profile Builder',
+    contextId: ROOT_AGENT_CONTEXT_IDS.terminalProfile,
+    title: 'Terminal Profile Builder',
   },
-  'container-builder': {
-    contextId: ROOT_AGENT_CONTEXT_IDS.containerProfile,
-    title: 'Container Builder',
+  'terminal-profile-builder': {
+    contextId: ROOT_AGENT_CONTEXT_IDS.terminalProfile,
+    title: 'Terminal Profile Builder',
   },
   'chat-builder': {
     contextId: ROOT_AGENT_CONTEXT_IDS.chatBuilder,

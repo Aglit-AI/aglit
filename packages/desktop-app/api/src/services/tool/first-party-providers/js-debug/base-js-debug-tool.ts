@@ -46,11 +46,14 @@ export abstract class BaseJsDebugTool extends BaseTool {
     return { agentId, sessionId, streamId: streamId ?? '' };
   }
 
-  protected createTextResult(text: string): CallToolResult {
+  protected createTextResult(text: string, windowId?: string): CallToolResult {
     return {
       content: [{ type: 'text', text }],
       isError: false,
-      _meta: { toolName: this.name },
+      _meta: {
+        toolName: this.name,
+        ...(windowId && { windowId }),
+      },
     };
   }
 }

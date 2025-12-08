@@ -194,6 +194,7 @@ export class DebuggerGetScopeVariablesTool extends BaseBrowserTool {
       ],
       isError: false,
       _meta: {
+        windowId,
         action: 'debugger_get_scope_variables',
         scopeType,
         variableCount: variables.length,

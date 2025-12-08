@@ -34,6 +34,12 @@ export interface FileTool {
     args: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult>;
+  /** Optional method to compute preview metadata before execution */
+  getToolPreview?(
+    terminalService: TerminalService,
+    args: any,
+    sessionId?: string
+  ): Record<string, any> | null;
 }
 
 /**
@@ -256,6 +262,10 @@ export class FileProvider implements FirstPartyToolProvider {
           });
 
           logger.log(`📁 [FileProvider] Created file stream ${streamId} for ${meta.filePath}`);
+
+          // Update result._meta.windowId to point to the file stream (not terminal)
+          // so agents can use this for todo proofs
+          (result._meta as any).windowId = streamId;
         }
       }
 
@@ -302,6 +312,17 @@ export class FileProvider implements FirstPartyToolProvider {
       hash = hash & hash; // Convert to 32-bit integer
     }
     return Math.abs(hash).toString(36);
+  }
+
+  /**
+   * Get preview metadata for a tool before execution
+   */
+  getToolPreview(toolName: string, args: Record<string, any>, sessionId?: string): Record<string, any> | null {
+    const tool = this.tools.get(toolName);
+    if (!tool?.getToolPreview) {
+      return null;
+    }
+    return tool.getToolPreview(this.terminalService, args, sessionId);
   }
 
   async setup(): Promise<any> {

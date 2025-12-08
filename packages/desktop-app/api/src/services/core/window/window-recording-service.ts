@@ -59,6 +59,8 @@ export interface CaptureOptions {
   width?: number; // Max width for scaling (default: 800)
   height?: number; // Max height for scaling (default: 450)
   allowFocus?: boolean; // When true, capture may temporarily focus/activate the app window
+  /** Session ID that owns this capture (for cleanup when session ends) */
+  sessionId?: string;
 }
 
 export interface CaptureFrame {
@@ -87,6 +89,8 @@ interface CaptureSession {
   appName: string;
   windowName: string;
   appId?: string;
+  /** Session ID that owns this capture (for cleanup when session ends) */
+  sessionId?: string;
   listeners: Set<FrameListener>;
   format: 'webp' | 'jpeg' | 'png';
   quality: number;
@@ -559,6 +563,7 @@ export class WindowRecordingService {
         windowIsOnScreen: undefined,
         appName: 'Loading...',
         windowName: 'Loading...',
+        sessionId: options.sessionId,
         listeners: new Set([listener]),
         format,
         quality,
@@ -710,6 +715,7 @@ export class WindowRecordingService {
         displayId: typeof normalizedDisplayId === 'number' ? normalizedDisplayId : displayKey,
         appName: `Display ${displayKey}`,
         windowName: `Display ${displayKey}`,
+        sessionId: options.sessionId,
         listeners: new Set([listener]),
         format,
         quality,
@@ -1310,13 +1316,15 @@ export class WindowRecordingService {
 
   /**
    * Stop all capture sessions for a specific sessionId.
-   * Matches captures where the key starts with the sessionId.
+   * Matches captures where sessionId matches the given sessionId.
    */
   async stopCapturesForSession(sessionId: string): Promise<void> {
-    const sessionPrefix = `${sessionId}:`;
-    const matchingKeys = Array.from(this.captureSessions.keys()).filter(
-      key => key === sessionId || key.startsWith(sessionPrefix)
-    );
+    const matchingKeys: string[] = [];
+    for (const [key, session] of this.captureSessions.entries()) {
+      if (session.sessionId === sessionId) {
+        matchingKeys.push(key);
+      }
+    }
 
     if (matchingKeys.length === 0) {
       console.log(`✅ [WindowRecordingService] No active captures for session ${sessionId}`);

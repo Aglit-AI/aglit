@@ -17,6 +17,8 @@ export interface DownloadState {
   expectedFileName: string;
   /** Browser type for tracking (chrome uses .crdownload, safari uses .download) */
   browserType?: 'chrome' | 'safari' | 'edge' | 'firefox';
+  /** Browser window ID where the download was initiated */
+  windowId?: string;
 }
 
 interface RegisterDownloadOptions {
@@ -25,6 +27,7 @@ interface RegisterDownloadOptions {
   agentId: string;
   sessionId: string;
   browserType?: 'chrome' | 'safari' | 'edge' | 'firefox';
+  windowId?: string;
 }
 
 /**
@@ -55,7 +58,7 @@ export class BrowserDownloadManager {
     streamId: string;
     expectedFileName: string;
   } {
-    const { url, fileName, agentId, sessionId, browserType = 'chrome' } = options;
+    const { url, fileName, agentId, sessionId, browserType = 'chrome', windowId } = options;
 
     const expectedFileName = fileName || this.deriveNameFromUrl(url) || 'download';
     const streamId = this.buildStreamId(expectedFileName, url, sessionId);
@@ -71,6 +74,7 @@ export class BrowserDownloadManager {
       startTime: Date.now(),
       expectedFileName,
       browserType,
+      windowId,
     };
 
     this.activeDownloads.set(streamId, state);

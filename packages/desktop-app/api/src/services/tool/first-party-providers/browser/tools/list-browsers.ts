@@ -88,6 +88,7 @@ No browser sessions are currently open. Use the \`navigate\` tool to create a ne
           ],
           isError: false,
           _meta: {
+            windowId: 'system',
             action: 'list_browsers',
             agentId,
             browsers: [],
@@ -136,6 +137,7 @@ ${browsersList}
         ],
         isError: false,
         _meta: {
+          windowId: 'system',
           action: 'list_browsers',
           agentId,
           browsers: browsers.map(b => ({
@@ -160,6 +162,7 @@ ${browsersList}
         ],
         isError: true,
         _meta: {
+          windowId: 'system',
           action: 'list_browsers',
           agentId,
         },

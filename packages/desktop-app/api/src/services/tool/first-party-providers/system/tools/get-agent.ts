@@ -85,7 +85,7 @@ export class GetAgentTool extends BaseAgentBuilderTool {
       const { agentId } = args;
 
       if (!agentId) {
-        return this.createErrorResult('agentId is required');
+        return this.createErrorResult('agentId is required', { windowId: 'system' });
       }
 
       this.logExecution('Getting agent', { agentId });
@@ -99,6 +99,7 @@ export class GetAgentTool extends BaseAgentBuilderTool {
 
       if (!agent) {
         return this.createErrorResult(`Agent not found: ${agentId}`, {
+          windowId: 'system',
           toolName: 'get_agent',
           result,
         });
@@ -106,10 +107,11 @@ export class GetAgentTool extends BaseAgentBuilderTool {
 
       return this.createSuccessResult(
         result,
+        'system',
         `Agent details:\n\n${JSON.stringify(result, null, 2)}`
       );
     } catch (error) {
-      return this.createErrorResult(`Failed to get agent: ${error}`);
+      return this.createErrorResult(`Failed to get agent: ${error}`, { windowId: 'system' });
     }
   }
 }

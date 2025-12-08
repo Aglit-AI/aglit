@@ -8,19 +8,19 @@ export class GetContainerProfileTool extends BaseContainerBuilderTool {
   }
 
   get name(): string {
-    return 'Get Container Profile';
+    return 'Get Terminal Profile';
   }
 
   get description(): string {
-    return 'Return the current configuration for a container profile, including sandbox rules and metadata.';
+    return 'Return the current configuration for a terminal profile, including sandbox rules and metadata.';
   }
 
   get shortDescription(): string {
-    return 'Inspect container profile settings';
+    return 'Inspect terminal profile settings';
   }
 
   get categories(): string[] {
-    return ['Profiles', 'Container'];
+    return ['Profiles', 'Terminal'];
   }
 
   get providerId(): string {
@@ -33,7 +33,7 @@ export class GetContainerProfileTool extends BaseContainerBuilderTool {
       properties: {
         profileId: {
           type: 'string',
-          description: 'ID of the container profile to inspect',
+          description: 'ID of the terminal profile to inspect',
         },
       },
       required: ['profileId'],
@@ -47,7 +47,7 @@ export class GetContainerProfileTool extends BaseContainerBuilderTool {
       properties: {
         profile: {
           type: 'object',
-          description: 'Serialized container profile with ISO timestamps and version metadata',
+          description: 'Serialized terminal profile with ISO timestamps and version metadata',
         },
       },
       required: ['profile'],
@@ -62,28 +62,28 @@ export class GetContainerProfileTool extends BaseContainerBuilderTool {
     const { profileId } = args;
 
     if (!profileId || typeof profileId !== 'string') {
-      return this.createErrorResult('profileId is required to load a container profile.');
+      return this.createErrorResult('profileId is required to load a terminal profile.');
     }
 
     try {
-      this.logExecution('Fetching container profile', { profileId });
+      this.logExecution('Fetching terminal profile', { profileId });
 
       const service = this.ensureService();
       const profile = await service.getProfile(profileId);
 
       if (!profile) {
-        return this.createErrorResult(`Container profile not found: ${profileId}`);
+        return this.createErrorResult(`Terminal profile not found: ${profileId}`);
       }
 
       const serialized = this.serializeProfile(profile);
 
       return this.createSuccessResult(
         { profile: serialized },
-        `Container profile details:\n\n${JSON.stringify(serialized, null, 2)}`
+        `Terminal profile details:\n\n${JSON.stringify(serialized, null, 2)}`
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Failed to get container profile: ${message}`);
+      return this.createErrorResult(`Failed to get terminal profile: ${message}`);
     }
   }
 }

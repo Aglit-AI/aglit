@@ -121,6 +121,17 @@ export class ToolsProviderService {
       context
     );
 
+    // Inject executionId into _meta from context.id for annotation correlation
+    if (context?.id) {
+      result = {
+        ...result,
+        _meta: {
+          ...result._meta,
+          executionId: context.id,
+        },
+      };
+    }
+
     // Post-execution streaming interceptor: start any remaining streams and
     // augment the result with the latest frame from the live stream
     try {
@@ -301,6 +312,23 @@ export class ToolsProviderService {
     }
 
     return this.toolCache?.get(toolId);
+  }
+
+  /**
+   * Get preview metadata for a tool before execution.
+   * Used to compute diffs/previews for approval UI before the tool runs.
+   */
+  async getToolPreview(toolId: string, args: Record<string, any>, sessionId?: string): Promise<Record<string, any> | null> {
+    for (const { adapter } of this.adapters) {
+      const getToolPreviewFn = adapter.getToolPreview;
+      if (typeof getToolPreviewFn === 'function') {
+        const preview = await getToolPreviewFn.call(adapter, toolId, args, sessionId);
+        if (preview) {
+          return preview;
+        }
+      }
+    }
+    return null;
   }
 
   async findTool(identifier: string): Promise<ProviderTool | undefined> {

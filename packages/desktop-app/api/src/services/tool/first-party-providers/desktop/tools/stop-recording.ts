@@ -190,7 +190,7 @@ export class StopRecordingTool extends BaseDesktopTool {
       );
 
       // Add video asset to content if we have a URI
-      if (recordingUri) {
+      if (recordingUri && Array.isArray(result.content)) {
         result.content.push({
           type: 'resource_link',
           name: 'Desktop Recording',

@@ -447,11 +447,31 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
   const approvePendingToolHandler = async (req: Request, res: Response) => {
     const { agentId, toolExecutionId } = req.params;
+    // Fallback tool info from request body (used when approval entry is not found)
+    const fallbackToolInfo = req.body?.tool as
+      | {
+          name?: string;
+          resolvedId?: string;
+          arguments?: Record<string, any>;
+        }
+      | undefined;
+    const fallbackSessionId = req.body?.sessionId as string | undefined;
+
     verboseLog(
-      `🔵 [AgentRouter] Approval endpoint called: agentId=${agentId}, toolExecutionId=${toolExecutionId}`
+      `🔵 [AgentRouter] Approval endpoint called: agentId=${agentId}, toolExecutionId=${toolExecutionId}, hasFallback=${!!fallbackToolInfo}`
     );
     try {
-      const result = await agentManagementService.approvePendingTool(agentId, toolExecutionId);
+      const result = await agentManagementService.approvePendingTool(
+        agentId,
+        toolExecutionId,
+        fallbackToolInfo && fallbackSessionId
+          ? {
+              toolName: fallbackToolInfo.resolvedId || fallbackToolInfo.name || '',
+              arguments: fallbackToolInfo.arguments || {},
+              sessionId: fallbackSessionId,
+            }
+          : undefined
+      );
       verboseLog(
         `✅ [AgentRouter] Approval completed successfully for toolExecutionId=${toolExecutionId}`
       );
@@ -467,12 +487,30 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
   const rejectPendingToolHandler = async (req: Request, res: Response) => {
     const { agentId, toolExecutionId } = req.params;
-    const { reason } = req.body || {};
+    const { reason, tool, sessionId } = req.body || {};
+    // Fallback tool info from request body (used when approval entry is not found)
+    const fallbackToolInfo = tool as
+      | {
+          name?: string;
+          arguments?: Record<string, any>;
+        }
+      | undefined;
+
     try {
       await agentManagementService.rejectPendingTool(
         agentId,
         toolExecutionId,
-        typeof reason === 'string' ? reason : undefined
+        typeof reason === 'string' ? reason : undefined,
+        {
+          fallbackToolInfo:
+            fallbackToolInfo && fallbackToolInfo.name && sessionId
+              ? {
+                  toolName: fallbackToolInfo.name,
+                  arguments: fallbackToolInfo.arguments ?? {},
+                  sessionId: sessionId as string,
+                }
+              : undefined,
+        }
       );
       res.json({ success: true });
     } catch (error: any) {

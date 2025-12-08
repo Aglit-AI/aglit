@@ -342,9 +342,10 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
           );
         }
 
+        const contentArray = Array.isArray(result.content) ? result.content : [];
         const contentFallback: CallToolResult['content'] =
-          result.content && result.content.length > 0
-            ? result.content
+          contentArray.length > 0
+            ? contentArray
             : [
                 {
                   type: 'text',
@@ -397,7 +398,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
               _meta: {
                 ...enrichedMeta,
                 windowTitle: window.title,
-                windowId: window.id,
+                windowId: String(window.id),
               },
             },
           });

@@ -144,7 +144,7 @@ export function AppPortalHomePage() {
       tasks: ROOT_AGENT_CONTEXT_IDS.taskBuilder,
       tools: ROOT_AGENT_CONTEXT_IDS.toolBuilder,
       browsers: ROOT_AGENT_CONTEXT_IDS.browserProfile,
-      containers: ROOT_AGENT_CONTEXT_IDS.containerProfile,
+      terminals: ROOT_AGENT_CONTEXT_IDS.terminalProfile,
     }),
     []
   );
@@ -263,7 +263,7 @@ export function AppPortalHomePage() {
         title: BUILDER_SHORTCUT_COPY['build-containers'].title,
         description: BUILDER_SHORTCUT_COPY['build-containers'].description,
         icon: Container,
-        onPress: () => openBuilderChat(builderContextIds.containers),
+        onPress: () => openBuilderChat(builderContextIds.terminals),
       },
     ],
     [builderContextIds, openBuilderChat]

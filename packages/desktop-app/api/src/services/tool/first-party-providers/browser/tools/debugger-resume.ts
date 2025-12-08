@@ -141,7 +141,7 @@ export class DebuggerResumeTool extends BaseBrowserTool {
         },
       ],
       isError: false,
-      _meta: { action: 'debugger_resumed' },
+      _meta: { windowId, action: 'debugger_resumed' },
     };
 
     return { result, skipAutomaticCapture: true };

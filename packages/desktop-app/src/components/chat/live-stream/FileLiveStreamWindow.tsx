@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { FileFrame, LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
@@ -364,6 +364,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   showControls = true,
   className,
   hideUserActionsFromAgent,
+  startFrame,
 }: FileLiveStreamWindowProps) {
   const { sessionId, agentId, appName, windowId, windowName, frames, annotations, status } = event;
 
@@ -414,6 +415,50 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   // Special index: -1 means "Latest" (editable current content)
   // 0+ means viewing historical frames (0 = most recent frame, 1 = second most recent, etc.)
   const [selectedFrameIndex, setSelectedFrameIndex] = useState(-1);
+
+  // Track whether startFrame has been applied (to prevent re-applying on frame changes)
+  const [startFrameApplied, setStartFrameApplied] = useState(false);
+
+  // Find the starting frame index based on startFrame prop (timestamp in ms)
+  const resolveStartFrameIndex = useCallback((): number | null => {
+    if (startFrame === undefined || startFrame === null) return null;
+    if (fileFrames.length === 0) return null;
+
+    // startFrame is a timestamp - find the closest frame
+    if (typeof startFrame === 'number') {
+      let closestIndex = -1;
+      let minTimeDiff = Infinity;
+
+      for (let i = 0; i < fileFrames.length; i++) {
+        const frame = fileFrames[i];
+        const timeDiff = Math.abs(startFrame - frame.timestamp);
+        if (timeDiff < minTimeDiff) {
+          minTimeDiff = timeDiff;
+          closestIndex = i;
+        }
+      }
+
+      // Return the closest frame regardless of time difference
+      // Return the reversed index (0 = most recent) for the UI
+      if (closestIndex >= 0) {
+        return fileFrames.length - 1 - closestIndex;
+      }
+    }
+
+    return null;
+  }, [startFrame, fileFrames]);
+
+  // Apply startFrame when it's provided and frames are available
+  useEffect(() => {
+    if (startFrameApplied) return;
+    if (fileFrames.length === 0) return;
+
+    const resolvedIndex = resolveStartFrameIndex();
+    if (resolvedIndex !== null) {
+      setSelectedFrameIndex(resolvedIndex);
+      setStartFrameApplied(true);
+    }
+  }, [fileFrames, startFrameApplied, resolveStartFrameIndex]);
 
   // View mode toggle (code vs diff)
   const [viewMode, setViewMode] = useState<ViewMode>('code');

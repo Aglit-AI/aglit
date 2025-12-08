@@ -4,9 +4,9 @@ import { FileLiveStreamWindow } from './FileLiveStreamWindow';
 import { type LiveStreamWindowVariant } from './LiveStreamWindowHeader';
 import { TerminalLiveStreamWindow } from './TerminalLiveStreamWindow';
 import { VisualLiveStreamWindow } from './VisualLiveStreamWindow';
-import type { LiveStreamWindowBaseProps } from './live-stream-props';
+import type { LiveStreamWindowBaseProps, StartFrameSpec } from './live-stream-props';
 
-export type { LiveStreamWindowVariant };
+export type { LiveStreamWindowVariant, StartFrameSpec };
 
 /**
  * Props for the main LiveStreamWindow discriminator component.
@@ -37,6 +37,7 @@ export function LiveStreamWindow({
   showControls = true,
   onTerminalInput,
   className,
+  startFrame,
 }: LiveStreamWindowProps) {
   const { appId } = event;
 
@@ -56,6 +57,7 @@ export function LiveStreamWindow({
           onInput={onTerminalInput}
           className={className}
           hideUserActionsFromAgent={hideUserActionsFromAgent}
+          startFrame={startFrame}
         />
       );
 
@@ -72,6 +74,7 @@ export function LiveStreamWindow({
           showControls={showControls}
           className={className}
           hideUserActionsFromAgent={hideUserActionsFromAgent}
+          startFrame={startFrame}
         />
       );
 
@@ -91,6 +94,7 @@ export function LiveStreamWindow({
           onExpand={onExpand}
           showControls={showControls}
           className={className}
+          startFrame={startFrame}
         />
       );
   }

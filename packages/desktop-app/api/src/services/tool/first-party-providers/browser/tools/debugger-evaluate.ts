@@ -171,6 +171,7 @@ export class DebuggerEvaluateTool extends BaseBrowserTool {
           ],
           isError: true,
           _meta: {
+            windowId,
             action: 'debugger_evaluate',
             expression: args.expression,
             error: true,
@@ -198,6 +199,7 @@ export class DebuggerEvaluateTool extends BaseBrowserTool {
       ],
       isError: false,
       _meta: {
+        windowId,
         action: 'debugger_evaluate',
         expression: args.expression,
         resultType: resultValue.type,

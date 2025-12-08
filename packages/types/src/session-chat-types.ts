@@ -193,6 +193,12 @@ export interface SessionTodoProof {
   description?: string;
   /** Whether the tool execution was successful */
   success?: boolean;
+  /**
+   * Stream ID for finding the associated live stream.
+   * This is persisted so the proof can still display the stream after session reload.
+   * Typically the same as windowId for terminal/browser tools.
+   */
+  streamId?: string;
 }
 
 /**

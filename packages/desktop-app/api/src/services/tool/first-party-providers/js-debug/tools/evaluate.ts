@@ -42,11 +42,15 @@ export class EvaluateJsDebugExpressionTool extends BaseJsDebugTool {
 
     const result = await this.jsDebugService.evaluate(agentId, sessionId, expression);
     const text = result?.result?.value ?? result?.result?.description ?? JSON.stringify(result);
+    // Use the script URL/file path as windowId for stream correlation
+    const filePath = result?.result?.objectId || expression;
     return {
       content: [{ type: 'text', text: String(text) }],
       isError: false,
       _meta: {
         toolName: this.name,
+        windowId: filePath,
+        appId: 'file',
         result,
       },
     };

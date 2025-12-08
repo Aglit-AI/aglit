@@ -301,23 +301,15 @@ export class StreamStateRepository {
     }
 
     // Frames array: merge by appending new frames (dedupe by timestamp)
-    // For terminal frames, keep only the latest (full snapshot replaces previous)
-    // For visual/file frames, accumulate for scrubbing
+    // All frame types now accumulate for history scrubbing
     if (Array.isArray(safeUpdates.frames) && safeUpdates.frames.length > 0) {
       const currentFrames = Array.isArray(current.frames) ? current.frames : [];
       const newFrames = safeUpdates.frames;
 
-      // Check if this is a terminal stream (terminal frames replace, don't accumulate)
-      const isTerminalFrame = newFrames[0]?.type === 'terminal';
-      if (isTerminalFrame) {
-        // For terminal, just keep the latest frame (full text snapshot)
-        merged.frames = newFrames;
-      } else {
-        // For visual/file frames, merge by timestamp (avoid duplicates)
-        const existingTimestamps = new Set(currentFrames.map((f: any) => f.timestamp));
-        const uniqueNewFrames = newFrames.filter((f: any) => !existingTimestamps.has(f.timestamp));
-        merged.frames = [...currentFrames, ...uniqueNewFrames];
-      }
+      // Merge by timestamp (avoid duplicates)
+      const existingTimestamps = new Set(currentFrames.map((f: any) => f.timestamp));
+      const uniqueNewFrames = newFrames.filter((f: any) => !existingTimestamps.has(f.timestamp));
+      merged.frames = [...currentFrames, ...uniqueNewFrames];
     }
 
     return scrubSnapshots(merged);
@@ -635,24 +627,18 @@ export class StreamStateRepository {
 
       const now = update.updatedAt ?? update.timestamp ?? Date.now();
 
-      // Merge frames: accumulate visual frames, replace terminal frames
+      // Merge frames: all frame types now accumulate for history scrubbing
       let mergedFrames: any[] | undefined;
       const existingFrames = Array.isArray(existing.frames) ? existing.frames : [];
       const incomingFrames = Array.isArray(update.frames) ? update.frames : [];
 
       if (incomingFrames.length > 0) {
-        const isTerminalFrame = incomingFrames[0]?.type === 'terminal';
-        if (isTerminalFrame) {
-          // Terminal frames replace previous (full snapshot)
-          mergedFrames = incomingFrames;
-        } else {
-          // Visual/file frames accumulate (dedupe by timestamp)
-          const existingTimestamps = new Set(existingFrames.map((f: any) => f.timestamp));
-          const uniqueNewFrames = incomingFrames.filter(
-            (f: any) => !existingTimestamps.has(f.timestamp)
-          );
-          mergedFrames = [...existingFrames, ...uniqueNewFrames];
-        }
+        // All frames accumulate (dedupe by timestamp)
+        const existingTimestamps = new Set(existingFrames.map((f: any) => f.timestamp));
+        const uniqueNewFrames = incomingFrames.filter(
+          (f: any) => !existingTimestamps.has(f.timestamp)
+        );
+        mergedFrames = [...existingFrames, ...uniqueNewFrames];
       } else if (existingFrames.length > 0) {
         mergedFrames = existingFrames;
       }
@@ -1194,8 +1180,8 @@ export class StreamStateRepository {
       const lastFrame = frames[frames.length - 1];
       let snapshotHashSource: string;
       if (lastFrame?.type === 'terminal') {
-        // Terminal frame: hash based on text content
-        snapshotHashSource = `terminal|${lastFrame.text ?? ''}|${persisted.windowName ?? ''}`;
+        // Terminal frame: hash based on path
+        snapshotHashSource = `terminal|${lastFrame.path ?? ''}|${persisted.windowName ?? ''}`;
       } else if (lastFrame?.type === 'visual') {
         // Visual frame: hash based on path
         snapshotHashSource = `visual|${lastFrame.path ?? ''}`;

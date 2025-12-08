@@ -23,6 +23,8 @@ export interface BrowserSecurityCardProps {
   disabledTooltip?: string;
   /** Theme variant */
   variant?: 'preview' | 'settings';
+  /** Whether to show "Browser Profile:" prefix in title (default: true) */
+  showProfileTypePrefix?: boolean;
   /** Validation errors for each origin (parallel array) */
   errors?: (string | undefined)[];
   /** Custom placeholder for input fields */
@@ -45,6 +47,7 @@ export function BrowserSecurityCard({
   disabled = false,
   disabledTooltip,
   variant = 'preview',
+  showProfileTypePrefix = true,
   errors,
   placeholder = 'https://example.com/*',
   addPlaceholder = 'https://app.company.com/*',
@@ -74,10 +77,18 @@ export function BrowserSecurityCard({
     }`} />
   );
 
+  // Build title based on whether to show profile type prefix
+  const title = useMemo(() => {
+    if (showProfileTypePrefix) {
+      return safeName ? `Browser Profile: ${safeName}` : 'Browser Profile';
+    }
+    return safeName || 'Allowed Origins';
+  }, [safeName, showProfileTypePrefix]);
+
   if (variant === 'preview') {
     return (
       <SecuritySectionCard
-        title={safeName || 'Browser Profile'}
+        title={title}
         description={safeDescription}
         icon={icon}
         variant="preview"

@@ -112,11 +112,11 @@ export class SpeakTool extends BaseTool {
       } = args;
 
       if (!text || typeof text !== 'string') {
-        return this.createErrorResult('Text parameter is required');
+        return this.createErrorResult('Text parameter is required', { windowId: 'system' });
       }
 
       if (text.length > 5000) {
-        return this.createErrorResult('Text is too long (max 5000 characters)');
+        return this.createErrorResult('Text is too long (max 5000 characters)', { windowId: 'system' });
       }
 
       // Determine voice to use
@@ -131,29 +131,31 @@ export class SpeakTool extends BaseTool {
         });
 
         if (result.error) {
-          return this.createErrorResult(result.error);
+          return this.createErrorResult(result.error, { windowId: 'system' });
         }
 
         return this.createSuccessResult(
           { outputPath: result.outputPath },
+          'system',
           `🔊 **Speech Generated** (${voice})\n\nAudio saved to: ${result.outputPath}\n\nYou can play it with:\n\`\`\`bash\nafplay "${result.outputPath}"\n\`\`\``
         );
       } else {
         const result = await speakAndPlay({ text, voice, speed });
 
         if (result.error) {
-          return this.createErrorResult(result.error);
+          return this.createErrorResult(result.error, { windowId: 'system' });
         }
 
         const preview = text.length > 100 ? text.slice(0, 100) + '...' : text;
         return this.createSuccessResult(
           { success: true },
+          'system',
           `🔊 **Speech Played** (${voice})\n\nSuccessfully converted and played:\n"${preview}"`
         );
       }
     } catch (error: any) {
       console.error('❌ [SpeakTool] Error:', error);
-      return this.createErrorResult(error.message || 'Failed to generate speech');
+      return this.createErrorResult(error.message || 'Failed to generate speech', { windowId: 'system' });
     }
   }
 }

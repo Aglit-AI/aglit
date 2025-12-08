@@ -230,6 +230,7 @@ export class DebuggerGetScriptSourceTool extends BaseBrowserTool {
       ],
       isError: false,
       _meta: {
+        windowId,
         action: 'debugger_get_script_source',
         scriptId: args.scriptId,
         url: scriptInfo?.url,

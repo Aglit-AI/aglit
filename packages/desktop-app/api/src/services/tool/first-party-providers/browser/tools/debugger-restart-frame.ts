@@ -177,6 +177,7 @@ export class DebuggerRestartFrameTool extends BaseBrowserTool {
       ],
       isError: false,
       _meta: {
+        windowId,
         action: 'debugger_restart_frame',
         callFrameId: args.callFrameId,
         debugState: newState,

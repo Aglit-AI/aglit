@@ -253,7 +253,7 @@ export class AgentSyncService {
     return serializeRecord(profiles);
   }
 
-  private async collectContainerProfiles(): Promise<any[]> {
+  private async collectTerminalProfiles(): Promise<any[]> {
     const profiles = await this.terminalProfileService.listProfiles();
     return serializeRecord(profiles);
   }
@@ -271,9 +271,9 @@ export class AgentSyncService {
 
     await this.agentManagementService.getAllAgents(true).catch(() => undefined);
 
-    const [browserProfiles, containerProfiles, customTools] = await Promise.all([
+    const [browserProfiles, terminalProfiles, customTools] = await Promise.all([
       this.collectBrowserProfiles(),
-      this.collectContainerProfiles(),
+      this.collectTerminalProfiles(),
       this.collectCustomTools(),
     ]);
 
@@ -281,7 +281,7 @@ export class AgentSyncService {
     const archive = buildSingleAgentArchive({
       agent,
       browserProfiles,
-      containerProfiles,
+      terminalProfiles,
       customTools,
     });
 
@@ -542,18 +542,20 @@ export class AgentSyncService {
       }
     }
 
-    // Import terminal/container profiles
-    const containerEntry = zip.getEntry('defaults/containers/container-profiles.json');
-    if (containerEntry) {
+    // Import terminal profiles (check both new and legacy paths for backward compatibility)
+    const terminalEntry =
+      zip.getEntry('defaults/terminals/terminal-profiles.json') ||
+      zip.getEntry('defaults/containers/container-profiles.json');
+    if (terminalEntry) {
       try {
-        const profiles = JSON.parse(containerEntry.getData().toString('utf8'));
+        const profiles = JSON.parse(terminalEntry.getData().toString('utf8'));
         if (Array.isArray(profiles)) {
           for (const profile of profiles) {
             if (!profile?.id) continue;
             const prefixedId = `${importPrefix}${profile.id}`;
             const prefixedName = this.prefixResourceName(profile.name);
 
-            // Store container profile with prefixed ID, name, and import source
+            // Store terminal profile with prefixed ID, name, and import source
             await this.storageManager.put('terminal-profiles', prefixedId, {
               ...profile,
               id: prefixedId,
@@ -563,7 +565,7 @@ export class AgentSyncService {
           }
         }
       } catch (error) {
-        console.warn('⚠️ [AgentSync] Failed to import container profiles:', error);
+        console.warn('⚠️ [AgentSync] Failed to import terminal profiles:', error);
       }
     }
 
@@ -646,11 +648,13 @@ export class AgentSyncService {
       }
     }
 
-    // Extract terminal/container profiles
-    const containerEntry = zip.getEntry('defaults/containers/container-profiles.json');
-    if (containerEntry) {
+    // Extract terminal profiles (check both new and legacy paths for backward compatibility)
+    const terminalEntry2 =
+      zip.getEntry('defaults/terminals/terminal-profiles.json') ||
+      zip.getEntry('defaults/containers/container-profiles.json');
+    if (terminalEntry2) {
       try {
-        const profiles = JSON.parse(containerEntry.getData().toString('utf8'));
+        const profiles = JSON.parse(terminalEntry2.getData().toString('utf8'));
         if (Array.isArray(profiles)) {
           for (const profile of profiles) {
             if (profile?.id) {
@@ -722,10 +726,14 @@ export class AgentSyncService {
       throw new Error(message);
     }
 
-    // Extract the publicAgentId and URLs from the API response
+    // Extract the publicAgentId from the API response
     const publicAgentId = archivePayload?.publicAgentId ?? '';
-    const shareUrl = archivePayload?.shareUrl ?? '';
-    const pageUrl = archivePayload?.pageUrl ?? '';
+
+    // Construct URLs locally using the configured store base URL
+    // This ensures URLs work correctly in both dev and prod environments
+    const storeBaseUrl = getAgentStoreBaseUrl();
+    const shareUrl = publicAgentId ? `${storeBaseUrl}/agents/${publicAgentId}` : '';
+    const pageUrl = publicAgentId ? `${storeBaseUrl}/agents/${publicAgentId}` : '';
 
     // Get the agent config to extract publishable info
     const agent = await this.agentManagementService.getAgent(agentId);

@@ -1549,23 +1549,7 @@ export class DesktopService {
       this.desktopStreamCaptureLoopHandles.set(key, timeout);
     };
 
-    if (params.streamType === 'app' && target.type === 'app') {
-      const focusState = await this.getAppTargetFocusState(target);
-      // Re-check if target still exists after async focus check (stream may have been stopped)
-      if (!this.desktopStreamCaptureTargets.has(key)) {
-        this.desktopStreamCaptureLoopHandles.delete(key);
-        this.pausedDesktopStreams.delete(key);
-        return;
-      }
-      if (focusState === 'not_focused') {
-        verboseLog(
-          `⏸️  [DesktopService] Skipping app stream capture for ${params.streamId} (window not focused)`
-        );
-        // Note: Don't update streamLastActivity here - let inactivity timeout work
-        scheduleNextRun();
-        return;
-      }
-    }
+    // Always capture frames regardless of focus state - we want to show the app state even when not focused
 
     let captureResult: { hostPath: string; timestamp: number } | null = null;
     let captureError: unknown = null;

@@ -337,7 +337,7 @@ const ROOT_AGENT_CONTEXT_IDS = {
   toolBuilderApp: 'tool_builder_app' as RootAgentContextId,
   toolBuilderMcp: 'tool_builder_mcp' as RootAgentContextId,
   browserProfile: 'browser_profile_builder' as RootAgentContextId,
-  containerProfile: 'container_profile_builder' as RootAgentContextId,
+  terminalProfile: 'container_profile_builder' as RootAgentContextId,
   chatBuilder: 'chat_builder' as RootAgentContextId,
   agentEvaluator: 'agent_evaluator' as RootAgentContextId,
   mcpIntegrator: 'mcp_tool_integrator' as RootAgentContextId,
@@ -3359,8 +3359,8 @@ true;
         onPress: () =>
           queueActiveChat(
             createRootAgentChatTarget(
-              ROOT_AGENT_CONTEXT_IDS.containerProfile,
-              'Container Profile Builder'
+              ROOT_AGENT_CONTEXT_IDS.terminalProfile,
+              'Terminal Profile Builder'
             )
           ),
       },

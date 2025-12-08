@@ -3,6 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LiveStream, TerminalFrame, ToolAnnotation } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
 
+import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import { TerminalStreamView } from './TerminalStreamView';
@@ -87,6 +88,43 @@ function getFirstLine(text: string): string {
 }
 
 /**
+ * Cache for loaded terminal frame content
+ */
+const terminalContentCache = new Map<string, string>();
+
+/**
+ * Load terminal content from asset path
+ */
+async function loadTerminalContent(path: string): Promise<string> {
+  // Check cache first
+  const cached = terminalContentCache.get(path);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  try {
+    const url = resolveSessionAssetSrc([path]);
+    if (!url) {
+      return '';
+    }
+
+    const response = await fetch(url);
+    if (!response.ok) {
+      console.warn(`[TerminalLiveStreamWindow] Failed to load terminal content from ${path}: ${response.status}`);
+      return '';
+    }
+
+    const content = await response.text();
+    // Cache the content
+    terminalContentCache.set(path, content);
+    return content;
+  } catch (error) {
+    console.warn(`[TerminalLiveStreamWindow] Error loading terminal content from ${path}:`, error);
+    return '';
+  }
+}
+
+/**
  * TerminalLiveStreamWindow - Renders a terminal stream with xterm.js.
  *
  * Uses:
@@ -113,6 +151,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   onInput,
   className,
   hideUserActionsFromAgent,
+  startFrame,
 }: TerminalLiveStreamWindowProps) {
   const {
     streamId,
@@ -210,7 +249,28 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     return map;
   }, [terminalFrames, annotations]);
 
+  // Find the frame closest to startFrame timestamp
+  const startFrameIndex = useMemo((): number | null => {
+    if (startFrame === undefined || startFrame === null) return null;
+    if (terminalFrames.length === 0) return null;
+
+    let closestIndex = -1;
+    let minTimeDiff = Infinity;
+
+    for (let i = 0; i < terminalFrames.length; i++) {
+      const frame = terminalFrames[i];
+      const timeDiff = Math.abs(startFrame - frame.timestamp);
+      if (timeDiff < minTimeDiff) {
+        minTimeDiff = timeDiff;
+        closestIndex = i;
+      }
+    }
+
+    return closestIndex >= 0 ? closestIndex : null;
+  }, [startFrame, terminalFrames]);
+
   // Filter frames to show only important ones (with annotations + neighbors)
+  // Also include the startFrame if provided
   const filteredFrames = useMemo(() => {
     if (showAllFrames || !annotations?.length) {
       return terminalFrames;
@@ -230,13 +290,69 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
       actionFrameIndices.add(terminalFrames.length - 1);
     }
 
+    // Include the startFrame index if provided (so we can navigate to it)
+    if (startFrameIndex !== null) {
+      if (startFrameIndex > 0) actionFrameIndices.add(startFrameIndex - 1);
+      actionFrameIndices.add(startFrameIndex);
+      if (startFrameIndex < terminalFrames.length - 1)
+        actionFrameIndices.add(startFrameIndex + 1);
+    }
+
     return terminalFrames.filter((_, index) => actionFrameIndices.has(index));
-  }, [terminalFrames, frameToActionMap, showAllFrames, annotations]);
+  }, [terminalFrames, frameToActionMap, showAllFrames, annotations, startFrameIndex]);
+
+  // Find the starting frame index based on startFrame prop (timestamp in ms)
+  const resolveStartFrameIndex = useCallback((): number | null => {
+    if (startFrame === undefined || startFrame === null) return null;
+    if (filteredFrames.length === 0) return null;
+
+    // startFrame is a timestamp - find the closest frame
+    if (typeof startFrame === 'number') {
+      let closestIndex = -1;
+      let minTimeDiff = Infinity;
+
+      for (let i = 0; i < filteredFrames.length; i++) {
+        const frame = filteredFrames[i];
+        const timeDiff = Math.abs(startFrame - frame.timestamp);
+        if (timeDiff < minTimeDiff) {
+          minTimeDiff = timeDiff;
+          closestIndex = i;
+        }
+      }
+
+      // Return the closest frame regardless of time difference
+      if (closestIndex >= 0) {
+        return closestIndex;
+      }
+    }
+
+    return null;
+  }, [startFrame, filteredFrames]);
+
+  // Track the pinned frame timestamp when startFrame is applied
+  const [pinnedFrameTimestamp, setPinnedFrameTimestamp] = useState<number | null>(null);
 
   // Current frame index for playback
   const [currentFrameIndex, setCurrentFrameIndex] = useState(() =>
     Math.max(0, filteredFrames.length - 1)
   );
+
+  // Apply startFrame when it's provided and frames are available
+  useEffect(() => {
+    // Skip if we already have a pinned frame
+    if (pinnedFrameTimestamp !== null) return;
+    if (filteredFrames.length === 0) return;
+
+    const resolvedIndex = resolveStartFrameIndex();
+    if (resolvedIndex !== null) {
+      const pinnedFrame = filteredFrames[resolvedIndex];
+      if (pinnedFrame) {
+        setCurrentFrameIndex(resolvedIndex);
+        setPinnedFrameTimestamp(pinnedFrame.timestamp);
+        setAutoScrollFrames(false);
+      }
+    }
+  }, [filteredFrames, pinnedFrameTimestamp, resolveStartFrameIndex, startFrame]);
 
   // Auto-scroll frame strip when new frames arrive
   useEffect(() => {
@@ -248,12 +364,13 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     });
   }, [autoScrollFrames, filteredFrames.length]);
 
-  // Update current frame when filtered frames change
+  // Update current frame when filtered frames change (only if not pinned)
   useEffect(() => {
+    if (pinnedFrameTimestamp !== null) return; // Don't auto-update if pinned
     if (filteredFrames.length > 0) {
       setCurrentFrameIndex(filteredFrames.length - 1);
     }
-  }, [filteredFrames.length]);
+  }, [filteredFrames.length, pinnedFrameTimestamp]);
 
   // Current frame for display
   const currentFrame = useMemo(() => {
@@ -262,15 +379,31 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     return filteredFrames[index] ?? null;
   }, [filteredFrames, currentFrameIndex]);
 
+  // Loaded frame content state
+  const [loadedFrameContent, setLoadedFrameContent] = useState<string>('');
+
+  // Load content from asset path when frame changes
+  useEffect(() => {
+    if (!currentFrame?.path) {
+      setLoadedFrameContent('');
+      return;
+    }
+
+    // Load content from path
+    loadTerminalContent(currentFrame.path).then(content => {
+      setLoadedFrameContent(content);
+    });
+  }, [currentFrame?.path]);
+
   // Terminal content to display
   const terminalContent = useMemo(() => {
     // In interactive mode, use live content
     if (isInteractive && terminalStream.content) {
       return terminalStream.content;
     }
-    // In replay mode, use selected frame content
-    return currentFrame?.text ?? '';
-  }, [isInteractive, terminalStream.content, currentFrame]);
+    // In replay mode, use loaded frame content from path
+    return loadedFrameContent;
+  }, [isInteractive, terminalStream.content, loadedFrameContent]);
 
   // Get latest annotation for footer
   const latestAnnotation = useMemo(() => getLatestAnnotation(annotations), [annotations]);
@@ -421,7 +554,13 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
               const isActive = idx === currentFrameIndex;
               const originalFrameIndex = terminalFrames.findIndex(f => f === frame);
               const frameAction = frameToActionMap.get(originalFrameIndex);
-              const previewText = truncateText(getFirstLine(frame.text), 40);
+              // For thumbnails, use cached content if available, otherwise show path-based indicator
+              const cachedContent = frame.path ? terminalContentCache.get(frame.path) : undefined;
+              const previewText = cachedContent
+                ? truncateText(getFirstLine(cachedContent), 40)
+                : frame.path
+                  ? `Frame ${idx + 1}`
+                  : '(empty)';
 
               return (
                 <div
@@ -440,7 +579,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
                   </div>
                   {/* Preview text */}
                   <div className="px-2 py-1 text-[10px] text-slate-300 font-mono truncate">
-                    {previewText || '(empty)'}
+                    {previewText}
                   </div>
                   {/* Action description */}
                   {frameAction && (

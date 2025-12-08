@@ -1,3 +1,5 @@
+import type { CallToolResult } from './api';
+
 /**
  * Live Stream Types
  *
@@ -601,11 +603,12 @@ export interface VisualFrame {
 
 /**
  * Terminal frame - snapshot of full terminal text at a point in time
+ * Text content is stored as an asset file and loaded via the path
  */
 export interface TerminalFrame {
   type: 'terminal';
-  /** Full terminal text content up to this point */
-  text: string;
+  /** Path to terminal text asset (aglit-session:// URI) */
+  path: string;
   /** Text format */
   format: 'ansi' | 'plain';
   /** Capture timestamp (ms since epoch) */
@@ -958,7 +961,7 @@ export interface LiveStreamAnnotationRequest {
   sessionId?: string | null;
   streamId?: string | null;
   streamType: ManagedStreamType;
-  toolResult: { _meta?: Record<string, unknown> };
+  toolResult: CallToolResult;
 }
 
 /**

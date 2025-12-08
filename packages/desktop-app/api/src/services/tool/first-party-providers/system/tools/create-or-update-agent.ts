@@ -132,7 +132,7 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
         return await this.createAgent(configFields);
       }
     } catch (error) {
-      return this.createErrorResult(`Failed to create/update agent: ${error}`);
+      return this.createErrorResult(`Failed to create/update agent: ${error}`, { windowId: 'system' });
     }
   }
 
@@ -141,7 +141,8 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
 
     if (!name || !systemPrompt || !Array.isArray(toolIds)) {
       return this.createErrorResult(
-        'For creating a new agent, name, systemPrompt, and toolIds are required. toolIds must be an array.'
+        'For creating a new agent, name, systemPrompt, and toolIds are required. toolIds must be an array.',
+        { windowId: 'system' }
       );
     }
 
@@ -172,6 +173,7 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
         agentId: savedAgent.id,
         config: savedAgent,
       },
+      'system',
       `Agent created successfully:\n\nID: ${savedAgent.id}\nName: ${savedAgent.name}`
     );
   }
@@ -180,7 +182,7 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
     // Get existing agent
     const existingAgent = await this.agentManagementService!.getAgent(agentId);
     if (!existingAgent) {
-      return this.createErrorResult(`Agent not found: ${agentId}`);
+      return this.createErrorResult(`Agent not found: ${agentId}`, { windowId: 'system' });
     }
 
     this.logExecution('Updating agent', {
@@ -198,7 +200,7 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
         }
       }
       if (invalidTools.length > 0) {
-        return this.createErrorResult(`Invalid tool IDs: ${invalidTools.join(', ')}`);
+        return this.createErrorResult(`Invalid tool IDs: ${invalidTools.join(', ')}`, { windowId: 'system' });
       }
     }
 
@@ -234,6 +236,7 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
         config: updatedAgent,
         changes,
       },
+      'system',
       `Agent updated successfully:\n\nID: ${updatedAgent.id}\nChanges: ${changes.length} field(s) modified`
     );
   }
@@ -242,7 +245,7 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
     // Get the source agent
     const sourceAgent = await this.agentManagementService!.getAgent(sourceAgentId);
     if (!sourceAgent) {
-      return this.createErrorResult(`Source agent not found: ${sourceAgentId}`);
+      return this.createErrorResult(`Source agent not found: ${sourceAgentId}`, { windowId: 'system' });
     }
 
     this.logExecution('Cloning agent', {
@@ -278,6 +281,7 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
         config: savedAgent,
         clonedFrom: sourceAgentId,
       },
+      'system',
       `Agent cloned successfully:\n\nNew ID: ${savedAgent.id}\nName: ${savedAgent.name}\nCloned from: ${sourceAgent.name} (${sourceAgentId})`
     );
   }

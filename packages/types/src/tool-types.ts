@@ -1,5 +1,6 @@
 import type { RequestMeta } from '@modelcontextprotocol/sdk/types.js';
 import type { AgentToolContext } from './agent-types';
+import type { LiveStreamFrameEntry } from './live-stream-types';
 
 /**
  * Source of a tool invocation.
@@ -32,6 +33,67 @@ export interface AglitToolRequestMeta extends RequestMeta {
    * within toolContext instead.
    */
   securitySettings?: AgentToolContext['securitySettings'];
+}
+
+/**
+ * Tool execution result metadata stored in CallToolResult._meta.
+ * This provides strongly-typed access to execution context that tools
+ * use for live streaming, annotation, and proof correlation.
+ *
+ * NOTE: windowId SHOULD be set by all tools for proper live stream correlation.
+ * This is the source of truth for stream identification. If you're debugging
+ * live stream issues where proofs aren't showing correctly, ensure windowId
+ * is set. System tools that don't produce streams should use "system" as windowId.
+ */
+export interface ToolResultMeta {
+  /**
+   * Window ID for window-scoped operations.
+   * RECOMMENDED: This is the source of truth for stream identification.
+   * Live stream controller uses windowId to derive streamId.
+   * System tools that don't produce streams should use "system" as windowId.
+   * If you're debugging live stream proof issues, ensure this is set correctly.
+   */
+  windowId?: string;
+
+  /** Unique identifier for this tool execution (matches ToolExecutionRecord.id) */
+  executionId?: string;
+  /** Human-readable display name for the tool */
+  displayName?: string;
+  /** Tool identifier (e.g., p1_browser_navigate) */
+  toolId?: string;
+  /** Tool name (legacy, prefer toolId) */
+  toolName?: string;
+  /** Reason/description for the tool action */
+  toolReason?: string;
+  /** Agent ID that initiated the execution */
+  agentId?: string;
+  /** Session ID for the execution context */
+  sessionId?: string;
+  /**
+   * Stream ID for live stream correlation.
+   * This is derived from windowId by the live stream controller.
+   * Tools should set windowId; streamId is populated automatically.
+   */
+  streamId?: string;
+  /** App/window identifier for desktop automation */
+  appId?: string;
+  /** Action type (e.g., click, navigate, type) */
+  action?: string;
+  /** Before frame captured prior to tool execution */
+  beforeFrame?: LiveStreamFrameEntry | null;
+  /** After frame captured after tool execution */
+  afterFrame?: LiveStreamFrameEntry | null;
+  /** App icon data URI for UI display */
+  appIcon?: string;
+  /** MCP audience metadata */
+  audience?: ('user' | 'assistant')[];
+  /** Background execution metadata */
+  backgroundExecution?: unknown;
+  /** Flag indicating tool execution error from agent */
+  agentToolError?: boolean;
+
+  /** Allow additional tool-specific properties */
+  [key: string]: unknown;
 }
 
 // Tool-specific types

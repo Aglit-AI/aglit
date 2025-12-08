@@ -150,6 +150,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   onScrollEvent,
   onKeyEvent,
   className,
+  startFrame,
 }: VisualLiveStreamWindowProps) {
   const {
     streamId,
@@ -347,10 +348,62 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     return visualFrames.filter((_, index) => actionFrameIndices.has(index));
   }, [visualFrames, frameToActionMap, showAllFrames, annotations]);
 
+  // Find the starting frame index based on startFrame prop (timestamp in ms)
+  const resolveStartFrameIndex = useCallback((): number | null => {
+    if (startFrame === undefined || startFrame === null) return null;
+    if (filteredFrames.length === 0) return null;
+
+    // startFrame is a timestamp - find the closest frame
+    if (typeof startFrame === 'number') {
+      let closestIndex = -1;
+      let minTimeDiff = Infinity;
+
+      for (let i = 0; i < filteredFrames.length; i++) {
+        const frame = filteredFrames[i];
+        const timeDiff = Math.abs(startFrame - frame.timestamp);
+        if (timeDiff < minTimeDiff) {
+          minTimeDiff = timeDiff;
+          closestIndex = i;
+        }
+      }
+
+      // Return the closest frame regardless of time difference
+      if (closestIndex >= 0) {
+        return closestIndex;
+      }
+    }
+
+    return null;
+  }, [startFrame, filteredFrames]);
+
+  // Track the pinned frame timestamp when startFrame is applied (so we can find it even as new frames arrive)
+  const [pinnedFrameTimestamp, setPinnedFrameTimestamp] = useState<number | null>(null);
+
   // Current frame index for playback
-  const [currentFrameIndex, setCurrentFrameIndex] = useState(() =>
-    Math.max(0, filteredFrames.length - 1)
-  );
+  const [currentFrameIndex, setCurrentFrameIndex] = useState(() => {
+    // On initial render, try to resolve startFrame if provided
+    // Note: This won't work on first render as filteredFrames is empty, but the effect below will handle it
+    return Math.max(0, filteredFrames.length - 1);
+  });
+
+  // Apply startFrame when it's provided and frames are available
+  useEffect(() => {
+    // Skip if we already have a pinned frame
+    if (pinnedFrameTimestamp !== null) return;
+    if (filteredFrames.length === 0) return;
+
+    const resolvedIndex = resolveStartFrameIndex();
+    if (resolvedIndex !== null) {
+      const pinnedFrame = filteredFrames[resolvedIndex];
+      if (pinnedFrame) {
+        setCurrentFrameIndex(resolvedIndex);
+        // Store the timestamp so we can find this frame even as array indices shift
+        setPinnedFrameTimestamp(pinnedFrame.timestamp);
+        // Disable auto-scroll when jumping to a specific frame
+        setAutoScrollFrames(false);
+      }
+    }
+  }, [filteredFrames, pinnedFrameTimestamp, resolveStartFrameIndex]);
 
   // Auto-scroll frame strip when new frames arrive
   useEffect(() => {
@@ -362,12 +415,23 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     });
   }, [autoScrollFrames, filteredFrames.length]);
 
-  // Update current frame when filtered frames change
+  // Update current frame index when filtered frames change
   useEffect(() => {
-    if (filteredFrames.length > 0) {
-      setCurrentFrameIndex(filteredFrames.length - 1);
+    if (filteredFrames.length === 0) return;
+
+    // If we have a pinned frame, find it by timestamp in the updated array
+    if (pinnedFrameTimestamp !== null) {
+      const newIndex = filteredFrames.findIndex(f => f.timestamp === pinnedFrameTimestamp);
+      if (newIndex !== -1) {
+        setCurrentFrameIndex(newIndex);
+      }
+      // If pinned frame is no longer in filtered frames, keep the current index clamped
+      return;
     }
-  }, [filteredFrames.length]);
+
+    // No pinned frame - auto-scroll to latest frame
+    setCurrentFrameIndex(filteredFrames.length - 1);
+  }, [filteredFrames, pinnedFrameTimestamp]);
 
   // Current frame for display
   const currentFrame = useMemo(() => {
@@ -1312,7 +1376,11 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
               return (
                 <div
                   key={`${frame.path}-${idx}`}
-                  onClick={() => setCurrentFrameIndex(idx)}
+                  onClick={() => {
+                    setCurrentFrameIndex(idx);
+                    // Clear pinned frame when user manually selects a different frame
+                    setPinnedFrameTimestamp(null);
+                  }}
                   className={`flex-shrink-0 cursor-pointer transition-all ${
                     isActive
                       ? 'ring-2 ring-sky-500 scale-105'

@@ -160,6 +160,7 @@ const toTimestamp = (value: unknown): number | null => {
 };
 
 const resolveStreamEntryRecency = (entry: LiveStream): number => {
+  // Priority 1: Use latestAnnotationTimestamp if available
   if (
     typeof entry.latestAnnotationTimestamp === 'number' &&
     Number.isFinite(entry.latestAnnotationTimestamp)
@@ -167,6 +168,7 @@ const resolveStreamEntryRecency = (entry: LiveStream): number => {
     return entry.latestAnnotationTimestamp;
   }
 
+  // Priority 2: Use last annotation timestamp from array
   if (Array.isArray(entry.annotations) && entry.annotations.length > 0) {
     const annotation = entry.annotations[entry.annotations.length - 1];
     if (annotation && typeof annotation.timestamp === 'number') {
@@ -174,9 +176,15 @@ const resolveStreamEntryRecency = (entry: LiveStream): number => {
     }
   }
 
+  // Desktop streams go to the bottom
   if (entry.appId === WELL_KNOWN_APP_IDS.DESKTOP) {
     return Number.NEGATIVE_INFINITY;
   }
+
+  // Streams with no annotations (no activity) should be sorted lower
+  // Use a negative offset to ensure they appear below streams with annotations
+  // but still maintain relative ordering by their creation time
+  const NO_ANNOTATION_PENALTY = 1e12; // ~31 years in ms - ensures they sort below annotated streams
 
   let latest =
     typeof entry.timestamp === 'number' && Number.isFinite(entry.timestamp) ? entry.timestamp : 0;
@@ -189,7 +197,8 @@ const resolveStreamEntryRecency = (entry: LiveStream): number => {
     latest = Math.max(latest, entry.updatedAt);
   }
 
-  return latest;
+  // Apply penalty for streams with no annotations
+  return latest - NO_ANNOTATION_PENALTY;
 };
 
 type StoredStreamLayoutState = {
@@ -273,22 +282,6 @@ const getLatestTerminalFrameEntry = (stream?: LiveStream | null): TerminalFrame 
   return null;
 };
 
-const ANSI_REGEX = /[\u001B\u009B][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
-
-const sanitizeTerminalText = (value: string | null | undefined): string | null => {
-  if (typeof value !== 'string' || value.length === 0) {
-    return null;
-  }
-  const normalized = value
-    .replace(/\\r\\n/g, '\n')
-    .replace(/\r\n/g, '\n')
-    .replace(/\\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .replace(/\\t/g, '\t');
-  const stripped = normalized.replace(ANSI_REGEX, '');
-  const trimmed = stripped.trim();
-  return trimmed.length > 0 ? trimmed : null;
-};
 
 const isClickToolIdentifier = (normalizedToolId: string): boolean => {
   if (!normalizedToolId) {
@@ -820,9 +813,34 @@ function buildTimelineItems(
       return;
     }
 
+    const messageTimestamp = messageItem.timestamp.getTime();
+
+    // Find the most recent user message before this assistant message
+    // Synthetic messages before that user message should NOT be transferred
+    let userMessageCutoff = 0;
+    for (let i = timeline.length - 1; i >= 0; i--) {
+      const timelineItem = timeline[i];
+      if (timelineItem.type === 'message' && timelineItem.data?.role === 'user') {
+        const userTs = timelineItem.timestamp.getTime();
+        if (userTs < messageTimestamp) {
+          userMessageCutoff = userTs;
+          break;
+        }
+      }
+    }
+
     for (let i = syntheticToolPlaceholders.length - 1; i >= 0; i -= 1) {
       const placeholder = syntheticToolPlaceholders[i];
-      if (placeholder.timestamp.getTime() > messageItem.timestamp.getTime()) {
+      const placeholderTs = placeholder.timestamp.getTime();
+
+      // Skip if synthetic is after the assistant message
+      if (placeholderTs > messageTimestamp) {
+        continue;
+      }
+
+      // Skip if synthetic is before the most recent user message
+      // (it belongs to a previous turn, not this assistant message)
+      if (placeholderTs < userMessageCutoff) {
         continue;
       }
 
@@ -938,8 +956,20 @@ function buildTimelineItems(
         if (timelineItem.type === 'message') {
           const messageTimestamp = timelineItem.timestamp.getTime();
 
+          // If we hit a user message that comes BEFORE the tool timestamp,
+          // don't attach to any earlier assistant message - the tool belongs
+          // to a new assistant turn that should come after this user message
+          if (
+            timelineItem.data.role === 'user' &&
+            messageTimestamp <= toolTimestamp &&
+            messageTimestamp > 0
+          ) {
+            // User message found between tool and any potential assistant target
+            // This tool should start a new assistant turn, not attach to a previous one
+            break;
+          }
+
           // Found an assistant message that precedes this tool
-          // Don't stop at user messages - tools can belong to earlier assistant messages
           if (timelineItem.data.role === 'assistant' && messageTimestamp <= toolTimestamp) {
             targetMessageIndex = i;
             break;
@@ -1143,8 +1173,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     null
   );
   const [dismissedApprovalId, setDismissedApprovalId] = useState<string | null>(null);
-  // State for viewing a tool execution from todo proof
-  const [proofToolExecution, setProofToolExecution] = useState<ToolExecutionRecord | null>(null);
+  const [userMessageSentCounter, setUserMessageSentCounter] = useState(0);
   // State for fetched full profile security data
   const [fetchedProfiles, setFetchedProfiles] = useState<{
     browserProfile?: ProfileSecurityData;
@@ -1277,11 +1306,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   // Keep the latest pending approval sticky so the dialog doesn't disappear if the backend clears it early
+  // But clear it when the approval status changes to approved/rejected
   useEffect(() => {
     if (pendingToolApproval) {
       setStickyPendingApproval(pendingToolApproval);
+      // If approval has been resolved (approved/rejected), clear sticky after a short delay
+      // This allows the UI to show the approved/rejected state briefly
+      if (pendingToolApproval.status !== 'pending') {
+        const timeout = setTimeout(() => setStickyPendingApproval(null), 100);
+        return () => clearTimeout(timeout);
+      }
       return;
     }
+    // When pendingToolApproval becomes null:
+    // - If sticky is still 'pending', keep it (backend cleared early)
+    // - If sticky was already resolved (approved/rejected), clear it
     setStickyPendingApproval((prev: SessionPausedAction | null) =>
       prev && prev.status === 'pending' ? prev : null
     );
@@ -1513,6 +1552,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
   const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
   const [minimizedStreamIds, setMinimizedStreamIds] = useState<Set<string>>(() => new Set());
+  // Start frame timestamp for expanded live stream (used when clicking proof to jump to specific frame)
+  const [expandedStreamStartFrame, setExpandedStreamStartFrame] = useState<number | null>(null);
   const [layoutHydrated, setLayoutHydrated] = useState(false);
   const pendingExpandedStreamRef = useRef<string | null>(null);
   const lastPersistedLayoutRef = useRef<string>('');
@@ -1532,6 +1573,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setLayoutHydrated(true);
   }, [sessionId, layoutAgentId]);
   const [isToolDialogOpen, setIsToolDialogOpen] = useState(false);
+  const [todoSelectedExecution, setTodoSelectedExecution] = useState<ToolExecutionRecord | null>(null);
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
   const clearPendingAttachment = useCallback(() => {
     setPendingAttachment(prev => {
@@ -1862,19 +1904,69 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   // Callback for viewing a tool execution from todo proof
+  // Opens the corresponding live stream at the frame where the tool was executed
   const handleViewProof = useCallback(
     (proof: SessionTodoProof) => {
-      console.log('[ChatDialog] handleViewProof called with proof:', proof);
-      console.log(
-        '[ChatDialog] toolExecutions count:',
-        currentSession?.toolExecutions?.length ?? 0
-      );
+      // Look up the execution to get timestamp for frame correlation
       const execution = currentSession?.toolExecutions?.find(e => e.id === proof.id);
-      console.log('[ChatDialog] Found execution:', execution?.id ?? 'NOT FOUND');
-      if (execution) {
-        setProofToolExecution(execution);
+      let executionTimestamp: number | null = null;
+      if (execution?.timestamp) {
+        executionTimestamp = execution.timestamp instanceof Date
+          ? execution.timestamp.getTime()
+          : typeof execution.timestamp === 'number'
+            ? execution.timestamp
+            : null;
+      }
+
+      // First check if proof has streamId persisted (for session reload)
+      let targetStreamId: string | null = null;
+
+      if (proof.streamId) {
+        const stream = liveStreams.find(s => s.streamId === proof.streamId);
+        if (stream) {
+          targetStreamId = stream.streamId;
+        }
+      }
+
+      // Fall back to looking up via tool execution's _meta.windowId
+      if (!targetStreamId && execution) {
+        const meta = (execution as Record<string, unknown>)._meta as Record<string, unknown> | undefined;
+        const windowId = meta?.windowId as string | undefined;
+        if (windowId) {
+          const stream = liveStreams.find(s => s.streamId === windowId);
+          if (stream) {
+            targetStreamId = stream.streamId;
+          }
+        }
+      }
+
+      if (targetStreamId) {
+        // Set start frame timestamp to jump to the proof execution's frame
+        setExpandedStreamStartFrame(executionTimestamp);
+        // Open the stream
+        setActiveStreamId(targetStreamId);
+        setMinimizedStreamIds(prev => {
+          if (!prev.has(targetStreamId!)) return prev;
+          const next = new Set(prev);
+          next.delete(targetStreamId!);
+          return next;
+        });
       } else {
-        console.warn('[ChatDialog] No tool execution found for proof.id:', proof.id);
+        console.warn('[ChatDialog] No stream found for proof:', proof.id);
+      }
+    },
+    [currentSession?.toolExecutions, liveStreams]
+  );
+
+  // Callback for viewing tool execution dialog from todo Done pill
+  const handleViewToolExecution = useCallback(
+    (executionId: string) => {
+      const execution = currentSession?.toolExecutions?.find(e => e.id === executionId);
+      if (execution) {
+        setTodoSelectedExecution(execution);
+        setIsToolDialogOpen(true);
+      } else {
+        console.warn('[ChatDialog] No execution found for id:', executionId);
       }
     },
     [currentSession?.toolExecutions]
@@ -2281,6 +2373,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
     }
 
+    setUserMessageSentCounter(prev => prev + 1);
     await handleSendMessage(attachmentPayload ? { attachment: attachmentPayload } : undefined);
     clearPendingAttachment();
   }, [
@@ -2511,9 +2604,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Sort streams by recency (most recent annotation/activity first)
   const hideUserActionsFromAgent = !shareUserActionsWithAgent;
 
-  // Also filter out duplicate/orphan streams (e.g., `:app` when `:desktop:display1` exists)
+  // Deduplicate streams by streamId
   const orderedStreams = useMemo(() => {
-    // First, deduplicate by streamId (defensive check)
+    // Deduplicate by streamId (defensive check)
     const seenStreamIds = new Set<string>();
     const dedupedStreams = liveStreams.filter(stream => {
       if (seenStreamIds.has(stream.streamId)) {
@@ -2524,48 +2617,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return true;
     });
 
-    // Filter out orphan `:app` streams when a better `:desktop:` stream exists
-    const sessionBaseIds = new Map<string, typeof dedupedStreams>();
-    for (const stream of dedupedStreams) {
-      // Extract session base (everything before the first colon suffix like :app, :desktop, etc.)
-      const streamIdStr = String(stream.streamId ?? '');
-      const colonIdx = streamIdStr.indexOf(':');
-      const sessionBase = colonIdx > 0 ? streamIdStr.slice(0, colonIdx) : streamIdStr;
-      if (!sessionBaseIds.has(sessionBase)) {
-        sessionBaseIds.set(sessionBase, []);
-      }
-      sessionBaseIds.get(sessionBase)!.push(stream);
-    }
-
-    // Filter: if a session has both `:app` (no appId) and `:desktop:` streams, keep the one with more frames
-    const filtered: typeof liveStreams = [];
-    for (const [, streams] of sessionBaseIds) {
-      if (streams.length === 1) {
-        filtered.push(streams[0]);
-        continue;
-      }
-      // Check for `:app` vs `:desktop:` duplicates
-      const appStream = streams.find(s => s.streamId.endsWith(':app'));
-      const desktopStreams = streams.filter(s => s.streamId.includes(':desktop:'));
-      if (appStream && desktopStreams.length > 0) {
-        // Skip the orphan :app stream if desktop streams exist with more content
-        const appFrames = appStream.frames?.length ?? 0;
-        const hasRicherDesktop = desktopStreams.some(d => (d.frames?.length ?? 0) >= appFrames);
-        if (hasRicherDesktop) {
-          // Add all non-app streams
-          filtered.push(...streams.filter(s => s !== appStream));
-        } else {
-          // Keep all
-          filtered.push(...streams);
-        }
-      } else {
-        filtered.push(...streams);
-      }
-    }
-
     const normalizedStreams: typeof liveStreams = [];
     const windowKeyIndex = new Map<string, number>();
-    filtered.forEach(stream => {
+    dedupedStreams.forEach(stream => {
       const rawWindowId =
         typeof stream.windowId === 'string'
           ? stream.windowId.trim()
@@ -2756,6 +2810,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const handleCloseLiveStream = useCallback(() => {
     setActiveStreamId(null);
+    setExpandedStreamStartFrame(null);
   }, []);
 
   const handleMinimizeStream = useCallback((streamId: string) => {
@@ -2958,6 +3013,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     setShowApproveAllWarning(true);
                   }
                 }}
+                userMessageSentCounter={userMessageSentCounter}
               />
             </div>
           </div>
@@ -3035,8 +3091,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           queuedPendingCount={queuedPendingCount}
           isSessionActive={loading || isChatActive || Boolean(pendingToolApproval)}
           toolExecutions={currentSession?.toolExecutions}
-          resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
+          liveStreams={liveStreams}
           onViewProof={handleViewProof}
+          onViewToolExecution={handleViewToolExecution}
           onCancelTodo={handleCancelTodo}
         />
       </footer>
@@ -3419,8 +3476,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const streamIcon = stream?.appIcon ?? approvalSource.appIcon ?? null;
     const suppressed = shouldSuppressToolPreview(normalizedToolId);
     const terminalFrame = stream ? getLatestTerminalFrameEntry(stream) : null;
-    const terminalText = sanitizeTerminalText(terminalFrame?.text);
-    const terminalTextRaw = typeof terminalFrame?.text === 'string' ? terminalFrame.text : null;
+    // Terminal frames now use path-based content loading
+    // For preview purposes, we pass the path and let the display component fetch content
+    const terminalText = terminalFrame?.path ? terminalFrame.path : null;
+    const terminalTextRaw = terminalFrame?.path ?? null;
     const resolvedStreamId = stream?.streamId ?? streamIdFromArgs ?? null;
     if (!stream || suppressed) {
       return {
@@ -3547,12 +3606,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             : null
         }
         onApprove={() => {
-          if (pendingToolApproval) {
-            void handleApproveTool(pendingToolApproval.id);
+          if (effectivePendingApproval) {
+            void handleApproveTool(effectivePendingApproval.id, { pendingApproval: effectivePendingApproval });
           }
         }}
         onReject={() => {
-          if (pendingToolApproval) {
+          if (effectivePendingApproval) {
             setShowRejectReasonDialog(true);
           }
         }}
@@ -3571,58 +3630,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
       />
     ) : null;
-
-  // Dialog for viewing tool execution from todo proof - full screen image view
-  const proofFramePath =
-    proofToolExecution?.result?._meta?.afterFrame?.path ||
-    proofToolExecution?.result?._meta?.latestFrame?.path;
-  const proofFrameSrc = proofFramePath ? resolveSessionAssetSrc([proofFramePath]) : null;
-  const proofDialog = proofToolExecution ? (
-    <Dialog
-      isOpen
-      onClose={() => setProofToolExecution(null)}
-      maxWidth="6xl"
-      showCloseButton
-      title={proofToolExecution.displayName || proofToolExecution.toolName}
-      zIndex={100001}
-      contentClassName="p-0"
-    >
-      <div className="flex flex-col">
-        {/* Full-screen image preview */}
-        {proofFrameSrc ? (
-          <div className="relative flex items-center justify-center bg-slate-950 min-h-[60vh]">
-            <img
-              src={proofFrameSrc}
-              alt={`Proof for ${proofToolExecution.displayName || proofToolExecution.toolName}`}
-              className="max-h-[70vh] max-w-full object-contain"
-            />
-          </div>
-        ) : (
-          <div className="flex items-center justify-center bg-slate-900/50 min-h-[40vh] text-slate-400">
-            No visual proof available
-          </div>
-        )}
-        {/* Tool info footer */}
-        <div className="border-t border-slate-700/50 bg-slate-900/80 px-4 py-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-medium text-slate-200">
-                {proofToolExecution.displayName || proofToolExecution.toolName}
-              </h3>
-              {proofToolExecution.timestamp && (
-                <p className="text-xs text-slate-400">
-                  {new Date(proofToolExecution.timestamp).toLocaleString()}
-                </p>
-              )}
-            </div>
-            {proofToolExecution.duration != null && (
-              <span className="text-xs text-slate-500">{proofToolExecution.duration}ms</span>
-            )}
-          </div>
-        </div>
-      </div>
-    </Dialog>
-  ) : null;
 
   // Approval reminder removed - now displayed inline in the ChatTimeline as pending approval banner
   const approvalDialogReminder = null;
@@ -3677,7 +3684,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ) : null;
 
   const rejectReasonDialog =
-    showRejectReasonDialog && pendingToolApproval ? (
+    showRejectReasonDialog && effectivePendingApproval ? (
       <Dialog
         isOpen
         onClose={() => {
@@ -3720,16 +3727,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 if (approvalLoadingState.isRejecting) {
                   return;
                 }
-                const didReject = await handleRejectTool(pendingToolApproval.id, rejectReason);
+                // Pass effectivePendingApproval as third arg so rejection works even after app restart
+                // when pendingToolApproval in controller state might be null but stickyPendingApproval is set
+                const didReject = await handleRejectTool(
+                  effectivePendingApproval.id,
+                  rejectReason,
+                  effectivePendingApproval
+                );
                 if (didReject) {
                   setShowRejectReasonDialog(false);
                   setRejectReason('');
+                  // Also close the approval dialog by clearing sticky state
+                  setStickyPendingApproval(null);
                 }
               }}
               disabled={
                 approvalLoadingState.isApproving ||
                 approvalLoadingState.isRejecting ||
-                !pendingToolApproval
+                !effectivePendingApproval
               }
             >
               {approvalLoadingState.isRejecting ? 'Rejecting…' : 'Reject Tool'}
@@ -3770,8 +3785,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {renameDialog}
         {deleteDialog}
         {approvalDialog}
-        {proofDialog}
         {approvalDialogReminder}
+        {/* Tool execution dialog from todo Done pill */}
+        {todoSelectedExecution && (
+          <ToolDetailDialog
+            execution={todoSelectedExecution}
+            onClose={() => {
+              setTodoSelectedExecution(null);
+              setIsToolDialogOpen(false);
+            }}
+          />
+        )}
         {approveAllWarningDialog}
         {rejectReasonDialog}
         {activeStreamEntry && !isToolDialogOpen ? (
@@ -3795,6 +3819,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               onExpand={handleCloseLiveStream}
               browserProfileId={sessionProfiles.browserProfileId}
               hideUserActionsFromAgent={hideUserActionsFromAgent}
+              startFrame={expandedStreamStartFrame ?? undefined}
             />
           </Dialog>
         ) : null}
@@ -3867,8 +3892,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       {renameDialog}
       {deleteDialog}
       {approvalDialog}
-      {proofDialog}
       {approvalDialogReminder}
+      {/* Tool execution dialog from todo Done pill */}
+      {todoSelectedExecution && (
+        <ToolDetailDialog
+          execution={todoSelectedExecution}
+          onClose={() => {
+            setTodoSelectedExecution(null);
+            setIsToolDialogOpen(false);
+          }}
+        />
+      )}
       {approveAllWarningDialog}
       {rejectReasonDialog}
       {activeStreamEntry && !isToolDialogOpen ? (
@@ -3892,6 +3926,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             onExpand={handleCloseLiveStream}
             browserProfileId={sessionProfiles.browserProfileId}
             hideUserActionsFromAgent={hideUserActionsFromAgent}
+            startFrame={expandedStreamStartFrame ?? undefined}
           />
         </Dialog>
       ) : null}

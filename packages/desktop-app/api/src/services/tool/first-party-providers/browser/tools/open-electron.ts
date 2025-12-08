@@ -163,7 +163,7 @@ export class OpenElectronTool extends BaseBrowserTool {
         try {
           const payload = {
             sessionId,
-            streamId: `${sessionId}:electron`,
+            streamId: windowId,
             toolName: 'open_electron',
             reason: 'open_electron',
             force: true,
