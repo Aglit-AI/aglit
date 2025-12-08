@@ -34,6 +34,7 @@ const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
 const APP_JSON_PATH = path.join(__dirname, '..', 'app.json');
 const IOS_PROJECT_PATH = path.join(__dirname, '..', 'ios');
 const INFO_PLIST_PATH = path.join(__dirname, '..', 'ios', 'AglitAI', 'Info.plist');
+const PBXPROJ_PATH = path.join(__dirname, '..', 'ios', 'AglitAI.xcodeproj', 'project.pbxproj');
 const WORKSPACE = 'AglitAI.xcworkspace';
 const SCHEME = 'AglitAI';
 
@@ -148,6 +149,42 @@ function incrementBuildNumber() {
   return newBuild;
 }
 
+function updateXcodeMarketingVersion(version) {
+  log(`Updating MARKETING_VERSION in Xcode project to ${version}...`);
+
+  let pbxproj = fs.readFileSync(PBXPROJ_PATH, 'utf8');
+
+  // Replace all MARKETING_VERSION occurrences (Debug and Release configs)
+  const updatedPbxproj = pbxproj.replace(
+    /MARKETING_VERSION = [^;]+;/g,
+    `MARKETING_VERSION = ${version};`
+  );
+
+  if (pbxproj === updatedPbxproj) {
+    error('Could not find MARKETING_VERSION in project.pbxproj');
+    process.exit(1);
+  }
+
+  fs.writeFileSync(PBXPROJ_PATH, updatedPbxproj);
+  success(`MARKETING_VERSION updated to ${version}`);
+
+  // Also update CFBundleShortVersionString in Info.plist
+  log(`Updating CFBundleShortVersionString in Info.plist to ${version}...`);
+  let infoPlist = fs.readFileSync(INFO_PLIST_PATH, 'utf8');
+  const updatedInfoPlist = infoPlist.replace(
+    /(<key>CFBundleShortVersionString<\/key>\s*<string>)[^<]+(<\/string>)/,
+    `$1${version}$2`
+  );
+
+  if (infoPlist === updatedInfoPlist) {
+    error('Could not find CFBundleShortVersionString in Info.plist');
+    process.exit(1);
+  }
+
+  fs.writeFileSync(INFO_PLIST_PATH, updatedInfoPlist);
+  success(`CFBundleShortVersionString updated to ${version}`);
+}
+
 function cleanBuild() {
   log('Cleaning previous builds...');
   run(`xcodebuild clean -workspace ${WORKSPACE} -scheme ${SCHEME}`, {
@@ -252,7 +289,7 @@ function commitAndTag(version, build) {
   const packageDir = path.join(__dirname, '..');
 
   // Commit the version bump and build number
-  run(`git add package.json app.json ios/AglitAI/Info.plist`, { cwd: packageDir });
+  run(`git add package.json app.json ios/AglitAI/Info.plist ios/AglitAI.xcodeproj/project.pbxproj`, { cwd: packageDir });
   run(`git commit -m "chore(mobile): bump iOS version to ${version} build ${build} [skip ci]"`, {
     cwd: packageDir,
   });
@@ -391,6 +428,7 @@ function main() {
     let newBuild;
     if (!uploadOnly) {
       newVersion = bumpVersion(versionType);
+      updateXcodeMarketingVersion(newVersion);
       newBuild = incrementBuildNumber();
     }
 
