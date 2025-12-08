@@ -5,11 +5,11 @@ import { AgentConfig, Provider, REMOTE_ACCESS_ROUTES, SessionConversation } from
 import { Loader2, ShieldCheck } from 'lucide-react';
 
 import analyticsService from '../analytics';
+import { getChatAPI } from '../api/chat-api';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import {
   clearRemoteSessionToken,
-  getPublicChatApiKey,
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
@@ -387,25 +387,15 @@ export function RemoteChatPage() {
           return null;
         }
 
-        const publicChatMode =
-          typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
         const resolvedAgentId = targetAgentId ?? agentId ?? null;
 
-        if (publicChatMode) {
-          const basePath = `/chats/${encodeURIComponent(normalizedSessionId)}`;
-          if (resolvedAgentId) {
-            return `${basePath}?agentId=${encodeURIComponent(resolvedAgentId)}`;
-          }
-          return basePath;
+        // Build the path for all remote modes (public and user)
+        // The api.call() method will handle URL prefixing via getApiUrl()
+        const basePath = `/chats/${encodeURIComponent(normalizedSessionId)}`;
+        if (resolvedAgentId) {
+          return `${basePath}?agentId=${encodeURIComponent(resolvedAgentId)}`;
         }
-
-        if (forkSessionId && normalizedSessionId === forkSessionId && resolvedAgentId) {
-          return `/chats/${encodeURIComponent(
-            normalizedSessionId
-          )}?agentId=${encodeURIComponent(resolvedAgentId)}`;
-        }
-
-        return null;
+        return basePath;
       },
       buildApproveToolPath: (toolExecutionId: string) =>
         `/tools/approval/${encodeURIComponent(toolExecutionId)}/approve`,
@@ -1120,53 +1110,26 @@ export function RemoteChatPage() {
       return;
     }
 
-    const controller = new AbortController();
+    let cancelled = false;
     const fetchConversation = async () => {
       try {
-        const encodedSessionId = encodeURIComponent(sessionIdParam);
-        const query = agentId ? `?agentId=${encodeURIComponent(agentId)}` : '';
-        const url = `${remoteChatApiBasePath}/chats/${encodedSessionId}${query}`;
-        const headers: Record<string, string> = {
-          Accept: 'application/json',
-          'Cache-Control': 'no-cache',
-          'X-Requested-With': 'XMLHttpRequest',
-          ...getRemoteUserAuthHeaders(),
-        };
+        // Use the unified ChatAPI which handles signing headers automatically
+        const chatApi = getChatAPI();
+        const result = await chatApi.getChat(sessionIdParam, agentId);
 
-        const sessionToken = getRemoteSessionToken();
-        if (sessionToken && !headers['X-Aglit-Remote-Session']) {
-          headers['X-Aglit-Remote-Session'] = sessionToken;
-        }
-
-        const apiKey = getPublicChatApiKey();
-        if (apiKey) {
-          headers['X-API-Key'] = apiKey;
-        }
-
-        const response = await fetch(url, {
-          method: 'GET',
-          credentials: 'include',
-          cache: 'no-store',
-          signal: controller.signal,
-          headers,
-        });
-
-        if (!response.ok) {
-          setInitialSessionSnapshot(null);
+        if (cancelled) {
           return;
         }
 
-        const payload = (await response.json().catch(() => null)) as {
-          success?: boolean;
-          conversation?: SessionConversation;
-        } | null;
-        if (payload?.conversation) {
-          setInitialSessionSnapshot(payload.conversation);
+        // getChat returns { conversation } from the server response
+        const conversation = (result as any)?.conversation as SessionConversation | undefined;
+        if (conversation) {
+          setInitialSessionSnapshot(conversation);
           return;
         }
         setInitialSessionSnapshot(null);
       } catch (error) {
-        if (controller.signal.aborted) {
+        if (cancelled) {
           return;
         }
         console.warn('[RemoteChatPage] Failed to preload session conversation:', error);
@@ -1176,8 +1139,10 @@ export function RemoteChatPage() {
 
     void fetchConversation();
 
-    return () => controller.abort();
-  }, [sessionIdParam, agentId, isAuthenticated, remoteChatApiBasePath]);
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionIdParam, agentId, isAuthenticated]);
 
   useEffect(() => {
     const bridge = (window as any).ReactNativeWebView;

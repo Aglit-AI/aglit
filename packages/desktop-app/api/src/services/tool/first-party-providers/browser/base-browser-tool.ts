@@ -610,22 +610,11 @@ export abstract class BaseBrowserTool extends BaseTool {
         return;
       }
 
-      // Get appId and windowId from result metadata
-      let appId =
-        (result._meta && typeof (result._meta as any).appId === 'string'
-          ? ((result._meta as any).appId as string)
-          : undefined) ??
-        (result.metadata && typeof (result.metadata as any).appId === 'string'
-          ? ((result.metadata as any).appId as string)
-          : undefined);
-
+      // Get appId and windowId from result _meta only (not metadata)
+      const meta = result._meta as Record<string, unknown> | undefined;
+      let appId = meta && typeof meta.appId === 'string' ? meta.appId : undefined;
       const windowId =
-        (result._meta && typeof (result._meta as any).windowId === 'string'
-          ? ((result._meta as any).windowId as string)
-          : undefined) ??
-        (result.metadata && typeof (result.metadata as any).windowId === 'string'
-          ? ((result.metadata as any).windowId as string)
-          : undefined) ??
+        (meta && typeof meta.windowId === 'string' ? meta.windowId : undefined) ??
         (typeof args?.windowId === 'string' ? args.windowId : undefined);
 
       if (!windowId) {
@@ -724,20 +713,16 @@ export abstract class BaseBrowserTool extends BaseTool {
         return;
       }
 
-      // Get windowId from result metadata first (most reliable for browser tools)
+      // Get windowId from result _meta only (not metadata)
       // Don't fall back to context.windowId as that might be a different app's window
+      const meta = result._meta as Record<string, unknown> | undefined;
       const windowId =
-        (result._meta && typeof (result._meta as any).windowId === 'string'
-          ? ((result._meta as any).windowId as string)
-          : undefined) ??
-        (result.metadata && typeof (result.metadata as any).windowId === 'string'
-          ? ((result.metadata as any).windowId as string)
-          : undefined) ??
+        (meta && typeof meta.windowId === 'string' ? meta.windowId : undefined) ??
         (typeof args?.windowId === 'string' ? args.windowId : undefined);
 
       if (!windowId) {
         console.warn(
-          '⚠️ [BaseBrowserTool] Skipping stream annotation due to missing windowId in result metadata'
+          '⚠️ [BaseBrowserTool] Skipping stream annotation due to missing windowId in result._meta'
         );
         return;
       }
@@ -774,14 +759,8 @@ export abstract class BaseBrowserTool extends BaseTool {
         return;
       }
 
-      // Get appId from result metadata first, fall back to window manager lookup
-      let appId =
-        (result._meta && typeof (result._meta as any).appId === 'string'
-          ? ((result._meta as any).appId as string)
-          : undefined) ??
-        (result.metadata && typeof (result.metadata as any).appId === 'string'
-          ? ((result.metadata as any).appId as string)
-          : undefined);
+      // Get appId from result _meta only (not metadata), fall back to window manager lookup
+      let appId = meta && typeof meta.appId === 'string' ? meta.appId : undefined;
 
       // If appId is missing but we have windowId, look it up from window management service
       if (!appId && windowId) {

@@ -142,10 +142,10 @@ export class LocalTunnelProvider implements TunnelProvider {
       return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
     };
 
-    // Check for gateway port override
+    // For user remote access, point directly to the Remote Access Server
     if (options.metadata?.purpose === 'user-remote-access') {
-      const gatewayPort = parsePort(process.env.REMOTE_ACCESS_GATEWAY_PORT);
-      if (gatewayPort) return gatewayPort;
+      const serverPort = parsePort(process.env.REMOTE_ACCESS_SERVER_PORT);
+      if (serverPort) return serverPort;
     }
 
     // Use provided port
@@ -153,7 +153,7 @@ export class LocalTunnelProvider implements TunnelProvider {
       return options.localPort;
     }
 
-    // Default fallback
-    return 49118;
+    // Default to the Remote Access Server port
+    return parseInt(process.env.REMOTE_ACCESS_SERVER_PORT || '49118', 10);
   }
 }

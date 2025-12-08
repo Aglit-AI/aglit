@@ -863,6 +863,43 @@ export class GeminiAdapter implements ProviderAdapter {
     return {};
   }
 
+  private cleanupHostConfig(hostConfigDir: string, currentSessionPath: string): void {
+    try {
+      const hostConfigPath = path.join(hostConfigDir, '.gemini.json');
+      if (!fs.existsSync(hostConfigPath)) {
+        return;
+      }
+
+      const raw = fs.readFileSync(hostConfigPath, 'utf8');
+      const config = JSON.parse(raw);
+
+      if (!config.projects || typeof config.projects !== 'object') {
+        return;
+      }
+
+      const projectKeys = Object.keys(config.projects);
+      let removed = 0;
+
+      for (const key of projectKeys) {
+        // Remove all Aglit AI session projects except the current one
+        if (key.includes('.aglit-ai') && key !== currentSessionPath) {
+          delete config.projects[key];
+          removed++;
+        }
+      }
+
+      if (removed > 0) {
+        const serialized = JSON.stringify(config, null, 2);
+        fs.writeFileSync(hostConfigPath, serialized, 'utf8');
+        console.log(
+          `[GeminiAdapter] Cleaned up ${removed} old Aglit AI session(s) from host Gemini config`
+        );
+      }
+    } catch (error) {
+      console.warn(`⚠️ [GeminiAdapter] Failed to cleanup host Gemini config:`, error);
+    }
+  }
+
   private cleanupOldAglitProjects(config: any, currentSessionPath: string): any {
     if (!config.projects || typeof config.projects !== 'object') {
       return config;
@@ -1004,6 +1041,11 @@ export class GeminiAdapter implements ProviderAdapter {
         return;
       }
       const hostConfigDir = path.join(params.hostHomeDir, '.gemini');
+
+      // Clean up the HOST config file to remove old Aglit AI sessions
+      // This prevents the config from growing unboundedly and slowing down Gemini CLI startup
+      this.cleanupHostConfig(hostConfigDir, params.sessionPath);
+
       const overlayState: SessionOverlayState = {
         sessionHomeDir,
         sessionConfigDir: configDir,

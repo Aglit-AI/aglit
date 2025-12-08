@@ -17,6 +17,7 @@ import { Loader2 } from 'lucide-react';
 
 import api from '../../../hooks/api';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import { SecureImage, useSignedUrl } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { LiveStreamInteractionMode, VisualStreamWindowProps } from './live-stream-props';
@@ -447,10 +448,13 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   }, [filteredFrames, currentFrameIndex]);
 
   // Resolve current frame source URL
-  const frameSrc = useMemo(() => {
+  const rawFrameSrc = useMemo(() => {
     if (!currentFrame?.path) return null;
     return resolveSessionAssetSrc([currentFrame.path]) ?? null;
   }, [currentFrame]);
+
+  // Sign the URL for remote session requests
+  const { signedUrl: frameSrc } = useSignedUrl(rawFrameSrc ?? undefined);
 
   // Get current action for the selected frame
   const currentAction = useMemo(() => {
@@ -1403,14 +1407,14 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                     style={{ width: 128, height: 80 }}
                     data-frame-index={originalFrameIndex}
                   >
-                    <img
+                    <SecureImage
                       src={thumbSrc ?? ''}
                       alt={`Frame ${idx + 1}`}
                       className="h-20 w-32 object-contain rounded border border-slate-700 bg-black"
                       draggable={false}
                       onLoad={e => {
                         if (frameAction && hasClickCoordinates(frameAction)) {
-                          const img = e.currentTarget;
+                          const img = e.currentTarget as HTMLImageElement;
                           thumbnailSizeMap.current.set(originalFrameIndex, {
                             naturalWidth: img.naturalWidth,
                             naturalHeight: img.naturalHeight,

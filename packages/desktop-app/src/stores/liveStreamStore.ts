@@ -950,6 +950,13 @@ export const findStreamForToolPreview = (
     }
   }
 
+  // If we have specific hints (appId or windowId) but couldn't find a match,
+  // don't fall back to a random stream - return null instead
+  if (hints.appId || hints.windowId || hints.streamId) {
+    return null;
+  }
+
+  // Only use fallback for tools without specific target hints
   const withRecentFrame = streams.find(stream =>
     (stream.frames ?? []).some(frame => frame.type === 'visual')
   );

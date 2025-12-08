@@ -308,14 +308,6 @@ export class NavigateTool extends BaseBrowserTool {
           toolReason,
           resources: summary.resources,
         },
-        metadata: {
-          appId,
-          windowId: resolvedBrowserId,
-          url: navigationResult.url,
-          title: navigationResult.title,
-          toolReason,
-          resources: summary.resources,
-        },
       };
 
       return {

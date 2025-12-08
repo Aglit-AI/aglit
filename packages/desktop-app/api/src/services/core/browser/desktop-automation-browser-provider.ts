@@ -929,9 +929,37 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
 
   private async deriveWindowIdentity(
     appleScriptWindowId?: number | string,
-    bundleId?: string
+    bundleId?: string,
+    _browserType?: OSABrowserType
   ): Promise<string | null> {
-    // Use resolveWindow which handles AppleScript ID to CGWindowNumber translation
+    // AppleScript window IDs are NOT the same as CGWindowNumbers.
+    // We use the Accessibility API to translate: find the window index in AppleScript,
+    // then use _AXUIElementGetWindow to get the CGWindowID at that index.
+    if (appleScriptWindowId !== undefined && bundleId) {
+      const osaId =
+        typeof appleScriptWindowId === 'string'
+          ? parseInt(appleScriptWindowId, 10)
+          : appleScriptWindowId;
+
+      if (!isNaN(osaId)) {
+        try {
+          const cgWindowId = await this.getCGWindowIdFromAppleScriptId(osaId, bundleId);
+          if (cgWindowId) {
+            console.log(
+              `🍎 [DesktopAutomationBrowserProvider] Translated AppleScript window ${osaId} to CGWindowNumber ${cgWindowId}`
+            );
+            return cgWindowId;
+          }
+        } catch (error) {
+          console.warn(
+            `[DesktopAutomationBrowserProvider] Failed to translate AppleScript ID to CGWindowID:`,
+            error
+          );
+        }
+      }
+    }
+
+    // Fallback: Try resolveWindow (may return frontmost window if no match)
     const windowInfo = await this.windowManager.resolveWindow(appleScriptWindowId, bundleId);
     if (windowInfo?.id && typeof windowInfo.id === 'string') {
       const trimmed = windowInfo.id.trim();
@@ -940,6 +968,108 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
       }
     }
     return null;
+  }
+
+  /**
+   * Translate AppleScript window ID to CGWindowID using the Accessibility API.
+   *
+   * AppleScript and CGWindowList use completely different ID spaces:
+   * - AppleScript IDs are app-specific (e.g., 644871363)
+   * - CGWindowNumbers are system-wide (e.g., 120974)
+   *
+   * The translation works by:
+   * 1. Finding the window's index in AppleScript (1-based)
+   * 2. Getting the AXUIElement at that index (0-based) via Accessibility API
+   * 3. Calling _AXUIElementGetWindow to get the CGWindowID
+   */
+  private async getCGWindowIdFromAppleScriptId(
+    appleScriptWindowId: number,
+    bundleId: string
+  ): Promise<string | null> {
+    // Get the app name from bundle ID (e.g., "com.google.Chrome" -> "Google Chrome")
+    const appName = this.getAppNameFromBundleId(bundleId);
+
+    // Step 1: Get the window index from AppleScript
+    const indexScript = `tell application "${appName}"
+      set windowCount to count of windows
+      repeat with i from 1 to windowCount
+        set wid to id of window i as integer
+        if wid is ${appleScriptWindowId} then
+          return i
+        end if
+      end repeat
+      return 0
+    end tell`;
+
+    const indexStr = await this.runAppleScript(indexScript);
+    const windowIndex = parseInt(indexStr, 10);
+    if (isNaN(windowIndex) || windowIndex < 1) {
+      console.warn(
+        `[DesktopAutomationBrowserProvider] Could not find AppleScript window index for ID ${appleScriptWindowId}`
+      );
+      return null;
+    }
+
+    // Step 2 & 3: Use Swift + Accessibility API to get CGWindowID at that index
+    const axIndex = windowIndex - 1; // Convert to 0-based
+    const swiftScript = `
+import Cocoa
+import ApplicationServices
+
+@_silgen_name("_AXUIElementGetWindow")
+func _AXUIElementGetWindow(_ element: AXUIElement, _ windowID: UnsafeMutablePointer<CGWindowID>) -> AXError
+
+let apps = NSRunningApplication.runningApplications(withBundleIdentifier: "${bundleId}")
+guard let app = apps.first else {
+    print("ERROR:App not found")
+    exit(1)
+}
+
+let appRef = AXUIElementCreateApplication(app.processIdentifier)
+var windowsValue: CFTypeRef?
+AXUIElementCopyAttributeValue(appRef, kAXWindowsAttribute as CFString, &windowsValue)
+
+guard let windows = windowsValue as? [AXUIElement], ${axIndex} < windows.count else {
+    print("ERROR:Window index out of range")
+    exit(1)
+}
+
+let window = windows[${axIndex}]
+var cgWindowId: CGWindowID = 0
+let result = _AXUIElementGetWindow(window, &cgWindowId)
+if result == .success {
+    print(cgWindowId)
+} else {
+    print("ERROR:AXUIElementGetWindow failed")
+    exit(1)
+}
+`;
+
+    try {
+      const result = await this.runSwiftScript(swiftScript, 10000);
+      if (result.startsWith('ERROR:')) {
+        console.warn(`[DesktopAutomationBrowserProvider] Swift error: ${result}`);
+        return null;
+      }
+      const cgWindowId = parseInt(result, 10);
+      if (!isNaN(cgWindowId) && cgWindowId > 0) {
+        return String(cgWindowId);
+      }
+    } catch (error) {
+      console.warn(`[DesktopAutomationBrowserProvider] Swift script failed:`, error);
+    }
+
+    return null;
+  }
+
+  private getAppNameFromBundleId(bundleId: string): string {
+    const bundleToName: Record<string, string> = {
+      'com.google.Chrome': 'Google Chrome',
+      'com.apple.Safari': 'Safari',
+      'org.mozilla.firefox': 'Firefox',
+      'com.microsoft.edgemac': 'Microsoft Edge',
+    };
+    return bundleToName[bundleId] || bundleId;
   }
 
   private async registerWindowStreamIdentity(
@@ -1024,7 +1154,7 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
 
     // Create new session - resolve the CGWindowNumber from the AppleScript window ID
     const bundleId = this.getBrowserBundleId(browserType);
-    const browserIdentity = await this.deriveWindowIdentity(windowId, bundleId);
+    const browserIdentity = await this.deriveWindowIdentity(windowId, bundleId, browserType);
     if (!browserIdentity) {
       throw new Error(`Failed to resolve window identity for ${browserType} window ${windowId}`);
     }
@@ -1225,7 +1355,7 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
       const title = await this.runAppleScript(commands.getTitle(windowId));
 
       const bundleId = this.getBrowserBundleId(browserType);
-      const browserIdentity = await this.deriveWindowIdentity(windowId, bundleId);
+      const browserIdentity = await this.deriveWindowIdentity(windowId, bundleId, browserType);
       if (!browserIdentity) {
         throw new Error(`Failed to resolve window identity for ${browserType} window ${windowId}`);
       }

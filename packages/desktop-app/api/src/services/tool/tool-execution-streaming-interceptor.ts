@@ -400,8 +400,8 @@ export class ToolExecutionStreamingInterceptor {
   }
 
   /**
-   * Extract streaming target information from tool result metadata.
-   * Tools MUST echo appId and windowId in metadata - no defaults or fallbacks to avoid wrong app streams.
+   * Extract streaming target information from tool result _meta.
+   * Tools MUST echo appId and windowId in _meta - no defaults or fallbacks to avoid wrong app streams.
    */
   private extractStreamingTarget(
     toolId: string,
@@ -409,21 +409,12 @@ export class ToolExecutionStreamingInterceptor {
     _context?: ToolExecutionContext
   ): StreamingTarget | null {
     const meta = (result as any)?._meta as Record<string, unknown> | undefined;
-    const metadata = (result as any)?.metadata as Record<string, unknown> | undefined;
 
-    // Get appId from result metadata - tools must echo this, no defaults
-    const appId =
-      (meta?.appId as string) ??
-      (metadata?.appId as string) ??
-      (meta?.bundleId as string) ??
-      (metadata?.bundleId as string);
+    // Get appId from result _meta only - tools must echo this, no defaults
+    const appId = (meta?.appId as string) ?? (meta?.bundleId as string);
 
-    // Get windowId from result metadata only - don't use context.windowId as fallback
-    const windowId =
-      (meta?.windowId as string) ??
-      (metadata?.windowId as string) ??
-      (meta?.browserId as string) ??
-      (metadata?.browserId as string);
+    // Get windowId from result _meta only - don't use context.windowId as fallback
+    const windowId = (meta?.windowId as string) ?? (meta?.browserId as string);
 
     // If we have appId from metadata, use it
     if (appId && windowId) {
@@ -444,10 +435,7 @@ export class ToolExecutionStreamingInterceptor {
 
     // Terminal tools: use 'terminal' as appId, terminalId as windowId
     const terminalId =
-      (meta?.terminalId as string) ??
-      (metadata?.terminalId as string) ??
-      (meta?.terminal_id as string) ??
-      (metadata?.terminal_id as string);
+      (meta?.terminalId as string) ?? (meta?.terminal_id as string);
 
     if (terminalId || toolId.startsWith('p1_terminal_')) {
       return {
@@ -457,8 +445,7 @@ export class ToolExecutionStreamingInterceptor {
     }
 
     // Desktop tools: use 'desktop' as appId, displayId as windowId
-    const displayId =
-      (meta?.displayId as string | number) ?? (metadata?.displayId as string | number);
+    const displayId = meta?.displayId as string | number | undefined;
     if (displayId !== undefined) {
       return {
         appId: 'desktop',

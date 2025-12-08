@@ -19,8 +19,6 @@ import {
   UserOAuthSession,
 } from '../core/oauth-storage-schema';
 import { SystemSettingsService } from '../system-settings-service';
-import { RemoteChatGatewayService } from './remote-chat-gateway-service';
-import { RemoteTunnelService } from './remote-tunnel-service';
 import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
 import {
   LocalTunnelProvider,
@@ -464,18 +462,6 @@ export class RemoteAccessService extends EventEmitter {
       await this.disableUserRemoteAccessForOwner(true);
       this.agentTunnelProvisioningAllowed = false;
       this.stopAllAgentHeartbeats();
-      // Shut down the remote chat gateway proxy to release the port
-      if (this.remoteChatGatewayService) {
-        try {
-          await this.remoteChatGatewayService.shutdownProxy();
-        } catch (error) {
-          this.log(
-            `⚠️ [RemoteAccess] Failed to shutdown remote chat gateway: ${
-              error instanceof Error ? error.message : error
-            }`
-          );
-        }
-      }
       return;
     }
 
@@ -545,33 +531,6 @@ export class RemoteAccessService extends EventEmitter {
     // Shut down all agent tunnels
     await this.shutdownAllAgentTunnels();
 
-    // Shut down gateway proxies
-    try {
-      if (this.remoteTunnelService) {
-        await this.remoteTunnelService.shutdownGatewayProxy();
-        this.log('🛑 [RemoteAccess] Gateway proxy shut down');
-      }
-    } catch (error) {
-      this.log(
-        `⚠️ [RemoteAccess] Failed to shutdown gateway proxy: ${
-          error instanceof Error ? error.message : error
-        }`
-      );
-    }
-
-    try {
-      if (this.remoteChatGatewayService) {
-        await this.remoteChatGatewayService.shutdownProxy();
-        this.log('🛑 [RemoteAccess] Chat gateway proxy shut down');
-      }
-    } catch (error) {
-      this.log(
-        `⚠️ [RemoteAccess] Failed to shutdown chat gateway proxy: ${
-          error instanceof Error ? error.message : error
-        }`
-      );
-    }
-
     this.log('✅ [RemoteAccess] All remote access resources shut down');
   }
 
@@ -583,20 +542,6 @@ export class RemoteAccessService extends EventEmitter {
     return true;
   }
 
-  private async ensureGatewayProxyReady(context: string): Promise<void> {
-    if (!this.remoteTunnelService) {
-      return;
-    }
-    try {
-      await this.remoteTunnelService.ensureGatewayProxyRunning();
-    } catch (error) {
-      console.warn(
-        `⚠️ [RemoteAccess] Failed to ensure gateway proxy for ${context}:`,
-        error instanceof Error ? error.message : error
-      );
-    }
-  }
-
   private async ensureRemoteChatServer(): Promise<void> {
     if (
       !this.remoteInfraConfig.features.publicChatEnabled &&
@@ -606,17 +551,6 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     if (this.remoteChatServer) {
-      if (this.remoteChatGatewayService) {
-        try {
-          await this.remoteChatGatewayService.ensureProxyRunning();
-          this.remoteChatBaseUrl = `http://127.0.0.1:${this.remoteChatGatewayService.getGatewayPort()}`;
-        } catch (error) {
-          console.warn(
-            '⚠️ [RemoteAccess] Failed to ensure remote chat proxy while server running:',
-            error instanceof Error ? error.message : error
-          );
-        }
-      }
       return;
     }
 
@@ -631,21 +565,7 @@ export class RemoteAccessService extends EventEmitter {
       try {
         const server = await startRemoteChatServer({ port, host: '127.0.0.1' });
         this.remoteChatServer = { server, port };
-        if (this.remoteChatGatewayService) {
-          try {
-            await this.remoteChatGatewayService.ensureProxyRunning();
-            const proxyPort = this.remoteChatGatewayService.getGatewayPort();
-            this.remoteChatBaseUrl = `http://127.0.0.1:${proxyPort}`;
-          } catch (proxyError) {
-            console.warn(
-              '⚠️ [RemoteAccess] Remote chat proxy ensure failed:',
-              proxyError instanceof Error ? proxyError.message : proxyError
-            );
-            this.remoteChatBaseUrl = `http://127.0.0.1:${port}`;
-          }
-        } else {
-          this.remoteChatBaseUrl = `http://127.0.0.1:${port}`;
-        }
+        this.remoteChatBaseUrl = `http://127.0.0.1:${port}`;
         this.log(`✅ [RemoteAccess] Remote chat server listening on ${this.remoteChatBaseUrl}`);
       } catch (error) {
         console.error('❌ [RemoteAccess] Failed to start remote chat server:', error);
@@ -927,29 +847,15 @@ export class RemoteAccessService extends EventEmitter {
   private publicChatSessions = new Map<string, Map<string, PublicChatSession>>();
   private ensuringUserRemoteAccess: Promise<void> | null = null;
 
-  constructor(
-    @inject('StorageManager') private storageManager: FileStorageManager,
-    @inject(RemoteTunnelService) private readonly remoteTunnelService?: RemoteTunnelService,
-    @inject(RemoteChatGatewayService)
-    private readonly remoteChatGatewayService?: RemoteChatGatewayService
-  ) {
+  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     super();
     // Use storage manager for remote access configs
 
     this.remoteInfraConfig = getRemoteInfraConfig();
 
-    if (this.remoteChatGatewayService) {
-      void this.remoteChatGatewayService.ensureProxyRunning().catch(error => {
-        console.warn(
-          '⚠️ [RemoteAccess] Failed to ensure remote chat proxy:',
-          error instanceof Error ? error.message : error
-        );
-      });
-    }
-
     // Initialize tunnel configuration
-    // Use gateway port for tunnel (separate server for published agents)
-    const configuredGatewayPort = this.getGatewayPort();
+    // Tunnel points directly to the Remote Access Server port
+    const configuredGatewayPort = this.getRemoteAccessServerPort();
 
     this.tunnelConfig = {
       localPort: configuredGatewayPort,
@@ -1041,15 +947,13 @@ export class RemoteAccessService extends EventEmitter {
     return this.tunnelProvider?.displayName ?? 'Tunnel';
   }
 
-  private getGatewayPort(): number {
-    const candidate =
-      typeof this.remoteTunnelService?.getGatewayPort === 'function'
-        ? this.remoteTunnelService.getGatewayPort()
-        : null;
-    if (typeof candidate === 'number' && Number.isFinite(candidate)) {
-      return candidate;
-    }
-    return parseInt(process.env.REMOTE_ACCESS_GATEWAY_PORT || '49118', 10);
+  /**
+   * Get the port the Remote Access Server listens on.
+   * The Cloudflare tunnel points directly to this port.
+   */
+  private getRemoteAccessServerPort(): number {
+    // Use REMOTE_ACCESS_SERVER_PORT (the tunnel points directly to this)
+    return parseInt(process.env.REMOTE_ACCESS_SERVER_PORT || '49118', 10);
   }
 
   private extractTunnelUrlFromOutput(output: string, provider: TunnelProvider): string | null {
@@ -3053,7 +2957,7 @@ export class RemoteAccessService extends EventEmitter {
         timestamp,
         agentId, // Include agentId for subdomain hash calculation on worker side
         mcpServerInfo: {
-          localPort: this.getGatewayPort(),
+          localPort: this.getRemoteAccessServerPort(),
           tunnelUrl: tunnelUrl,
           tunnelStartedAt: new Date().toISOString(),
           tunnelStatus: 'active' as const,
@@ -4001,8 +3905,6 @@ export class RemoteAccessService extends EventEmitter {
       throw new Error('Tunnel provider dependencies are unavailable');
     }
 
-    await this.ensureGatewayProxyReady(`agent tunnel for ${agentId}`);
-
     this.log(`🌐 Starting ${provider.displayName} tunnel for agent ${agentId}...`);
 
     // Get the agent's Express app port from the mapping (before creating Promise)
@@ -4750,7 +4652,7 @@ export class RemoteAccessService extends EventEmitter {
       throw new Error('Remote access worker mode disabled on this instance');
     }
 
-    const desiredPort = this.getGatewayPort();
+    const desiredPort = this.getRemoteAccessServerPort();
     const currentEntry = this.userRemoteAccessTunnel;
 
     if (currentEntry?.process?.pid && currentEntry.info?.url) {
@@ -4808,8 +4710,6 @@ export class RemoteAccessService extends EventEmitter {
     if (!dependenciesReady) {
       throw new Error('Tunnel provider dependencies are unavailable');
     }
-
-    await this.ensureGatewayProxyReady('user remote access tunnel');
 
     const localPort = this.tunnelConfig.localPort;
     const normalizedUserId = userId || this.userRemoteAccessUserId || null;
@@ -5079,7 +4979,7 @@ export class RemoteAccessService extends EventEmitter {
       let tunnelEntry = this.userRemoteAccessTunnel;
       let tunnelUrl = tunnelEntry?.info.url;
       let needsNewTunnel = false;
-      const desiredPort = this.getGatewayPort();
+      const desiredPort = this.getRemoteAccessServerPort();
 
       if (!tunnelEntry) {
         const restored = await this.tryRestoreUserRemoteAccessTunnel(userId, desiredPort);
@@ -5513,7 +5413,7 @@ export class RemoteAccessService extends EventEmitter {
       throw new Error('Remote access worker mode disabled on this instance');
     }
 
-    const remoteAccessPort = this.getGatewayPort();
+    const remoteAccessPort = this.getRemoteAccessServerPort();
 
     this.log(`🔐 Enabling user remote access for user ${userId} on port ${remoteAccessPort}`);
 
@@ -5565,19 +5465,6 @@ export class RemoteAccessService extends EventEmitter {
     if (this.userRemoteAccessTunnel) {
       await this.cleanupUserRemoteAccessTunnel();
       this.log(`✅ Stopped user remote access tunnel`);
-    }
-
-    if (this.remoteChatGatewayService) {
-      try {
-        await this.remoteChatGatewayService.shutdownProxy();
-        this.log('🛑 Remote chat gateway stopped after disabling anywhere access');
-      } catch (error) {
-        this.log(
-          `⚠️ Failed to stop remote chat gateway: ${
-            error instanceof Error ? error.message : 'Unknown error'
-          }`
-        );
-      }
     }
 
     await this.clearUserTunnelState(userId);
