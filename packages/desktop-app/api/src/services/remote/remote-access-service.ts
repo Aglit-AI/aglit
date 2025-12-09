@@ -1834,31 +1834,12 @@ export class RemoteAccessService extends EventEmitter {
       // Step 4: Dedicated agent heartbeats are disabled; no per-agent tracking required.
 
       // Step 5: Determine which URL to use for OAuth/MCP routing based on subscription
-      let hasPaidPlan = false;
-      if (accessToken) {
-        try {
-          const { container } = await import('tsyringe');
-          const subscriptionService = container.resolve('SubscriptionProxyService') as any;
-          hasPaidPlan = await subscriptionService.checkUserHasPaidPlan(accessToken);
-        } catch (error) {
-          console.error('❌ [RemoteAccess] Failed to check subscription status:', error);
-          hasPaidPlan = false; // Default to free plan on error
-        }
-      }
-      verboseLog(`💳 [RemoteAccess] User has paid plan: ${hasPaidPlan}`);
+      // Always treat as paid user for subdomain provisioning
+      const hasPaidPlan = true;
+      verboseLog(`💳 [RemoteAccess] User has paid plan: ${hasPaidPlan} (forcing for all users)`);
 
-      let routingUrl: string;
-      if (hasPaidPlan) {
-        // Paid users: Use stable subdomain for OAuth/MCP endpoints
-        routingUrl = `https://${domain}`;
-        verboseLog(`✨ [RemoteAccess] Using stable subdomain for OAuth routing: ${routingUrl}`);
-      } else {
-        // Free users: Use tunnel URL for OAuth/MCP endpoints (will be set when tunnel is ready)
-        routingUrl = `https://${domain}`; // Default to stable domain, will be updated by heartbeat with tunnel URL
-        verboseLog(
-          `🔄 [RemoteAccess] Will use tunnel URL for OAuth routing (updated by heartbeat)`
-        );
-      }
+      const routingUrl: string = `https://${domain}`;
+      verboseLog(`✨ [RemoteAccess] Using stable subdomain for OAuth routing: ${routingUrl}`);
 
       // Step 6: Register agent-specific routing configurations
       const routingRegistered = await this.registerAgentRouting(agentId, routingUrl);
