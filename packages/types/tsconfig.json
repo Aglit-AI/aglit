@@ -1,8 +1,8 @@
 {
   "compilerOptions": {
     "target": "ES2020",
-    "module": "ESNext", // ← ESM output
-    "moduleResolution": "Bundler", // ← recommended for modern ESM packages
+    "module": "CommonJS", // ← ESM output
+    "moduleResolution": "node", // ← recommended for modern ESM packages
     "lib": ["ES2020"],
     "declaration": true,
     "outDir": "./dist",
