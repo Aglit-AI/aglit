@@ -9,6 +9,7 @@ import {
   SessionMetadata,
   SessionPausedAction,
   ToolExecutionRecord,
+  normalizeProviderInput,
 } from '@aglit-ai/types';
 import type { LiveStream, LiveStreamController } from '@aglit-ai/types';
 import * as fs from 'fs';
@@ -1094,8 +1095,8 @@ ${toolsList}
         : undefined;
 
     if (sessionConfig?.provider && typeof sessionConfig.provider === 'string') {
-      const provider = sessionConfig.provider.trim();
-      if (provider === 'claude' || provider === 'codex') {
+      const normalizedProvider = normalizeProviderInput(sessionConfig.provider);
+      if (normalizedProvider) {
         const model =
           typeof sessionConfig.model === 'string' && sessionConfig.model.trim().length > 0
             ? sessionConfig.model.trim()
@@ -1104,7 +1105,7 @@ ${toolsList}
           typeof sessionConfig.agentVersion === 'number' ? sessionConfig.agentVersion : undefined;
 
         return {
-          provider,
+          provider: normalizedProvider,
           ...(model ? { model } : {}),
           ...(agentVersion ? { agentVersion } : {}),
           ...(configTitle ? { title: configTitle } : {}),

@@ -168,18 +168,6 @@ function ToolDetailDialogComponent({
     </button>
   );
 
-  // Full JSON data for request + response
-  const fullJsonData = useMemo(() => {
-    const data: Record<string, any> = {};
-    if (hasArguments) {
-      data.request = toolArguments;
-    }
-    if (toolResult) {
-      data.response = toolResult;
-    }
-    return data;
-  }, [hasArguments, toolArguments, toolResult]);
-
   const dialogHeader = (
     <div className="px-4 sm:px-8 py-4 sm:py-5 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
       {/* Title row with Agent Mode button */}
@@ -309,83 +297,82 @@ function ToolDetailDialogComponent({
       <div className="flex flex-col max-h-[70vh]">
         {/* Content */}
         <div className="flex-1 min-h-0 overflow-y-auto">
-          {/* JSON View - shows full request + response */}
-          {showJson ? (
-            <pre className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 max-h-[50vh] overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
-              {JSON.stringify(fullJsonData, null, 2)}
-            </pre>
-          ) : (
-            <>
-              {/* Request Tab */}
-              {activeTab === 'request' && (
-                <div>
-                  {showFormattedRequest && execution ? (
-                    <FormattedToolRequestAndResponse
-                      execution={execution}
-                      showResponse={false}
-                    />
-                  ) : hasArguments ? (
-                    <pre className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 max-h-80 overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
-                      {JSON.stringify(toolArguments, null, 2)}
-                    </pre>
-                  ) : (
-                    <p className="text-sm text-slate-500 italic">No arguments</p>
-                  )}
-                </div>
+          {/* Request Tab */}
+          {activeTab === 'request' && (
+            <div>
+              {showJson ? (
+                <pre className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 max-h-[50vh] overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
+                  {hasArguments ? JSON.stringify(toolArguments, null, 2) : '{}'}
+                </pre>
+              ) : showFormattedRequest && execution ? (
+                <FormattedToolRequestAndResponse
+                  execution={execution}
+                  showResponse={false}
+                />
+              ) : hasArguments ? (
+                <pre className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 max-h-80 overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
+                  {JSON.stringify(toolArguments, null, 2)}
+                </pre>
+              ) : (
+                <p className="text-sm text-slate-500 italic">No arguments</p>
               )}
+            </div>
+          )}
 
-              {/* Response Tab */}
-              {activeTab === 'response' && hasResult && (
-                <div className={`rounded-lg border ${
-                  execution?.isError
-                    ? 'border-red-500/40 bg-red-500/15'
-                    : 'border-slate-700/60 bg-slate-900/60'
-                } p-3`}>
-                  {showFormattedRequest && execution ? (
-                    <FormattedToolRequestAndResponse
-                      execution={execution}
-                      showResponse={true}
-                    />
-                  ) : (
-                    <ResultContent
-                      execution={execution}
-                      result={toolResult}
-                    />
-                  )}
-                </div>
-              )}
-
-              {/* Before Tab */}
-              {activeTab === 'before' && hasBeforeFrame && beforeFrame && (
-                <ToolLiveStreamPreview
-                  frameSrc={resolveAssetUrl ? resolveAssetUrl(beforeFrame.path) : beforeFrame.path}
-                  overlay={null}
-                  streamLabel="Before"
-                  emptyLabel="No before snapshot available"
+          {/* Response Tab */}
+          {activeTab === 'response' && hasResult && (
+            <div className={`rounded-lg border ${
+              execution?.isError
+                ? 'border-red-500/40 bg-red-500/15'
+                : 'border-slate-700/60 bg-slate-900/60'
+            } p-3`}>
+              {showJson ? (
+                <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
+                  {JSON.stringify(toolResult, null, 2)}
+                </pre>
+              ) : showFormattedRequest && execution ? (
+                <FormattedToolRequestAndResponse
+                  execution={execution}
+                  showResponse={true}
+                />
+              ) : (
+                <ResultContent
+                  execution={execution}
+                  result={toolResult}
                 />
               )}
+            </div>
+          )}
 
-              {/* After Tab */}
-              {activeTab === 'after' && hasAfterFrame && afterFrame && (
-                <ToolLiveStreamPreview
-                  frameSrc={resolveAssetUrl ? resolveAssetUrl(afterFrame.path) : afterFrame.path}
-                  overlay={streamPreview?.overlay ?? null}
-                  streamLabel="After"
-                  emptyLabel="No after snapshot available"
-                />
-              )}
+          {/* Before Tab */}
+          {activeTab === 'before' && hasBeforeFrame && beforeFrame && (
+            <ToolLiveStreamPreview
+              frameSrc={resolveAssetUrl ? resolveAssetUrl(beforeFrame.path) : beforeFrame.path}
+              overlay={null}
+              streamLabel="Before"
+              emptyLabel="No before snapshot available"
+            />
+          )}
 
-              {/* Stream Tab */}
-              {activeTab === 'stream' && hasStreamPreview && streamPreview && (
-                <ToolLiveStreamPreview
-                  frameSrc={streamPreview.frameSrc}
-                  overlay={streamPreview.overlay}
-                  streamLabel={streamPreview.streamLabel ?? undefined}
-                  streamIcon={streamPreview.streamIcon ?? undefined}
-                  emptyLabel="Waiting for live stream frame…"
-                />
-              )}
-            </>
+          {/* After Tab */}
+          {activeTab === 'after' && hasAfterFrame && afterFrame && (
+            <ToolLiveStreamPreview
+              frameSrc={resolveAssetUrl ? resolveAssetUrl(afterFrame.path) : afterFrame.path}
+              overlay={streamPreview?.overlay ?? null}
+              streamLabel="After"
+              emptyLabel="No after snapshot available"
+            />
+          )}
+
+          {/* Stream Tab */}
+          {activeTab === 'stream' && hasStreamPreview && streamPreview && (
+            <ToolLiveStreamPreview
+              frameSrc={streamPreview.frameSrc}
+              overlay={streamPreview.overlay}
+              streamLabel={streamPreview.streamLabel ?? undefined}
+              streamIcon={streamPreview.streamIcon ?? undefined}
+              emptyLabel="Waiting for live stream frame…"
+            />
           )}
         </div>
 
@@ -456,8 +443,9 @@ function ToolDetailDialogComponent({
 
 /**
  * Helper component to render result content with appropriate formatting
+ * Memoized to prevent re-renders when parent re-renders with same result
  */
-function ResultContent({
+const ResultContent = memo(function ResultContent({
   execution,
   result,
 }: {
@@ -514,7 +502,7 @@ function ResultContent({
       {displayText}
     </pre>
   );
-}
+});
 
 export const ToolDetailDialog = memo(ToolDetailDialogComponent);
 ToolDetailDialog.displayName = 'ToolDetailDialog';

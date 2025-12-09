@@ -1,3 +1,13 @@
+import type {
+  DebuggerBreakpointInfo,
+  DebuggerCallFrame,
+  DebuggerScriptInfo,
+  DebuggerState,
+  DebuggerVariable,
+  LiveStreamController,
+  VisualFrame
+} from '@aglit-ai/types';
+import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 import { exec, execFile } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
@@ -7,25 +17,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import type { Browser, BrowserContext, CDPSession, ElectronApplication, Page } from 'playwright';
-import type {
-  VisualFrame,
-  DebuggerScriptInfo,
-  DebuggerBreakpointInfo,
-  DebuggerCallFrame,
-  DebuggerState,
-  DebuggerVariable,
-  DebuggerScope,
-  LiveStreamController,
-} from '@aglit-ai/types';
-import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
-import type {
-  BrowserProviderSessionInfo,
-  BrowserProviderPageInfo,
-  BrowserProviderJavaScriptResult,
-  BrowserProviderScreenshotOptions,
-  BrowserProviderScreenshotResult,
-} from './browser-provider-interface';
 import { promisify } from 'util';
 import { PathManager } from '../../../utils/path-manager';
 import { AgentManagementService } from '../../agent/agent-management-service';
@@ -34,6 +26,12 @@ import { deriveBrowserStreamId } from '../../provider/support/tool-event-service
 import { FileStorageManager } from '../file-storage-manager';
 import { SessionManager } from '../session-manager';
 import { WindowManagementService } from '../window';
+import type {
+  BrowserProviderPageInfo,
+  BrowserProviderScreenshotOptions,
+  BrowserProviderScreenshotResult,
+  BrowserProviderSessionInfo
+} from './browser-provider-interface';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -933,39 +931,6 @@ export class PlaywrightBrowserProvider {
       title,
       viewport,
     };
-  }
-
-  async executeJavaScript(
-    sessionId: string,
-    code: string
-  ): Promise<BrowserProviderJavaScriptResult> {
-    const session = this.requireSession(sessionId);
-    try {
-      const returnValue = await session.page.evaluate(userCode => {
-        // eslint-disable-next-line no-new-func
-        const executor = new Function(`return (async () => { ${userCode} })();`);
-        return executor();
-      }, code);
-
-      return {
-        success: true,
-        returnValue,
-        consoleLogs: session.consoleLogs.slice(-20).map(log => ({
-          type: log.type,
-          text: log.text,
-        })),
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return {
-        success: false,
-        error: message,
-        consoleLogs: session.consoleLogs.slice(-20).map(log => ({
-          type: log.type,
-          text: log.text,
-        })),
-      };
-    }
   }
 
   async screenshot(

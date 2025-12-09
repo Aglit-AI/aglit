@@ -24,7 +24,6 @@ import type {
   VisualFrame,
 } from '@aglit-ai/types';
 import {
-  WELL_KNOWN_APP_IDS,
   deriveStreamTitle,
   normalizeProviderInput,
   providerDisplayLabel,
@@ -36,7 +35,12 @@ import api from '../../../hooks/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
-import { getStreamTitle, useLiveStreamStore } from '../../../stores/liveStreamStore';
+import {
+  deriveStreamTargetHints,
+  findStreamForToolPreview,
+  getStreamTitle,
+  useLiveStreamStore,
+} from '../../../stores/liveStreamStore';
 import { usePageStore } from '../../../stores/pageStore';
 import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
@@ -175,7 +179,7 @@ const toTimestamp = (value: unknown): number | null => {
 };
 
 const resolveStreamEntryRecency = (entry: LiveStream): number => {
-  // Priority 1: Use latestAnnotationTimestamp if available
+  // Priority 1: Use latestAnnotationTimestamp (last tool activity time)
   if (
     typeof entry.latestAnnotationTimestamp === 'number' &&
     Number.isFinite(entry.latestAnnotationTimestamp)
@@ -183,7 +187,7 @@ const resolveStreamEntryRecency = (entry: LiveStream): number => {
     return entry.latestAnnotationTimestamp;
   }
 
-  // Priority 2: Use last annotation timestamp from array
+  // Priority 2: Use last annotation timestamp from array (last tool activity time)
   if (Array.isArray(entry.annotations) && entry.annotations.length > 0) {
     const annotation = entry.annotations[entry.annotations.length - 1];
     if (annotation && typeof annotation.timestamp === 'number') {
@@ -191,29 +195,22 @@ const resolveStreamEntryRecency = (entry: LiveStream): number => {
     }
   }
 
-  // Desktop streams go to the bottom
-  if (entry.appId === WELL_KNOWN_APP_IDS.DESKTOP) {
-    return Number.NEGATIVE_INFINITY;
+  // Priority 3: Use createdAt (stream creation time)
+  if (typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)) {
+    return entry.createdAt;
   }
 
-  // Streams with no annotations (no activity) should be sorted lower
-  // Use a negative offset to ensure they appear below streams with annotations
-  // but still maintain relative ordering by their creation time
-  const NO_ANNOTATION_PENALTY = 1e12; // ~31 years in ms - ensures they sort below annotated streams
-
-  let latest =
-    typeof entry.timestamp === 'number' && Number.isFinite(entry.timestamp) ? entry.timestamp : 0;
-
-  if (typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)) {
-    latest = Math.max(latest, entry.createdAt);
+  // Priority 4: Use timestamp or updatedAt as fallback
+  if (typeof entry.timestamp === 'number' && Number.isFinite(entry.timestamp)) {
+    return entry.timestamp;
   }
 
   if (typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)) {
-    latest = Math.max(latest, entry.updatedAt);
+    return entry.updatedAt;
   }
 
-  // Apply penalty for streams with no annotations
-  return latest - NO_ANNOTATION_PENALTY;
+  // Final fallback: session start time (use 0 as placeholder - session start time not available here)
+  return 0;
 };
 
 type StoredStreamLayoutState = {
@@ -1122,20 +1119,123 @@ function buildTimelineItems(
   return timeline;
 }
 
+const TOOL_REASON_KEYS_FOR_LATEST_MESSAGE = [
+  'x_aglit_ai_tool_reason',
+  'toolReason',
+  'reason',
+  'description',
+  'note',
+] as const;
+
+function extractReasonString(value: unknown): string | null {
+  if (!value) {
+    return null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (Array.isArray(value)) {
+    const combined = value
+      .map(item => (typeof item === 'string' ? item.trim() : ''))
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    return combined.length > 0 ? combined : null;
+  }
+  if (typeof value === 'object') {
+    const text = (value as Record<string, unknown>).text;
+    if (typeof text === 'string') {
+      const trimmed = text.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    }
+  }
+  return null;
+}
+
+function extractReasonFromSource(source: Record<string, unknown> | undefined): string | null {
+  if (!source) {
+    return null;
+  }
+  for (const key of TOOL_REASON_KEYS_FOR_LATEST_MESSAGE) {
+    if (key in source) {
+      const value = extractReasonString(source[key]);
+      if (value) {
+        return value;
+      }
+    }
+  }
+  return null;
+}
+
+function resolveToolReason(tools: ToolExecutionRecord[] | undefined): string | null {
+  if (!Array.isArray(tools) || tools.length === 0) {
+    return null;
+  }
+
+  for (let idx = tools.length - 1; idx >= 0; idx -= 1) {
+    const execution = tools[idx];
+    if (!execution || typeof execution !== 'object') {
+      continue;
+    }
+
+    const sources: Array<Record<string, unknown> | undefined> = [];
+    const args = execution.arguments;
+    if (args && typeof args === 'object' && !Array.isArray(args)) {
+      sources.push(args as Record<string, unknown>);
+    }
+    const metadata = execution.metadata;
+    if (metadata && typeof metadata === 'object') {
+      sources.push(metadata as Record<string, unknown>);
+    }
+    const resultMeta = (execution.result as any)?._meta;
+    if (resultMeta && typeof resultMeta === 'object') {
+      sources.push(resultMeta as Record<string, unknown>);
+    }
+    const fullToolData = (execution as any)?.fullToolData;
+    if (fullToolData && typeof fullToolData === 'object') {
+      if (fullToolData.metadata && typeof fullToolData.metadata === 'object') {
+        sources.push(fullToolData.metadata as Record<string, unknown>);
+      }
+      const responseMeta = fullToolData.response?._meta;
+      if (responseMeta && typeof responseMeta === 'object') {
+        sources.push(responseMeta as Record<string, unknown>);
+      }
+    }
+
+    for (const source of sources) {
+      const reason = extractReasonFromSource(source);
+      if (reason) {
+        return reason;
+      }
+    }
+  }
+
+  return null;
+}
+
 function getLatestAssistantMessage(
   timeline: ChatTimelineItem[]
 ): SessionConversation['messages'][number] | null {
   for (let index = timeline.length - 1; index >= 0; index -= 1) {
     const entry = timeline[index];
-    if (entry.type === 'message' && entry.data?.role === 'assistant') {
-      // Skip synthetic assistant messages (placeholder messages created for pending tools)
-      const isSynthetic = Boolean(
-        (entry.data?.metadata as Record<string, unknown> | undefined)?.synthetic === true
-      );
-      if (!isSynthetic) {
+    if (entry.type !== 'message' || entry.data?.role !== 'assistant') {
+      continue;
+    }
+
+    const isSynthetic = Boolean(
+      (entry.data?.metadata as Record<string, unknown> | undefined)?.synthetic === true
+    );
+
+    if (isSynthetic) {
+      const reason = resolveToolReason(entry.data?.tools as ToolExecutionRecord[] | undefined);
+      if (reason) {
         return entry.data;
       }
+      continue;
     }
+
+    return entry.data;
   }
   return null;
 }
@@ -3548,29 +3648,37 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!targetSessionId) {
       return null;
     }
+
+    // Use deriveStreamTargetHints to extract appId, windowId, etc. from tool arguments
+    // This matches the logic used in ChatTimeline for tool preview resolution
+    const toolMeta = (approvalSource.tool as Record<string, any> | undefined)?.metadata;
+    const hints = deriveStreamTargetHints(args, [
+      toolMeta && typeof toolMeta === 'object' ? toolMeta : undefined,
+    ]);
+
+    // Try to find stream by explicit streamId first
     const pausedStreamId = toIdentifierString(approvalSource.streamId);
     const streamIdFromArgs =
       typeof (args.streamId ?? args.streamID) === 'string'
         ? ((args.streamId ?? args.streamID) as string)
         : undefined;
-    const resolvedStreamIdCandidate = pausedStreamId || streamIdFromArgs || null;
-    if (!resolvedStreamIdCandidate) {
-      return {
-        frameSrc: null,
-        overlay: null,
-        streamLabel: null,
-        streamIcon: approvalSource.appIcon ?? null,
-        suppressed: false,
-        terminalText: null,
-        terminalTextRaw: null,
-        streamId: null,
-      };
+    const explicitStreamId = pausedStreamId || streamIdFromArgs || hints.streamId || null;
+
+    let stream: LiveStream | null = null;
+
+    // First try explicit streamId lookup
+    if (explicitStreamId) {
+      stream =
+        getStreamFromStore(targetSessionId, explicitStreamId) ??
+        liveStreams.find(entry => entry.streamId === explicitStreamId) ??
+        null;
     }
 
-    const stream =
-      getStreamFromStore(targetSessionId, resolvedStreamIdCandidate) ??
-      liveStreams.find(entry => entry.streamId === resolvedStreamIdCandidate) ??
-      null;
+    // If no stream found by explicit ID, use findStreamForToolPreview to match by appId/windowId
+    if (!stream && liveStreams.length > 0) {
+      stream = findStreamForToolPreview(normalizedToolId, liveStreams, hints);
+    }
+
     const frame = stream ? getLatestVisualFrameEntry(stream) : null;
     const fallbackStreamLabel =
       approvalSource.appName || approvalSource.windowName
@@ -3585,7 +3693,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     // For preview purposes, we pass the path and let the display component fetch content
     const terminalText = terminalFrame?.path ? terminalFrame.path : null;
     const terminalTextRaw = terminalFrame?.path ?? null;
-    const resolvedStreamId = stream?.streamId ?? streamIdFromArgs ?? null;
+    const resolvedStreamId = stream?.streamId ?? explicitStreamId ?? null;
     if (!stream || suppressed) {
       return {
         frameSrc: null,
@@ -3712,8 +3820,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
         onApprove={() => {
           if (effectivePendingApproval) {
-            void handleApproveTool(effectivePendingApproval.id, {
-              pendingApproval: effectivePendingApproval,
+            // Capture the approval ID before closing
+            const approvalId = effectivePendingApproval.id;
+            const approvalData = effectivePendingApproval;
+            // Close dialog immediately to prevent race conditions when new approvals arrive
+            handleCloseApprovalDialog();
+            // Then process the approval
+            void handleApproveTool(approvalId, {
+              pendingApproval: approvalData,
             });
           }
         }}

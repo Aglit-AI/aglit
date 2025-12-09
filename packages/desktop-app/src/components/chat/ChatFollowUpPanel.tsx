@@ -1,8 +1,10 @@
 import {
   type ChangeEvent,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -43,6 +45,197 @@ interface ProviderOption {
   value: Provider;
   label: string;
 }
+
+// Helper functions moved outside component for stability
+const formatTimestamp = (value: string) => {
+  try {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return '';
+    }
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+};
+
+const renderStatusIcon = (status: SessionTodoItem['status']): ReactNode => {
+  switch (status) {
+    case 'completed':
+      return <CheckCircle2 className="h-4 w-4 text-emerald-400" />;
+    case 'cancelled':
+      return <XCircle className="h-4 w-4 text-rose-400" />;
+    case 'in_progress':
+    case 'processing':
+      return <CircleDot className="h-4 w-4 text-sky-400 animate-pulse" />;
+    case 'pending':
+    default:
+      return <Circle className="h-4 w-4 text-slate-400" />;
+  }
+};
+
+const getStatusLabel = (status: SessionTodoItem['status'], item?: SessionTodoItem) => {
+  switch (status) {
+    case 'completed':
+      return 'Done';
+    case 'cancelled': {
+      const cancelledType = item?.cancelledType;
+      if (cancelledType === 'not_possible') return 'Not Possible';
+      if (cancelledType === 'no_longer_needed') return 'No Longer Needed';
+      if (cancelledType === 'user_cancelled') return 'Cancelled';
+      if (cancelledType === 'blocked') return 'Blocked';
+      if (cancelledType === 'error') return 'Error';
+      return 'Cancelled';
+    }
+    case 'in_progress':
+      return 'In Progress';
+    case 'processing':
+      return 'Processing';
+    case 'pending':
+    default:
+      return 'Pending';
+  }
+};
+
+// Memoized TodoItem component for better performance
+interface TodoItemProps {
+  item: SessionTodoItem;
+  proofStream: LiveStream | null;
+  proofTimestamp: number | undefined;
+  onViewProof?: (proof: SessionTodoProof) => void;
+  onViewToolExecution?: (executionId: string) => void;
+  onCancelTodo?: (todoId: string) => void | Promise<void>;
+}
+
+const TodoItemCard = memo(function TodoItemCard({
+  item,
+  proofStream,
+  proofTimestamp,
+  onViewProof,
+  onViewToolExecution,
+  onCancelTodo,
+}: TodoItemProps) {
+  return (
+    <div
+      className={`rounded-lg border transition-colors ${
+        item.status === 'completed'
+          ? 'border-emerald-500/30 bg-emerald-500/5'
+          : item.status === 'cancelled'
+            ? 'border-rose-500/30 bg-rose-500/5'
+            : item.status === 'in_progress' || item.status === 'processing'
+              ? 'border-sky-500/30 bg-sky-500/5'
+              : 'border-slate-700/50 bg-slate-800/30'
+      }`}
+    >
+      <div
+        className={`${
+          item.status === 'completed' && item.proof
+            ? 'flex flex-col md:flex-row md:items-stretch'
+            : ''
+        }`}
+      >
+        <div
+          className={`flex items-start gap-3 p-3 ${
+            item.status === 'completed' && item.proof ? 'md:flex-1 md:min-w-0' : ''
+          }`}
+        >
+          <div className="flex-shrink-0 pt-0.5">{renderStatusIcon(item.status)}</div>
+          <div className="flex-1 min-w-0">
+            <p
+              className={`text-sm leading-relaxed break-words ${
+                item.status === 'completed' || item.status === 'cancelled'
+                  ? 'text-slate-300/80'
+                  : 'text-slate-100'
+              }`}
+            >
+              {item.content}
+            </p>
+            {item.status === 'cancelled' && (item.cancelledReason || item.reasonNotPossible) && (
+              <p className="mt-1.5 text-xs text-rose-300/80 italic">
+                Reason: {item.cancelledReason || item.reasonNotPossible}
+              </p>
+            )}
+            <div className="mt-2 flex items-center gap-3 text-[11px]">
+              {item.status === 'completed' && item.proof && onViewToolExecution ? (
+                <button
+                  type="button"
+                  onClick={() => onViewToolExecution(item.proof!.id)}
+                  className="inline-flex items-center rounded-full px-2 py-0.5 font-medium bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 transition-colors cursor-pointer"
+                  title="View tool execution details"
+                >
+                  {getStatusLabel(item.status, item)}
+                </button>
+              ) : (
+                <span
+                  className={`inline-flex items-center rounded-full px-2 py-0.5 font-medium ${
+                    item.status === 'completed'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : item.status === 'cancelled'
+                        ? 'bg-rose-500/20 text-rose-300'
+                        : item.status === 'in_progress' || item.status === 'processing'
+                          ? 'bg-sky-500/20 text-sky-300'
+                          : 'bg-slate-500/20 text-slate-300'
+                  }`}
+                >
+                  {getStatusLabel(item.status, item)}
+                </span>
+              )}
+              {item.createdAt && (
+                <span className="text-slate-400/70 font-mono">{formatTimestamp(item.createdAt)}</span>
+              )}
+            </div>
+          </div>
+          {onCancelTodo && item.status !== 'completed' && item.status !== 'cancelled' && (
+            <button
+              type="button"
+              onClick={() => onCancelTodo(item.id)}
+              className="flex-shrink-0 rounded-full p-1.5 text-slate-400/60 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
+              aria-label="Cancel task"
+              title="Cancel task"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+        {item.status === 'completed' && item.proof && proofStream && (
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => onViewProof?.(item.proof!)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' || e.key === ' ') onViewProof?.(item.proof!);
+            }}
+            className="w-full md:flex-1 md:min-w-[280px] border-t md:border-t-0 md:border-l border-slate-700/40 cursor-pointer overflow-hidden"
+          >
+            <LiveStreamWindow
+              event={proofStream}
+              variant="preview"
+              placement="side"
+              showControls={false}
+              startFrame={proofTimestamp}
+              zIndex={100001}
+            />
+          </div>
+        )}
+        {item.status === 'completed' && item.proof && !proofStream && (
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => onViewProof?.(item.proof!)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' || e.key === ' ') onViewProof?.(item.proof!);
+            }}
+            className="flex items-center justify-center w-full md:flex-1 md:min-w-[280px] border-t md:border-t-0 md:border-l border-slate-700/40 bg-slate-800/30 cursor-pointer hover:bg-slate-700/30 p-4"
+          >
+            <span className="text-xs text-slate-400">
+              {item.proof.displayName || item.proof.toolName}
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
 
 type RecordingState = 'idle' | 'recording' | 'processing' | 'error';
 
@@ -275,147 +468,106 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
     // Shift+Enter allows new line (handled by PastedContentInput)
   };
 
-  const formatTimestamp = (value: string) => {
-    try {
-      const date = new Date(value);
-      if (Number.isNaN(date.getTime())) {
-        return '';
-      }
-      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    } catch {
-      return '';
-    }
-  };
-
-  /** Render status icon based on todo status */
-  const renderStatusIcon = (status: SessionTodoItem['status']) => {
-    switch (status) {
-      case 'completed':
-        return <CheckCircle2 className="h-4 w-4 text-emerald-400" />;
-      case 'cancelled':
-        return <XCircle className="h-4 w-4 text-rose-400" />;
-      case 'in_progress':
-      case 'processing':
-        return <CircleDot className="h-4 w-4 text-sky-400 animate-pulse" />;
-      case 'pending':
-      default:
-        return <Circle className="h-4 w-4 text-slate-400" />;
-    }
-  };
-
-  /** Get status label text */
-  const getStatusLabel = (status: SessionTodoItem['status'], item?: SessionTodoItem) => {
-    switch (status) {
-      case 'completed':
-        return 'Done';
-      case 'cancelled': {
-        // Show specific label based on cancelled type
-        const cancelledType = item?.cancelledType;
-        if (cancelledType === 'not_possible') return 'Not Possible';
-        if (cancelledType === 'no_longer_needed') return 'No Longer Needed';
-        if (cancelledType === 'user_cancelled') return 'Cancelled';
-        if (cancelledType === 'blocked') return 'Blocked';
-        if (cancelledType === 'error') return 'Error';
-        return 'Cancelled';
-      }
-      case 'in_progress':
-        return 'In Progress';
-      case 'processing':
-        return 'Processing';
-      case 'pending':
-      default:
-        return 'Pending';
-    }
-  };
+  // Note: formatTimestamp, renderStatusIcon, getStatusLabel moved outside component
 
   /** Find live stream for a proof based on the tool execution's windowId */
-  const getProofStream = (proof: SessionTodoProof): LiveStream | null => {
-    console.log(
-      '[getProofStream] proof:',
-      proof.id,
-      'streamId:',
-      proof.streamId,
-      'sessionId:',
-      sessionId
-    );
-    console.log('[getProofStream] storeStreams:', storeStreams ? Object.keys(storeStreams) : null);
-    console.log(
-      '[getProofStream] toolExecutions:',
-      toolExecutions.length,
-      'liveStreams:',
-      liveStreams.length
-    );
+  const getProofStream = useCallback(
+    (proof: SessionTodoProof): LiveStream | null => {
+      // Try to get the stream from multiple sources (freshest first)
+      const resolveStream = (streamId: string): LiveStream | null => {
+        // 1. Check store subscription (real-time updates during active session)
+        if (storeStreams) {
+          const fromStore = storeStreams[streamId];
+          if (fromStore) return fromStore;
+        }
+        // 2. Try resolveStreamById callback
+        if (resolveStreamById) {
+          const fromResolver = resolveStreamById(streamId);
+          if (fromResolver) return fromResolver;
+        }
+        // 3. Fall back to liveStreams prop
+        return liveStreams.find(s => s.streamId === streamId) ?? null;
+      };
 
-    // Try to get the stream from multiple sources (freshest first)
-    const resolveStream = (streamId: string): LiveStream | null => {
-      // 1. Check store subscription (real-time updates during active session)
-      if (storeStreams) {
-        const fromStore = storeStreams[streamId];
-        if (fromStore) return fromStore;
-      }
-      // 2. Try resolveStreamById callback
-      if (resolveStreamById) {
-        const fromResolver = resolveStreamById(streamId);
-        if (fromResolver) return fromResolver;
-      }
-      // 3. Fall back to liveStreams prop
-      return liveStreams.find(s => s.streamId === streamId) ?? null;
-    };
-
-    // 1. Try proof.streamId (set when AI passes windowId to mark_todo_done)
-    if (proof.streamId) {
-      const stream = resolveStream(proof.streamId);
-      if (stream) return stream;
-    }
-
-    // 2. Try looking up the tool execution from props to get windowId
-    const execution = toolExecutions.find(e => e.id === proof.id);
-    console.log('[getProofStream] execution lookup:', {
-      proofId: proof.id,
-      found: Boolean(execution),
-      executionIds: toolExecutions.slice(-5).map(e => e.id),
-      executionMeta: execution ? (execution as any)._meta : null,
-    });
-    if (execution) {
-      const meta = (execution as Record<string, unknown>)._meta as
-        | Record<string, unknown>
-        | undefined;
-      const windowId = meta?.windowId as string | undefined;
-      if (windowId) {
-        const stream = resolveStream(windowId);
+      // 1. Try proof.streamId (set when AI passes windowId to mark_todo_done)
+      if (proof.streamId) {
+        const stream = resolveStream(proof.streamId);
         if (stream) return stream;
       }
-    }
 
-    // 3. Fallback: search all streams in the store for one with matching execution ID
-    // This handles the case where toolExecutions prop isn't updated yet but streams are
-    if (storeStreams) {
-      for (const stream of Object.values(storeStreams)) {
-        if (!stream) continue;
-        // Check annotations array for matching execution ID
-        // Annotations are stored as an array: [{ executionId, toolReason, ... }, ...]
-        const annotationsArray = stream.annotations as Array<Record<string, unknown>> | undefined;
-        if (Array.isArray(annotationsArray)) {
-          if (annotationsArray.some(a => a.executionId === proof.id)) {
-            return stream;
+      // 2. Try looking up the tool execution from props to get windowId
+      const execution = toolExecutions.find(e => e.id === proof.id);
+      if (execution) {
+        const meta = (execution as Record<string, unknown>)._meta as
+          | Record<string, unknown>
+          | undefined;
+        const windowId = meta?.windowId as string | undefined;
+        if (windowId) {
+          const stream = resolveStream(windowId);
+          if (stream) return stream;
+        }
+      }
+
+      // 3. Fallback: search all streams in the store for one with matching execution ID
+      // This handles the case where toolExecutions prop isn't updated yet but streams are
+      if (storeStreams) {
+        for (const stream of Object.values(storeStreams)) {
+          if (!stream) continue;
+          // Check annotations array for matching execution ID
+          // Annotations are stored as an array: [{ executionId, toolReason, ... }, ...]
+          const annotationsArray = stream.annotations as Array<Record<string, unknown>> | undefined;
+          if (Array.isArray(annotationsArray)) {
+            if (annotationsArray.some(a => a.executionId === proof.id)) {
+              return stream;
+            }
           }
         }
       }
-    }
 
-    return null;
-  };
+      return null;
+    },
+    [storeStreams, resolveStreamById, liveStreams, toolExecutions]
+  );
 
   /** Get the timestamp of a tool execution for frame correlation */
-  const getProofTimestamp = (proof: SessionTodoProof): number | undefined => {
-    const execution = toolExecutions.find(e => e.id === proof.id);
-    if (!execution?.timestamp) return undefined;
-    return execution.timestamp instanceof Date
-      ? execution.timestamp.getTime()
-      : typeof execution.timestamp === 'number'
-        ? execution.timestamp
-        : undefined;
-  };
+  const getProofTimestamp = useCallback(
+    (proof: SessionTodoProof): number | undefined => {
+      const execution = toolExecutions.find(e => e.id === proof.id);
+      if (!execution?.timestamp) return undefined;
+      return execution.timestamp instanceof Date
+        ? execution.timestamp.getTime()
+        : typeof execution.timestamp === 'number'
+          ? execution.timestamp
+          : undefined;
+    },
+    [toolExecutions]
+  );
+
+  // Pre-compute proof streams for visible todos to avoid recalculating in render
+  const proofStreamsMap = useMemo(() => {
+    const map = new Map<string, LiveStream | null>();
+    for (const item of visibleTodos) {
+      if (item.proof) {
+        map.set(item.id, getProofStream(item.proof));
+      }
+    }
+    return map;
+  }, [visibleTodos, getProofStream]);
+
+  // Memoize summary statistics
+  const todoSummary = useMemo(() => {
+    if (!queuedMessages || queuedMessages.length === 0) {
+      return { total: 0, completed: 0, cancelled: 0, pending: 0, inProgress: 0, resolved: 0 };
+    }
+    const total = queuedMessages.length;
+    const completed = queuedMessages.filter(i => i.status === 'completed').length;
+    const cancelled = queuedMessages.filter(i => i.status === 'cancelled').length;
+    const pending = queuedMessages.filter(i => i.status === 'pending').length;
+    const inProgress = queuedMessages.filter(
+      i => i.status === 'in_progress' || i.status === 'processing'
+    ).length;
+    return { total, completed, cancelled, pending, inProgress, resolved: completed + cancelled };
+  }, [queuedMessages]);
 
   const renderSuggestionChips = () => {
     if (!hasSuggestedFollowUps || !onSuggestionClick) {
@@ -679,172 +831,28 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                   <Loader2 className="h-4 w-4 animate-spin text-slate-400" />
                 </div>
               )}
-              {/* Task cards */}
+              {/* Task cards - using memoized TodoItemCard component */}
               <div className="space-y-3 p-4">
-                {visibleTodos.map(item => {
-                  const proofStream = item.proof ? getProofStream(item.proof) : null;
-                  return (
-                    <div
-                      key={item.id}
-                      className={`rounded-lg border transition-colors ${
-                        item.status === 'completed'
-                          ? 'border-emerald-500/30 bg-emerald-500/5'
-                          : item.status === 'cancelled'
-                            ? 'border-rose-500/30 bg-rose-500/5'
-                            : item.status === 'in_progress' || item.status === 'processing'
-                              ? 'border-sky-500/30 bg-sky-500/5'
-                              : 'border-slate-700/50 bg-slate-800/30'
-                      }`}
-                    >
-                      {/* Responsive layout: stack on mobile, inline on wide screens when proof exists */}
-                      <div
-                        className={`${
-                          item.status === 'completed' && item.proof
-                            ? 'flex flex-col md:flex-row md:items-stretch'
-                            : ''
-                        }`}
-                      >
-                        {/* Task content */}
-                        <div
-                          className={`flex items-start gap-3 p-3 ${
-                            item.status === 'completed' && item.proof ? 'md:flex-1 md:min-w-0' : ''
-                          }`}
-                        >
-                          <div className="flex-shrink-0 pt-0.5">
-                            {renderStatusIcon(item.status)}
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p
-                              className={`text-sm leading-relaxed break-words ${
-                                item.status === 'completed' || item.status === 'cancelled'
-                                  ? 'text-slate-300/80'
-                                  : 'text-slate-100'
-                              }`}
-                            >
-                              {item.content}
-                            </p>
-                            {item.status === 'cancelled' &&
-                              (item.cancelledReason || item.reasonNotPossible) && (
-                                <p className="mt-1.5 text-xs text-rose-300/80 italic">
-                                  Reason: {item.cancelledReason || item.reasonNotPossible}
-                                </p>
-                              )}
-                            <div className="mt-2 flex items-center gap-3 text-[11px]">
-                              {item.status === 'completed' && item.proof && onViewToolExecution ? (
-                                <button
-                                  type="button"
-                                  onClick={() => onViewToolExecution(item.proof!.id)}
-                                  className="inline-flex items-center rounded-full px-2 py-0.5 font-medium bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 transition-colors cursor-pointer"
-                                  title="View tool execution details"
-                                >
-                                  {getStatusLabel(item.status, item)}
-                                </button>
-                              ) : (
-                                <span
-                                  className={`inline-flex items-center rounded-full px-2 py-0.5 font-medium ${
-                                    item.status === 'completed'
-                                      ? 'bg-emerald-500/20 text-emerald-300'
-                                      : item.status === 'cancelled'
-                                        ? 'bg-rose-500/20 text-rose-300'
-                                        : item.status === 'in_progress' ||
-                                            item.status === 'processing'
-                                          ? 'bg-sky-500/20 text-sky-300'
-                                          : 'bg-slate-500/20 text-slate-300'
-                                  }`}
-                                >
-                                  {getStatusLabel(item.status, item)}
-                                </span>
-                              )}
-                              {item.createdAt && (
-                                <span className="text-slate-400/70 font-mono">
-                                  {formatTimestamp(item.createdAt)}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          {onCancelTodo &&
-                            item.status !== 'completed' &&
-                            item.status !== 'cancelled' && (
-                              <button
-                                type="button"
-                                onClick={() => onCancelTodo(item.id)}
-                                className="flex-shrink-0 rounded-full p-1.5 text-slate-400/60 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
-                                aria-label="Cancel task"
-                                title="Cancel task"
-                              >
-                                <X size={14} />
-                              </button>
-                            )}
-                        </div>
-                        {/* Proof preview using LiveStreamWindow - inline on wide screens */}
-                        {item.status === 'completed' && item.proof && proofStream && (
-                          <div
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => {
-                              onViewProof?.(item.proof!);
-                            }}
-                            onKeyDown={e => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                onViewProof?.(item.proof!);
-                              }
-                            }}
-                            className="w-full md:flex-1 md:min-w-[280px] border-t md:border-t-0 md:border-l border-slate-700/40 cursor-pointer overflow-hidden"
-                          >
-                            <LiveStreamWindow
-                              event={proofStream}
-                              variant="preview"
-                              placement="side"
-                              showControls={false}
-                              startFrame={getProofTimestamp(item.proof)}
-                              zIndex={100001}
-                            />
-                          </div>
-                        )}
-                        {/* Fallback for completed tasks without a stream */}
-                        {item.status === 'completed' && item.proof && !proofStream && (
-                          <div
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => {
-                              onViewProof?.(item.proof!);
-                            }}
-                            onKeyDown={e => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                onViewProof?.(item.proof!);
-                              }
-                            }}
-                            className="flex items-center justify-center w-full md:flex-1 md:min-w-[280px] border-t md:border-t-0 md:border-l border-slate-700/40 bg-slate-800/30 cursor-pointer hover:bg-slate-700/30 p-4"
-                          >
-                            <span className="text-xs text-slate-400">
-                              {item.proof.displayName || item.proof.toolName}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                {visibleTodos.map(item => (
+                  <TodoItemCard
+                    key={item.id}
+                    item={item}
+                    proofStream={proofStreamsMap.get(item.id) ?? null}
+                    proofTimestamp={item.proof ? getProofTimestamp(item.proof) : undefined}
+                    onViewProof={onViewProof}
+                    onViewToolExecution={onViewToolExecution}
+                    onCancelTodo={onCancelTodo}
+                  />
+                ))}
               </div>
             </div>
-            {/* Summary footer */}
+            {/* Summary footer - uses memoized todoSummary */}
             <div className="border-t border-slate-700/50 bg-slate-800/30 px-4 py-2.5 text-xs text-slate-400">
-              {(() => {
-                const total = queuedMessages!.length;
-                const completed = queuedMessages!.filter(i => i.status === 'completed').length;
-                const cancelled = queuedMessages!.filter(i => i.status === 'cancelled').length;
-                const pending = queuedMessages!.filter(i => i.status === 'pending').length;
-                const inProgress = queuedMessages!.filter(
-                  i => i.status === 'in_progress' || i.status === 'processing'
-                ).length;
-                const resolved = completed + cancelled;
-                return (
-                  <span>
-                    {total} total • {resolved} resolved ({completed} done, {cancelled} cancelled) •{' '}
-                    {pending + inProgress} remaining
-                  </span>
-                );
-              })()}
+              <span>
+                {todoSummary.total} total • {todoSummary.resolved} resolved ({todoSummary.completed}{' '}
+                done, {todoSummary.cancelled} cancelled) •{' '}
+                {todoSummary.pending + todoSummary.inProgress} remaining
+              </span>
             </div>
           </div>
         ) : (

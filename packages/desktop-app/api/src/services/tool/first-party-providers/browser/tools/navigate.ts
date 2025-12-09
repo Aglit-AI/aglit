@@ -283,6 +283,15 @@ export class NavigateTool extends BaseBrowserTool {
           ? `Navigate: ${navigationResult.url}`
           : 'Navigate';
 
+      const structuredResponse = {
+        success: navigationResult.success,
+        sessionId: resolvedSessionId,
+        windowId: resolvedBrowserId ?? null,
+        url: navigationResult.url ?? null,
+        title: navigationResult.title ?? null,
+      };
+      const structuredResponseText = JSON.stringify(structuredResponse, null, 2);
+
       // Get the browser's bundle ID for stream identification
       const browserType = (args.browserType as SupportedBrowserType) || 'chrome';
       const appId = getBrowserBundleId(browserType);
@@ -296,6 +305,10 @@ export class NavigateTool extends BaseBrowserTool {
           {
             type: 'text',
             text: summaryMessage,
+          },
+          {
+            type: 'text',
+            text: structuredResponseText,
           },
         ],
         isError: false,

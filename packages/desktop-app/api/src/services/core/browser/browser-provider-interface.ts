@@ -251,8 +251,10 @@ export interface IBrowserProvider {
 
   /**
    * Execute JavaScript on the page
+   * @param windowId - Window ID to target the browser window
+   * @param code - JavaScript code to execute
    */
-  executeJavaScript(sessionId: string, code: string): Promise<BrowserProviderJavaScriptResult>;
+  executeJavaScript(windowId: string, code: string): Promise<BrowserProviderJavaScriptResult>;
 
   /**
    * Get current page info

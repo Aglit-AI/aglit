@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 
 export type ClickOverlay = { xPercent: number; yPercent: number };
 
@@ -17,7 +17,7 @@ interface ToolLiveStreamPreviewProps {
   maxHeight?: string;
 }
 
-export const ToolLiveStreamPreview = ({
+export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   title = 'Live Stream Preview',
   frameSrc,
   overlay,
@@ -29,7 +29,7 @@ export const ToolLiveStreamPreview = ({
   hideHeader = false,
   headerVariant = 'default',
   maxHeight,
-}: ToolLiveStreamPreviewProps) => {
+}: ToolLiveStreamPreviewProps) {
   const emptyLabel =
     typeof rawEmptyLabel === 'string'
       ? rawEmptyLabel
@@ -92,4 +92,4 @@ export const ToolLiveStreamPreview = ({
       {footer ? <div className="border-t border-slate-700/60 px-4 py-2 text-xs">{footer}</div> : null}
     </div>
   );
-};
+});

@@ -26,7 +26,7 @@ export class MarkTodoDoneTool extends BaseTool {
 
 To mark as COMPLETED, provide proofViaTool with a reference to a tool execution that proves the task was done. The tool execution contains any frames/screenshots captured during execution.
 
-IMPORTANT: For the best proof of completion, prefer visual tools (browser interactions, screenshots, screen captures with annotations) over terminal/text-based tools. A screenshot clearly showing the completed work is ideal evidence.
+IMPORTANT: For the best proof of completion, prefer visual tools (image analysis, browser interactions, screenshots, screen captures with annotations) over terminal/text-based tools. A screenshot clearly showing the completed work is ideal evidence. Image analysis must be used for things that require visual verification.
 
 To mark as CANCELLED, provide cancelledType and cancelledReason. Types:
 - "not_possible": Task cannot be done (missing permissions, external blocker, etc.)

@@ -28,6 +28,7 @@ import {
   ExamplePhraseWithTags,
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
+  normalizeProviderInput,
 } from '@aglit-ai/types';
 import { chatAPI } from '../../../api/chat-api';
 import api from '../../../hooks/api';
@@ -3492,6 +3493,11 @@ export function useChatDialogController({
         return;
       }
 
+      const normalizedSessionProvider = normalizeProviderInput(
+        currentSession?.sessionContext?.provider ?? undefined
+      );
+      const invocationProvider: Provider = normalizedSessionProvider ?? provider;
+
       sessionEndedRef.current = false;
 
       // Prevent duplicate submissions from rapid clicks (race condition guard)
@@ -3515,7 +3521,7 @@ export function useChatDialogController({
 
       if (!resolvedSessionId) {
         try {
-          const initPath = resolveInitSessionPath(agentId, provider);
+          const initPath = resolveInitSessionPath(agentId, invocationProvider);
           if (!initPath) {
             throw new Error('Unable to resolve session initialisation endpoint');
           }
@@ -3528,7 +3534,7 @@ export function useChatDialogController({
             method: 'POST',
             path: initPath,
             body: {
-              provider,
+              provider: invocationProvider,
               ...(effectiveModel ? { model: effectiveModel } : {}),
               ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
             },
@@ -3550,7 +3556,7 @@ export function useChatDialogController({
             messages: [],
             toolExecutions: [],
             sessionContext: {
-              provider,
+              provider: invocationProvider,
               ...(effectiveModel ? { model: effectiveModel } : {}),
             },
             pausedAction: null,
@@ -3633,7 +3639,7 @@ export function useChatDialogController({
             toolExecutions: [],
             pausedAction: null,
             sessionContext: {
-              provider,
+              provider: invocationProvider,
               ...(effectiveModel ? { model: effectiveModel } : {}),
             },
           };
@@ -3704,7 +3710,7 @@ export function useChatDialogController({
         await streamProviderInvocation({
           agentId,
           body: {
-            provider,
+            provider: invocationProvider,
             query: messageWithSystemPrompt,
             ...(attachments && attachments.length > 0
               ? {
@@ -3898,6 +3904,15 @@ export function useChatDialogController({
   }, [autoLaunch, handleStream, isOpen]);
 
   const resolveActivityTimestamp = useCallback((entry: LiveStream): number => {
+    // Priority 1: Use latestAnnotationTimestamp (last tool activity time)
+    if (
+      typeof entry.latestAnnotationTimestamp === 'number' &&
+      Number.isFinite(entry.latestAnnotationTimestamp)
+    ) {
+      return entry.latestAnnotationTimestamp;
+    }
+
+    // Priority 2: Use last annotation timestamp from array (last tool activity time)
     if (entry.annotations && entry.annotations.length > 0) {
       const latestAnnotation = entry.annotations[entry.annotations.length - 1];
       if (latestAnnotation && typeof latestAnnotation.timestamp === 'number') {
@@ -3905,20 +3920,22 @@ export function useChatDialogController({
       }
     }
 
-    if (entry.frames && entry.frames.length > 0) {
-      const latestFrame = entry.frames[entry.frames.length - 1];
-      if (latestFrame && typeof latestFrame.timestamp === 'number') {
-        return latestFrame.timestamp;
-      }
+    // Priority 3: Use createdAt (stream creation time)
+    if (typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)) {
+      return entry.createdAt;
+    }
+
+    // Priority 4: Use timestamp or updatedAt as fallback
+    if (typeof entry.timestamp === 'number' && Number.isFinite(entry.timestamp)) {
+      return entry.timestamp;
     }
 
     if (typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)) {
       return entry.updatedAt;
     }
 
-    return typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)
-      ? entry.createdAt
-      : Date.now();
+    // Final fallback: 0 (session start time not available here)
+    return 0;
   }, []);
 
   const liveStreams = useMemo(() => {
