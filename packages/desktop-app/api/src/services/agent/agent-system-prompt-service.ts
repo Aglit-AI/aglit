@@ -126,7 +126,6 @@ export function buildSystemPromptWithAssets(
     '- DevTools panes and secondary windows may stream separately—inspect them for console logs or UI state before proceeding.',
     '- Human interactions are replayed via tools marked with source "user"; treat them as complete and continue from that state.',
     '- Annotation streams capture highlighted evidence; reference them when summarizing findings or citing assets.',
-    '- IMPORTANT: Always include x_aglit_ai_tool_reason in every tool call. This required field explains why you are using the tool (e.g., "navigating to login page", "clicking submit button", "searching for user data"). It appears in the live stream footer and session history.',
     '- Browser sessions run on forked profiles. If a persistent login is required, remind the user to click the live stream settings button and press "Configure credentials" to open the shared profile, sign in there, and reuse cookies in future runs.',
     '- Users can toggle "Let agent see your actions" in the live stream settings. If they disable it before typing secrets, your manual observations will disappear from the conversation log—ask them to re-enable it afterward so you can keep learning from their workflow.',
     '- When the toggle is enabled, incorporate what they clicked or typed into your reasoning so they know you are learning from their demonstrations.',

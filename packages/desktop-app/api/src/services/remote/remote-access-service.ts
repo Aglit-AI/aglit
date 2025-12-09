@@ -1829,6 +1829,7 @@ export class RemoteAccessService extends EventEmitter {
             ? existingMapping.publicRequireApiKey
             : true,
         remoteMcpEnabled: existingMapping?.remoteMcpEnabled ?? false,
+        tunnelUrl: `https://${domain}`, // <--- ALWAYS set tunnelUrl to stable subdomain
       };
 
       // Step 4: Dedicated agent heartbeats are disabled; no per-agent tracking required.
@@ -4282,7 +4283,7 @@ export class RemoteAccessService extends EventEmitter {
           );
 
           // Step 3: Update in-memory and persistent storage
-          mapping.tunnelUrl = newTunnelUrl;
+          mapping.tunnelUrl = `https://${mapping.domain}`; // Always use the stable subdomain for mapping.tunnelUrl
           mapping.isActive = true;
           mapping.updatedAt = new Date().toISOString();
 

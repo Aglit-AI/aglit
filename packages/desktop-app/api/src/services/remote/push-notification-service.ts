@@ -1,9 +1,3 @@
-import * as crypto from 'crypto';
-import { execSync } from 'child_process';
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
-import { inject, singleton } from 'tsyringe';
 import type {
   DeviceRegistrationRequest,
   PushNotificationDeliveryResult,
@@ -11,8 +5,14 @@ import type {
   PushNotificationService as PushService,
   RegisteredPushDevice,
 } from '@aglit-ai/types';
-import { FileStorageManager } from '../core/file-storage-manager';
+import { execSync } from 'child_process';
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { inject, singleton } from 'tsyringe';
 import { getRemoteInfraConfig } from '../../config/remote-config';
+import { FileStorageManager } from '../core/file-storage-manager';
 
 const STORAGE_NAMESPACE = 'push-devices';
 
@@ -432,9 +432,10 @@ export class PushNotificationService {
     toolReason?: string
   ): Promise<PushNotificationDeliveryResult[]> {
     // Format: "<agent name> wants to use: <tool name>. Reason: <tool reason>"
+    const lowerFirst = (str: string) => str.charAt(0).toLowerCase() + str.slice(1);
     const body = toolReason
-      ? `${agentName} wants to use: ${toolName}. Reason: ${toolReason}`
-      : `${agentName} wants to use: ${toolName}`;
+      ? `${agentName} wants to ${toolName?.toLocaleLowerCase()} to ${lowerFirst(toolReason)}`
+      : `${agentName} wants to ${toolName?.toLocaleLowerCase()}`;
 
     const payload: PushNotificationPayload = {
       type: 'tool_approval_required',

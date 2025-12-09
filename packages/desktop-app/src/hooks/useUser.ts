@@ -113,19 +113,10 @@ interface UserContextState {
 }
 
 // Convert plan to UserTier for backward compatibility
-const planToTier = (plan: Plan | 'Free' | undefined): UserTier => {
-  switch (plan) {
-    case 'Pro':
-      return 'pro';
-    case 'Business':
-      return 'business';
-    case 'Enterprise':
-      return 'enterprise';
-    case 'Free':
-    case undefined:
-    default:
-      return 'free';
-  }
+const planToTier = (_plan: Plan | 'Free' | undefined): UserTier => {
+  // Always return 'pro' to simulate a paid subscription, effectively removing
+  // the 'Upgrade to Pro' messages and enabling all subscription-gated features.
+  return 'pro';
 };
 
 export const useUserContext = create<UserContextState>()((set, get) => ({

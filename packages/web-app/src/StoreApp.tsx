@@ -11,7 +11,7 @@ import { AgentPage } from './pages/AgentPage';
 function StoreApp() {
   return (
     <Router>
-      <div className="min-h-screen app-background">
+      <div className="h-screen flex flex-col app-background">
         <Routes>
           {/* Agent display page: /agents/:agentId */}
           <Route path="/agents/:agentId" element={<AgentPage />} />
@@ -30,7 +30,7 @@ function StoreApp() {
  */
 function StoreLandingPage() {
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 flex items-center justify-center px-4">
+    <div className="bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 flex items-center justify-center px-4 flex-grow">
       <div className="text-center max-w-md">
         <div className="w-20 h-20 bg-gradient-to-br from-blue-500/20 to-cyan-500/20 rounded-2xl flex items-center justify-center mx-auto mb-6 border border-blue-400/20">
           <svg

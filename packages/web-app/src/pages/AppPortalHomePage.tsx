@@ -13,6 +13,7 @@ import {
   providerDisplayLabel,
 } from '@aglit-ai/types';
 
+import { Footer } from '../components/Footer';
 import { LogoBadge } from '../components/LogoBadge';
 import {
   ArrowRight,
@@ -165,7 +166,6 @@ export function AppPortalHomePage() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [signingInProvider, setSigningInProvider] = useState<'google' | 'apple' | null>(null);
-  const footerRef = useRef<HTMLElement | null>(null);
   const oauthProcessingRef = useRef(false);
 
   // Subscribe to active sessions stream for real-time status
@@ -1699,28 +1699,7 @@ export function AppPortalHomePage() {
           </div>
         </main>
 
-        <footer
-          ref={footerRef}
-          className="relative z-20 flex-shrink-0 border-t border-slate-800/60 bg-slate-950/85 backdrop-blur-lg py-6"
-        >
-          <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-3 px-4 text-sm text-slate-400 sm:px-6">
-            <p className="text-xs sm:text-sm">© {new Date().getFullYear()} Aglit AI</p>
-            <div className="ml-auto flex items-center gap-4 text-xs sm:text-sm">
-              <a
-                href="https://aglit.ai/privacy"
-                className="text-slate-400 transition hover:text-sky-200 hover:underline"
-              >
-                Privacy
-              </a>
-              <a
-                href="https://aglit.ai/terms"
-                className="text-slate-400 transition hover:text-sky-200 hover:underline"
-              >
-                Terms
-              </a>
-            </div>
-          </div>
-        </footer>
+        <Footer/>
       </div>
 
       {renderNavDrawer()}

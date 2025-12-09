@@ -1,15 +1,14 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
-import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
-import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
-import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
-import { getAppIconBase64 } from '../../../../core/window';
 import {
-  getFullAppScriptingInfo,
-  formatScriptingInfoForDisplay,
   AppScriptingInfo,
+  getFullAppScriptingInfo
 } from '../../../../core/app-scripting-registry';
 import { DesktopService } from '../../../../core/desktop-automation-service';
+import { getAppIconBase64 } from '../../../../core/window';
+import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
+import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
+import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
 import {
@@ -92,7 +91,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         appId: {
           type: 'string',
           description:
-            'Bundle ID of the application to capture (e.g., "com.apple.reminders", "com.apple.mail").',
+            'Bundle ID of the application to capture (e.g., "com.apple.reminders", "com.apple.mail"). Use \'desktop\' if you want to view the users desktop screen.',
         },
         windowId: {
           type: 'string',
