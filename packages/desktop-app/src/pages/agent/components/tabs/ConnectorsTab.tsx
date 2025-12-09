@@ -39,7 +39,7 @@ const providerAccessPlan: Record<ConnectorProvider, 'free' | 'subscription'> = {
   codex: 'free',
   'qwen-code': 'free',
   chatgpt: 'subscription',
-  mcp: 'subscription',
+  mcp: 'free',
   stdio: 'free',
 };
 
