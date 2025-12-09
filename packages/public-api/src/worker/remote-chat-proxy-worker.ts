@@ -1034,7 +1034,7 @@ const handleSessionSyncOptions = (c: HonoRequestContext) => {
   c.header('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
   c.header(
     'Access-Control-Allow-Headers',
-    'Content-Type, X-Requested-With, X-Aglit-Agent-Id, X-Aglit-Authorization, X-Aglit-Request-Nonce'
+    'Content-Type, X-Requested-With, X-Aglit-Agent-Id, X-Aglit-Authorization, X-Aglit-Request-Nonce, X-Aglit-Request-Signature, X-Aglit-Remote-Session'
   );
   c.header('Access-Control-Max-Age', '86400');
   const response = c.body(null, 204);
@@ -1066,7 +1066,7 @@ const handleRemoteAccessOptions = (c: HonoRequestContext) => {
   c.header('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
   c.header(
     'Access-Control-Allow-Headers',
-    'Content-Type, X-Requested-With, Authorization, X-Aglit-Agent-Id, X-Aglit-Authorization, X-Aglit-Request-Nonce'
+    'Content-Type, X-Requested-With, Authorization, X-Aglit-Agent-Id, X-Aglit-Authorization, X-Aglit-Request-Nonce, X-Aglit-Request-Signature, X-Aglit-Remote-Session'
   );
   c.header('Access-Control-Max-Age', '86400');
   const response = c.body(null, 204);

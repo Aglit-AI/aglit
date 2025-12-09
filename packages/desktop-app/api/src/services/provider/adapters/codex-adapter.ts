@@ -329,13 +329,15 @@ trust_level = "trusted"
     return null;
   }
 
-  attachImage(imagePath: string, _mimeType: string, sanitizedArgs: SanitizedArgs): SanitizedArgs {
+  attachImage(imagePath: string, mimeType: string, sanitizedArgs: SanitizedArgs): SanitizedArgs {
     const cliArgs = [...sanitizedArgs.cliArgs];
     let promptArg: string | undefined;
 
+    // When --image is used in Codex CLI, the prompt MUST come from stdin, not as a positional arg.
+    // Extract and remove the prompt from cliArgs so buildStdinContent can provide it.
     if (!sanitizedArgs.isInteractive && cliArgs.length > 0) {
       const candidate = cliArgs[cliArgs.length - 1];
-      // Non-interactive runs append the prompt as the final argument – capture it so we can re-add
+      // Non-interactive runs append the prompt as the final argument – capture it for stdin
       if (typeof candidate === 'string' && !candidate.startsWith('-')) {
         promptArg = candidate;
         cliArgs.pop();
@@ -354,22 +356,31 @@ trust_level = "trusted"
     const insertionIndex = execIndex >= 0 ? execIndex + 1 : 0;
     cliArgs.splice(insertionIndex, 0, '--image', imagePath);
 
-    if (promptArg) {
-      cliArgs.push(promptArg);
-    }
+    console.log(`[CodexAdapter] attachImage: final cliArgs=`, cliArgs);
+
+    // Do NOT re-add promptArg to cliArgs - it must come from stdin when using --image
 
     return {
       ...sanitizedArgs,
       cliArgs,
+      // Store image attachment info so buildStdinContent can provide the prompt
+      imageAttachment: {
+        path: imagePath,
+        mimeType,
+        prompt: promptArg || sanitizedArgs.promptText,
+      },
     };
   }
 
-  buildStdinContent(_imageAttachment: {
+  buildStdinContent(imageAttachment: {
     path: string;
     mimeType: string;
     prompt?: string;
   }): string | null {
-    // Codex uses -i flag, no stdin content needed
+    // When using --image in Codex CLI, the prompt must come from stdin
+    if (imageAttachment.prompt) {
+      return imageAttachment.prompt;
+    }
     return null;
   }
 

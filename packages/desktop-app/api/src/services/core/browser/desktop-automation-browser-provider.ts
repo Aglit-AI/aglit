@@ -1708,7 +1708,23 @@ for _ in 1...${clickCount} {
         await this.ensureChromeJavaScriptAccessForSession(session);
       }
 
-      const result = await this.runAppleScript(commands.executeJs(code, session.osaWindowId));
+      // Wrap user code to JSON.stringify the result so AppleScript can capture it
+      // AppleScript returns "missing value" for undefined/object returns
+      const wrappedCode = `(function() {
+        try {
+          const __userResult = (function() { ${code} })();
+          if (__userResult === undefined) return JSON.stringify({ __type: 'undefined' });
+          if (__userResult === null) return JSON.stringify({ __type: 'null' });
+          if (typeof __userResult === 'function') return JSON.stringify({ __type: 'function', value: __userResult.toString() });
+          return JSON.stringify(__userResult);
+        } catch (e) {
+          return JSON.stringify({ __type: 'error', message: e.message, stack: e.stack });
+        }
+      })()`;
+
+      const rawResult = await this.runAppleScript(
+        commands.executeJs(wrappedCode, session.osaWindowId)
+      );
 
       session.lastActivity = Date.now();
       session.userActions.push({
@@ -1717,9 +1733,37 @@ for _ in 1...${clickCount} {
         value: code.substring(0, 100),
       });
 
+      // Try to parse the JSON result
+      let parsedResult: unknown = rawResult;
+      if (rawResult && rawResult !== 'missing value') {
+        try {
+          const parsed = JSON.parse(rawResult);
+          if (parsed && typeof parsed === 'object' && '__type' in parsed) {
+            // Handle special types
+            if (parsed.__type === 'undefined') {
+              parsedResult = undefined;
+            } else if (parsed.__type === 'null') {
+              parsedResult = null;
+            } else if (parsed.__type === 'error') {
+              return {
+                success: false,
+                error: parsed.message || 'JavaScript execution error',
+              };
+            } else if (parsed.__type === 'function') {
+              parsedResult = parsed.value;
+            }
+          } else {
+            parsedResult = parsed;
+          }
+        } catch {
+          // If JSON parsing fails, use the raw result
+          parsedResult = rawResult;
+        }
+      }
+
       return {
         success: true,
-        returnValue: result,
+        returnValue: parsedResult,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -1736,14 +1780,46 @@ for _ in 1...${clickCount} {
             const enabled = await this.enableChromeJavaScriptAccess();
             if (enabled) {
               session.jsAccessVerified = true;
-              // Retry the JS execution
+              // Retry the JS execution with the same wrapped code
+              const retryWrappedCode = `(function() {
+                try {
+                  const __userResult = (function() { ${code} })();
+                  if (__userResult === undefined) return JSON.stringify({ __type: 'undefined' });
+                  if (__userResult === null) return JSON.stringify({ __type: 'null' });
+                  if (typeof __userResult === 'function') return JSON.stringify({ __type: 'function', value: __userResult.toString() });
+                  return JSON.stringify(__userResult);
+                } catch (e) {
+                  return JSON.stringify({ __type: 'error', message: e.message, stack: e.stack });
+                }
+              })()`;
               const commands = BROWSER_COMMANDS[session.browserType];
-              const result = await this.runAppleScript(
-                commands.executeJs(code, session.osaWindowId)
+              const rawResult = await this.runAppleScript(
+                commands.executeJs(retryWrappedCode, session.osaWindowId)
               );
+              // Parse the result
+              let parsedResult: unknown = rawResult;
+              if (rawResult && rawResult !== 'missing value') {
+                try {
+                  const parsed = JSON.parse(rawResult);
+                  if (parsed && typeof parsed === 'object' && '__type' in parsed) {
+                    if (parsed.__type === 'undefined') parsedResult = undefined;
+                    else if (parsed.__type === 'null') parsedResult = null;
+                    else if (parsed.__type === 'error') {
+                      return {
+                        success: false,
+                        error: parsed.message || 'JavaScript execution error',
+                      };
+                    } else if (parsed.__type === 'function') parsedResult = parsed.value;
+                  } else {
+                    parsedResult = parsed;
+                  }
+                } catch {
+                  parsedResult = rawResult;
+                }
+              }
               return {
                 success: true,
-                returnValue: result,
+                returnValue: parsedResult,
               };
             }
           } catch (enableError) {

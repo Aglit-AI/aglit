@@ -25,11 +25,6 @@ import { PREVIEW_HEADER_HEIGHT, PREVIEW_HEIGHT, PREVIEW_HEIGHT_SIDE } from './li
 import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
 
 /**
- * Props for VisualLiveStreamWindow.
- */
-export type VisualLiveStreamWindowProps = VisualStreamWindowProps;
-
-/**
  * Extract visual frames from the event's frames array.
  */
 function getVisualFrames(frames: LiveStream['frames']): VisualFrame[] {
@@ -94,11 +89,6 @@ function hasClickCoordinates(
  * - window: app-window-relative coordinates (native macOS bundle windows)
  * - display: coordinates relative to a specific monitor (desktop capture target)
  * - screen: absolute macOS/global coordinates spanning all displays
- *
- * Every frame we capture can fill out some subset of these values based on the
- * metadata available in the VisualFrame. By computing them up-front we avoid
- * guessing later when a user clicks and we need to know which tool coordinate
- * system to use.
  */
 type InteractionCoordinateSet = {
   viewport?: { x: number; y: number };
@@ -108,22 +98,18 @@ type InteractionCoordinateSet = {
 };
 
 /**
- * Result of resolving a coordinate set for the next user interaction. We return:
- * - target: the coordinate pair (in whichever system makes sense) that we will
- *   send to the backend tool (browser/app/desktop)
- * - screen: best-effort absolute coordinates for logging/annotation overlays
- * - coordinateSystem: which system the target belongs to so the tool can
- *   interpret x/y correctly
- *
- * This doc block exists because mapping between viewport/window/display/screen
- * is easy to get wrong, and reviewers asked for clarity on why we keep more
- * than just screen coordinates.
+ * Result of resolving a coordinate set for the next user interaction.
  */
 type ResolvedInteractionTarget = {
   target: { x: number; y: number } | null;
   screen: { x: number; y: number } | null;
   coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
 };
+
+/**
+ * Props for VisualLiveStreamWindow.
+ */
+export type VisualLiveStreamWindowProps = VisualStreamWindowProps;
 
 /**
  * VisualLiveStreamWindow - Renders visual streams (browser, desktop, app).
@@ -1253,7 +1239,23 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 alt={title}
                 className={`max-h-full max-w-full select-none object-contain transition-opacity duration-150 ${isInteractive ? 'pointer-events-none' : ''}`}
                 draggable={false}
-                onLoad={handleImageLoad}
+                onLoad={e => {
+                  console.log(
+                    '[VisualLiveStreamWindow] Image loaded successfully:',
+                    frameSrc?.slice(0, 60)
+                  );
+                  handleImageLoad(e);
+                }}
+                onError={e => {
+                  const target = e.currentTarget as HTMLImageElement;
+                  console.error('[VisualLiveStreamWindow] Image load error:', {
+                    src: frameSrc?.slice(0, 80),
+                    currentSrc: target.currentSrc?.slice(0, 80),
+                    complete: target.complete,
+                    naturalWidth: target.naturalWidth,
+                    naturalHeight: target.naturalHeight,
+                  });
+                }}
               />
               {/* Click location indicator - only show in full variant */}
               {clickIndicator && !isPreview && (

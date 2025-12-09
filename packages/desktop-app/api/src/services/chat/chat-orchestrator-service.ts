@@ -73,6 +73,12 @@ export interface ProviderInvocationRequest {
     path: string;
     mimeType: string;
   };
+  /**
+   * When true, disables all MCP tools for this invocation.
+   * Useful for simple analysis tasks (like image analysis) where we just want
+   * the provider to respond with text, not execute tools.
+   */
+  disableTools?: boolean;
 }
 
 export interface ProviderInvocationHandle {
@@ -1778,7 +1784,6 @@ export class ChatOrchestratorService {
     let providerArgs = this.computeProviderArgs(provider, normalizedProviderArgs);
 
     if (provider === 'gemini') {
-      const allowedServerName = this.geminiAdapter.generateServerName(agentId);
       const filteredArgs: string[] = [];
       for (let i = 0; i < providerArgs.length; i += 1) {
         const currentArg = providerArgs[i];
@@ -1792,7 +1797,14 @@ export class ChatOrchestratorService {
         }
         filteredArgs.push(currentArg);
       }
-      filteredArgs.push('--allowed-mcp-server-names', allowedServerName);
+      // When disableTools is true, pass empty string to disable all MCP servers
+      // Otherwise, allow our MCP server for tool access
+      if (request.disableTools) {
+        filteredArgs.push('--allowed-mcp-server-names', '');
+      } else {
+        const allowedServerName = this.geminiAdapter.generateServerName(agentId);
+        filteredArgs.push('--allowed-mcp-server-names', allowedServerName);
+      }
       providerArgs = filteredArgs;
     }
 
@@ -1810,8 +1822,54 @@ export class ChatOrchestratorService {
 
     const adapter = this.getProviderAdapter(provider);
 
+    // If disableTools is requested, inject provider-specific args to disable tools
+    // This allows simple analysis tasks to get text responses without tool calls
+    let finalProviderArgs = providerArgs;
+    if (request.disableTools) {
+      finalProviderArgs = [...providerArgs];
+      switch (provider) {
+        case 'claude':
+          // Disable all tools except none for Claude
+          // Remove any existing allowed-tools and add empty one
+          finalProviderArgs = finalProviderArgs.filter(
+            arg => !arg.startsWith('--allowed-tools') && !arg.startsWith('--allowedTools')
+          );
+          finalProviderArgs.push('--allowed-tools=');
+          break;
+        case 'codex':
+          // Codex uses --full-auto but we want to disable tools
+          // Remove tool-related flags carefully, preserving -c flag pairs
+          // The issue: args like ['-c', 'tools.X=false'] where we filter the value but keep the '-c'
+          {
+            const filtered: string[] = [];
+            for (let i = 0; i < finalProviderArgs.length; i++) {
+              const arg = finalProviderArgs[i];
+              // If this is a -c/--config flag, check if its VALUE contains 'tool'
+              if (arg === '-c' || arg === '--config') {
+                const nextArg = finalProviderArgs[i + 1];
+                if (nextArg && nextArg.includes('tool')) {
+                  // Skip both the flag and its value
+                  i++;
+                  continue;
+                }
+              }
+              // Skip standalone args containing 'tool' (like --full-auto isn't one, but just in case)
+              if (arg.includes('tool')) {
+                continue;
+              }
+              filtered.push(arg);
+            }
+            finalProviderArgs = filtered;
+          }
+          break;
+        // Gemini is handled separately below with --allowed-mcp-server-names
+        default:
+          break;
+      }
+    }
+
     const endSanitizeArgs = timeStart(`adapter.sanitizeArgs (${provider})`);
-    let sanitized = adapter.sanitizeArgs(providerArgs, effectivePrompt);
+    let sanitized = adapter.sanitizeArgs(finalProviderArgs, effectivePrompt);
     endSanitizeArgs();
 
     // Handle image attachment if provided

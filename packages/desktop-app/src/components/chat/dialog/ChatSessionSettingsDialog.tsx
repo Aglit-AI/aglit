@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 
+import {
+  BrowserSecurityCard,
+  DesktopAppSecurityCard,
+  TerminalSecurityCard,
+} from '@aglit-ai/shared-ui';
 import type {
   ManagedBrowserProfileDefinition,
   ManagedDesktopAppProfileDefinition,
@@ -13,11 +18,6 @@ import {
   MANAGED_TERMINAL_PROFILES,
   getProviderLogoFile,
 } from '@aglit-ai/types';
-import {
-  BrowserSecurityCard,
-  DesktopAppSecurityCard,
-  TerminalSecurityCard,
-} from '@aglit-ai/shared-ui';
 import { Switch } from '@headlessui/react';
 import { Bot, Download, Shield } from 'lucide-react';
 
@@ -124,6 +124,9 @@ interface ChatSessionSettingsDialogProps {
   onAutoApproveChange: (value: boolean) => void;
   allowAgentViewUserActions: boolean;
   onAgentViewUserActionsChange: (value: boolean) => void;
+  /** Show hidden/thought messages for debugging */
+  showHiddenMessages: boolean;
+  onShowHiddenMessagesChange: (value: boolean) => void;
   onCloseResources?: () => void;
   closeResourcesLoading?: boolean;
   /** Current chat title for inline editing */
@@ -155,6 +158,8 @@ export function ChatSessionSettingsDialog({
   onAutoApproveChange,
   allowAgentViewUserActions,
   onAgentViewUserActionsChange,
+  showHiddenMessages,
+  onShowHiddenMessagesChange,
   onCloseResources,
   closeResourcesLoading = false,
   chatTitle,
@@ -206,6 +211,10 @@ export function ChatSessionSettingsDialog({
     onAgentViewUserActionsChange(nextValue);
   };
 
+  const handleShowHiddenMessagesChange = (nextValue: boolean) => {
+    onShowHiddenMessagesChange(nextValue);
+  };
+
   const agentModeSwitchStyle: CSSProperties | undefined = autoApproveTools
     ? { backgroundSize: '200% 200%', animation: 'assistant-shimmer 3s linear infinite' }
     : undefined;
@@ -253,7 +262,7 @@ export function ChatSessionSettingsDialog({
         >
           <div className="px-3 py-3 flex flex-col gap-2">
             <div className="flex items-center justify-between">
-              <p className="assistant-text-glow text-sm font-semibold">Agent Mode</p>
+              <p className="text-sm font-semibold text-sky-300">Agent Mode</p>
               <Switch
                 checked={autoApproveTools}
                 onChange={handleAutoApproveChange}
@@ -310,6 +319,38 @@ export function ChatSessionSettingsDialog({
               Agent can observe your screen and browser activity
             </p>
           </div>
+        </div>
+      </div>
+
+      {/* Debug: Show hidden messages */}
+      <div
+        className={`rounded-lg border overflow-hidden transition-all ${
+          showHiddenMessages
+            ? 'border-amber-400/40 bg-gradient-to-br from-amber-950/50 to-slate-900/70'
+            : 'border-slate-800/70 bg-slate-900/70'
+        }`}
+      >
+        <div className="px-3 py-3 flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <p className="text-sm font-semibold text-slate-100">Show hidden messages</p>
+            <Switch
+              checked={showHiddenMessages}
+              onChange={handleShowHiddenMessagesChange}
+              className={`relative inline-flex h-5 w-10 items-center rounded-full transition ${
+                showHiddenMessages ? 'bg-amber-500/80' : 'bg-slate-600/80'
+              }`}
+            >
+              <span className="sr-only">Show hidden messages</span>
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                  showHiddenMessages ? 'translate-x-5' : 'translate-x-1'
+                }`}
+              />
+            </Switch>
+          </div>
+          <p className="text-xs text-slate-400 leading-relaxed">
+            Expand thought/internal messages for debugging
+          </p>
         </div>
       </div>
 
@@ -416,8 +457,10 @@ export function ChatSessionSettingsDialog({
       name: terminalProfileDef?.name,
       description: terminalProfileDef?.description,
       allowedCommands: (terminalProfileDef?.settings.securitySettings as any)?.allowedCommands,
-      allowedReadDirectories: (terminalProfileDef?.settings.securitySettings as any)?.allowedReadDirectories,
-      allowedWriteDirectories: (terminalProfileDef?.settings.securitySettings as any)?.allowedWriteDirectories,
+      allowedReadDirectories: (terminalProfileDef?.settings.securitySettings as any)
+        ?.allowedReadDirectories,
+      allowedWriteDirectories: (terminalProfileDef?.settings.securitySettings as any)
+        ?.allowedWriteDirectories,
     };
     const desktopAppData = sessionProfiles.desktopAppProfile ?? {
       name: desktopAppProfileDef?.name,

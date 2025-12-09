@@ -1273,6 +1273,7 @@ export class GeminiAdapter implements ProviderAdapter {
     const cliArgs = [...sanitizedArgs.cliArgs];
     let promptText = sanitizedArgs.promptText;
 
+    // First, try to find and remove -p/--prompt flags
     const promptFlagIndex = cliArgs.findIndex(arg => arg === '-p' || arg === '--prompt');
     if (promptFlagIndex !== -1) {
       const valueIndex = promptFlagIndex + 1;
@@ -1288,6 +1289,28 @@ export class GeminiAdapter implements ProviderAdapter {
           promptText = value;
         }
         cliArgs.splice(inlinePromptIndex, 1);
+      }
+    }
+
+    // Also check for positional prompt (last non-flag argument)
+    // sanitizeArgs adds the prompt as the last positional argument
+    if (cliArgs.length > 0) {
+      const lastArg = cliArgs[cliArgs.length - 1];
+      // Check if last argument is NOT a flag (starts with -) and NOT a flag value
+      if (lastArg && !lastArg.startsWith('-')) {
+        // This is likely the positional prompt, extract and remove it
+        const prevArg = cliArgs.length > 1 ? cliArgs[cliArgs.length - 2] : null;
+        // Make sure the previous arg is not a flag that takes a value
+        const isValueForPrevFlag =
+          prevArg &&
+          (prevArg === '--output-format' ||
+            prevArg === '-o' ||
+            prevArg === '--approval-mode' ||
+            prevArg === '--allowed-mcp-server-names');
+        if (!isValueForPrevFlag) {
+          promptText = lastArg;
+          cliArgs.pop();
+        }
       }
     }
 
@@ -1307,63 +1330,72 @@ export class GeminiAdapter implements ProviderAdapter {
     // Note: Gemini CLI only supports --output-format, not --input-format
     ensureArgPair('--output-format', 'stream-json');
 
+    // Gemini CLI has workspace restrictions - it can only read files within its working directory
+    // (the session path). The image path coming from file-analysis-tool is already within the
+    // session path (e.g., sessionPath/image-analyze/XXX-compressed.png).
+    //
+    // For Gemini CLI's @filepath syntax to work:
+    // 1. If the image is already within a session path, use a relative path
+    // 2. Otherwise, copy to /tmp as a fallback (will trigger Gemini's shell copy workaround)
+    let imageRefPath = imagePath;
+
+    // Check if imagePath is within an aglit session directory
+    const aglitBaseDir = PathManager.getUserDataPath();
+    if (imagePath.startsWith(aglitBaseDir)) {
+      // Find the session root: ~/.aglit-ai/agents/{agentId}/sessions/{sessionId}
+      const sessionMatch = imagePath.match(
+        new RegExp(
+          `^(${aglitBaseDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/agents/[^/]+/sessions/[^/]+)`
+        )
+      );
+      if (sessionMatch) {
+        const sessionRoot = sessionMatch[1];
+        // Convert to relative path from session root (which is cwd)
+        imageRefPath = './' + path.relative(sessionRoot, imagePath);
+        console.log(
+          `[GeminiAdapter] Using relative image path: ${imageRefPath} (from session root: ${sessionRoot})`
+        );
+      }
+    }
+
+    // Fallback: copy to /tmp if not in session workspace (will trigger Gemini's shell workaround)
+    if (imageRefPath === imagePath && !imagePath.startsWith('./')) {
+      const tempImagePath = `/tmp/aglit-gemini-image-${Date.now()}${path.extname(imagePath)}`;
+      try {
+        fs.copyFileSync(imagePath, tempImagePath);
+        imageRefPath = tempImagePath;
+        console.log(`[GeminiAdapter] Copied image to temp path: ${tempImagePath}`);
+      } catch (error) {
+        console.error(`[GeminiAdapter] Failed to copy image to temp: ${error}`);
+        // Fall back to original path - Gemini CLI will try its shell copy workaround
+      }
+    }
+
+    // Gemini CLI uses @filepath syntax to reference files in prompts
+    // Add the image reference to the prompt as a positional argument
+    const imagePrompt = `${promptText || 'Analyze this image'}\n\nImage: @${imageRefPath}`;
+    cliArgs.push(imagePrompt);
+
+    console.log(
+      `[GeminiAdapter] attachImage: imagePath="${imagePath}", imageRefPath="${imageRefPath}"`
+    );
+
     return {
       ...sanitizedArgs,
       cliArgs,
-      imageAttachment: {
-        path: imagePath,
-        mimeType,
-        prompt: promptText,
-      },
+      // Don't set imageAttachment since we're using positional args instead of stdin
     };
   }
 
-  buildStdinContent(imageAttachment: {
+  buildStdinContent(_imageAttachment: {
     path: string;
     mimeType: string;
     prompt?: string;
   }): string | null {
-    // For Gemini with stream-json, build the structured message
-    const fs = require('fs');
-    console.log('[GeminiAdapter] buildStdinContent called:', {
-      path: imageAttachment.path,
-      mimeType: imageAttachment.mimeType,
-      prompt: imageAttachment.prompt,
-      promptLength: imageAttachment.prompt?.length,
-    });
-    try {
-      const imageData = fs.readFileSync(imageAttachment.path, { encoding: 'base64' });
-      console.log('[GeminiAdapter] Image read successfully, base64 length:', imageData.length);
-
-      const message = {
-        type: 'user',
-        message: {
-          role: 'user',
-          content: [
-            {
-              type: 'text',
-              text: imageAttachment.prompt || 'Analyze this image',
-            },
-            {
-              type: 'image',
-              source: {
-                type: 'base64',
-                media_type: imageAttachment.mimeType,
-                data: imageData,
-              },
-            },
-          ],
-        },
-      };
-
-      const stdinJson = JSON.stringify(message) + '\n';
-      console.log('[GeminiAdapter] Built stdin JSON, length:', stdinJson.length);
-      console.log('[GeminiAdapter] Stdin preview (first 500 chars):', stdinJson.substring(0, 500));
-      return stdinJson;
-    } catch (error) {
-      console.error('[GeminiAdapter] Failed to read image for stdin:', error);
-      return null;
-    }
+    // Gemini CLI uses @filepath syntax in the prompt, not stdin
+    // Image is handled in attachImage() by setting positionalPrompt
+    // Return null since we don't need stdin content
+    return null;
   }
 
   handleInvocationStart(_payload: InvocationStartPayload, context: AdapterInvocationContext): void {

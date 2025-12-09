@@ -134,26 +134,34 @@ export async function storeKeyPair(
   privateKey: CryptoKey,
   publicKeyBase64: string
 ): Promise<void> {
-  const db = await openDatabase();
-  const entry: StoredKeyEntry = {
-    sessionId,
-    userEmail,
-    privateKey,
-    publicKeyBase64,
-    createdAt: new Date().toISOString(),
-  };
-
-  await new Promise<void>((resolve, reject) => {
-    const transaction = db.transaction([STORE_NAME], 'readwrite');
-    const store = transaction.objectStore(STORE_NAME);
-    const request = store.put(entry);
-
-    request.onerror = () => reject(new Error('Failed to store signing key'));
-    request.onsuccess = () => resolve();
-  });
-
-  // Update the in-memory cache
+  // IMPORTANT: Cache the key in memory FIRST, before attempting IndexedDB storage.
+  // This ensures signing works even if IndexedDB fails (common on mobile WebViews).
+  // The cache is the primary source; IndexedDB is for persistence across page reloads.
   privateKeyCache.set(sessionId, privateKey);
+
+  try {
+    const db = await openDatabase();
+    const entry: StoredKeyEntry = {
+      sessionId,
+      userEmail,
+      privateKey,
+      publicKeyBase64,
+      createdAt: new Date().toISOString(),
+    };
+
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction([STORE_NAME], 'readwrite');
+      const store = transaction.objectStore(STORE_NAME);
+      const request = store.put(entry);
+
+      request.onerror = () => reject(new Error('Failed to store signing key'));
+      request.onsuccess = () => resolve();
+    });
+  } catch (dbError) {
+    // IndexedDB storage failed, but the key is still cached in memory.
+    // Signing will work for this session, but won't persist across page reloads.
+    console.warn('[RequestSigning] IndexedDB storage failed, using in-memory cache only:', dbError);
+  }
 }
 
 /**
@@ -178,27 +186,35 @@ export async function generateAndStoreKeyPair(
  * Uses in-memory cache to avoid repeated IndexedDB lookups.
  */
 async function getPrivateKey(sessionId: string): Promise<CryptoKey | null> {
-  // Check cache first
+  // Check cache first - this is the primary source for in-session signing
   if (privateKeyCache.has(sessionId)) {
     return privateKeyCache.get(sessionId) ?? null;
   }
 
-  const db = await openDatabase();
+  // Try to load from IndexedDB for persistence across page reloads
+  try {
+    const db = await openDatabase();
 
-  const entry = await new Promise<StoredKeyEntry | undefined>((resolve, reject) => {
-    const transaction = db.transaction([STORE_NAME], 'readonly');
-    const store = transaction.objectStore(STORE_NAME);
-    const request = store.get(sessionId);
+    const entry = await new Promise<StoredKeyEntry | undefined>((resolve, reject) => {
+      const transaction = db.transaction([STORE_NAME], 'readonly');
+      const store = transaction.objectStore(STORE_NAME);
+      const request = store.get(sessionId);
 
-    request.onerror = () => reject(new Error('Failed to retrieve signing key'));
-    request.onsuccess = () => resolve(request.result);
-  });
+      request.onerror = () => reject(new Error('Failed to retrieve signing key'));
+      request.onsuccess = () => resolve(request.result);
+    });
 
-  const privateKey = entry?.privateKey ?? null;
-  // Cache the result (including null for "no key found")
-  privateKeyCache.set(sessionId, privateKey);
+    const privateKey = entry?.privateKey ?? null;
+    // Cache the result (including null for "no key found")
+    privateKeyCache.set(sessionId, privateKey);
 
-  return privateKey;
+    return privateKey;
+  } catch (dbError) {
+    // IndexedDB failed - this is common on mobile WebViews
+    // Return null since we don't have a cached key either
+    console.warn('[RequestSigning] IndexedDB read failed:', dbError);
+    return null;
+  }
 }
 
 /**
@@ -437,7 +453,10 @@ export async function signUrl(url: string): Promise<string> {
   try {
     const privateKey = await getPrivateKey(sessionId);
     if (!privateKey) {
-      // No signing key available
+      // No signing key available - log for debugging mobile issues
+      console.warn(
+        `[RequestSigning] No signing key found for session ${sessionId}, returning unsigned URL`
+      );
       return url;
     }
 
@@ -485,8 +504,6 @@ export function urlNeedsSigning(url: string): boolean {
 
   // Check if this is a session asset or API URL that needs signing
   return (
-    url.includes('/session-assets/') ||
-    url.includes('/remote-access/') ||
-    url.includes('/api/')
+    url.includes('/session-assets/') || url.includes('/remote-access/') || url.includes('/api/')
   );
 }

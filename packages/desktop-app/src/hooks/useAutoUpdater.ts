@@ -178,9 +178,22 @@ export const useAutoUpdater = () => {
 
     // Update downloaded
     updater.onUpdateDownloaded((updateInfo: UpdateInfo) => {
-      setNotifications(prev =>
-        prev.map(n => (n.type === 'downloading' ? { ...n, type: 'downloaded', updateInfo } : n))
-      );
+      setNotifications(prev => {
+        // Check if there's already a downloading notification to convert
+        const hasDownloading = prev.some(n => n.type === 'downloading');
+        if (hasDownloading) {
+          // Convert the downloading notification to downloaded
+          return prev.map(n =>
+            n.type === 'downloading' ? { ...n, type: 'downloaded', updateInfo } : n
+          );
+        } else {
+          // No downloading notification (e.g., app restarted with cached update)
+          // Remove any stale available notifications and add a fresh downloaded one
+          const filtered = prev.filter(n => n.type !== 'available');
+          const id = `update-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+          return [...filtered, { id, type: 'downloaded' as const, updateInfo }];
+        }
+      });
       setUpdateStatus(prev => ({
         ...prev,
         updateDownloaded: true,

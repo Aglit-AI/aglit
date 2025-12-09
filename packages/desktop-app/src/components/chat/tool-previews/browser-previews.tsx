@@ -163,55 +163,64 @@ BrowserScrollPreview.displayName = 'BrowserScrollPreview';
 interface BrowserJavaScriptPreviewProps {
   code: string;
   reason?: string;
-  result?: string;
-  error?: string;
 }
 
-export const BrowserJavaScriptPreview = memo(
-  ({ code, reason, result, error }: BrowserJavaScriptPreviewProps) => (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2 text-amber-300">
-        <Code size={16} />
-        <span className="font-medium">Execute JavaScript</span>
-      </div>
-      {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
-      <div className="rounded-lg border border-slate-700/60 overflow-hidden">
-        <div className="px-3 py-2 bg-slate-900/80 border-b border-slate-700/60">
-          <span className="text-xs text-slate-400 uppercase tracking-wide">Script</span>
-        </div>
-        <CodePreview
-          value={code}
-          language="javascript"
-          showLineNumbers
-          textSize="xs"
-          className="max-h-[300px]"
-        />
-      </div>
-      {error && (
-        <div className="rounded-lg border border-rose-500/40 overflow-hidden">
-          <div className="px-3 py-2 bg-rose-500/20 border-b border-rose-500/40">
-            <span className="text-xs text-rose-300 uppercase tracking-wide">Std Error</span>
-          </div>
-          <CodePreview
-            value={error}
-            language="javascript"
-            textSize="xs"
-            className="max-h-[200px]"
-          />
-        </div>
-      )}
-      {result && (
-        <div className="rounded-lg border border-emerald-500/40 overflow-hidden">
-          <div className="px-3 py-2 bg-emerald-500/20 border-b border-emerald-500/40">
-            <span className="text-xs text-emerald-300 uppercase tracking-wide">Result</span>
-          </div>
-          <CodePreview value={result} language="json" textSize="xs" className="max-h-[200px]" />
-        </div>
-      )}
+/** Request preview - shows only the code */
+export const BrowserJavaScriptPreview = memo(({ code, reason }: BrowserJavaScriptPreviewProps) => (
+  <div className="space-y-3">
+    <div className="flex items-center gap-2 text-amber-300">
+      <Code size={16} />
+      <span className="font-medium">Execute JavaScript</span>
     </div>
-  )
-);
+    {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
+    <CodePreview
+      value={code}
+      language="javascript"
+      showLineNumbers
+      textSize="xs"
+      className="max-h-[300px]"
+    />
+  </div>
+));
 BrowserJavaScriptPreview.displayName = 'BrowserJavaScriptPreview';
+
+interface BrowserJavaScriptResponsePreviewProps {
+  stdout: string | null;
+  stderr: string | null;
+}
+
+/** Response preview - shows stdout/stderr from JS execution */
+export const BrowserJavaScriptResponsePreview = memo(
+  ({ stdout, stderr }: BrowserJavaScriptResponsePreviewProps) => {
+    return (
+      <div className="space-y-3">
+        {stderr && (
+          <div className="rounded-lg border border-rose-500/40 overflow-hidden">
+            <div className="px-3 py-2 bg-rose-500/20 border-b border-rose-500/40">
+              <span className="text-xs text-rose-300 uppercase tracking-wide">stderr</span>
+            </div>
+            <CodePreview value={stderr} language="text" textSize="xs" className="max-h-[200px]" />
+          </div>
+        )}
+        {stdout && (
+          <div className="rounded-lg border border-emerald-500/40 overflow-hidden">
+            <div className="px-3 py-2 bg-emerald-500/20 border-b border-emerald-500/40">
+              <span className="text-xs text-emerald-300 uppercase tracking-wide">stdout</span>
+            </div>
+            <CodePreview
+              value={typeof stdout === 'string' ? stdout : JSON.stringify(stdout, null, 2)}
+              language="json"
+              textSize="xs"
+              className="max-h-[300px]"
+            />
+          </div>
+        )}
+        {!stdout && !stderr && <div className="text-slate-500 text-sm italic">No output</div>}
+      </div>
+    );
+  }
+);
+BrowserJavaScriptResponsePreview.displayName = 'BrowserJavaScriptResponsePreview';
 
 interface BrowserSnapshotPreviewProps {
   reason?: string;

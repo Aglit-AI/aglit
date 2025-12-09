@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 export function TermsOfServicePage(): React.JSX.Element {
@@ -6,8 +7,16 @@ export function TermsOfServicePage(): React.JSX.Element {
   const params = new URLSearchParams(location.search);
   const isMobileClient = params.get('client') === 'mobile';
 
+  // Enable body scrolling for this page (overrides global overflow:hidden)
+  useEffect(() => {
+    document.body.style.overflow = 'auto';
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, []);
+
   return (
-    <div className="min-h-screen bg-slate-950 bg-gradient-to-br from-slate-950 via-slate-900/70 to-slate-950 text-blue-100">
+    <div className="min-h-screen overflow-y-auto bg-slate-950 bg-gradient-to-br from-slate-950 via-slate-900/70 to-slate-950 text-blue-100">
       <div className="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-4 py-10 sm:px-6 lg:px-8">
         <header className="mb-10">
           <div className="flex flex-wrap items-center justify-between gap-4">

@@ -104,7 +104,13 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
 
       // Check if this is an OSA session (no-sandbox on macOS)
       if (this.isOSASession(agentId, contextSessionId, windowId)) {
-        return this.executeDesktopAutomationJavaScript(args, context, agentId, windowId, contextSessionId);
+        return this.executeDesktopAutomationJavaScript(
+          args,
+          context,
+          agentId,
+          windowId,
+          contextSessionId
+        );
       }
 
       const session = this.getSessionForAgent(agentId, windowId, context);
@@ -617,16 +623,17 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         ? `JavaScript: ${scriptPreviewLine}`
         : 'JavaScript';
 
-    // Build structured JSON response
+    // Build structured JSON response - same structure as Playwright mode
     const structuredResponse: Record<string, unknown> = {
+      stdout:
+        jsResult.returnValue != null
+          ? typeof jsResult.returnValue === 'string'
+            ? jsResult.returnValue
+            : JSON.stringify(jsResult.returnValue)
+          : null,
+      stderr: null,
       result: jsResult.returnValue,
       success: true,
-      mode: 'osa',
-      executionTime,
-      pageInfo: {
-        title: pageInfo.title,
-        url: pageInfo.url,
-      },
     };
 
     let responseText = JSON.stringify(structuredResponse, null, 2);

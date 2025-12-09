@@ -619,6 +619,8 @@ interface ChatTimelineProps {
   onToggleAgentMode?: () => void;
   /** Counter that increments when user sends a message - triggers scroll to bottom */
   userMessageSentCounter?: number;
+  /** Show hidden/thought messages expanded for debugging */
+  showHiddenMessages?: boolean;
 }
 
 type AssistantChainMessage = SessionConversation['messages'][number] & {
@@ -2075,7 +2077,10 @@ const MessageItem = memo(
                     );
                     const metadata = (tool.metadata ?? {}) as Record<string, unknown>;
                     // _meta from tool result has stream matching hints (appId, windowId)
-                    const resultMeta = ((tool as Record<string, unknown>)._meta ?? {}) as Record<string, unknown>;
+                    const resultMeta = ((tool as Record<string, unknown>)._meta ?? {}) as Record<
+                      string,
+                      unknown
+                    >;
                     const matchesPendingApproval = doesExecutionMatchPendingApproval(
                       tool,
                       pendingToolApproval
@@ -2300,6 +2305,7 @@ export const ChatTimeline = memo(function ChatTimeline({
   isAgentModeEnabled,
   onToggleAgentMode,
   userMessageSentCounter,
+  showHiddenMessages = false,
 }: ChatTimelineProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const updateIsAtBottomRef = useRef<() => void>(() => {});
@@ -3259,8 +3265,10 @@ export const ChatTimeline = memo(function ChatTimeline({
       // Truncate all assistant "thought" messages to one line in chat history
       // EXCEPT: the final answer (messageType === 'message') shows full text
       // EXCEPT: during active session, the latest streaming message expands
+      // EXCEPT: when showHiddenMessages is enabled (debug mode)
       const isActivelyStreaming = isLatest && isSessionActive && isLastTimelineEntry;
-      const shouldTruncate = isAssistant && !isFinalAnswer && !isActivelyStreaming;
+      const shouldTruncate =
+        isAssistant && !isFinalAnswer && !isActivelyStreaming && !showHiddenMessages;
 
       return (
         <MessageItem
@@ -3390,7 +3398,8 @@ export const ChatTimeline = memo(function ChatTimeline({
         const args = (execution.arguments as Record<string, unknown>) ?? {};
         const metadata = (execution.metadata as Record<string, unknown>) ?? {};
         // _meta from tool result has stream matching hints (appId, windowId)
-        const resultMeta = ((execution as Record<string, unknown>)._meta as Record<string, unknown>) ?? {};
+        const resultMeta =
+          ((execution as Record<string, unknown>)._meta as Record<string, unknown>) ?? {};
         const candidateIds = [
           args.streamId,
           args.streamID,
@@ -3419,7 +3428,12 @@ export const ChatTimeline = memo(function ChatTimeline({
           metadata.appId,
           metadata.appIdentifier,
         ];
-        const windowCandidates = [args.windowId, resultMeta.windowId, metadata.windowId, metadata.windowIdentifier];
+        const windowCandidates = [
+          args.windowId,
+          resultMeta.windowId,
+          metadata.windowId,
+          metadata.windowIdentifier,
+        ];
 
         const normalizedBundle =
           bundleCandidates
