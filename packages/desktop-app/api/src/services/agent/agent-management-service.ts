@@ -2844,6 +2844,19 @@ export class AgentManagementService {
     }
   }
 
+  /**
+   * Check if a tool execution is already active (across all sessions).
+   * Used to prevent duplicate tool executions when approve is clicked multiple times.
+   */
+  private isToolExecutionActive(toolExecutionId: string): boolean {
+    for (const sessionMap of this.activeToolExecutions.values()) {
+      if (sessionMap.has(toolExecutionId)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   public cancelActiveToolExecutions(
     sessionId: string,
     reason = 'Tool execution cancelled'
@@ -3690,6 +3703,18 @@ export class AgentManagementService {
       sessionId: string;
     }
   ): Promise<CallToolResult> {
+    // Check if this tool execution is already in progress (prevents double execution from rapid clicks)
+    if (this.isToolExecutionActive(toolExecutionId)) {
+      verboseLog(
+        '⏭️ [AgentManagementService] Tool execution already in progress, skipping duplicate:',
+        { toolExecutionId, agentId }
+      );
+      return {
+        content: [{ type: 'text', text: 'Tool execution already in progress' }],
+        isError: false,
+      };
+    }
+
     // IMPORTANT: Check for active poller BEFORE consuming the approval to avoid race condition.
     // When consumePendingApproval is called, it notifies the resolver in waitForApprovalResolution.
     // The poller then starts unwinding and unregisters itself from activePollers in its finally block.

@@ -1317,21 +1317,49 @@ if result == .success {
       await execAsync(
         `open -a "Google Chrome" "${url}" --args --log-net-log="${netLogPath}" --net-log-capture-mode=Everything`
       );
-      // Wait for Chrome to start and begin loading
-      await new Promise(resolve => setTimeout(resolve, 2500));
 
-      // Step 3: Get the window ID
-      let windowId: number;
-      try {
-        const windowIdStr = await this.runAppleScript(
-          `tell application "Google Chrome" to return id of front window`
-        );
-        windowId = parseInt(windowIdStr, 10);
-        if (isNaN(windowId)) {
-          throw new Error(`Invalid window ID: ${windowIdStr}`);
+      // Step 3: Get the window ID with retry (Chrome may take time to fully launch)
+      let windowId: number | undefined;
+      const maxAttempts = 10;
+      const retryDelay = 1000; // 1 second between attempts
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          // First wait for Chrome to be running
+          const isRunningNow = await this.isBrowserRunning('chrome');
+          if (!isRunningNow) {
+            console.log(
+              `📡 [DesktopAutomationBrowserProvider] Waiting for Chrome to start (attempt ${attempt}/${maxAttempts})...`
+            );
+            await new Promise(resolve => setTimeout(resolve, retryDelay));
+            continue;
+          }
+
+          // Try to get the window ID
+          const windowIdStr = await this.runAppleScript(
+            `tell application "Google Chrome" to return id of front window`
+          );
+          const parsedId = parseInt(windowIdStr, 10);
+          if (!isNaN(parsedId) && parsedId > 0) {
+            windowId = parsedId;
+            console.log(
+              `📡 [DesktopAutomationBrowserProvider] Got Chrome window ID ${windowId} on attempt ${attempt}`
+            );
+            break;
+          }
+        } catch (err) {
+          console.log(
+            `📡 [DesktopAutomationBrowserProvider] Attempt ${attempt}/${maxAttempts} failed to get window ID: ${err instanceof Error ? err.message : err}`
+          );
         }
-      } catch (err) {
-        const errorMessage = `Failed to get Chrome window ID: ${err}`;
+
+        if (attempt < maxAttempts) {
+          await new Promise(resolve => setTimeout(resolve, retryDelay));
+        }
+      }
+
+      if (windowId === undefined) {
+        const errorMessage = `Failed to get Chrome window ID after ${maxAttempts} attempts. Chrome may not have started properly.`;
         console.error(`❌ [DesktopAutomationBrowserProvider] ${errorMessage}`);
         return {
           sessionId,
@@ -1689,24 +1717,36 @@ for _ in 1...${clickCount} {
   }
 
   async executeJavaScript(
-    sessionId: string,
+    windowId: string,
     code: string
   ): Promise<BrowserProviderJavaScriptResult> {
     try {
-      const session = this.sessions.get(sessionId);
-      if (!session) {
+      // Find the session by windowId to get the OSA window ID
+      // The OSA window ID is the AppleScript window index, which is different from
+      // the CGWindowNumber used in our unified window ID format
+      let session: DesktopAutomationBrowserSession | undefined;
+      for (const s of this.sessions.values()) {
+        if (s.windowId === windowId) {
+          session = s;
+          break;
+        }
+      }
+
+      if (!session || typeof session.osaWindowId !== 'number') {
         return {
           success: false,
-          error: `Session ${sessionId} not found`,
+          error: `No browser session found for windowId "${windowId}" or OSA window ID not available`,
         };
       }
 
-      const commands = BROWSER_COMMANDS[session.browserType];
+      const osaWindowId = session.osaWindowId;
 
-      // Auto-enable Chrome JS access on first execution
-      if (session.browserType === 'chrome' && !session.jsAccessVerified) {
-        await this.ensureChromeJavaScriptAccessForSession(session);
-      }
+      console.log(
+        `🍎 [DesktopAutomationBrowserProvider] Executing JavaScript on windowId "${windowId}" (osaWindowId: ${osaWindowId})`
+      );
+
+      // Use browser-specific commands
+      const commands = BROWSER_COMMANDS[session.browserType];
 
       // Wrap user code to JSON.stringify the result so AppleScript can capture it
       // AppleScript returns "missing value" for undefined/object returns
@@ -1723,15 +1763,8 @@ for _ in 1...${clickCount} {
       })()`;
 
       const rawResult = await this.runAppleScript(
-        commands.executeJs(wrappedCode, session.osaWindowId)
+        commands.executeJs(wrappedCode, osaWindowId)
       );
-
-      session.lastActivity = Date.now();
-      session.userActions.push({
-        timestamp: Date.now(),
-        action: 'execute_javascript',
-        value: code.substring(0, 100),
-      });
 
       // Try to parse the JSON result
       let parsedResult: unknown = rawResult;
@@ -1769,65 +1802,74 @@ for _ in 1...${clickCount} {
       const errorMessage = error instanceof Error ? error.message : String(error);
 
       // Check if it's a "JS not enabled" error for Chrome
-      if (errorMessage.includes('JavaScript through AppleScript is turned off')) {
+      // We need the session for retry - find it again since we're in catch block
+      let retrySession: DesktopAutomationBrowserSession | undefined;
+      for (const s of this.sessions.values()) {
+        if (s.windowId === windowId) {
+          retrySession = s;
+          break;
+        }
+      }
+
+      if (
+        errorMessage.includes('JavaScript through AppleScript is turned off') &&
+        retrySession &&
+        typeof retrySession.osaWindowId === 'number'
+      ) {
         // Try to auto-enable and retry once
-        const session = this.sessions.get(sessionId);
-        if (session && session.browserType === 'chrome' && !session.jsAccessVerified) {
-          try {
-            console.log(
-              '🍎 [DesktopAutomationBrowserProvider] Attempting to auto-enable Chrome JS access...'
-            );
-            const enabled = await this.enableChromeJavaScriptAccess();
-            if (enabled) {
-              session.jsAccessVerified = true;
-              // Retry the JS execution with the same wrapped code
-              const retryWrappedCode = `(function() {
-                try {
-                  const __userResult = (function() { ${code} })();
-                  if (__userResult === undefined) return JSON.stringify({ __type: 'undefined' });
-                  if (__userResult === null) return JSON.stringify({ __type: 'null' });
-                  if (typeof __userResult === 'function') return JSON.stringify({ __type: 'function', value: __userResult.toString() });
-                  return JSON.stringify(__userResult);
-                } catch (e) {
-                  return JSON.stringify({ __type: 'error', message: e.message, stack: e.stack });
-                }
-              })()`;
-              const commands = BROWSER_COMMANDS[session.browserType];
-              const rawResult = await this.runAppleScript(
-                commands.executeJs(retryWrappedCode, session.osaWindowId)
-              );
-              // Parse the result
-              let parsedResult: unknown = rawResult;
-              if (rawResult && rawResult !== 'missing value') {
-                try {
-                  const parsed = JSON.parse(rawResult);
-                  if (parsed && typeof parsed === 'object' && '__type' in parsed) {
-                    if (parsed.__type === 'undefined') parsedResult = undefined;
-                    else if (parsed.__type === 'null') parsedResult = null;
-                    else if (parsed.__type === 'error') {
-                      return {
-                        success: false,
-                        error: parsed.message || 'JavaScript execution error',
-                      };
-                    } else if (parsed.__type === 'function') parsedResult = parsed.value;
-                  } else {
-                    parsedResult = parsed;
-                  }
-                } catch {
-                  parsedResult = rawResult;
-                }
+        try {
+          console.log(
+            '🍎 [DesktopAutomationBrowserProvider] Attempting to auto-enable Chrome JS access...'
+          );
+          const enabled = await this.enableChromeJavaScriptAccess();
+          if (enabled) {
+            // Retry the JS execution using the session's osaWindowId
+            const commands = BROWSER_COMMANDS.chrome;
+            const retryWrappedCode = `(function() {
+              try {
+                const __userResult = (function() { ${code} })();
+                if (__userResult === undefined) return JSON.stringify({ __type: 'undefined' });
+                if (__userResult === null) return JSON.stringify({ __type: 'null' });
+                if (typeof __userResult === 'function') return JSON.stringify({ __type: 'function', value: __userResult.toString() });
+                return JSON.stringify(__userResult);
+              } catch (e) {
+                return JSON.stringify({ __type: 'error', message: e.message, stack: e.stack });
               }
-              return {
-                success: true,
-                returnValue: parsedResult,
-              };
-            }
-          } catch (enableError) {
-            console.error(
-              '❌ [DesktopAutomationBrowserProvider] Failed to auto-enable Chrome JS access:',
-              enableError
+            })()`;
+            const rawResult = await this.runAppleScript(
+              commands.executeJs(retryWrappedCode, retrySession.osaWindowId)
             );
+            // Parse the result
+            let parsedResult: unknown = rawResult;
+            if (rawResult && rawResult !== 'missing value') {
+              try {
+                const parsed = JSON.parse(rawResult);
+                if (parsed && typeof parsed === 'object' && '__type' in parsed) {
+                  if (parsed.__type === 'undefined') parsedResult = undefined;
+                  else if (parsed.__type === 'null') parsedResult = null;
+                  else if (parsed.__type === 'error') {
+                    return {
+                      success: false,
+                      error: parsed.message || 'JavaScript execution error',
+                    };
+                  } else if (parsed.__type === 'function') parsedResult = parsed.value;
+                } else {
+                  parsedResult = parsed;
+                }
+              } catch {
+                parsedResult = rawResult;
+              }
+            }
+            return {
+              success: true,
+              returnValue: parsedResult,
+            };
           }
+        } catch (enableError) {
+          console.error(
+            '❌ [DesktopAutomationBrowserProvider] Failed to auto-enable Chrome JS access:',
+            enableError
+          );
         }
 
         return {

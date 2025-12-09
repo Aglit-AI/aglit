@@ -513,87 +513,84 @@ export class QwenAdapter implements ProviderAdapter {
   }
 
   attachImage(imagePath: string, mimeType: string, sanitizedArgs: SanitizedArgs): SanitizedArgs {
-    // Qwen CLI handles images through VLM (Vision-Language Model) switching.
-    // When --vlm-switch-mode is set, Qwen will switch to a vision model when images are detected.
+    // Qwen CLI handles images through @filepath syntax in the prompt (similar to Gemini CLI).
     // The image path should be included in the prompt for Qwen to reference.
     const cliArgs = [...sanitizedArgs.cliArgs];
+    let promptText = sanitizedArgs.promptText;
 
-    // Include the image path in the prompt so Qwen can detect and process it
-    let modifiedPrompt = sanitizedArgs.promptText;
-    if (modifiedPrompt) {
-      modifiedPrompt = `${modifiedPrompt}\n\nImage: @${imagePath}`;
+    // First, try to find and remove -p/--prompt flags
+    const promptFlagIndex = cliArgs.findIndex(arg => arg === '-p' || arg === '--prompt');
+    if (promptFlagIndex !== -1) {
+      const valueIndex = promptFlagIndex + 1;
+      if (valueIndex < cliArgs.length) {
+        promptText = cliArgs[valueIndex];
+      }
+      cliArgs.splice(promptFlagIndex, 2);
     } else {
-      modifiedPrompt = `Analyze this image: @${imagePath}`;
-    }
-
-    // The positional prompt (if present) is always the last arg and does NOT start with '-'
-    // We need to:
-    // 1. Remove the existing positional prompt if present
-    // 2. Add --vlm-switch-mode flag
-    // 3. Add the modified prompt back at the end (positional args must come last)
-    let positionalPrompt: string | null = null;
-    if (!sanitizedArgs.isInteractive && cliArgs.length > 0) {
-      const lastArg = cliArgs[cliArgs.length - 1];
-      if (lastArg && !lastArg.startsWith('-')) {
-        positionalPrompt = cliArgs.pop() as string;
+      const inlinePromptIndex = cliArgs.findIndex(arg => arg.startsWith('--prompt='));
+      if (inlinePromptIndex !== -1) {
+        const [, value] = cliArgs[inlinePromptIndex].split('=');
+        if (value) {
+          promptText = value;
+        }
+        cliArgs.splice(inlinePromptIndex, 1);
       }
     }
+
+    // Also check for positional prompt (last non-flag argument)
+    // sanitizeArgs adds the prompt as the last positional argument
+    if (cliArgs.length > 0) {
+      const lastArg = cliArgs[cliArgs.length - 1];
+      // Check if last argument is NOT a flag (starts with -) and NOT a flag value
+      if (lastArg && !lastArg.startsWith('-')) {
+        // This is likely the positional prompt, extract and remove it
+        const prevArg = cliArgs.length > 1 ? cliArgs[cliArgs.length - 2] : null;
+        // Make sure the previous arg is not a flag that takes a value
+        const isValueForPrevFlag =
+          prevArg &&
+          (prevArg === '--output-format' ||
+            prevArg === '-o' ||
+            prevArg === '--approval-mode' ||
+            prevArg === '--vlm-switch-mode');
+        if (!isValueForPrevFlag) {
+          promptText = lastArg;
+          cliArgs.pop();
+        }
+      }
+    }
+
+    // Build the modified prompt with image reference using @filepath syntax
+    const imagePrompt = `${promptText || 'Analyze this image'}\n\nImage: @${imagePath}`;
 
     // Add --vlm-switch-mode to enable vision model switching for this session
     if (!cliArgs.includes('--vlm-switch-mode')) {
       cliArgs.push('--vlm-switch-mode', 'session');
     }
 
-    // Add the modified positional prompt back at the end
-    if (positionalPrompt !== null) {
-      cliArgs.push(modifiedPrompt);
-    }
+    // Add the modified prompt as positional argument (must be last)
+    cliArgs.push(imagePrompt);
+
+    console.log(
+      `[QwenAdapter] attachImage: imagePath="${imagePath}", promptLength=${imagePrompt.length}`
+    );
 
     return {
       ...sanitizedArgs,
       cliArgs,
-      promptText: modifiedPrompt,
-      imageAttachment: {
-        path: imagePath,
-        mimeType,
-        prompt: modifiedPrompt,
-      },
+      promptText: imagePrompt,
+      // Don't set imageAttachment since we're using @filepath syntax in the prompt, not stdin
     };
   }
 
-  buildStdinContent(imageAttachment: {
+  buildStdinContent(_imageAttachment: {
     path: string;
     mimeType: string;
     prompt?: string;
   }): string | null {
-    // For Qwen with image attachments, build structured input if needed
-    try {
-      const imageData = fs.readFileSync(imageAttachment.path, { encoding: 'base64' });
-
-      // Create structured input for Qwen with image
-      const message = {
-        type: 'user',
-        content: [
-          {
-            type: 'text',
-            text: imageAttachment.prompt || 'Analyze this image',
-          },
-          {
-            type: 'image',
-            source: {
-              type: 'base64',
-              media_type: imageAttachment.mimeType,
-              data: imageData,
-            },
-          },
-        ],
-      };
-
-      return JSON.stringify(message) + '\n';
-    } catch (error) {
-      console.error('[QwenAdapter] Failed to read image for stdin:', error);
-      return null;
-    }
+    // Qwen CLI uses @filepath syntax in the prompt, not stdin
+    // Image is handled in attachImage() by including it in the positional prompt
+    // Return null since we don't need stdin content
+    return null;
   }
 
   handleInvocationStart(_payload: InvocationStartPayload, context: AdapterInvocationContext): void {

@@ -1,33 +1,31 @@
+import type { LiveStreamController } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
-import type { LiveStreamController } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 
+import { BrowserProfileService } from '../../profile/browser-profile-service';
+import { FileStorageManager } from '../file-storage-manager';
+import { SessionManager } from '../session-manager';
+import { WindowManagementService } from '../window';
 import {
-  BrowserProviderNavigationResult,
-  BrowserProviderNavigateOptions,
-  BrowserProviderPageInfo,
   BrowserProviderJavaScriptResult,
+  BrowserProviderNavigateOptions,
+  BrowserProviderNavigationResult,
+  BrowserProviderPageInfo,
   BrowserProviderScreenshotOptions,
   BrowserProviderScreenshotResult,
-  ProviderSelectionCriteria,
-  selectBrowserProvider,
+  selectBrowserProvider
 } from './browser-provider-interface';
 import { DesktopAutomationBrowserProvider } from './desktop-automation-browser-provider';
 import {
-  BrowserSecurityOptions,
-  BrowserToolMetadata,
   BrowserConsoleLogSnapshot,
   BrowserNavigationResult,
+  BrowserSecurityOptions,
   BrowserSessionPathDetails,
+  BrowserToolMetadata,
   ConsoleLogEntry,
-  ElectronLogEntry,
-  PlaywrightBrowserProvider,
+  PlaywrightBrowserProvider
 } from './playwright-browser-provider';
-import { FileStorageManager } from '../file-storage-manager';
-import { BrowserProfileService } from '../../profile/browser-profile-service';
-import { SessionManager } from '../session-manager';
-import { WindowManagementService } from '../window';
 
 interface DesktopSessionRecord {
   agentId: string;
@@ -815,13 +813,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   }
 
   async executeJavaScript(
-    sessionId: string,
+    windowId: string,
     code: string
   ): Promise<BrowserProviderJavaScriptResult> {
-    if (this.isDesktopAutomationSession(sessionId)) {
-      return this.desktopProvider.executeJavaScript(sessionId, code);
-    }
-    return super.executeJavaScript(sessionId, code);
+    // For desktop automation, windowId is the OSA window identifier
+    // For Playwright, we still need to look up the session
+    return this.desktopProvider.executeJavaScript(windowId, code);
   }
 
   async clickAtCoordinates(
@@ -937,9 +934,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 }
 
 export type {
-  BrowserSecurityOptions,
-  BrowserToolMetadata,
-  BrowserConsoleLogSnapshot,
-  ElectronLogEntry,
+  BrowserConsoleLogSnapshot, BrowserSecurityOptions,
+  BrowserToolMetadata, ElectronLogEntry
 } from './playwright-browser-provider';
 export { BrowserAutomationService as BrowserService };
+

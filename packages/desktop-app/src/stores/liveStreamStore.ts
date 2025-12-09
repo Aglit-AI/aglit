@@ -318,14 +318,18 @@ const hasStreamChanged = (
 
 /**
  * Get activity timestamp for sorting (most recent frame/annotation)
+ * Priority: last tool time > created time > session start time (0 as fallback)
  */
 function getActivityTimestamp(event: LiveStream): number {
+  // Priority 1: Use latestAnnotationTimestamp (last tool activity time)
   if (
     typeof event.latestAnnotationTimestamp === 'number' &&
     Number.isFinite(event.latestAnnotationTimestamp)
   ) {
     return event.latestAnnotationTimestamp;
   }
+
+  // Priority 2: Use last annotation timestamp from array (last tool activity time)
   const annotations = event.annotations || [];
   if (annotations.length > 0) {
     const lastAnnotation = annotations[annotations.length - 1];
@@ -335,12 +339,22 @@ function getActivityTimestamp(event: LiveStream): number {
     }
   }
 
-  if (event.appId === WELL_KNOWN_APP_IDS.DESKTOP) {
-    return Number.NEGATIVE_INFINITY;
+  // Priority 3: Use createdAt (stream creation time)
+  if (typeof event.createdAt === 'number' && Number.isFinite(event.createdAt)) {
+    return event.createdAt;
   }
 
-  // When no annotations exist, keep ordering stable by the stream's creation time.
-  return event.createdAt || event.timestamp || event.updatedAt || 0;
+  // Priority 4: Use timestamp or updatedAt as fallback
+  if (typeof event.timestamp === 'number' && Number.isFinite(event.timestamp)) {
+    return event.timestamp;
+  }
+
+  if (typeof event.updatedAt === 'number' && Number.isFinite(event.updatedAt)) {
+    return event.updatedAt;
+  }
+
+  // Final fallback: 0 (session start time not available here)
+  return 0;
 }
 
 // ============================================================================
