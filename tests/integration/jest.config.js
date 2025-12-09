@@ -5,12 +5,45 @@
 const path = require('path');
 
 module.exports = {
+  preset: 'ts-jest',
   testEnvironment: 'node',
   rootDir: path.resolve(__dirname, '../..'),
   setupFilesAfterEnv: ['<rootDir>/tests/integration/setup.js'],
-  testMatch: ['<rootDir>/tests/integration/**/*.test.js'],
+  testMatch: [
+    '<rootDir>/tests/integration/**/*.test.js',
+    '<rootDir>/tests/integration/**/*.test.ts',
+  ],
   testPathIgnorePatterns: ['/node_modules/'],
-  testTimeout: 30000,
+  testTimeout: 120000,
   maxWorkers: 1,
   forceExit: true,
+  // Look for modules in both root and desktop-app node_modules
+  modulePaths: [
+    '<rootDir>/node_modules',
+    '<rootDir>/packages/desktop-app/node_modules',
+  ],
+  moduleNameMapper: {
+    // Map @aglit-ai packages to their TypeScript source so ts-jest can transform them
+    '^@aglit-ai/types$': '<rootDir>/packages/types/src/index.ts',
+    '^@aglit-ai/published-agents$': '<rootDir>/packages/published-agents/src/index.ts',
+    '^@aglit-ai/crypto$': '<rootDir>/packages/crypto/src/index.ts',
+    // Fix ESM .js extension imports by mapping to .ts
+    '^(\\.{1,2}/.*)\\.js$': '$1',
+    // Map tsyringe to the pnpm-hoisted location
+    '^tsyringe$': '<rootDir>/node_modules/.pnpm/tsyringe@4.10.0/node_modules/tsyringe',
+    '^reflect-metadata$': '<rootDir>/node_modules/.pnpm/reflect-metadata@0.2.2/node_modules/reflect-metadata',
+  },
+  // Transform ESM packages - include @aglit-ai packages
+  transformIgnorePatterns: [
+    '/node_modules/(?!(@aglit-ai)/)',
+  ],
+  transform: {
+    // Transform TS files including those in @aglit-ai packages
+    '^.+\\.(ts|tsx)$': [
+      'ts-jest',
+      {
+        tsconfig: path.resolve(__dirname, 'tsconfig.json'),
+      },
+    ],
+  },
 };

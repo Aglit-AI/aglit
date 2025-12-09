@@ -1,4 +1,5 @@
 [
+  "src/components/chat/live-stream/VisualLiveStreamWindow.tsx",
   "api/src/services/core/desktop-automation-service.ts",
   "api/src/services/live-stream/live-stream-controller-service.ts",
   "api/src/services/live-stream/stream-state-repository.ts",

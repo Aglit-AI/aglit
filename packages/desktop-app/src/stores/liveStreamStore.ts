@@ -362,25 +362,10 @@ export const useLiveStreamStore = create<LiveStreamState>()(
         return;
       }
 
-      console.log('[liveStreamStore] ingestEvent called:', {
-        sessionId,
-        streamId: event.streamId,
-        appId: event.appId,
-        incomingFrameCount: event.frames?.length ?? 0,
-        incomingFrameTimestamps: event.frames?.map(f => f.timestamp) ?? [],
-      });
-
       set(state => {
         const sessionStreams = state.streams[sessionId] || {};
         const existing = sessionStreams[event.streamId];
         const merged = mergeEvents(existing, event);
-
-        console.log('[liveStreamStore] after merge:', {
-          streamId: event.streamId,
-          existingFrameCount: existing?.frames?.length ?? 0,
-          mergedFrameCount: merged.frames?.length ?? 0,
-          mergedFrameTimestamps: merged.frames?.map(f => f.timestamp) ?? [],
-        });
 
         // Add context fields for interaction support
         merged.sessionId = sessionId;
@@ -389,7 +374,6 @@ export const useLiveStreamStore = create<LiveStreamState>()(
         }
 
         if (!hasStreamChanged(existing, merged, true)) {
-          console.log('[liveStreamStore] no change detected, skipping update');
           return state;
         }
 

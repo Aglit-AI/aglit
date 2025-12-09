@@ -1,6 +1,9 @@
 // Integration test setup file (node environment, no browser mocks needed)
 // This setup is minimal since integration tests run in node environment
 
+// Import reflect-metadata for tsyringe (used in ImageAnalysisTool and other DI-based tools)
+require('reflect-metadata');
+
 // Mock crypto.randomUUID if needed
 if (!global.crypto) {
   global.crypto = {
@@ -8,22 +11,8 @@ if (!global.crypto) {
   };
 }
 
-// Suppress console.log in tests unless explicitly needed
-const originalConsoleLog = console.log;
-const originalConsoleError = console.error;
-const originalConsoleWarn = console.warn;
-
-beforeAll(() => {
-  console.log = jest.fn();
-  console.error = jest.fn();
-  console.warn = jest.fn();
-});
-
-afterAll(() => {
-  console.log = originalConsoleLog;
-  console.error = originalConsoleError;
-  console.warn = originalConsoleWarn;
-});
+// Keep console output for integration tests to see provider responses
+// (Unlike unit tests, integration tests benefit from visible output)
 
 // Reset mocks between tests
 beforeEach(() => {

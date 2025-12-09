@@ -17,7 +17,7 @@ import { readAgentMemories } from '../agent/agent-memory-storage';
 import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-service';
 import type { ToolApprovalService } from '../agent/tool-approval-service';
 import type { ApiKeyService } from '../auth/api-key-service';
-import { appendSessionContext, readSessionConfig } from '../chat/chat-history-service';
+import { appendSessionContext } from '../chat/chat-history-service';
 import type { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
 import {
   broadcastToSubscribers,
@@ -225,30 +225,20 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     }
 
     try {
-      const sessionPath = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        agentId,
-        'sessions',
-        sessionId
-      );
-      const sessionConfig = readSessionConfig(sessionPath);
       const agentConfig = await agentManagementService.getAgent(agentId).catch(() => null);
 
-      // Get system default provider as ultimate fallback (instead of hardcoding 'claude')
+      // Provider precedence: agentConfig.provider > systemDefaultProvider > 'claude'
+      // We deliberately ignore session-config.json provider because it contains stale values
+      // from when the session was initialized. The source of truth is always:
+      // 1. Agent-level config (for agent-specific provider overrides)
+      // 2. System settings (user's current provider preference)
       const systemDefaultProvider = await getSystemDefaultProvider();
 
       const providerFromConfig =
-        normalizeProvider(
-          typeof sessionConfig?.provider === 'string'
-            ? sessionConfig.provider
-            : agentConfig?.provider
-        ) ??
-        systemDefaultProvider ??
-        'claude';
+        normalizeProvider(agentConfig?.provider) ?? systemDefaultProvider ?? 'claude';
 
       // Model precedence: agentConfig.model > systemDefaultModel
-      // We deliberately ignore sessionConfig.model because it may contain stale values
+      // We deliberately ignore session-config.json model because it may contain stale values
       // from when the session was initialized. The source of truth is always system settings.
       const systemDefaultModel = await getSystemDefaultModel();
       const modelFromConfig =

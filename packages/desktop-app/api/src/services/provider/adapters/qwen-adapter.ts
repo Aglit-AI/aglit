@@ -513,22 +513,50 @@ export class QwenAdapter implements ProviderAdapter {
   }
 
   attachImage(imagePath: string, mimeType: string, sanitizedArgs: SanitizedArgs): SanitizedArgs {
-    // For Qwen, we may need to handle image attachments differently
-    // This is a placeholder implementation - actual Qwen CLI may have different image handling
+    // Qwen CLI handles images through VLM (Vision-Language Model) switching.
+    // When --vlm-switch-mode is set, Qwen will switch to a vision model when images are detected.
+    // The image path should be included in the prompt for Qwen to reference.
     const cliArgs = [...sanitizedArgs.cliArgs];
 
-    // Add a flag to indicate image attachment support
-    if (!cliArgs.includes('--image')) {
-      cliArgs.push('--image', imagePath);
+    // Include the image path in the prompt so Qwen can detect and process it
+    let modifiedPrompt = sanitizedArgs.promptText;
+    if (modifiedPrompt) {
+      modifiedPrompt = `${modifiedPrompt}\n\nImage: @${imagePath}`;
+    } else {
+      modifiedPrompt = `Analyze this image: @${imagePath}`;
+    }
+
+    // The positional prompt (if present) is always the last arg and does NOT start with '-'
+    // We need to:
+    // 1. Remove the existing positional prompt if present
+    // 2. Add --vlm-switch-mode flag
+    // 3. Add the modified prompt back at the end (positional args must come last)
+    let positionalPrompt: string | null = null;
+    if (!sanitizedArgs.isInteractive && cliArgs.length > 0) {
+      const lastArg = cliArgs[cliArgs.length - 1];
+      if (lastArg && !lastArg.startsWith('-')) {
+        positionalPrompt = cliArgs.pop() as string;
+      }
+    }
+
+    // Add --vlm-switch-mode to enable vision model switching for this session
+    if (!cliArgs.includes('--vlm-switch-mode')) {
+      cliArgs.push('--vlm-switch-mode', 'session');
+    }
+
+    // Add the modified positional prompt back at the end
+    if (positionalPrompt !== null) {
+      cliArgs.push(modifiedPrompt);
     }
 
     return {
       ...sanitizedArgs,
       cliArgs,
+      promptText: modifiedPrompt,
       imageAttachment: {
         path: imagePath,
         mimeType,
-        prompt: sanitizedArgs.promptText,
+        prompt: modifiedPrompt,
       },
     };
   }

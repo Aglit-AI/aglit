@@ -16,7 +16,7 @@ import { TerminalService } from '../../../../core/terminal/terminal-automation-s
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import {
   prepareImageAttachment,
-  resolveModelForSession
+  resolveModelForSession,
 } from '../../common/capture-analysis-helper';
 import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
@@ -24,7 +24,7 @@ import {
   formatFileSize,
   inferTextFormatFromPath,
   normalizeInputPath,
-  resolveAbsoluteFilePath
+  resolveAbsoluteFilePath,
 } from '../file-tool-service';
 
 interface ImageAnalysisArgs {
@@ -265,6 +265,8 @@ export class ImageAnalysisTool {
           path: imageAttachmentPath,
           mimeType,
         },
+        // Disable MCP tools for image analysis - we just want a text response
+        disableTools: true,
       });
 
       console.log(`✅ [ImageAnalysisTool:${executionId}] Successfully analyzed image: ${filePath}`);
@@ -418,6 +420,7 @@ export class ImageAnalysisTool {
     agentConfig: AgentConfig;
     model?: string | null;
     imageAttachment?: { path: string; mimeType?: string };
+    disableTools?: boolean;
   }): Promise<string> {
     const orchestrator = this.getChatOrchestratorService();
     const handle = await orchestrator.startInvocation({
@@ -435,6 +438,7 @@ export class ImageAnalysisTool {
             mimeType: options.imageAttachment.mimeType || 'application/octet-stream',
           }
         : undefined,
+      disableTools: options.disableTools,
     });
 
     try {
@@ -546,7 +550,18 @@ export class ImageAnalysisTool {
 
       // Priority 2: Deltas (isDelta: true)
 
-      // Gemini message_delta
+      // Gemini message (streaming format with role: assistant)
+      // Gemini CLI outputs: { type: 'message', role: 'assistant', content: [...] }
+      if (parsed.type === 'message' && parsed.role === 'assistant') {
+        const text = this.extractGeminiContent(parsed.content);
+        if (text) {
+          // Check if this is a delta (partial) or complete message
+          const isDelta = parsed.delta !== false && parsed.finished !== true;
+          return { content: text, isDelta };
+        }
+      }
+
+      // Gemini message_delta (alternative format)
       if (
         parsed.type === 'message_delta' &&
         parsed.delta &&
@@ -613,6 +628,27 @@ export class ImageAnalysisTool {
 
   private agentService?: AgentManagementService;
   private orchestratorService?: ChatOrchestratorService;
+
+  /**
+   * Extract text content from Gemini's content array format.
+   * Gemini outputs: { content: [{ type: 'text', text: '...' }] } or { content: '...' }
+   */
+  private extractGeminiContent(content: any): string | null {
+    if (typeof content === 'string') {
+      return content;
+    }
+    if (Array.isArray(content)) {
+      const textParts = content
+        .filter((item: any) => item && (typeof item === 'string' || item.type === 'text'))
+        .map((item: any) => (typeof item === 'string' ? item : item.text))
+        .filter(Boolean);
+      return textParts.length > 0 ? textParts.join('') : null;
+    }
+    if (content && typeof content === 'object' && typeof content.text === 'string') {
+      return content.text;
+    }
+    return null;
+  }
 
   private prepareCompressedImageFile(
     base64Data: string,

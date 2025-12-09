@@ -50,6 +50,8 @@ PODS:
     - ExpoModulesCore
   - ExpoCrypto (15.0.7):
     - ExpoModulesCore
+  - ExpoDevice (8.0.10):
+    - ExpoModulesCore
   - ExpoFileSystem (19.0.19):
     - ExpoModulesCore
   - ExpoFont (14.0.9):
@@ -1840,6 +1842,7 @@ DEPENDENCIES:
   - "ExpoAppleAuthentication (from `../../../node_modules/.pnpm/expo-apple-authentication@8.0.7_expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+s_9dbc15031deeff42a12fd1b581603f51/node_modules/expo-apple-authentication/ios`)"
   - "ExpoAsset (from `../../../node_modules/.pnpm/expo-asset@12.0.10_expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+sdk@1.23.0_zod_588c72ae9bde1bc9005ff714cc090ee8/node_modules/expo-asset/ios`)"
   - "ExpoCrypto (from `../../../node_modules/.pnpm/expo-crypto@15.0.7_expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+sdk@1.23.0_zod_716b06dc125ad4b820541e29ac23b169/node_modules/expo-crypto/ios`)"
+  - "ExpoDevice (from `../../../node_modules/.pnpm/expo-device@8.0.10_expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+sdk@1.23.0_zod_4b5b7c26e383ab2916a1d941ed9cf661/node_modules/expo-device/ios`)"
   - "ExpoFileSystem (from `../../../node_modules/.pnpm/expo-file-system@19.0.19_expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+sdk@1.23_54677860895d0c9ee370a17604170811/node_modules/expo-file-system/ios`)"
   - "ExpoFont (from `../../../node_modules/.pnpm/expo-font@14.0.9_expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+sdk@1.23.0_zod@3_91795012f0b884b9447d235266a87fff/node_modules/expo-font/ios`)"
   - "ExpoKeepAwake (from `../../../node_modules/.pnpm/expo-keep-awake@15.0.7_expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+sdk@1.23.0_9b2050d7268d85df0c39aed5cc5795b0/node_modules/expo-keep-awake/ios`)"
@@ -1947,6 +1950,8 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/.pnpm/expo-asset@12.0.10_expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+sdk@1.23.0_zod_588c72ae9bde1bc9005ff714cc090ee8/node_modules/expo-asset/ios"
   ExpoCrypto:
     :path: "../../../node_modules/.pnpm/expo-crypto@15.0.7_expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+sdk@1.23.0_zod_716b06dc125ad4b820541e29ac23b169/node_modules/expo-crypto/ios"
+  ExpoDevice:
+    :path: "../../../node_modules/.pnpm/expo-device@8.0.10_expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+sdk@1.23.0_zod_4b5b7c26e383ab2916a1d941ed9cf661/node_modules/expo-device/ios"
   ExpoFileSystem:
     :path: "../../../node_modules/.pnpm/expo-file-system@19.0.19_expo@54.0.25_@babel+core@7.28.5_@modelcontextprotocol+sdk@1.23_54677860895d0c9ee370a17604170811/node_modules/expo-file-system/ios"
   ExpoFont:
@@ -2116,6 +2121,7 @@ SPEC CHECKSUMS:
   ExpoAppleAuthentication: 414e4316f8e25a2afbc3943cf725579c910f24b8
   ExpoAsset: ee515c16290e521de1870dcdee66d78173fbc533
   ExpoCrypto: 4c50a152f5939e16a2ca10be77b002a3a391c4d3
+  ExpoDevice: 0773c782b055558ca9b40b74aa4a8133a66cd0d2
   ExpoFileSystem: 73a9f3f2e0affc61eba5b9326153f64870438af1
   ExpoFont: b881d43057dceb7b31ff767b24f612609e80f60f
   ExpoKeepAwake: 3f5e3ac53627849174f3603271df8e08f174ed4a

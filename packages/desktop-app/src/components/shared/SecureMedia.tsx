@@ -2,15 +2,180 @@
  * Secure media components for loading images and videos with request signing.
  *
  * In remote session mode with 2FA enabled, all requests must be signed.
- * For browser-initiated requests like <img> and <video> that can't add headers,
- * we sign the URL by appending query parameters.
+ * For images and videos, we use fetch() with signed headers and convert to blob URLs.
+ * This uses the same signing code path as API requests (which works on mobile).
  *
  * These components handle the async signing transparently.
  */
+import { ImgHTMLAttributes, VideoHTMLAttributes, useEffect, useRef, useState } from 'react';
 
-import { useEffect, useState, ImgHTMLAttributes, VideoHTMLAttributes, useRef } from 'react';
+import {
+  getApiUrl,
+  getRemoteSessionId,
+  getRemoteSessionToken,
+  getRemoteUserAuthHeaders,
+} from '../../config/api';
+import { getSigningHeaders } from '../../utils/requestSigning';
 
-import { signUrl, urlNeedsSigning } from '../../utils/requestSigning';
+/**
+ * Check if a URL needs secure fetching (is a remote session asset URL).
+ */
+function urlNeedsSecureFetch(url: string): boolean {
+  if (!url) return false;
+
+  const sessionId = getRemoteSessionId();
+  if (!sessionId) return false;
+
+  // Check if this is a session asset or API URL that needs signing
+  return (
+    url.includes('/session-assets/') || url.includes('/remote-access/') || url.includes('/api/')
+  );
+}
+
+/**
+ * Fetch an image/video URL with signed headers and return a data URL.
+ * Uses data URLs instead of blob URLs for better iOS WKWebView compatibility.
+ * This uses the same signing mechanism as API requests.
+ */
+async function fetchWithSignedHeaders(url: string): Promise<string> {
+  const sessionId = getRemoteSessionId();
+  const sessionToken = getRemoteSessionToken();
+
+  // Build the full URL
+  const fullUrl = url.startsWith('http') ? url : getApiUrl(url);
+
+  // Build headers - start with OAuth Authorization header
+  const authHeaders = getRemoteUserAuthHeaders();
+  const headers: Record<string, string> = { ...authHeaders };
+
+  // Add session token if available
+  if (sessionToken) {
+    headers['X-Aglit-Remote-Session'] = sessionToken;
+  }
+
+  // Add signing headers if we have a session ID
+  if (sessionId) {
+    try {
+      // Sign with empty body for GET requests
+      const signingHeaders = await getSigningHeaders(sessionId, {});
+      if (signingHeaders) {
+        headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+        headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+      } else {
+        // This is the key diagnostic - if null, signing key was not found
+        console.warn(
+          '[SecureMedia] getSigningHeaders returned null - no signing key for session:',
+          sessionId
+        );
+      }
+    } catch (error) {
+      console.warn('[SecureMedia] Failed to get signing headers:', error);
+    }
+  }
+
+  // Fetch with signed headers
+  const response = await fetch(fullUrl, {
+    method: 'GET',
+    headers,
+    credentials: 'include',
+  });
+
+  if (!response.ok) {
+    // Log detailed error for debugging 401s
+    const responseText = await response.text().catch(() => '(could not read body)');
+    console.error('[SecureMedia] Fetch failed:', {
+      status: response.status,
+      url: fullUrl,
+      hasSessionToken: !!sessionToken,
+      hasSigningHeaders: !!headers['x-aglit-request-signature'],
+      responseBody: responseText.slice(0, 500),
+    });
+    throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
+  }
+
+  // Convert to data URL for iOS WKWebView compatibility
+  // Blob URLs have issues with WebP images in WKWebView
+  const blob = await response.blob();
+  return blobToDataUrl(blob);
+}
+
+/**
+ * Convert a Blob to a data URL.
+ * Data URLs have better compatibility than blob URLs in iOS WKWebView.
+ */
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('FileReader result is not a string'));
+      }
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * Fetch text content with signed headers for remote session requests.
+ * Use this for loading text-based session assets (e.g., terminal content).
+ *
+ * @param url - The URL to fetch (can be relative or absolute)
+ * @returns The text content, or throws on failure
+ */
+export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
+  // If URL doesn't need secure fetch, use simple fetch
+  if (!urlNeedsSecureFetch(url)) {
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
+    }
+    return response.text();
+  }
+
+  const sessionId = getRemoteSessionId();
+  const sessionToken = getRemoteSessionToken();
+
+  // Build the full URL
+  const fullUrl = url.startsWith('http') ? url : getApiUrl(url);
+
+  // Build headers - start with OAuth Authorization header
+  const authHeaders = getRemoteUserAuthHeaders();
+  const headers: Record<string, string> = { ...authHeaders };
+
+  // Add session token if available
+  if (sessionToken) {
+    headers['X-Aglit-Remote-Session'] = sessionToken;
+  }
+
+  // Add signing headers if we have a session ID
+  if (sessionId) {
+    try {
+      const signingHeaders = await getSigningHeaders(sessionId, {});
+      if (signingHeaders) {
+        headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+        headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+      }
+    } catch (error) {
+      console.warn('[SecureMedia] Failed to get signing headers for text fetch:', error);
+    }
+  }
+
+  // Fetch with signed headers
+  const response = await fetch(fullUrl, {
+    method: 'GET',
+    headers,
+    credentials: 'include',
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
+  }
+
+  return response.text();
+}
 
 // ============================================================================
 // SecureImage
@@ -38,9 +203,10 @@ export function SecureImage({
   alt = '',
   ...props
 }: SecureImageProps) {
-  const [signedSrc, setSignedSrc] = useState<string | undefined>(undefined);
+  const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
   const [isLoading, setIsLoading] = useState(true);
   const mountedRef = useRef(true);
+  const currentUrlRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -51,34 +217,43 @@ export function SecureImage({
 
   useEffect(() => {
     if (!src) {
-      setSignedSrc(undefined);
+      setDataSrc(undefined);
       setIsLoading(false);
+      currentUrlRef.current = undefined;
       return;
     }
 
-    // Check if URL needs signing
-    if (!urlNeedsSigning(src)) {
-      setSignedSrc(src);
+    // Skip if this is the same URL we just fetched
+    if (src === currentUrlRef.current && dataSrc) {
+      return;
+    }
+
+    // Check if URL needs secure fetching
+    if (!urlNeedsSecureFetch(src)) {
+      setDataSrc(src);
       setIsLoading(false);
+      currentUrlRef.current = src;
       onSignedUrlReady?.(src);
       return;
     }
 
     setIsLoading(true);
+    currentUrlRef.current = src;
 
-    signUrl(src)
-      .then(signed => {
-        if (mountedRef.current) {
-          setSignedSrc(signed);
+    fetchWithSignedHeaders(src)
+      .then(dataUrl => {
+        if (mountedRef.current && currentUrlRef.current === src) {
+          setDataSrc(dataUrl);
           setIsLoading(false);
-          onSignedUrlReady?.(signed);
+          onSignedUrlReady?.(dataUrl);
         }
+        // Data URLs don't need cleanup like blob URLs
       })
       .catch(error => {
-        console.warn('[SecureImage] Failed to sign URL:', error);
-        if (mountedRef.current) {
-          // Fall back to unsigned URL
-          setSignedSrc(src);
+        console.warn('[SecureImage] Failed to fetch with signed headers:', error);
+        if (mountedRef.current && currentUrlRef.current === src) {
+          // Fall back to unsigned URL (will likely fail, but shows error)
+          setDataSrc(src);
           setIsLoading(false);
         }
       });
@@ -88,11 +263,11 @@ export function SecureImage({
     return fallback ? <>{fallback}</> : null;
   }
 
-  if (!signedSrc) {
+  if (!dataSrc) {
     return null;
   }
 
-  return <img src={signedSrc} alt={alt} {...props} />;
+  return <img src={dataSrc} alt={alt} {...props} />;
 }
 
 // ============================================================================
@@ -114,15 +289,11 @@ export interface SecureVideoProps extends Omit<VideoHTMLAttributes<HTMLVideoElem
  * Use this instead of <video> for any videos loaded from the API in remote chat mode.
  * In non-remote mode, it behaves exactly like a regular <video> tag.
  */
-export function SecureVideo({
-  src,
-  fallback,
-  onSignedUrlReady,
-  ...props
-}: SecureVideoProps) {
-  const [signedSrc, setSignedSrc] = useState<string | undefined>(undefined);
+export function SecureVideo({ src, fallback, onSignedUrlReady, ...props }: SecureVideoProps) {
+  const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
   const [isLoading, setIsLoading] = useState(true);
   const mountedRef = useRef(true);
+  const currentUrlRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -133,34 +304,40 @@ export function SecureVideo({
 
   useEffect(() => {
     if (!src) {
-      setSignedSrc(undefined);
+      setDataSrc(undefined);
       setIsLoading(false);
+      currentUrlRef.current = undefined;
       return;
     }
 
-    // Check if URL needs signing
-    if (!urlNeedsSigning(src)) {
-      setSignedSrc(src);
+    if (src === currentUrlRef.current && dataSrc) {
+      return;
+    }
+
+    if (!urlNeedsSecureFetch(src)) {
+      setDataSrc(src);
       setIsLoading(false);
+      currentUrlRef.current = src;
       onSignedUrlReady?.(src);
       return;
     }
 
     setIsLoading(true);
+    currentUrlRef.current = src;
 
-    signUrl(src)
-      .then(signed => {
-        if (mountedRef.current) {
-          setSignedSrc(signed);
+    fetchWithSignedHeaders(src)
+      .then(dataUrl => {
+        if (mountedRef.current && currentUrlRef.current === src) {
+          setDataSrc(dataUrl);
           setIsLoading(false);
-          onSignedUrlReady?.(signed);
+          onSignedUrlReady?.(dataUrl);
         }
+        // Data URLs don't need cleanup like blob URLs
       })
       .catch(error => {
-        console.warn('[SecureVideo] Failed to sign URL:', error);
-        if (mountedRef.current) {
-          // Fall back to unsigned URL
-          setSignedSrc(src);
+        console.warn('[SecureVideo] Failed to fetch with signed headers:', error);
+        if (mountedRef.current && currentUrlRef.current === src) {
+          setDataSrc(src);
           setIsLoading(false);
         }
       });
@@ -170,11 +347,11 @@ export function SecureVideo({
     return fallback ? <>{fallback}</> : null;
   }
 
-  if (!signedSrc) {
+  if (!dataSrc) {
     return null;
   }
 
-  return <video src={signedSrc} {...props} />;
+  return <video src={dataSrc} {...props} />;
 }
 
 // ============================================================================
@@ -193,8 +370,9 @@ export interface SecureSourceProps {
  * Use this inside <video> elements that need multiple source formats.
  */
 export function SecureSource({ src, type }: SecureSourceProps) {
-  const [signedSrc, setSignedSrc] = useState<string | undefined>(undefined);
+  const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
   const mountedRef = useRef(true);
+  const currentUrlRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -205,33 +383,42 @@ export function SecureSource({ src, type }: SecureSourceProps) {
 
   useEffect(() => {
     if (!src) {
-      setSignedSrc(undefined);
+      setDataSrc(undefined);
+      currentUrlRef.current = undefined;
       return;
     }
 
-    if (!urlNeedsSigning(src)) {
-      setSignedSrc(src);
+    if (src === currentUrlRef.current && dataSrc) {
       return;
     }
 
-    signUrl(src)
-      .then(signed => {
-        if (mountedRef.current) {
-          setSignedSrc(signed);
+    if (!urlNeedsSecureFetch(src)) {
+      setDataSrc(src);
+      currentUrlRef.current = src;
+      return;
+    }
+
+    currentUrlRef.current = src;
+
+    fetchWithSignedHeaders(src)
+      .then(dataUrl => {
+        if (mountedRef.current && currentUrlRef.current === src) {
+          setDataSrc(dataUrl);
         }
+        // Data URLs don't need cleanup like blob URLs
       })
       .catch(() => {
-        if (mountedRef.current) {
-          setSignedSrc(src);
+        if (mountedRef.current && currentUrlRef.current === src) {
+          setDataSrc(src);
         }
       });
   }, [src]);
 
-  if (!signedSrc) {
+  if (!dataSrc) {
     return null;
   }
 
-  return <source src={signedSrc} type={type} />;
+  return <source src={dataSrc} type={type} />;
 }
 
 // ============================================================================
@@ -241,6 +428,7 @@ export function SecureSource({ src, type }: SecureSourceProps) {
 /**
  * Hook to get a signed URL for any resource.
  * Useful when you need the signed URL for custom rendering or other purposes.
+ * Now returns a data URL after fetching with signed headers.
  */
 export function useSignedUrl(url: string | undefined): {
   signedUrl: string | undefined;
@@ -248,6 +436,9 @@ export function useSignedUrl(url: string | undefined): {
 } {
   const [signedUrl, setSignedUrl] = useState<string | undefined>(undefined);
   const [isLoading, setIsLoading] = useState(true);
+
+  // Track the URL we're currently processing to avoid duplicate fetches
+  const currentUrlRef = useRef<string | undefined>(undefined);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -258,29 +449,46 @@ export function useSignedUrl(url: string | undefined): {
   }, []);
 
   useEffect(() => {
+    // Skip if URL hasn't changed
+    if (url === currentUrlRef.current) {
+      return;
+    }
+
+    // Store the new URL we're processing
+    const processingUrl = url;
+    currentUrlRef.current = url;
+
     if (!url) {
       setSignedUrl(undefined);
       setIsLoading(false);
       return;
     }
 
-    if (!urlNeedsSigning(url)) {
+    // Check if URL needs secure fetching
+    const needsSecureFetch = urlNeedsSecureFetch(url);
+
+    if (!needsSecureFetch) {
       setSignedUrl(url);
       setIsLoading(false);
       return;
     }
 
+    // Start loading
     setIsLoading(true);
 
-    signUrl(url)
-      .then(signed => {
-        if (mountedRef.current) {
-          setSignedUrl(signed);
+    fetchWithSignedHeaders(url)
+      .then(dataUrl => {
+        // Only update state if we're still processing this URL and component is mounted
+        if (mountedRef.current && currentUrlRef.current === processingUrl) {
+          setSignedUrl(dataUrl);
           setIsLoading(false);
         }
+        // Data URLs don't need cleanup like blob URLs
       })
-      .catch(() => {
-        if (mountedRef.current) {
+      .catch(error => {
+        console.warn('[useSignedUrl] fetch failed:', error);
+        if (mountedRef.current && currentUrlRef.current === processingUrl) {
+          // Fall back to unsigned URL (will likely fail, but shows error)
           setSignedUrl(url);
           setIsLoading(false);
         }

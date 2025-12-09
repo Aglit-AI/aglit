@@ -4,6 +4,7 @@ import type { LiveStream, TerminalFrame, ToolAnnotation } from '@aglit-ai/types'
 import { deriveStreamTitle } from '@aglit-ai/types';
 
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import { fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import { TerminalStreamView } from './TerminalStreamView';
@@ -108,15 +109,8 @@ async function loadTerminalContent(path: string): Promise<string> {
       return '';
     }
 
-    const response = await fetch(url);
-    if (!response.ok) {
-      console.warn(
-        `[TerminalLiveStreamWindow] Failed to load terminal content from ${path}: ${response.status}`
-      );
-      return '';
-    }
-
-    const content = await response.text();
+    // Use secure fetch with signed headers for remote session requests
+    const content = await fetchTextWithSignedHeaders(url);
     // Cache the content
     terminalContentCache.set(path, content);
     return content;

@@ -11,7 +11,6 @@ export function useUnsavedChangesGuard(id: string, hasUnsavedChanges: boolean, m
     registerGuard(id, { hasUnsavedChanges, message });
     return () => unregisterGuard(id);
     // We only want to register/unregister once per id
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, registerGuard, unregisterGuard]);
 
   useEffect(() => {

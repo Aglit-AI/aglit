@@ -1,3 +1,4 @@
+packages/public-api/.wrangler/state*
 packages/web-app/dist-app
 packages/web-app/dist-store
 .DS_Store

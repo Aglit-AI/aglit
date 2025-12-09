@@ -144,22 +144,6 @@ const PUSH_USER_DEVICES_PREFIX = 'push-user-devices:'; // {userId} -> string[] (
 const PUSH_TOKEN_TO_DEVICE_PREFIX = 'push-token:'; // {tokenHash} -> {userId}:{deviceId}
 
 /**
- * Check if a push token looks like a valid APNs device token.
- * Real APNs tokens are 64-character hex strings.
- * Simulator tokens typically start with "simulator-" or "test-".
- */
-function isValidApnsToken(token: string): boolean {
-  // Simulator/test tokens - never valid for APNs
-  if (token.startsWith('simulator-') || token.startsWith('test-')) {
-    return false;
-  }
-  // Real APNs tokens are 64 hex characters (sometimes with spaces/brackets that get cleaned)
-  const cleanToken = token.replace(/[<>\s]/g, '');
-  // Must be 64 hex characters
-  return /^[a-fA-F0-9]{64}$/.test(cleanToken);
-}
-
-/**
  * Generate a short hash of a token for KV lookups
  */
 async function hashToken(token: string): Promise<string> {
@@ -618,7 +602,13 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
   const authService = c.get('authService') as AuthorizationService;
   const userService = c.get('userService') as UserInformationService;
 
-  // Prefer session cookie authentication
+  // Check for Bearer token - if present, prefer it over cookies
+  // This is important for mobile apps that may send cookies automatically
+  // but intend to use Bearer token auth (which is CSRF-safe)
+  const authHeader = c.req.header('Authorization');
+  const hasBearerToken = authHeader && authHeader.startsWith('Bearer ');
+
+  // Prefer session cookie authentication (unless Bearer token is present)
   const cookieHeader = c.req.header('Cookie') ?? c.req.header('cookie') ?? null;
   console.log('🍪 [Auth] Full cookie header:', cookieHeader || 'none');
   console.log('🍪 [Auth] Looking for cookie name:', authService.getSessionCookieName());
@@ -628,7 +618,9 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
     sessionId ? `${sessionId.substring(0, 8)}...` : 'none'
   );
 
-  if (sessionId) {
+  // If Bearer token is present, skip session/CSRF auth and use Bearer token instead
+  // Mobile apps may send cookies automatically but intend to use Bearer auth
+  if (sessionId && !hasBearerToken) {
     const session = await authService.validateSession(sessionId);
     if (session) {
       if (!SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())) {
@@ -669,7 +661,7 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
   }
 
   // Fall back to Google OAuth bearer token authentication
-  const authHeader = c.req.header('Authorization');
+  // authHeader already defined above
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return c.json(
       {
@@ -3275,20 +3267,8 @@ app.post('/me/push/devices', requireAuth, async c => {
       return c.json({ success: false, error: 'deviceLabel is required' }, 400);
     }
 
-    // Validate token format for production (allow simulator tokens in dev for testing)
-    const isProduction = c.env.ENVIRONMENT === 'production';
-    if (isProduction && body.platform === 'ios' && !isValidApnsToken(body.pushToken)) {
-      console.warn(
-        `🔔 [Push] Rejecting invalid APNs token for user ${userId}: ${body.pushToken.substring(0, 20)}...`
-      );
-      return c.json(
-        {
-          success: false,
-          error: 'Invalid push token format. Simulator tokens are not supported in production.',
-        },
-        400
-      );
-    }
+    // Note: We no longer validate token format - let APNs reject invalid tokens at send time.
+    // This allows devices to register and lets us debug issues more easily.
 
     // Hash the token to check for existing registration
     const tokenHash = await hashToken(body.pushToken);
@@ -3550,15 +3530,8 @@ app.post('/me/push/send', requireAuth, async c => {
         continue;
       }
 
-      // Only send to APNs for iOS devices with valid tokens
+      // Only send to APNs for iOS devices
       if (device.platform === 'ios' && device.service === 'apns') {
-        // Skip invalid tokens in production
-        if (!isValidApnsToken(device.pushToken)) {
-          console.log(`🔔 [Push] Skipping invalid token for device ${deviceId}`);
-          results.push({ deviceId, success: false, error: 'Invalid token format' });
-          continue;
-        }
-
         // Clean device token
         const cleanToken = device.pushToken.replace(/[<>\s]/g, '');
 

@@ -212,6 +212,19 @@ class AnalyticsService {
     return routeTitles[baseRoute] || routeTitles[route] || 'Page';
   }
 
+  /**
+   * Track tool execution results for pass rate metrics.
+   * Sends 'tool_execution' events to GA4.
+   */
+  trackToolExecution(toolName: string, success: boolean) {
+    if (!this.isEnabled) return;
+
+    this.sendToGtag('tool_execution', {
+      tool_name: toolName,
+      success: success ? 1 : 0,
+    });
+  }
+
   setEnabled(enabled: boolean) {
     this.isEnabled = enabled;
   }

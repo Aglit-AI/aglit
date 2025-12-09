@@ -6,22 +6,17 @@ module.exports = {
     '^@/(.*)$': '<rootDir>/src/$1',
     '^(\\.{1,2}/.*)\\.js$': '$1',
   },
-  testMatch: [
-    '**/__tests__/**/*.ts',
-    '**/*.(test|spec).ts'
-  ],
-  collectCoverageFrom: [
-    'src/**/*.ts',
-    '!src/**/*.d.ts',
-    '!src/index.ts'
-  ],
+  // Transform ESM packages (like @aglit-ai/types) to CommonJS for Jest
+  transformIgnorePatterns: ['node_modules/(?!(@aglit-ai)/)'],
+  testMatch: ['**/__tests__/**/*.ts', '**/*.(test|spec).ts'],
+  collectCoverageFrom: ['src/**/*.ts', '!src/**/*.d.ts', '!src/index.ts'],
   coverageDirectory: 'coverage',
   coverageReporters: ['text', 'lcov', 'html'],
   globals: {
     'ts-jest': {
       tsconfig: {
-        types: ['jest', 'node']
-      }
-    }
-  }
+        types: ['jest', 'node'],
+      },
+    },
+  },
 };

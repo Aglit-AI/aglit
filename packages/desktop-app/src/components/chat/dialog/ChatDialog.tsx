@@ -1253,6 +1253,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
   const [autoApproveTools, setAutoApproveTools] = useState(false);
   const [shareUserActionsWithAgent, setShareUserActionsWithAgent] = useState(true);
+  const [showHiddenMessages, setShowHiddenMessages] = useState(false);
   const [showApproveAllWarning, setShowApproveAllWarning] = useState(false);
   const [showRejectReasonDialog, setShowRejectReasonDialog] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
@@ -3113,6 +3114,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   }
                 }}
                 userMessageSentCounter={userMessageSentCounter}
+                showHiddenMessages={showHiddenMessages}
               />
             </div>
           </div>
@@ -3396,6 +3398,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       onAutoApproveChange={handleAutoApproveChange}
       allowAgentViewUserActions={shareUserActionsWithAgent}
       onAgentViewUserActionsChange={setShareUserActionsWithAgent}
+      showHiddenMessages={showHiddenMessages}
+      onShowHiddenMessagesChange={setShowHiddenMessages}
       onCloseResources={canUseSessionActions ? handleCloseResources : undefined}
       closeResourcesLoading={closeResourcesLoading}
       chatTitle={sessionTitle}

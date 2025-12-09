@@ -1,5 +1,6 @@
 import { chatAPI } from '../../api/chat-api';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
+import analyticsService from '../../analytics';
 
 const shouldEnableSessionEventsDebugLogging = (): boolean => {
   if (typeof window !== 'undefined') {
@@ -605,6 +606,19 @@ class SessionEventsManager {
       this.notifyListenersImmediate(sessionId);
       this.triggerRecentHistoryRefresh();
       return;
+    }
+
+    // Track tool execution results in Google Analytics
+    if (normalizedType === 'tool_complete' || normalizedType === 'tool_error') {
+      const toolName =
+        ((event as Record<string, unknown>).toolName as string | undefined) ||
+        (((event as Record<string, unknown>).data as Record<string, unknown> | undefined)
+          ?.toolName as string | undefined);
+      if (toolName) {
+        const isError =
+          normalizedType === 'tool_error' || (event as Record<string, unknown>).isError === true;
+        analyticsService.trackToolExecution(toolName, !isError);
+      }
     }
 
     // Store event

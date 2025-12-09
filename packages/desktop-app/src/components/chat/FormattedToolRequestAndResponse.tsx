@@ -5,26 +5,27 @@ import { Square } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import {
-    AppClickPreview,
-    AppScrollPreview,
-    AppTypePreview,
-    AppViewPreview,
-    BrowserCheckDownloadProgressPreview,
-    BrowserDownloadPreview,
-    BrowserJavaScriptPreview,
-    BrowserNavigatePreview,
-    DesktopClickPreview,
-    DesktopDragPreview,
-    DesktopScrollPreview,
-    DesktopViewPreview,
-    FileDeletePreview,
-    FileUpdatePreview,
-    FileViewPreview,
-    FileWritePreview,
-    TerminalCommandPreview,
-    TerminalOpenPreview,
-    TerminalSnapshotPreview,
-    getLanguageFromPath,
+  AppClickPreview,
+  AppScrollPreview,
+  AppTypePreview,
+  AppViewPreview,
+  BrowserCheckDownloadProgressPreview,
+  BrowserDownloadPreview,
+  BrowserJavaScriptPreview,
+  BrowserJavaScriptResponsePreview,
+  BrowserNavigatePreview,
+  DesktopClickPreview,
+  DesktopDragPreview,
+  DesktopScrollPreview,
+  DesktopViewPreview,
+  FileDeletePreview,
+  FileUpdatePreview,
+  FileViewPreview,
+  FileWritePreview,
+  TerminalCommandPreview,
+  TerminalOpenPreview,
+  TerminalSnapshotPreview,
+  getLanguageFromPath,
 } from './tool-previews';
 
 interface FormattedToolRequestAndResponseProps {
@@ -159,7 +160,10 @@ function FormattedToolRequestAndResponseComponent({
     return metadata;
   }, [result]);
 
-  const diff = (resultMeta?.diffText as string | undefined) ?? (args.previewDiff as string | undefined) ?? (args.diff as string | undefined);
+  const diff =
+    (resultMeta?.diffText as string | undefined) ??
+    (args.previewDiff as string | undefined) ??
+    (args.diff as string | undefined);
 
   const resultContent = useMemo(() => {
     if (!result) return null;
@@ -182,7 +186,9 @@ function FormattedToolRequestAndResponseComponent({
 
     case 'p1_file_update':
       if (!filePath) return null;
-      return <FileUpdatePreview filePath={filePath} diff={diff} content={content} language={language} />;
+      return (
+        <FileUpdatePreview filePath={filePath} diff={diff} content={content} language={language} />
+      );
 
     case 'p1_file_delete':
       if (!filePath) return null;
@@ -215,8 +221,7 @@ function FormattedToolRequestAndResponseComponent({
       const terminal = meta?.terminal as Record<string, unknown> | undefined;
       // Output can come from meta.output or meta.terminal.lastOutputPreview
       const output =
-        (meta?.output as string | undefined) ||
-        (terminal?.lastOutputPreview as string | undefined);
+        (meta?.output as string | undefined) || (terminal?.lastOutputPreview as string | undefined);
       return (
         <TerminalCommandPreview
           command={
@@ -236,9 +241,7 @@ function FormattedToolRequestAndResponseComponent({
         <TerminalSnapshotPreview
           reason={args.reason}
           commandCount={meta?.commandCount as number | undefined}
-          windowId={
-            args.windowId || args.windowId || (meta?.windowId as string | undefined)
-          }
+          windowId={args.windowId || args.windowId || (meta?.windowId as string | undefined)}
         />
       );
     }
@@ -282,16 +285,36 @@ function FormattedToolRequestAndResponseComponent({
     }
 
     case 'p1_browser_execute_javascript': {
-      const meta = (
-        result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
-      ) as Record<string, unknown> | undefined;
+      if (showResponse) {
+        // Response tab: show only stdout/stderr from the execution
+        let stdout: string | null = null;
+        let stderr: string | null = null;
+
+        if (result && typeof result === 'object') {
+          const r = result as Record<string, unknown>;
+          // Check for content array (MCP format) and parse the JSON text
+          if (Array.isArray(r.content)) {
+            const textItem = r.content.find(
+              (c: unknown) =>
+                c && typeof c === 'object' && (c as Record<string, unknown>).type === 'text'
+            ) as Record<string, unknown> | undefined;
+            if (textItem?.text && typeof textItem.text === 'string') {
+              try {
+                const parsed = JSON.parse(textItem.text);
+                stdout = parsed.stdout ?? parsed.result ?? null;
+                stderr = parsed.stderr ?? parsed.error ?? null;
+              } catch {
+                stdout = textItem.text;
+              }
+            }
+          }
+        }
+
+        return <BrowserJavaScriptResponsePreview stdout={stdout} stderr={stderr} />;
+      }
+      // Request tab: show only the code
       return (
-        <BrowserJavaScriptPreview
-          code={args.script || args.code || ''}
-          reason={args.reason}
-          result={meta?.result as string | undefined}
-          error={meta?.error as string | undefined}
-        />
+        <BrowserJavaScriptPreview code={args.script || args.code || ''} reason={args.reason} />
       );
     }
 

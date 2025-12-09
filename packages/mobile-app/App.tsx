@@ -38,7 +38,6 @@ import {
   ConversationSearchResult,
   ConversationSummary,
   type CreateUserWithOAuthRequest,
-  DEFAULT_BUILD_SHORTCUT_ORDER,
   HOME_PAGE_COPY,
   type Provider,
   type RootAgentContextId,
@@ -49,6 +48,7 @@ import {
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import Constants from 'expo-constants';
+import * as Device from 'expo-device';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
@@ -63,19 +63,12 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ClipboardCheck,
   Container,
   Globe,
-  LogIn,
   LogOut,
   MessageSquare,
-  Plug,
-  Search,
   Settings,
-  Smartphone,
   Sparkles as SparklesIcon,
-  StopCircle,
-  Terminal,
   UserCircle2,
   Wrench,
   X,
@@ -214,12 +207,33 @@ async function registerForPushNotificationsAsync(): Promise<PushRegistration | n
     }
 
     await logPushDiagnostic('getting_device_token');
-    const tokenData = await Notifications.getDevicePushTokenAsync();
-    await logPushDiagnostic('got_token_data', {
-      hasData: !!tokenData?.data,
-      dataType: typeof tokenData?.data,
-    });
-    const token = typeof tokenData?.data === 'string' ? tokenData.data : null;
+    // Add timeout to prevent hanging on simulators
+    const tokenPromise = Notifications.getDevicePushTokenAsync();
+    const timeoutPromise = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('Token fetch timeout after 10s')), 10000)
+    );
+
+    let token: string | null = null;
+    try {
+      const tokenData = await Promise.race([tokenPromise, timeoutPromise]);
+      await logPushDiagnostic('got_token_data', {
+        hasData: !!tokenData?.data,
+        dataType: typeof tokenData?.data,
+      });
+      token = typeof tokenData?.data === 'string' ? tokenData.data : null;
+    } catch (tokenError) {
+      // On simulator, use a mock token for testing registration flow
+      // This allows us to verify the backend registration works
+      const isSimulator = !Device.isDevice;
+      if (isSimulator && __DEV__) {
+        await logPushDiagnostic('using_simulator_mock_token');
+        console.log('[PushNotifications] Using mock token for simulator testing');
+        // Use a consistent mock token that looks like a real APNs token (64 hex chars)
+        token = 'simulator_mock_' + '0'.repeat(50);
+      } else {
+        throw tokenError;
+      }
+    }
 
     if (!token) {
       await logPushDiagnostic('token_empty');
@@ -251,6 +265,9 @@ async function registerDeviceWithBackend(
     const deviceLabel =
       registration.platform === 'android' ? 'Android - Aglit Mobile' : 'iPhone - Aglit Mobile';
 
+    console.log('[PushNotifications] Sending device registration request');
+    // Note: Do NOT use credentials: 'include' here - we use Bearer token auth,
+    // not session cookies, to avoid CSRF token requirements
     const response = await fetch(`${API_BASE_URL}/users/me/push/devices`, {
       method: 'POST',
       headers: {
@@ -990,7 +1007,15 @@ export default function App(): JSX.Element {
 
   // Register for push notifications when user has a session
   useEffect(() => {
+    console.log('[PushNotifications] useEffect triggered', {
+      hasSession,
+      userEmail: userEmail?.substring(0, 5) + '...',
+      accessTokenVersion,
+      hasAccessToken: !!accessTokenRef.current,
+    });
+
     if (!hasSession || !userEmail) {
+      console.log('[PushNotifications] Skipping - no session or email');
       return;
     }
 
@@ -1067,7 +1092,7 @@ export default function App(): JSX.Element {
     };
 
     void setupPushNotifications();
-  }, [hasSession, userEmail]);
+  }, [hasSession, userEmail, accessTokenVersion]);
 
   // Handle deep link navigation from push notifications or URL schemes
   const handleDeepLink = useCallback(

@@ -29,6 +29,8 @@ module.exports = {
     '<rootDir>/packages/desktop-app/dist/',
     '<rootDir>/tests/e2e/',
   ],
+  // Transform ESM packages (like @aglit-ai/types) to CommonJS for Jest
+  transformIgnorePatterns: ['node_modules/(?!(@aglit-ai)/)'],
   transform: {
     '^.+\\.(ts|tsx)$': [
       'ts-jest',
