@@ -61,7 +61,7 @@ export function OverviewTab({
               <Bot className="h-4 w-4 text-cyan-400" />
               <h2 className="text-sm font-medium text-white">System Prompt</h2>
             </div>
-            <div className="p-4 max-h-[280px] overflow-y-auto text-xs text-slate-300 leading-relaxed markdown-content">
+            <div className="p-4 text-xs text-slate-300 leading-relaxed markdown-content">
               <Markdown
                 components={{
                   h1: ({ children }) => (
@@ -141,7 +141,7 @@ export function OverviewTab({
                   <h2 className="text-sm font-medium text-white">Examples</h2>
                 </div>
                 <div
-                  className={`p-3 space-y-2 overflow-y-auto ${hasOtherSections ? 'max-h-28' : 'flex-1'}`}
+                  className={`p-3 space-y-2 ${hasOtherSections ? '' : 'flex-1'}`}
                 >
                   {safeExamplePhrases.map((phrase, idx) => (
                     <div
@@ -192,7 +192,7 @@ export function OverviewTab({
                 {safeAssets.length}
               </span>
             </div>
-            <div className="p-2 space-y-1 max-h-24 overflow-y-auto">
+            <div className="p-2 space-y-1">
               {safeAssets.map(asset => (
                 <div
                   key={asset.id}

@@ -101,7 +101,7 @@ export async function generateKeyPair(): Promise<{
   publicKeyBase64: string;
 }> {
   // Generate Ed25519 keypair using Web Crypto API
-  const keyPair = (await crypto.subtle.generateKey(
+  const generatedKeyPair = (await crypto.subtle.generateKey(
     {
       name: 'Ed25519',
     },
@@ -109,13 +109,15 @@ export async function generateKeyPair(): Promise<{
     ['sign', 'verify']
   )) as CryptoKeyPair;
 
+  const { publicKey, privateKey } = generatedKeyPair;
+
   // Export public key to SPKI format for server storage
-  const publicKeyBuffer = await crypto.subtle.exportKey('spki', keyPair.publicKey);
+  const publicKeyBuffer = await crypto.subtle.exportKey('spki', publicKey);
   const publicKeyBase64 = arrayBufferToBase64(publicKeyBuffer);
 
   return {
-    privateKey: keyPair.privateKey,
-    publicKey: keyPair.publicKey,
+    privateKey,
+    publicKey,
     publicKeyBase64,
   };
 }

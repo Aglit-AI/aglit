@@ -279,7 +279,7 @@ const ensureDefaultDesktopStreamForSession = async (
     }
 
     void desktopService
-      .ensureDefaultDesktopStream(entry.agentId, entry.sessionId, { alwaysOn: true })
+      .ensureDefaultDesktopStream(entry.agentId, entry.sessionId, { alwaysOn: false })
       .catch(error => {
         console.warn(
           `⚠️ [ChatOrchestratorService] Failed to auto-start desktop stream for session ${entry.sessionId}:`,
@@ -848,8 +848,7 @@ async function adjustDesktopCapturesForSession(
     if (desktopService) {
       if (shouldPause) {
         desktopService.markSessionActivity(agentId, sessionId, 'pending-approval');
-        await desktopService.ensureDefaultDesktopStream(agentId, sessionId, { alwaysOn: true });
-      } else {
+                    // await desktopService.ensureDefaultDesktopStream(agentId, sessionId, { alwaysOn: true });      } else {
         desktopService.markSessionActivity(agentId, sessionId, 'approval-resolved');
         await desktopService.ensureDefaultDesktopStream(agentId, sessionId);
       }

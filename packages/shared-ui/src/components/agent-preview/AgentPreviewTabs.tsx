@@ -114,7 +114,7 @@ export function AgentPreviewTabs({
 
       {/* Tab Content */}
       <div className="rounded-xl border border-blue-400/10 bg-slate-900/30 backdrop-blur-sm overflow-hidden">
-        <div className="max-h-[350px] sm:max-h-[400px] overflow-y-auto p-4 sm:p-6">
+        <div className="p-4 sm:p-6">
           {/* Overview Tab */}
           {activeTab === 'overview' && showOverview && (
             <OverviewTab

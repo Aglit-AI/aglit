@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
-import type { PublishableAgentInfo } from '@aglit-ai/types';
 import { AgentPreviewTabs, PLATFORM_NAMES, sanitizeDisplayText } from '@aglit-ai/shared-ui';
+import type { PublishableAgentInfo } from '@aglit-ai/types';
 
-import { LogoBadge } from '../components/LogoBadge';
+import { Footer } from '../components/Footer';
 import { ArrowLeft, Bot } from '../components/icons';
+import { LogoBadge } from '../components/LogoBadge';
 import { STORE_BASE_URL } from '../config';
 import { useStartupSplash } from '../hooks/useStartupSplash';
 
@@ -132,7 +133,7 @@ export function AgentPage() {
   const safeCategories = agent.categories?.map(c => sanitizeDisplayText(c, 64)) ?? [];
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 overflow-y-auto">
+    <div className="h-screen flex flex-col bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950">
       {/* Background effects */}
       <div className="fixed inset-0 overflow-hidden pointer-events-none">
         <div className="absolute top-0 left-1/4 h-[600px] w-[600px] rounded-full bg-blue-500/20 blur-[150px] animate-pulse" />
@@ -142,8 +143,8 @@ export function AgentPage() {
         />
       </div>
 
-      {/* Header */}
-      <header className="sticky top-0 z-20 border-b border-blue-400/10 bg-slate-950/80 backdrop-blur-md">
+      {/* Fixed Header */}
+      <header className="flex-shrink-0 z-20 border-b border-blue-400/10 bg-slate-950/80 backdrop-blur-md">
         <div className="mx-auto max-w-4xl px-4 py-4 flex items-center justify-between">
           <a
             href="/"
@@ -169,69 +170,8 @@ export function AgentPage() {
         </div>
       </header>
 
-      {/* Main content */}
-      <main className="relative z-10 mx-auto max-w-4xl w-full px-4 py-6 sm:py-8 pb-20">
-        {/* Agent header */}
-        <div className="text-center mb-6">
-          <div className="flex items-center justify-center gap-3 sm:gap-4 mb-3">
-            <div className="w-10 h-10 sm:w-14 sm:h-14 bg-gradient-to-br from-blue-500/20 to-cyan-500/20 rounded-lg sm:rounded-xl flex items-center justify-center border border-blue-400/20 flex-shrink-0">
-              <Bot className="h-5 w-5 sm:h-7 sm:w-7 text-cyan-400" />
-            </div>
-            <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-white">{safeName}</h1>
-          </div>
-          {safeShortDescription && (
-            <p className="text-blue-200/70 text-sm sm:text-base max-w-2xl mx-auto">
-              {safeShortDescription}
-            </p>
-          )}
-          {/* Platform & Categories */}
-          <div className="flex flex-wrap justify-center gap-2 mt-4">
-            {platformInfo && (
-              <span className="px-2.5 py-1 rounded-full bg-green-500/10 border border-green-400/20 text-green-300 text-xs font-medium">
-                {platformInfo.icon} Available for {platformInfo.name}
-              </span>
-            )}
-            {safeCategories.length > 0 &&
-              safeCategories.map((category, idx) => (
-                <span
-                  key={idx}
-                  className="px-2.5 py-1 rounded-full bg-blue-500/10 border border-blue-400/20 text-blue-300 text-xs font-medium"
-                >
-                  {category}
-                </span>
-              ))}
-          </div>
-        </div>
-
-        {/* Agent Preview Tabs - Uses shared component */}
-        <AgentPreviewTabs
-          systemPrompt={agent.systemPrompt}
-          examplePhrases={agent.examplePhrases}
-          provider={agent.provider}
-          model={agent.model}
-          assets={agent.assets}
-          toolIds={agent.toolIds}
-          browserProfile={agent.browserProfile}
-          terminalProfile={agent.terminalProfile}
-          desktopAppProfile={agent.desktopAppProfile}
-        />
-
-        {/* Footer info */}
-        <div className="mt-6 pt-4 border-t border-blue-400/10 text-center">
-          <p className="text-xs text-blue-200/50">
-            Published{' '}
-            {new Date(agent.uploadedAt).toLocaleDateString('en-US', {
-              year: 'numeric',
-              month: 'long',
-              day: 'numeric',
-            })}
-            {agent.version && ` • Version ${agent.version}`}
-          </p>
-        </div>
-      </main>
-
-      {/* Fixed Security Warning - Always visible at bottom */}
-      <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-yellow-500/30 bg-yellow-900/95 backdrop-blur-sm p-3 sm:p-4">
+      {/* Fixed Security Warning */}
+      <div className="flex-shrink-0 z-30 border-t border-yellow-500/30 bg-yellow-900/95 backdrop-blur-sm p-3 sm:p-4">
         <div className="mx-auto max-w-4xl flex items-center gap-3">
           <svg
             className="h-5 w-5 text-yellow-400 flex-shrink-0"
@@ -252,6 +192,58 @@ export function AgentPage() {
           </p>
         </div>
       </div>
+
+      {/* Main Scrollable Content Area */}
+      <div className="flex-grow overflow-y-auto relative">
+        <main className="relative z-10 mx-auto max-w-4xl w-full px-4 py-6 sm:py-8">
+          {/* Agent header */}
+          <div className="text-center mb-6">
+            <div className="flex items-center justify-center gap-3 sm:gap-4 mb-3">
+              <div className="w-10 h-10 sm:w-14 sm:h-14 bg-gradient-to-br from-blue-500/20 to-cyan-500/20 rounded-lg sm:rounded-xl flex items-center justify-center border border-blue-400/20 flex-shrink-0">
+                <Bot className="h-5 w-5 sm:h-7 sm:w-7 text-cyan-400" />
+              </div>
+              <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-white">{safeName}</h1>
+            </div>
+            {safeShortDescription && (
+              <p className="text-blue-200/70 text-sm sm:text-base max-w-2xl mx-auto">
+                {safeShortDescription}
+              </p>
+            )}
+            {/* Platform & Categories */}
+            <div className="flex flex-wrap justify-center gap-2 mt-4">
+              {platformInfo && (
+                <span className="px-2.5 py-1 rounded-full bg-green-500/10 border border-green-400/20 text-green-300 text-xs font-medium">
+                  {platformInfo.icon} Available for {platformInfo.name}
+                </span>
+              )}
+              {safeCategories.length > 0 &&
+                safeCategories.map((category, idx) => (
+                  <span
+                    key={idx}
+                    className="px-2.5 py-1 rounded-full bg-blue-500/10 border border-blue-400/20 text-blue-300 text-xs font-medium"
+                  >
+                    {category}
+                  </span>
+                ))}
+            </div>
+          </div>
+
+          {/* Agent Preview Tabs - Uses shared component */}
+          <AgentPreviewTabs
+            systemPrompt={agent.systemPrompt}
+            examplePhrases={agent.examplePhrases}
+            provider={agent.provider}
+            model={agent.model}
+            assets={agent.assets}
+            toolIds={agent.toolIds}
+            browserProfile={agent.browserProfile}
+            terminalProfile={agent.terminalProfile}
+            desktopAppProfile={agent.desktopAppProfile}
+          />
+        </main>
+      </div>
+
+      <Footer/>
     </div>
   );
 }

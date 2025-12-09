@@ -59,13 +59,13 @@ export class SessionManager {
     }
 
     // Auto-start default desktop stream
-    try {
-      await this.desktopService.ensureDefaultDesktopStream(agentId, sessionId, {
-        alwaysOn: true,
-      });
-    } catch (error) {
-      console.warn(`⚠️ [SessionManager] Failed to auto-start desktop stream:`, error);
-    }
+    // try {
+    //   await this.desktopService.ensureDefaultDesktopStream(agentId, sessionId, {
+    //     alwaysOn: true,
+    //   });
+    // } catch (error) {
+    //   console.warn(`⚠️ [SessionManager] Failed to auto-start desktop stream:`, error);
+    // }
 
     console.log(`✅ [SessionManager] Session initialized at: ${sessionPath}`);
 

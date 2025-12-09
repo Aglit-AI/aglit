@@ -531,7 +531,7 @@ export class DesktopService {
         label,
         streamType: 'desktop',
         captureTarget: { type: 'display', displayId: primaryDisplay.id },
-        alwaysOn: options?.alwaysOn ?? true,
+        alwaysOn: options?.alwaysOn ?? false,
       });
       return streamId;
     } catch (error) {
