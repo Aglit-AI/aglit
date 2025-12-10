@@ -175,6 +175,8 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         agentId,
         executionTime,
         success: true,
+        structuredResponse,
+        returnValue: jsResult.returnValue,
         annotation: {
           type: 'execute_javascript',
           label: 'JavaScript',

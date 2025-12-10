@@ -168,6 +168,9 @@ importers:
       '@xterm/xterm':
         specifier: ^5.5.0
         version: 5.5.0
+      acorn:
+        specifier: ^8.15.0
+        version: 8.15.0
       adm-zip:
         specifier: ^0.5.16
         version: 0.5.16

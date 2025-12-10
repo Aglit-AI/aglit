@@ -69,6 +69,12 @@ import {
   getRemoteUserAuthHeaders,
 } from '../config/api';
 import { getSigningHeaders } from '../utils/requestSigning';
+import {
+  decryptPayloadForSession,
+  encryptPayloadForSession,
+  isEncryptedEnvelope,
+  type EncryptedPayloadEnvelope,
+} from '../utils/requestEncryption';
 
 // ============================================================================
 // Types
@@ -234,6 +240,36 @@ const buildUrlForContext = (context: ChatContext, path: string): string => {
   return `${baseUrl}${prefixedPath}`;
 };
 
+const parseResponsePayload = async (
+  response: Response,
+  remoteSessionId: string | null
+): Promise<any> => {
+  const contentType = response.headers.get('content-type') ?? '';
+  const rawText = await response.text();
+
+  if (!contentType.includes('application/json')) {
+    return rawText;
+  }
+
+  if (!rawText || rawText.trim().length === 0) {
+    return null;
+  }
+
+  let parsed: any;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (error) {
+    console.error('[ChatAPI] Failed to parse JSON response:', error, rawText);
+    throw new Error('Invalid JSON response received from server');
+  }
+
+  if (remoteSessionId && isEncryptedEnvelope(parsed)) {
+    return await decryptPayloadForSession(remoteSessionId, parsed as EncryptedPayloadEnvelope);
+  }
+
+  return parsed;
+};
+
 const buildHeaders = async (
   context: ChatContext,
   _path: string, // Reserved for path-specific header logic
@@ -284,6 +320,10 @@ const buildHeaders = async (
     }
   }
 
+  if (body && (body as Partial<EncryptedPayloadEnvelope>)._aglitEncrypted === true) {
+    headers['X-Aglit-Encrypted'] = '1';
+  }
+
   return headers;
 };
 
@@ -310,38 +350,43 @@ const makeRequest = async <T>(
     }
   }
 
-  // Use REST
-  const headers = await buildHeaders(context, path, method, body);
+  const remoteSessionId = getRemoteSessionId();
+
+  let payload: any = body;
+  if (payload === null || payload === undefined) {
+    payload = undefined;
+  }
+
+  if (remoteSessionId && payload !== undefined) {
+    payload = await encryptPayloadForSession(remoteSessionId, payload);
+  }
+
+  const headers = await buildHeaders(context, path, method, payload);
   const url = buildUrlForContext(context, path);
 
   const response = await fetch(url, {
     method,
     headers,
-    body: body ? JSON.stringify(body) : undefined,
+    body: payload !== undefined ? JSON.stringify(payload) : undefined,
     credentials: 'include',
   });
 
-  if (!response.ok) {
-    let errorBody: any;
-    try {
-      errorBody = await response.json();
-    } catch {
-      errorBody = await response.text().catch(() => null);
-    }
+  const parsedBody = await parseResponsePayload(response, remoteSessionId);
 
+  if (!response.ok) {
     const errorMessage =
-      errorBody?.error?.message ||
-      errorBody?.error ||
-      (typeof errorBody === 'string' ? errorBody : null) ||
+      parsedBody?.error?.message ||
+      parsedBody?.error ||
+      (typeof parsedBody === 'string' ? parsedBody : null) ||
       `HTTP ${response.status} ${response.statusText}`;
 
     const error = new Error(errorMessage);
     (error as any).status = response.status;
-    (error as any).body = errorBody;
+    (error as any).body = parsedBody;
     throw error;
   }
 
-  return response.json();
+  return parsedBody as T;
 };
 
 // ============================================================================

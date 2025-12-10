@@ -13,6 +13,7 @@ import {
   AgentVersionDelta,
   AgentVersionHistory,
   CallToolResult,
+  ALWAYS_ENABLED_TOOL_IDS,
   isFinalizationTool,
   JSONRPCResponse,
   VersionChange,
@@ -40,12 +41,12 @@ import {
 } from './tool-approval-service';
 
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
+import { PushNotificationService } from '../remote/push-notification-service';
 import type {
   PersistedStreamSnapshot,
   RemoteAccessService,
   StreamSnapshotUpdates,
 } from '../remote/remote-access-service';
-import { PushNotificationService } from '../remote/push-notification-service';
 import { SystemSettingsService } from '../system-settings-service';
 import { UserInformationService } from '../user/user-information-service';
 import { DefaultAgentService } from './default-agent-service';
@@ -1052,9 +1053,10 @@ export class AgentManagementService {
         ...ephemeral,
         toolIdToAgentSpecificToolContext: ephemeral.toolIdToAgentSpecificToolContext || {},
       };
-      return this.applyReasonRequirementToSystemPrompt(
+      const hydrated = await this.applyReasonRequirementToSystemPrompt(
         await this.hydrateRootAgentTools(agentWithContext)
       );
+      return this.ensureAlwaysEnabledTools(hydrated);
     }
 
     // Check for user-specific overrides (also covers default agents that were updated)
@@ -1067,9 +1069,10 @@ export class AgentManagementService {
         ...persistedAgent,
         toolIdToAgentSpecificToolContext: persistedAgent.toolIdToAgentSpecificToolContext || {},
       };
-      return this.applyReasonRequirementToSystemPrompt(
+      const hydrated = await this.applyReasonRequirementToSystemPrompt(
         await this.hydrateRootAgentTools(agentWithContext)
       );
+      return this.ensureAlwaysEnabledTools(hydrated);
     }
     const defaultAgent = this.getDefaultAgent(agentId);
     if (defaultAgent) {
@@ -1082,7 +1085,10 @@ export class AgentManagementService {
         ...defaultAgent,
         toolIdToAgentSpecificToolContext: defaultAgent.toolIdToAgentSpecificToolContext || {},
       };
-      return this.applyReasonRequirementToSystemPrompt(await this.hydrateRootAgentTools(agent));
+      const hydrated = await this.applyReasonRequirementToSystemPrompt(
+        await this.hydrateRootAgentTools(agent)
+      );
+      return this.ensureAlwaysEnabledTools(hydrated);
     }
     return null;
   }
@@ -1154,7 +1160,8 @@ export class AgentManagementService {
         ...agentVersion,
         toolIdToAgentSpecificToolContext: agentVersion.toolIdToAgentSpecificToolContext || {},
       };
-      return this.hydrateRootAgentTools(agent);
+      const hydrated = await this.hydrateRootAgentTools(agent);
+      return this.ensureAlwaysEnabledTools(hydrated);
     }
 
     // Fallback to latest version if specific version not found
@@ -1176,7 +1183,8 @@ export class AgentManagementService {
       ...latestVersion,
       toolIdToAgentSpecificToolContext: latestVersion.toolIdToAgentSpecificToolContext || {},
     };
-    return this.hydrateRootAgentTools(agent);
+    const hydrated = await this.hydrateRootAgentTools(agent);
+    return this.ensureAlwaysEnabledTools(hydrated);
   }
 
   private async hydrateRootAgentTools(agent: AgentConfig): Promise<AgentConfig> {
@@ -1223,6 +1231,27 @@ export class AgentManagementService {
       console.warn('[AgentManagement] Failed to hydrate root-agent tool list:', error);
       return agentWithExampleTags;
     }
+  }
+
+  private ensureAlwaysEnabledTools(agent: AgentConfig): AgentConfig {
+    const toolIds = Array.isArray(agent.toolIds) ? [...agent.toolIds] : [];
+    let changed = false;
+
+    for (const toolId of ALWAYS_ENABLED_TOOL_IDS) {
+      if (!toolIds.includes(toolId as ToolId)) {
+        toolIds.push(toolId as ToolId);
+        changed = true;
+      }
+    }
+
+    if (!changed) {
+      return agent;
+    }
+
+    return {
+      ...agent,
+      toolIds,
+    };
   }
 
   private applyRootAgentExampleTagFallbacks(agent: AgentConfig): AgentConfig {
@@ -3549,7 +3578,7 @@ export class AgentManagementService {
    * @param agentId - Agent identifier
    * @param agentName - Agent display name
    * @param sessionId - Session identifier
-   * @param finalMessage - The final message from finalize_task tool (notification body)
+   * @param finalMessage - The final message from finalize_message tool (notification body)
    * @param initialUserMessage - The first user message in the session (for notification title)
    */
   public async sendSessionCompletedPushNotification(

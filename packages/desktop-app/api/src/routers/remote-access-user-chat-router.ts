@@ -1,3 +1,4 @@
+import type { Buffer } from 'node:buffer';
 import type {
   ActiveSessionSnapshot,
   RemoteClientSession,
@@ -32,6 +33,7 @@ import {
   setActiveSessionsChangeCallback,
 } from '../services/chat/chat-orchestrator-service.js';
 import { RemoteAccessChatPageService } from './remote-access-chat-page-service.js';
+import type { EncryptedPayloadEnvelope } from '../services/remote/remote-session-service.js';
 
 const AUTH_ROUTE = '/chats/auth';
 const HEADER_REMOTE_SESSION = 'x-aglit-remote-session';
@@ -39,6 +41,8 @@ const HEADER_CLIENT_INSTANCE = 'x-aglit-client-instance';
 const HEADER_DEVICE_LABEL = 'x-aglit-device-label';
 const HEADER_REQUEST_NONCE = 'x-aglit-request-nonce';
 const HEADER_REQUEST_SIGNATURE = 'x-aglit-request-signature';
+const ENCRYPTED_RESPONSE_HEADER = 'x-aglit-encrypted';
+const RESPONSE_ENCRYPTION_FLAG = Symbol('aglitResponseEncryption');
 
 const isTruthyQueryValue = (value: unknown): boolean => {
   if (typeof value === 'string') {
@@ -98,6 +102,52 @@ interface SignatureInfo {
   timestamp: string | null;
   source: 'header' | 'query' | null;
 }
+
+const wrapResponseEncryption = (
+  res: Response,
+  encryptionKey: Buffer,
+  sessionService: RemoteSessionService
+): void => {
+  if ((res as any)[RESPONSE_ENCRYPTION_FLAG]) {
+    return;
+  }
+
+  const originalJson = res.json.bind(res);
+  res.json = (body: any) => {
+    const encrypted = sessionService.encryptPayloadWithKey(encryptionKey, body);
+    res.setHeader(ENCRYPTED_RESPONSE_HEADER, '1');
+    return originalJson(encrypted);
+  };
+
+  (res as any)[RESPONSE_ENCRYPTION_FLAG] = true;
+};
+
+const decryptRequestBodyIfNeeded = (
+  req: RemoteAccessRequest,
+  res: Response,
+  encryptionKey: Buffer,
+  sessionService: RemoteSessionService
+): boolean => {
+  const payload = req.body as EncryptedPayloadEnvelope | undefined;
+  if (!sessionService.isEncryptedEnvelope(payload)) {
+    return true;
+  }
+
+  try {
+    const decrypted = sessionService.decryptPayloadWithKey(encryptionKey, payload);
+    req.body = decrypted;
+    return true;
+  } catch (error) {
+    console.error('❌ [UserChat] Failed to decrypt request payload:', error);
+    res.status(400).json({
+      authenticated: false,
+      requiresTwoFactor: true,
+      reason: 'invalid_signature',
+      message: 'Encrypted payload could not be decrypted.',
+    });
+    return false;
+  }
+};
 
 /**
  * Extract signature info from either headers or URL query params.
@@ -349,6 +399,31 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         }
       }
 
+      try {
+        const encryptionContext = await remoteSessionService.getEncryptionContext(
+          session.sessionId
+        );
+        remoteReq.encryptionKey = encryptionContext.key;
+        remoteReq.encryptionKeyAlgorithm = encryptionContext.algorithm;
+        wrapResponseEncryption(response, encryptionContext.key, remoteSessionService);
+        const decrypted = decryptRequestBodyIfNeeded(
+          remoteReq,
+          response,
+          encryptionContext.key,
+          remoteSessionService
+        );
+        if (!decrypted) {
+          return;
+        }
+      } catch (error) {
+        console.error('❌ [UserChat] Missing encryption keys for session:', error);
+        return response.status(401).json({
+          authenticated: false,
+          requiresTwoFactor: true,
+          reason: 'no_encryption_key',
+        });
+      }
+
       return next();
     }
 
@@ -436,6 +511,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           clientInstanceId?: string;
           /** Base64-encoded Ed25519 public key (SPKI DER format) for request signing */
           signingPublicKey?: string;
+          /** Base64-encoded public key for encryption (ECDH P-256 SPKI DER format) */
+          encryptionPublicKey?: string;
         };
 
         const rawChallengeId = typeof body.challengeId === 'string' ? body.challengeId.trim() : '';
@@ -458,6 +535,17 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           });
         }
 
+        const rawEncryptionPublicKey =
+          typeof body.encryptionPublicKey === 'string' ? body.encryptionPublicKey.trim() : '';
+        if (!rawEncryptionPublicKey) {
+          return response.status(400).json({
+            authenticated: false,
+            requiresTwoFactor: true,
+            reason: 'encryption_key_missing',
+            message: 'encryptionPublicKey is required',
+          });
+        }
+
         const remoteSessionService = container.resolve(RemoteSessionService);
         const clientIp = getClientIpAddress(req as Request);
 
@@ -473,6 +561,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           ipAddress: clientIp,
           signingPublicKey: rawSigningPublicKey,
           signingKeyAlgorithm: rawSigningPublicKey ? 'Ed25519' : undefined,
+          encryptionPublicKey: rawEncryptionPublicKey,
+          encryptionKeyAlgorithm: 'ECDH-P256',
         });
 
         if (verification.success && verification.sessionToken && verification.session) {
@@ -491,6 +581,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             challenge: null,
             // Indicate if request signing is active for this session
             signingKeyRegistered: Boolean(verification.session.signingPublicKey),
+            encryptionKeyRegistered: Boolean(verification.session.encryptionPublicKey),
+            serverEncryptionPublicKey: verification.session.encryptionServerPublicKey,
           });
         }
 
@@ -830,6 +922,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
       const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
       const targetUrl = `http://localhost:${mainServerPort}/chats/${encodeURIComponent(sessionId)}/events/stream`;
+      const encryptionKey = req.encryptionKey ?? null;
+      const remoteSessionService = encryptionKey ? container.resolve(RemoteSessionService) : null;
 
       try {
         const response = await fetch(targetUrl, {
@@ -856,6 +950,9 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         res.setHeader('Cache-Control', 'no-cache');
         res.setHeader('Connection', 'keep-alive');
         res.setHeader('X-Accel-Buffering', 'no');
+        if (encryptionKey) {
+          res.setHeader(ENCRYPTED_RESPONSE_HEADER, '1');
+        }
         res.flushHeaders();
 
         const reader = response.body?.getReader();
@@ -864,6 +961,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         }
 
         const decoder = new TextDecoder();
+        let encryptedBuffer = '';
         const pump = async () => {
           try {
             while (true) {
@@ -873,7 +971,45 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
                 break;
               }
               const chunk = decoder.decode(value, { stream: true });
-              res.write(chunk);
+              if (!encryptionKey || !remoteSessionService) {
+                res.write(chunk);
+                continue;
+              }
+
+              encryptedBuffer += chunk;
+              const segments = encryptedBuffer.split('\n\n');
+              encryptedBuffer = segments.pop() || '';
+
+              for (const segment of segments) {
+                const lines = segment.split('\n');
+                let serialized = '';
+                let wroteEncrypted = false;
+                for (const line of lines) {
+                  if (line.startsWith('data: ')) {
+                    const payload = line.slice(6);
+                    try {
+                      const parsed = JSON.parse(payload);
+                      const encryptedPayload = remoteSessionService.encryptPayloadWithKey(
+                        encryptionKey,
+                        parsed
+                      );
+                      serialized += `data: ${JSON.stringify(encryptedPayload)}\n`;
+                      wroteEncrypted = true;
+                    } catch (error) {
+                      console.warn('⚠️ [UserChat] Failed to encrypt SSE payload, forwarding raw:', error);
+                      serialized += `${line}\n`;
+                    }
+                  } else {
+                    serialized += `${line}\n`;
+                  }
+                }
+                res.write(`${serialized}\n`);
+                if (!wroteEncrypted) {
+                  res.write('\n');
+                } else {
+                  res.write('\n');
+                }
+              }
             }
           } catch (error) {
             console.warn('⚠️ [UserChat] Session events stream proxy error:', error);
@@ -1110,29 +1246,38 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       return sessions;
     };
 
-    safeWrite(
-      `data: ${JSON.stringify({
-        type: 'sessions',
-        sessions: formatSessions(getActiveProviderInvocations()),
-      })}\n\n`
-    );
+    const remoteSessionService = container.resolve(RemoteSessionService);
+    const encryptionKey = req.encryptionKey ?? null;
+    if (encryptionKey) {
+      res.setHeader(ENCRYPTED_RESPONSE_HEADER, '1');
+    }
+
+    const serializeEvent = (payload: any) => {
+      if (!encryptionKey) {
+        return payload;
+      }
+      return remoteSessionService.encryptPayloadWithKey(encryptionKey, payload);
+    };
+
+    const initialPayload = serializeEvent({
+      type: 'sessions',
+      sessions: formatSessions(getActiveProviderInvocations()),
+    });
+
+    safeWrite(`data: ${JSON.stringify(initialPayload)}\n\n`);
 
     const subscriber = (sessions: ActiveSessionSnapshot[], reason: ActiveSessionsChangeReason) => {
-      if (
-        !safeWrite(
-          `data: ${JSON.stringify({ type: 'sessions', sessions: formatSessions(sessions) })}\n\n`
-        )
-      ) {
+      const sessionsPayload = serializeEvent({ type: 'sessions', sessions: formatSessions(sessions) });
+      if (!safeWrite(`data: ${JSON.stringify(sessionsPayload)}\n\n`)) {
         return;
       }
 
       if (reason !== 'session-refresh') {
-        safeWrite(
-          `data: ${JSON.stringify({
-            type: 'history_refresh',
-            reason,
-          })}\n\n`
-        );
+        const refreshPayload = serializeEvent({
+          type: 'history_refresh',
+          reason,
+        });
+        safeWrite(`data: ${JSON.stringify(refreshPayload)}\n\n`);
       }
     };
 

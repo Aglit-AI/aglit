@@ -23,6 +23,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
+import type { RemoteAccessRequest } from './middleware/remote-api-access-security-middleware.js';
 import { userChatSecurity } from './middleware/remote-api-access-security-middleware.js';
 import { createRemoteAccessPublicChatRouters } from './routers/remote-access-public-chat-router.js';
 import {
@@ -40,6 +41,7 @@ import {
   PUBLIC_CHAT_SESSION_COOKIE,
   RemoteAccessService,
 } from './services/remote/remote-access-service.js';
+import { RemoteSessionService } from './services/remote/remote-session-service.js';
 import { SystemSettingsService } from './services/system-settings-service.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
 
@@ -1181,19 +1183,41 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         method: 'GET',
       });
 
+      if (!response.ok) {
+        const errorBody = await response.text();
+        return res.status(response.status).json({
+          error: 'asset_proxy_error',
+          message: errorBody || `Upstream error ${response.status}`,
+        });
+      }
+
+      const arrayBuffer = await response.arrayBuffer();
+      const buffer = Buffer.from(arrayBuffer);
+      const remoteReq = req as RemoteAccessRequest;
+      if (remoteReq.encryptionKey) {
+        const remoteSessionService = container.resolve(RemoteSessionService);
+        const contentType = response.headers.get('content-type') || 'application/octet-stream';
+        const cacheControl = response.headers.get('cache-control') || 'private, max-age=60';
+        const filename = segments.length > 0 ? segments[segments.length - 1] : 'asset.bin';
+        const envelope = remoteSessionService.encryptBinaryPayload(
+          remoteReq.encryptionKey,
+          buffer,
+          {
+            contentType,
+            cacheControl,
+            filename,
+          }
+        );
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('X-Aglit-Encrypted', '1');
+        return res.status(response.status).json(envelope);
+      }
+
       res.status(response.status);
       response.headers.forEach((value, key) => {
         res.setHeader(key, value);
       });
-
-      if (!response.ok) {
-        const errorBody = await response.text();
-        res.send(errorBody);
-        return;
-      }
-
-      const arrayBuffer = await response.arrayBuffer();
-      res.end(Buffer.from(arrayBuffer));
+      res.end(buffer);
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to proxy session asset request:', error);
       res.status(500).json({

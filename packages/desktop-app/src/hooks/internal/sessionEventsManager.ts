@@ -1,6 +1,12 @@
 import { chatAPI } from '../../api/chat-api';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import analyticsService from '../../analytics';
+import { getRemoteSessionId } from '../../config/api';
+import {
+  decryptPayloadForSession,
+  isEncryptedEnvelope,
+  type EncryptedPayloadEnvelope,
+} from '../../utils/requestEncryption';
 
 const shouldEnableSessionEventsDebugLogging = (): boolean => {
   if (typeof window !== 'undefined') {
@@ -477,6 +483,10 @@ class SessionEventsManager {
           throw new Error(`Failed to connect to session events stream: ${response.status}`);
         }
 
+        const remoteSessionId = getRemoteSessionId();
+        const isEncryptedStream =
+          response.headers.get('x-aglit-encrypted') === '1' && !!remoteSessionId;
+
         // Successfully connected - reset retry state
         if (store) {
           store.retryAttempt = 0;
@@ -524,7 +534,13 @@ class SessionEventsManager {
             }
 
             try {
-              const event = JSON.parse(payload);
+              let event = JSON.parse(payload);
+              if (isEncryptedStream && remoteSessionId && isEncryptedEnvelope(event)) {
+                event = await decryptPayloadForSession(
+                  remoteSessionId,
+                  event as EncryptedPayloadEnvelope
+                );
+              }
               eventCount++;
               if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
                 sessionEventsDebugLog(

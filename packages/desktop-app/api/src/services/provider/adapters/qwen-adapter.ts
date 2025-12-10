@@ -288,8 +288,7 @@ export class QwenAdapter implements ProviderAdapter {
 
     // Force MCP-only tool usage and stream-json output by default
     const toolsConfig = {
-      core: [],
-      allowed: [],
+      core: ['mcp'],
       exclude: [
         'shell',
         'run_shell_command',

@@ -1,6 +1,12 @@
 import { ActiveSessionSnapshot } from '@aglit-ai/types';
 
 import { chatAPI } from '../../api/chat-api';
+import { getRemoteSessionId } from '../../config/api';
+import {
+  decryptPayloadForSession,
+  isEncryptedEnvelope,
+  type EncryptedPayloadEnvelope,
+} from '../../utils/requestEncryption';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { sessionEventsManager } from './sessionEventsManager';
 
@@ -379,6 +385,10 @@ class SSESubscriptionManager {
           throw new Error(`Failed to connect to active sessions stream: ${response.status}`);
         }
 
+        const remoteSessionId = getRemoteSessionId();
+        const isEncryptedStream =
+          response.headers.get('x-aglit-encrypted') === '1' && !!remoteSessionId;
+
         debugLog('✅ [SSEManager] Connected via HTTP SSE');
         this.isConnecting = false;
         this.updateConnectionState('connected');
@@ -412,7 +422,13 @@ class SSESubscriptionManager {
             }
 
             try {
-              const event = JSON.parse(payload);
+              let event = JSON.parse(payload);
+              if (isEncryptedStream && remoteSessionId && isEncryptedEnvelope(event)) {
+                event = await decryptPayloadForSession(
+                  remoteSessionId,
+                  event as EncryptedPayloadEnvelope
+                );
+              }
               if (event.type === 'sessions' && Array.isArray(event.sessions)) {
                 this.updateSessions(event.sessions);
               } else if (event.type === 'history_refresh') {

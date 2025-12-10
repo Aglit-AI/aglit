@@ -459,7 +459,7 @@ export class PushNotificationService {
    * Send a session completed notification
    *
    * Title: "Aglit Assistant responded to "<user message>""
-   * Body: The final answer from finalize_task
+   * Body: The final answer from finalize_message
    */
   async sendSessionCompletedNotification(
     accessToken: string,

@@ -1,5 +1,6 @@
+import type { Buffer } from 'node:buffer';
 import { NextFunction, Response } from 'express';
-import { RemoteClientSession } from '@aglit-ai/types';
+import { EncryptionKeyAlgorithm, RemoteClientSession } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import { ApiKeyService } from '../services/auth/api-key-service.js';
@@ -23,6 +24,9 @@ export interface RemoteAccessRequest extends SubdomainRequest {
     id?: string;
   };
   remoteSession?: RemoteClientSession | null;
+  /** Derived symmetric key for encrypting/decrypting API payloads */
+  encryptionKey?: Buffer;
+  encryptionKeyAlgorithm?: EncryptionKeyAlgorithm | null;
 }
 
 /**

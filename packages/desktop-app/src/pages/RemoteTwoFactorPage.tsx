@@ -10,6 +10,10 @@ import {
   setRemoteSessionToken,
 } from '../config/api';
 import { generateKeyPair, isEd25519Supported, storeKeyPair } from '../utils/requestSigning';
+import {
+  generateEncryptionKeyPair,
+  storeEncryptionKeyPair,
+} from '../utils/requestEncryption';
 
 interface TwoFactorChallengePayload {
   challengeId: string;
@@ -279,6 +283,11 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
         const useExternalKey =
           typeof externalPublicKey === 'string' && externalPublicKey.length > 0;
 
+        let encryptionKeyPair: {
+          privateKey: CryptoKey;
+          publicKeyBase64: string;
+        } | null = null;
+
         if (!useExternalKey) {
           const ed25519Supported = await isEd25519Supported();
           if (ed25519Supported) {
@@ -294,6 +303,21 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
               '[RemoteTwoFactor] Ed25519 not supported in this browser, skipping request signing'
             );
           }
+        }
+
+        try {
+          encryptionKeyPair = await generateEncryptionKeyPair();
+        } catch (encryptionError) {
+          console.error('[RemoteTwoFactor] Failed to generate encryption keypair:', encryptionError);
+          setTwoFactorError('Unable to create encryption keys in this browser.');
+          setVerifyingTwoFactor(false);
+          return;
+        }
+
+        if (!encryptionKeyPair) {
+          setTwoFactorError('Encryption support is required to continue.');
+          setVerifyingTwoFactor(false);
+          return;
         }
 
         const headers: Record<string, string> = {
@@ -324,6 +348,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           deviceLabel: resolvedLabel,
           clientInstanceId,
           signingPublicKey,
+          encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
         };
 
         const response = await fetch(remoteChatAuthPath, {
@@ -350,6 +375,12 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
               ? payload.sessionId.trim()
               : null;
 
+          if (!payload.serverEncryptionPublicKey || typeof payload.serverEncryptionPublicKey !== 'string') {
+            setTwoFactorError('Server did not provide encryption key material.');
+            setVerifyingTwoFactor(false);
+            return;
+          }
+
           if (sessionToken) {
             setRemoteSessionToken(sessionToken);
           }
@@ -372,6 +403,27 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
             } catch (storeError) {
               // Non-fatal: session works, but requests won't be signed
               console.warn('[RemoteTwoFactor] Failed to store signing keypair:', storeError);
+            }
+          }
+
+          if (encryptionKeyPair && sessionId && payload.encryptionKeyRegistered) {
+            try {
+              const userEmail = 'remote-user';
+              await storeEncryptionKeyPair(
+                sessionId,
+                userEmail,
+                encryptionKeyPair.privateKey,
+                encryptionKeyPair.publicKeyBase64,
+                {
+                  serverPublicKeyBase64: payload.serverEncryptionPublicKey,
+                }
+              );
+              console.log(`[RemoteTwoFactor] Stored encryption keypair for session ${sessionId}`);
+            } catch (storeError) {
+              console.error('[RemoteTwoFactor] Failed to store encryption keypair:', storeError);
+              setTwoFactorError('Unable to store encryption keys for this session.');
+              setVerifyingTwoFactor(false);
+              return;
             }
           }
 

@@ -1,0 +1,263 @@
+import type { EncryptionKeyAlgorithm } from '@aglit-ai/types';
+
+const DB_NAME = 'aglit-request-encryption';
+const STORE_NAME = 'encryption-keys';
+const DB_VERSION = 1;
+const DEFAULT_ALGORITHM: EncryptionKeyAlgorithm = 'ECDH-P256';
+const ENCRYPTED_PAYLOAD_ALGORITHM = 'AES-256-GCM';
+const AES_GCM_NONCE_LENGTH = 12;
+
+interface StoredEncryptionEntry {
+  sessionId: string;
+  userEmail: string;
+  privateKey: CryptoKey;
+  publicKeyBase64: string;
+  serverPublicKeyBase64?: string | null;
+  algorithm: EncryptionKeyAlgorithm;
+  createdAt: string;
+}
+
+let cachedDb: IDBDatabase | null = null;
+const derivedKeyCache = new Map<string, CryptoKey>();
+
+async function openDatabase(): Promise<IDBDatabase> {
+  if (cachedDb) {
+    return cachedDb;
+  }
+
+  return await new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+
+    request.onerror = () => {
+      reject(new Error(`Failed to open encryption key DB: ${request.error?.message}`));
+    };
+
+    request.onupgradeneeded = event => {
+      const db = (event.target as IDBOpenDBRequest).result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME, { keyPath: 'sessionId' });
+      }
+    };
+
+    request.onsuccess = () => {
+      cachedDb = request.result;
+      cachedDb.onclose = () => {
+        cachedDb = null;
+      };
+      resolve(request.result);
+    };
+  });
+}
+
+export async function generateEncryptionKeyPair(): Promise<{
+  privateKey: CryptoKey;
+  publicKeyBase64: string;
+}> {
+  const keyPair = (await crypto.subtle.generateKey(
+    {
+      name: 'ECDH',
+      namedCurve: 'P-256',
+    },
+    false,
+    ['deriveKey', 'deriveBits']
+  )) as CryptoKeyPair;
+
+  const publicKeyBuffer = await crypto.subtle.exportKey('spki', keyPair.publicKey);
+  const publicKeyBase64 = arrayBufferToBase64(publicKeyBuffer);
+
+  return {
+    privateKey: keyPair.privateKey,
+    publicKeyBase64,
+  };
+}
+
+export async function storeEncryptionKeyPair(
+  sessionId: string,
+  userEmail: string,
+  privateKey: CryptoKey,
+  publicKeyBase64: string,
+  options: { serverPublicKeyBase64?: string | null } = {}
+): Promise<void> {
+  const db = await openDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE_NAME], 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    const entry: StoredEncryptionEntry = {
+      sessionId,
+      userEmail,
+      privateKey,
+      publicKeyBase64,
+      serverPublicKeyBase64: options.serverPublicKeyBase64 ?? null,
+      algorithm: DEFAULT_ALGORITHM,
+      createdAt: new Date().toISOString(),
+    };
+    const request = store.put(entry);
+    request.onerror = () => reject(request.error ?? new Error('Failed to store encryption keypair'));
+    request.onsuccess = () => resolve();
+  });
+}
+
+export async function setServerEncryptionPublicKey(
+  sessionId: string,
+  serverPublicKeyBase64: string
+): Promise<void> {
+  const db = await openDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE_NAME], 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    const getRequest = store.get(sessionId);
+
+    getRequest.onerror = () => reject(getRequest.error ?? new Error('Failed to load encryption key'));
+    getRequest.onsuccess = () => {
+      const entry = getRequest.result as StoredEncryptionEntry | undefined;
+      if (!entry) {
+        reject(new Error(`Encryption key entry not found for session ${sessionId}`));
+        return;
+      }
+      entry.serverPublicKeyBase64 = serverPublicKeyBase64;
+      const updateRequest = store.put(entry);
+      updateRequest.onerror = () =>
+        reject(updateRequest.error ?? new Error('Failed to update encryption key entry'));
+      updateRequest.onsuccess = () => resolve();
+    };
+  });
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64ToArrayBuffer(value: string): ArrayBuffer {
+  const binary = atob(value);
+  const length = binary.length;
+  const bytes = new Uint8Array(length);
+  for (let i = 0; i < length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+function base64ToUint8Array(value: string): Uint8Array {
+  return new Uint8Array(base64ToArrayBuffer(value));
+}
+
+interface LoadedEncryptionEntry extends StoredEncryptionEntry {}
+
+async function getStoredEntry(sessionId: string): Promise<LoadedEncryptionEntry | null> {
+  const db = await openDatabase();
+  const entry = await new Promise<StoredEncryptionEntry | undefined>((resolve, reject) => {
+    const tx = db.transaction([STORE_NAME], 'readonly');
+    const store = tx.objectStore(STORE_NAME);
+    const request = store.get(sessionId);
+    request.onerror = () => reject(request.error ?? new Error('Failed to read encryption key'));
+    request.onsuccess = () => resolve(request.result);
+  });
+  return entry ?? null;
+}
+
+async function getDerivedAesKey(sessionId: string): Promise<CryptoKey> {
+  const cached = derivedKeyCache.get(sessionId);
+  if (cached) {
+    return cached;
+  }
+
+  const entry = await getStoredEntry(sessionId);
+  if (!entry?.privateKey || !entry.serverPublicKeyBase64) {
+    throw new Error(`Encryption key material missing for session ${sessionId}`);
+  }
+
+  const serverPublicKey = await crypto.subtle.importKey(
+    'spki',
+    base64ToArrayBuffer(entry.serverPublicKeyBase64),
+    {
+      name: 'ECDH',
+      namedCurve: 'P-256',
+    },
+    false,
+    []
+  );
+
+  const sharedSecret = await crypto.subtle.deriveBits(
+    {
+      name: 'ECDH',
+      public: serverPublicKey,
+    },
+    entry.privateKey,
+    256
+  );
+
+  const hashedSecret = await crypto.subtle.digest('SHA-256', sharedSecret);
+  const aesKey = await crypto.subtle.importKey(
+    'raw',
+    hashedSecret,
+    { name: 'AES-GCM' },
+    false,
+    ['encrypt', 'decrypt']
+  );
+
+  derivedKeyCache.set(sessionId, aesKey);
+  return aesKey;
+}
+
+export interface EncryptedPayloadEnvelope {
+  _aglitEncrypted: true;
+  algorithm: typeof ENCRYPTED_PAYLOAD_ALGORITHM;
+  nonce: string;
+  ciphertext: string;
+}
+
+export async function encryptPayloadForSession(
+  sessionId: string,
+  payload: unknown
+): Promise<EncryptedPayloadEnvelope> {
+  const key = await getDerivedAesKey(sessionId);
+  const iv = crypto.getRandomValues(new Uint8Array(AES_GCM_NONCE_LENGTH));
+  const plaintext = new TextEncoder().encode(JSON.stringify(payload ?? {}));
+  const ciphertext = await crypto.subtle.encrypt(
+    {
+      name: 'AES-GCM',
+      iv,
+    },
+    key,
+    plaintext
+  );
+
+  return {
+    _aglitEncrypted: true,
+    algorithm: ENCRYPTED_PAYLOAD_ALGORITHM,
+    nonce: arrayBufferToBase64(iv.buffer),
+    ciphertext: arrayBufferToBase64(ciphertext),
+  };
+}
+
+export async function decryptPayloadForSession(
+  sessionId: string,
+  envelope: EncryptedPayloadEnvelope
+): Promise<any> {
+  const key = await getDerivedAesKey(sessionId);
+  const iv = base64ToUint8Array(envelope.nonce);
+  const ciphertext = base64ToArrayBuffer(envelope.ciphertext);
+  const plaintext = await crypto.subtle.decrypt(
+    {
+      name: 'AES-GCM',
+      iv,
+    },
+    key,
+    ciphertext
+  );
+  const decoded = new TextDecoder().decode(plaintext);
+  return JSON.parse(decoded);
+}
+
+export function isEncryptedEnvelope(payload: unknown): payload is EncryptedPayloadEnvelope {
+  if (!payload || typeof payload !== 'object') {
+    return false;
+  }
+  const envelope = payload as Partial<EncryptedPayloadEnvelope>;
+  return envelope._aglitEncrypted === true && envelope.algorithm === ENCRYPTED_PAYLOAD_ALGORITHM;
+}

@@ -1281,7 +1281,8 @@ export function emitEventToSession(
 
 export function killProcessBySessionId(
   sessionId: string | undefined,
-  signal: NodeJS.Signals = 'SIGTERM'
+  signal: NodeJS.Signals = 'SIGTERM',
+  options: { markUserCancelled?: boolean } = {}
 ): boolean {
   if (!sessionId) {
     return false;
@@ -1289,8 +1290,10 @@ export function killProcessBySessionId(
 
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
     if (entry.sessionId === sessionId) {
-      // Track this as a user-cancelled session so we don't send push notifications
-      markSessionAsUserCancelled(sessionId);
+      if (options.markUserCancelled !== false) {
+        // Track this as a user-cancelled session so we don't send push notifications
+        markSessionAsUserCancelled(sessionId);
+      }
       return killProviderInvocation(streamId, signal);
     }
   }

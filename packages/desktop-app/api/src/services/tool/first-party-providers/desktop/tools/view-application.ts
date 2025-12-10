@@ -181,6 +181,10 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
       } else {
         prioritizedWindows = this.prioritizeWindows(windows);
       }
+      if (targetWindowId === undefined && prioritizedWindows.length > 0) {
+        await this.ensureAppWindowStreams(context, appId, prioritizedWindows, appName);
+      }
+
       const sessionDirs =
         this.resolveSessionDirectories(context) ?? ensureDetachedSessionDirectories();
 
@@ -309,7 +313,14 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
       };
 
       // Annotate live streams
-      await this.annotateLiveStreams(context, appId, captures, prioritizedWindows, result);
+      await this.annotateLiveStreams(
+        context,
+        appId,
+        captures,
+        prioritizedWindows,
+        result,
+        targetWindowId === undefined
+      );
 
       const totalTime = performance.now() - totalStart;
 
@@ -865,7 +876,8 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
     appId: string,
     captures: Array<{ windowId: number; title: string; screenshot: WindowScreenshotCapture }>,
     prioritizedWindows: Array<{ id: number; title: string }>,
-    result: AppViewResult
+    result: AppViewResult,
+    annotateAllWindows: boolean
   ): Promise<void> {
     if (!context?.agentId || !context?.sessionId) return;
 
@@ -874,12 +886,36 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         '../../../../live-stream/live-stream-controller-service'
       );
       const streamControllerService = container.resolve(LiveStreamControllerService);
-      const windowsToAnnotate = captures.length > 0 ? captures : prioritizedWindows;
+      const windowsToAnnotate = new Map<string, string>();
 
-      for (const window of windowsToAnnotate) {
-        const windowId = 'windowId' in window ? window.windowId : window.id;
-        if (!windowId) continue;
+      const addWindow = (windowId: unknown, title: string | undefined) => {
+        if (windowId === null || windowId === undefined) {
+          return;
+        }
+        let normalized: string | null = null;
+        if (typeof windowId === 'number' && Number.isFinite(windowId)) {
+          normalized = String(Math.trunc(windowId));
+        } else if (typeof windowId === 'string' && windowId.trim().length > 0) {
+          normalized = windowId.trim();
+        }
+        if (!normalized || windowsToAnnotate.has(normalized)) {
+          return;
+        }
+        const label = title && title.trim().length > 0 ? title : `Window ${normalized}`;
+        windowsToAnnotate.set(normalized, label);
+      };
 
+      for (const window of captures) {
+        addWindow(window.windowId, window.title);
+      }
+
+      if (annotateAllWindows || windowsToAnnotate.size === 0) {
+        for (const window of prioritizedWindows) {
+          addWindow(window.id, window.title);
+        }
+      }
+
+      for (const [windowId, title] of windowsToAnnotate) {
         const appStreamId = deriveDesktopStreamId(context.sessionId, {
           appId,
           windowId,
@@ -891,12 +927,63 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
           streamId: appStreamId,
           streamType: 'app',
           toolResult: {
-            _meta: { ...result, windowTitle: window.title },
+            _meta: { ...result, windowTitle: title },
           },
         });
       }
     } catch (error: any) {
       console.warn(`⚠️ [DesktopView] Failed to annotate live stream:`, error?.message || error);
+    }
+  }
+
+  private async ensureAppWindowStreams(
+    context: ToolExecutionContext | undefined,
+    appId: string,
+    windows: Array<{ id: number; title: string; ownerName?: string }>,
+    appName?: string | null
+  ): Promise<void> {
+    if (!context?.agentId || !context?.sessionId) {
+      return;
+    }
+
+    const seen = new Set<string>();
+    for (const window of windows) {
+      if (typeof window.id !== 'number' || !Number.isFinite(window.id)) {
+        continue;
+      }
+      const normalizedId = Math.trunc(window.id);
+      const key = normalizedId.toString();
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+
+      try {
+        const streamId = deriveDesktopStreamId(context.sessionId, {
+          appId,
+          windowId: normalizedId,
+        });
+        const label = formatAppStreamLabel(appName, window.title, appId);
+        await this.desktopService.ensureDesktopStreamStarted({
+          agentId: context.agentId,
+          sessionId: context.sessionId,
+          streamId,
+          label,
+          streamType: 'app',
+          captureTarget: {
+            type: 'app',
+            appId,
+            windowId: normalizedId,
+            appName: appName ?? appId,
+            windowName: window.title,
+          },
+        });
+      } catch (error: any) {
+        console.warn(
+          `⚠️ [DesktopView] Failed to ensure stream for window ${window.id}:`,
+          error?.message || error
+        );
+      }
     }
   }
 

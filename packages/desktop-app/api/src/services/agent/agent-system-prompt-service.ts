@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 // Shared finalize tool description
-const FINALIZE_TASK_DESCRIPTION =
+const FINALIZE_MESSAGE_DESCRIPTION =
   "Call p1_system_finalize_message to submit your evaluation, optionally rewrite the agent's memory, and surface 1-6 actionable follow-up suggestions via followUpSuggestions. Provide a concise summary, any structured feedback, a memory rewrite (<=5KB) highlighting reusable context, and the follow-up options the user should consider once the session closes.";
 
 // Shared memory guideline description
@@ -225,9 +225,9 @@ export function buildSystemPromptWithAssets(
   parts.push(todoListGuidance);
   parts.push(sessionCompletionGuidance);
 
-  // If evaluation is enabled, add the finalize_task tool description to the system prompt
+  // If evaluation is enabled, add the finalize_message tool description to the system prompt
   if (hasEvaluationEnabled) {
-    parts.push(`Evaluation Tool Instructions:\n${FINALIZE_TASK_DESCRIPTION}`);
+    parts.push(`Evaluation Tool Instructions:\n${FINALIZE_MESSAGE_DESCRIPTION}`);
   }
 
   // Memory guidelines are always included when the agent allows memory rewrites
