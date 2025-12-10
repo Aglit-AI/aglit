@@ -1,5 +1,6 @@
 import { autoUpdater } from 'electron-updater';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { app, dialog, shell, BrowserWindow, session } from 'electron';
 import { EventEmitter } from 'events';
@@ -25,6 +26,8 @@ export class AutoUpdaterService extends EventEmitter {
   private updateDownloaded = false;
   private isChecking = false;
   private autoUpdaterEnabled = false;
+  private autoUpdaterEventsRegistered = false;
+  private autoInstallAfterDownload = false;
   private readonly GITHUB_REPO_URL =
     process.env.GITHUB_REPO_URL || 'https://github.com/Aglit-AI/desktop-app-release/releases';
 
@@ -43,6 +46,17 @@ export class AutoUpdaterService extends EventEmitter {
     autoUpdater.autoInstallOnAppQuit = true;
 
     const runningInDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
+    this.autoInstallAfterDownload = this.shouldAutoInstallAfterDownload(runningInDev);
+    const customFeedUrl =
+      process.env.AGLIT_UPDATE_FEED_URL ||
+      process.env.AGLIT_DEV_UPDATE_FEED_URL ||
+      process.env.AGLIT_LOCAL_UPDATE_URL;
+
+    if (customFeedUrl && this.configureCustomFeed(customFeedUrl, runningInDev)) {
+      this.registerAutoUpdaterEvents();
+      return;
+    }
+
     if (runningInDev) {
       autoUpdater.updateConfigPath = null;
       console.log('🔧 Auto-updater disabled in development / unpacked mode');
@@ -59,6 +73,63 @@ export class AutoUpdaterService extends EventEmitter {
 
     autoUpdater.updateConfigPath = updateConfigPath;
     this.autoUpdaterEnabled = true;
+    this.registerAutoUpdaterEvents();
+  }
+
+  private configureCustomFeed(feedUrl: string, runningInDev: boolean): boolean {
+    const trimmedUrl = feedUrl.trim();
+    if (!trimmedUrl) {
+      console.warn('⚠️ Custom auto-update feed URL is empty, skipping override.');
+      return false;
+    }
+
+    try {
+      // Validate URL - throws if invalid
+      new URL(trimmedUrl);
+    } catch (error) {
+      console.error('⚠️ Invalid custom auto-update feed URL:', error);
+      return false;
+    }
+
+    const normalizedUrl = trimmedUrl.replace(/\/+$/, '');
+    const channel = process.env.AGLIT_UPDATE_CHANNEL || 'latest';
+
+    try {
+      if (runningInDev) {
+        const devConfigPath = this.writeDevUpdateConfig(normalizedUrl, channel);
+        if (devConfigPath) {
+          autoUpdater.forceDevUpdateConfig = true;
+          autoUpdater.updateConfigPath = devConfigPath;
+        } else {
+          autoUpdater.forceDevUpdateConfig = false;
+          autoUpdater.updateConfigPath = null;
+        }
+        this.autoInstallAfterDownload = this.shouldAutoInstallAfterDownload(runningInDev);
+      } else {
+        autoUpdater.forceDevUpdateConfig = false;
+        autoUpdater.updateConfigPath = null;
+      }
+
+      autoUpdater.setFeedURL({
+        provider: 'generic',
+        url: normalizedUrl,
+        channel,
+      });
+
+      this.autoUpdaterEnabled = true;
+      console.log(`🔧 Auto-updater using custom feed ${normalizedUrl} (channel: ${channel})`);
+      return true;
+    } catch (error) {
+      console.error('❌ Failed to configure custom auto-update feed:', error);
+      return false;
+    }
+  }
+
+  private registerAutoUpdaterEvents(): void {
+    if (this.autoUpdaterEventsRegistered) {
+      return;
+    }
+    this.autoUpdaterEventsRegistered = true;
 
     // Events
     autoUpdater.on('checking-for-update', () => {
@@ -113,6 +184,17 @@ export class AutoUpdaterService extends EventEmitter {
         version: info.version,
         releaseNotes: info.releaseNotes,
       });
+
+      if (this.autoInstallAfterDownload) {
+        console.log('⚡ Auto-install flag enabled; installing update automatically...');
+        setTimeout(() => {
+          try {
+            this.installUpdate();
+          } catch (error) {
+            console.error('❌ Auto-install after download failed:', error);
+          }
+        }, 1500);
+      }
     });
   }
 
@@ -162,6 +244,7 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     console.log('🚀 Installing update and restarting...');
+    const runningInDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
 
     // Don't clear cache synchronously before quit - it can block the quit process
     // especially session.defaultSession.clearCache() which is async.
@@ -177,6 +260,14 @@ export class AutoUpdaterService extends EventEmitter {
     // This handles edge cases on macOS where quitAndInstall may silently fail.
     setTimeout(() => {
       console.warn('⚠️ quitAndInstall did not exit app after 5s, forcing quit...');
+      if (runningInDev) {
+        try {
+          console.log('🔁 [AutoUpdater] Relaunching dev build after forced quit');
+          app.relaunch();
+        } catch (error) {
+          console.warn('⚠️ [AutoUpdater] Failed to relaunch dev build:', error);
+        }
+      }
       app.exit(0);
     }, 5000);
   }
@@ -347,5 +438,31 @@ export class AutoUpdaterService extends EventEmitter {
       },
       4 * 60 * 60 * 1000
     );
+  }
+
+  private writeDevUpdateConfig(url: string, channel: string): string | null {
+    try {
+      const baseDir =
+        app?.getPath('userData') || path.join(os.tmpdir(), '@aglit-ai', 'desktop-app');
+      fs.mkdirSync(baseDir, { recursive: true });
+      const configPath = path.join(baseDir, 'dev-app-update.yml');
+      const yaml = `provider: generic\nurl: ${url}\nchannel: ${channel}\n`;
+      fs.writeFileSync(configPath, yaml, 'utf8');
+      return configPath;
+    } catch (error) {
+      console.warn('⚠️ Failed to write dev auto-update config file:', error);
+      return null;
+    }
+  }
+
+  private shouldAutoInstallAfterDownload(runningInDev: boolean): boolean {
+    const raw = (process.env.AGLIT_AUTO_INSTALL_UPDATES || '').trim().toLowerCase();
+    if (raw === '1' || raw === 'true' || raw === 'yes') {
+      return true;
+    }
+    if (raw === '0' || raw === 'false' || raw === 'no') {
+      return false;
+    }
+    return runningInDev && Boolean(process.env.AGLIT_DEV_UPDATE_FEED_URL);
   }
 }

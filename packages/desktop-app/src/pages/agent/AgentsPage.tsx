@@ -869,7 +869,14 @@ export function AgentsPage() {
     const memoryChanged = memoryEnabled !== savedMemoryEnabled;
 
     return toolsChanged || evaluationToggleChanged || timeoutChanged || memoryChanged;
-  }, [selected, agentConfig, evaluationToolsEnabled, toolTimeoutSeconds, memoryEnabled, isFormInitialized]);
+  }, [
+    selected,
+    agentConfig,
+    evaluationToolsEnabled,
+    toolTimeoutSeconds,
+    memoryEnabled,
+    isFormInitialized,
+  ]);
 
   // Check if tool contexts have changed
   const hasToolContextChanges = useMemo(() => {
@@ -900,7 +907,11 @@ export function AgentsPage() {
             // Skip empty values (null, undefined, '', [], {})
             if (!isEmpty(innerValue)) {
               // Recursively normalize nested objects (like fixedInputs)
-              if (typeof innerValue === 'object' && innerValue !== null && !Array.isArray(innerValue)) {
+              if (
+                typeof innerValue === 'object' &&
+                innerValue !== null &&
+                !Array.isArray(innerValue)
+              ) {
                 const nestedSorted: Record<string, unknown> = {};
                 const nestedKeys = Object.keys(innerValue).sort();
                 let hasNonEmptyNested = false;
@@ -3054,18 +3065,6 @@ export function AgentsPage() {
                   <h3 className="text-base font-semibold text-sky-200 mb-2">What you can offer</h3>
                   <ul className="list-disc space-y-2 pl-5 text-blue-50/80">
                     <li>
-                      <span className="font-semibold text-white">Remote MCP tools.</span> Agents can
-                      execute MCP tools installed through{' '}
-                      <code className="font-mono text-[11px] text-sky-200">
-                        scripts/install-provider-modules.js
-                      </code>
-                      , giving teammates safe access to the remote CLI providers that live under{' '}
-                      <code className="font-mono text-[11px] text-sky-200">
-                        ~/.aglit-ai/provider-modules
-                      </code>
-                      .
-                    </li>
-                    <li>
                       <span className="font-semibold text-white">Public & remote chats.</span>{' '}
                       Publish an agent to share curated public chats or grant Anywhere Access so
                       collaborators can reach your desktop securely.
@@ -3207,16 +3206,7 @@ export function AgentsPage() {
                     <code className="mx-1 rounded bg-slate-900/70 px-1 py-0.5 text-[11px]">
                       MCP StdIO
                     </code>{' '}
-                    streams the exact same toolset locally via the standalone stdio server. Keep
-                    running
-                    <code className="mx-1 font-mono text-[11px] text-sky-200">
-                      scripts/install-provider-modules.js
-                    </code>{' '}
-                    so the CLI providers in
-                    <code className="mx-1 font-mono text-[11px] text-sky-200">
-                      ~/.aglit-ai/provider-modules
-                    </code>{' '}
-                    stay in sync with the packaged stdio bridge.
+                    streams the exact same toolset locally via the standalone stdio server.
                   </p>
                 </section>
                 <p className="text-xs text-slate-400">

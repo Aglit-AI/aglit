@@ -21,6 +21,7 @@ import {
   getThinkingChainCount,
   getToolsUsedCount,
   killProcessBySessionId,
+  sendDesktopSessionCompletedNotification,
 } from '../../../chat/chat-orchestrator-service';
 import { SessionTodoService } from '../../../chat/session-todo-service';
 import { SessionManager } from '../../../core/session-manager';
@@ -752,6 +753,11 @@ export class SystemToolsProvider {
         }
         // Only send notification if we have the user message
         if (initialUserMessage) {
+          sendDesktopSessionCompletedNotification(
+            agentName,
+            initialUserMessage,
+            finalMessage.trim()
+          );
           void this.agentService.sendSessionCompletedPushNotification(
             targetAgentId,
             agentName,

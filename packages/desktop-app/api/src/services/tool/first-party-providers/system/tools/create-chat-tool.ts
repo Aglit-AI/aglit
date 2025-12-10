@@ -5,10 +5,14 @@ import { CallToolResult, AgentConfig, Provider } from '@aglit-ai/types';
 
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { SessionManager } from '../../../../core/session-manager';
-import { ChatOrchestratorService } from '../../../../chat/chat-orchestrator-service';
+import {
+  ChatOrchestratorService,
+  setSessionAutoApproveTools,
+} from '../../../../chat/chat-orchestrator-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
 import { inferMimeTypeFromPath } from '../../file/file-tool-service';
+import { updateSessionAgentMode } from '../../../../chat/chat-history-service';
 
 interface CreateChatArgs {
   initial_text: string;
@@ -20,6 +24,7 @@ interface CreateChatArgs {
   agent_id?: string;
   provider?: string;
   context?: string;
+  enable_agent_mode?: boolean;
 }
 
 export class CreateChatTool extends ChatInvocationTool {
@@ -103,6 +108,11 @@ export class CreateChatTool extends ChatInvocationTool {
           description:
             'Optional session context injected into the system prompt. This is hidden from the end user but influences how the agent behaves.',
         },
+        enable_agent_mode: {
+          type: 'boolean',
+          description:
+            'When true, enables Agent Mode (auto-approve tools) for the created session so follow-up tools run without manual approval.',
+        },
       },
       required: ['initial_text'],
     };
@@ -147,6 +157,10 @@ export class CreateChatTool extends ChatInvocationTool {
 
     if (normalizedSessionContext) {
       await this.persistSessionContext(sessionPath, provider, normalizedSessionContext);
+    }
+
+    if (normalizedArgs.enable_agent_mode === true) {
+      await this.enableAgentMode(sessionId, sessionPath);
     }
 
     const attachments = await this.processAttachments(normalizedArgs.attachments, sessionPath);
@@ -320,5 +334,17 @@ export class CreateChatTool extends ChatInvocationTool {
     }
 
     return lines.join('\n');
+  }
+
+  private async enableAgentMode(sessionId: string, sessionPath: string): Promise<void> {
+    try {
+      setSessionAutoApproveTools(sessionId, true);
+      await updateSessionAgentMode(sessionPath, { autoApproveTools: true });
+      console.log(
+        `🤖 [CreateChatTool] Agent mode enabled (autoApproveTools=true) for session ${sessionId}`
+      );
+    } catch (error) {
+      console.warn('⚠️ [CreateChatTool] Failed to enable agent mode for session:', error);
+    }
   }
 }

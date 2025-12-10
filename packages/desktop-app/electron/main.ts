@@ -13,10 +13,9 @@ import 'reflect-metadata';
 import { container } from 'tsyringe';
 import * as url from 'url';
 import { promisify } from 'util';
-import type { RemoteAccessServerConfig } from '../api/src/remote-access-server';
-import { resetRemoteInfraConfigCache, getRemoteInfraConfig } from '../api/src/config/remote-config';
-import { RemoteSessionService } from '../api/src/services/remote/remote-session-service.js';
+import { getRemoteInfraConfig, resetRemoteInfraConfigCache } from '../api/src/config/remote-config';
 import { JsDebugService } from '../api/src/services/core/js-debug-service';
+import { RemoteSessionService } from '../api/src/services/remote/remote-session-service.js';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 export const logger = log;
 const execAsync = promisify(exec);
@@ -259,6 +258,21 @@ try {
   }
   systemPreferences = electron.systemPreferences;
   powerSaveBlocker = electron.powerSaveBlocker;
+
+  try {
+    const declaredVersion = readDesktopPackageVersion();
+    if (
+      declaredVersion &&
+      typeof declaredVersion === 'string' &&
+      !app?.isPackaged &&
+      typeof app?.setVersion === 'function'
+    ) {
+      app.setVersion(declaredVersion);
+      console.log(`🔧 [Version] Dev app version overridden to ${declaredVersion}`);
+    }
+  } catch (error) {
+    console.warn('⚠️ [Version] Failed to override dev app version:', error);
+  }
 } catch (error) {
   // Running as pure Node.js (Claude Desktop scenario)
   console.log('🔧 Running as pure Node.js MCP server (no Electron context)');
@@ -469,21 +483,19 @@ import {
   BrowserProfileService,
   BrowserProvider,
   BrowserService,
-  DesktopAppSecurityService,
-  DesktopAppProfileService,
   ChatGPTDesktopManager,
   ChatHistoryService,
   ChatOrchestratorService,
-  ConversationSearchService,
   ClaudeDesktopManager,
   ContainerBackendManager,
+  ConversationSearchService,
   createAgentRouter,
   createBrowserProfileRouter,
+  createChatsRouter,
   createDesktopAppProfileRouter,
   createDesktopSessionRouter,
   createGeminiRouter,
   createPerformanceMetricsRouter,
-  createChatsRouter,
   createPublicApiRouter,
   createPushNotificationRouter,
   createRemoteAccessManagementRouter,
@@ -500,7 +512,8 @@ import {
   createUserOAuthRouter,
   createUserRouter,
   createUserSettingsRouter,
-  WindowRecordingService,
+  DesktopAppProfileService,
+  DesktopAppSecurityService,
   DesktopService,
   DynamicClientRegistry,
   EvaluationStorageService,
@@ -526,13 +539,14 @@ import {
   ToolsProviderService,
   UserInformationService,
   WarmSessionManager,
+  WindowRecordingService,
 } from '../api/src';
 
 import { ProviderProcessManagerService } from '../api/src/services/provider/provider-process-manager-service';
 
+import { getFetch } from '../api/src/utils/fetch';
 import { PathManager } from '../api/src/utils/path-manager';
 import { PermissionManager } from '../api/src/utils/permission-manager';
-import { getFetch } from '../api/src/utils/fetch';
 
 const rawSelfAutomationId =
   process.env.AGLIT_SELF_AUTOMATION_ID ??
@@ -554,6 +568,47 @@ const closeSelfAutomationProxy = async () => {
 
   selfAutomationProxyServer = null;
 };
+
+function readDesktopPackageVersion(): string | null {
+  const candidates = new Set<string>();
+  const workspaceRoot =
+    typeof PathManager.findWorkspaceRoot === 'function' ? PathManager.findWorkspaceRoot() : null;
+
+  if (workspaceRoot) {
+    candidates.add(path.join(workspaceRoot, 'packages', 'desktop-app', 'package.json'));
+    candidates.add(path.join(workspaceRoot, 'package.json'));
+  }
+
+  const installPath =
+    typeof PathManager.getAppInstallationPath === 'function'
+      ? PathManager.getAppInstallationPath()
+      : null;
+
+  if (installPath) {
+    candidates.add(path.join(installPath, 'package.json'));
+    candidates.add(path.join(installPath, 'app.asar', 'package.json'));
+  }
+
+  candidates.add(path.join(__dirname, '..', '..', '..', 'package.json'));
+  candidates.add(path.join(process.cwd(), 'package.json'));
+
+  for (const candidate of candidates) {
+    try {
+      if (!candidate || !fs.existsSync(candidate)) {
+        continue;
+      }
+      const raw = fs.readFileSync(candidate, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed?.version && typeof parsed.version === 'string') {
+        return parsed.version;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  return null;
+}
 
 const rewriteDebuggerPayload = (
   body: string,
@@ -1474,7 +1529,6 @@ const isElectronContext = !!app; // Electron app object is available
 // managed through Settings → Dependencies dialog instead of auto-installing at startup
 
 let runtimeEnsurePromise: Promise<boolean> | null = null;
-let providerModuleEnsurePromise: Promise<void> | null = null;
 
 async function ensureRuntime(stage: 'electron' | 'node') {
   if (runtimeEnsurePromise) {
@@ -1509,25 +1563,6 @@ async function ensureRuntime(stage: 'electron' | 'node') {
     } catch (error) {
       console.warn(
         `⚠️  Failed to load Node runtime installer during ${stage} startup:`,
-        error instanceof Error ? error.message : error
-      );
-    }
-
-    try {
-      const { ensureMCPServer } = require('../scripts/install-mcp-server.js') as {
-        ensureMCPServer?: (options?: Record<string, unknown>) => Promise<boolean>;
-      };
-      if (typeof ensureMCPServer === 'function') {
-        installers.push({
-          name: 'MCP stdio server',
-          installer: () => ensureMCPServer({ logPrefix: `[MCPServer:${stage}]` }),
-        });
-      } else {
-        console.warn(`⚠️  MCP server installer export missing during ${stage} startup`);
-      }
-    } catch (error) {
-      console.warn(
-        `⚠️  Failed to load MCP server installer during ${stage} startup:`,
         error instanceof Error ? error.message : error
       );
     }
@@ -1567,56 +1602,6 @@ async function ensureRuntime(stage: 'electron' | 'node') {
   } finally {
     runtimeEnsurePromise = null;
   }
-}
-
-async function ensureProviderModules(stage: 'electron' | 'node') {
-  if (providerModuleEnsurePromise) {
-    return providerModuleEnsurePromise;
-  }
-
-  providerModuleEnsurePromise = (async () => {
-    let installerPath: string;
-    try {
-      installerPath = PathManager.getProviderModuleInstallerPath();
-    } catch (error) {
-      console.error('❌ Failed to resolve provider module installer path:', error);
-      throw error instanceof Error ? error : new Error(String(error));
-    }
-
-    let ensureFn: ((options?: Record<string, unknown>) => Promise<boolean>) | undefined;
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const installerModule = require(installerPath);
-      ensureFn = installerModule?.ensureProviderModules;
-    } catch (error) {
-      console.error(`❌ Failed to load provider module installer at ${installerPath}:`, error);
-      throw error instanceof Error ? error : new Error(String(error));
-    }
-
-    if (typeof ensureFn !== 'function') {
-      throw new Error(
-        `Provider module installer at ${installerPath} is missing an ensureProviderModules export`
-      );
-    }
-
-    console.log(`🔧 Ensuring provider modules during ${stage} startup via ${installerPath}`);
-    const success = await ensureFn({
-      logPrefix: `[ProviderModuleInstaller:${stage}]`,
-    });
-    if (!success) {
-      throw new Error(`Provider module installer reported failure during ${stage} startup`);
-    }
-    console.log(`✅ Provider modules ensured during ${stage} startup`);
-  })()
-    .catch(error => {
-      console.error('Error in ensureProviderModules:', error);
-      throw error;
-    })
-    .finally(() => {
-      providerModuleEnsurePromise = null;
-    });
-
-  return providerModuleEnsurePromise;
 }
 
 const isMCPOnly =
@@ -4072,7 +4057,6 @@ if (isElectronContext) {
       // Dependencies (podman, ffmpeg, whisper, piper, etc.) are now managed through
       // Settings → Dependencies dialog instead of auto-installing at startup
       await ensureRuntime('electron');
-      await ensureProviderModules('electron');
       if (process.platform === 'darwin' && systemPreferences) {
         try {
           // Get app version for permission state tracking
@@ -4274,7 +4258,9 @@ if (isElectronContext) {
           responseHeaders['Access-Control-Allow-Origin'] = [
             `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`,
           ];
-          responseHeaders['Access-Control-Allow-Methods'] = ['GET, POST, PUT, PATCH, DELETE, OPTIONS'];
+          responseHeaders['Access-Control-Allow-Methods'] = [
+            'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+          ];
           responseHeaders['Access-Control-Allow-Headers'] = ['Content-Type, Accept, Origin'];
           responseHeaders['Access-Control-Allow-Credentials'] = ['true'];
           callback({ responseHeaders });
@@ -4307,7 +4293,6 @@ if (isElectronContext) {
     // Dependencies (podman, ffmpeg, whisper, piper, etc.) are now managed through
     // Settings → Dependencies dialog instead of auto-installing at startup
     await ensureRuntime('node');
-    await ensureProviderModules('node');
 
     try {
       await initializeServices();

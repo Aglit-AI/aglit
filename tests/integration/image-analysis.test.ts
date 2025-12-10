@@ -375,14 +375,14 @@ describe('ImageAnalysisTool E2E Tests', () => {
 
     console.log(`🔍 Checking server at ${SERVER_URL}...`);
     serverAvailable = await checkServerHealth();
-    if (serverAvailable) {
-      console.log('✅ Server is running');
-      // Create test agents for each provider
-      agentStatus = await ensureTestAgents();
-    } else {
+    if (!serverAvailable) {
       console.log('⚠️ Server not available - tests will be skipped');
       console.log('   Start the dev server with: pnpm run dev');
+      return;
     }
+
+    console.log(`🔧 Ensuring image-analysis test agents exist via ${SERVER_URL}...`);
+    agentStatus = await ensureTestAgents();
   }, 60000);
 
   afterAll(() => {
@@ -430,7 +430,7 @@ describe('ImageAnalysisTool E2E Tests', () => {
       }
 
       // Check for known error patterns that indicate provider issues
-      const responseText = result.response.toLowerCase();
+      const responseText = `${result.response} ${result.error ?? ''}`.toLowerCase();
       const isProviderError =
         responseText.includes('provider finished without returning') ||
         responseText.includes('provider exited with code') ||
@@ -443,6 +443,10 @@ describe('ImageAnalysisTool E2E Tests', () => {
         responseText.includes('unauthorized') ||
         responseText.includes('not found') ||
         responseText.includes('failed to') ||
+        responseText.includes('cannot connect') ||
+        responseText.includes('connection refused') ||
+        responseText.includes('econnrefused') ||
+        responseText.includes('network') ||
         responseText.includes('error:');
 
       if (isProviderError) {

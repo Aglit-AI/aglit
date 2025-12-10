@@ -64,7 +64,6 @@ module.exports = async function afterPack(context) {
       } else {
         console.warn('⚠️  Playwright browser installation failed, but continuing build');
       }
-
     }
 
     // Skip re-signing on macOS - electron-builder handles proper code signing
@@ -75,6 +74,11 @@ module.exports = async function afterPack(context) {
 
     // Sign vendor binaries for notarization (needed for browser tools)
     if (context.electronPlatformName === 'darwin') {
+      if (process.env.SKIP_CODE_SIGNING === '1') {
+        console.log('⏭️  SKIP_CODE_SIGNING=1 - skipping vendor binary signing');
+        console.log('✅ AfterPack completed successfully');
+        return;
+      }
       // Skip vendor signing if code signing is disabled (dev builds)
       if (process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'false') {
         console.log('⏭️  Skipping vendor binary signing (CSC_IDENTITY_AUTO_DISCOVERY=false)');

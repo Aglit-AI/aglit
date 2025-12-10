@@ -59,6 +59,8 @@
     "capture:linux-screens": "bash scripts/linux-gui-screenshots.sh",
     "prepare": "husky || true",
     "deploy": "pnpm run build && node scripts/deploy-all.js",
+    "deploy:local": "pnpm --filter @aglit-ai/desktop-app run deploy:local",
+    "deploy:local:reuse": "pnpm --filter @aglit-ai/desktop-app run deploy:local:reuse",
     "rebuild": "npx electron-rebuild -f -w better-sqlite3 --force-abi",
     "postinstall": "pnpm --filter @aglit-ai/desktop-app run rebuild",
     "test:packaging": "pnpm run build && pnpm --filter @aglit-ai/desktop-app run build && AGLIT_RUN_AFTER_PACK_INSTALL=1 electron-builder --mac --dir && pnpm run test:packaged",
@@ -93,7 +95,7 @@
     "@anthropic-ai/claude-code": "^2.0.55",
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
     "@google/gemini-cli": "^0.18.4",
-    "@google/gemini-cli-core": "^0.18.4",
+    "@google/gemini-cli-core": "^0.20.0",
     "@openai/codex": "^0.63.0",
     "@qwen-code/qwen-code": "^0.4.0",
     "http-proxy-middleware": "^3.0.5",
@@ -101,6 +103,8 @@
     "plist": "^3.1.0"
   },
   "overrides": {
+    "chalk": "^4.1.2",
+    "get-stream": "^8.0.0",
     "@types/react": "19.2.6",
     "@types/react-dom": "19.2.3",
     "lucide-react": {

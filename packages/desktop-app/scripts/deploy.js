@@ -13,6 +13,7 @@ const os = require('os');
 // Configuration
 const RELEASE_REPO = 'Aglit-AI/desktop-app-release';
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
+const REPO_ROOT = path.join(__dirname, '..', '..', '..');
 
 // Deploy log file path
 const DEPLOY_LOG_DIR = path.join(os.homedir(), 'Library', 'Logs', '@aglit-ai', 'desktop-app');
@@ -144,6 +145,22 @@ function run(command, options = {}) {
   }
 }
 
+function runGit(command, { silent = true } = {}) {
+  try {
+    return execSync(command, {
+      stdio: silent ? 'pipe' : 'inherit',
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      env: process.env,
+    }).trim();
+  } catch (err) {
+    if (!silent) {
+      error(`Git command failed: ${command}`);
+    }
+    throw err;
+  }
+}
+
 function getCurrentVersion() {
   const packageJson = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8'));
   return packageJson.version;
@@ -235,15 +252,125 @@ function packageInstallers({ noSign = false } = {}) {
   }
 }
 
-function createGitHubRelease(version) {
+function generateReleaseNotes(version) {
+  log('Generating release notes...');
+  let previousTag = null;
+  try {
+    previousTag = runGit('git describe --abbrev=0 --tags');
+    log(`Previous tag detected: ${previousTag}`);
+  } catch {
+    log('No previous tag found; generating initial release notes');
+  }
+
+  const logRange = previousTag ? `${previousTag}..HEAD` : '';
+  let rawCommits = '';
+  try {
+    const logCommand = logRange
+      ? `git log ${logRange} --pretty=format:%s --no-merges`
+      : 'git log --pretty=format:%s --no-merges';
+    rawCommits = runGit(logCommand);
+  } catch {
+    rawCommits = '';
+  }
+
+  const commitLines = rawCommits
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean);
+
+  const sections = {
+    Features: [],
+    Fixes: [],
+    Improvements: [],
+    Documentation: [],
+    Maintenance: [],
+    Other: [],
+  };
+
+  const prefixMap = {
+    feat: 'Features',
+    feature: 'Features',
+    fix: 'Fixes',
+    hotfix: 'Fixes',
+    perf: 'Improvements',
+    refactor: 'Improvements',
+    improvement: 'Improvements',
+    docs: 'Documentation',
+    doc: 'Documentation',
+    chore: 'Maintenance',
+    build: 'Maintenance',
+    ci: 'Maintenance',
+    test: 'Maintenance',
+  };
+
+  commitLines.forEach(line => {
+    const match = line.match(/^([a-zA-Z]+)(\([^)]+\))?:\s*(.+)$/);
+    const prefix = match ? match[1].toLowerCase() : null;
+    const message = match ? match[3].trim() : line;
+    const section = prefixMap[prefix] || 'Other';
+    sections[section].push(message);
+  });
+
+  const orderedSections = [
+    'Features',
+    'Fixes',
+    'Improvements',
+    'Documentation',
+    'Maintenance',
+    'Other',
+  ];
+
+  const commitSha = runGit('git rev-parse --short HEAD');
+  const compareLink =
+    previousTag && commitSha
+      ? `https://github.com/Aglit-AI/aglit-ai/compare/${previousTag}...${commitSha}`
+      : null;
+
+  let notes = `## Desktop App ${version}\n\n`;
+  if (previousTag && compareLink) {
+    notes += `Changes since [${previousTag}](${compareLink})\n\n`;
+  }
+
+  const hasCommits = commitLines.length > 0;
+  if (!hasCommits) {
+    notes += '_No code changes since the previous release._\n\n';
+  } else {
+    orderedSections.forEach(section => {
+      const items = sections[section];
+      if (!items.length) {
+        return;
+      }
+      notes += `### ${section}\n`;
+      items.forEach(item => {
+        notes += `- ${item}\n`;
+      });
+      notes += '\n';
+    });
+  }
+
+  notes += '### Build Info\n';
+  notes += `- Source commit: ${commitSha}\n`;
+  notes += `- Build date: ${new Date().toISOString()}\n`;
+
+  const releaseDir = path.join(REPO_ROOT, 'release');
+  fs.mkdirSync(releaseDir, { recursive: true });
+  const notesPath = path.join(releaseDir, 'release-notes.md');
+  fs.writeFileSync(notesPath, notes.trim() + '\n', 'utf8');
+
+  log(`Release notes written to ${notesPath}`);
+  return { notesPath, previousTag, compareLink };
+}
+
+function createGitHubRelease(version, notesFilePath) {
   log('Creating GitHub release...');
 
   const tagName = `v${version}`;
   const releaseName = `Desktop App v${version}`;
   const releaseDir = path.join(__dirname, '../../../release');
 
-  // Create release
-  const releaseBody = `
+  let resolvedNotesPath = notesFilePath;
+  if (!resolvedNotesPath || !fs.existsSync(resolvedNotesPath)) {
+    const fallbackBody = `
 ## Desktop App Release ${version}
 
 Automated release created from manual deployment.
@@ -252,17 +379,16 @@ Automated release created from manual deployment.
 - **macOS**: Download and install the .dmg file
 - **Windows**: Download and run the .exe installer
 - **Linux**: Download and run the .AppImage file
+`.trim();
+    const fallbackDir = path.join(REPO_ROOT, 'release');
+    fs.mkdirSync(fallbackDir, { recursive: true });
+    resolvedNotesPath = path.join(fallbackDir, 'release-notes.md');
+    fs.writeFileSync(resolvedNotesPath, fallbackBody + '\n', 'utf8');
+  }
 
-### Changes
-- Version ${version} release
-- Built from commit: $(git rev-parse --short HEAD)
-- Build date: $(date -u +"%Y-%m-%d %H:%M:%S UTC")
-  `.trim();
+  const releaseArguments = `--repo ${RELEASE_REPO} --title "${releaseName}" --draft --notes-file "${resolvedNotesPath}"`;
 
-  // Create the release
-  run(
-    `gh release create ${tagName} --repo ${RELEASE_REPO} --title "${releaseName}" --notes "${releaseBody}" --draft`
-  );
+  run(`gh release create ${tagName} ${releaseArguments}`);
 
   // Upload installer files
   if (fs.existsSync(releaseDir)) {
@@ -415,8 +541,10 @@ function main() {
     // 2. Package installers (this also builds the app via pnpm run package)
     packageInstallers({ noSign });
 
+    const { notesPath } = generateReleaseNotes(newVersion);
+
     // 4. Create GitHub release
-    createGitHubRelease(newVersion);
+    createGitHubRelease(newVersion, notesPath);
 
     // 5. Commit and push
     commitAndPush(newVersion);
@@ -433,4 +561,11 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { main, bumpVersion, buildApp, packageInstallers, createGitHubRelease };
+module.exports = {
+  main,
+  bumpVersion,
+  buildApp,
+  packageInstallers,
+  createGitHubRelease,
+  generateReleaseNotes,
+};

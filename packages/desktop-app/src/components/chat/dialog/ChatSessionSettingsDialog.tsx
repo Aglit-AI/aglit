@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import {
   BrowserSecurityCard,
@@ -24,8 +24,8 @@ import { Bot, Download, Shield } from 'lucide-react';
 import { getAssetPath } from '../../../utils/assets';
 import { Dialog } from '../../Dialog';
 import { stripPastedTags } from '../PastedContentInput';
-import { ToolSummaryList } from '../shared/ToolSummaryRow';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
+import { ToolSummaryList } from '../shared/ToolSummaryRow';
 
 /**
  * Get browser profile settings by ID
@@ -316,7 +316,7 @@ export function ChatSessionSettingsDialog({
               </Switch>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Agent can observe your screen and browser activity
+              Agent can observe your interactions when you interact with a live stream
             </p>
           </div>
         </div>
