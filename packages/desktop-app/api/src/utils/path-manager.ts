@@ -38,6 +38,14 @@ type ProviderCliConfig = {
 };
 
 export class PathManager {
+  // ───────────────────────────────────────────────────────────────
+  // Workspace / app install roots
+  // ───────────────────────────────────────────────────────────────
+
+  /**
+   * Walk up from cwd to find a workspace root (monorepo) with "packages" and "workspaces".
+   * Used for development only.
+   */
   static findWorkspaceRoot(): string | null {
     let currentDir = process.cwd();
     let fallbackCandidate: string | null = null;
@@ -73,49 +81,18 @@ export class PathManager {
     return fallbackCandidate;
   }
 
+  /**
+   * The "installation root" for the desktop app.
+   * - In dev: workspace root (if found) or cwd.
+   * - In prod (macOS app): Contents/Resources of the .app bundle.
+   * - Otherwise: cwd.
+   * - Override via AGLIT_AI_PATH if set.
+   */
   static getAppInstallationPath(): string {
     const overridePath = process.env.AGLIT_AI_PATH;
     if (overridePath) {
       const resolvedOverride = path.resolve(overridePath);
-
-      const overrideExists = fs.existsSync(resolvedOverride);
-      const hasStandaloneServer =
-        overrideExists &&
-        (fs.existsSync(
-          path.join(
-            resolvedOverride,
-            'packages',
-            'api',
-            'dist',
-            'standalone',
-            'mcp-stdio-server.js'
-          )
-        ) ||
-          fs.existsSync(
-            path.join(
-              resolvedOverride,
-              'node_modules',
-              '@aglit-ai',
-              'api',
-              'dist',
-              'standalone',
-              'mcp-stdio-server.js'
-            )
-          ) ||
-          fs.existsSync(
-            path.join(
-              resolvedOverride,
-              'app.asar',
-              'node_modules',
-              '@aglit-ai',
-              'api',
-              'dist',
-              'standalone',
-              'mcp-stdio-server.js'
-            )
-          ));
-
-      if (overrideExists && hasStandaloneServer) {
+      if (fs.existsSync(resolvedOverride)) {
         return resolvedOverride;
       }
     }
@@ -128,15 +105,21 @@ export class PathManager {
       return process.cwd();
     }
 
+    // macOS .app bundle
     if (execPath.includes('.app/Contents/')) {
       const appBundlePath = `${execPath.split('.app/Contents/')[0]}.app`;
-      const resourcesPath = path.join(appBundlePath, 'Contents/Resources');
+      const resourcesPath = path.join(appBundlePath, 'Contents', 'Resources');
       return resourcesPath;
     }
 
+    // Fallback
     return process.cwd();
   }
 
+  /**
+   * Get the user's data directory (~/.aglit-ai by default).
+   * No longer used for staging providers / MCP server; only for logs/config/state.
+   */
   static getUserDataPath(): string {
     const override = process.env.AGLIT_USER_DATA_PATH;
     const homeDir = override ? '' : os.homedir();
@@ -155,6 +138,10 @@ export class PathManager {
 
     return basePath;
   }
+
+  // ───────────────────────────────────────────────────────────────
+  // Logs / self-automation config
+  // ───────────────────────────────────────────────────────────────
 
   static getDesktopLogDirectory(): string {
     const override = process.env.AGLIT_DESKTOP_LOG_DIR;
@@ -205,6 +192,73 @@ export class PathManager {
     return path.join(directory, `${sanitizedId}.json`);
   }
 
+  // ───────────────────────────────────────────────────────────────
+  // General resource resolution (dev + prod)
+  // ───────────────────────────────────────────────────────────────
+
+  /**
+   * Candidate "roots" to search for bundled files (resources, dist-electron, node_modules).
+   * - App installation path (resources in prod / workspace in dev)
+   * - cwd
+   * - process.resourcesPath (Electron prod)
+   */
+  private static getInstallationSearchRoots(): string[] {
+    const candidates = new Set<string>();
+    const installPath = this.getAppInstallationPath();
+    if (installPath) {
+      candidates.add(path.resolve(installPath));
+    }
+    candidates.add(path.resolve(process.cwd()));
+    if (process.resourcesPath) {
+      candidates.add(path.resolve(process.resourcesPath));
+    }
+
+    const expanded = new Set<string>();
+    const pushCandidate = (value: string | null | undefined) => {
+      if (value) {
+        expanded.add(path.resolve(value));
+      }
+    };
+
+    for (const base of candidates) {
+      pushCandidate(base);
+      pushCandidate(path.join(base, 'app'));
+      // app.asar / app.asar.unpacked for Electron packaging
+      pushCandidate(path.join(base, 'app.asar.unpacked'));
+      pushCandidate(path.join(base, 'app.asar'));
+      // Common Resources paths
+      pushCandidate(path.join(base, '..'));
+      pushCandidate(path.join(base, '..', 'Resources'));
+      pushCandidate(path.join(base, '..', '..', 'Resources'));
+      pushCandidate(path.join(base, 'Contents', 'Resources'));
+    }
+
+    return Array.from(expanded).filter(
+      (candidate, index, array) => array.indexOf(candidate) === index
+    );
+  }
+
+  static getBundledResourceCandidates(relatives: Array<string | string[]> | string): string[] {
+    const roots = this.getInstallationSearchRoots();
+    const relativeList = Array.isArray(relatives) ? relatives : [relatives];
+    const normalizedRelatives = relativeList.map(relative => {
+      if (Array.isArray(relative)) {
+        return relative;
+      }
+      return relative.split(/[\/]+/).filter(segment => segment.length > 0);
+    });
+
+    const candidates = new Set<string>();
+    for (const root of roots) {
+      for (const relativeSegments of normalizedRelatives) {
+        const candidate = path.join(root, ...relativeSegments);
+        candidates.add(candidate);
+      }
+    }
+
+    return Array.from(candidates);
+  }
+
   static getDesktopResourcesPath(...segments: string[]): string {
     const candidates = this.getBundledResourceCandidates([['resources', ...segments]]);
 
@@ -217,86 +271,63 @@ export class PathManager {
     throw new Error(`Desktop resources not found.\n` + `Paths checked:\n${candidates.join('\n')}`);
   }
 
-  static getMCPStandalonePath(): string {
-    const candidates: string[] = [];
-    const pushCandidate = (value: string | null | undefined) => {
-      if (!value) {
-        return;
-      }
-      const normalized = path.resolve(value);
-      if (!candidates.includes(normalized)) {
-        candidates.push(normalized);
-      }
-    };
+  // ───────────────────────────────────────────────────────────────
+  // MCP standalone server (no ~/.aglit-ai copy)
+  // ───────────────────────────────────────────────────────────────
 
-    // Prefer user runtime copies first
-    const userDataRuntimeDir = path.join(this.getUserDataPath(), 'runtime');
-    const userCandidates = [
-      path.join(
-        userDataRuntimeDir,
+  /**
+   * Resolve the MCP standalone server JS file.
+   * - Dev: dist-electron/desktop-app/standalone/mcp-stdio-server.js in workspace.
+   * - Prod: dist-electron/... or app.asar.unpacked/dist-electron/... under resources.
+   */
+  static getMCPStandalonePath(): string {
+    // Dev: look relative to workspace root
+    if (!process.resourcesPath && process.env.NODE_ENV === 'development') {
+      const workspaceRoot = this.findWorkspaceRoot() ?? process.cwd();
+      const devCandidate = path.join(
+        workspaceRoot,
         'dist-electron',
         'desktop-app',
         'standalone',
         'mcp-stdio-server.js'
-      ),
-      path.join(userDataRuntimeDir, 'mcp-stdio-server.js'),
+      );
+      if (fs.existsSync(devCandidate)) {
+        return path.resolve(devCandidate);
+      }
+    }
+
+    const roots = this.getInstallationSearchRoots();
+    const relatives = [
+      ['dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'],
+      ['app.asar.unpacked', 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'],
     ];
-    userCandidates.forEach(candidate => pushCandidate(candidate));
 
-    const appInstallationPath = this.getAppInstallationPath();
-    if (appInstallationPath) {
-      [
-        path.join(
-          appInstallationPath,
-          'dist-electron',
-          'desktop-app',
-          'standalone',
-          'mcp-stdio-server.js'
-        ),
-        path.join(
-          appInstallationPath,
-          'app.asar.unpacked',
-          'dist-electron',
-          'desktop-app',
-          'standalone',
-          'mcp-stdio-server.js'
-        ),
-      ].forEach(candidate => pushCandidate(candidate));
-    }
+    const tried: string[] = [];
 
-    const runtimeDir = path.join(this.getUserDataPath(), 'runtime');
-    const preferredPath = path.join(
-      runtimeDir,
-      'dist-electron',
-      'desktop-app',
-      'standalone',
-      'mcp-stdio-server.js'
-    );
-    if (fs.existsSync(preferredPath)) {
-      return path.resolve(preferredPath);
-    }
-
-    if (!process.resourcesPath) {
-      const devCandidates = this.getBundledResourceCandidates([
-        ['dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'],
-      ]);
-      for (const candidate of devCandidates) {
+    for (const root of roots) {
+      for (const rel of relatives) {
+        const candidate = path.join(root, ...rel);
+        tried.push(candidate);
         if (fs.existsSync(candidate)) {
           return path.resolve(candidate);
         }
       }
     }
 
-    throw new Error(
-      `MCP standalone server not found at ${preferredPath}.\n` +
-        `Launch the desktop app to reinstall the runtime (removing ~/.aglit-ai/runtime will force it).`
-    );
+    throw new Error(`MCP standalone server not found.\nPaths checked:\n${tried.join('\n')}`);
   }
 
+  /**
+   * Path relative to a staged runtime (if you ever need to refer to it inside a zip, etc.).
+   * Not used for resolution; just for consistency in logs/config if you want.
+   */
   static getMCPStandaloneRelativePath(): string {
-    // Reference relative to the staged runtime so logs/configs look the same in dev and prod
     return path.join('dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js');
   }
+
+  // ───────────────────────────────────────────────────────────────
+  // Node runtime (bundled or override; no ~/.aglit-ai copy)
+  // ───────────────────────────────────────────────────────────────
 
   static getNodeExecutablePath(): string {
     const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
@@ -307,14 +338,16 @@ export class PathManager {
       candidates.push(path.resolve(override));
     }
 
-    const userRuntimePath = path.join(this.getUserDataPath(), 'runtime', executableName);
-    candidates.push(userRuntimePath);
+    // Bundled Node under resources (dist-electron/runtime or runtime)
+    candidates.push(
+      ...this.getBundledResourceCandidates([
+        ['dist-electron', 'runtime', executableName],
+        ['runtime', executableName],
+      ])
+    );
 
-    const bundledCandidates = this.getBundledResourceCandidates([
-      ['dist-electron', 'runtime', executableName],
-      ['runtime', executableName],
-    ]);
-    candidates.push(...bundledCandidates);
+    // As a last resort, you *could* use execPath (Electron) if you want:
+    candidates.push(execPath);
 
     for (const candidate of candidates) {
       if (isUsableNodeBinary(candidate)) {
@@ -323,12 +356,12 @@ export class PathManager {
       }
     }
 
-    throw new Error(
-      `Bundled Node runtime not found. Paths checked:\n${candidates.join(
-        '\n'
-      )}\nLaunch the desktop app to reinstall the runtime (removing ~/.aglit-ai/runtime will force it).`
-    );
+    throw new Error(`Bundled Node runtime not found. Paths checked:\n${candidates.join('\n')}`);
   }
+
+  // ───────────────────────────────────────────────────────────────
+  // Provider CLIs (Gemini / Claude / Codex / Qwen)
+  // ───────────────────────────────────────────────────────────────
 
   static getClaudeCliPath(): string {
     return this.resolveProviderCliPath({
@@ -379,6 +412,38 @@ export class PathManager {
     });
   }
 
+  private static resolveProviderCliPath(config: ProviderCliConfig): string {
+    // We no longer use ~/.aglit-ai/provider-modules; only bundled node_modules.
+    const packageRelatives = config.packageRelatives ?? config.legacyRelatives;
+
+    const bundledCandidates = this.getBundledResourceCandidates(
+      packageRelatives.map(relative => ['node_modules', ...config.packageSegments, ...relative])
+    );
+
+    for (const candidatePath of bundledCandidates) {
+      if (fs.existsSync(candidatePath)) {
+        return path.resolve(candidatePath);
+      }
+    }
+
+    const installationHint =
+      config.installationHint ??
+      'Re-run the desktop app installer or run `pnpm install` from the workspace to restore provider CLIs.';
+
+    throw new Error(
+      `${config.providerName} CLI executable not found.\n` +
+        `Paths checked:\n${bundledCandidates.join('\n')}\n${installationHint}`
+    );
+  }
+
+  // ───────────────────────────────────────────────────────────────
+  // Misc helpers (env, CLI helper script)
+  // ───────────────────────────────────────────────────────────────
+
+  /**
+   * Base env used when spawning providers / MCP server.
+   * Currently just sets AGLIT_AI_PATH and optional log dir.
+   */
   static createEnvironmentWithPath(): Record<string, string> {
     const appPath = this.getAppInstallationPath();
     const env: Record<string, string> = {
@@ -391,148 +456,11 @@ export class PathManager {
     return env;
   }
 
-  static getProviderModuleInstallerPath(): string {
-    const candidates = this.getProviderModuleInstallerCandidates();
-
-    for (const candidatePath of candidates) {
-      if (fs.existsSync(candidatePath)) {
-        return path.resolve(candidatePath);
-      }
-    }
-
-    throw new Error(
-      `Provider module installer not found.\n` + `Paths checked:\n${candidates.join('\n')}`
-    );
-  }
-
-  static getProviderModuleInstallerCandidates(): string[] {
-    return this.getBundledResourceCandidates([
-      ['dist-electron', 'desktop-app', 'scripts', 'install-provider-modules.js'],
-      ['dist-electron', 'runtime', 'scripts', 'install-provider-modules.js'],
-      ['dist-electron', 'runtime', 'install-provider-modules.js'],
-      ['desktop-app', 'scripts', 'install-provider-modules.js'],
-      ['scripts', 'install-provider-modules.js'],
-    ]);
-  }
-
-  static getMCPServerInstallerPath(): string {
-    const candidates = this.getMCPServerInstallerCandidates();
-
-    for (const candidatePath of candidates) {
-      if (fs.existsSync(candidatePath)) {
-        return path.resolve(candidatePath);
-      }
-    }
-
-    throw new Error(
-      `MCP server installer not found.\n` + `Paths checked:\n${candidates.join('\n')}`
-    );
-  }
-
-  static getMCPServerInstallerCandidates(): string[] {
-    return this.getBundledResourceCandidates([
-      ['dist-electron', 'desktop-app', 'scripts', 'install-mcp-server.js'],
-      ['dist-electron', 'runtime', 'scripts', 'install-mcp-server.js'],
-      ['dist-electron', 'runtime', 'install-mcp-server.js'],
-      ['desktop-app', 'scripts', 'install-mcp-server.js'],
-      ['scripts', 'install-mcp-server.js'],
-    ]);
-  }
-
   static getCliCaptureHelperCandidates(): string[] {
     return this.getBundledResourceCandidates([
       ['dist-electron', 'desktop-app', 'scripts', 'cli-capture-helper.js'],
       ['dist-electron', 'runtime', 'cli-capture-helper.js'],
       ['desktop-app', 'scripts', 'cli-capture-helper.js'],
     ]);
-  }
-
-  private static getInstallationSearchRoots(): string[] {
-    const candidates = new Set<string>();
-    const installPath = this.getAppInstallationPath();
-    if (installPath) {
-      candidates.add(path.resolve(installPath));
-    }
-    const workspaceRoot = this.findWorkspaceRoot();
-    if (workspaceRoot) {
-      candidates.add(path.resolve(workspaceRoot));
-    }
-    candidates.add(path.resolve(process.cwd()));
-    if (process.resourcesPath) {
-      candidates.add(path.resolve(process.resourcesPath));
-    }
-
-    const expanded = new Set<string>();
-    const pushCandidate = (value: string | null | undefined) => {
-      if (value) {
-        expanded.add(path.resolve(value));
-      }
-    };
-
-    for (const base of candidates) {
-      pushCandidate(base);
-      pushCandidate(path.join(base, 'app'));
-      // Check app.asar.unpacked first for executable scripts that need to run outside the archive
-      pushCandidate(path.join(base, 'app.asar.unpacked'));
-      pushCandidate(path.join(base, 'app.asar'));
-      pushCandidate(path.join(base, '..'));
-      pushCandidate(path.join(base, '..', 'Resources'));
-      pushCandidate(path.join(base, '..', '..', 'Resources'));
-      pushCandidate(path.join(base, 'Contents', 'Resources'));
-    }
-
-    return Array.from(expanded).filter(
-      (candidate, index, array) => array.indexOf(candidate) === index
-    );
-  }
-
-  static getBundledResourceCandidates(relatives: Array<string | string[]> | string): string[] {
-    const roots = this.getInstallationSearchRoots();
-    const relativeList = Array.isArray(relatives) ? relatives : [relatives];
-    const normalizedRelatives = relativeList.map(relative => {
-      if (Array.isArray(relative)) {
-        return relative;
-      }
-      return relative.split(/[\/]+/).filter(segment => segment.length > 0);
-    });
-
-    const candidates = new Set<string>();
-    for (const root of roots) {
-      for (const relativeSegments of normalizedRelatives) {
-        const candidate = path.join(root, ...relativeSegments);
-        candidates.add(candidate);
-      }
-    }
-
-    return Array.from(candidates);
-  }
-
-  private static resolveProviderCliPath(config: ProviderCliConfig): string {
-    const userDataPath = this.getUserDataPath();
-    const legacyCandidates = config.legacyRelatives.map(relative =>
-      path.join(userDataPath, 'provider-modules', config.providerId, ...relative)
-    );
-
-    const packageRelatives = config.packageRelatives ?? config.legacyRelatives;
-    const bundledCandidates = this.getBundledResourceCandidates(
-      packageRelatives.map(relative => ['node_modules', ...config.packageSegments, ...relative])
-    );
-
-    const candidatePaths = [...legacyCandidates, ...bundledCandidates];
-
-    for (const candidatePath of candidatePaths) {
-      if (fs.existsSync(candidatePath)) {
-        return path.resolve(candidatePath);
-      }
-    }
-
-    const installationHint =
-      config.installationHint ??
-      'Re-run the desktop app installer or run `pnpm install` from the workspace to restore provider CLIs.';
-
-    throw new Error(
-      `${config.providerName} CLI executable not found.\n` +
-        `Paths checked:\n${candidatePaths.join('\n')}\n${installationHint}`
-    );
   }
 }

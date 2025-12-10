@@ -22,16 +22,16 @@ import {
   TerminalSecuritySettings,
 } from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
-import { appendSessionContext, readSessionConfig } from './chat-history-service';
 import {
-  loadConversationHistory,
   formatConversationHistory,
+  loadConversationHistory,
 } from '../tool/first-party-providers/system/tools/chat-history-service';
+import { appendSessionContext, readSessionConfig } from './chat-history-service';
 
-import { WindowRecordingService } from '../core/window/window-recording-service';
 import { DesktopService } from '../core/desktop-automation-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { TerminalService } from '../core/terminal/terminal-automation-service';
+import { WindowRecordingService } from '../core/window/window-recording-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
@@ -154,8 +154,6 @@ const activeSessionsChangeListeners = new Set<(reason: ActiveSessionsChangeReaso
 
 type ElectronNotificationConstructor = typeof import('electron').Notification;
 let cachedNotificationCtor: ElectronNotificationConstructor | null | false = null;
-const notifiedSessions = new Set<string>();
-
 const showSessionNotification = (title: string, body: string, silent = true) => {
   if (cachedNotificationCtor === false) {
     return;
@@ -292,36 +290,6 @@ const ensureDefaultDesktopStreamForSession = async (
       error
     );
   }
-};
-
-const notifySessionStart = (entry: ProviderInvocationRegistryEntry) => {
-  if (!entry.sessionId) {
-    return;
-  }
-
-  void ensureDefaultDesktopStreamForSession(entry);
-
-  if (notifiedSessions.has(entry.sessionId)) {
-    return;
-  }
-  notifiedSessions.add(entry.sessionId);
-  const agentName = getAgentDisplayName(entry, 'Aglit AI');
-  const title =
-    agentName === 'Aglit AI'
-      ? 'Aglit AI is using the desktop'
-      : `${agentName} is using the desktop`;
-  showSessionNotification(title, buildStartBody(entry), true);
-};
-
-const notifySessionEnd = (entry?: ProviderInvocationRegistryEntry) => {
-  const sessionId = entry?.sessionId;
-  if (!sessionId || !notifiedSessions.has(sessionId)) {
-    return;
-  }
-  notifiedSessions.delete(sessionId);
-  const agentName = getAgentDisplayName(entry, 'Aglit AI');
-  const title = agentName === 'Aglit AI' ? 'Agent finished' : `${agentName} finished`;
-  showSessionNotification(title, buildCompletionBody(entry), true);
 };
 
 // ---------------------------------------------------------------------------
@@ -575,8 +543,7 @@ export function registerProviderInvocation(
     status: entry.status ?? existing?.status ?? 'active',
   };
   activeProviderInvocations.set(streamId, entryWithStatus);
-
-  notifySessionStart(entryWithStatus);
+  void ensureDefaultDesktopStreamForSession(entryWithStatus);
 
   if (options.persist !== false) {
     persistActiveInvocationRecord(streamId, entryWithStatus);
@@ -595,7 +562,6 @@ export function unregisterProviderInvocation(
   const existing = activeProviderInvocations.get(streamId);
   activeProviderInvocations.delete(streamId);
   lastToolEventSignature.delete(streamId);
-  notifySessionEnd(existing);
   if (options.persist !== false) {
     removePersistedInvocationRecord(streamId);
   }
@@ -848,7 +814,7 @@ async function adjustDesktopCapturesForSession(
     if (desktopService) {
       if (shouldPause) {
         desktopService.markSessionActivity(agentId, sessionId, 'pending-approval');
-                    // await desktopService.ensureDefaultDesktopStream(agentId, sessionId, { alwaysOn: true });      } else {
+        // await desktopService.ensureDefaultDesktopStream(agentId, sessionId, { alwaysOn: true });      } else {
         desktopService.markSessionActivity(agentId, sessionId, 'approval-resolved');
         await desktopService.ensureDefaultDesktopStream(agentId, sessionId);
       }
@@ -1396,6 +1362,21 @@ export function wasSessionFinalized(sessionId: string): boolean {
 export function clearFinalizedFlag(sessionId: string): void {
   finalizedSessions.delete(sessionId);
   sessionRestartAttempts.delete(sessionId);
+}
+
+export function sendDesktopSessionCompletedNotification(
+  agentName: string | undefined,
+  initialUserMessage: string,
+  finalMessage: string
+): void {
+  const safeAgentName = agentName?.trim() || 'Agent';
+  const truncatedPrompt = truncateForNotification(initialUserMessage, 80);
+  const title =
+    truncatedPrompt.length > 0
+      ? `${safeAgentName} responded to "${truncatedPrompt}"`
+      : `${safeAgentName} finished a task`;
+  const body = truncateForNotification(finalMessage, 200) || 'Task completed.';
+  showSessionNotification(title, body, true);
 }
 
 /**
@@ -2804,7 +2785,6 @@ export class ChatOrchestratorService {
           );
         }
 
-        await this.reinstallMCPStandalone();
         const resolvedAfterInstall = PathManager.getMCPStandalonePath();
         this.cachedMcpStandalonePath = resolvedAfterInstall;
         return resolvedAfterInstall;
@@ -2822,44 +2802,6 @@ export class ChatOrchestratorService {
     }
 
     return this.pendingMcpEnsure;
-  }
-
-  private async reinstallMCPStandalone(): Promise<void> {
-    let installerPath: string;
-    try {
-      installerPath = PathManager.getMCPServerInstallerPath();
-    } catch (error) {
-      console.error(
-        '❌ [ChatOrchestratorService] Failed to resolve MCP server installer path:',
-        error
-      );
-      throw error instanceof Error ? error : new Error(String(error));
-    }
-
-    type EnsureFn = (options?: Record<string, unknown>) => Promise<boolean>;
-    let ensureFn: EnsureFn | undefined;
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const installerModule = require(installerPath);
-      ensureFn = installerModule?.ensureMCPServer as EnsureFn | undefined;
-    } catch (error) {
-      console.error('❌ [ChatOrchestratorService] Failed to load MCP server installer:', error);
-      throw error instanceof Error ? error : new Error(String(error));
-    }
-
-    if (typeof ensureFn !== 'function') {
-      throw new Error(
-        `MCP server installer at ${installerPath} is missing an ensureMCPServer export`
-      );
-    }
-
-    const success = await ensureFn({
-      logPrefix: '[ChatOrchestrator:MCP]',
-    });
-
-    if (!success) {
-      throw new Error('[ChatOrchestratorService] MCP server installer reported failure');
-    }
   }
 }
 

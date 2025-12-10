@@ -1,32 +1,20 @@
 # Provider Modules & MCP Tooling
 
-We **must** keep installing provider CLIs (Gemini, Qwen, etc.) into
-`~/.aglit-ai/provider-modules` by running `scripts/install-provider-modules.js`
-at startup. We already tried bundling the providers directly inside
-`app.asar` with pnpm’s hoisted node\_modules layout, and it caused a long list
-of production issues:
+Provider CLIs (Claude, Codex, Gemini, Qwen) now run directly from the bundled
+`node_modules` tree. `PathManager.resolveProviderCliPath()` resolves each CLI by
+walking `dist-electron/.../node_modules`, so there is no installer step and nothing
+is copied into `~/.aglit-ai/provider-modules`.
 
-- The hoisted install stripped the CLI dependency trees (chalk v4, ink,
-  gradient-string, `@google/gemini-cli-core`, `tiktoken`, …) so Gemini and
-  Qwen crashed immediately when launched from the packaged app.
-- Codex lost MCP tool support because the standalone MCP server was missing
-  its stdio dependencies and started printing logs instead of JSON, so tool
-  invocations silently failed.
-- Every pnpm upgrade risked re-breaking the bundled copies, making packaging
-  extremely fragile.
+- Keep every provider CLI (and its dependency tree) listed in `dependencies`
+  so Electron Builder ships them inside the app bundle. If a CLI fails to load,
+  reinstall the workspace dependencies instead of staging ad-hoc copies.
+- Do not add new installers or user-data copies for providers; stale files in
+  `~/.aglit-ai` are exactly what caused the earlier crashes and permission bugs.
+- When packaging, verify that `dist-electron/desktop-app/node_modules/@<provider>/...`
+  exists—`PathManager.get*CliPath()` simply returns that path.
 
-**Do not remove or bypass the provider-module installer again.** The only
-supported workflow is:
-
-1. Keep `scripts/install-provider-modules.js` in the runtime bundle.
-2. Ensure `ensureProviderModules()` runs during both Electron and pure Node
-   startup so the provider CLIs are copied to `~/.aglit-ai/provider-modules`.
-3. Launch providers from that stable path.
-
-If we want to revisit bundling later, we need a complete plan that preserves
-upstream dependency trees and keeps MCP tooling functional across macOS
-translocation. Until then, always install from this script and rely on the
-user-data copy.
+If we ever need another storage mechanism, design it in `PathManager` so both
+development and production share the same resolution rules.
 
 ## Standalone MCP Server (stdio)
 

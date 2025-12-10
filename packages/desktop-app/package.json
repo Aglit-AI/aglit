@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.395",
+  "version": "0.4.397",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -9,17 +9,19 @@
   "scripts": {
     "install:sharp": "node scripts/install-sharp.js",
     "preinstall": "node ../../scripts/ensure-pnpm.js",
-    "predev": "node ../../scripts/install-node-runtime.js && node ../../scripts/install-mcp-server.js && pnpm run rebuild && pnpm run install:electron && node scripts/fix-node-pty-debug.js && node scripts/build-mcp-stdio-server.js && pnpm run sync:runtime-scripts",
-    "dev": "pnpm run rebuild && pnpm run install:electron && AGLIT_DESKTOP_DIST_DIR=packages/desktop-app/dist-dev AGLIT_DISABLE_DIST_CACHE=1 concurrently -k \"pnpm run dev:electron\" \"wait-on tcp:49117 && pnpm run dev:web\" \"pnpm run dev:interfaces\" \"pnpm run dev:public-chat\" \"pnpm run type-check:watch\"",
+    "predev": "node ../../scripts/install-node-runtime.js && pnpm run rebuild && pnpm run install:electron && node scripts/fix-node-pty-debug.js && node scripts/build-mcp-stdio-server.js && pnpm run sync:runtime-scripts && pnpm run patch:gradient-string",
+    "dev": "pnpm run rebuild && pnpm run install:electron && AGLIT_DESKTOP_DIST_DIR=packages/desktop-app/dist-dev AGLIT_DISABLE_DIST_CACHE=1 concurrently -k \"pnpm run dev:update-server\" \"pnpm run dev:electron\" \"wait-on tcp:49117 && pnpm run dev:web\" \"pnpm run dev:interfaces\" \"pnpm run dev:public-chat\" \"pnpm run type-check:watch\"",
     "dev:public-chat": "vite build --mode development --watch",
     "dev:interfaces": "concurrently -k \"node ../../scripts/sync-agent-interface.js --watch\" \"node ../../scripts/sync-task-interface.js --watch\" \"node ../../scripts/sync-tool-interface.js --watch\"",
     "sync:interfaces": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-task-interface.js && node ../../scripts/sync-tool-interface.js",
     "clean:dist": "rm -rf dist dist-dev",
-    "prebuild": "pnpm run clean:dist && rm -rf node_modules/.cache && node scripts/ensure-sharp-deps.js && pnpm run install:electron && pnpm run build:deps && pnpm run build:api && pnpm run sync:interfaces && pnpm run rebuild",
+    "prebuild": "pnpm run clean:dist && rm -rf node_modules/.cache && node scripts/ensure-sharp-deps.js && pnpm run install:electron && pnpm run build:deps && pnpm run build:api && pnpm run sync:interfaces && pnpm run patch:gradient-string && pnpm run rebuild",
     "build:deps": "pnpm --filter @aglit-ai/types run build && pnpm --filter @aglit-ai/crypto run build",
     "build:api": "tsc -p api/tsconfig.json",
     "sync:runtime-scripts": "node scripts/sync-runtime-scripts.js",
+    "patch:gradient-string": "node scripts/patch-gradient-string.js",
     "dev:electron-only": "pnpm run build:ui && pnpm run dev:electron",
+    "dev:update-server": "node scripts/start-local-update-server.js",
     "dev:hmr": "concurrently -k \"vite\" \"tsc -p tsconfig.electron.json --watch\" \"wait-on tcp:5174 && nodemon --watch dist-electron --exec \"node scripts/sync-runtime-scripts.js && electron dist-electron/desktop-app/electron/main.js\"\"",
     "dev:web": "vite",
     "dev:backend": "echo 'Backend now runs in Electron - use pnpm run dev instead'",
@@ -34,7 +36,7 @@
     "build:skip": "echo \"Reusing existing dist artifacts (pnpm run build if out of date)\"",
     "rebuild": "pnpm run install:sharp && electron-rebuild -f -t direct -w better-sqlite3,node-pty,sharp && node scripts/fix-node-pty-debug.js",
     "rebuild:dev": "pnpm run install:sharp && electron-rebuild -f -t direct -w better-sqlite3,node-pty,sharp && node scripts/fix-node-pty-debug.js",
-    "postinstall": "pnpm run geoip:update && electron-builder install-app-deps && node scripts/fix-node-pty-debug.js",
+    "postinstall": "pnpm run geoip:update && electron-builder install-app-deps && node scripts/fix-node-pty-debug.js && pnpm run patch:gradient-string",
     "geoip:update": "node scripts/update-geoip-data.js",
     "package": "node scripts/load-env.js \"NODE_ENV=production pnpm run build && electron-builder\"",
     "package:all": "node scripts/load-env.js \"NODE_ENV=production pnpm run build && electron-builder --mac --win --linux\"",
@@ -43,10 +45,9 @@
     "package:test:fast": "rm -rf ../../release/mac-arm64 && pnpm run clean:dist && pnpm run build:ui && AGLIT_RUN_AFTER_PACK_INSTALL=1 electron-builder --mac --dir",
     "test:packaged": "open \"../../release/mac-arm64/Aglit AI.app\"",
     "test:packaging:clean": "pkill -9 -f 'Aglit AI' 2>/dev/null || true; rm -rf ../../release/mac-arm64 \"$HOME/Library/Application Support/@aglit-ai/desktop-app/Cache\" \"$HOME/Library/Application Support/@aglit-ai/desktop-app/Code Cache\" 2>/dev/null || true",
-    "test:packaging": "rm -rf ~/.aglit-ai/provider-modules && node ../../scripts/install-provider-modules.js && pnpm run test:packaging:clean && NODE_ENV=production pnpm run build && pnpm run validate:di && pnpm run validate:dist && pnpm run validate:providers && AGLIT_RUN_AFTER_PACK_INSTALL=1 electron-builder --mac --dir && pnpm run test:packaged",
+    "test:packaging": "pnpm run test:packaging:clean && NODE_ENV=production pnpm run build && pnpm run validate:di && pnpm run validate:dist && AGLIT_RUN_AFTER_PACK_INSTALL=1 electron-builder --mac --dir && pnpm run test:packaged",
     "validate:di": "node scripts/validate-di-container.js",
     "validate:dist": "node scripts/validate-dist-assets.js",
-    "validate:providers": "node scripts/validate-provider-modules.js",
     "deploy": "node scripts/deploy.js",
     "postdeploy": "echo '🔄 Rebuilding native modules for local development...' && pnpm run rebuild",
     "install:electron": "node node_modules/electron/install.js",
@@ -79,7 +80,9 @@
     "deploy:minor": "node scripts/deploy.js minor",
     "deploy:major": "node scripts/deploy.js major",
     "deploy:help": "node scripts/deploy.js --help",
-    "deploy:test": "node scripts/deploy.js --dry-run"
+    "deploy:test": "node scripts/deploy.js --dry-run",
+    "deploy:local": "node scripts/deploy-local.js",
+    "deploy:local:reuse": "node scripts/deploy-local-reuse.js"
   },
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",
@@ -87,7 +90,7 @@
     "@aglit-ai/shared-ui": "workspace:*",
     "@aglit-ai/types": "workspace:*",
     "@anthropic-ai/claude-code": "^2.0.56",
-    "@google/gemini-cli": "^0.18.4",
+    "@google/gemini-cli": "^0.20.0",
     "@google/gemini-cli-core": "^0.18.4",
     "@headlessui/react": "^2.2.9",
     "@img/colour": "^1.0.0",
@@ -204,6 +207,9 @@
     "vite": "^5.4.1",
     "vite-plugin-checker": "^0.11.0",
     "wait-on": "^7.2.0"
+  },
+  "overrides": {
+    "chalk": "4.1.2"
   },
   "build": {
     "appId": "ai.aglit.desktop",
