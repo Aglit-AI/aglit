@@ -1,7 +1,7 @@
 import fetch from 'node-fetch';
 
 /**
- * Simple API test to check if conversation ends with p1_system_finalize_task tool
+ * Simple API test to check if conversation ends with p1_system_finalize_message tool
  */
 
 const BASE_URL = 'http://localhost:8081';
@@ -36,7 +36,7 @@ class ConversationCompleteTest {
   private async apiCall(method: string, endpoint: string, body?: any): Promise<any> {
     const url = `${BASE_URL}${endpoint}`;
     console.log(`${method} ${endpoint}`);
-    
+
     const response = await fetch(url, {
       method,
       headers: { 'Content-Type': 'application/json' },
@@ -62,7 +62,7 @@ class ConversationCompleteTest {
 
   private async sendMessage(content: string): Promise<void> {
     console.log(`Sending: "${content}"`);
-    
+
     await this.apiCall('POST', `/agents/${AGENT_ID}/send`, {
       chatId: this.chatId,
       message: content,
@@ -77,7 +77,7 @@ class ConversationCompleteTest {
 
   private async executeTools(chat: Chat): Promise<void> {
     const lastMessage = chat.messages[chat.messages.length - 1];
-    
+
     if (!lastMessage?.toolExecutions) return;
 
     const pendingTools = lastMessage.toolExecutions.filter(
@@ -86,7 +86,7 @@ class ConversationCompleteTest {
 
     for (const tool of pendingTools) {
       console.log(`Executing tool: ${tool.toolName}`);
-      
+
       await this.apiCall('POST', `/agents/${AGENT_ID}/tools/execute`, {
         chatId: this.chatId,
         messageId: lastMessage.id,
@@ -101,40 +101,40 @@ class ConversationCompleteTest {
     for (const message of chat.messages) {
       if (message.toolExecutions) {
         const hasConversationComplete = message.toolExecutions.some(
-        te => te.toolName === 'p1_system_finalize_task'
+        te => te.toolName === 'p1_system_finalize_message'
         );
         if (hasConversationComplete) {
-          console.log('✅ Found p1_system_finalize_task tool');
+          console.log('✅ Found p1_system_finalize_message tool');
           return true;
         }
       }
     }
-      console.log('❌ No p1_system_finalize_task tool found');
+      console.log('❌ No p1_system_finalize_message tool found');
     return false;
   }
 
   async run(): Promise<boolean> {
-    console.log('🚀 Testing p1_system_finalize_task');
-    
+    console.log('🚀 Testing p1_system_finalize_message');
+
     try {
       // Create chat and send message
       await this.createChat();
-      await this.sendMessage('Please complete this conversation using p1_system_finalize_task tool');
-      
+      await this.sendMessage('Please complete this conversation using p1_system_finalize_message tool');
+
       // Wait and monitor for tools
       for (let i = 0; i < 10; i++) {
         await new Promise(resolve => setTimeout(resolve, 3000));
-        
+
         const chat = await this.getChat();
         await this.executeTools(chat);
-        
+
         if (this.checkConversationComplete(chat)) {
           return true;
         }
       }
-      
+
       return false;
-      
+
     } catch (error) {
       console.error('Test failed:', error);
       return false;

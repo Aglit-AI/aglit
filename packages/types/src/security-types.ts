@@ -15,6 +15,9 @@ export interface RemoteSessionLocation {
 /** Supported algorithms for request signing */
 export type SigningKeyAlgorithm = 'Ed25519' | 'RSA-SHA256';
 
+/** Supported algorithms for encrypted session key exchange */
+export type EncryptionKeyAlgorithm = 'ECDH-P256';
+
 export interface RemoteClientSession {
   sessionId: string;
   userEmail: string;
@@ -40,6 +43,21 @@ export interface RemoteClientSession {
    * Algorithm used for the signing key (default: Ed25519).
    */
   signingKeyAlgorithm?: SigningKeyAlgorithm | null;
+
+  /**
+   * Client public key (base64 DER/SPKI) for deriving encrypted session keys.
+   */
+  encryptionPublicKey?: string | null;
+
+  /**
+   * Server public key (base64 DER/SPKI) that pairs with the client's key.
+   */
+  encryptionServerPublicKey?: string | null;
+
+  /**
+   * Algorithm used for encryption key exchange.
+   */
+  encryptionKeyAlgorithm?: EncryptionKeyAlgorithm | null;
 }
 
 export type RemoteTwoFactorChallengeStatus = 'pending' | 'verified' | 'expired' | 'revoked';
@@ -79,7 +97,8 @@ export type RemoteSessionFailureReason =
   | 'invalid_timestamp'
   | 'signature_expired'
   | 'nonce_reused'
-  | 'no_signing_key';
+  | 'no_signing_key'
+  | 'no_encryption_key';
 
 export interface RemoteSessionAuthStatus {
   authenticated: boolean;
@@ -101,7 +120,9 @@ export type RemoteChallengeVerificationFailure =
   | 'challenge_revoked'
   | 'invalid_code'
   | 'already_verified'
-  | 'two_factor_disabled';
+  | 'two_factor_disabled'
+  | 'encryption_key_missing'
+  | 'encryption_key_invalid';
 
 export interface RemoteChallengeVerificationResult {
   success: boolean;
@@ -109,6 +130,12 @@ export interface RemoteChallengeVerificationResult {
   session?: RemoteClientSession;
   reason?: RemoteChallengeVerificationFailure;
   message?: string;
+  /** Whether a signing key was stored for this session */
+  signingKeyRegistered?: boolean;
+  /** Whether an encryption key was stored for this session */
+  encryptionKeyRegistered?: boolean;
+  /** Server encryption public key to allow the client to derive the shared secret */
+  serverEncryptionPublicKey?: string | null;
 }
 
 // ===============================

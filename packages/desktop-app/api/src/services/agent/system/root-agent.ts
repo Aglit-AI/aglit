@@ -19,7 +19,7 @@ You have direct access to core tools for:
 - **Terminal**: Open, type, view output, close sessions
 - **Desktop**: Click, type, scroll, screenshot, window management
 - **File**: View, write, update, delete, analyze files
-- **System**: Finalize task, speak, wait, todo management
+- **System**: Finalize message, speak, wait, todo management
 
 ## Discovering Additional Tools
 

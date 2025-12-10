@@ -1,4 +1,5 @@
 import {
+  EncryptionKeyAlgorithm,
   RemoteChallengeVerificationResult,
   RemoteClientSession,
   RemoteSessionFailureReason,
@@ -8,7 +9,19 @@ import {
   SignatureVerificationResult,
   SigningKeyAlgorithm,
 } from '@aglit-ai/types';
-import { createHash, createPublicKey, randomBytes, randomInt, randomUUID, verify } from 'crypto';
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  diffieHellman,
+  generateKeyPairSync,
+  randomBytes,
+  randomInt,
+  randomUUID,
+  verify,
+} from 'crypto';
 import { inject, singleton } from 'tsyringe';
 
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -20,6 +33,13 @@ type StoredSession = RemoteClientSession & {
   location?: RemoteSessionLocation | null;
   signingPublicKey?: string | null;
   signingKeyAlgorithm?: SigningKeyAlgorithm | null;
+  encryptionPublicKey?: string | null;
+  encryptionServerPublicKey?: string | null;
+  encryptionKeyAlgorithm?: EncryptionKeyAlgorithm | null;
+  /**
+   * Server-side private key material, base64 PKCS8.
+   */
+  encryptionServerPrivateKey?: string | null;
 };
 
 type StoredChallenge = RemoteTwoFactorChallenge & {
@@ -40,6 +60,10 @@ const CHALLENGE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_CHALLENGE_ATTEMPTS = 6;
 const NONCE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes - nonces expire after this time
 const NONCE_CLEANUP_INTERVAL_MS = 60 * 1000; // Clean up expired nonces every minute
+const ENCRYPTION_KEY_CACHE_TTL_MS = 5 * 60 * 1000; // cache derived keys for 5 minutes
+const AES_GCM_NONCE_LENGTH = 12;
+const AES_GCM_TAG_LENGTH = 16;
+const ENCRYPTED_PAYLOAD_ALGORITHM = 'AES-256-GCM';
 
 export const REMOTE_SESSION_COOKIE = 'aglit_remote_session';
 export const REMOTE_SESSION_COOKIE_MAX_AGE_MS = Number.isFinite(SESSION_LIFETIME_MS)
@@ -72,6 +96,22 @@ interface ChallengeVerificationContext {
   signingPublicKey?: string | null;
   /** Algorithm for the signing key (default: Ed25519) */
   signingKeyAlgorithm?: SigningKeyAlgorithm | null;
+  /** Base64 encoded public key for encryption (ECDH P-256 SPKI DER format) */
+  encryptionPublicKey: string;
+  /** Algorithm for the encryption key (default: ECDH-P256) */
+  encryptionKeyAlgorithm?: EncryptionKeyAlgorithm | null;
+}
+
+export interface EncryptedPayloadEnvelope {
+  _aglitEncrypted: true;
+  algorithm: typeof ENCRYPTED_PAYLOAD_ALGORITHM;
+  nonce: string;
+  ciphertext: string;
+}
+
+interface EncryptionKeyCacheEntry {
+  key: Buffer;
+  expiresAt: number;
 }
 
 /** Tracking record for used nonces to prevent replay attacks */
@@ -97,6 +137,7 @@ export class RemoteSessionService {
    */
   private usedNonces = new Map<string, NonceRecord>();
   private nonceCleanupTimer: ReturnType<typeof setInterval> | null = null;
+  private encryptionKeyCache = new Map<string, EncryptionKeyCacheEntry>();
 
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {
     // Start periodic nonce cleanup
@@ -422,6 +463,27 @@ export class RemoteSessionService {
       };
     }
 
+    if (!context.encryptionPublicKey || context.encryptionPublicKey.trim().length === 0) {
+      return {
+        success: false,
+        reason: 'encryption_key_missing',
+        message: 'Encryption public key is required.',
+      };
+    }
+
+    const encryptionKeyAlgorithm: EncryptionKeyAlgorithm =
+      context.encryptionKeyAlgorithm ?? 'ECDH-P256';
+
+    if (!this.isValidEncryptionPublicKey(context.encryptionPublicKey, encryptionKeyAlgorithm)) {
+      return {
+        success: false,
+        reason: 'encryption_key_invalid',
+        message: 'Invalid encryption public key provided.',
+      };
+    }
+
+    const serverEncryptionKeys = this.generateServerEncryptionKeyPair(encryptionKeyAlgorithm);
+
     // Successful verification
     challenge.status = 'verified';
     challenge.verifiedAt = this.now();
@@ -482,6 +544,10 @@ export class RemoteSessionService {
       tokenHash: this.hash(token),
       signingPublicKey: validatedSigningKey,
       signingKeyAlgorithm: validatedKeyAlgorithm,
+      encryptionPublicKey: context.encryptionPublicKey,
+      encryptionServerPublicKey: serverEncryptionKeys.publicKey,
+      encryptionServerPrivateKey: serverEncryptionKeys.privateKey,
+      encryptionKeyAlgorithm,
     };
 
     this.applyIpMetadata(session, normalizedIp);
@@ -495,6 +561,9 @@ export class RemoteSessionService {
       success: true,
       sessionToken: token,
       session: this.toClientSession(session),
+      signingKeyRegistered: Boolean(validatedSigningKey),
+      encryptionKeyRegistered: true,
+      serverEncryptionPublicKey: serverEncryptionKeys.publicKey,
     };
   }
 
@@ -520,6 +589,7 @@ export class RemoteSessionService {
 
     // Clear any tracked nonces for this session
     this.clearNoncesForSession(sessionId);
+    this.clearEncryptionKeyForSession(sessionId);
 
     this.markDirty();
     await this.persistState();
@@ -762,6 +832,101 @@ export class RemoteSessionService {
   }
 
   /**
+   * Retrieve (or derive) the symmetric encryption key for a session.
+   */
+  async getEncryptionContext(
+    sessionId: string
+  ): Promise<{ key: Buffer; algorithm: EncryptionKeyAlgorithm }> {
+    await this.ensureInitialized();
+    const session = this.sessions.get(sessionId);
+    if (
+      !session ||
+      session.status !== 'active' ||
+      !session.encryptionPublicKey ||
+      !session.encryptionServerPrivateKey
+    ) {
+      throw new Error('Session is missing encryption material');
+    }
+
+    const now = Date.now();
+    const cached = this.encryptionKeyCache.get(sessionId);
+    if (cached && cached.expiresAt > now) {
+      return {
+        key: cached.key,
+        algorithm: session.encryptionKeyAlgorithm ?? 'ECDH-P256',
+      };
+    }
+
+    const derivedKey = this.deriveEncryptionKey(session);
+    this.encryptionKeyCache.set(sessionId, {
+      key: derivedKey,
+      expiresAt: now + ENCRYPTION_KEY_CACHE_TTL_MS,
+    });
+
+    return {
+      key: derivedKey,
+      algorithm: session.encryptionKeyAlgorithm ?? 'ECDH-P256',
+    };
+  }
+
+  /**
+   * Encrypt a payload using a derived session key.
+   */
+  encryptPayloadWithKey(key: Buffer, payload: unknown): EncryptedPayloadEnvelope {
+    const nonce = randomBytes(AES_GCM_NONCE_LENGTH);
+    const plaintext = Buffer.from(JSON.stringify(payload ?? {}), 'utf8');
+    const cipher = createCipheriv('aes-256-gcm', key, nonce);
+    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+    const authTag = cipher.getAuthTag();
+    const combined = Buffer.concat([ciphertext, authTag]);
+    return {
+      _aglitEncrypted: true,
+      algorithm: ENCRYPTED_PAYLOAD_ALGORITHM,
+      nonce: nonce.toString('base64'),
+      ciphertext: combined.toString('base64'),
+    };
+  }
+
+  /**
+   * Decrypt an encrypted payload envelope using a derived session key.
+   */
+  decryptPayloadWithKey(key: Buffer, envelope: EncryptedPayloadEnvelope): any {
+    const nonce = Buffer.from(envelope.nonce, 'base64');
+    const combined = Buffer.from(envelope.ciphertext, 'base64');
+    if (combined.length <= AES_GCM_TAG_LENGTH) {
+      throw new Error('Invalid ciphertext length');
+    }
+    const authTag = combined.subarray(combined.length - AES_GCM_TAG_LENGTH);
+    const ciphertext = combined.subarray(0, combined.length - AES_GCM_TAG_LENGTH);
+    const decipher = createDecipheriv('aes-256-gcm', key, nonce);
+    decipher.setAuthTag(authTag);
+    const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    return JSON.parse(plaintext.toString('utf8'));
+  }
+
+  isEncryptedEnvelope(payload: unknown): payload is EncryptedPayloadEnvelope {
+    if (!payload || typeof payload !== 'object') {
+      return false;
+    }
+    const envelope = payload as Partial<EncryptedPayloadEnvelope>;
+    return envelope._aglitEncrypted === true && envelope.algorithm === ENCRYPTED_PAYLOAD_ALGORITHM;
+  }
+
+  encryptBinaryPayload(
+    key: Buffer,
+    data: Buffer,
+    metadata: Record<string, unknown> = {}
+  ): EncryptedPayloadEnvelope {
+    const payload = {
+      _binary: true,
+      encoding: 'base64' as const,
+      data: data.toString('base64'),
+      ...metadata,
+    };
+    return this.encryptPayloadWithKey(key, payload);
+  }
+
+  /**
    * Get a session by ID (for internal use by middleware).
    */
   async getSessionById(sessionId: string): Promise<RemoteClientSession | null> {
@@ -789,6 +954,10 @@ export class RemoteSessionService {
             status: session.status ?? (session.revokedAt ? 'revoked' : 'active'),
             lastAccessedAt: session.lastAccessedAt ?? session.createdAt ?? null,
             tokenHash: session.tokenHash,
+            encryptionPublicKey: session.encryptionPublicKey ?? null,
+            encryptionServerPublicKey: session.encryptionServerPublicKey ?? null,
+            encryptionServerPrivateKey: session.encryptionServerPrivateKey ?? null,
+            encryptionKeyAlgorithm: session.encryptionKeyAlgorithm ?? null,
           };
           const normalizedIp = this.normalizeIpAddress(coerced.ipAddress ?? null);
           coerced.ipAddress = normalizedIp ?? coerced.ipAddress ?? null;
@@ -833,6 +1002,7 @@ export class RemoteSessionService {
       if (session.expiresAt && Date.parse(session.expiresAt) <= nowMs) {
         session.status = 'expired';
         session.revokedAt = nowIso;
+        this.clearEncryptionKeyForSession(session.sessionId);
         modified = true;
       }
     }
@@ -886,7 +1056,8 @@ export class RemoteSessionService {
   }
 
   private toClientSession(session: StoredSession): RemoteClientSession {
-    const { tokenHash: _tokenHash, ...clientSession } = session;
+    const { tokenHash: _tokenHash, encryptionServerPrivateKey: _privateKey, ...clientSession } =
+      session;
     return clientSession;
   }
 
@@ -895,6 +1066,74 @@ export class RemoteSessionService {
       ...challenge,
       code: includeCode ? challenge.code : null,
     };
+  }
+
+  private isValidEncryptionPublicKey(
+    publicKeyBase64: string,
+    algorithm: EncryptionKeyAlgorithm
+  ): boolean {
+    if (algorithm !== 'ECDH-P256') {
+      return false;
+    }
+
+    try {
+      const der = Buffer.from(publicKeyBase64, 'base64');
+      createPublicKey({ key: der, format: 'der', type: 'spki' });
+      return true;
+    } catch (error) {
+      console.warn('[RemoteSessionService] Invalid encryption public key provided:', error);
+      return false;
+    }
+  }
+
+  private generateServerEncryptionKeyPair(algorithm: EncryptionKeyAlgorithm): {
+    publicKey: string;
+    privateKey: string;
+  } {
+    if (algorithm !== 'ECDH-P256') {
+      throw new Error(`Unsupported encryption algorithm: ${algorithm}`);
+    }
+
+    const { publicKey, privateKey } = generateKeyPairSync('ec', {
+      namedCurve: 'prime256v1',
+    });
+
+    const publicKeyDer = publicKey.export({ type: 'spki', format: 'der' });
+    const privateKeyDer = privateKey.export({ type: 'pkcs8', format: 'der' });
+
+    return {
+      publicKey: Buffer.from(publicKeyDer).toString('base64'),
+      privateKey: Buffer.from(privateKeyDer).toString('base64'),
+    };
+  }
+
+  private deriveEncryptionKey(session: StoredSession): Buffer {
+    if (!session.encryptionPublicKey || !session.encryptionServerPrivateKey) {
+      throw new Error('Session is missing encryption keys');
+    }
+
+    const clientPublicKey = createPublicKey({
+      key: Buffer.from(session.encryptionPublicKey, 'base64'),
+      format: 'der',
+      type: 'spki',
+    });
+
+    const serverPrivateKey = createPrivateKey({
+      key: Buffer.from(session.encryptionServerPrivateKey, 'base64'),
+      format: 'der',
+      type: 'pkcs8',
+    });
+
+    const sharedSecret = diffieHellman({
+      privateKey: serverPrivateKey,
+      publicKey: clientPublicKey,
+    });
+
+    return createHash('sha256').update(sharedSecret).digest();
+  }
+
+  private clearEncryptionKeyForSession(sessionId: string): void {
+    this.encryptionKeyCache.delete(sessionId);
   }
 
   private normalizeEmail(email: string): string {

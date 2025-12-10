@@ -284,11 +284,6 @@ export class DesktopProvider {
         }
       }
 
-      // Auto-start desktop stream whenever possible so agents always have live context
-      if (context?.agentId && context?.sessionId) {
-        await this.ensureDesktopStreamStarted(context);
-      }
-
       // Dynamic tool lookup and execution
       const tool = this.tools.get(toolName);
       if (!tool) {
@@ -343,42 +338,6 @@ export class DesktopProvider {
         ],
         isError: true,
       };
-    }
-  }
-
-  /**
-   * Ensure a desktop stream is started for the primary display
-   */
-  private async ensureDesktopStreamStarted(context: ToolExecutionContext): Promise<void> {
-    if (!context.agentId || !context.sessionId) {
-      return;
-    }
-
-    try {
-      const displays = await this.desktopService.getDisplays();
-      const primaryDisplay = displays.find(d => d.primary) ?? displays[0];
-
-      if (!primaryDisplay) {
-        return;
-      }
-
-      const streamId = deriveDesktopStreamId(context.sessionId, {
-        displayId: primaryDisplay.id,
-      });
-
-      await this.desktopService.ensureDesktopStreamStarted({
-        agentId: context.agentId,
-        sessionId: context.sessionId,
-        streamId,
-        label: `Desktop #${primaryDisplay.id}`,
-        streamType: 'desktop',
-        captureTarget: {
-          type: 'display',
-          displayId: primaryDisplay.id,
-        },
-      });
-    } catch (error) {
-      console.warn('⚠️ [DesktopProvider] Failed to auto-start desktop stream:', error);
     }
   }
 
@@ -549,7 +508,9 @@ export class DesktopProvider {
         metadata.windowName = metadata.windowName ?? windowTitle;
       }
 
-      const streamMode: 'app' | 'desktop' = appId ? 'app' : 'desktop';
+      const normalizedAppId =
+        typeof appId === 'string' && appId.trim().length > 0 ? appId.trim().toLowerCase() : null;
+      const streamMode: 'app' | 'desktop' = normalizedAppId === 'desktop' ? 'desktop' : 'app';
       metadata.desktopStreamMode = metadata.desktopStreamMode ?? streamMode;
       metadata.visualTarget = metadata.visualTarget ?? (streamMode === 'app' ? 'app' : 'desktop');
 
@@ -662,19 +623,18 @@ export class DesktopProvider {
 
       const derivePayload: Record<string, unknown> = {
         metadata,
-        appId,
-        windowId,
+        appId: streamMode === 'desktop' ? 'desktop' : appId,
       };
-      if (streamMode === 'desktop' && displayIdForStream !== undefined) {
-        derivePayload.display = displayIdForStream;
-        derivePayload.displayId = displayIdForStream;
-        derivePayload.screenId = displayIdForStream;
+      if (streamMode === 'app' && windowId !== undefined) {
+        derivePayload.windowId = windowId;
       }
 
-      const streamId = deriveDesktopStreamId(sessionId, derivePayload);
+      const streamAnnotations: Array<{ streamId: string; streamType: 'app' | 'desktop' }> = [];
 
       if (agentId && sessionId) {
         if (streamMode === 'app' && appId && windowId !== undefined) {
+          const streamId = deriveDesktopStreamId(sessionId, derivePayload);
+          streamAnnotations.push({ streamId, streamType: 'app' });
           await this.desktopService.ensureDesktopStreamStarted({
             agentId,
             sessionId,
@@ -690,18 +650,48 @@ export class DesktopProvider {
             },
           });
         } else if (streamMode === 'desktop') {
-          await this.desktopService.ensureDesktopStreamStarted({
-            agentId,
-            sessionId,
-            streamId,
-            label: streamLabel ?? 'Desktop',
-            streamType: 'desktop',
-            captureTarget: {
-              type: 'display',
-              displayId: displayIdForStream ?? 1,
-            },
-          });
+          const desktopDisplayIds = await this.resolveDesktopDisplayIds(
+            displayIdsForAnnotation,
+            displayIdForStream
+          );
+          const fallbackDisplayId =
+            displayIdForStream !== undefined && displayIdForStream !== null
+              ? displayIdForStream
+              : 1;
+          const targetDisplayIds =
+            desktopDisplayIds.length > 0 ? desktopDisplayIds : [fallbackDisplayId];
+
+          if (targetDisplayIds.length > 0) {
+            metadata.desktopStreamDisplayIds = targetDisplayIds;
+          }
+
+          for (const displayId of targetDisplayIds) {
+            const streamPayload = {
+              ...derivePayload,
+              display: displayId,
+              displayId,
+              screenId: displayId,
+            };
+            const streamId = deriveDesktopStreamId(sessionId, streamPayload);
+            streamAnnotations.push({ streamId, streamType: 'desktop' });
+            await this.desktopService.ensureDesktopStreamStarted({
+              agentId,
+              sessionId,
+              streamId,
+              label: streamLabel ?? 'Desktop',
+              streamType: 'desktop',
+              captureTarget: {
+                type: 'display',
+                displayId,
+              },
+            });
+          }
         }
+      }
+
+      if (!streamAnnotations.length) {
+        const fallbackStreamId = deriveDesktopStreamId(sessionId, derivePayload);
+        streamAnnotations.push({ streamId: fallbackStreamId, streamType: streamMode });
       }
 
       const actionType =
@@ -719,16 +709,72 @@ export class DesktopProvider {
       };
 
       const streamControllerService = container.resolve(LiveStreamControllerService);
-      await streamControllerService.annotateStreamAction({
-        agentId,
-        sessionId,
-        streamId,
-        streamType: streamMode,
-        toolResult: annotatedResult,
-      });
+      for (const annotation of streamAnnotations) {
+        await streamControllerService.annotateStreamAction({
+          agentId,
+          sessionId,
+          streamId: annotation.streamId,
+          streamType: annotation.streamType,
+          toolResult: annotatedResult,
+        });
+      }
     } catch (error) {
       logger.warn('⚠️ [DesktopProvider] Failed to annotate live stream action:', error);
     }
+  }
+
+  private async resolveDesktopDisplayIds(
+    metadataDisplayIds?: Array<string | number>,
+    fallback?: string | number
+  ): Promise<Array<string | number>> {
+    const resolved: Array<string | number> = [];
+    const seen = new Set<string>();
+
+    const track = (candidate: unknown) => {
+      if (candidate === null || candidate === undefined) {
+        return;
+      }
+      let normalized: string | number | null = null;
+      if (typeof candidate === 'number' && Number.isFinite(candidate)) {
+        normalized = Math.trunc(candidate);
+      } else if (typeof candidate === 'string') {
+        const trimmed = candidate.trim();
+        if (!trimmed) {
+          return;
+        }
+        normalized = trimmed;
+      }
+      if (normalized === null) {
+        return;
+      }
+      const key = typeof normalized === 'number' ? normalized.toString() : normalized.toLowerCase();
+      if (seen.has(key)) {
+        return;
+      }
+      seen.add(key);
+      resolved.push(normalized);
+    };
+
+    try {
+      const displays = await this.desktopService.getDisplays();
+      for (const display of displays) {
+        track(display.id);
+      }
+    } catch (error) {
+      logger.warn('⚠️ [DesktopProvider] Failed to enumerate displays for desktop stream:', error);
+    }
+
+    if (!resolved.length && Array.isArray(metadataDisplayIds)) {
+      for (const candidate of metadataDisplayIds) {
+        track(candidate);
+      }
+    }
+
+    if (!resolved.length && fallback !== undefined && fallback !== null) {
+      track(fallback);
+    }
+
+    return resolved;
   }
 
   private normalizeToolReason(value: unknown): string | null {

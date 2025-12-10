@@ -1,9 +1,9 @@
 import { ExtendedJSONSchema } from './api';
 import type {
-  AgentConfigReference,
-  AgentAsset,
-  AgentExamplePhrase,
-  AgentToolSettings,
+    AgentAsset,
+    AgentConfigReference,
+    AgentExamplePhrase,
+    AgentToolSettings,
 } from './generated/agent-interface';
 
 export interface AgentSecurityConfig {
@@ -51,7 +51,7 @@ export type ToolName =
   | 'google_find_contact'
   | 'get_system_prompt'
   | 'conversation_complete'
-  | 'finalize_task'
+  | 'finalize_message'
   | 'cite_document'
   | 'list_tool_names'
   | 'get_tool_details'

@@ -50,6 +50,7 @@ import {
 import { WindowRecordingService } from '../window/window-recording-service';
 import { DesktopCaptureTarget, WindowManagementService, getWindowIdentity } from '../window';
 import { WindowSelectionService } from '../window/window-selection-service';
+import { ensureFinalExpressionReturns } from './javascript-expression-utils';
 
 const execAsync = promisify(exec);
 const TAB_HEADER_DELIMITER = '__AGLIT_TAB_HEADER__';
@@ -1720,6 +1721,9 @@ for _ in 1...${clickCount} {
     windowId: string,
     code: string
   ): Promise<BrowserProviderJavaScriptResult> {
+    let executableCode = code;
+    let addedImplicitReturn = false;
+
     try {
       // Find the session by windowId to get the OSA window ID
       // The OSA window ID is the AppleScript window index, which is different from
@@ -1741,6 +1745,15 @@ for _ in 1...${clickCount} {
 
       const osaWindowId = session.osaWindowId;
 
+      const normalized = ensureFinalExpressionReturns(code);
+      executableCode = normalized.code;
+      addedImplicitReturn = normalized.addedImplicitReturn;
+      if (addedImplicitReturn) {
+        console.log(
+          'ℹ️ [DesktopAutomationBrowserProvider] Auto-added return statement to capture script result.'
+        );
+      }
+
       console.log(
         `🍎 [DesktopAutomationBrowserProvider] Executing JavaScript on windowId "${windowId}" (osaWindowId: ${osaWindowId})`
       );
@@ -1752,7 +1765,7 @@ for _ in 1...${clickCount} {
       // AppleScript returns "missing value" for undefined/object returns
       const wrappedCode = `(function() {
         try {
-          const __userResult = (function() { ${code} })();
+          const __userResult = (function() { ${executableCode} })();
           if (__userResult === undefined) return JSON.stringify({ __type: 'undefined' });
           if (__userResult === null) return JSON.stringify({ __type: 'null' });
           if (typeof __userResult === 'function') return JSON.stringify({ __type: 'function', value: __userResult.toString() });
@@ -1827,7 +1840,7 @@ for _ in 1...${clickCount} {
             const commands = BROWSER_COMMANDS.chrome;
             const retryWrappedCode = `(function() {
               try {
-                const __userResult = (function() { ${code} })();
+                const __userResult = (function() { ${executableCode} })();
                 if (__userResult === undefined) return JSON.stringify({ __type: 'undefined' });
                 if (__userResult === null) return JSON.stringify({ __type: 'null' });
                 if (typeof __userResult === 'function') return JSON.stringify({ __type: 'function', value: __userResult.toString() });

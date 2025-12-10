@@ -3,7 +3,7 @@
  *
  * Tests verify:
  * 1. Session stays active during recovery (bug fix: unregister was happening before setImmediate)
- * 2. Recovery triggers when session exits without calling finalize_task
+ * 2. Recovery triggers when session exits without calling finalize_message
  * 3. Session properly ends after max restart attempts
  */
 
@@ -11,17 +11,17 @@
 import 'reflect-metadata';
 
 import {
-  registerProviderInvocation,
-  unregisterProviderInvocation,
-  isSessionActive,
-  shouldRestartForFinalization,
-  wasSessionFinalized,
-  markSessionAsFinalized,
-  wasSessionUserCancelled,
-  markSessionAsUserCancelled,
-  clearFinalizedFlag,
-  clearUserCancelledFlag,
-  getAndIncrementRestartAttempts,
+    clearFinalizedFlag,
+    clearUserCancelledFlag,
+    getAndIncrementRestartAttempts,
+    isSessionActive,
+    markSessionAsFinalized,
+    markSessionAsUserCancelled,
+    registerProviderInvocation,
+    shouldRestartForFinalization,
+    unregisterProviderInvocation,
+    wasSessionFinalized,
+    wasSessionUserCancelled,
 } from '../services/chat/chat-orchestrator-service';
 
 describe('Session Recovery Mechanism', () => {

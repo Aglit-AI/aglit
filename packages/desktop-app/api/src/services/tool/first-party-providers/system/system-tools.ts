@@ -22,6 +22,7 @@ import {
   getToolsUsedCount,
   killProcessBySessionId,
   sendDesktopSessionCompletedNotification,
+  wasSessionFinalized,
 } from '../../../chat/chat-orchestrator-service';
 import { SessionTodoService } from '../../../chat/session-todo-service';
 import { SessionManager } from '../../../core/session-manager';
@@ -32,6 +33,7 @@ import {
   ToolExecutionContext,
   deriveProviderMetadata,
 } from '../../tool-provider-types';
+import type { ToolsProviderService } from '../../tools-provider-service';
 import { BaseTool } from '../base-tool';
 import { AddTodosTool } from './tools/add-todos';
 import { CreateChatTool } from './tools/create-chat-tool';
@@ -44,10 +46,10 @@ import { ListTasksTool } from './tools/list-tasks-tool';
 import { ListToolNamesTool } from './tools/list-tool-names';
 import { MarkTodoDoneTool } from './tools/mark-todo-done';
 import { SpeakTool } from './tools/speak-tool';
+import { ViewChatTool } from './tools/view-chat-tool';
 import { ViewTaskTool } from './tools/view-task-tool';
 import { ViewTodosTool } from './tools/view-todos';
 import { WaitTool } from './tools/wait-tool';
-import type { ToolsProviderService } from '../../tools-provider-service';
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 
 /**
@@ -79,6 +81,7 @@ export class SystemToolsProvider {
   private executeToolsTool: ExecuteToolsTool;
   private speakTool: SpeakTool;
   private waitTool: WaitTool;
+  private viewChatTool: ViewChatTool;
   // Todo tools
   private addTodosTool: AddTodosTool;
   private markTodoDoneTool: MarkTodoDoneTool;
@@ -111,6 +114,7 @@ export class SystemToolsProvider {
     this.executeToolsTool = new ExecuteToolsTool();
     this.speakTool = new SpeakTool();
     this.waitTool = new WaitTool();
+    this.viewChatTool = new ViewChatTool();
     // Todo tools
     this.addTodosTool = new AddTodosTool(this.sessionTodoService);
     this.markTodoDoneTool = new MarkTodoDoneTool(this.sessionTodoService);
@@ -150,6 +154,7 @@ export class SystemToolsProvider {
       this.executeToolsTool,
       this.speakTool,
       this.waitTool,
+      this.viewChatTool,
     ].map(tool => this.toProviderTool(tool));
 
     // Builder tools (for creating/managing things) - categorized as 'Builder'
@@ -168,7 +173,7 @@ export class SystemToolsProvider {
       name: 'p1_system_finalize_message',
       description:
         'Wrap up the conversation by submitting evaluation feedback and providing an updated memory summary. Call this after your final user response and include a concise summary, optional feedback, and any memory rewrite (<=5KB) that captures lessons, session IDs, assets, or other releasable context for future sessions. CRITICAL: You must always use this tool as your final action. CRITCIAL: summary, feedback, and subscores MUST NEVER INCLUDE PII OR SENSITIVE INFORMATION!',
-      shortDescription: 'Finalize task with evaluation and memory rewrite',
+      shortDescription: 'Finalize message with evaluation and memory rewrite',
       categories: ['System'],
       providerId: 'p1',
       providerType: 'p1',
@@ -313,6 +318,8 @@ export class SystemToolsProvider {
 
       case 'p1_system_wait':
         return this.waitTool.execute(args, context);
+      case 'p1_system_view_chat':
+        return this.viewChatTool.execute(args, context);
 
       // ────────────────────────────────────────────
       // TODO TOOLS
@@ -601,6 +608,22 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
+      if (context?.sessionId && wasSessionFinalized(context.sessionId)) {
+        console.log(
+          `⚠️ [SystemTools] finalize_task ignored for already finalized session ${context.sessionId}`
+        );
+        killProcessBySessionId(context.sessionId, 'SIGTERM', { markUserCancelled: false });
+        return {
+          content: [
+            {
+              type: 'text',
+              text: 'Session already finalized. No additional finalization is necessary.',
+            },
+          ],
+          isError: false,
+        };
+      }
+
       const {
         finalMessage,
         feedback,
@@ -683,7 +706,7 @@ export class SystemToolsProvider {
         );
 
         // Persist the finalized message to conversation.jsonl so it appears in chat history
-        // This ensures the final response is the finalize task's message, not the last reasoning output
+        // This ensures the final response is the finalize message's message, not the last reasoning output
         // messageType: 'message' distinguishes this from 'thought' (LLM direct output)
         if (context.agentId) {
           const { conversationLogPath } = this.ensureSessionPaths(
@@ -776,13 +799,13 @@ export class SystemToolsProvider {
         const sessionIdToKill = context.sessionId;
         setTimeout(() => {
           console.log(
-            `🛑 [SystemTools] Terminating session ${sessionIdToKill} after finalize_task`
+            `🛑 [SystemTools] Terminating session ${sessionIdToKill} after finalize_message`
           );
           killProcessBySessionId(sessionIdToKill);
         }, 1000);
       }
 
-      console.log('📝 [SYSTEM] Finalize task:', {
+      console.log('📝 [SYSTEM] Finalize message:', {
         sessionId: context?.sessionId,
         agentId: targetAgentId,
         summary,
@@ -860,7 +883,7 @@ export class SystemToolsProvider {
         content: [],
         isError: false,
         _meta: {
-          toolName: 'finalize_task',
+          toolName: 'finalize_message',
           finalMessage: finalMessage.trim(),
           feedback: {
             status: 'success',
@@ -885,7 +908,7 @@ export class SystemToolsProvider {
         content: [
           {
             type: 'text',
-            text: `Failed to finalize task: ${error}`,
+            text: `Failed to finalize message: ${error}`,
           },
         ],
         isError: true,

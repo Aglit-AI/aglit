@@ -16,6 +16,11 @@ import {
   getRemoteUserAuthHeaders,
 } from '../../config/api';
 import { getSigningHeaders } from '../../utils/requestSigning';
+import {
+  decryptPayloadForSession,
+  isEncryptedEnvelope,
+  type EncryptedPayloadEnvelope,
+} from '../../utils/requestEncryption';
 
 /**
  * Check if a URL needs secure fetching (is a remote session asset URL).
@@ -81,7 +86,6 @@ async function fetchWithSignedHeaders(url: string): Promise<string> {
   });
 
   if (!response.ok) {
-    // Log detailed error for debugging 401s
     const responseText = await response.text().catch(() => '(could not read body)');
     console.error('[SecureMedia] Fetch failed:', {
       status: response.status,
@@ -93,8 +97,26 @@ async function fetchWithSignedHeaders(url: string): Promise<string> {
     throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
   }
 
-  // Convert to data URL for iOS WKWebView compatibility
-  // Blob URLs have issues with WebP images in WKWebView
+  const isEncrypted = response.headers.get('x-aglit-encrypted') === '1';
+  if (isEncrypted) {
+    if (!sessionId) {
+      throw new Error('Session encryption key missing for secure media response');
+    }
+    const envelope = (await response.json()) as EncryptedPayloadEnvelope;
+    if (!isEncryptedEnvelope(envelope)) {
+      throw new Error('Encrypted media payload malformed');
+    }
+    const decrypted = await decryptPayloadForSession(sessionId, envelope);
+    if (!decrypted?._binary || typeof decrypted.data !== 'string') {
+      throw new Error('Encrypted media payload missing binary data');
+    }
+    const binary = base64ToUint8Array(decrypted.data);
+    const blob = new Blob([binary], {
+      type: typeof decrypted.contentType === 'string' ? decrypted.contentType : 'application/octet-stream',
+    });
+    return blobToDataUrl(blob);
+  }
+
   const blob = await response.blob();
   return blobToDataUrl(blob);
 }
@@ -116,6 +138,16 @@ function blobToDataUrl(blob: Blob): Promise<string> {
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(blob);
   });
+}
+
+function base64ToUint8Array(base64: string): Uint8Array {
+  const binaryString = atob(base64);
+  const len = binaryString.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  return bytes;
 }
 
 /**
@@ -172,6 +204,26 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
 
   if (!response.ok) {
     throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
+  }
+
+  const isEncrypted = response.headers.get('x-aglit-encrypted') === '1';
+  if (isEncrypted) {
+    if (!sessionId) {
+      throw new Error('Session encryption key missing for text fetch');
+    }
+    const envelope = (await response.json()) as EncryptedPayloadEnvelope;
+    if (!isEncryptedEnvelope(envelope)) {
+      throw new Error('Encrypted payload malformed');
+    }
+    const decrypted = await decryptPayloadForSession(sessionId, envelope);
+    if (typeof decrypted === 'string') {
+      return decrypted;
+    }
+    if (decrypted?._binary && typeof decrypted.data === 'string') {
+      const binary = base64ToUint8Array(decrypted.data);
+      return new TextDecoder().decode(binary);
+    }
+    throw new Error('Encrypted payload missing data');
   }
 
   return response.text();

@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.397",
+  "version": "0.4.398",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -107,6 +107,7 @@
     "@xterm/addon-webgl": "^0.18.0",
     "@xterm/xterm": "^5.5.0",
     "adm-zip": "^0.5.16",
+    "acorn": "^8.15.0",
     "better-sqlite3": "^12.4.1",
     "cloudflared": "^0.7.1",
     "cookie-parser": "^1.4.7",

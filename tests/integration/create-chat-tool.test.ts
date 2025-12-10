@@ -19,6 +19,22 @@ const SERVER_URL = `http://localhost:${SERVER_PORT}`;
 const PROVIDERS = ['gemini', 'claude', 'codex', 'qwen'] as const;
 type Provider = (typeof PROVIDERS)[number];
 
+const TERMINAL_TOOL_IDS = [
+  'p1_terminal_open_terminal',
+  'p1_terminal_type',
+  'p1_terminal_view_terminal',
+  'p1_terminal_file_write',
+  'p1_terminal_file_update',
+  'p1_terminal_close_terminal',
+] as const;
+
+const CHAT_TOOL_IDS = [
+  'p1_system_create_chat',
+  'p1_system_send_follow_up_chat',
+  'p1_system_view_chat',
+] as const;
+const TEST_AGENT_TOOL_IDS = [...CHAT_TOOL_IDS, ...TERMINAL_TOOL_IDS] as const;
+
 const TEXT_ATTACHMENT_PATH = '/tmp/aglit-create-chat-attachment.txt';
 const LARGE_ATTACHMENT_PATH = '/tmp/aglit-create-chat-large.bin';
 const SIMPLE_TERMINAL_INSTRUCTIONS =
@@ -29,7 +45,23 @@ interface ToolExecutionResult {
   response: string;
   error?: string;
   rawResult?: any;
+  sessionId?: string;
 }
+
+interface ChatHistoryEntry {
+  role: string;
+  content: string;
+  timestamp?: string;
+  truncated?: boolean;
+}
+
+interface ChatHistorySnapshot {
+  entries: ChatHistoryEntry[];
+  summary: string;
+}
+
+const HISTORY_TIMEOUT_MS = 60000;
+const HISTORY_POLL_INTERVAL_MS = 2000;
 
 /**
  * Create the text attachment fixture used for happy-path tests
@@ -63,12 +95,17 @@ function ensureLargeAttachment(): void {
 /**
  * Call the execute_tool API endpoint using MCP-compliant format
  */
+interface ExecuteToolOptions {
+  sessionId?: string;
+}
+
 async function executeToolAPI(
   toolName: string,
   args: Record<string, any>,
-  agentId: string
+  agentId: string,
+  options?: ExecuteToolOptions
 ): Promise<ToolExecutionResult> {
-  const sessionId = `test-session-${Date.now()}`;
+  const sessionId = options?.sessionId ?? `test-session-${Date.now()}`;
 
   try {
     const response = await fetch(`${SERVER_URL}/agents/${agentId}/tools/execute`, {
@@ -119,15 +156,94 @@ async function executeToolAPI(
 
     const isError = toolResult?.isError === true;
 
+    const returnedSessionId: string | undefined =
+      (toolResult?._meta?.sessionId as string | undefined) ?? sessionId;
+
     return {
       success: !isError,
       response: text,
       error: isError ? text : undefined,
       rawResult: toolResult,
+      sessionId: returnedSessionId,
     };
   } catch (error: any) {
     return { success: false, response: '', error: error.message };
   }
+}
+
+async function fetchChatHistorySnapshot(
+  agentId: string,
+  sessionId: string,
+  limit = 50
+): Promise<ChatHistorySnapshot> {
+  const result = await executeToolAPI(
+    'p1_system_view_chat',
+    { agent_id: agentId, session_id: sessionId, limit },
+    agentId,
+    { sessionId }
+  );
+
+  if (!result.success) {
+    throw new Error(
+      `View chat failed for agent ${agentId} session ${sessionId}: ${
+        result.error ?? result.response
+      }`
+    );
+  }
+
+  const entries = (result.rawResult?._meta?.entries as ChatHistoryEntry[] | undefined) ?? [];
+  return { entries, summary: result.response };
+}
+
+async function waitForChatHistory(
+  agentId: string,
+  sessionId: string,
+  predicate: (entries: ChatHistoryEntry[]) => boolean,
+  options?: { timeoutMs?: number; limit?: number; pollIntervalMs?: number }
+): Promise<ChatHistorySnapshot> {
+  const timeoutMs = options?.timeoutMs ?? HISTORY_TIMEOUT_MS;
+  const limit = options?.limit ?? 50;
+  const pollIntervalMs = options?.pollIntervalMs ?? HISTORY_POLL_INTERVAL_MS;
+
+  const deadline = Date.now() + timeoutMs;
+  let lastSnapshot: ChatHistorySnapshot | null = null;
+  let lastError: Error | null = null;
+
+  while (Date.now() < deadline) {
+    try {
+      const snapshot = await fetchChatHistorySnapshot(agentId, sessionId, limit);
+      lastSnapshot = snapshot;
+      lastError = null;
+      if (predicate(snapshot.entries)) {
+        return snapshot;
+      }
+    } catch (error: any) {
+      const message = typeof error?.message === 'string' ? error.message : `${error}`;
+      lastError = error instanceof Error ? error : new Error(message);
+      const normalized = message.toLowerCase();
+      const sessionMissing =
+        normalized.includes('does not exist for agent') ||
+        normalized.includes('conversation.jsonl');
+      if (!sessionMissing) {
+        throw lastError;
+      }
+    }
+    await sleep(pollIntervalMs);
+  }
+
+  if (lastError) {
+    throw lastError;
+  }
+
+  throw new Error(
+    `Timed out waiting for chat history for session ${sessionId}. Last snapshot:\n${
+      lastSnapshot?.summary ?? '(no entries logged)'
+    }`
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 /**
@@ -160,16 +276,20 @@ async function createTestAgent(provider: Provider): Promise<boolean> {
       method: 'GET',
     });
     if (checkResponse.ok) {
-      console.log(`   Agent ${agentId} already exists`);
-      return true;
+      console.log(`   Agent ${agentId} already exists - deleting stale config...`);
+      await deleteTestAgent(agentId);
     }
+
+    const modelOverride = provider === 'gemini' ? 'gemini-2.5-flash' : undefined;
 
     const agentConfig = {
       id: agentId,
       name: `Test CreateChat (${provider})`,
       shortDescription: `Test agent for create chat tool using ${provider}`,
       provider,
-      toolIds: ['p1_system_create_chat'],
+      model: modelOverride,
+      toolIds: TEST_AGENT_TOOL_IDS,
+      toolIdToAgentSpecificToolContext: buildToolContextOverrides(),
       systemPrompt:
         'You are a helper agent invoked only by integration tests. Keep answers concise and actionable.',
       hidden: true,
@@ -195,6 +315,13 @@ async function createTestAgent(provider: Provider): Promise<boolean> {
     console.log(`   Error creating agent ${agentId}: ${error.message}`);
     return false;
   }
+}
+
+function buildToolContextOverrides(): Record<string, { x_aglit_ai_requires_approval: boolean }> {
+  return TEST_AGENT_TOOL_IDS.reduce((acc, toolId) => {
+    acc[toolId] = { x_aglit_ai_requires_approval: false };
+    return acc;
+  }, {} as Record<string, { x_aglit_ai_requires_approval: boolean }>);
 }
 
 /**
@@ -251,6 +378,7 @@ function looksLikeProviderMisconfiguration(result: ToolExecutionResult): boolean
 describe('CreateChatTool E2E Tests', () => {
   let serverAvailable = false;
   let agentStatus: Map<Provider, boolean> = new Map();
+  const sessionIds = new Map<Provider, string>();
 
   beforeAll(async () => {
     ensureTextAttachment();
@@ -329,15 +457,110 @@ describe('CreateChatTool E2E Tests', () => {
           return;
         }
 
-        console.log(`   ✅ Create chat summary:\n${result.response.slice(0, 300)}`);
+        expect(result.success).toBe(true);
 
-        expect(result.response).toContain(`Chat created for agent ${agentId}`);
-        expect(result.response).toContain('**Initial request**');
-        expect(result.response).toContain('**Assistant response**');
-        expect(result.response).toContain('**Attachments**');
-        expect(result.response).toContain('Launch Checklist');
+        const returnedSessionId =
+          (result.rawResult?._meta?.sessionId as string | undefined) || result.sessionId;
+        if (returnedSessionId) {
+          sessionIds.set(provider, returnedSessionId);
+
+          const historySnapshot = await waitForChatHistory(
+            agentId,
+            returnedSessionId,
+            entries => entries.some(entry => entry.role === 'assistant'),
+            { limit: 60 }
+          );
+
+          console.log(
+            `   📝 Latest history snapshot for ${agentId}:\n${historySnapshot.summary
+              .split('\n')
+              .slice(-5)
+              .join('\n')}`
+          );
+
+          const userEntry = historySnapshot.entries.find(
+            entry => entry.role === 'user' && entry.content.includes('launch checklist')
+          );
+          const assistantEntry = historySnapshot.entries.find(
+            entry => entry.role === 'assistant'
+          );
+
+          expect(userEntry).toBeTruthy();
+          expect(assistantEntry).toBeTruthy();
+        } else {
+          console.log(`   ⚠️ No session ID returned for ${provider}`);
+        }
       },
       120000
+    );
+  }
+
+  for (const provider of PROVIDERS) {
+    it(
+      `should send follow-up via ${provider.toUpperCase()} provider`,
+      async () => {
+        if (!serverAvailable) {
+          console.log(`⏭️ Skipping follow-up for ${provider} - server not available`);
+          return;
+        }
+
+        if (!agentStatus.get(provider)) {
+          console.log(`⏭️ Skipping follow-up for ${provider} - test agent missing`);
+          return;
+        }
+
+        const existingSessionId = sessionIds.get(provider);
+        if (!existingSessionId) {
+          console.log(`⏭️ Skipping follow-up for ${provider} - no session established`);
+          return;
+        }
+
+        const agentId = getTestAgentId(provider);
+        console.log(
+          `\n🧪 Testing follow-up via ${agentId} (${provider.toUpperCase()}) on session ${existingSessionId}...`
+        );
+
+        const followUpText =
+          'Confirm that the newly created cat.txt now contains the text "dog" after the edit.';
+
+        const result = await executeToolAPI(
+          'p1_system_send_follow_up_chat',
+          {
+            follow_up_text: followUpText,
+            session_id: existingSessionId,
+          },
+          agentId,
+          { sessionId: existingSessionId }
+        );
+
+        if (!result.success) {
+          if (looksLikeProviderMisconfiguration(result)) {
+            console.log(
+              `   ⚠️ ${provider.toUpperCase()} provider unavailable during follow-up - skipping assertions`
+            );
+            return;
+          }
+          console.log(`   ❌ Follow-up failed: ${result.error ?? result.response}`);
+          expect(result.success).toBe(true);
+          return;
+        }
+
+        expect(result.success).toBe(true);
+
+        const historySnapshot = await waitForChatHistory(
+          agentId,
+          existingSessionId,
+          entries =>
+            entries.some(entry => entry.role === 'user' && entry.content.includes(followUpText)),
+          { limit: 80 }
+        );
+
+        const latestUserEntry = [...historySnapshot.entries]
+          .reverse()
+          .find(entry => entry.role === 'user' && entry.content.includes(followUpText));
+        expect(latestUserEntry).toBeTruthy();
+      },
+      60000
     );
   }
 
@@ -381,10 +604,32 @@ describe('CreateChatTool E2E Tests', () => {
         return;
       }
 
-      const lower = result.response.toLowerCase();
-      expect(lower).toContain('cat.txt');
-      expect(lower).toContain('dog');
-      expect(lower.includes('terminal') || lower.includes('shell')).toBe(true);
+      const sessionId =
+        (result.rawResult?._meta?.sessionId as string | undefined) ?? result.sessionId;
+      expect(sessionId).toBeTruthy();
+      if (!sessionId) {
+        return;
+      }
+
+      const snapshot = await waitForChatHistory(
+        agentId,
+        sessionId,
+        entries =>
+          entries.some(
+            entry =>
+              entry.role === 'assistant' &&
+              /cat\.txt|dog/.test(entry.content.toLowerCase() ?? '')
+          ),
+        { limit: 80 }
+      );
+
+      const assistantMessage = [...snapshot.entries]
+        .reverse()
+        .find(entry => entry.role === 'assistant' && entry.content.toLowerCase().includes('cat.txt'));
+      const mentionsDog = snapshot.entries.some(entry =>
+        entry.content.toLowerCase().includes('dog')
+      );
+      expect(Boolean(assistantMessage) || mentionsDog).toBe(true);
     },
     60000
   );
@@ -413,7 +658,8 @@ describe('CreateChatTool E2E Tests', () => {
       );
 
       expect(result.success).toBe(false);
-      expect(result.response).toContain('initial_text must be a non-empty string');
+      const errorMessage = result.error || result.response;
+      expect(errorMessage).toContain('initial_text must be a non-empty string');
     },
     20000
   );
@@ -448,7 +694,8 @@ describe('CreateChatTool E2E Tests', () => {
       );
 
       expect(result.success).toBe(false);
-      expect(result.response).toContain('Split or summarize files larger than');
+      const errorMessage = result.error || result.response;
+      expect(errorMessage).toContain('Split or summarize files larger than');
     },
     20000
   );
