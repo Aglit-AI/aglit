@@ -3,6 +3,7 @@ import express, { Application, NextFunction, Response } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import {
   RemoteAccessRequest,
@@ -109,9 +110,8 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
     res.set({
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers':
-        'Content-Type, Authorization, x-api-key, mcp-protocol-version, Mcp-Session-Id, x-requested-with, accept',
-      'Access-Control-Expose-Headers': 'Mcp-Session-Id, mcp-protocol-version',
+      'Access-Control-Allow-Headers': REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
+      'Access-Control-Expose-Headers': 'Mcp-Session-Id, mcp-protocol-version, X-Aglit-Encrypted',
       'Access-Control-Allow-Credentials': 'false',
     });
     if (req.method === 'OPTIONS') {
@@ -131,7 +131,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
       setHeaders: res => {
         res.set('Access-Control-Allow-Origin', '*');
         res.set('Access-Control-Allow-Methods', 'GET');
-        res.set('Access-Control-Allow-Headers', 'Content-Type, x-api-key');
+        res.set('Access-Control-Allow-Headers', REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE);
       },
     })
   );
@@ -145,7 +145,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
       setHeaders: (res: Response) => {
         res.set('Access-Control-Allow-Origin', '*');
         res.set('Access-Control-Allow-Methods', 'GET');
-        res.set('Access-Control-Allow-Headers', 'Content-Type, x-api-key');
+        res.set('Access-Control-Allow-Headers', REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE);
         res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
         res.set('Pragma', 'no-cache');
       },

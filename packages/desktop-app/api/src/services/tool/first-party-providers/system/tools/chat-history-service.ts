@@ -11,6 +11,7 @@ export interface ChatHistoryEntry {
   timestamp?: string;
   metadata?: Record<string, unknown>;
   truncated?: boolean;
+  toolName?: string;
 }
 
 export function loadConversationHistory(options: {
@@ -73,6 +74,7 @@ export function loadConversationHistory(options: {
         metadata:
           typeof record.metadata === 'object' && record.metadata ? record.metadata : undefined,
         truncated,
+        toolName: typeof record.tool_name === 'string' ? record.tool_name : undefined,
       });
     } catch (error) {
       console.warn('⚠️ [ChatHistoryUtils] Failed to parse conversation log line:', error);

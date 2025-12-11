@@ -12,7 +12,7 @@ import {
 } from '../../tool-provider-types';
 
 // Import file-specific tools
-import { ImageAnalysisTool } from './tools/file-analysis-tool';
+import { ImageAnalysisTool } from './tools/file-image-analysis-tool';
 import { FileAnnotateTool } from './tools/file-annotate-tool';
 import { FileDeleteTool } from './tools/file-delete';
 import { FileUpdateTool } from './tools/file-update-tool';

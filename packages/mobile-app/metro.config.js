@@ -3,6 +3,7 @@ const { getDefaultConfig } = require('expo/metro-config');
 
 // Get the monorepo root
 const monorepoRoot = path.resolve(__dirname, '../..');
+const mobileNodeModules = path.resolve(__dirname, 'node_modules');
 
 const config = getDefaultConfig(__dirname);
 
@@ -12,6 +13,15 @@ config.resolver.nodeModulesPaths = [
   path.resolve(__dirname, 'node_modules'),
   path.resolve(monorepoRoot, 'node_modules'),
 ];
+config.resolver.disableHierarchicalLookup = true;
+
+// Force Metro to always resolve React from the mobile app's node_modules to
+// avoid duplicate React copies from the desktop/web workspaces.
+config.resolver.extraNodeModules = {
+  ...(config.resolver.extraNodeModules || {}),
+  react: path.join(mobileNodeModules, 'react'),
+  'react-dom': path.join(mobileNodeModules, 'react-dom'),
+};
 
 // Enable symlink resolution for pnpm
 config.resolver.unstable_enableSymlinks = true;

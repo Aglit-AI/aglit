@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { getRemoteSessionId } from '@/config/api';
 import api from '@/hooks/api';
+import {
+  decryptPayloadForSession,
+  isEncryptedEnvelope,
+  type EncryptedPayloadEnvelope,
+} from '@/utils/requestEncryption';
 
 const DEFAULT_API_PORT = import.meta.env.VITE_API_PORT || '49117';
 const DESKTOP_DEV_PORT = import.meta.env.VITE_DESKTOP_APP_PORT || '5174';
@@ -156,24 +162,33 @@ export function useStandaloneTerminalStream({
     };
 
     eventSource.onmessage = event => {
-      try {
-        const message = JSON.parse(event.data);
-
-        if (message.type === 'connected') {
-          console.log(`[useStandaloneTerminalStream] Terminal connected: ${message.windowId}`);
-        } else if (message.type === 'data') {
-          const chunk = decodeChunk(message.data, message.encoding);
-          if (chunk && typeof chunk === 'string') {
-            setLastChunk(chunk);
-            setLastChunkRevision(prev => prev + 1);
-
-            // Update content immediately to ensure display works
-            setContent(prev => prev + chunk);
+      const sessionEncryptionId = getRemoteSessionId();
+      void (async () => {
+        try {
+          let message: any = JSON.parse(event.data);
+          if (sessionEncryptionId && isEncryptedEnvelope(message)) {
+            message = await decryptPayloadForSession(
+              sessionEncryptionId,
+              message as EncryptedPayloadEnvelope
+            );
           }
+
+          if (message.type === 'connected') {
+            console.log(`[useStandaloneTerminalStream] Terminal connected: ${message.windowId}`);
+          } else if (message.type === 'data') {
+            const chunk = decodeChunk(message.data, message.encoding);
+            if (chunk && typeof chunk === 'string') {
+              setLastChunk(chunk);
+              setLastChunkRevision(prev => prev + 1);
+
+              // Update content immediately to ensure display works
+              setContent(prev => prev + chunk);
+            }
+          }
+        } catch (error) {
+          console.error('[useStandaloneTerminalStream] Failed to parse SSE message:', error);
         }
-      } catch (error) {
-        console.error('[useStandaloneTerminalStream] Failed to parse SSE message:', error);
-      }
+      })();
     };
 
     eventSource.onerror = error => {

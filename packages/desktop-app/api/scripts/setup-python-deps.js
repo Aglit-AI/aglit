@@ -69,6 +69,70 @@ const ENVIRONMENTS = [
       }
     },
   },
+  {
+    name: 'vision',
+    packages: ['ultralytics>=8.1.0', 'easyocr>=1.7.1', 'pillow'],
+    testImport: 'from ultralytics import YOLO; import easyocr',
+    description: 'Screen vision analysis (YOLO + OCR)',
+    postInstall: async venvPython => {
+      console.log('📥 Downloading UI YOLO model (yolov8n)...');
+      const modelDir = path.join(VENV_BASE, 'vision', 'models');
+      fs.mkdirSync(modelDir, { recursive: true });
+
+      const modelUrl = 'https://github.com/ultralytics/assets/releases/download/v0.0.0/yolov8n.pt';
+      const modelPath = path.join(modelDir, 'yolov8n.pt');
+
+      if (!fs.existsSync(modelPath) || fs.statSync(modelPath).size < 5_000_000) {
+        const result = spawnSync('curl', ['-L', '-o', modelPath, modelUrl], { stdio: 'inherit' });
+        if (result.status !== 0) {
+          throw new Error('Failed to download UI YOLO model (yolov8n)');
+        }
+        const stats = fs.statSync(modelPath);
+        if (stats.size < 5_000_000) {
+          fs.unlinkSync(modelPath);
+          throw new Error(
+            `Downloaded YOLO model is too small (${stats.size} bytes), download may have failed`
+          );
+        }
+        console.log(`✅ UI YOLO model downloaded (${(stats.size / 1024 / 1024).toFixed(1)}MB)`);
+      } else {
+        console.log('✅ UI YOLO model already exists');
+      }
+
+      const resourcesModelDir = path.join(__dirname, '..', '..', 'resources', 'vision', 'models');
+      const resourcesModelPath = path.join(resourcesModelDir, 'yolov8n.pt');
+      try {
+        fs.mkdirSync(resourcesModelDir, { recursive: true });
+        const existingSize = fs.existsSync(resourcesModelPath)
+          ? fs.statSync(resourcesModelPath).size
+          : 0;
+        if (existingSize < 5_000_000) {
+          fs.copyFileSync(modelPath, resourcesModelPath);
+          console.log('✅ UI YOLO model copied to resources directory');
+        }
+      } catch (copyError) {
+        console.warn(`⚠️  Could not copy model to resources: ${copyError.message}`);
+      }
+
+      console.log('📥 Pre-downloading EasyOCR models (this may take a few minutes)...');
+      const easyocrScript = `
+import easyocr
+import sys
+try:
+    reader = easyocr.Reader(['en'], gpu=False, verbose=True)
+    print('EasyOCR models downloaded successfully')
+except Exception as e:
+    print(f'Warning: EasyOCR model download failed: {e}', file=sys.stderr)
+`;
+      const result = spawnSync(venvPython, ['-c', easyocrScript], {
+        stdio: 'inherit',
+        timeout: 300000,
+      });
+      if (result.status !== 0) {
+        console.warn('⚠️  EasyOCR model pre-download failed, will download on first use');
+      }
+    },
+  },
 ];
 
 const args = process.argv.slice(2);

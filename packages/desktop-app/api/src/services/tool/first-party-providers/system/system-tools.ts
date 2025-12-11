@@ -46,6 +46,7 @@ import { ListTasksTool } from './tools/list-tasks-tool';
 import { ListToolNamesTool } from './tools/list-tool-names';
 import { MarkTodoDoneTool } from './tools/mark-todo-done';
 import { SpeakTool } from './tools/speak-tool';
+import { SendFollowUpChatTool } from './tools/send-follow-up-chat-tool';
 import { ViewChatTool } from './tools/view-chat-tool';
 import { ViewTaskTool } from './tools/view-task-tool';
 import { ViewTodosTool } from './tools/view-todos';
@@ -82,6 +83,7 @@ export class SystemToolsProvider {
   private speakTool: SpeakTool;
   private waitTool: WaitTool;
   private viewChatTool: ViewChatTool;
+  private sendFollowUpChatTool: SendFollowUpChatTool;
   // Todo tools
   private addTodosTool: AddTodosTool;
   private markTodoDoneTool: MarkTodoDoneTool;
@@ -115,6 +117,11 @@ export class SystemToolsProvider {
     this.speakTool = new SpeakTool();
     this.waitTool = new WaitTool();
     this.viewChatTool = new ViewChatTool();
+    this.sendFollowUpChatTool = new SendFollowUpChatTool(
+      this.agentService,
+      this.sessionManager,
+      this.sessionOrchestrator
+    );
     // Todo tools
     this.addTodosTool = new AddTodosTool(this.sessionTodoService);
     this.markTodoDoneTool = new MarkTodoDoneTool(this.sessionTodoService);
@@ -155,6 +162,7 @@ export class SystemToolsProvider {
       this.speakTool,
       this.waitTool,
       this.viewChatTool,
+      this.sendFollowUpChatTool,
     ].map(tool => this.toProviderTool(tool));
 
     // Builder tools (for creating/managing things) - categorized as 'Builder'
@@ -315,6 +323,9 @@ export class SystemToolsProvider {
         return this.createChatTool.execute(args, context);
       case 'p1_system_create_chats':
         return this.createChatsTool.execute(args, context);
+
+      case 'p1_system_send_follow_up_chat':
+        return this.sendFollowUpChatTool.execute(args, context);
 
       case 'p1_system_wait':
         return this.waitTool.execute(args, context);

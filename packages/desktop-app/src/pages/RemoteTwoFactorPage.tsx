@@ -4,12 +4,18 @@ import { CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
 
 import {
   getRemoteSessionClientId,
+  getRemoteSessionId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
   setRemoteSessionId,
   setRemoteSessionToken,
 } from '../config/api';
-import { generateKeyPair, isEd25519Supported, storeKeyPair } from '../utils/requestSigning';
+import {
+  generateKeyPair,
+  getSigningHeaders,
+  isEd25519Supported,
+  storeKeyPair,
+} from '../utils/requestSigning';
 import {
   generateEncryptionKeyPair,
   storeEncryptionKeyPair,
@@ -172,6 +178,19 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           headers['X-Aglit-Remote-Session'] = existingToken;
         }
 
+        const remoteSessionId = getRemoteSessionId();
+        if (remoteSessionId) {
+          try {
+            const signingHeaders = await getSigningHeaders(remoteSessionId, {});
+            if (signingHeaders) {
+              headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+              headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+            }
+          } catch (signingError) {
+            console.warn('[RemoteTwoFactor] Failed to sign session validation request:', signingError);
+          }
+        }
+
         const response = await fetch(remoteChatAuthPath, {
           method: 'POST',
           credentials: 'include',
@@ -222,6 +241,46 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
   useEffect(() => {
     runSessionValidation();
   }, [runSessionValidation]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    let timerId: number | null = null;
+    let usingInterval = false;
+
+    if (!isComplete) {
+      if (!twoFactorChallenge) {
+        const safeDelay = Math.max(5000, 2000);
+        // Poll periodically until a challenge is issued so the code appears without manual refresh.
+        usingInterval = true;
+        timerId = window.setInterval(() => {
+          void runSessionValidation({ silent: true });
+        }, safeDelay);
+      } else {
+        // Refresh shortly before the challenge expires to surface the next code.
+        const expiresAt = Date.parse(twoFactorChallenge.expiresAt);
+        if (!Number.isNaN(expiresAt)) {
+          const timeUntilExpiry = expiresAt - Date.now();
+          const safeDelay = Math.max(timeUntilExpiry - 3000, 2000);
+          timerId = window.setTimeout(() => {
+            void runSessionValidation({ silent: true });
+          }, safeDelay);
+        }
+      }
+    }
+
+    return () => {
+      if (timerId !== null) {
+        if (usingInterval) {
+          window.clearInterval(timerId);
+        } else {
+          window.clearTimeout(timerId);
+        }
+      }
+    };
+  }, [twoFactorChallenge, runSessionValidation, isComplete]);
 
   const handleTwoFactorCodeChange = useCallback((value: string) => {
     const digits = value.replace(/\D/g, '').slice(0, TWO_FACTOR_CODE_LENGTH);

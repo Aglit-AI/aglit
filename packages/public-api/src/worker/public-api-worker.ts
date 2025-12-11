@@ -5,6 +5,7 @@
  * Each service handles its own path prefix for clean separation of concerns.
  */
 
+import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS } from '@aglit-ai/types';
 import { Hono } from 'hono';
 import userManagementApp from './user-management-worker';
 import subscriptionManagementApp from './subscription-management-worker';
@@ -55,18 +56,10 @@ const SECURITY_HEADERS: Record<string, string> = {
 
 // CORS configuration
 const CORS_ALLOW_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
-const CORS_ALLOW_HEADERS = [
-  'Content-Type',
-  'Authorization',
-  'X-AGLIT-CSRF',
-  'stripe-signature',
-  'X-Aglit-Agent-Id',
-  'X-Aglit-Authorization',
-  'X-Aglit-Request-Nonce',
-  'X-Aglit-Request-Signature',
-  'X-Aglit-Remote-Session',
-].join(', ');
-const CORS_EXPOSE_HEADERS = 'Content-Type, Set-Cookie';
+const CORS_ALLOW_HEADERS = Array.from(
+  new Set([...REMOTE_ACCESS_CORS_ALLOWED_HEADERS, 'X-AGLIT-CSRF', 'stripe-signature'])
+).join(', ');
+const CORS_EXPOSE_HEADERS = 'Content-Type, Set-Cookie, X-Aglit-Encrypted';
 const CORS_MAX_AGE = '86400';
 
 // Allowed CORS origins

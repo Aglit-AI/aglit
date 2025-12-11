@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { getApiUrl } from '../../../config/api';
+import { getApiUrl, getRemoteSessionId } from '../../../config/api';
 import api from '../../../hooks/api';
+import {
+  decryptPayloadForSession,
+  isEncryptedEnvelope,
+  type EncryptedPayloadEnvelope,
+} from '../../../utils/requestEncryption';
 
 /** Internal status for SSE connection state */
 type InternalStreamStatus = 'connecting' | 'live' | 'replay' | 'ended' | 'error';
@@ -238,38 +243,47 @@ export function useTerminalStream({
     eventSourceRef.current = eventSource;
 
     eventSource.onmessage = event => {
-      try {
-        const data = JSON.parse(event.data);
-
-        if (data.type === 'status') {
-          // Initial status message
-          setStatus(data.status === 'live' ? 'live' : 'replay');
-          console.log('[useTerminalStream] Status:', data.status);
-        } else if (data.type === 'output') {
-          // Terminal output
-          const chunk = data.content ?? '';
-          if (chunk.length > 0) {
-            if (isFirstMessageRef.current) {
-              // First output message is the full backlog - replace content
-              contentRef.current = chunk;
-              setContent(chunk);
-              isFirstMessageRef.current = false;
-            } else {
-              // Subsequent messages are incremental chunks - append
-              contentRef.current += chunk;
-              setContent(contentRef.current);
-            }
-            setLastChunk(chunk);
-            setLastChunkRevision(prev => prev + 1);
+      const sessionEncryptionId = getRemoteSessionId();
+      void (async () => {
+        try {
+          let parsed: any = JSON.parse(event.data);
+          if (sessionEncryptionId && isEncryptedEnvelope(parsed)) {
+            parsed = await decryptPayloadForSession(
+              sessionEncryptionId,
+              parsed as EncryptedPayloadEnvelope
+            );
           }
-        } else if (data.type === 'ended') {
-          // Stream ended
-          setStatus('ended');
-          console.log('[useTerminalStream] Stream ended:', data.reason);
+
+          if (!parsed || typeof parsed !== 'object') {
+            console.warn('[useTerminalStream] Ignoring non-object SSE payload');
+            return;
+          }
+
+          if (parsed.type === 'status') {
+            setStatus(parsed.status === 'live' ? 'live' : 'replay');
+            console.log('[useTerminalStream] Status:', parsed.status);
+          } else if (parsed.type === 'output') {
+            const chunk = parsed.content ?? '';
+            if (chunk.length > 0) {
+              if (isFirstMessageRef.current) {
+                contentRef.current = chunk;
+                setContent(chunk);
+                isFirstMessageRef.current = false;
+              } else {
+                contentRef.current += chunk;
+                setContent(contentRef.current);
+              }
+              setLastChunk(chunk);
+              setLastChunkRevision(prev => prev + 1);
+            }
+          } else if (parsed.type === 'ended') {
+            setStatus('ended');
+            console.log('[useTerminalStream] Stream ended:', parsed.reason);
+          }
+        } catch (error) {
+          console.warn('[useTerminalStream] Failed to parse SSE message:', error);
         }
-      } catch (error) {
-        console.warn('[useTerminalStream] Failed to parse SSE message:', error);
-      }
+      })();
     };
 
     eventSource.onerror = error => {

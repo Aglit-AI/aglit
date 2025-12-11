@@ -1,5 +1,6 @@
 import { ipcMain } from 'electron';
 import { Request, Response, Router } from 'express';
+import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
 import { csrfMiddleware } from '../middleware/csrf-middleware';
@@ -91,7 +92,7 @@ export class BaseRouter {
             res.setHeader('X-Accel-Buffering', 'no');
             res.setHeader(
               'Access-Control-Allow-Headers',
-              'Cache-Control, Content-Type, Authorization, X-Requested-With'
+              `Cache-Control, ${REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE}`
             );
             res.status(200);
 
@@ -164,9 +165,10 @@ export class BaseRouter {
     }
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Cache-Control, Content-Type, Authorization, X-Requested-With'
+      `Cache-Control, ${REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE}`
     );
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Expose-Headers', 'X-Aglit-Encrypted');
   }
 
   /**

@@ -5,7 +5,7 @@ import {
   InitializeRequestSchema,
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import { ALWAYS_ENABLED_TOOL_IDS } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS, REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE } from '@aglit-ai/types';
 import * as crypto from 'crypto';
 import { Router } from 'express';
 import { container } from 'tsyringe';
@@ -175,8 +175,7 @@ export async function createRemoteAccessMCPHttpRouter(
   const setCORSHeaders = (res: any) => {
     res.set({
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers':
-        'Content-Type, Authorization, mcp-protocol-version, Mcp-Session-Id, x-requested-with, accept',
+      'Access-Control-Allow-Headers': REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
       'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD',
       'Access-Control-Expose-Headers': 'Mcp-Session-Id, mcp-protocol-version',
       'Access-Control-Allow-Credentials': 'false',
@@ -271,8 +270,7 @@ export async function createRemoteAccessMCPHttpRouter(
 
     res.set({
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers':
-        'Content-Type, Authorization, mcp-protocol-version, Mcp-Session-Id, x-requested-with, accept',
+      'Access-Control-Allow-Headers': REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
       'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD',
       'Access-Control-Expose-Headers': 'Mcp-Session-Id, mcp-protocol-version',
       'Access-Control-Max-Age': '86400',
