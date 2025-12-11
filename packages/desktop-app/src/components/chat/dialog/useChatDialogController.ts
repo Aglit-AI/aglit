@@ -13,6 +13,7 @@ import type {
   AgentConfig,
   LiveStream,
   Provider,
+  SessionBugReport,
   SessionConversation,
   SessionMessage,
   SessionMessageAttachment,
@@ -20,7 +21,7 @@ import type {
   SessionTodoItem,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import { REMOTE_ACCESS_ROUTES } from '@aglit-ai/types';
+import { REMOTE_ACCESS_ROUTES, sanitizeBugReports } from '@aglit-ai/types';
 import type { ChatAgentSummary, ChatDialogProps, StreamPreferences } from './types';
 
 import {
@@ -48,6 +49,7 @@ import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debug
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 
 const ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS = false;
+const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
 
 const isTerminalLiveStreamEvent = (event: LiveStream | null | undefined): boolean => {
   if (!event) {
@@ -270,6 +272,15 @@ const sanitizeExecutionResult = (execution: ToolExecutionRecord): ToolExecutionR
   }
 
   return execution;
+};
+
+const sanitizeBugReportPayload = (value: unknown): SessionBugReport[] | undefined => {
+  const result = sanitizeBugReports(value, { required: false });
+  if (result.error) {
+    console.warn('[ChatDialogController] Ignoring malformed bug payload:', result.error);
+    return undefined;
+  }
+  return result.bugs;
 };
 
 const extractCanonicalToolName = (execution: ToolExecutionRecord): string => {
@@ -1245,6 +1256,18 @@ export function useChatDialogController({
   const [forkedFromSessionId, setForkedFromSessionId] = useState<string | null>(forkSessionId);
   const [streamingOutput, setStreamingOutput] = useState('');
   const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
+  useEffect(() => {
+    if (!pendingToolApproval) {
+      return;
+    }
+    if (window.electronAPI?.focusApp) {
+      window.electronAPI
+        .focusApp()
+        .catch((error: unknown) =>
+          console.warn('[ChatDialogController] Failed to focus app for tool approval:', error)
+        );
+    }
+  }, [pendingToolApproval?.id]);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [approvingToolId, setApprovingToolId] = useState<string | null>(null);
   const [rejectingToolId, setRejectingToolId] = useState<string | null>(null);
@@ -1914,6 +1937,20 @@ export function useChatDialogController({
       const now = Date.now();
       const hydrationState = liveStreamHydrationStateRef.current[targetSessionId];
 
+      if (
+        forceRefresh &&
+        hydrationState?.hydratedOnce &&
+        hydrationState.lastHydratedAt &&
+        now - hydrationState.lastHydratedAt < FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS
+      ) {
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          console.log(
+            `⏭️ [ChatDialog] Skipping forced stream hydration for ${targetSessionId} (recently hydrated)`
+          );
+        }
+        return;
+      }
+
       if (!forceRefresh && hydrationState?.inflight) {
         if (ENABLE_SESSION_DEBUG_LOGS) {
           console.log(
@@ -2402,6 +2439,35 @@ export function useChatDialogController({
     return normalizeExamplePhraseList(resolvedAgent?.examplePhrases as any);
   }, [resolvedAgent?.examplePhrases]);
 
+  // Lightweight poll to reconcile missed live stream updates (e.g., SSE hiccups or other clients).
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    const targetSessionId = sessionId ?? currentSession?.id ?? storeSessionKey ?? null;
+    const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
+    if (!targetSessionId || !targetAgentId) {
+      return;
+    }
+
+    const interval = window.setInterval(() => {
+      void hydrateSessionLiveStreams(targetAgentId, targetSessionId, { force: false });
+    }, 5000);
+
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [
+    isOpen,
+    sessionId,
+    currentSession?.id,
+    currentSession?.agentId,
+    storeSessionKey,
+    agentId,
+    resolvedAgent?.id,
+    hydrateSessionLiveStreams,
+  ]);
+
   const filteredExamplePhrases = useMemo<ExamplePhraseWithTags[]>(() => {
     console.log('[useChatDialogController] Example phrase filtering:', {
       examplePhraseTagFilter,
@@ -2712,6 +2778,7 @@ export function useChatDialogController({
       if (event.type === 'session_finalized') {
         const finalMessage = (event as any)?.finalMessage;
         const followUpSuggestions = (event as any)?.followUpSuggestions as string[] | undefined;
+        const bugReports = sanitizeBugReportPayload((event as any)?.bugs);
         console.log(
           `🏁 [ChatDialogController] Session finalized with message (${finalMessage?.length ?? 0} chars), ${followUpSuggestions?.length ?? 0} follow-up suggestions`
         );
@@ -2728,7 +2795,7 @@ export function useChatDialogController({
 
           setCurrentSession(prev => {
             if (!prev) return prev;
-            return {
+            const nextSession: SessionConversation = {
               ...prev,
               messages: [...prev.messages, finalAssistantMessage],
               lastActivity: new Date(),
@@ -2739,17 +2806,34 @@ export function useChatDialogController({
                     )
                   : undefined,
             };
+            if (bugReports !== undefined) {
+              nextSession.bugs = bugReports;
+            }
+            return nextSession;
           });
         } else if (Array.isArray(followUpSuggestions) && followUpSuggestions.length > 0) {
           // Store follow-up suggestions even if there's no final message
           setCurrentSession(prev => {
             if (!prev) return prev;
-            return {
+            const nextSession: SessionConversation = {
               ...prev,
               lastActivity: new Date(),
               followUpSuggestions: followUpSuggestions.filter(
                 (s): s is string => typeof s === 'string' && s.trim().length > 0
               ),
+            };
+            if (bugReports !== undefined) {
+              nextSession.bugs = bugReports;
+            }
+            return nextSession;
+          });
+        } else if (bugReports !== undefined) {
+          setCurrentSession(prev => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              lastActivity: new Date(),
+              bugs: bugReports,
             };
           });
         }
@@ -2899,6 +2983,39 @@ export function useChatDialogController({
             status: storedEntry?.status,
             knownStreamIds: Object.keys(sessionStreams),
           });
+        }
+        return;
+      }
+
+      if (event.type === 'live_stream_snapshot') {
+        const envelope = event as unknown as {
+          snapshots?: Record<string, LiveStream> | LiveStream[] | null;
+          agentId?: string | null;
+        };
+        const snapshotPayload = envelope?.snapshots;
+        if (snapshotPayload) {
+          const snapshotAgentId =
+            typeof envelope?.agentId === 'string' && envelope.agentId.trim().length > 0
+              ? envelope.agentId.trim()
+              : agentId ?? resolvedAgent?.id ?? null;
+
+          const snapshotList = Array.isArray(snapshotPayload)
+            ? snapshotPayload
+            : Object.values(snapshotPayload);
+          const normalizedSnapshots = snapshotList
+            .map(snapshot =>
+              snapshotToLiveStreamEvent(
+                snapshot,
+                trackedSessionId,
+                snapshotAgentId ?? snapshot.agentId ?? agentId ?? resolvedAgent?.id ?? ''
+              )
+            )
+            .filter((entry): entry is LiveStream => Boolean(entry));
+          if (normalizedSnapshots.length > 0) {
+            useLiveStreamStore
+              .getState()
+              .hydrateStreams(trackedSessionId, normalizedSnapshots, snapshotAgentId ?? undefined);
+          }
         }
         return;
       }
@@ -3997,6 +4114,13 @@ export function useChatDialogController({
       return;
     }
 
+    if (!storeSessionActiveStatus && (storeSessionEnded || storeSessionStopped)) {
+      if (sessionEventsManager.isTracking(targetSessionId)) {
+        sessionEventsManager.unsubscribeFromSession(targetSessionId);
+      }
+      return;
+    }
+
     let unsubscribed = false;
 
     const ensureSubscription = () => {
@@ -4035,6 +4159,9 @@ export function useChatDialogController({
     agentId,
     resolvedAgent?.id,
     storeSessionKey,
+    storeSessionEnded,
+    storeSessionStopped,
+    storeSessionActiveStatus,
   ]);
 
   // Subscribe to session events from sessionEventsManager

@@ -61,6 +61,9 @@ interface DesktopClickRequest extends DesktopInteractionContext {
   x: number;
   y: number;
   clickType?: 'left' | 'right' | 'double' | 'touchpad_expand';
+  windowId?: string | number;
+  coordinateSystem?: 'window' | 'screen';
+  initiatedBy?: 'user' | 'automation';
   streamId?: string | null;
 }
 
@@ -68,6 +71,9 @@ interface DesktopTypeRequest extends DesktopInteractionContext {
   appId: string;
   text: string;
   delay?: number;
+  windowId?: string | number;
+  reason?: string;
+  initiatedBy?: 'user' | 'automation';
   streamId?: string | null;
 }
 
@@ -78,6 +84,8 @@ interface DesktopScrollRequest extends DesktopInteractionContext {
   amount?: number;
   x?: number;
   y?: number;
+  windowId?: string | number;
+  initiatedBy?: 'user' | 'automation';
 }
 
 interface DesktopCaptureSettingsRequest {
@@ -198,8 +206,11 @@ export function createLiveStreamInteractionRouter(
           x,
           y,
           clickType = 'left',
+          windowId,
+          coordinateSystem,
           sessionId,
           agentId,
+          initiatedBy,
         } = req.body as DesktopClickRequest;
 
         if (!appId || typeof appId !== 'string') {
@@ -226,6 +237,12 @@ export function createLiveStreamInteractionRouter(
           });
         }
 
+        const normalizedCoordinateSystem =
+          coordinateSystem === 'screen' || coordinateSystem === 'window'
+            ? coordinateSystem
+            : undefined;
+        const normalizedInitiatedBy = initiatedBy === 'automation' ? 'automation' : 'user';
+
         try {
           const result = await desktopClickTool.execute(
             {
@@ -233,7 +250,9 @@ export function createLiveStreamInteractionRouter(
               x,
               y,
               clickType,
-              initiatedBy: 'user',
+              windowId,
+              coordinateSystem: normalizedCoordinateSystem,
+              initiatedBy: normalizedInitiatedBy,
             },
             {
               id: `interact:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
@@ -274,7 +293,16 @@ export function createLiveStreamInteractionRouter(
       path: '/desktop/type',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { appId, text, delay, sessionId, agentId } = req.body as DesktopTypeRequest;
+        const {
+          appId,
+          text,
+          delay,
+          sessionId,
+          agentId,
+          windowId,
+          reason,
+          initiatedBy,
+        } = req.body as DesktopTypeRequest;
 
         if (!appId || typeof appId !== 'string') {
           return res.status(400).json({
@@ -300,13 +328,17 @@ export function createLiveStreamInteractionRouter(
           });
         }
 
+        const normalizedInitiatedBy = initiatedBy === 'automation' ? 'automation' : 'user';
+
         try {
           const result = await desktopTypeTool.execute(
             {
               appId,
               text,
               delay,
-              initiatedBy: 'user',
+              windowId,
+              reason,
+              initiatedBy: normalizedInitiatedBy,
             },
             {
               id: `interact:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
@@ -347,8 +379,17 @@ export function createLiveStreamInteractionRouter(
       path: '/desktop/scroll',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { appId, direction, amount, x, y, sessionId, agentId } =
-          req.body as DesktopScrollRequest;
+        const {
+          appId,
+          direction,
+          amount,
+          x,
+          y,
+          sessionId,
+          agentId,
+          windowId,
+          initiatedBy,
+        } = req.body as DesktopScrollRequest;
 
         if (!appId || typeof appId !== 'string') {
           return res.status(400).json({
@@ -385,6 +426,8 @@ export function createLiveStreamInteractionRouter(
           normalizedAmount = Math.max(1, Math.min(Math.round(normalizedAmount), 1000));
         }
 
+        const normalizedInitiatedBy = initiatedBy === 'automation' ? 'automation' : 'user';
+
         try {
           const result = await desktopScrollTool.execute(
             {
@@ -393,7 +436,8 @@ export function createLiveStreamInteractionRouter(
               amount: normalizedAmount,
               x,
               y,
-              initiatedBy: 'user',
+              windowId,
+              initiatedBy: normalizedInitiatedBy,
             },
             {
               id: `interact:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,

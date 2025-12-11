@@ -112,6 +112,7 @@ export * from './subscription-types';
 
 // Security types
 export * from './security-types';
+export * from './security/cors';
 
 // Storage types
 export * from './storage-types';

@@ -1,9 +1,15 @@
 import { CallToolResult } from '@aglit-ai/types';
+import os from 'os';
 import { container } from 'tsyringe';
 
 import { DesktopService } from '../../../../core/desktop-automation-service';
+import { SessionManager } from '../../../../core/session-manager';
 import type { DesktopAutomationTerminalProvider } from '../../../../core/terminal/desktop-automation-terminal-provider';
-import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
+import {
+  TerminalSecurityOptions,
+  TerminalService,
+  type TerminalSession,
+} from '../../../../core/terminal/terminal-automation-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import {
   PTYTextProcessor,
@@ -180,7 +186,8 @@ Terminal-specific tips:
       const resolvedSessionId = sessionId ?? conversationSessionId ?? resolvedTerminalId;
       sessionId = resolvedSessionId;
 
-      const rawText = args.text as string;
+      const rawTextInput = typeof args.text === 'string' ? args.text : '';
+      const rawText = this.normalizeHostHomePaths(rawTextInput);
       const submitCommand = args.submit_command === true;
       // Append \r to execute the command when submit_command is true
       const textToProcess = submitCommand ? `${rawText}\r` : rawText;
@@ -188,10 +195,12 @@ Terminal-specific tips:
 
       let session = terminalService.getSession(resolvedTerminalId);
       if (!session || !session.isActive) {
-        session = await terminalService.getOrCreateSession(
+        session = await this.initializeTerminalSession(
+          terminalService,
           resolvedSessionId,
-          { windowId: resolvedTerminalId },
-          context?.agentId
+          resolvedTerminalId,
+          args,
+          context
         );
       }
 
@@ -332,7 +341,8 @@ Confirm the session is active with \`view_terminal\`.`,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const reason = extractReasonFromArgs(args, 'Send keystrokes');
-    const rawText = args.text as string;
+    const rawTextInput = typeof args.text === 'string' ? args.text : '';
+    const rawText = this.normalizeHostHomePaths(rawTextInput);
 
     // Find the session - could be sessionId or windowId
     let sessionInfo = osaProvider.getSessionInfo(terminalIdOrSessionId);
@@ -450,5 +460,93 @@ Keystrokes have been sent via AppleScript. Use \`view_terminal\` to see the term
       },
     };
     return result;
+  }
+
+  private normalizeHostHomePaths(input: string): string {
+    if (typeof input !== 'string' || input.length === 0) {
+      return input;
+    }
+
+    const homeDir = os.homedir();
+    if (!homeDir) {
+      return input;
+    }
+
+    const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const normalizedHome = homeDir.replace(/\\/g, '/');
+    const homeRegex = new RegExp(escapeRegExp(normalizedHome), 'g');
+
+    // Preserve the original slash style by applying replacement on a normalized copy,
+    // then reusing the original string for non-home segments.
+    const inputForwardSlashes = input.replace(/\\/g, '/');
+    const replaced = inputForwardSlashes.replace(homeRegex, '~');
+    return replaced;
+  }
+
+  private async initializeTerminalSession(
+    terminalService: TerminalService,
+    sessionId: string,
+    windowId: string,
+    args: Record<string, unknown>,
+    context?: ToolExecutionContext
+  ): Promise<TerminalSession> {
+    const agentId = context?.agentId;
+    let resolvedWorkingDirectory: string | undefined;
+
+    if (agentId) {
+      try {
+        const sessionManager = container.resolve<SessionManager>(SessionManager);
+        resolvedWorkingDirectory = sessionManager.getSessionPath(agentId, sessionId);
+      } catch (error) {
+        console.warn('⚠️ [TypeTool] Failed to resolve session path for auto-created terminal:', error);
+      }
+    }
+
+    const securityOptions: TerminalSecurityOptions = {
+      windowId,
+      workingDirectory: resolvedWorkingDirectory,
+      environmentVariables: {},
+      profileId:
+        typeof args.terminalProfileId === 'string' && args.terminalProfileId.trim().length > 0
+          ? args.terminalProfileId.trim()
+          : undefined,
+    };
+
+    const profileSettings = (context as any)?.terminalProfileSettings;
+    const securitySettings = profileSettings?.securitySettings;
+    if (securitySettings) {
+      if (securitySettings.executionMode) {
+        securityOptions.executionMode = securitySettings.executionMode;
+      }
+      if (securitySettings.containerRuntime) {
+        securityOptions.containerRuntime = securitySettings.containerRuntime;
+      }
+      if (securitySettings.allowedCommands) {
+        securityOptions.allowedCommands = [...securitySettings.allowedCommands];
+      }
+      if (securitySettings.allowedReadDirectories) {
+        securityOptions.allowedReadDirectories = [...securitySettings.allowedReadDirectories];
+      }
+      if (securitySettings.allowedWriteDirectories) {
+        securityOptions.allowedWriteDirectories = [...securitySettings.allowedWriteDirectories];
+      }
+      if (securitySettings.environmentVariables) {
+        securityOptions.environmentVariables = {
+          ...securitySettings.environmentVariables,
+          ...securityOptions.environmentVariables,
+        };
+      }
+      if (securitySettings.portMappings) {
+        securityOptions.portMappings = [...securitySettings.portMappings];
+      }
+      if (securitySettings.networkAccess) {
+        securityOptions.networkAccess = securitySettings.networkAccess;
+      }
+      if (!securityOptions.workingDirectory && securitySettings.workingDirectory) {
+        securityOptions.workingDirectory = securitySettings.workingDirectory;
+      }
+    }
+
+    return terminalService.getOrCreateSession(sessionId, securityOptions, agentId);
   }
 }

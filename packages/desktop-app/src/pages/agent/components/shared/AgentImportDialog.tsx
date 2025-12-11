@@ -491,21 +491,6 @@ export function AgentImportDialog({
                         />
                       ))}
 
-                      {/* Risk Acknowledgment Checkbox */}
-                      <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 dark:border-amber-800 dark:bg-amber-950/30">
-                        <input
-                          type="checkbox"
-                          checked={riskAcknowledged}
-                          onChange={e => setRiskAcknowledged(e.target.checked)}
-                          className="mt-0.5 h-4 w-4 rounded border-amber-300 text-amber-600 focus:ring-amber-500 dark:border-amber-700"
-                        />
-                        <span className="text-sm text-amber-800 dark:text-amber-200">
-                          I understand that importing this agent will grant it access to my
-                          computer's resources based on its security configuration. I have reviewed
-                          the agent's tools and settings.
-                        </span>
-                      </label>
-
                       {/* Error display in preview */}
                       {error && (
                         <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300">
@@ -580,7 +565,7 @@ export function AgentImportDialog({
                 </div>
 
                 {/* Footer */}
-                <div className="flex items-center justify-end gap-3 border-t border-sky-200 px-6 py-4 dark:border-slate-700">
+                <div className="flex items-center justify-between gap-3 border-t border-sky-200 px-6 py-4 dark:border-slate-700">
                   {step === 'input' && (
                     <>
                       <button
@@ -611,6 +596,20 @@ export function AgentImportDialog({
 
                   {step === 'preview' && (
                     <>
+                      <label className="flex flex-1 items-start gap-3 cursor-pointer rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 dark:border-amber-800 dark:bg-amber-950/30">
+                        <input
+                          type="checkbox"
+                          checked={riskAcknowledged}
+                          onChange={e => setRiskAcknowledged(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 rounded border-amber-300 text-amber-600 focus:ring-amber-500 dark:border-amber-700"
+                        />
+                        <span className="text-sm text-amber-800 dark:text-amber-200">
+                          I understand that importing this agent will grant it access to my computer's
+                          resources based on its security configuration. I have reviewed the agent's
+                          tools and settings.
+                        </span>
+                      </label>
+
                       <button
                         onClick={handleBack}
                         className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"

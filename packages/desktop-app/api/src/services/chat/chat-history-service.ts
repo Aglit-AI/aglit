@@ -1,6 +1,7 @@
 import {
   AgentConfig,
   ConversationLogEntry,
+  SessionBugReport,
   SessionConversation,
   SessionHistoryQuery,
   SessionHistoryResponse,
@@ -10,6 +11,7 @@ import {
   SessionPausedAction,
   ToolExecutionRecord,
   normalizeProviderInput,
+  sanitizeBugReports,
 } from '@aglit-ai/types';
 import type { LiveStream, LiveStreamController } from '@aglit-ai/types';
 import * as fs from 'fs';
@@ -25,6 +27,7 @@ const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true'
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? (...args) => console.log(...args)
   : () => {};
+const MAX_FINALIZE_FOLLOW_UPS = 6;
 
 const splitConcatenatedJson = (line: string): string[] => {
   if (!line) {
@@ -532,8 +535,9 @@ ${toolsList}
     };
 
     const liveStreamSnapshots = this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
+    const finalizationMetadata = this.extractFinalizationMetadata(messages);
 
-    return {
+    const conversation: SessionConversation = {
       id: sessionId,
       agentId,
       agentName,
@@ -548,6 +552,16 @@ ${toolsList}
       liveStreamSnapshots:
         Object.keys(liveStreamSnapshots).length > 0 ? liveStreamSnapshots : undefined,
     };
+
+    if (finalizationMetadata.followUpSuggestions && finalizationMetadata.followUpSuggestions.length > 0) {
+      conversation.followUpSuggestions = finalizationMetadata.followUpSuggestions;
+    }
+
+    if (finalizationMetadata.bugs) {
+      conversation.bugs = finalizationMetadata.bugs;
+    }
+
+    return conversation;
   }
 
   /**
@@ -930,6 +944,78 @@ ${toolsList}
     }
 
     return messages;
+  }
+
+  private extractFinalizationMetadata(
+    messages: SessionMessage[]
+  ): { followUpSuggestions?: string[]; bugs?: SessionBugReport[] } {
+    let followUpSuggestions: string[] | undefined;
+    let bugs: SessionBugReport[] | undefined;
+
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (!message || message.role !== 'assistant') {
+        continue;
+      }
+      const metadata = (message.metadata ?? null) as Record<string, unknown> | null;
+      if (!metadata) {
+        continue;
+      }
+
+      if (!followUpSuggestions) {
+        const rawFollowUps = Array.isArray(metadata.followUpSuggestions)
+          ? metadata.followUpSuggestions
+          : Array.isArray((metadata as Record<string, unknown>).follow_up_suggestions)
+            ? (metadata as Record<string, unknown>).follow_up_suggestions
+            : null;
+        if (rawFollowUps) {
+          const sanitized = this.sanitizeFinalizationSuggestions(rawFollowUps);
+          if (sanitized) {
+            followUpSuggestions = sanitized;
+          }
+        }
+      }
+
+      if (!bugs && Object.prototype.hasOwnProperty.call(metadata, 'bugs')) {
+        const bugResult = sanitizeBugReports(metadata.bugs, { required: false });
+        if (!bugResult.error) {
+          bugs = bugResult.bugs ?? [];
+        }
+      }
+
+      if (followUpSuggestions && bugs) {
+        break;
+      }
+    }
+
+    return { followUpSuggestions, bugs };
+  }
+
+  private sanitizeFinalizationSuggestions(value: unknown): string[] | undefined {
+    if (!Array.isArray(value)) {
+      return undefined;
+    }
+    const seen = new Set<string>();
+    const normalized: string[] = [];
+    value.forEach(entry => {
+      if (typeof entry !== 'string') {
+        return;
+      }
+      const trimmed = entry.trim();
+      if (!trimmed) {
+        return;
+      }
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) {
+        return;
+      }
+      seen.add(key);
+      normalized.push(trimmed);
+    });
+    if (normalized.length === 0) {
+      return [];
+    }
+    return normalized.slice(0, MAX_FINALIZE_FOLLOW_UPS);
   }
 
   /**

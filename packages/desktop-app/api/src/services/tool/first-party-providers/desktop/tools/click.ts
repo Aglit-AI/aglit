@@ -1,11 +1,13 @@
 import { CallToolResult } from '@aglit-ai/types';
 import type { ClickAnnotationMetadata } from '../../../../../utils/click-annotation';
+import type { LatestScreenshotMetadata } from '../../../utils/session-desktop-artifacts';
 import { createClickAnnotationMetadata } from '../../../../../utils/click-annotation';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { ClickActionType, DisplayInfo } from '../../desktop/types';
+import { AppFocusLock } from '../../desktop/utils/app-focus-lock';
 
 const CLICK_TYPE_VALUES: ClickActionType[] = ['left', 'right', 'double', 'touchpad_expand'];
 
@@ -30,7 +32,7 @@ export class DesktopClickTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Click at specific coordinates within a macOS application window without stealing focus. Provide the app appId to scope clicks to that window, or pass `"desktop"` as the appId to perform a raw desktop/screen click.';
+    return 'Click using coordinates taken directly from the most recent screenshot. For app windows pass the bundle ID + windowId and provide X/Y relative to the screenshot (0,0 = top-left of the capture). Use `"desktop"` as the appId to perform raw desktop/screen clicks.';
   }
 
   get shortDescription(): string {
@@ -61,12 +63,12 @@ export class DesktopClickTool extends BaseDesktopTool {
         x: {
           type: 'number',
           description:
-            'X coordinate. Defaults to screen coordinates; set coordinateSystem to "window" to treat this as a window-relative coordinate.',
+            'X coordinate. For app windows this must be relative to the screenshot (0,0 = top-left of the captured image).',
         },
         y: {
           type: 'number',
           description:
-            'Y coordinate. Defaults to screen coordinates; set coordinateSystem to "window" to treat this as a window-relative coordinate.',
+            'Y coordinate. For app windows this must be relative to the screenshot (0,0 = top-left of the captured image).',
         },
         clickType: {
           type: 'string',
@@ -79,13 +81,6 @@ export class DesktopClickTool extends BaseDesktopTool {
           type: 'number',
           description:
             'Window ID to scope the click (use App View to enumerate available windows).',
-        },
-        coordinateSystem: {
-          type: 'string',
-          enum: ['screen', 'window'],
-          description:
-            'Interpretation of the coordinates. "screen" uses absolute screen coordinates; "window" uses coordinates relative to the specified windowId. Defaults to "screen" unless windowId is provided.',
-          default: 'screen',
         },
       },
       required: ['appId', 'x', 'y'],
@@ -150,6 +145,10 @@ export class DesktopClickTool extends BaseDesktopTool {
       const isDesktopTarget = normalizedBundleId === 'desktop';
       const clickType: ClickActionType = (args.clickType as ClickActionType) || 'left';
       const originalWindowId = args.windowId;
+      const requestedCoordinateSystem =
+        typeof args.coordinateSystem === 'string'
+          ? (args.coordinateSystem as string).toLowerCase()
+          : undefined;
 
       if (isDesktopTarget) {
         return this.executeDesktopSurfaceClick({
@@ -166,11 +165,24 @@ export class DesktopClickTool extends BaseDesktopTool {
       if (normalizedWindowId === undefined) {
         throw new Error('windowId is required and must be a valid window identifier');
       }
-      let coordinateSystem: 'screen' | 'window' =
-        (args.coordinateSystem as 'screen' | 'window' | undefined) ?? 'window';
       const inputX = args.x;
       const inputY = args.y;
-      let coordinateReinterpreted = false;
+      const treatInputAsScreen = requestedCoordinateSystem === 'screen';
+      let latestScreenshotMetadata: LatestScreenshotMetadata | null = null;
+      if (!treatInputAsScreen) {
+        latestScreenshotMetadata = await this.getLatestScreenshotMetadata(context);
+        if (latestScreenshotMetadata) {
+          console.log(
+            `[DesktopClick] Latest screenshot metadata found for ${appId}: path=${
+              latestScreenshotMetadata.screenshotPath ?? 'unknown'
+            }, size=${latestScreenshotMetadata.imageWidth ?? '??'}x${
+              latestScreenshotMetadata.imageHeight ?? '??'
+            }`
+          );
+        } else {
+          console.log(`[DesktopClick] No latest screenshot metadata available for ${appId}`);
+        }
+      }
 
       // Get app name for logging
       const appName = await this.getAppNameFromBundleId(appId);
@@ -186,7 +198,6 @@ export class DesktopClickTool extends BaseDesktopTool {
           appId,
           appName,
           windowId: originalWindowId ?? windowId,
-          coordinateSystem,
           x: inputX,
           y: inputY,
         });
@@ -195,60 +206,93 @@ export class DesktopClickTool extends BaseDesktopTool {
       let screenX = inputX;
       let screenY = inputY;
       let windowBounds = targetWindow?.bounds ?? null;
-      let windowCoordinates: { x: number; y: number } | undefined;
+      if (!windowBounds) {
+        return this.formatErrorResult(ERROR_MESSAGES.WINDOW_NOT_FOUND, {
+          appId,
+          appName,
+          windowId,
+          x: inputX,
+          y: inputY,
+        });
+      }
 
-      if (targetWindow && coordinateSystem === 'window') {
-        windowBounds = targetWindow.bounds;
-        const withinBounds =
-          inputX >= 0 && inputY >= 0 && inputX < windowBounds.width && inputY < windowBounds.height;
+      let windowCoordinates: { x: number; y: number } = treatInputAsScreen
+        ? { x: inputX - windowBounds.x, y: inputY - windowBounds.y }
+        : { x: inputX, y: inputY };
 
-        if (withinBounds) {
-          screenX = windowBounds.x + inputX;
-          screenY = windowBounds.y + inputY;
-          windowCoordinates = { x: inputX, y: inputY };
-        } else {
-          const looksLikeScreenCoordinates =
-            inputX >= windowBounds.x &&
-            inputX < windowBounds.x + windowBounds.width &&
-            inputY >= windowBounds.y &&
-            inputY < windowBounds.y + windowBounds.height;
-
-          if (looksLikeScreenCoordinates) {
-            coordinateSystem = 'screen';
-            coordinateReinterpreted = true;
-            screenX = inputX;
-            screenY = inputY;
+      const shouldScaleToWindow = !treatInputAsScreen && !!latestScreenshotMetadata;
+      if (shouldScaleToWindow && latestScreenshotMetadata) {
+        const metadataApp = latestScreenshotMetadata.appBundleId
+          ? String(latestScreenshotMetadata.appBundleId).toLowerCase()
+          : null;
+        if (!metadataApp || metadataApp === normalizedBundleId) {
+          let dimensions: { width: number; height: number } | null = null;
+          if (
+            typeof latestScreenshotMetadata.imageWidth === 'number' &&
+            typeof latestScreenshotMetadata.imageHeight === 'number'
+          ) {
+            dimensions = {
+              width: latestScreenshotMetadata.imageWidth,
+              height: latestScreenshotMetadata.imageHeight,
+            };
+          } else if (latestScreenshotMetadata.screenshotPath) {
+            dimensions = await this.getImageDimensions(latestScreenshotMetadata.screenshotPath);
+          }
+          if (
+            dimensions &&
+            dimensions.width > 0 &&
+            dimensions.height > 0 &&
+            windowBounds.width > 0 &&
+            windowBounds.height > 0
+          ) {
+            const scaleX = windowBounds.width / dimensions.width;
+            const scaleY = windowBounds.height / dimensions.height;
+            console.log(
+              `[DesktopClick] Scaling coordinates using screenshot size ${dimensions.width}x${dimensions.height} -> window ${windowBounds.width}x${windowBounds.height} (scaleX=${scaleX.toFixed(3)}, scaleY=${scaleY.toFixed(3)})`
+            );
             windowCoordinates = {
-              x: inputX - windowBounds.x,
-              y: inputY - windowBounds.y,
+              x: Math.round(windowCoordinates.x * scaleX),
+              y: Math.round(windowCoordinates.y * scaleY),
             };
           } else {
-            return this.formatErrorResult(
-              `Window-relative coordinates must be within the window bounds (width ${windowBounds.width}, height ${windowBounds.height})`,
-              {
-                appId,
-                appName,
-                windowId,
-                coordinateSystem,
-                x: inputX,
-                y: inputY,
-                bounds: windowBounds,
-              }
+            console.log(
+              `[DesktopClick] Unable to scale coordinates — missing screenshot dimensions for ${appId}`
             );
           }
+        } else {
+          console.log(
+            `[DesktopClick] Latest screenshot metadata belongs to ${metadataApp}, skipping scaling for ${appId}`
+          );
         }
-      } else if (targetWindow && windowBounds) {
-        const relativeX = screenX - windowBounds.x;
-        const relativeY = screenY - windowBounds.y;
-        if (
-          relativeX >= 0 &&
-          relativeY >= 0 &&
-          relativeX < windowBounds.width &&
-          relativeY < windowBounds.height
-        ) {
-          windowCoordinates = { x: relativeX, y: relativeY };
-        }
+      } else if (!treatInputAsScreen) {
+        console.log(
+          `[DesktopClick] Screenshot metadata unavailable for ${appId} — using raw window-relative coordinates`
+        );
       }
+
+      const withinBounds =
+        windowCoordinates.x >= 0 &&
+        windowCoordinates.y >= 0 &&
+        windowCoordinates.x < windowBounds.width &&
+        windowCoordinates.y < windowBounds.height;
+
+      if (!withinBounds) {
+        return this.formatErrorResult(
+          `Coordinates must fall within the captured window bounds (width ${windowBounds.width}, height ${windowBounds.height}).`,
+          {
+            appId,
+            appName,
+            windowId,
+            x: inputX,
+            y: inputY,
+            bounds: windowBounds,
+          }
+        );
+      }
+
+      screenX = windowBounds.x + windowCoordinates.x;
+      screenY = windowBounds.y + windowCoordinates.y;
+      const coordinateSystem: 'window' | 'screen' = 'window';
 
       // Validate coordinates are within screen bounds
       const validation = await this.desktopService.validateCoordinates(screenX, screenY);
@@ -274,17 +318,14 @@ export class DesktopClickTool extends BaseDesktopTool {
 
       const buildCoordinateSummary = () => {
         if (windowBounds && windowCoordinates) {
-          if (coordinateSystem === 'window') {
-            return `window (${windowCoordinates.x}, ${windowCoordinates.y}) → screen (${screenX}, ${screenY})`;
-          }
-          return `screen (${screenX}, ${screenY}) [window offset ${windowCoordinates.x}, ${windowCoordinates.y}]`;
-        }
-        if (coordinateSystem === 'window' && windowBounds) {
-          return `window (${inputX}, ${inputY}) → screen (${screenX}, ${screenY})`;
+          return `window (${windowCoordinates.x}, ${windowCoordinates.y}) → screen (${screenX}, ${screenY})`;
         }
         return `screen (${screenX}, ${screenY})`;
       };
       let coordinateSummary = buildCoordinateSummary();
+      console.log(
+        `[DesktopClick] Final resolved coordinates for ${appName}: ${coordinateSummary} (coordinateSystem=${coordinateSystem}, treatInputAsScreen=${treatInputAsScreen})`
+      );
 
       console.log(
         `🖱️  [DesktopClick] ${appName}${
@@ -293,44 +334,51 @@ export class DesktopClickTool extends BaseDesktopTool {
       );
 
       let method: string | undefined;
-      let inputMode: 'background' | 'global_event' = 'global_event';
-      const backgroundPid =
-        typeof targetWindow?.ownerProcessId === 'number' ? targetWindow.ownerProcessId : null;
-      const supportsBackgroundClick =
-        process.platform === 'darwin' &&
-        backgroundPid !== null &&
-        clickType !== 'touchpad_expand';
+      let focusAttempted = false;
+      let focusSucceeded = false;
 
-      if (supportsBackgroundClick) {
-        const result = await this.desktopService.clickInProcess(
-          backgroundPid!,
-          screenX,
-          screenY,
-          clickType === 'double' || clickType === 'right' || clickType === 'left'
-            ? clickType
-            : 'left'
-        );
-        if (result.success) {
-          method = 'background_process';
-          inputMode = 'background';
-          console.log('✅ [DesktopClick] Background click performed via CGEventPostToPid');
-        } else {
-          console.warn(
-            `⚠️  [DesktopClick] Background click failed (${result.error || 'unknown error'}). Falling back to global event.`
-          );
+      const clickAction = async () => {
+        if (!isDesktopTarget) {
+          focusAttempted = true;
+          try {
+            focusSucceeded = await this.desktopService.focusWindow(
+              appId,
+              windowId,
+              targetWindow?.ownerName || appName
+            );
+            if (focusSucceeded) {
+              console.log(`✅ [DesktopClick] Focused ${appName} (window ${windowId}) before click`);
+            } else {
+              console.warn(
+                `⚠️  [DesktopClick] Unable to focus ${appName} (window ${windowId}) before click`
+              );
+            }
+          } catch (focusError) {
+            console.warn(
+              `⚠️  [DesktopClick] Focus attempt failed for ${appName}:`,
+              focusError instanceof Error ? focusError.message : focusError
+            );
+          }
         }
-      }
 
-      if (!method) {
         if (clickType === 'touchpad_expand') {
           await this.desktopService.touchpadExpand(screenX, screenY);
           method = 'touchpad_expand';
           console.log('✅ [DesktopClick] Touchpad expand gesture performed');
-        } else {
-          await this.desktopService.click(screenX, screenY, clickType);
-          method = this.desktopService.getAutomationMethod();
-          console.log(`✅ [DesktopClick] Click performed using ${method}`);
+          return;
         }
+
+        await this.desktopService.click(screenX, screenY, clickType);
+        method = this.desktopService.getAutomationMethod();
+        console.log(`✅ [DesktopClick] Click performed using ${method}`);
+      };
+
+      if (isDesktopTarget) {
+        await clickAction();
+      } else {
+        await AppFocusLock.runWithLock('DesktopClickTool', async () => {
+          await this.executeWithFocusPreservation(clickAction);
+        });
       }
 
       // Capture app frame after click
@@ -342,18 +390,6 @@ export class DesktopClickTool extends BaseDesktopTool {
       });
 
       windowBounds = targetWindow?.bounds ?? windowBounds;
-      if (windowBounds && coordinateSystem === 'screen' && !windowCoordinates) {
-        const relativeX = screenX - windowBounds.x;
-        const relativeY = screenY - windowBounds.y;
-        if (
-          relativeX >= 0 &&
-          relativeY >= 0 &&
-          relativeX < windowBounds.width &&
-          relativeY < windowBounds.height
-        ) {
-          windowCoordinates = { x: relativeX, y: relativeY };
-        }
-      }
       coordinateSummary = buildCoordinateSummary();
 
       const result = this.formatSuccessResult(
@@ -369,10 +405,14 @@ export class DesktopClickTool extends BaseDesktopTool {
           (windowId ? `**Window ID:** ${windowId}\n` : '') +
           `**Type:** ${clickType}\n` +
           `**Method:** ${method}\n` +
-          `**Input Mode:** ${inputMode === 'background' ? 'Background (no focus change)' : 'Global event'}\n` +
-          `**Coordinate System:** ${coordinateSystem}${
-            coordinateReinterpreted ? ' (interpreted from provided coordinates)' : ''
+          `**Focus:** ${
+            !focusAttempted
+              ? 'Not requested'
+              : focusSucceeded
+                ? 'Brought window to foreground before clicking'
+                : 'Failed to focus window before clicking'
           }\n` +
+          `**Coordinate System:** ${coordinateSystem}\n` +
           `**Coordinates:** ${coordinateSummary}\n` +
           (windowBounds
             ? `**Window Bounds:** x=${windowBounds.x}, y=${windowBounds.y}, width=${windowBounds.width}, height=${windowBounds.height}\n`
@@ -385,7 +425,8 @@ export class DesktopClickTool extends BaseDesktopTool {
             y: screenY,
             clickType,
             method,
-            inputMode,
+            focusAttempted,
+            focusSucceeded,
             coordinateSystem,
             coordinateSummary,
             screenCoordinates: { x: screenX, y: screenY },
@@ -395,7 +436,6 @@ export class DesktopClickTool extends BaseDesktopTool {
             windowBounds,
             timestamp: new Date().toISOString(),
             desktopAppleBundleId: appId,
-            coordinateReinterpreted,
           },
         {
           appId,
@@ -407,7 +447,6 @@ export class DesktopClickTool extends BaseDesktopTool {
           windowCoordinates,
           action: 'click',
           source: interactionSource,
-          coordinateReinterpreted,
         }
       );
 

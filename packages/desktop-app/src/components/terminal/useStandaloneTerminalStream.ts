@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { getRemoteSessionId } from '@/config/api';
+import {
+  getRemoteSessionId,
+  getRemoteSessionToken,
+  getRemoteUserAuthHeaders,
+} from '@/config/api';
 import api from '@/hooks/api';
 import {
   decryptPayloadForSession,
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
 } from '@/utils/requestEncryption';
+import { getSigningHeaders } from '@/utils/requestSigning';
 
 const DEFAULT_API_PORT = import.meta.env.VITE_API_PORT || '49117';
 const DESKTOP_DEV_PORT = import.meta.env.VITE_DESKTOP_APP_PORT || '5174';
@@ -66,7 +71,7 @@ export function useStandaloneTerminalStream({
   const [lastChunk, setLastChunk] = useState<string | null>(null);
   const [lastChunkRevision, setLastChunkRevision] = useState(0);
   const [retryAttempt, setRetryAttempt] = useState(0);
-  const eventSourceRef = useRef<EventSource | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const textDecoderRef = useRef<TextDecoder | null>(null);
   const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -141,68 +146,149 @@ export function useStandaloneTerminalStream({
       return;
     }
 
-    if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
-      console.warn('[useStandaloneTerminalStream] EventSource not available in this environment.');
-      return;
-    }
-
     const url = buildTerminalEndpoint(windowId, '/stream');
     console.log(`[useStandaloneTerminalStream] Connecting to ${url}`);
 
-    const eventSource = new EventSource(url, { withCredentials: true });
-    eventSourceRef.current = eventSource;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
-    eventSource.onopen = () => {
-      console.log(`[useStandaloneTerminalStream] Connected to terminal ${windowId}`);
-      setStatus('running');
-      if (retryAttempt !== 0) {
-        setRetryAttempt(0);
-      }
-      clearRetryTimeout();
-    };
-
-    eventSource.onmessage = event => {
-      const sessionEncryptionId = getRemoteSessionId();
-      void (async () => {
-        try {
-          let message: any = JSON.parse(event.data);
-          if (sessionEncryptionId && isEncryptedEnvelope(message)) {
-            message = await decryptPayloadForSession(
-              sessionEncryptionId,
-              message as EncryptedPayloadEnvelope
-            );
-          }
-
-          if (message.type === 'connected') {
-            console.log(`[useStandaloneTerminalStream] Terminal connected: ${message.windowId}`);
-          } else if (message.type === 'data') {
-            const chunk = decodeChunk(message.data, message.encoding);
-            if (chunk && typeof chunk === 'string') {
-              setLastChunk(chunk);
-              setLastChunkRevision(prev => prev + 1);
-
-              // Update content immediately to ensure display works
-              setContent(prev => prev + chunk);
-            }
-          }
-        } catch (error) {
-          console.error('[useStandaloneTerminalStream] Failed to parse SSE message:', error);
+    const connect = async () => {
+      try {
+        const headers: Record<string, string> = {
+          Accept: 'text/event-stream',
+          ...getRemoteUserAuthHeaders(),
+        };
+        const remoteSessionToken = getRemoteSessionToken();
+        if (remoteSessionToken) {
+          headers['X-Aglit-Remote-Session'] = remoteSessionToken;
         }
-      })();
+        const remoteSessionId = getRemoteSessionId();
+        if (remoteSessionId) {
+          try {
+            const signingHeaders = await getSigningHeaders(remoteSessionId, {});
+            if (signingHeaders) {
+              headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+              headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+            }
+          } catch (signingError) {
+            console.warn('[useStandaloneTerminalStream] Failed to sign SSE request:', signingError);
+          }
+          headers['X-Aglit-Encrypted'] = '1';
+        }
+
+        const response = await fetch(url, {
+          method: 'GET',
+          headers,
+          credentials: 'include',
+          signal: controller.signal,
+        });
+
+        if (!response.ok || !response.body) {
+          throw new Error(`SSE connection failed (${response.status})`);
+        }
+
+        console.log(`[useStandaloneTerminalStream] Connected to terminal ${windowId}`);
+        setStatus('running');
+        if (retryAttempt !== 0) {
+          setRetryAttempt(0);
+        }
+        clearRetryTimeout();
+
+        const sessionEncryptionId = getRemoteSessionId();
+        const encryptedStream = response.headers.get('x-aglit-encrypted') === '1';
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        const processSegment = async (segment: string) => {
+          const dataLines = segment
+            .split('\n')
+            .filter(line => line.startsWith('data:'))
+            .map(line => line.slice(5).trimStart());
+          if (dataLines.length === 0) {
+            return;
+          }
+          const raw = dataLines.join('\n');
+          if (!raw) {
+            return;
+          }
+
+          try {
+            let message: any = JSON.parse(raw);
+            if (encryptedStream) {
+              if (!sessionEncryptionId || !isEncryptedEnvelope(message)) {
+                console.warn('[useStandaloneTerminalStream] Expected encrypted payload');
+                return;
+              }
+              message = await decryptPayloadForSession(
+                sessionEncryptionId,
+                message as EncryptedPayloadEnvelope
+              );
+            } else if (sessionEncryptionId && isEncryptedEnvelope(message)) {
+              message = await decryptPayloadForSession(
+                sessionEncryptionId,
+                message as EncryptedPayloadEnvelope
+              );
+            }
+
+            if (message.type === 'connected') {
+              console.log(`[useStandaloneTerminalStream] Terminal connected: ${message.windowId}`);
+            } else if (message.type === 'data') {
+              const chunk = decodeChunk(message.data, message.encoding);
+              if (chunk && typeof chunk === 'string') {
+                setLastChunk(chunk);
+                setLastChunkRevision(prev => prev + 1);
+                setContent(prev => prev + chunk);
+              }
+            } else if (message.type === 'ended') {
+              setStatus('ended');
+            }
+          } catch (error) {
+            console.error('[useStandaloneTerminalStream] Failed to parse SSE message:', error);
+          }
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          const segments = buffer.split('\n\n');
+          buffer = segments.pop() || '';
+          for (const segment of segments) {
+            if (!segment.trim()) {
+              continue;
+            }
+            await processSegment(segment);
+          }
+        }
+
+        if (buffer.trim().length > 0) {
+          await processSegment(buffer);
+        }
+      } catch (error) {
+        if ((error as any)?.name !== 'AbortError') {
+          console.error('[useStandaloneTerminalStream] SSE error:', error);
+          setStatus('error');
+          scheduleRetry();
+        }
+      } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+      }
     };
 
-    eventSource.onerror = error => {
-      console.error('[useStandaloneTerminalStream] SSE error:', error);
-      setStatus('error');
-      eventSource.close();
-      scheduleRetry();
-    };
+    void connect();
 
     return () => {
       console.log(`[useStandaloneTerminalStream] Disconnecting from terminal ${windowId}`);
       clearRetryTimeout();
-      eventSource.close();
-      eventSourceRef.current = null;
+      controller.abort();
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
     };
   }, [windowId, enabled, decodeChunk, clearRetryTimeout, scheduleRetry, retryAttempt]);
 

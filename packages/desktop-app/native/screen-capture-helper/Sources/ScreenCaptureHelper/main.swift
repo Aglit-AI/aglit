@@ -1,0 +1,500 @@
+import AppKit
+import CoreImage
+import CoreMedia
+import Foundation
+import ScreenCaptureKit
+
+struct CaptureCommand: Decodable {
+    enum Target: String, Decodable {
+        case window
+        case display
+    }
+
+    let type: String
+    let requestId: String
+    let target: Target
+    let windowNumber: UInt32?
+    let displayId: UInt32?
+    let width: Int?
+    let height: Int?
+    let timeoutMs: Int?
+    let keepAlive: Bool?
+    let sessionKey: String?
+}
+
+struct ReleaseCommand: Decodable {
+    let type: String
+    let requestId: String
+    let sessionKey: String?
+}
+
+struct RawCommand: Decodable {
+    let type: String
+    let requestId: String?
+}
+
+struct CaptureResult: Encodable {
+    let type: String = "result"
+    let requestId: String
+    let format: String
+    let width: Int
+    let height: Int
+    let data: String
+}
+
+struct AckResponse: Encodable {
+    let type: String = "ack"
+    let requestId: String
+}
+
+struct ErrorResponse: Encodable {
+    let type: String = "error"
+    let requestId: String
+    let error: ErrorPayload
+
+    struct ErrorPayload: Encodable {
+        let message: String
+    }
+}
+
+enum HelperError: Error {
+    case invalidCommand(String)
+    case missingWindow(UInt32)
+    case missingDisplay(UInt32)
+    case captureFailed(String)
+    case timeout
+}
+
+@available(macOS 13.0, *)
+final class FrameCollector: NSObject, SCStreamOutput {
+    private var continuation: CheckedContinuation<CapturePayload, Error>?
+    private var timeoutTask: DispatchWorkItem?
+    private let queue = DispatchQueue(label: "ai.aglit.screen-capture-helper.frames")
+    private let timeoutMs: Int
+
+    init(timeoutMs: Int) {
+        self.timeoutMs = timeoutMs
+    }
+
+    func awaitFirstFrame() async throws -> CapturePayload {
+        try await withCheckedThrowingContinuation { continuation in
+            self.continuation = continuation
+
+            let workItem = DispatchWorkItem { [weak self] in
+                guard let strongSelf = self else { return }
+                strongSelf.continuation?.resume(throwing: HelperError.timeout)
+                strongSelf.continuation = nil
+            }
+
+            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(timeoutMs), execute: workItem)
+            timeoutTask = workItem
+        }
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, let continuation = continuation else {
+            return
+        }
+
+        guard let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+            return
+        }
+
+        CVPixelBufferLockBaseAddress(imageBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(imageBuffer, .readOnly) }
+
+        let ciImage = CIImage(cvPixelBuffer: imageBuffer)
+        let context = CIContext(options: nil)
+        let rect = CGRect(origin: .zero, size: ciImage.extent.size)
+
+        guard let cgImage = context.createCGImage(ciImage, from: rect) else {
+            continuation.resume(throwing: HelperError.captureFailed("Failed to convert frame to CGImage"))
+            self.continuation = nil
+            return
+        }
+
+        let bitmap = NSBitmapImageRep(cgImage: cgImage)
+        guard let pngData = bitmap.representation(using: .png, properties: [:]) else {
+            continuation.resume(throwing: HelperError.captureFailed("Failed to encode PNG"))
+            self.continuation = nil
+            return
+        }
+
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        self.continuation = nil
+
+        let payload = CapturePayload(
+            data: pngData,
+            width: Int(rect.width),
+            height: Int(rect.height)
+        )
+        continuation.resume(returning: payload)
+    }
+}
+
+@available(macOS 13.0, *)
+final class StreamFrameCollector: NSObject, SCStreamOutput {
+    private struct PendingRequest {
+        let id: UUID
+        let continuation: CheckedContinuation<CapturePayload, Error>
+        let timer: DispatchSourceTimer
+    }
+
+    private var pendingOrder: [UUID] = []
+    private var pending: [UUID: PendingRequest] = [:]
+    private var latestPayload: CapturePayload?
+    private let queue = DispatchQueue(label: "ai.aglit.screen-capture-helper.stream-collector")
+    private let processingQueue = DispatchQueue(label: "ai.aglit.screen-capture-helper.stream-processing")
+    private let ciContext = CIContext(options: nil)
+
+    func nextFrame(timeoutMs: Int) async throws -> CapturePayload {
+        if let payload = queue.sync(execute: { dequeueLatestPayload() }) {
+            return payload
+        }
+
+        return try await withCheckedThrowingContinuation { continuation in
+            let id = UUID()
+            queue.async {
+                let timer = DispatchSource.makeTimerSource(queue: self.queue)
+                timer.schedule(deadline: .now() + .milliseconds(max(500, timeoutMs)))
+                timer.setEventHandler { [weak self] in
+                    guard let self = self else { return }
+                    if let pending = self.pending.removeValue(forKey: id) {
+                        self.pendingOrder.removeAll { $0 == id }
+                        pending.continuation.resume(throwing: HelperError.timeout)
+                    }
+                }
+                let wrapper = PendingRequest(id: id, continuation: continuation, timer: timer)
+                self.pending[id] = wrapper
+                self.pendingOrder.append(id)
+                timer.resume()
+            }
+        }
+    }
+
+    func cancelAll(with error: Error) {
+        queue.async {
+            for pending in self.pending.values {
+                pending.timer.cancel()
+                pending.continuation.resume(throwing: error)
+            }
+            self.pending.removeAll()
+            self.pendingOrder.removeAll()
+            self.latestPayload = nil
+        }
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen else {
+            return
+        }
+        processingQueue.async {
+            guard let payload = self.convert(sampleBuffer: sampleBuffer) else {
+                return
+            }
+            self.queue.async {
+                if let firstId = self.pendingOrder.first,
+                   let pending = self.pending.removeValue(forKey: firstId) {
+                    self.pendingOrder.removeFirst()
+                    pending.timer.cancel()
+                    pending.continuation.resume(returning: payload)
+                } else {
+                    self.latestPayload = payload
+                }
+            }
+        }
+    }
+
+    private func dequeueLatestPayload() -> CapturePayload? {
+        let payload = latestPayload
+        latestPayload = nil
+        return payload
+    }
+
+    private func convert(sampleBuffer: CMSampleBuffer) -> CapturePayload? {
+        guard let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+            return nil
+        }
+
+        CVPixelBufferLockBaseAddress(imageBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(imageBuffer, .readOnly) }
+
+        let ciImage = CIImage(cvPixelBuffer: imageBuffer)
+        let rect = CGRect(origin: .zero, size: ciImage.extent.size)
+
+        guard let cgImage = ciContext.createCGImage(ciImage, from: rect) else {
+            return nil
+        }
+
+        let bitmap = NSBitmapImageRep(cgImage: cgImage)
+        guard let pngData = bitmap.representation(using: .png, properties: [:]) else {
+            return nil
+        }
+
+        return CapturePayload(
+            data: pngData,
+            width: Int(rect.width),
+            height: Int(rect.height)
+        )
+    }
+}
+
+@available(macOS 13.0, *)
+final class StreamSession {
+    let key: String
+    let target: CaptureCommand.Target
+    let stream: SCStream
+    let collector: StreamFrameCollector
+
+    init(key: String, target: CaptureCommand.Target, stream: SCStream, collector: StreamFrameCollector) {
+        self.key = key
+        self.target = target
+        self.stream = stream
+        self.collector = collector
+    }
+
+    func nextFrame(timeoutMs: Int) async throws -> CapturePayload {
+        try await collector.nextFrame(timeoutMs: timeoutMs)
+    }
+
+    func stop() async {
+        do {
+            try await stream.stopCapture()
+        } catch {
+            // ignore errors during shutdown
+        }
+        do {
+            try stream.removeStreamOutput(collector, type: .screen)
+        } catch {
+            // ignore cleanup errors
+        }
+        collector.cancelAll(with: HelperError.captureFailed("Stream stopped"))
+    }
+}
+
+struct CapturePayload {
+    let data: Data
+    let width: Int
+    let height: Int
+}
+
+@available(macOS 13.0, *)
+final class ScreenCaptureHelper {
+    private let decoder = JSONDecoder()
+    private let encoder = JSONEncoder()
+    private var streamSessions: [String: StreamSession] = [:]
+    private let streamSessionsQueue = DispatchQueue(label: "ai.aglit.screen-capture-helper.stream-sessions", attributes: .concurrent)
+
+    private func streamSession(for key: String) -> StreamSession? {
+        streamSessionsQueue.sync {
+            streamSessions[key]
+        }
+    }
+
+    private func storeStreamSession(_ session: StreamSession, for key: String) {
+        streamSessionsQueue.async(flags: .barrier) {
+            self.streamSessions[key] = session
+        }
+    }
+
+    private func removeStreamSession(for key: String) -> StreamSession? {
+        var session: StreamSession?
+        streamSessionsQueue.sync(flags: .barrier) {
+            session = self.streamSessions.removeValue(forKey: key)
+        }
+        return session
+    }
+
+    func run() async {
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+
+        while let line = readLine() {
+            await handle(line: line)
+        }
+    }
+
+    private func handle(line: String) async {
+        guard let data = line.data(using: .utf8) else {
+            writeError(message: "Invalid UTF-8 input", requestId: "unknown")
+            return
+        }
+
+        do {
+            let raw = try decoder.decode(RawCommand.self, from: data)
+            guard let requestId = raw.requestId else {
+                throw HelperError.invalidCommand("Missing requestId")
+            }
+
+            switch raw.type {
+            case "capture":
+                let command = try decoder.decode(CaptureCommand.self, from: data)
+                let payload = try await capture(command: command)
+                let response = CaptureResult(
+                    requestId: command.requestId,
+                    format: "png",
+                    width: payload.width,
+                    height: payload.height,
+                    data: payload.data.base64EncodedString()
+                )
+                try write(response)
+            case "release":
+                let releaseCommand = try decoder.decode(ReleaseCommand.self, from: data)
+                try await releaseStream(command: releaseCommand)
+                try writeAck(requestId: requestId)
+            default:
+                throw HelperError.invalidCommand("Unsupported command type: \(raw.type)")
+            }
+        } catch {
+            let requestId: String
+            if let command = try? decoder.decode(PartialCommand.self, from: data) {
+                requestId = command.requestId ?? "unknown"
+            } else {
+                requestId = "unknown"
+            }
+            writeError(message: error.localizedDescription, requestId: requestId)
+        }
+    }
+
+    private struct PartialCommand: Decodable {
+        let requestId: String?
+    }
+
+    private func capture(command: CaptureCommand) async throws -> CapturePayload {
+        if command.keepAlive == true {
+            guard let sessionKey = command.sessionKey, !sessionKey.isEmpty else {
+                throw HelperError.invalidCommand("sessionKey is required when keepAlive is enabled")
+            }
+            let session = try await getOrCreateStreamSession(key: sessionKey, command: command)
+            let timeout = command.timeoutMs ?? 6000
+            return try await session.nextFrame(timeoutMs: timeout)
+        }
+        return try await singleFrameCapture(command: command)
+    }
+
+    private func singleFrameCapture(command: CaptureCommand) async throws -> CapturePayload {
+        let content = try await SCShareableContent.current
+        let configuration = SCStreamConfiguration()
+        configuration.capturesAudio = false
+        configuration.width = command.width ?? 1280
+        configuration.height = command.height ?? 720
+        configuration.showsCursor = true
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+
+        let filter = try buildContentFilter(command: command, content: content)
+
+        let timeoutMs = max(500, command.timeoutMs ?? 6000)
+        let collector = FrameCollector(timeoutMs: timeoutMs)
+        let stream = SCStream(filter: filter, configuration: configuration, delegate: nil)
+        try stream.addStreamOutput(collector, type: .screen, sampleHandlerQueue: DispatchQueue.global())
+        let frameTask = Task { try await collector.awaitFirstFrame() }
+        try await stream.startCapture()
+
+        do {
+            let payload = try await frameTask.value
+            try await stream.stopCapture()
+            return payload
+        } catch {
+            frameTask.cancel()
+            try? await stream.stopCapture()
+            throw error
+        }
+    }
+
+    private func getOrCreateStreamSession(key: String, command: CaptureCommand) async throws -> StreamSession {
+        if let existing = streamSession(for: key) {
+            return existing
+        }
+        let session = try await createStreamSession(key: key, command: command)
+        storeStreamSession(session, for: key)
+        return session
+    }
+
+    private func createStreamSession(key: String, command: CaptureCommand) async throws -> StreamSession {
+        let content = try await SCShareableContent.current
+        let configuration = SCStreamConfiguration()
+        configuration.capturesAudio = false
+        configuration.width = command.width ?? 1280
+        configuration.height = command.height ?? 720
+        configuration.showsCursor = true
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+
+        let filter = try buildContentFilter(command: command, content: content)
+        let collector = StreamFrameCollector()
+        let stream = SCStream(filter: filter, configuration: configuration, delegate: nil)
+        try stream.addStreamOutput(collector, type: .screen, sampleHandlerQueue: DispatchQueue.global())
+        try await stream.startCapture()
+        return StreamSession(key: key, target: command.target, stream: stream, collector: collector)
+    }
+
+    private func buildContentFilter(command: CaptureCommand, content: SCShareableContent) throws -> SCContentFilter {
+        switch command.target {
+        case .window:
+            guard let windowNumber = command.windowNumber else {
+                throw HelperError.invalidCommand("windowNumber is required for window target")
+            }
+            guard let window = content.windows.first(where: { $0.windowID == windowNumber }) else {
+                throw HelperError.missingWindow(windowNumber)
+            }
+            return SCContentFilter(desktopIndependentWindow: window)
+        case .display:
+            guard let displayId = command.displayId else {
+                throw HelperError.invalidCommand("displayId is required for display target")
+            }
+            guard let display = content.displays.first(where: { $0.displayID == displayId }) else {
+                throw HelperError.missingDisplay(displayId)
+            }
+            return SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
+        }
+    }
+
+    private func releaseStream(command: ReleaseCommand) async throws {
+        guard let sessionKey = command.sessionKey, !sessionKey.isEmpty else {
+            return
+        }
+        guard let session = removeStreamSession(for: sessionKey) else {
+            return
+        }
+        await session.stop()
+    }
+
+    private func write<T: Encodable>(_ value: T) throws {
+        let data = try encoder.encode(value)
+        if let json = String(data: data, encoding: .utf8) {
+            FileHandle.standardOutput.write((json + "\n").data(using: .utf8)!)
+        }
+    }
+
+    private func writeAck(requestId: String) throws {
+        try write(AckResponse(requestId: requestId))
+    }
+
+    private func writeError(message: String, requestId: String) {
+        let errorResponse = ErrorResponse(
+            requestId: requestId,
+            error: .init(message: message)
+        )
+        if let data = try? encoder.encode(errorResponse),
+           let json = String(data: data, encoding: .utf8) {
+            FileHandle.standardOutput.write((json + "\n").data(using: .utf8)!)
+        }
+        let stderrMessage = "[ScreenCaptureHelper] \(message)\n"
+        FileHandle.standardError.write(Data(stderrMessage.utf8))
+    }
+}
+
+@main
+struct ScreenCaptureHelperMain {
+    static func main() async {
+        if #available(macOS 13.0, *) {
+            _ = NSApplication.shared
+            NSApp?.setActivationPolicy(.prohibited)
+            let helper = ScreenCaptureHelper()
+            await helper.run()
+        } else {
+            let errorMessage = "ScreenCaptureKit requires macOS 13 or newer."
+            FileHandle.standardError.write("\(errorMessage)\n".data(using: .utf8)!)
+            exit(1)
+        }
+    }
+}

@@ -1,4 +1,4 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS, CallToolResult } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { enforceReasonRequirementOnSchema } from '../../../../../utils/tool-reason-schema';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
@@ -58,6 +58,7 @@ const PROVIDER_DEFINITIONS = {
 } as const;
 
 type ProviderKey = keyof typeof PROVIDER_DEFINITIONS;
+const CORE_SYSTEM_TOOL_IDS = [...ALWAYS_ENABLED_TOOL_IDS] as const;
 
 /**
  * Tool for listing all available tool names, optionally filtered by category or provider
@@ -197,6 +198,19 @@ Returns complete tool information including inputSchema so you can immediately c
       // Filter by category if specified
       if (category) {
         filteredTools = filteredTools.filter(tool => tool.categories?.includes(category));
+      }
+
+      // Always include core system tools (finalize, todos, chat view) even when filtering
+      const toolIdSet = new Set(filteredTools.map(tool => tool.id));
+      for (const criticalToolId of CORE_SYSTEM_TOOL_IDS) {
+        if (toolIdSet.has(criticalToolId)) {
+          continue;
+        }
+        const coreTool = allTools.find(tool => tool.id === criticalToolId);
+        if (coreTool) {
+          filteredTools.push(coreTool);
+          toolIdSet.add(criticalToolId);
+        }
       }
 
       // Create full tool info including schemas

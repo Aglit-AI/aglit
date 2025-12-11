@@ -127,10 +127,10 @@ if (AGENTS_NOTES) {
 
 const COMBINED_SYSTEM_PROMPT = promptSections.join('\n\n');
 
-const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
+export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
     phrase:
-      "Download Blender if needed. Grab the Aglit AI logo.png from aglit.ai's website and create a printable 3D stamp: 'Aglit' with the logo (extract the image into a vector and extrude) to its left on an extruded rectangle (use Blender scripting). Open the blend file in Blender and zoom to full screen using bpy in Python.",
+      "Download Blender if needed. Grab the Aglit AI logo.png from aglit.ai's website and create a printable 3D stamp: 'Aglit' with the logo (extract the image into a vector and extrude) to its left on an extruded rectangle (use Blender scripting). It needs to be a functional stamp with a handle. Open the blend file in Blender and zoom to full screen using bpy in Python.",
     tags: ['hero'],
   },
   {
@@ -298,8 +298,7 @@ const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
     tags: ['update', 'browser_profile_builder', 'help'],
   },
   {
-    phrase:
-      'Review this container profile and only allow read access to ${workspace} and ${session}.',
+    phrase: 'Review this container profile and only allow read access to ${session} and /tmp.',
     tags: ['update', 'container_profile_builder', 'help'],
   },
   {

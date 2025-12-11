@@ -3,6 +3,7 @@ import { memo } from 'react';
 import { Monitor, MousePointer, Move, Scroll } from 'lucide-react';
 
 import { ScreenshotPreview } from './screenshot-preview';
+import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
 
 interface DesktopViewPreviewProps {
   reason?: string;
@@ -28,32 +29,74 @@ interface DesktopClickPreviewProps {
   y: number;
   clickType?: string;
   screenshotUrl?: string;
+  frameSrc?: string | null;
+  overlay?: { xPercent: number; yPercent: number } | null;
+  streamLabel?: string | null;
+  streamIcon?: string | null;
 }
 
 export const DesktopClickPreview = memo(
-  ({ reason, x, y, clickType, screenshotUrl }: DesktopClickPreviewProps) => (
-    <ScreenshotPreview
-      title="Desktop Click"
-      icon={<MousePointer size={16} />}
-      reason={reason}
-      screenshotUrl={screenshotUrl}
-    >
-      <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-        <div className="flex items-center gap-2 text-sm">
-          <span className="text-slate-500">Coordinates:</span>
-          <code className="px-2 py-0.5 rounded bg-slate-800 text-orange-300 font-mono text-xs">
-            ({x}, {y})
-          </code>
+  ({
+    reason,
+    x,
+    y,
+    clickType,
+    screenshotUrl,
+    frameSrc,
+    overlay,
+    streamLabel,
+    streamIcon,
+  }: DesktopClickPreviewProps) => {
+    if (frameSrc) {
+      return (
+        <div className="space-y-2">
+          <ToolLiveStreamPreview
+            title="Desktop Click"
+            frameSrc={frameSrc}
+            overlay={overlay ?? null}
+            streamLabel={streamLabel ?? undefined}
+            streamIcon={streamIcon ?? undefined}
+            footer={
+              <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
+                <span>
+                  Coordinates:
+                  <code className="ml-1 rounded bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-orange-300">
+                    ({x}, {y})
+                  </code>
+                </span>
+                {clickType ? <span className="capitalize">{clickType}</span> : null}
+              </div>
+            }
+          />
+          {reason ? <p className="text-sm text-slate-400 italic">{reason}</p> : null}
         </div>
-        {clickType && (
+      );
+    }
+
+    return (
+      <ScreenshotPreview
+        title="Desktop Click"
+        icon={<MousePointer size={16} />}
+        reason={reason}
+        screenshotUrl={screenshotUrl}
+      >
+        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Click type:</span>
-            <span className="text-slate-300 capitalize">{clickType}</span>
+            <span className="text-slate-500">Coordinates:</span>
+            <code className="px-2 py-0.5 rounded bg-slate-800 text-orange-300 font-mono text-xs">
+              ({x}, {y})
+            </code>
           </div>
-        )}
-      </div>
-    </ScreenshotPreview>
-  )
+          {clickType && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-slate-500">Click type:</span>
+              <span className="text-slate-300 capitalize">{clickType}</span>
+            </div>
+          )}
+        </div>
+      </ScreenshotPreview>
+    );
+  }
 );
 DesktopClickPreview.displayName = 'DesktopClickPreview';
 

@@ -1638,6 +1638,7 @@ export class ChatOrchestratorService {
       typeof request.model === 'string' && request.model.trim().length > 0
         ? request.model.trim()
         : null;
+    const adapter = this.getProviderAdapter(provider);
 
     console.log(
       `🚀 [ChatOrchestratorService] Starting provider invocation for ${sessionId} using ${provider} (host execution)`
@@ -1652,7 +1653,7 @@ export class ChatOrchestratorService {
     });
 
     const terminalProfileSummary = await this.buildTerminalProfileSummary(agentConfig, sessionPath);
-    const effectivePrompt = this.mergePromptWithTerminalSummary(prompt, terminalProfileSummary);
+    let effectivePrompt = this.mergePromptWithTerminalSummary(prompt, terminalProfileSummary);
 
     const sessionConfig = readSessionConfig(sessionPath);
     const sessionContext =
@@ -1684,6 +1685,28 @@ export class ChatOrchestratorService {
     }
 
     rawSystemPrompt = appendSessionContext(rawSystemPrompt, sessionContext);
+
+    const allowedToolIds = Array.isArray(agentConfig?.toolIds) ? agentConfig.toolIds : undefined;
+    const providerGuardrail =
+      typeof adapter.getProviderToolGuardrail === 'function'
+        ? adapter.getProviderToolGuardrail({
+            agentConfig,
+            allowedToolIds,
+            disableTools: request.disableTools ?? false,
+          })
+        : null;
+
+    if (providerGuardrail && providerGuardrail.trim().length > 0) {
+      if (typeof prompt === 'string' && prompt.length > 0) {
+        const basePrompt =
+          typeof effectivePrompt === 'string' && effectivePrompt.length > 0
+            ? effectivePrompt
+            : prompt;
+        effectivePrompt = this.appendPromptSection(basePrompt, providerGuardrail);
+      } else {
+        rawSystemPrompt = this.appendPromptSection(rawSystemPrompt, providerGuardrail);
+      }
+    }
 
     let interactiveSystemPrefill: string | null = null;
     if (!prompt && rawSystemPrompt && rawSystemPrompt.trim().length > 0) {
@@ -1736,8 +1759,6 @@ export class ChatOrchestratorService {
       systemPrefill: interactiveSystemPrefill,
     });
     endWritePromptDebug();
-
-    const adapter = this.getProviderAdapter(provider);
 
     // If disableTools is requested, inject provider-specific args to disable tools
     // This allows simple analysis tasks to get text responses without tool calls
@@ -2492,6 +2513,22 @@ export class ChatOrchestratorService {
     } catch (error) {
       console.warn('⚠️ [ChatOrchestratorService] Failed to write prompt debug entry:', error);
     }
+  }
+
+  private appendPromptSection(
+    base: string | null | undefined,
+    addition: string | null | undefined
+  ): string {
+    const trimmedAddition = addition?.trim();
+    if (!trimmedAddition) {
+      return typeof base === 'string' ? base : '';
+    }
+
+    if (!base || base.trim().length === 0) {
+      return trimmedAddition;
+    }
+
+    return `${base}\n\n${trimmedAddition}`;
   }
 
   private mergePromptWithTerminalSummary(

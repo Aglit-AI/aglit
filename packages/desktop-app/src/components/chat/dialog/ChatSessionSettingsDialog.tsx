@@ -441,6 +441,7 @@ export function ChatSessionSettingsDialog({
     </div>
   );
 
+
   const renderSecurityTab = () => {
     // Use full profile data if available, otherwise fall back to managed profile lookup
     const browserProfileDef = getBrowserProfileSettings(sessionProfiles.browserProfileId);

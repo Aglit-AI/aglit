@@ -108,6 +108,7 @@ export class ToolExecutionStreamingInterceptor {
     // Start streaming before tool execution
     try {
       await this.ensureStreamingStarted(target, context);
+      await this.captureImmediateFrame(target, context);
 
       // Capture the "before" frame for before/after comparison
       if (context.id) {
@@ -159,6 +160,7 @@ export class ToolExecutionStreamingInterceptor {
     // Start streaming if not already (fallback for streams not pre-started)
     try {
       await this.ensureStreamingStarted(target, context);
+      await this.captureImmediateFrame(target, context);
     } catch (error) {
       console.warn(
         `[ToolExecutionStreamingInterceptor] Failed to start streaming for ${target.appId}:`,
@@ -490,6 +492,59 @@ export class ToolExecutionStreamingInterceptor {
       if (actualStreamKey) {
         this.activeStreamKeys.add(actualStreamKey);
       }
+    }
+  }
+
+  private async captureImmediateFrame(
+    target: StreamingTarget,
+    context: ToolExecutionContext
+  ): Promise<void> {
+    const { sessionId, agentId } = context;
+    if (!sessionId || !agentId) {
+      return;
+    }
+
+    if (!target.windowId) {
+      return;
+    }
+
+    // Skip terminal streams; they already emit text frames continuously
+    if (target.appId && target.appId.toLowerCase() === 'terminal') {
+      return;
+    }
+
+    const streamId = String(target.windowId);
+    const captureTarget = this.desktopService.getCaptureTarget(agentId, sessionId, streamId);
+    if (!captureTarget) {
+      return;
+    }
+
+    try {
+      if (captureTarget.type === 'app') {
+        await this.desktopService.captureAppFrame({
+          agentId,
+          sessionId,
+          streamId,
+          appId: captureTarget.appId,
+          windowId: typeof captureTarget.windowId === 'number'
+            ? captureTarget.windowId
+            : captureTarget.windowId,
+          appName: captureTarget.appName,
+          windowName: captureTarget.windowName,
+        });
+      } else if (captureTarget.type === 'display') {
+        await this.desktopService.captureDesktopFrame({
+          agentId,
+          sessionId,
+          streamId,
+          displayId: String(captureTarget.displayId),
+        });
+      }
+    } catch (error) {
+      console.warn(
+        '[ToolExecutionStreamingInterceptor] Failed to capture immediate frame:',
+        error
+      );
     }
   }
 

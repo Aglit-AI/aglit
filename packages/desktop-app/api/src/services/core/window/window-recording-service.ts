@@ -1,11 +1,15 @@
 import { exec } from 'child_process';
 import { type Screen } from 'electron';
 import { promises as fs } from 'fs';
+import os from 'os';
 import { container, singleton } from 'tsyringe';
 import { promisify } from 'util';
 
 import { enumerateWindows } from './window-management-service';
-import { CliCaptureWorker } from '../cli-capture-worker';
+import {
+  ScreenCaptureKitWorker,
+  type ScreenCaptureKitCaptureRequest,
+} from '../screen-capture-kit-worker';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -15,10 +19,7 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 const execAsync = promisify(exec);
 const EMPTY_FRAME_WARNING_THRESHOLD = 5;
 const EMPTY_FRAME_ABORT_THRESHOLD = 15;
-const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024; // 5 MB per MCP limits
-const DEFAULT_JPEG_QUALITY = 60; // keep screenshots lean without complex scaling
 const DEFAULT_STREAM_CAPTURE_QUALITY = 85; // Higher quality for WebP (better compression than JPEG)
-const CLI_CAPTURE_TIMEOUT_MS = 8000;
 const MIN_WINDOW_CAPTURE_EDGE = 48;
 const DEFAULT_WINDOW_CAPTURE_WIDTH = 1440;
 const DEFAULT_WINDOW_CAPTURE_HEIGHT = 900;
@@ -100,7 +101,7 @@ interface CaptureSession {
   thumbnailSize: { width: number; height: number };
   consecutiveFailures: number; // Track consecutive capture failures
   suspendedUntil?: number;
-  captureIntervalMs: number; // Capture interval in ms (default 2000 = 0.5 FPS)
+  captureIntervalMs: number; // Capture interval in ms (default 500 = 2 FPS)
 }
 
 type CaptureHealthStatus = 'healthy' | 'degraded';
@@ -131,8 +132,7 @@ export class WindowRecordingService {
   private healthLoggerInterval: NodeJS.Timeout | null = null;
 
   private getSourcesQueue: Promise<any> = Promise.resolve();
-  private cliCaptureQueue: Promise<void> = Promise.resolve();
-  private cliCaptureWorker: CliCaptureWorker | null = null;
+  private screenCaptureKitWorker: ScreenCaptureKitWorker | null = null;
 
   // Cache getSources() results to reduce repeated calls
   private getSourcesCache: {
@@ -167,11 +167,15 @@ export class WindowRecordingService {
     } catch (error) {
       verboseLog('ℹ️  [WindowRecordingService] Electron APIs unavailable; CLI capture only');
     }
+
+    this.warmScreenCaptureKitWorker();
   }
 
   private queueGetSources(
-    options: Electron.SourcesOptions
+    options: Electron.SourcesOptions,
+    config: { disableCache?: boolean } = {}
   ): Promise<Electron.DesktopCapturerSource[]> {
+    const disableCache = config.disableCache ?? false;
     const executeGetSources = async () => {
       if (!this.desktopCapturer) {
         throw new Error('desktopCapturer not available');
@@ -186,6 +190,7 @@ export class WindowRecordingService {
       // Check if we have a valid cached result
       const now = Date.now();
       if (
+        !disableCache &&
         this.getSourcesCache.cacheKey === cacheKey &&
         this.getSourcesCache.result !== null &&
         now - this.getSourcesCache.timestamp < this.GET_SOURCES_CACHE_TTL_MS
@@ -213,11 +218,13 @@ export class WindowRecordingService {
         // Success - reset failure count and update cache
         this.getSourcesFailureCount = 0;
         this.getSourcesBackoffUntil = 0;
-        this.getSourcesCache = {
-          result: sources,
-          timestamp: now,
-          cacheKey,
-        };
+        if (!disableCache) {
+          this.getSourcesCache = {
+            result: sources,
+            timestamp: now,
+            cacheKey,
+          };
+        }
 
         verboseLog(
           `✅ [WindowRecordingService] getSources() succeeded, cached ${sources.length} sources`
@@ -242,46 +249,24 @@ export class WindowRecordingService {
     return this.getSourcesQueue;
   }
 
-  private enqueueCliCapture<T>(label: string, task: () => Promise<T>): Promise<T> {
-    const runTask = async () => {
-      verboseLog(`📸 [WindowRecordingService] CLI queue start → ${label}`);
-      try {
-        return await task();
-      } finally {
-        verboseLog(`✅ [WindowRecordingService] CLI queue end → ${label}`);
-      }
-    };
-
-    const queued = this.cliCaptureQueue.then(runTask, runTask);
-    this.cliCaptureQueue = queued.then(
-      () => undefined,
-      () => undefined
-    );
-    return queued;
-  }
-
-  private async captureFrameViaCliOnly(session: CaptureSession): Promise<void> {
-    const cliStart = Date.now();
-    const cliFrameBuffer = await this.captureCliFrameBuffer(session);
-    const cliDuration = Date.now() - cliStart;
-    console.log(
-      `⏱️  [WindowRecordingService] CLI-only capture took ${cliDuration}ms for ${session.sessionKey}, success: ${!!cliFrameBuffer}`
-    );
-
-    if (cliFrameBuffer) {
+  private async captureFramePreferred(session: CaptureSession): Promise<void> {
+    const screenKitStart = Date.now();
+    const screenKitBuffer = await this.captureFrameViaScreenCaptureKit(session);
+    const screenKitDuration = Date.now() - screenKitStart;
+    if (screenKitBuffer) {
       session.consecutiveFailures = 0;
       session.suspendedUntil = undefined;
       this.updateCaptureHealth(session.sessionKey, 'healthy');
-      this.logCaptureEvent(session, 'cli_only_capture_success', {
-        durationMs: cliDuration,
+      this.logCaptureEvent(session, 'screen_capture_kit_success', {
+        durationMs: screenKitDuration,
       });
-      this.emitFrameFromBuffer(session, cliFrameBuffer);
+      this.emitFrameFromBuffer(session, screenKitBuffer);
       return;
     }
 
     session.consecutiveFailures++;
-    this.logCaptureEvent(session, 'cli_only_capture_failed', {
-      durationMs: cliDuration,
+    this.logCaptureEvent(session, 'screen_capture_kit_failed', {
+      durationMs: screenKitDuration,
       consecutiveFailures: session.consecutiveFailures,
     });
 
@@ -299,6 +284,152 @@ export class WindowRecordingService {
       session.suspendedUntil = Date.now() + 2000;
     } else {
       this.updateCaptureHealth(session.sessionKey, 'degraded', error.message);
+    }
+  }
+
+  private isScreenCaptureKitEnabled(): boolean {
+    if (process.platform !== 'darwin') {
+      return false;
+    }
+    if (process.env.AGLIT_DISABLE_SCREENCAPTUREKIT === '1') {
+      return false;
+    }
+    const darwinMajor = Number.parseInt(os.release().split('.')[0] ?? '0', 10);
+    return Number.isFinite(darwinMajor) && darwinMajor >= 21;
+  }
+
+  private getScreenCaptureKitWorker(): ScreenCaptureKitWorker | null {
+    if (!this.isScreenCaptureKitEnabled()) {
+      return null;
+    }
+    if (!this.screenCaptureKitWorker) {
+      try {
+        this.screenCaptureKitWorker = new ScreenCaptureKitWorker();
+      } catch (error) {
+        console.warn(
+          '⚠️ [WindowRecordingService] Failed to initialize ScreenCaptureKit helper:',
+          error
+        );
+        this.screenCaptureKitWorker = null;
+      }
+    }
+    return this.screenCaptureKitWorker;
+  }
+
+  private warmScreenCaptureKitWorker(): void {
+    const worker = this.getScreenCaptureKitWorker();
+    if (!worker) {
+      return;
+    }
+
+    worker
+      .warm()
+      .catch(error =>
+        console.warn('⚠️ [WindowRecordingService] Failed to warm ScreenCaptureKit helper:', error)
+      );
+  }
+
+  private async captureFrameViaScreenCaptureKit(
+    session: CaptureSession
+  ): Promise<Buffer | null> {
+    const worker = this.getScreenCaptureKitWorker();
+    if (!worker) {
+      return null;
+    }
+
+    const request: ScreenCaptureKitCaptureRequest = {
+      target: session.targetType,
+      width: Math.round(session.thumbnailSize?.width ?? DEFAULT_WINDOW_CAPTURE_WIDTH),
+      height: Math.round(session.thumbnailSize?.height ?? DEFAULT_WINDOW_CAPTURE_HEIGHT),
+      timeoutMs: Math.max(4000, session.captureIntervalMs ?? 4000),
+      sessionKey: session.sessionKey,
+      keepAlive: true,
+    };
+
+    if (session.targetType === 'window') {
+      const numericId = this.resolveNumericWindowIdFromAny(
+        session.windowId,
+        session.windowNumericId
+      );
+      if (!numericId) {
+        return null;
+      }
+      request.windowNumber = numericId;
+    } else if (session.targetType === 'display') {
+      const displayId = this.resolveDisplayIndex(session.displayId ?? '1');
+      if (!displayId) {
+        return null;
+      }
+      request.displayId = displayId;
+    }
+
+    try {
+      const result = await worker.capture(request);
+      if (Number.isFinite(result.width) && Number.isFinite(result.height)) {
+        session.thumbnailSize = {
+          width: result.width,
+          height: result.height,
+        };
+      }
+      return await this.convertRawBufferToPreferredFormat(
+        result.buffer,
+        session.format,
+        session.quality
+      );
+    } catch (error) {
+      console.warn('⚠️ [WindowRecordingService] ScreenCaptureKit capture failed:', error);
+      return null;
+    }
+  }
+
+  private async convertRawBufferToPreferredFormat(
+    buffer: Buffer,
+    format: 'webp' | 'jpeg' | 'png',
+    quality: number
+  ): Promise<Buffer> {
+    if (format === 'png') {
+      return buffer;
+    }
+    try {
+      const sharp = require('sharp');
+      if (format === 'webp') {
+        return await sharp(buffer).webp({ quality, effort: 4 }).toBuffer();
+      }
+      return await sharp(buffer).jpeg({ quality, mozjpeg: true }).toBuffer();
+    } catch (error) {
+      console.warn(
+        `⚠️ [WindowRecordingService] Failed to convert ScreenCaptureKit buffer to ${format}:`,
+        error
+      );
+      return buffer;
+    }
+  }
+
+  private async disposeScreenCaptureKitWorker(): Promise<void> {
+    if (!this.screenCaptureKitWorker) {
+      return;
+    }
+    try {
+      await this.screenCaptureKitWorker.dispose();
+    } catch (error) {
+      console.warn('⚠️ [WindowRecordingService] Failed to dispose ScreenCaptureKit helper:', error);
+    } finally {
+      this.screenCaptureKitWorker = null;
+    }
+  }
+
+  private async releaseScreenCaptureKitStream(sessionKey?: string | null): Promise<void> {
+    if (!sessionKey) {
+      return;
+    }
+    const worker = this.getScreenCaptureKitWorker();
+    if (!worker) {
+      return;
+    }
+    try {
+      await worker.release(sessionKey);
+    } catch (error) {
+      console.warn('⚠️ [WindowRecordingService] Failed to release ScreenCaptureKit stream:', error);
     }
   }
 
@@ -574,7 +705,7 @@ export class WindowRecordingService {
           height: thumbnailHeight && thumbnailHeight > 0 ? Math.round(thumbnailHeight) : 0,
         },
         consecutiveFailures: 0,
-        captureIntervalMs: 2000, // Default 0.5 FPS
+        captureIntervalMs: 500, // Default 2 FPS
       };
       addedListenerDuringSetup = true;
       this.captureSessions.set(sessionKey, placeholderSession);
@@ -724,7 +855,7 @@ export class WindowRecordingService {
         isCapturing: false,
         thumbnailSize,
         consecutiveFailures: 0,
-        captureIntervalMs: 2000, // Default 0.5 FPS
+        captureIntervalMs: 500, // Default 2 FPS
       };
       addedListenerDuringSetup = true;
       this.captureSessions.set(sessionKey, placeholderSession);
@@ -1051,7 +1182,7 @@ export class WindowRecordingService {
         session.frameCount++;
 
         try {
-          await this.captureFrameViaCliOnly(session);
+          await this.captureFramePreferred(session);
         } catch (captureError) {
           console.error('❌ [WindowRecordingService] Frame capture error:', captureError);
         }
@@ -1061,7 +1192,7 @@ export class WindowRecordingService {
         // Schedule next capture atomically - only after this one completes
         // This prevents overlapping captures that exhaust desktopCapturer resources
         if (session.isCapturing) {
-          const captureIntervalMs = session.captureIntervalMs ?? 2000; // Use session interval or default 0.5 FPS
+          const captureIntervalMs = session.captureIntervalMs ?? 500; // Use session interval or default 2 FPS
           const frameElapsedMs = Date.now() - frameStartTime;
           const delayMs = Math.max(0, captureIntervalMs - frameElapsedMs);
 
@@ -1078,7 +1209,7 @@ export class WindowRecordingService {
         ? `display ${session.displayId}`
         : `window ${session.windowId ?? session.sessionKey}`;
     verboseLog(
-      `▶️  [WindowRecordingService] Started atomic capture loop for ${captureLabel} (~1fps)`
+      `▶️  [WindowRecordingService] Started atomic capture loop for ${captureLabel} (~2fps)`
     );
 
     // Start first capture immediately
@@ -1116,6 +1247,7 @@ export class WindowRecordingService {
     this.latestFrames.delete(sessionKey);
     this.captureStats.delete(sessionKey);
     this.captureHealth.delete(sessionKey);
+    await this.releaseScreenCaptureKitStream(session.sessionKey);
   }
 
   /**
@@ -1314,6 +1446,15 @@ export class WindowRecordingService {
     console.log(`✅ [WindowRecordingService] Stopped ${windowIds.length} capture session(s)`);
   }
 
+  async shutdown(): Promise<void> {
+    try {
+      await this.stopAllCaptures();
+    } catch (error) {
+      console.warn('⚠️ [WindowRecordingService] Failed to stop captures during shutdown:', error);
+    }
+    await this.disposeScreenCaptureKitWorker();
+  }
+
   /**
    * Stop all capture sessions for a specific sessionId.
    * Matches captures where sessionId matches the given sessionId.
@@ -1390,18 +1531,28 @@ export class WindowRecordingService {
       scaleFactor: captureSize.scaleFactor,
     });
 
+    const worker = this.getScreenCaptureKitWorker();
+    if (!worker) {
+      throw new Error('ScreenCaptureKit helper not available');
+    }
+
+    const numericId = this.resolveNumericWindowIdFromAny(windowInfo.id, windowInfo.numericId);
+    if (!numericId) {
+      throw new Error('Unable to resolve numeric window identifier for screenshot');
+    }
+
     try {
-      const cliBuffer = await this.captureWindowBufferViaCli(windowInfo, format, quality);
-      if (!cliBuffer) {
-        throw new Error(
-          `CLI window capture failed for ${windowInfo.id ?? windowInfo.numericId ?? 'unknown window'}`
-        );
-      }
-
-      await fs.writeFile(outputPath, cliBuffer);
-
+      const result = await worker.capture({
+        target: 'window',
+        windowNumber: numericId,
+        width,
+        height,
+        timeoutMs: 6000,
+      });
+      const buffer = await this.convertRawBufferToPreferredFormat(result.buffer, format, quality);
+      await fs.writeFile(outputPath, buffer);
       verboseLog(
-        `✅ [WindowRecordingService] CLI window screenshot saved: ${outputPath} (${cliBuffer.length} bytes)`
+        `✅ [WindowRecordingService] ScreenCaptureKit window screenshot saved: ${outputPath} (${buffer.length} bytes)`
       );
     } catch (error) {
       console.error(`❌ [WindowRecordingService] Screenshot capture failed:`, error);
@@ -1441,16 +1592,27 @@ export class WindowRecordingService {
       `📸 [WindowRecordingService] Capturing screenshot of display ${logDisplayLabel} to ${outputPath}`
     );
 
+    const worker = this.getScreenCaptureKitWorker();
+    if (!worker) {
+      throw new Error('ScreenCaptureKit helper not available');
+    }
+    const normalizedDisplayId = this.resolveDisplayIndex(displayId);
+    if (!normalizedDisplayId) {
+      throw new Error(`Invalid display identifier: ${String(displayId)}`);
+    }
+
     try {
-      const cliBuffer = await this.captureDisplayBufferViaCli(displayId, format, quality);
-      if (!cliBuffer) {
-        throw new Error(`CLI display capture failed for display ${logDisplayLabel}`);
-      }
-
-      await fs.writeFile(outputPath, cliBuffer);
-
+      const result = await worker.capture({
+        target: 'display',
+        displayId: normalizedDisplayId,
+        width,
+        height,
+        timeoutMs: 6000,
+      });
+      const buffer = await this.convertRawBufferToPreferredFormat(result.buffer, format, quality);
+      await fs.writeFile(outputPath, buffer);
       verboseLog(
-        `✅ [WindowRecordingService] CLI display screenshot saved: ${outputPath} (${cliBuffer.length} bytes)`
+        `✅ [WindowRecordingService] ScreenCaptureKit display screenshot saved: ${outputPath} (${buffer.length} bytes)`
       );
     } catch (error) {
       console.error(`❌ [WindowRecordingService] Screenshot capture failed:`, error);
@@ -1503,54 +1665,6 @@ export class WindowRecordingService {
     });
   }
 
-  private logCliSkip(
-    targetType: 'window' | 'display',
-    reason: string,
-    details: Record<string, any> = {}
-  ): void {
-    console.warn(`⚠️ [WindowRecordingService] Skipping CLI ${targetType} capture: ${reason}`, {
-      ...details,
-      screenRecordingStatus: this.getScreenRecordingStatus(),
-    });
-  }
-
-  private isCliCaptureSupported(): boolean {
-    return process.platform === 'darwin';
-  }
-
-  getLatestFrame(
-    sessionKey: string
-  ): { buffer: Buffer; format: 'webp' | 'jpeg' | 'png'; timestamp: number } | null {
-    return this.latestFrames.get(sessionKey) ?? null;
-  }
-
-  private getCliCaptureWorker(): CliCaptureWorker {
-    if (!this.cliCaptureWorker) {
-      this.cliCaptureWorker = new CliCaptureWorker();
-    }
-    return this.cliCaptureWorker;
-  }
-
-  private async runCliCaptureCommand(
-    args: string[],
-    format: 'webp' | 'jpeg' | 'png',
-    quality: number
-  ): Promise<Buffer> {
-    if (!this.isCliCaptureSupported()) {
-      throw new Error('CLI capture not supported on this platform');
-    }
-    const label = `screencapture ${args.join(' ')}`;
-    return this.enqueueCliCapture(label, () =>
-      this.getCliCaptureWorker().capture({
-        args,
-        format,
-        quality,
-        timeoutMs: CLI_CAPTURE_TIMEOUT_MS,
-        maxBytes: MAX_SCREENSHOT_BYTES,
-      })
-    );
-  }
-
   private resolveNumericWindowIdFromAny(
     identifier?: string,
     numericId?: number | string
@@ -1568,87 +1682,6 @@ export class WindowRecordingService {
       return parseWindowIdentifier(identifier);
     }
     return null;
-  }
-
-  private hasViableWindowBounds(bounds?: { width: number; height: number } | null): boolean {
-    if (!bounds) {
-      return true;
-    }
-    const width = Number.isFinite(bounds.width) ? bounds.width : 0;
-    const height = Number.isFinite(bounds.height) ? bounds.height : 0;
-    return width >= MIN_WINDOW_CAPTURE_EDGE && height >= MIN_WINDOW_CAPTURE_EDGE;
-  }
-
-  private async captureWindowBufferViaCli(
-    windowInfo: WindowCaptureRequest,
-    format: 'webp' | 'jpeg' | 'png',
-    quality: number
-  ): Promise<Buffer | null> {
-    if (!this.isCliCaptureSupported()) {
-      this.logCliSkip('window', 'platform_not_supported', {
-        windowId: windowInfo.id ?? windowInfo.numericId,
-      });
-      return null;
-    }
-
-    if (windowInfo.isOnScreen === false) {
-      this.logCliSkip('window', 'window_offscreen', {
-        windowId: windowInfo.id ?? windowInfo.numericId,
-      });
-      return null;
-    }
-
-    if (!this.hasViableWindowBounds(windowInfo.bounds ?? null)) {
-      this.logCliSkip('window', 'window_bounds_too_small', {
-        windowId: windowInfo.id ?? windowInfo.numericId,
-        bounds: windowInfo.bounds,
-      });
-      return null;
-    }
-
-    const windowNumericId = this.resolveNumericWindowIdFromAny(windowInfo.id, windowInfo.numericId);
-    if (!windowNumericId) {
-      this.logCliSkip('window', 'missing_numeric_window_id', {
-        windowId: windowInfo.id,
-        numericId: windowInfo.numericId,
-      });
-      return null;
-    }
-
-    try {
-      verboseLog('📸 [WindowRecordingService] CLI window capture', {
-        windowNumericId,
-        title: windowInfo.title,
-        bounds: windowInfo.bounds,
-        onScreen: windowInfo.isOnScreen,
-      });
-      const buffer = await this.runCliCaptureCommand(
-        ['-x', '-l', String(windowNumericId)],
-        format,
-        quality
-      );
-      return buffer;
-    } catch (error) {
-      // Enhanced CLI failure logging
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      const errorCode = (error as any)?.code;
-      const stderr = (error as any)?.stderr?.toString();
-      const stdout = (error as any)?.stdout?.toString();
-
-      console.error('❌ [WindowRecordingService] CLI window capture failed', {
-        windowId: windowNumericId,
-        windowTitle: windowInfo.title,
-        command: `screencapture -x -l ${windowNumericId}`,
-        errorMessage,
-        errorCode,
-        stderr: stderr?.substring(0, 200),
-        stdout: stdout?.substring(0, 200),
-        isRecoverable: false,
-      });
-
-      console.warn('⚠️ [WindowRecordingService] CLI window capture failed:', error);
-      return null;
-    }
   }
 
   private resolveDisplayIndex(displayId: number | string | undefined): number | null {
@@ -1670,84 +1703,6 @@ export class WindowRecordingService {
       }
     }
     return 1;
-  }
-
-  private async captureDisplayBufferViaCli(
-    displayId: number | string | undefined,
-    format: 'webp' | 'jpeg' | 'png',
-    quality: number
-  ): Promise<Buffer | null> {
-    if (!this.isCliCaptureSupported()) {
-      this.logCliSkip('display', 'platform_not_supported', { displayId });
-      return null;
-    }
-    const displayIndex = this.resolveDisplayIndex(displayId);
-    if (!displayIndex) {
-      this.logCliSkip('display', 'invalid_display_id', { displayId });
-      return null;
-    }
-
-    try {
-      verboseLog('📸 [WindowRecordingService] CLI display capture', {
-        displayId,
-        displayIndex,
-      });
-      const buffer = await this.runCliCaptureCommand(
-        ['-x', '-D', String(displayIndex)],
-        format,
-        quality
-      );
-      return buffer;
-    } catch (error) {
-      // Enhanced CLI failure logging
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      const errorCode = (error as any)?.code;
-      const stderr = (error as any)?.stderr?.toString();
-      const stdout = (error as any)?.stdout?.toString();
-
-      console.error('❌ [WindowRecordingService] CLI display capture failed', {
-        displayId,
-        displayIndex,
-        command: `screencapture -x -D ${displayIndex}`,
-        errorMessage,
-        errorCode,
-        stderr: stderr?.substring(0, 200),
-        stdout: stdout?.substring(0, 200),
-        isRecoverable: false,
-      });
-
-      console.warn('⚠️ [WindowRecordingService] CLI display capture failed:', error);
-      return null;
-    }
-  }
-
-  private async captureCliFrameBuffer(session: CaptureSession): Promise<Buffer | null> {
-    let rawBuffer: Buffer | null = null;
-    if (session.targetType === 'window') {
-      const windowRequest: WindowCaptureRequest = {
-        id: session.windowId,
-        bounds: session.windowBounds ?? undefined,
-        isOnScreen: session.windowIsOnScreen,
-      };
-      if (typeof session.windowNumericId !== 'undefined') {
-        windowRequest.numericId = session.windowNumericId;
-      }
-      rawBuffer = await this.captureWindowBufferViaCli(
-        windowRequest,
-        session.format,
-        session.quality
-      );
-    } else if (session.targetType === 'display') {
-      rawBuffer = await this.captureDisplayBufferViaCli(
-        session.displayId,
-        session.format,
-        session.quality
-      );
-    }
-    if (!rawBuffer) {
-      return null;
-    }
-    return rawBuffer;
   }
 
   /**

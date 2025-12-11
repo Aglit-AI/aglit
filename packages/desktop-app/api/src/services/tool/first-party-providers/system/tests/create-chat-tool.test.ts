@@ -9,7 +9,7 @@
  *   - Dev server running (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js tests/integration/create-chat-tool.test.ts --runInBand
+ *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/system/tests/create-chat-tool.test.ts --runInBand
  */
 
 import * as fs from 'fs';
@@ -18,6 +18,40 @@ const SERVER_PORT = process.env.SERVER_PORT || '49117';
 const SERVER_URL = `http://localhost:${SERVER_PORT}`;
 const PROVIDERS = ['gemini', 'claude', 'codex', 'qwen'] as const;
 type Provider = (typeof PROVIDERS)[number];
+
+const providerFilterEnv =
+  process.env.CREATE_CHAT_PROVIDERS ||
+  process.env.CHAT_TEST_PROVIDERS ||
+  process.env.TEST_PROVIDERS ||
+  process.env.PROVIDERS;
+const providerFilter = providerFilterEnv
+  ?.split(',')
+  .map(value => value.trim().toLowerCase())
+  .filter(Boolean);
+
+const TARGET_PROVIDERS: Provider[] =
+  providerFilter && providerFilter.length > 0
+    ? PROVIDERS.filter(provider => providerFilter.includes(provider))
+    : [...PROVIDERS];
+
+if (providerFilter && providerFilter.length > 0) {
+  const unknown = providerFilter.filter(
+    candidate => !PROVIDERS.includes(candidate as Provider)
+  );
+  if (unknown.length > 0) {
+    console.warn(
+      `⚠️ Unknown providers in CREATE_CHAT_PROVIDERS filter: ${unknown.join(', ')}`
+    );
+  }
+  if (TARGET_PROVIDERS.length === 0) {
+    throw new Error(
+      `CREATE_CHAT_PROVIDERS filter (${providerFilterEnv}) excluded all supported providers (${PROVIDERS.join(', ')})`
+    );
+  }
+  console.log(
+    `🧪 Create chat test running with provider filter: ${TARGET_PROVIDERS.join(', ')}`
+  );
+}
 
 const TERMINAL_TOOL_IDS = [
   'p1_terminal_open_terminal',
@@ -330,7 +364,7 @@ function buildToolContextOverrides(): Record<string, { x_aglit_ai_requires_appro
 async function ensureTestAgents(): Promise<Map<Provider, boolean>> {
   const results = new Map<Provider, boolean>();
   console.log('🔧 Ensuring create-chat test agents exist...');
-  for (const provider of PROVIDERS) {
+  for (const provider of TARGET_PROVIDERS) {
     const success = await createTestAgent(provider);
     results.set(provider, success);
   }
@@ -381,13 +415,13 @@ describe('CreateChatTool E2E Tests', () => {
 
     if (serverAvailable) {
       console.log('🧹 Cleaning up test agents...');
-      for (const provider of PROVIDERS) {
+  for (const provider of TARGET_PROVIDERS) {
         await deleteTestAgent(getTestAgentId(provider));
       }
     }
   });
 
-  for (const provider of PROVIDERS) {
+  for (const provider of TARGET_PROVIDERS) {
     it(
       `should create a chat with attachments via ${provider.toUpperCase()} provider`,
       async () => {
@@ -417,6 +451,7 @@ describe('CreateChatTool E2E Tests', () => {
             ],
             context: 'Integration tests verifying create chat tool (safe to respond quickly).',
             enable_agent_mode: true,
+            __userInitiated: true,
           },
           agentId
         );
@@ -467,7 +502,7 @@ describe('CreateChatTool E2E Tests', () => {
     );
   }
 
-  for (const provider of PROVIDERS) {
+  for (const provider of TARGET_PROVIDERS) {
     it(
       `should send follow-up via ${provider.toUpperCase()} provider`,
       async () => {
@@ -549,14 +584,15 @@ describe('CreateChatTool E2E Tests', () => {
         `\n🧪 Testing simple instructions via ${agentId} (${availableProvider.toUpperCase()})...`
       );
 
-      const result = await executeToolAPI(
-        'p1_system_create_chat',
-        {
-          initial_text: SIMPLE_TERMINAL_INSTRUCTIONS,
-          enable_agent_mode: true,
-        },
-        agentId
-      );
+        const result = await executeToolAPI(
+          'p1_system_create_chat',
+          {
+            initial_text: SIMPLE_TERMINAL_INSTRUCTIONS,
+            enable_agent_mode: true,
+            __userInitiated: true,
+          },
+          agentId
+        );
 
       if (!result.success) {
         console.log(`   ❌ Create chat failed: ${result.error ?? result.response}`);
@@ -616,6 +652,7 @@ describe('CreateChatTool E2E Tests', () => {
         {
           initial_text: '   ',
           enable_agent_mode: true,
+          __userInitiated: true,
         },
         agentId
       );
@@ -652,6 +689,7 @@ describe('CreateChatTool E2E Tests', () => {
             },
           ],
           enable_agent_mode: true,
+          __userInitiated: true,
         },
         agentId
       );

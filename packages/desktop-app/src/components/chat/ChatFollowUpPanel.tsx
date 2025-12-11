@@ -292,6 +292,8 @@ interface ChatFollowUpPanelProps {
   resolveStreamById?: (streamId: string) => LiveStream | null;
   /** Session ID for subscribing to live stream updates */
   sessionId?: string | null;
+  /** External trigger to force open the todo dialog */
+  queueDialogSignal?: number;
 }
 
 export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
@@ -333,6 +335,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   liveStreams = [],
   resolveStreamById,
   sessionId,
+  queueDialogSignal,
 }: ChatFollowUpPanelProps) {
   // Subscribe to live stream store for real-time updates during active sessions
   const storeStreams = useLiveStreamStore(state => (sessionId ? state.streams[sessionId] : null));
@@ -344,6 +347,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   const todoListRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const hasAttachment = Boolean(attachedInput);
+  const externalQueueSignalRef = useRef<number | null>(null);
 
   // Lazy loading batch size
   const LAZY_BATCH_SIZE = 10;
@@ -383,6 +387,20 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
       setVisibleCount(LAZY_BATCH_SIZE);
     }
   }, [queueDialogOpen, LAZY_BATCH_SIZE]);
+
+  useEffect(() => {
+    if (typeof queueDialogSignal !== 'number') {
+      return;
+    }
+    if (externalQueueSignalRef.current === null) {
+      externalQueueSignalRef.current = queueDialogSignal;
+      return;
+    }
+    if (queueDialogSignal !== externalQueueSignalRef.current) {
+      externalQueueSignalRef.current = queueDialogSignal;
+      setQueueDialogOpen(true);
+    }
+  }, [queueDialogSignal]);
 
   // IntersectionObserver for lazy loading more items when scrolling up
   useEffect(() => {

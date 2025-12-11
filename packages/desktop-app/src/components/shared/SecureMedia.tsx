@@ -76,6 +76,7 @@ async function fetchWithSignedHeaders(url: string): Promise<string> {
     } catch (error) {
       console.warn('[SecureMedia] Failed to get signing headers:', error);
     }
+    headers['X-Aglit-Encrypted'] = '1';
   }
 
   // Fetch with signed headers
@@ -111,7 +112,7 @@ async function fetchWithSignedHeaders(url: string): Promise<string> {
     if (!isEncryptedEnvelope(envelope)) {
       throw new Error('Encrypted media payload malformed');
     }
-    return await decryptBinaryEnvelope(sessionId, envelope);
+    return await decryptBinaryEnvelope(sessionId, envelope, fullUrl);
   }
 
   if (contentType.includes('application/json')) {
@@ -120,7 +121,7 @@ async function fetchWithSignedHeaders(url: string): Promise<string> {
       const envelope = (await clone.json()) as EncryptedPayloadEnvelope;
       if (sessionId && isEncryptedEnvelope(envelope)) {
         console.debug('[SecureMedia] Decrypting media based on JSON payload:', { url });
-        return await decryptBinaryEnvelope(sessionId, envelope);
+        return await decryptBinaryEnvelope(sessionId, envelope, fullUrl);
       }
     } catch (parseError) {
       console.warn('[SecureMedia] JSON parse failed while probing encrypted media:', parseError);
@@ -217,6 +218,7 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
     } catch (error) {
       console.warn('[SecureMedia] Failed to get signing headers for text fetch:', error);
     }
+    headers['X-Aglit-Encrypted'] = '1';
   }
 
   // Fetch with signed headers
@@ -235,7 +237,7 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   if (encryptedHeader) {
     console.debug('[SecureMedia] Detected encrypted text payload via header:', { url });
     const envelope = (await response.json()) as EncryptedPayloadEnvelope;
-    return await decryptTextEnvelope(sessionId, envelope);
+    return await decryptTextEnvelope(sessionId, envelope, fullUrl);
   }
 
   if (contentType.includes('application/json')) {
@@ -244,7 +246,7 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
       const envelope = (await clone.json()) as EncryptedPayloadEnvelope;
       if (isEncryptedEnvelope(envelope)) {
         console.debug('[SecureMedia] Decrypting text payload based on JSON envelope:', { url });
-        return await decryptTextEnvelope(sessionId, envelope);
+        return await decryptTextEnvelope(sessionId, envelope, fullUrl);
       }
     } catch (parseError) {
       console.warn('[SecureMedia] JSON parse failed while probing encrypted text:', parseError);
@@ -257,7 +259,8 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
 
 async function decryptBinaryEnvelope(
   sessionId: string,
-  envelope: EncryptedPayloadEnvelope
+  envelope: EncryptedPayloadEnvelope,
+  sourceUrl?: string
 ): Promise<string> {
   const decrypted = await decryptPayloadForSession(sessionId, envelope);
   if (!decrypted?._binary || typeof decrypted.data !== 'string') {
@@ -266,6 +269,7 @@ async function decryptBinaryEnvelope(
       hasBinaryFlag: !!decrypted?._binary,
       dataType: typeof decrypted?.data,
       availableKeys: decrypted && typeof decrypted === 'object' ? Object.keys(decrypted) : null,
+      sourceUrl,
     });
     throw new Error('Encrypted media payload missing binary data');
   }
@@ -275,6 +279,7 @@ async function decryptBinaryEnvelope(
       sessionId,
       contentType: decrypted.contentType,
       dataLength,
+      sourceUrl,
     });
   } catch {
     /* ignore debug logging errors */
@@ -289,9 +294,11 @@ async function decryptBinaryEnvelope(
 
 async function decryptTextEnvelope(
   sessionId: string | null,
-  envelope: EncryptedPayloadEnvelope
+  envelope: EncryptedPayloadEnvelope,
+  sourceUrl?: string
 ): Promise<string> {
   if (!sessionId) {
+    console.warn('[SecureMedia] Missing session key for encrypted text response', { sourceUrl });
     throw new Error('Session encryption key missing for text fetch');
   }
   const decrypted = await decryptPayloadForSession(sessionId, envelope);
@@ -302,6 +309,11 @@ async function decryptTextEnvelope(
     const binary = base64ToUint8Array(decrypted.data);
     return new TextDecoder().decode(binary);
   }
+  console.error('[SecureMedia] Encrypted text payload missing data', {
+    sourceUrl,
+    hasBinaryFlag: !!decrypted?._binary,
+    dataType: typeof decrypted?.data,
+  });
   throw new Error('Encrypted payload missing data');
 }
 

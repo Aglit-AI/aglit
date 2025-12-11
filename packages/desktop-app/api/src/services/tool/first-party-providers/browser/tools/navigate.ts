@@ -271,6 +271,68 @@ export class NavigateTool extends BaseBrowserTool {
       });
 
       const summaryMessage = summary.message;
+
+      const resolveSharedPath = (...candidates: (string | undefined | null)[]) => {
+        for (const candidate of candidates) {
+          if (typeof candidate !== 'string') {
+            continue;
+          }
+          const trimmed = candidate.trim();
+          if (!trimmed) {
+            continue;
+          }
+          if (trimmed.startsWith('~/.aglit-ai')) {
+            return trimmed;
+          }
+          const shared = this.browserService.toSharedPath(trimmed);
+          if (shared) {
+            return shared;
+          }
+        }
+        return undefined;
+      };
+
+      const capturePaths = metadata.paths?.capture;
+      const sessionPaths = metadata.paths?.session;
+
+      const capturePath =
+        summary.resources.capture ||
+        resolveSharedPath(
+          (metadata.capturePath as string | undefined) ?? undefined,
+          capturePaths?.capturePath,
+          sessionPaths?.sessionPath
+        );
+
+      const traceZipPath =
+        summary.resources.trace ||
+        resolveSharedPath(
+          (metadata.traceZipPath as string | undefined) ?? undefined,
+          capturePaths?.traceZipPath
+        );
+
+      const consoleLogsPath =
+        summary.resources.consoleLogs ||
+        resolveSharedPath(
+          capturePaths?.consoleLogsPath,
+          metadata.consoleLogsPath,
+          sessionPaths?.consoleLogsPath
+        );
+
+      const networkRequestsPath =
+        summary.resources.networkRequests ||
+        resolveSharedPath(
+          capturePaths?.networkRequestsPath,
+          metadata.networkRequestsPath,
+          sessionPaths?.networkRequestsPath
+        );
+
+      const artifactLines = [
+        `• capturePath: ${capturePath ?? 'Unavailable (capture not recorded)'}`,
+        `• traceZipPath: ${traceZipPath ?? 'Unavailable (trace not captured)'}`,
+        `• consoleLogsPath: ${consoleLogsPath ?? 'Unavailable (console logs not captured)'}`,
+        `• networkRequestsPath: ${networkRequestsPath ?? 'Unavailable (network logs unavailable)'}`,
+      ];
+      const artifactText = ['**Captured Artifacts**', ...artifactLines].join('\n');
       const navigationSummary =
         navigationResult.url && navigationResult.url.trim().length > 0
           ? `Navigated to ${navigationResult.url}`
@@ -289,6 +351,10 @@ export class NavigateTool extends BaseBrowserTool {
         windowId: resolvedBrowserId ?? null,
         url: navigationResult.url ?? null,
         title: navigationResult.title ?? null,
+        capturePath: capturePath ?? null,
+        traceZipPath: traceZipPath ?? null,
+        consoleLogsPath: consoleLogsPath ?? null,
+        networkRequestsPath: networkRequestsPath ?? null,
       };
       const structuredResponseText = JSON.stringify(structuredResponse, null, 2);
 
@@ -305,6 +371,10 @@ export class NavigateTool extends BaseBrowserTool {
           {
             type: 'text',
             text: summaryMessage,
+          },
+          {
+            type: 'text',
+            text: artifactText,
           },
           {
             type: 'text',

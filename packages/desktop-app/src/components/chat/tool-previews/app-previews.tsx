@@ -3,6 +3,7 @@ import { memo } from 'react';
 import { AppWindow, MousePointer, Scroll, Type } from 'lucide-react';
 
 import { ScreenshotPreview } from './screenshot-preview';
+import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
 
 interface AppViewPreviewProps {
   appId?: string;
@@ -48,36 +49,75 @@ interface AppClickPreviewProps {
   x?: number;
   y?: number;
   screenshotUrl?: string;
+  frameSrc?: string | null;
+  overlay?: { xPercent: number; yPercent: number } | null;
+  streamLabel?: string | null;
+  streamIcon?: string | null;
 }
 
 export const AppClickPreview = memo(
-  ({ appId, appName, reason, x, y, screenshotUrl }: AppClickPreviewProps) => (
-    <ScreenshotPreview
-      title={appName ? `Click in ${appName}` : 'App Click'}
-      icon={<MousePointer size={16} />}
-      reason={reason}
-      screenshotUrl={screenshotUrl}
-    >
-      <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-        {appId && (
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">App ID:</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
-              {appId}
-            </code>
-          </div>
-        )}
-        {x !== undefined && y !== undefined && (
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Coordinates:</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-orange-300 font-mono text-xs">
-              ({x}, {y})
-            </code>
-          </div>
-        )}
-      </div>
-    </ScreenshotPreview>
-  )
+  ({ appId, appName, reason, x, y, screenshotUrl, frameSrc, overlay, streamLabel, streamIcon }: AppClickPreviewProps) => {
+    const coordinateBlock =
+      x !== undefined && y !== undefined ? (
+        <div className="flex items-center gap-2 text-sm">
+          <span className="text-slate-500">Coordinates:</span>
+          <code className="px-2 py-0.5 rounded bg-slate-800 text-orange-300 font-mono text-xs">
+            ({x}, {y})
+          </code>
+        </div>
+      ) : null;
+
+    if (frameSrc) {
+      return (
+        <div className="space-y-2">
+          <ToolLiveStreamPreview
+            title={appName ? `Click in ${appName}` : 'App Click'}
+            frameSrc={frameSrc ?? undefined}
+            overlay={overlay ?? null}
+            streamLabel={streamLabel ?? undefined}
+            streamIcon={streamIcon ?? undefined}
+            hideHeader
+            className="border-slate-700/60 bg-slate-950/60"
+          />
+          {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
+          {appId || coordinateBlock ? (
+            <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2 text-sm">
+              {appId && (
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-500">App ID:</span>
+                  <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
+                    {appId}
+                  </code>
+                </div>
+              )}
+              {coordinateBlock}
+            </div>
+          ) : null}
+        </div>
+      );
+    }
+
+    return (
+      <ScreenshotPreview
+        title={appName ? `Click in ${appName}` : 'App Click'}
+        icon={<MousePointer size={16} />}
+        reason={reason}
+        screenshotUrl={screenshotUrl}
+      >
+        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
+          {appId && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-slate-500">App ID:</span>
+              <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
+                {appId}
+              </code>
+            </div>
+          )}
+          {coordinateBlock}
+        </div>
+      </ScreenshotPreview>
+    );
+  }
 );
 AppClickPreview.displayName = 'AppClickPreview';
 
@@ -158,3 +198,215 @@ export const AppScrollPreview = memo(
   )
 );
 AppScrollPreview.displayName = 'AppScrollPreview';
+
+interface AppOpenRequestPreviewProps {
+  appId?: string;
+  appName?: string;
+  reason?: string;
+  waitForLaunch?: boolean;
+  activateApp?: boolean;
+}
+
+export const AppOpenRequestPreview = memo(
+  ({ appId, appName, reason, waitForLaunch = true, activateApp = false }: AppOpenRequestPreviewProps) => (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 text-blue-300">
+        <AppWindow size={16} />
+        <span className="font-medium">Open Application</span>
+      </div>
+      {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
+      <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2 text-sm">
+        {appName && (
+          <div className="flex flex-col">
+            <span className="text-slate-500">App name</span>
+            <span className="text-slate-200 font-medium">{appName}</span>
+          </div>
+        )}
+        {appId && (
+          <div className="flex flex-col">
+            <span className="text-slate-500">Bundle ID</span>
+            <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
+              {appId}
+            </code>
+          </div>
+        )}
+        <div className="flex items-center justify-between">
+          <span className="text-slate-500">Wait for launch</span>
+          <span className="text-slate-200 font-medium">{waitForLaunch ? 'Yes' : 'No'}</span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span className="text-slate-500">Bring app to front</span>
+          <span className="text-slate-200 font-medium">{activateApp ? 'Yes' : 'No'}</span>
+        </div>
+      </div>
+    </div>
+  )
+);
+AppOpenRequestPreview.displayName = 'AppOpenRequestPreview';
+
+type StatusTone = 'success' | 'warning' | 'danger' | 'neutral';
+
+const STATUS_CONTAINER_CLASS: Record<StatusTone, string> = {
+  success: 'border-emerald-500/30 bg-emerald-500/5',
+  warning: 'border-amber-400/30 bg-amber-500/5',
+  danger: 'border-rose-500/30 bg-rose-500/5',
+  neutral: 'border-slate-700/60 bg-slate-900/60',
+};
+
+const STATUS_TEXT_CLASS: Record<StatusTone, string> = {
+  success: 'text-emerald-200',
+  warning: 'text-amber-200',
+  danger: 'text-rose-200',
+  neutral: 'text-slate-200',
+};
+
+interface StatusEntry {
+  label: string;
+  value: string;
+  tone: StatusTone;
+}
+
+interface AppOpenResponsePreviewProps {
+  appId?: string;
+  appName?: string;
+  activateApp?: boolean;
+  liveStreamEnabled?: boolean;
+  launchConfirmed?: boolean;
+  frontmost?: boolean | null;
+  success?: boolean;
+  summary?: string;
+  message?: string;
+  screenshotUrl?: string;
+  streamFrameSrc?: string | null;
+  streamOverlay?: { xPercent: number; yPercent: number } | null;
+  streamLabel?: string | null;
+  streamIcon?: string | null;
+}
+
+export const AppOpenResponsePreview = memo(
+  ({
+    appId,
+    appName,
+    activateApp = false,
+    liveStreamEnabled = false,
+    launchConfirmed,
+    frontmost,
+    success = true,
+    summary,
+    message,
+    screenshotUrl,
+    streamFrameSrc,
+    streamOverlay,
+    streamLabel,
+    streamIcon,
+  }: AppOpenResponsePreviewProps) => {
+    const statuses: StatusEntry[] = [];
+    statuses.push({
+      label: 'Status',
+      value: success ? 'Opened successfully' : 'Failed to open',
+      tone: success ? 'success' : 'danger',
+    });
+
+    if (launchConfirmed === true) {
+      statuses.push({ label: 'Launch confirmation', value: 'Windows detected', tone: 'success' });
+    } else if (launchConfirmed === false) {
+      statuses.push({ label: 'Launch confirmation', value: 'Not detected yet', tone: 'warning' });
+    }
+
+    if (frontmost === true) {
+      statuses.push({ label: 'Frontmost status', value: 'Confirmed frontmost', tone: 'success' });
+    } else if (frontmost === false) {
+      statuses.push({ label: 'Frontmost status', value: 'Window in background', tone: 'warning' });
+    } else if (activateApp) {
+      statuses.push({
+        label: 'Frontmost status',
+        value: 'macOS did not confirm foreground yet',
+        tone: 'neutral',
+      });
+    }
+
+    statuses.push({
+      label: 'Live stream',
+      value: liveStreamEnabled ? 'Enabled for this app' : 'Bundle ID required for streaming',
+      tone: liveStreamEnabled ? 'success' : 'warning',
+    });
+
+    statuses.push({
+      label: 'Focus requested',
+      value: activateApp ? 'Agent asked to activate window' : 'Leave background as-is',
+      tone: 'neutral',
+    });
+
+    const headerTone = success ? 'text-emerald-300' : 'text-rose-300';
+    const title = success
+      ? appName
+        ? `Opened ${appName}`
+        : 'Open App Result'
+      : 'Open App Failed';
+    const previewSource = streamFrameSrc ?? screenshotUrl;
+    const showStreamPreview = Boolean(previewSource || streamLabel);
+
+    return (
+      <div className="space-y-3">
+        <div className={`flex items-center gap-2 ${headerTone}`}>
+          <AppWindow size={16} />
+          <span className="font-medium">{title}</span>
+        </div>
+        {showStreamPreview && (
+          <ToolLiveStreamPreview
+            title="App Stream"
+            frameSrc={previewSource}
+            overlay={streamOverlay ?? null}
+            streamLabel={streamLabel ?? undefined}
+            streamIcon={streamIcon ?? undefined}
+            emptyLabel="Waiting for live stream frame…"
+          />
+        )}
+        {summary && (
+          <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 text-sm text-slate-200 whitespace-pre-line">
+            {summary}
+          </div>
+        )}
+        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-3">
+          {(appName || appId) && (
+            <div className="space-y-1 text-sm">
+              {appName && (
+                <div className="flex flex-col">
+                  <span className="text-slate-500">App name</span>
+                  <span className="text-slate-200 font-medium">{appName}</span>
+                </div>
+              )}
+              {appId && (
+                <div className="flex flex-col">
+                  <span className="text-slate-500">Bundle ID</span>
+                  <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
+                    {appId}
+                  </code>
+                </div>
+              )}
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {statuses.map(status => (
+              <div
+                key={`${status.label}-${status.value}`}
+                className={`rounded-md border px-3 py-2 ${STATUS_CONTAINER_CLASS[status.tone]}`}
+              >
+                <div className="text-[10px] uppercase tracking-wide text-slate-400">
+                  {status.label}
+                </div>
+                <div className={`text-sm font-medium ${STATUS_TEXT_CLASS[status.tone]}`}>
+                  {status.value}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+        {message && (!summary || !summary.includes(message)) && (
+          <div className="text-xs text-slate-400">{message}</div>
+        )}
+      </div>
+    );
+  }
+);
+AppOpenResponsePreview.displayName = 'AppOpenResponsePreview';

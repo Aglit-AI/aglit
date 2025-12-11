@@ -9,6 +9,7 @@ import {
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool, extractReasonFromArgs } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
+import { AppFocusLock } from '../../desktop/utils/app-focus-lock';
 
 /**
  * Type tool - types text into a specific application window without stealing focus
@@ -238,9 +239,11 @@ Example: {"appId": "com.apple.Terminal", "text": "ls -la", "submit_command": tru
         console.warn(
           '⚠️  [DesktopType] Background typing unavailable; falling back to foreground automation.'
         );
-        await sendAutocompleteEscape('before');
-        await this.desktopService.type(processedText, delay);
-        await sendAutocompleteEscape('after');
+        await AppFocusLock.runWithLock('DesktopTypeTool', async () => {
+          await sendAutocompleteEscape('before');
+          await this.desktopService.type(processedText, delay);
+          await sendAutocompleteEscape('after');
+        });
         method = this.desktopService.getAutomationMethod();
         console.log(`✅ [DesktopType] Text typed using ${method}`);
       }

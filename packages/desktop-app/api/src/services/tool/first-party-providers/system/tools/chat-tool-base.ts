@@ -229,6 +229,11 @@ export abstract class ChatInvocationTool extends BaseTool {
     };
   }): Promise<string> {
     // Using startInvocation directly (not invokeSession) because we need to capture stdout
+    const requestedModel =
+      typeof params.agentConfig?.model === 'string' && params.agentConfig.model.trim().length > 0
+        ? params.agentConfig.model.trim()
+        : null;
+
     const handle = await this.sessionOrchestrator.startInvocation({
       provider: params.provider,
       agentId: params.agentId,
@@ -238,6 +243,7 @@ export abstract class ChatInvocationTool extends BaseTool {
       workingDirectory: params.sessionPath,
       agentConfig: params.agentConfig,
       imageAttachment: params.imageAttachment,
+      model: requestedModel,
     });
 
     try {

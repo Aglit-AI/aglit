@@ -199,6 +199,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Notification support
   showNotification: (args: { title?: string; body?: string; silent?: boolean }) =>
     ipcRenderer.invoke('showNotification', args),
+  focusApp: () => ipcRenderer.invoke('app:focus'),
 
   // Auto-updater API
   updater: {

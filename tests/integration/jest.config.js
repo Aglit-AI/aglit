@@ -9,10 +9,7 @@ module.exports = {
   testEnvironment: 'node',
   rootDir: path.resolve(__dirname, '../..'),
   setupFilesAfterEnv: ['<rootDir>/tests/integration/setup.js'],
-  testMatch: [
-    '<rootDir>/tests/integration/**/*.test.js',
-    '<rootDir>/tests/integration/**/*.test.ts',
-  ],
+  testMatch: ['<rootDir>/**/*.test.js', '<rootDir>/**/*.test.ts'],
   testPathIgnorePatterns: ['/node_modules/'],
   testTimeout: 120000,
   maxWorkers: 1,

@@ -19,17 +19,24 @@ export const BLOCKCHAIN_SANDBOX_BROWSER_PROFILE = {
     securitySettings: {
       allowedOrigins: [
         'https://*.blockchain.com/*',
+        'https://*.blockchain.info/*',
+        'https://api.blockchain.com/*',
+        'https://api.blockchain.info/*',
         'https://*.etherscan.io/*',
         'https://*.blockchair.com/*',
         'https://*.btc.com/*',
         'https://*.blockcypher.com/*',
         'https://*.blockstream.info/*',
         'https://blockchain.com/*',
+        'https://blockchain.info/*',
         'https://etherscan.io/*',
         'https://blockchair.com/*',
         'https://btc.com/*',
         'https://blockcypher.com/*',
         'https://blockstream.info/*',
+        'https://*.coinzillatag.com/*',
+        'https://coinzillatag.com/*',
+        'https://ssl.google-analytics.com/*',
       ],
     },
     metadata: {
@@ -40,11 +47,17 @@ export const BLOCKCHAIN_SANDBOX_BROWSER_PROFILE = {
       allowAllByDefault: false,
       allowedDomains: [
         'blockchain.com',
+        'blockchain.info',
+        'api.blockchain.com',
+        'api.blockchain.info',
         'etherscan.io',
         'blockchair.com',
         'btc.com',
         'blockcypher.com',
         'blockstream.info',
+        'coinzillatag.com',
+        'google-analytics.com',
+        'ssl.google-analytics.com',
       ],
     },
   },
@@ -61,7 +74,7 @@ export const SESSION_HOME_READONLY_TERMINAL_PROFILE = {
   version: 1,
   settings: {
     securitySettings: {
-      allowedReadDirectories: ['${session}', '${workspace}'],
+      allowedReadDirectories: ['${session}'],
       allowedWriteDirectories: ['${session}'],
       allowedCommands: ['ls', 'cat', 'head', 'tail', 'grep', 'find', 'wc', 'pwd', 'echo'],
     },
@@ -83,7 +96,7 @@ export const BROWSER_ONLY_DESKTOP_APP_PROFILE = {
   version: 1,
   settings: {
     securitySettings: {
-      allowedAppIds: ['browser'],
+      allowedAppIds: ['com.google.Chrome'],
     },
     metadata: {
       managed: true,

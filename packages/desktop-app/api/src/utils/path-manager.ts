@@ -456,11 +456,12 @@ export class PathManager {
     return env;
   }
 
-  static getCliCaptureHelperCandidates(): string[] {
+  static getScreenCaptureHelperCandidates(): string[] {
     return this.getBundledResourceCandidates([
-      ['dist-electron', 'desktop-app', 'scripts', 'cli-capture-helper.js'],
-      ['dist-electron', 'runtime', 'cli-capture-helper.js'],
-      ['desktop-app', 'scripts', 'cli-capture-helper.js'],
+      ['dist-electron', 'desktop-app', 'bin', 'screen-capture-helper'],
+      ['dist-electron', 'desktop-app', 'bin', 'screen-capture-helper.app', 'Contents', 'MacOS', 'screen-capture-helper'],
+      ['desktop-app', 'native', 'screen-capture-helper', '.build', 'release', 'screen-capture-helper'],
+      ['desktop-app', 'native', 'screen-capture-helper', '.build', 'debug', 'screen-capture-helper'],
     ]);
   }
 }

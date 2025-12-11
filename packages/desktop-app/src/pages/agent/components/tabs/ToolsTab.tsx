@@ -31,6 +31,7 @@ interface ToolsTabProps {
   onToolTimeoutChange: (value: number | null) => void;
   memoryEnabled: boolean;
   onMemoryEnabledChange: (value: boolean) => void;
+  onViewMemories: () => void;
 }
 
 const MIN_TOOL_TIMEOUT_SECONDS = 5;
@@ -58,6 +59,7 @@ export function ToolsTab({
   onToolTimeoutChange,
   memoryEnabled,
   onMemoryEnabledChange,
+  onViewMemories,
 }: ToolsTabProps) {
   const isSystemAgent = item?.categories?.includes('System') ?? false;
 
@@ -174,6 +176,13 @@ export function ToolsTab({
                         Each session can save or reuse up to 5KB of learnings (session IDs, asset
                         references, or lessons) so future runs can reference what happened.
                       </p>
+                      <button
+                        type="button"
+                        onClick={onViewMemories}
+                        className="mt-2 text-xs font-semibold text-sky-400 hover:text-sky-300 transition-colors underline-offset-2 hover:underline"
+                      >
+                        Click here to view memories
+                      </button>
                     </div>
                     <button
                       type="button"

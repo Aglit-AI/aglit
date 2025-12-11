@@ -26,6 +26,7 @@ import {
   ConsoleLogEntry,
   PlaywrightBrowserProvider
 } from './playwright-browser-provider';
+import { ensureFinalExpressionReturns } from './javascript-expression-utils';
 
 interface DesktopSessionRecord {
   agentId: string;
@@ -816,8 +817,45 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     windowId: string,
     code: string
   ): Promise<BrowserProviderJavaScriptResult> {
-    // For desktop automation, windowId is the OSA window identifier
-    // For Playwright, we still need to look up the session
+    const trimmedWindowId = typeof windowId === 'string' ? windowId.trim() : '';
+    if (trimmedWindowId) {
+      const playwrightSession = this.getSessionByWindowIdentifier(trimmedWindowId);
+      if (playwrightSession) {
+        try {
+          const normalized = ensureFinalExpressionReturns(code);
+          const executableCode = normalized.code;
+          if (normalized.addedImplicitReturn) {
+            console.log(
+              'ℹ️ [BrowserAutomationService] Auto-added return statement to capture script result.'
+            );
+          }
+
+          const returnValue = await playwrightSession.page.evaluate(
+            ({ script }) => {
+              const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+              const fn = new AsyncFunction(script);
+              return fn();
+            },
+            { script: executableCode }
+          );
+
+          playwrightSession.lastActivity = Date.now();
+
+          return {
+            success: true,
+            returnValue,
+          };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return {
+            success: false,
+            error: message,
+          };
+        }
+      }
+    }
+
+    // Fall back to the desktop automation provider (OSA/AppleScript)
     return this.desktopProvider.executeJavaScript(windowId, code);
   }
 
@@ -938,4 +976,3 @@ export type {
   BrowserToolMetadata, ElectronLogEntry
 } from './playwright-browser-provider';
 export { BrowserAutomationService as BrowserService };
-

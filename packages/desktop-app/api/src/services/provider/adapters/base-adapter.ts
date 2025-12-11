@@ -1,3 +1,5 @@
+import type { AgentConfig } from '@aglit-ai/types';
+
 import type { ProviderIdentifier } from '../provider-process-manager-service';
 
 export interface SanitizedArgs {
@@ -178,6 +180,17 @@ export interface ProviderAdapter {
     path: string;
     mimeType: string;
     prompt?: string;
+  }): string | null;
+
+  /**
+   * Optional hook for injecting provider-specific guardrails about tool usage.
+   * Implementations can return a short instruction string that will be appended
+   * to the system prompt (interactive sessions) or the one-shot prompt.
+   */
+  getProviderToolGuardrail?(params: {
+    agentConfig?: AgentConfig | null;
+    allowedToolIds?: string[];
+    disableTools?: boolean;
   }): string | null;
 
   /**

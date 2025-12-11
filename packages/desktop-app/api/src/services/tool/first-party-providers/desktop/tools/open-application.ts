@@ -114,7 +114,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       this.validateArgs(rawArgs);
 
       const { appId, appName, waitForLaunch = true, activateApp = false } = rawArgs;
-      const timeoutMs = waitForLaunch ? 6000 : 2000;
+    const timeoutMs = waitForLaunch ? 15000 : 2000;
 
       let resolvedBundleId: string | null = appId ?? null;
       let resolvedAppName: string | null = appName ?? null;
@@ -371,8 +371,8 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
             metadata: baseToolResult._meta,
           });
 
-          void this.desktopService
-            .captureAppFrame({
+          try {
+            await this.desktopService.captureAppFrame({
               agentId,
               sessionId,
               streamId,
@@ -380,13 +380,13 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
               windowId: window.id,
               appName: resolvedAppName || undefined,
               windowName: window.title,
-            })
-            .catch(captureError => {
-              console.warn(
-                '⚠️ [DesktopOpenApplication] Failed to capture initial frame for app stream:',
-                captureError
-              );
             });
+          } catch (captureError) {
+            console.warn(
+              '⚠️ [DesktopOpenApplication] Failed to capture initial frame for app stream:',
+              captureError
+            );
+          }
 
           await streamControllerService.annotateStreamAction({
             agentId,

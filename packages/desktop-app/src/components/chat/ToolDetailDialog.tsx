@@ -1,7 +1,7 @@
-import { memo, useState, useMemo, useRef, useEffect } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
-import { ToolExecutionRecord, SessionPausedAction } from '@aglit-ai/types';
-import { Clock, Timer, Code, FileText } from 'lucide-react';
+import { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
+import { Clock, Code, FileText, Timer } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
 import { FormattedToolRequestAndResponse, hasFormattedView } from './FormattedToolRequestAndResponse';
@@ -37,9 +37,15 @@ interface ToolDetailDialogProps {
   isAgentModeEnabled?: boolean;
   /** Function to resolve asset paths to URLs */
   resolveAssetUrl?: (path: string) => string;
+  /** Live streams connected to the session (for annotated previews) */
+  liveStreams?: LiveStream[];
+  /** Lookup helper for on-demand stream resolution */
+  resolveStreamById?: (streamId: string) => LiveStream | null;
 }
 
 type TabType = 'request' | 'response' | 'before' | 'after' | 'stream';
+
+const EMPTY_STREAMS: LiveStream[] = [];
 
 /**
  * Unified dialog for displaying tool execution details and handling tool approvals.
@@ -58,6 +64,8 @@ function ToolDetailDialogComponent({
   onToggleAgentMode,
   isAgentModeEnabled = false,
   resolveAssetUrl,
+  liveStreams = EMPTY_STREAMS,
+  resolveStreamById,
 }: ToolDetailDialogProps): React.ReactElement | null {
   const [activeTab, setActiveTab] = useState<TabType>('request');
   const [showJson, setShowJson] = useState(false);
@@ -308,6 +316,8 @@ function ToolDetailDialogComponent({
                 <FormattedToolRequestAndResponse
                   execution={execution}
                   showResponse={false}
+                  liveStreams={liveStreams}
+                  resolveStreamById={resolveStreamById}
                 />
               ) : hasArguments ? (
                 <pre className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 max-h-80 overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
@@ -334,6 +344,8 @@ function ToolDetailDialogComponent({
                 <FormattedToolRequestAndResponse
                   execution={execution}
                   showResponse={true}
+                  liveStreams={liveStreams}
+                  resolveStreamById={resolveStreamById}
                 />
               ) : (
                 <ResultContent
@@ -380,7 +392,7 @@ function ToolDetailDialogComponent({
         <div className="mt-4 flex items-center justify-between gap-4">
           {isApprovalMode ? (
             <p className="text-xs text-slate-400">
-              Configure per-agent tool approvals from Agents → Tools, or enable Agent Mode in Session Settings.
+              Enable Agent Mode to auto approve all tools.
             </p>
           ) : (
             <div className="flex-1" />

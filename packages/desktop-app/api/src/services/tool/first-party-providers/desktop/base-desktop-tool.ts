@@ -7,11 +7,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { promisify } from 'util';
+import sharp from 'sharp';
 import { DesktopService } from '../../../core/desktop-automation-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import {
   resolveSessionDirectories,
   writeLatestScreenshotMetadata,
+  readLatestScreenshotMetadata,
   SessionDirectoryInfo,
   LatestScreenshotMetadata,
 } from '../../utils/session-desktop-artifacts';
@@ -108,6 +110,8 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     super();
   }
 
+  private imageDimensionCache = new Map<string, { width: number; height: number }>();
+
   get desktopAppleBundleId(): string | undefined {
     return undefined;
   }
@@ -125,6 +129,60 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       return;
     }
     await writeLatestScreenshotMetadata(dirs, metadata);
+  }
+
+  protected async getLatestScreenshotMetadata(
+    context?: ToolExecutionContext
+  ): Promise<LatestScreenshotMetadata | null> {
+    const dirs = this.resolveSessionDirectories(context);
+    if (!dirs) {
+      return null;
+    }
+    try {
+      const metadata = await readLatestScreenshotMetadata(dirs);
+      if (!metadata) {
+        return null;
+      }
+      if (
+        (!metadata.imageWidth || !metadata.imageHeight) &&
+        metadata.screenshotPath
+      ) {
+        const dimensions = await this.getImageDimensions(metadata.screenshotPath);
+        if (dimensions) {
+          metadata.imageWidth = dimensions.width;
+          metadata.imageHeight = dimensions.height;
+        }
+      }
+      return metadata;
+    } catch (error) {
+      console.warn('⚠️ [DesktopTool] Failed to read latest screenshot metadata:', error);
+      return null;
+    }
+  }
+
+  protected async getImageDimensions(
+    imagePath?: string | null
+  ): Promise<{ width: number; height: number } | null> {
+    if (!imagePath) {
+      return null;
+    }
+    if (this.imageDimensionCache.has(imagePath)) {
+      return this.imageDimensionCache.get(imagePath)!;
+    }
+    try {
+      // Use dynamic require so we only load sharp when needed
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const sharp = require('sharp');
+      const metadata = await sharp(imagePath).metadata();
+      if (typeof metadata.width === 'number' && typeof metadata.height === 'number') {
+        const dimensions = { width: metadata.width, height: metadata.height };
+        this.imageDimensionCache.set(imagePath, dimensions);
+        return dimensions;
+      }
+    } catch (error) {
+      console.warn('⚠️ [DesktopTool] Failed to read image dimensions:', error);
+    }
+    return null;
   }
 
   /**
@@ -303,7 +361,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       throw new Error('Failed to persist screenshot asset for session.');
     }
 
+    let latestDimensions: { width: number; height: number } | null = null;
     if (options?.recordLatest) {
+      latestDimensions = await this.getImageDimensions(screenshotPath);
       await this.recordLatestScreenshotMetadata(context, {
         appName,
         appId,
@@ -311,6 +371,8 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         windowTitle: window.title,
         screenshotPath,
         timestamp: new Date().toISOString(),
+        imageWidth: latestDimensions?.width,
+        imageHeight: latestDimensions?.height,
       });
     }
 
@@ -427,6 +489,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     }
 
     if (options?.recordLatest) {
+      const dimensions = await this.getImageDimensions(screenshotPath);
       await this.recordLatestScreenshotMetadata(context, {
         appName: `Display ${display.id}`,
         appId: undefined,
@@ -434,6 +497,8 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         windowTitle: `Display ${display.id}`,
         screenshotPath,
         timestamp: new Date().toISOString(),
+        imageWidth: dimensions?.width,
+        imageHeight: dimensions?.height,
       });
     }
 
@@ -513,8 +578,38 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       await fs.promises.mkdir(artifactPath, { recursive: true });
       const outputPath = path.join(artifactPath, path.basename(filename));
 
-      const command = `screencapture -R ${region.x},${region.y},${region.width},${region.height} -x -t png "${outputPath}"`;
-      await this.executeCommand(command, { timeoutMs: 6000 });
+      if (!this.desktopService.desktopCapturerService) {
+        throw new Error('WindowRecordingService not available');
+      }
+
+      const tempCapturePath = path.join(
+        os.tmpdir(),
+        `aglit-menu-bar-${Date.now()}-${Math.random().toString(36).slice(2, 10)}.png`
+      );
+
+      await this.desktopService.desktopCapturerService.captureDisplayScreenshot(
+        targetDisplay.id,
+        tempCapturePath,
+        {
+          format: 'png',
+        }
+      );
+
+      const relativeLeft = Math.max(region.x - targetDisplay.bounds.x, 0);
+      const relativeTop = Math.max(region.y - targetDisplay.bounds.y, 0);
+
+      try {
+        await sharp(tempCapturePath)
+          .extract({
+            left: relativeLeft,
+            top: relativeTop,
+            width: region.width,
+            height: region.height,
+          })
+          .toFile(outputPath);
+      } finally {
+        await fs.promises.unlink(tempCapturePath).catch(() => {});
+      }
 
       const screenshotPath = await this.persistScreenshotAsset(
         outputPath,
@@ -656,7 +751,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     });
   }
 
-  private sanitizePathSegment(value: string): string {
+  protected sanitizePathSegment(value: string): string {
     return value
       .replace(/[^a-zA-Z0-9._-]+/g, '-')
       .replace(/^-+|-+$/g, '')
@@ -1036,7 +1131,22 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         appId,
         windowId: normalizedWindowId,
       });
-      await this.desktopService.captureAppFrame({
+      const streamLabel = label ?? appName ?? appId;
+      await this.desktopService.ensureDesktopStreamStarted({
+        agentId: context.agentId,
+        sessionId: context.sessionId,
+        streamId,
+        label: streamLabel,
+        streamType: 'app',
+        captureTarget: {
+          type: 'app',
+          appId,
+          windowId: normalizedWindowId,
+          appName,
+          windowName,
+        },
+      });
+      const captureResult = await this.desktopService.captureAppFrame({
         agentId: context.agentId,
         sessionId: context.sessionId,
         streamId,
@@ -1046,6 +1156,15 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         windowName,
         label,
       });
+      if (captureResult?.hostPath) {
+        console.log(
+          `[${this.constructor.name}] Captured post-action frame for ${appId} window ${normalizedWindowId} at ${captureResult.hostPath}`
+        );
+      } else {
+        console.log(
+          `[${this.constructor.name}] No post-action frame captured for ${appId} window ${normalizedWindowId}`
+        );
+      }
     } catch (error) {
       console.warn(`⚠️  [${this.constructor.name}] Failed to capture frame:`, error);
     }

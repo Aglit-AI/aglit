@@ -219,11 +219,10 @@ export interface TerminalSecurityPreset {
 export const TERMINAL_SECURITY_PRESETS: TerminalSecurityPreset[] = [
   {
     name: 'Sandbox Strict',
-    description:
-      'Restrict execution to the project workspace and agent session with a limited command allowlist.',
+    description: 'Restrict execution to the agent session with a limited command allowlist.',
     sandbox: {
-      allowedReadDirectories: ['${workspace}', '${session}'],
-      allowedWriteDirectories: ['${workspace}', '${session}'],
+      allowedReadDirectories: ['${session}'],
+      allowedWriteDirectories: ['${session}'],
       allowedCommands: [
         'ls',
         'cat',
@@ -244,11 +243,10 @@ export const TERMINAL_SECURITY_PRESETS: TerminalSecurityPreset[] = [
   },
   {
     name: 'Sandbox Moderate',
-    description:
-      'Allow typical development commands inside the project workspace, agent session, and temporary storage.',
+    description: 'Allow typical development commands inside the agent session plus /tmp.',
     sandbox: {
-      allowedReadDirectories: ['${workspace}', '${session}', '/tmp'],
-      allowedWriteDirectories: ['${workspace}', '${session}', '/tmp'],
+      allowedReadDirectories: ['${session}', '/tmp'],
+      allowedWriteDirectories: ['${session}', '/tmp'],
       allowedCommands: [
         'ls',
         'cat',
@@ -267,11 +265,10 @@ export const TERMINAL_SECURITY_PRESETS: TerminalSecurityPreset[] = [
   },
   {
     name: 'Sandbox Permissive',
-    description:
-      'Allow all commands but keep filesystem access scoped to the workspace, session, and temp directories.',
+    description: 'Allow all commands but keep filesystem access scoped to the session and tmp directories.',
     sandbox: {
-      allowedReadDirectories: ['${workspace}', '${session}', '/tmp'],
-      allowedWriteDirectories: ['${workspace}', '${session}', '/tmp'],
+      allowedReadDirectories: ['${session}', '/tmp'],
+      allowedWriteDirectories: ['${session}', '/tmp'],
     },
   },
 ];

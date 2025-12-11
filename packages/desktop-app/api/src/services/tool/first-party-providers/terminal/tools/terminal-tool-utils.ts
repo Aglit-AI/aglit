@@ -1,4 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
+import os from 'os';
 import { container } from 'tsyringe';
 
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
@@ -113,4 +114,38 @@ export async function annotateTerminalToolResult(options: {
   } catch (annotationError) {
     console.warn(`⚠️  [${loggerPrefix}] Failed to annotate terminal stream:`, annotationError);
   }
+}
+
+export function formatWorkingDirectoryForDisplay(pathValue?: string): string {
+  if (!pathValue) {
+    return 'unknown';
+  }
+
+  const normalized = pathValue.replace(/\\/g, '/');
+  const homeDir = os.homedir().replace(/\\/g, '/');
+  if (normalized.startsWith(homeDir)) {
+    const suffix = normalized.slice(homeDir.length);
+    return suffix ? `~${suffix}` : '~';
+  }
+
+  const aglitIndex = normalized.indexOf('/.aglit-ai/');
+  if (aglitIndex >= 0) {
+    return `~${normalized.slice(aglitIndex)}`;
+  }
+
+  return normalized;
+}
+
+export function buildWorkingDirectoryMetadata(pathValue?: string): {
+  workingDirectory?: string;
+  rawWorkingDirectory?: string;
+} {
+  if (!pathValue) {
+    return {};
+  }
+
+  return {
+    workingDirectory: formatWorkingDirectoryForDisplay(pathValue),
+    rawWorkingDirectory: pathValue,
+  };
 }

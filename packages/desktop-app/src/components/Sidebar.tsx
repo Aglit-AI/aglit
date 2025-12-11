@@ -10,6 +10,7 @@ import {
 import React from 'react';
 
 import {
+  AggregatedBugReport,
   Provider,
   SessionConversation,
   User as UserType,
@@ -19,6 +20,7 @@ import {
   providerDisplayLabel,
 } from '@aglit-ai/types';
 import {
+  AlertOctagon,
   Bot,
   CalendarClock,
   CheckCircle,
@@ -38,6 +40,7 @@ import {
 } from 'lucide-react';
 
 import api from '../hooks/api';
+import { getApiUrl } from '../config/api';
 import { useAutoUpdater } from '../hooks/useAutoUpdater';
 import { useUserContext } from '../hooks/useUser';
 import { useAgentStatusStore } from '../stores/agentStatusStore';
@@ -54,6 +57,8 @@ import { UpgradePlanDialog } from './UpgradePlanDialog';
 import { ChatDialog } from './chat/dialog/ChatDialog';
 import { SidebarCollapsibleSection } from './sidebar/SidebarCollapsibleSection';
 import { type SidebarIcon, SidebarNavButton } from './sidebar/SidebarNavButton';
+
+type SystemBugReportRow = AggregatedBugReport;
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -86,6 +91,11 @@ export function Sidebar({
   const [isSigningIn, setIsSigningIn] = React.useState(false);
   const [isCheckingUpdates, setIsCheckingUpdates] = React.useState(false);
   const [appVersion, setAppVersion] = React.useState<string | null>(null);
+  const [systemBugReports, setSystemBugReports] = React.useState<SystemBugReportRow[]>([]);
+  const [systemBugLoading, setSystemBugLoading] = React.useState(false);
+  const [systemBugError, setSystemBugError] = React.useState<string | null>(null);
+  const [isBugDialogOpen, setIsBugDialogOpen] = React.useState(false);
+  const [apiHint, setApiHint] = React.useState<string | null>(null);
 
   // Use store for centralized agent status management
   const hasPublishedAgents = useAgentStatusStore(state => state.hasAnyPublishedAgents());
@@ -108,12 +118,114 @@ export function Sidebar({
       setSettingsTab(defaultTab);
     }
   }, [showUserModal, defaultTab]);
+  const refreshSystemBugReports = React.useCallback(async () => {
+    setSystemBugLoading(true);
+    setSystemBugError(null);
+    try {
+      const response = await api.call<{ success: boolean; bugs: SystemBugReportRow[] }>({
+        method: 'GET',
+        path: '/chats/bug-reports',
+      });
+
+      if (response?.success && Array.isArray(response.bugs)) {
+        setSystemBugReports(response.bugs);
+      } else {
+        throw new Error('Unexpected response while loading bug reports');
+      }
+    } catch (error: any) {
+      const message =
+        typeof error?.message === 'string'
+          ? error.message
+          : 'Failed to load bug reports';
+      setSystemBugError(message);
+    } finally {
+      setSystemBugLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (isBugDialogOpen) {
+      void refreshSystemBugReports();
+    } else {
+      setApiHint(null);
+    }
+  }, [isBugDialogOpen, refreshSystemBugReports]);
+
+  React.useEffect(() => {
+    if (!showUserModal) {
+      setIsBugDialogOpen(false);
+    }
+  }, [showUserModal]);
+
+  React.useEffect(() => {
+    if (!apiHint) {
+      return;
+    }
+    const timer = window.setTimeout(() => setApiHint(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [apiHint]);
   const [_canonicalProvider, setProvider] = React.useState<Provider>('claude');
   const [savedModel, setSavedModel] = React.useState<string | null>(null);
   const [builderAccessEnabled, setBuilderAccessEnabled] = React.useState(false);
   const [builderAccessTwoFactorEnabled, setBuilderAccessTwoFactorEnabled] = React.useState(true);
   const [isSavingBuilderAccess, setIsSavingBuilderAccess] = React.useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = React.useState(false);
+  const formatBugTimestamp = (value?: string | null): string => {
+    if (!value) {
+      return 'Unknown';
+    }
+    const parsed = Date.parse(value);
+    if (Number.isNaN(parsed)) {
+      return value;
+    }
+    return new Date(parsed).toLocaleString();
+  };
+  const canAccessGetBugsApi = React.useMemo(() => {
+    if (!user?.email) {
+      return false;
+    }
+    return user.email.toLowerCase().endsWith('@aglit.ai');
+  }, [user?.email]);
+  const handleCopySubmitApiSnippet = React.useCallback(async () => {
+    const endpoint = getApiUrl('/bug-reports');
+    const displayName =
+      user && (user.firstName || user.lastName)
+        ? [user.firstName, user.lastName].filter(Boolean).join(' ')
+        : undefined;
+    const payload = {
+      reporterEmail: user?.email || 'you@example.com',
+      ...(displayName ? { reporterName: displayName } : {}),
+      bugs: [
+        {
+          name: 'Desktop app crash',
+          description: 'Summarize what happened and how to reproduce it.',
+          stacktrace: 'Paste the stacktrace or log snippet here.',
+          date: new Date().toISOString(),
+        },
+      ],
+    };
+    const snippet = `curl -X POST ${endpoint} \\\n  -H 'Content-Type: application/json' \\\n  -d '${JSON.stringify(payload, null, 2)}'`;
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
+      }
+      await navigator.clipboard.writeText(snippet);
+      setApiHint('Submit Bugs API curl copied to clipboard.');
+    } catch (error) {
+      console.warn('Failed to copy Submit Bugs API snippet:', error);
+      setApiHint('Copy failed. Update the payload manually.');
+    }
+  }, [user]);
+  const handleOpenGetApi = React.useCallback(async () => {
+    const endpoint = getApiUrl('/bug-reports?limit=50');
+    try {
+      await api.openExternal(endpoint);
+      setApiHint('Opened Get Bugs API in your browser.');
+    } catch (error) {
+      console.warn('Failed to open Get Bugs API endpoint:', error);
+      setApiHint('Failed to open Get Bugs API endpoint.');
+    }
+  }, []);
   const [providerSetupStatus, setProviderSetupStatus] = React.useState<ProviderSetupStatus | null>(
     null
   );
@@ -1294,100 +1406,128 @@ export function Sidebar({
               </div>
             )}
 
-            {/* System Tab (AI Provider + Updates - 2 cards in a row) */}
+            {/* System Tab (AI Provider, Updates, and Bug telemetry) */}
             {settingsTab === 'system' && (
-              <div className="grid grid-cols-2 gap-3">
-                {/* AI Provider Card */}
-                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
-                  <div className="flex items-center gap-2.5 mb-3">
-                    <div className="w-8 h-8 rounded-lg bg-white/90 p-1 flex items-center justify-center">
-                      {providerSetupStatus?.provider ? (
-                        <img
-                          src={getAssetPath(
-                            getProviderLogoFile(providerSetupStatus.provider as Provider)
-                          )}
-                          alt={providerSetupStatus.provider}
-                          className="w-full h-full object-contain"
-                        />
-                      ) : (
-                        <Bot size={16} className="text-slate-500" />
-                      )}
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  {/* AI Provider Card */}
+                  <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                    <div className="flex items-center gap-2.5 mb-3">
+                      <div className="w-8 h-8 rounded-lg bg-white/90 p-1 flex items-center justify-center">
+                        {providerSetupStatus?.provider ? (
+                          <img
+                            src={getAssetPath(
+                              getProviderLogoFile(providerSetupStatus.provider as Provider)
+                            )}
+                            alt={providerSetupStatus.provider}
+                            className="w-full h-full object-contain"
+                          />
+                        ) : (
+                          <Bot size={16} className="text-slate-500" />
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-slate-100">AI Provider</p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {providerSetupStatus?.provider
+                            ? `${providerDisplayLabel(providerSetupStatus.provider as Provider)}: ${savedModel || 'default model'}`
+                            : 'Not configured'}
+                        </p>
+                      </div>
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">AI Provider</p>
-                      <p className="text-[11px] text-slate-400 truncate">
-                        {providerSetupStatus?.provider
-                          ? `${providerDisplayLabel(providerSetupStatus.provider as Provider)}: ${savedModel || 'default model'}`
-                          : 'Not configured'}
+                    <button
+                      onClick={() => openSetupStepper('provider')}
+                      disabled={isLoadingSetupStatus}
+                      className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-50"
+                    >
+                      {providerSetupStatus?.provider ? 'Change Provider' : 'Setup Provider'}
+                    </button>
+                  </div>
+
+                  {/* Updates Card */}
+                  <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                    <div className="flex items-center gap-2.5 mb-3">
+                      <div className="w-8 h-8 rounded-lg bg-slate-700/50 flex items-center justify-center">
+                        <Download size={16} className="text-slate-300" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-slate-100">
+                          {isElectron ? `v${appVersion || '0.4.0'}` : 'Updates'}
+                        </p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {isElectron
+                            ? updateStatus.updateDownloaded
+                              ? 'Ready to install'
+                              : updateStatus.isDownloading
+                                ? 'Downloading...'
+                                : updateStatus.isChecking
+                                  ? 'Checking...'
+                                  : updateStatus.version
+                                    ? `v${updateStatus.version} available`
+                                    : 'Up to date'
+                            : 'Desktop app required'}
+                        </p>
+                      </div>
+                    </div>
+                    {isElectron ? (
+                      updateStatus.updateDownloaded ? (
+                        <div className="flex items-center justify-center gap-1.5 text-xs text-green-400">
+                          <CheckCircle size={14} />
+                          <span>Ready to install</span>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={
+                            updateStatus.version
+                              ? () => {
+                                  window.electronAPI?.updater?.downloadUpdate?.();
+                                }
+                              : handleCheckForUpdates
+                          }
+                          disabled={
+                            isCheckingUpdates || updateStatus.isChecking || updateStatus.isDownloading
+                          }
+                          className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-50"
+                        >
+                          {isCheckingUpdates || updateStatus.isChecking
+                            ? 'Checking...'
+                            : updateStatus.isDownloading
+                              ? 'Downloading...'
+                              : updateStatus.version
+                                ? 'Download Update'
+                                : 'Check for Updates'}
+                        </button>
+                      )
+                    ) : (
+                      <p className="text-[11px] text-slate-500 text-center">Desktop app required</p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4 space-y-3">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-rose-500/10 flex items-center justify-center">
+                      <AlertOctagon size={16} className="text-rose-300" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-slate-100">Bug reports</p>
+                      <p className="text-[11px] text-slate-400">
+                        Stacktraces load when you open the table. Includes finalize_message data and
+                        public submissions.
                       </p>
                     </div>
                   </div>
                   <button
-                    onClick={() => openSetupStepper('provider')}
-                    disabled={isLoadingSetupStatus}
-                    className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-50"
+                    type="button"
+                    onClick={() => setIsBugDialogOpen(true)}
+                    className="w-full px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-500/20 text-rose-100 hover:bg-rose-500/30 transition-colors"
                   >
-                    {providerSetupStatus?.provider ? 'Change Provider' : 'Setup Provider'}
+                    View Bugs
                   </button>
-                </div>
-
-                {/* Updates Card */}
-                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
-                  <div className="flex items-center gap-2.5 mb-3">
-                    <div className="w-8 h-8 rounded-lg bg-slate-700/50 flex items-center justify-center">
-                      <Download size={16} className="text-slate-300" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">
-                        {isElectron ? `v${appVersion || '0.4.0'}` : 'Updates'}
-                      </p>
-                      <p className="text-[11px] text-slate-400 truncate">
-                        {isElectron
-                          ? updateStatus.updateDownloaded
-                            ? 'Ready to install'
-                            : updateStatus.isDownloading
-                              ? 'Downloading...'
-                              : updateStatus.isChecking
-                                ? 'Checking...'
-                                : updateStatus.version
-                                  ? `v${updateStatus.version} available`
-                                  : 'Up to date'
-                          : 'Desktop app required'}
-                      </p>
-                    </div>
-                  </div>
-                  {isElectron ? (
-                    updateStatus.updateDownloaded ? (
-                      <div className="flex items-center justify-center gap-1.5 text-xs text-green-400">
-                        <CheckCircle size={14} />
-                        <span>Ready to install</span>
-                      </div>
-                    ) : (
-                      <button
-                        onClick={
-                          updateStatus.version
-                            ? () => {
-                                window.electronAPI?.updater?.downloadUpdate?.();
-                              }
-                            : handleCheckForUpdates
-                        }
-                        disabled={
-                          isCheckingUpdates || updateStatus.isChecking || updateStatus.isDownloading
-                        }
-                        className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-50"
-                      >
-                        {isCheckingUpdates || updateStatus.isChecking
-                          ? 'Checking...'
-                          : updateStatus.isDownloading
-                            ? 'Downloading...'
-                            : updateStatus.version
-                              ? 'Download Update'
-                              : 'Check for Updates'}
-                      </button>
-                    )
-                  ) : (
-                    <p className="text-[11px] text-slate-500 text-center">Desktop app required</p>
-                  )}
+                  <p className="text-[11px] text-slate-500">
+                    Reports pull stacktraces from ~/Library/Logs/@aglit-ai/desktop-app/main.log and
+                    mcp-stdio.log.
+                  </p>
                 </div>
               </div>
             )}
@@ -1414,6 +1554,169 @@ export function Sidebar({
           initialSession={chatDialogState.session}
         />
       )}
+
+      {/* Bug Reports Dialog */}
+      <Dialog
+        isOpen={isBugDialogOpen}
+        onClose={() => setIsBugDialogOpen(false)}
+        title="Bug Reports"
+        maxWidth="4xl"
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold text-slate-100">
+                Finalize_message + API bug submissions
+              </p>
+              <p className="text-xs text-slate-400">
+                Stacktraces sourced from ~/Library/Logs/@aglit-ai/desktop-app/main.log and
+                mcp-stdio.log.
+              </p>
+              {apiHint && (
+                <p className="mt-2 text-xs text-emerald-300">{apiHint}</p>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCopySubmitApiSnippet}
+                className="inline-flex items-center gap-2 rounded-md border border-rose-400/40 px-3 py-1.5 text-xs font-semibold text-rose-100 hover:bg-rose-500/20"
+              >
+                Submit Bugs API
+              </button>
+              {canAccessGetBugsApi && (
+                <button
+                  type="button"
+                  onClick={handleOpenGetApi}
+                  className="inline-flex items-center gap-2 rounded-md border border-slate-600/40 px-3 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-800/70"
+                >
+                  Get Bugs API
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsBugDialogOpen(false)}
+                className="inline-flex items-center gap-2 rounded-md border border-slate-600/40 px-3 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-800/70"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+
+          {systemBugLoading ? (
+            <div className="flex items-center justify-center gap-2 py-10 text-sm text-slate-400">
+              <div className="h-4 w-4 animate-spin rounded-full border-2 border-slate-500 border-t-transparent" />
+              Loading bug reports…
+            </div>
+          ) : systemBugError ? (
+            <div className="px-4 py-10 text-center text-sm text-rose-300 space-y-3">
+              <p>{systemBugError}</p>
+              <button
+                type="button"
+                onClick={() => refreshSystemBugReports()}
+                className="inline-flex items-center justify-center rounded-md border border-rose-400/40 px-3 py-1 text-xs font-semibold text-rose-100 hover:bg-rose-500/10"
+              >
+                Try again
+              </button>
+            </div>
+          ) : systemBugReports.length === 0 ? (
+            <div className="px-4 py-10 text-center text-sm text-slate-400">
+              No bugs recorded yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-slate-700/40 bg-slate-900/40">
+              <table className="min-w-full divide-y divide-slate-800 text-sm">
+                <thead className="bg-slate-900/60 text-xs uppercase tracking-wide text-slate-400">
+                  <tr>
+                    <th className="px-4 py-3 text-left font-semibold">Bug</th>
+                    <th className="px-4 py-3 text-left font-semibold">Agent</th>
+                    <th className="px-4 py-3 text-left font-semibold">Session</th>
+                    <th className="px-4 py-3 text-left font-semibold">Date</th>
+                    <th className="px-4 py-3 text-left font-semibold">Stacktrace</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800">
+                  {systemBugReports.map((report, index) => (
+                    <tr
+                      key={report.id || `${report.sessionId ?? 'external'}-${index}`}
+                      className="align-top"
+                    >
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="font-semibold text-slate-100">{report.bug.name}</div>
+                          <span
+                            className={`text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full ${
+                              report.source === 'user-submitted'
+                                ? 'bg-emerald-500/15 text-emerald-200'
+                                : 'bg-sky-500/15 text-sky-200'
+                            }`}
+                          >
+                            {report.source === 'user-submitted' ? 'User submitted' : 'Agent finalize'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-400 whitespace-pre-wrap">
+                          {report.bug.description}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 text-slate-300">
+                        {report.source === 'agent-finalize' ? (
+                          <>
+                            <div className="text-sm text-slate-100">
+                              {report.agentName || report.agentId || 'Agent'}
+                            </div>
+                            {report.agentId && (
+                              <p className="text-[11px] text-slate-500">{report.agentId}</p>
+                            )}
+                            {report.provider && (
+                              <p className="text-[11px] text-slate-500">
+                                {providerDisplayLabel(
+                                  normalizeProviderInput(report.provider as Provider)
+                                )}
+                                {report.model ? ` • ${report.model}` : ''}
+                              </p>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <div className="text-sm text-slate-100">
+                              {report.reporterName || 'External submission'}
+                            </div>
+                            <p className="text-[11px] text-slate-500">
+                              {report.reporterEmail || 'anonymous'}
+                            </p>
+                          </>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-slate-300">
+                        {report.source === 'agent-finalize' ? (
+                          <>
+                            <div className="text-sm text-slate-100">
+                              {report.sessionTitle || 'Session'}
+                            </div>
+                            <p className="text-[11px] text-slate-500 truncate">
+                              {report.sessionId}
+                            </p>
+                          </>
+                        ) : (
+                          <div className="text-sm text-slate-500">—</div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-400 whitespace-nowrap">
+                        {formatBugTimestamp(report.recordedAt || report.bug.date)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md border border-slate-800/60 bg-slate-950/60 p-3 text-xs text-slate-300">
+                          {report.bug.stacktrace}
+                        </pre>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </Dialog>
     </>
   );
 }

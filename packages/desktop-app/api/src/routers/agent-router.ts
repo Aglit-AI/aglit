@@ -15,7 +15,14 @@ import {
 } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { buildSystemPromptWithAssets } from '../services/agent/agent-system-prompt-service';
-import { readAgentMemories } from '../services/agent/agent-memory-storage';
+import {
+  MEMORY_BYTE_LIMIT,
+  AgentMemoriesData,
+  clearAgentMemories,
+  readAgentMemories,
+  readAgentMemoriesWithMetadata,
+  writeAgentMemories,
+} from '../services/agent/agent-memory-storage';
 import { EvaluationStorageService } from '../services/agent/evaluation-storage-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -134,6 +141,17 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       return normalized as Provider;
     return undefined;
   };
+
+  const formatMemoriesResponse = (
+    data: AgentMemoriesData | null,
+    memoryEnabled: boolean
+  ): Record<string, any> => ({
+    text: data?.text ?? null,
+    updatedAt: data?.updatedAt ?? null,
+    sizeBytes: data?.sizeBytes ?? 0,
+    byteLimit: MEMORY_BYTE_LIMIT,
+    memoryEnabled,
+  });
 
   // Get all agent statuses in batch (lightweight endpoint for performance)
   const getAllAgentStatusesHandler = async (_req: any, res: any) => {
@@ -303,6 +321,63 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     } catch (error) {
       console.error('Get agent error:', error);
       res.status(500).json({ error: 'Failed to get agent' });
+    }
+  };
+
+  const getAgentMemoriesHandler = async (req: Request, res: Response) => {
+    const { agentId } = req.params as { agentId: string };
+    try {
+      const agent = await agentManagementService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).json({ error: 'Agent not found' });
+      }
+      const data = await readAgentMemoriesWithMetadata(agentId);
+      return res.json(formatMemoriesResponse(data, agent.memoryEnabled !== false));
+    } catch (error) {
+      console.error(`❌ [AgentRouter] Failed to load memories for ${agentId}:`, error);
+      return res.status(500).json({ error: 'Failed to load memories' });
+    }
+  };
+
+  const updateAgentMemoriesHandler = async (req: Request, res: Response) => {
+    const { agentId } = req.params as { agentId: string };
+    const { text } = (req.body ?? {}) as { text?: string };
+    if (typeof text !== 'string') {
+      return res.status(400).json({ error: 'Memories text must be a string' });
+    }
+    try {
+      const agent = await agentManagementService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).json({ error: 'Agent not found' });
+      }
+      await writeAgentMemories(agentId, text);
+      const data = await readAgentMemoriesWithMetadata(agentId);
+      return res.json(formatMemoriesResponse(data, agent.memoryEnabled !== false));
+    } catch (error) {
+      const isValidationError =
+        error instanceof Error &&
+        typeof error.message === 'string' &&
+        error.message.toLowerCase().includes('memories must');
+      if (isValidationError) {
+        return res.status(400).json({ error: (error as Error).message });
+      }
+      console.error(`❌ [AgentRouter] Failed to update memories for ${agentId}:`, error);
+      return res.status(500).json({ error: 'Failed to update memories' });
+    }
+  };
+
+  const deleteAgentMemoriesHandler = async (req: Request, res: Response) => {
+    const { agentId } = req.params as { agentId: string };
+    try {
+      const agent = await agentManagementService.getAgent(agentId);
+      if (!agent) {
+        return res.status(404).json({ error: 'Agent not found' });
+      }
+      await clearAgentMemories(agentId);
+      return res.json(formatMemoriesResponse(null, agent.memoryEnabled !== false));
+    } catch (error) {
+      console.error(`❌ [AgentRouter] Failed to clear memories for ${agentId}:`, error);
+      return res.status(500).json({ error: 'Failed to clear memories' });
     }
   };
 
@@ -1740,6 +1815,21 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       path: '/:agentId',
       method: 'PUT',
       handler: updateAgentHandler,
+    },
+    {
+      path: '/:agentId/memories',
+      method: 'GET',
+      handler: getAgentMemoriesHandler,
+    },
+    {
+      path: '/:agentId/memories',
+      method: 'PUT',
+      handler: updateAgentMemoriesHandler,
+    },
+    {
+      path: '/:agentId/memories',
+      method: 'DELETE',
+      handler: deleteAgentMemoriesHandler,
     },
     {
       path: '/:agentId/publish/local',

@@ -2,7 +2,7 @@
  * Browser security settings card component.
  * Displays and optionally allows editing of allowed origins for browser profiles.
  */
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Globe, Shield } from 'lucide-react';
 import { SecuritySectionCard } from './SecuritySectionCard';
 import { StringListEditor } from './StringListEditor';
@@ -85,6 +85,22 @@ export function BrowserSecurityCard({
     return safeName || 'Allowed Origins';
   }, [safeName, showProfileTypePrefix]);
 
+  const ORIGINS_PAGE_SIZE = 5;
+  const [originPage, setOriginPage] = useState(0);
+  const totalOriginPages = Math.max(1, Math.ceil(safeOrigins.length / ORIGINS_PAGE_SIZE));
+
+  useEffect(() => {
+    setOriginPage(prev => {
+      const maxPage = Math.max(0, totalOriginPages - 1);
+      return Math.min(prev, maxPage);
+    });
+  }, [totalOriginPages]);
+
+  const originStartIndex = originPage * ORIGINS_PAGE_SIZE;
+  const originEndIndex = Math.min(originStartIndex + ORIGINS_PAGE_SIZE, safeOrigins.length);
+  const paginatedOrigins = safeOrigins.slice(originStartIndex, originEndIndex);
+  const showOriginPagination = safeOrigins.length > ORIGINS_PAGE_SIZE;
+
   if (variant === 'preview') {
     return (
       <SecuritySectionCard
@@ -99,16 +115,50 @@ export function BrowserSecurityCard({
             Allowed Origins:
           </span>
           {hasRestrictions ? (
-            <div className="flex flex-wrap gap-1.5">
-              {safeOrigins.map((origin, idx) => (
-                <span
-                  key={idx}
-                  className="px-2 py-1 rounded bg-slate-700/50 text-xs text-blue-200/70 font-mono"
-                >
-                  {origin}
-                </span>
-              ))}
-            </div>
+            <>
+              <div className="flex flex-wrap gap-1.5">
+                {paginatedOrigins.map((origin, idx) => (
+                  <span
+                    key={`${origin}-${idx}`}
+                    className="px-2 py-1 rounded bg-slate-700/50 text-xs text-blue-200/70 font-mono"
+                  >
+                    {origin}
+                  </span>
+                ))}
+              </div>
+              {showOriginPagination && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-400">
+                  <span>
+                    Showing {originStartIndex + 1}-{originEndIndex} of {safeOrigins.length}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      className="rounded border border-slate-700/70 px-2 py-0.5 text-[11px] text-slate-200 hover:border-slate-500 disabled:opacity-40 disabled:hover:border-slate-700"
+                      onClick={() => setOriginPage(prev => Math.max(0, prev - 1))}
+                      disabled={originPage === 0}
+                    >
+                      Previous
+                    </button>
+                    <span className="text-slate-500">
+                      Page {originPage + 1} / {totalOriginPages}
+                    </span>
+                    <button
+                      type="button"
+                      className="rounded border border-slate-700/70 px-2 py-0.5 text-[11px] text-slate-200 hover:border-slate-500 disabled:opacity-40 disabled:hover:border-slate-700"
+                      onClick={() =>
+                        setOriginPage(prev =>
+                          Math.min(prev + 1, totalOriginPages - 1)
+                        )
+                      }
+                      disabled={originPage >= totalOriginPages - 1}
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           ) : (
             <span className="px-2 py-1 rounded bg-yellow-500/20 border border-yellow-400/30 text-xs text-yellow-200/80">
               Has access to all websites (no restrictions)

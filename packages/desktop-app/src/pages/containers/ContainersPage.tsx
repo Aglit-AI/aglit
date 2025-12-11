@@ -176,8 +176,8 @@ const DEFAULT_ALLOWED_COMMANDS = [
 ];
 
 const DEFAULT_SECURITY_CONFIG: ContainerSecuritySettings = {
-  allowedReadDirectories: ['${workspace}', '${session}', '/tmp'],
-  allowedWriteDirectories: ['${workspace}', '${session}', '/tmp'],
+  allowedReadDirectories: ['${session}', '/tmp'],
+  allowedWriteDirectories: ['${session}', '/tmp'],
   allowedCommands: [...DEFAULT_ALLOWED_COMMANDS],
   containerRuntime: 'podman',
 };
@@ -390,9 +390,9 @@ export function ContainersPage() {
         '        "description": "Locked-down terminal for documentation workflows.",',
         '        "securitySettings": {',
         '          "allowedCommands": ["git", "npm", "pnpm", "ls", "cat"],',
-        '          "allowedReadDirectories": ["${workspace}", "${session}"],',
+        '          "allowedReadDirectories": ["${session}"],',
         '          "allowedWriteDirectories": ["${session}"],',
-        '          "workingDirectory": "${workspace}",',
+        '          "workingDirectory": "${session}",',
         '          "environmentVariables": { "NODE_ENV": "development" }',
         '        },',
         '        "x_aglit_ai_tool_reason": "Docs demo: create container profile"',
@@ -423,7 +423,7 @@ export function ContainersPage() {
         '        "securitySettings": {',
         '          "allowedCommands": ["git", "pnpm", "npm", "ls", "cat", "curl"],',
         '          "timeoutSeconds": 180,',
-        '          "workingDirectory": "${workspace}"',
+        '          "workingDirectory": "${session}"',
         '        },',
         '        "x_aglit_ai_tool_reason": "Docs demo: update container profile"',
         '      }',
@@ -815,7 +815,7 @@ export function ContainersPage() {
                   updateCreationDetails('allowedReadDirs', event.target.value)
                 }
                 rows={6}
-                placeholder={'${workspace}\n${session}\n/tmp'}
+                placeholder={'${session}\n/tmp'}
                 className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-400"
               />
               <p className="text-xs text-neutral-500">
@@ -834,7 +834,7 @@ export function ContainersPage() {
                 updateCreationDetails('allowedWriteDirs', event.target.value)
               }
               rows={4}
-              placeholder={'${workspace}\n${session}\n/tmp'}
+              placeholder={'${session}\n/tmp'}
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-purple-400 focus:outline-none focus:ring-1 focus:ring-purple-400"
             />
             <p className="text-xs text-neutral-500">

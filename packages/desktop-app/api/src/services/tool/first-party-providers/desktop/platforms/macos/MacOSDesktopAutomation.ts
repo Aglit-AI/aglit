@@ -334,6 +334,7 @@ end tell`;
       `set targetWindowId to ${windowId}`,
       `set targetBundle to "${escapeAppleScriptString(appId)}"`,
       `set targetProcess to "${escapeAppleScriptString(resolvedProcessName)}"`,
+      'set didFocusWindow to false',
       'tell application id targetBundle to activate',
       'delay 0.15',
       'tell application "System Events"',
@@ -346,13 +347,18 @@ end tell`;
       '        if id of w is targetWindowId then',
       '          perform action "AXRaise" of w',
       '          set frontmost to true',
-      '          return true',
+      '          set didFocusWindow to true',
+      '          exit repeat',
       '        end if',
       '      end try',
       '    end repeat',
+      '    if didFocusWindow is false then',
+      '      set frontmost to true',
+      '      set didFocusWindow to true',
+      '    end if',
       '  end tell',
       'end tell',
-      'return false',
+      'return didFocusWindow',
     ];
     const result = await this.executeAppleScript(scriptLines.join('\n'), 7000);
     return normalizeBoolean(result);
@@ -1380,17 +1386,26 @@ JSON.stringify(result);
 
     const script = `
       ObjC.import('Cocoa');
+      ObjC.import('Foundation');
+
+      const stdoutHandle = $.NSFileHandle.fileHandleWithStandardOutput;
+      function writeLine(text) {
+        const nsText = $(String(text) + '\\n');
+        const data = nsText.dataUsingEncoding($.NSUTF8StringEncoding);
+        stdoutHandle.writeData(data);
+      }
+
       const workspace = $.NSWorkspace.sharedWorkspace;
       const apps = workspace.runningApplications;
       for (let i = 0; i < apps.count; i++) {
         const app = apps.objectAtIndex(i);
         const bid = ObjC.unwrap(app.bundleIdentifier);
         if (bid === '${appId.replace(/'/g, "\\'")}') {
-          print(app.processIdentifier);
+          writeLine(app.processIdentifier);
           $.exit(0);
         }
       }
-      print(-1);
+      writeLine(-1);
     `;
 
     try {
@@ -1430,10 +1445,22 @@ JSON.stringify(result);
     const script = `
       ObjC.import('Cocoa');
       ObjC.import('CoreGraphics');
+      ObjC.import('Foundation');
+
+      const stdoutHandle = $.NSFileHandle.fileHandleWithStandardOutput;
+      function writeResult(result) {
+        const text = JSON.stringify(result) + '\\n';
+        const data = $(text).dataUsingEncoding($.NSUTF8StringEncoding);
+        stdoutHandle.writeData(data);
+      }
 
       const pid = ${pid};
       const text = '${escapedText}';
       const charDelayUs = ${charDelayUs};
+      function sleepMicros(us) {
+        if (!us || us <= 0) return;
+        $.NSThread.sleepForTimeInterval(us / 1000000);
+      }
       const pressEnter = ${options?.pressEnter ? 'true' : 'false'};
 
       function typeChar(char) {
@@ -1479,18 +1506,16 @@ JSON.stringify(result);
       try {
         for (let i = 0; i < text.length; i++) {
           typeChar(text[i]);
-          if (charDelayUs > 0) {
-            $.usleep(charDelayUs);
-          }
+          sleepMicros(charDelayUs);
         }
 
         if (pressEnter) {
           sendKeyCode(36, false);
         }
 
-        print(JSON.stringify({ success: true }));
+        writeResult({ success: true });
       } catch (e) {
-        print(JSON.stringify({ success: false, error: String(e) }));
+        writeResult({ success: false, error: String(e) });
       }
     `;
 
@@ -1531,12 +1556,24 @@ JSON.stringify(result);
     const script = `
       ObjC.import('Cocoa');
       ObjC.import('CoreGraphics');
+      ObjC.import('Foundation');
+
+      const stdoutHandle = $.NSFileHandle.fileHandleWithStandardOutput;
+      function writeResult(result) {
+        const text = JSON.stringify(result) + '\\n';
+        const data = $(text).dataUsingEncoding($.NSUTF8StringEncoding);
+        stdoutHandle.writeData(data);
+      }
 
       const pid = ${pid};
       const x = ${x};
       const y = ${y};
       const isRight = ${isRight};
       const clickCount = ${isDouble ? 2 : 1};
+      function sleepSeconds(sec) {
+        if (!sec || sec <= 0) return;
+        $.NSThread.sleepForTimeInterval(sec);
+      }
 
       try {
         const point = $.CGPointMake(x, y);
@@ -1556,17 +1593,17 @@ JSON.stringify(result);
           $.CGEventSetIntegerValueField(mouseUp, $.kCGMouseEventClickState, i + 1);
 
           $.CGEventPostToPid(pid, mouseDown);
-          $.usleep(30000); // 30ms between down and up
+          sleepSeconds(0.03); // 30ms between down and up
           $.CGEventPostToPid(pid, mouseUp);
 
           if (i < clickCount - 1) {
-            $.usleep(50000); // 50ms between clicks for double-click
+            sleepSeconds(0.05); // 50ms between clicks
           }
         }
 
-        print(JSON.stringify({ success: true }));
+        writeResult({ success: true });
       } catch (e) {
-        print(JSON.stringify({ success: false, error: String(e) }));
+        writeResult({ success: false, error: String(e) });
       }
     `;
 
@@ -1623,6 +1660,14 @@ JSON.stringify(result);
 
     const script = `
       ObjC.import('CoreGraphics');
+      ObjC.import('Foundation');
+
+      const stdoutHandle = $.NSFileHandle.fileHandleWithStandardOutput;
+      function writeResult(result) {
+        const text = JSON.stringify(result) + '\\n';
+        const data = $(text).dataUsingEncoding($.NSUTF8StringEncoding);
+        stdoutHandle.writeData(data);
+      }
 
       const pid = ${pid};
       const vertical = ${vertical};
@@ -1644,9 +1689,9 @@ JSON.stringify(result);
         }
 
         $.CGEventPostToPid(pid, event);
-        print(JSON.stringify({ success: true }));
+        writeResult({ success: true });
       } catch (e) {
-        print(JSON.stringify({ success: false, error: String(e) }));
+        writeResult({ success: false, error: String(e) });
       }
     `;
 
@@ -1689,6 +1734,14 @@ JSON.stringify(result);
     const script = `
       ObjC.import('Cocoa');
       ObjC.import('CoreGraphics');
+      ObjC.import('Foundation');
+
+      const stdoutHandle = $.NSFileHandle.fileHandleWithStandardOutput;
+      function writeResult(result) {
+        const text = JSON.stringify(result) + '\\n';
+        const data = $(text).dataUsingEncoding($.NSUTF8StringEncoding);
+        stdoutHandle.writeData(data);
+      }
 
       const pid = ${pid};
       const keyCode = ${keyCode};
@@ -1709,9 +1762,9 @@ JSON.stringify(result);
         $.CGEventPostToPid(pid, keyDown);
         $.CGEventPostToPid(pid, keyUp);
 
-        print(JSON.stringify({ success: true }));
+        writeResult({ success: true });
       } catch (e) {
-        print(JSON.stringify({ success: false, error: String(e) }));
+        writeResult({ success: false, error: String(e) });
       }
     `;
 

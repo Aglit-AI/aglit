@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, TouchEvent, WheelEvent } from 'react';
 
 import { FitAddon } from '@xterm/addon-fit';
@@ -93,10 +93,42 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   const latestOnReadyRef = useRef<typeof onReady>(onReady);
   const latestOnResizeRef = useRef<typeof onResize>(onResize);
   const hasScrolledToBottomOnceRef = useRef<boolean>(false);
-
+  const lastSyncedSizeRef = useRef<{ width: number; height: number } | null>(null);
   const isCompact = variant === 'compact';
   const memoizedContent = useMemo(() => content, [content]);
   const resolvedStreamId = streamId ?? 'terminal';
+
+  const syncHostSizeFromParent = useCallback((temporary = false) => {
+    const host = containerRef.current;
+    if (!host) {
+      return null;
+    }
+    const parent = host.parentElement as HTMLElement | null;
+    if (!parent) {
+      return null;
+    }
+    const width = parent.clientWidth;
+    const height = parent.clientHeight;
+    const last = lastSyncedSizeRef.current;
+    if (!last || last.width !== width || last.height !== height) {
+      lastSyncedSizeRef.current = { width, height };
+      if (width > 0) {
+        host.style.width = `${width}px`;
+      }
+      if (height > 0) {
+        host.style.height = `${height}px`;
+      }
+    }
+    if (temporary) {
+      const previousWidth = host.style.width;
+      const previousHeight = host.style.height;
+      return () => {
+        host.style.width = previousWidth;
+        host.style.height = previousHeight;
+      };
+    }
+    return null;
+  }, []);
 
   useEffect(() => {
     lastChunkRevisionRef.current = 0;
@@ -161,26 +193,32 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     // After content update, fit the terminal and then scroll to bottom
     // Using setTimeout to ensure the write has been processed before fitting
     setTimeout(() => {
+      const revertSize = syncHostSizeFromParent(true);
       try {
         fitAddonRef.current?.fit();
-      } catch {
-        // Ignore fit errors
-      }
 
-      // Scroll after fit to ensure we're at the actual bottom
-      if (shouldScroll) {
-        try {
-          terminal.scrollToBottom();
-          hasScrolledToBottomOnceRef.current = true;
-        } catch (scrollError) {
-          console.warn(
-            '[TerminalStreamView] scrollToBottom failed after content update:',
-            scrollError
-          );
+        // Scroll after fit to ensure we're at the actual bottom
+        if (shouldScroll) {
+          try {
+            terminal.scrollToBottom();
+            hasScrolledToBottomOnceRef.current = true;
+          } catch (scrollError) {
+            console.warn(
+              '[TerminalStreamView] scrollToBottom failed after content update:',
+              scrollError
+            );
+          }
         }
+      } catch (fitError) {
+        console.warn('[TerminalStreamView] fit() failed after content update', {
+          streamId: resolvedStreamId,
+          fitError,
+        });
+      } finally {
+        revertSize?.();
       }
     }, 0);
-  }, [memoizedContent, resolvedStreamId, terminal]);
+  }, [memoizedContent, resolvedStreamId, terminal, syncHostSizeFromParent]);
 
   const outerClasses = useMemo(() => {
     const classes: string[] = [OUTER_BASE_CLASSES];
@@ -258,10 +296,13 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     terminal.open(containerNode);
     // Ensure proper sizing after opening
     setTimeout(() => {
+      const revertSize = syncHostSizeFromParent(true);
       try {
         fitAddon.fit();
-      } catch {
-        // Ignore fit errors on first paint
+      } catch (fitError) {
+        console.warn('[TerminalStreamView] Initial fit failed', { streamId: resolvedStreamId, fitError });
+      } finally {
+        revertSize?.();
       }
     }, 0);
 
@@ -275,10 +316,16 @@ export const TerminalStreamView = memo(function TerminalStreamView({
 
     // Call fit again after a brief delay to ensure proper sizing
     setTimeout(() => {
+      const revertSize = syncHostSizeFromParent(true);
       try {
         fitAddonRef.current?.fit();
-      } catch {
-        // Ignore fit errors
+      } catch (fitError) {
+        console.warn('[TerminalStreamView] Secondary fit failed', {
+          streamId: resolvedStreamId,
+          fitError,
+        });
+      } finally {
+        revertSize?.();
       }
     }, 10);
 
@@ -298,11 +345,17 @@ export const TerminalStreamView = memo(function TerminalStreamView({
               return;
             }
             window.requestAnimationFrame(() => {
+              const revertSize = syncHostSizeFromParent(true);
               try {
                 fitAddonRef.current?.fit();
                 emitResize();
-              } catch {
-                // Ignore resize race conditions
+              } catch (fitError) {
+                console.warn('[TerminalStreamView] ResizeObserver fit failed', {
+                  streamId: resolvedStreamId,
+                  fitError,
+                });
+              } finally {
+                revertSize?.();
               }
             });
           })
@@ -360,7 +413,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       terminalRef.current = null;
       terminal.dispose();
     };
-  }, [variant, resolvedStreamId, isCompact]);
+  }, [variant, resolvedStreamId, isCompact, syncHostSizeFromParent]);
 
   useEffect(() => {
     if (interactive && terminalRef.current) {

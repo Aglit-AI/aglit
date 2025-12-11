@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { inject, singleton } from 'tsyringe';
 
 import {
+  DEFAULT_BROWSER_APP_BUNDLE_IDS,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
   MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS,
   type DesktopAppProfileSettingsDefinition,
@@ -395,6 +396,21 @@ export class DesktopAppProfileService extends BaseProfileService<DesktopAppProfi
         continue;
       }
       const key = trimmed.toLowerCase();
+      if (key === 'browser') {
+        for (const bundleId of DEFAULT_BROWSER_APP_BUNDLE_IDS) {
+          const normalizedBundle = bundleId.trim();
+          if (!normalizedBundle) {
+            continue;
+          }
+          const normalizedKey = normalizedBundle.toLowerCase();
+          if (seen.has(normalizedKey)) {
+            continue;
+          }
+          seen.add(normalizedKey);
+          deduped.push(normalizedBundle);
+        }
+        continue;
+      }
       if (seen.has(key)) {
         continue;
       }

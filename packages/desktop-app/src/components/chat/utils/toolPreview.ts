@@ -1,0 +1,350 @@
+import type { LiveStream, VisualFrame } from '@aglit-ai/types';
+
+import { deriveStreamTargetHints, findStreamForToolPreview } from '../../../stores/liveStreamStore';
+
+const toIdentifierString = (value: unknown): string | undefined => {
+  if (typeof value === 'string' && value.trim().length > 0) {
+    return value.trim();
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return undefined;
+};
+
+const clamp = (value: number, min = 0, max = 1): number => Math.min(Math.max(value, min), max);
+
+const toFiniteNumber = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+const toTimestampNumber = (value: unknown): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const parsed = new Date(value);
+    const ms = parsed.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+};
+
+const toTrimmedString = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const buildVisualFrameFromPath = (path: string, timestamp?: number | null): VisualFrame => ({
+  type: 'visual',
+  path,
+  timestamp: timestamp ?? Date.now(),
+});
+
+const coerceVisualFrame = (value: unknown): VisualFrame | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const path =
+    toTrimmedString(record.path) ??
+    toTrimmedString(record.screenshotPath) ??
+    toTrimmedString(record.assetPath);
+  if (!path) {
+    return null;
+  }
+  const timestamp = toTimestampNumber(record.timestamp);
+  const frame: VisualFrame = buildVisualFrameFromPath(path, timestamp);
+  const frameRecord = frame as unknown as Record<string, unknown>;
+
+  const maybeAssignNumber = (key: keyof VisualFrame, sourceKey: string): void => {
+    const num = toFiniteNumber(record[sourceKey]);
+    if (num != null) {
+      frameRecord[key as string] = num;
+    }
+  };
+
+  maybeAssignNumber('viewportWidth', 'viewportWidth');
+  maybeAssignNumber('viewportHeight', 'viewportHeight');
+  maybeAssignNumber('scrollX', 'scrollX');
+  maybeAssignNumber('scrollY', 'scrollY');
+  maybeAssignNumber('devicePixelRatio', 'devicePixelRatio');
+  maybeAssignNumber('captureWidth', 'captureWidth');
+  maybeAssignNumber('captureHeight', 'captureHeight');
+  maybeAssignNumber('offsetX', 'offsetX');
+  maybeAssignNumber('offsetY', 'offsetY');
+
+  const displayBounds = record.displayBounds;
+  if (displayBounds && typeof displayBounds === 'object') {
+    const boundsRecord = displayBounds as Record<string, unknown>;
+    const width = toFiniteNumber(boundsRecord.width);
+    const height = toFiniteNumber(boundsRecord.height);
+    if (width != null && height != null) {
+      const bounds: { x?: number; y?: number; width: number; height: number } = {
+        width,
+        height,
+      };
+      const x = toFiniteNumber(boundsRecord.x);
+      const y = toFiniteNumber(boundsRecord.y);
+      if (x != null) {
+        bounds.x = x;
+      }
+      if (y != null) {
+        bounds.y = y;
+      }
+      frame.displayBounds = bounds;
+    }
+  }
+
+  return frame;
+};
+
+const METADATA_FRAME_KEYS = ['afterFrame', 'latestFrame', 'frame', 'visualFrame'] as const;
+const METADATA_PATH_KEYS = [
+  'latestFramePath',
+  'framePath',
+  'screenshotPath',
+  'thumbnailPath',
+  'sessionAssetUri',
+] as const;
+
+const resolveFrameFromMetadata = (metadata?: Record<string, any>): VisualFrame | null => {
+  if (!metadata) {
+    return null;
+  }
+  for (const key of METADATA_FRAME_KEYS) {
+    const frame = coerceVisualFrame(metadata[key]);
+    if (frame) {
+      return frame;
+    }
+  }
+  for (const key of METADATA_PATH_KEYS) {
+    const pathValue = toTrimmedString(metadata[key]);
+    if (pathValue) {
+      const timestamp = toTimestampNumber(metadata.timestamp);
+      return buildVisualFrameFromPath(pathValue, timestamp);
+    }
+  }
+  return null;
+};
+
+const resolveMetadataLabel = (metadata?: Record<string, any>): string | null => {
+  if (!metadata) {
+    return null;
+  }
+  const candidates = [
+    metadata.windowTitle,
+    metadata.windowName,
+    metadata.tabTitle,
+    metadata.appName,
+    metadata.title,
+    metadata.displayName,
+  ];
+  for (const candidate of candidates) {
+    const label = toTrimmedString(candidate);
+    if (label) {
+      return label;
+    }
+  }
+  return null;
+};
+
+const resolveMetadataStreamId = (metadata?: Record<string, any>): string | null => {
+  if (!metadata) {
+    return null;
+  }
+  const candidates = [
+    metadata.streamId,
+    metadata.windowId,
+    metadata.browserId,
+    metadata.displayId,
+  ];
+  for (const candidate of candidates) {
+    const value = toIdentifierString(candidate);
+    if (value) {
+      return value;
+    }
+  }
+  return null;
+};
+
+const resolveMetadataIcon = (metadata?: Record<string, any>): string | null => {
+  if (!metadata) {
+    return null;
+  }
+  const candidates = [metadata.appIcon, metadata.icon, metadata.appIconUrl];
+  for (const candidate of candidates) {
+    const value = toTrimmedString(candidate);
+    if (value) {
+      return value;
+    }
+  }
+  return null;
+};
+
+export type ToolPreviewResolution = {
+  stream: LiveStream | null;
+  frame: VisualFrame | null;
+  streamId: string | null;
+  streamIcon: string | null;
+  metadataLabel: string | null;
+};
+
+const getLatestVisualFrameEntry = (stream?: LiveStream | null): VisualFrame | null => {
+  if (!stream?.frames || stream.frames.length === 0) {
+    return null;
+  }
+  for (let i = stream.frames.length - 1; i >= 0; i -= 1) {
+    const frame = stream.frames[i];
+    if (frame && frame.type === 'visual') {
+      return frame as VisualFrame;
+    }
+  }
+  return null;
+};
+
+export const resolveToolPreviewFrame = ({
+  normalizedToolId,
+  args,
+  metadata,
+  streams,
+  resolveStreamById,
+}: {
+  normalizedToolId: string;
+  args: Record<string, any>;
+  metadata?: Record<string, any>;
+  streams: LiveStream[];
+  resolveStreamById?: (streamId: string) => LiveStream | null;
+}): ToolPreviewResolution => {
+  if (!normalizedToolId) {
+    return { stream: null, frame: null, streamId: null, streamIcon: null, metadataLabel: null };
+  }
+
+  const metadataLabel = resolveMetadataLabel(metadata);
+  const metadataStreamId = resolveMetadataStreamId(metadata);
+  const metadataIcon = resolveMetadataIcon(metadata);
+  const metadataFrame = resolveFrameFromMetadata(metadata);
+
+  const hints = deriveStreamTargetHints(args, metadata ? [metadata] : undefined);
+  const rawCandidates = [
+    toIdentifierString(args.streamId),
+    typeof hints.streamId === 'string' ? hints.streamId : null,
+  ];
+  const candidateStreamIds = rawCandidates
+    .map(candidate => (typeof candidate === 'string' ? candidate.trim() : ''))
+    .filter((candidate, index, array): candidate is string => {
+      if (!candidate) {
+        return false;
+      }
+      return array.indexOf(candidate) === index;
+    });
+
+  let resolvedStream: LiveStream | null = null;
+  let resolvedStreamId: string | null = null;
+  for (const candidate of candidateStreamIds) {
+    const stream =
+      resolveStreamById?.(candidate) ??
+      streams.find(existing => existing.streamId === candidate) ??
+      null;
+    if (stream) {
+      resolvedStream = stream;
+      resolvedStreamId = stream.streamId ?? candidate;
+      break;
+    }
+    if (!resolvedStreamId) {
+      resolvedStreamId = candidate;
+    }
+  }
+
+  if (!resolvedStream && streams.length > 0) {
+    resolvedStream = findStreamForToolPreview(normalizedToolId, streams, hints);
+    if (resolvedStream) {
+      resolvedStreamId = resolvedStream.streamId;
+    }
+  }
+
+  if (!resolvedStream) {
+    return {
+      stream: null,
+      frame: metadataFrame,
+      streamId: resolvedStreamId ?? metadataStreamId ?? null,
+      streamIcon: metadataIcon,
+      metadataLabel,
+    };
+  }
+
+  const frame = getLatestVisualFrameEntry(resolvedStream) ?? metadataFrame;
+  return {
+    stream: resolvedStream,
+    frame,
+    streamId: resolvedStreamId ?? resolvedStream.streamId ?? metadataStreamId ?? null,
+    streamIcon: resolvedStream.appIcon ?? metadataIcon ?? null,
+    metadataLabel,
+  };
+};
+
+export const computeClickOverlay = (
+  args: Record<string, any>,
+  frame: VisualFrame
+): { xPercent: number; yPercent: number } | null => {
+  const baseWidth =
+    frame.viewportWidth ?? frame.captureWidth ?? frame.displayBounds?.width ?? undefined;
+  const baseHeight =
+    frame.viewportHeight ?? frame.captureHeight ?? frame.displayBounds?.height ?? undefined;
+  if (!baseWidth || !baseHeight) {
+    return null;
+  }
+
+  const rawX =
+    toFiniteNumber(args.x) ??
+    toFiniteNumber(args.screenX) ??
+    toFiniteNumber(args.clientX) ??
+    toFiniteNumber(args.point?.x);
+  const rawY =
+    toFiniteNumber(args.y) ??
+    toFiniteNumber(args.screenY) ??
+    toFiniteNumber(args.clientY) ??
+    toFiniteNumber(args.point?.y);
+
+  if (rawX == null || rawY == null) {
+    return null;
+  }
+
+  let adjustedX = rawX;
+  let adjustedY = rawY;
+
+  const coordinateSystem =
+    typeof args.coordinateSystem === 'string' ? args.coordinateSystem.toLowerCase() : 'screen';
+
+  if (coordinateSystem === 'screen' && frame.displayBounds) {
+    if (frame.displayBounds.x !== undefined) {
+      adjustedX -= frame.displayBounds.x;
+    }
+    if (frame.displayBounds.y !== undefined) {
+      adjustedY -= frame.displayBounds.y;
+    }
+  }
+
+  if (coordinateSystem === 'viewport' && (frame.scrollX !== undefined || frame.scrollY !== undefined)) {
+    adjustedX += frame.scrollX ?? 0;
+    adjustedY += frame.scrollY ?? 0;
+  }
+
+  if (coordinateSystem === 'window' && (frame.offsetX !== undefined || frame.offsetY !== undefined)) {
+    adjustedX += frame.offsetX ?? 0;
+    adjustedY += frame.offsetY ?? 0;
+  }
+
+  const xPercent = clamp(adjustedX / baseWidth);
+  const yPercent = clamp(adjustedY / baseHeight);
+
+  return { xPercent, yPercent };
+};
+
+export default resolveToolPreviewFrame;

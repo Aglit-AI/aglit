@@ -416,6 +416,70 @@ export class BrowserProfileService extends BaseProfileService<BrowserProfileReso
     return this.profiles.get(profileId) || null;
   }
 
+  public async upsertImportedProfile(
+    definition: {
+      id: string;
+      name?: string;
+      description?: string;
+      version?: number;
+      settings?: BrowserProfileSettingsDefinition;
+    },
+    options: {
+      targetId?: string;
+      nameOverride?: string;
+      importSource: NonNullable<BrowserProfile['importSource']>;
+    }
+  ): Promise<BrowserProfile> {
+    await this.ensureInitialized();
+
+    const targetId = options.targetId ?? definition.id;
+    if (!targetId) {
+      throw new Error('targetId is required to import a browser profile');
+    }
+
+    const existing = this.profiles.get(targetId) ?? null;
+    const now = new Date();
+
+    const definitionSettings = (definition.settings ?? {}) as BrowserProfileSettings;
+    const mergedSettings: BrowserProfileSettings = {
+      ...(existing?.settings || {}),
+      ...definitionSettings,
+    };
+
+    const normalizedSettings = this.normalizeSettings(mergedSettings, {
+      preserveReservedCategories: true,
+    });
+
+    const profile: BrowserProfile = {
+      id: targetId,
+      name:
+        options.nameOverride ??
+        definition.name ??
+        existing?.name ??
+        '[Imported] Browser Profile',
+      description: definition.description ?? existing?.description ?? '',
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      lastUsed: existing?.lastUsed,
+      isActive: existing?.isActive ?? false,
+      isDefault: true,
+      version: definition.version ?? existing?.version ?? 1,
+      settings: normalizedSettings,
+      usageStats: existing?.usageStats ?? {
+        totalSessions: 0,
+        completedSessions: 0,
+        activeSessions: 0,
+      },
+      importSource: options.importSource,
+    };
+
+    console.log(
+      `🛠️ [BrowserProfileService] Upserting imported profile ${targetId} with ${profile.settings.securitySettings?.allowedOrigins?.length ?? 0} allowed origins`
+    );
+    await this.saveProfile(profile);
+    return profile;
+  }
+
   public async listProfiles(): Promise<BrowserProfile[]> {
     await this.ensureInitialized();
     return Array.from(this.profiles.values()).sort(

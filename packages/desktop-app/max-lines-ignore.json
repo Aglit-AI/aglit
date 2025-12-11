@@ -6,6 +6,7 @@
   "api/src/remote-access-server.ts",
   "api/src/routers/agent-router.ts",
   "api/src/routers/system-router.ts",
+  "api/src/routers/remote-access-user-chat-router.ts",
   "api/src/services/agent/agent-management-service.ts",
   "api/src/services/core/browser/browser-service.ts",
   "api/src/services/core/browser/desktop-automation-browser-provider.ts",
@@ -32,5 +33,6 @@
   "src/pages/browser/BrowserPage.tsx",
   "src/pages/containers/ContainersPage.tsx",
   "src/pages/tools/ToolsCategoryPage.tsx",
-  "src/pages/RemoteChatPage.tsx"
+  "src/pages/RemoteChatPage.tsx",
+  "src/components/Sidebar.tsx"
 ]

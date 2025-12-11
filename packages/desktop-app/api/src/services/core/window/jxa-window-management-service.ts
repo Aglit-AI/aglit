@@ -239,15 +239,18 @@ export async function enumerateWindows(filter: WindowFilter = {}): Promise<Enume
 
 async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWindow[]> {
   const filterKey = JSON.stringify(filter ?? {});
-  const now = Date.now();
-  const cached = windowCache.get(filterKey);
-  if (cached && now - cached.timestamp < WINDOW_CACHE_TTL_MS) {
-    return cached.data;
-  }
+  const skipCache = Boolean(filter?.appId || filter?.appName);
+  if (!skipCache) {
+    const now = Date.now();
+    const cached = windowCache.get(filterKey);
+    if (cached && now - cached.timestamp < WINDOW_CACHE_TTL_MS) {
+      return cached.data;
+    }
 
-  const pending = pendingEnumerations.get(filterKey);
-  if (pending) {
-    return pending;
+    const pending = pendingEnumerations.get(filterKey);
+    if (pending) {
+      return pending;
+    }
   }
 
   const startTime = Date.now();
@@ -270,7 +273,9 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
       const execTime = performance.now() - execStart;
 
       const parsed = stdout.trim().length ? (JSON.parse(stdout) as EnumeratedWindow[]) : [];
-      windowCache.set(filterKey, { timestamp: Date.now(), data: parsed });
+      if (!skipCache) {
+        windowCache.set(filterKey, { timestamp: Date.now(), data: parsed });
+      }
       return parsed;
     } catch (error: any) {
       if (error?.code === 'ENOENT') {
@@ -284,17 +289,24 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
       }
       console.error('❌ [WindowManagementService] JXA enumeration failed:', error);
       const fallback = windowCache.get(filterKey);
-      if (fallback) {
-        console.warn('⚠️ [WindowManagementService] Using cached window metadata after failure');
-        return fallback.data;
+      if (!skipCache) {
+        const fallback = windowCache.get(filterKey);
+        if (fallback) {
+          console.warn('⚠️ [WindowManagementService] Using cached window metadata after failure');
+          return fallback.data;
+        }
       }
       throw error;
     } finally {
-      pendingEnumerations.delete(filterKey);
+      if (!skipCache) {
+        pendingEnumerations.delete(filterKey);
+      }
     }
   })();
 
-  pendingEnumerations.set(filterKey, enumerationPromise);
+  if (!skipCache) {
+    pendingEnumerations.set(filterKey, enumerationPromise);
+  }
   return enumerationPromise;
 }
 

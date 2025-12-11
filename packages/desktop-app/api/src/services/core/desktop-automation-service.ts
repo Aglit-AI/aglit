@@ -34,6 +34,7 @@ import {
 import { WindowRecordingService } from './window/window-recording-service';
 import { FileStorageManager } from './file-storage-manager';
 import { WindowManagementService } from './window';
+import { SCREEN_CAPTURE_WINDOW_NOT_FOUND_CODE } from './screen-capture-kit-worker';
 
 const execAsync = promisify(exec);
 
@@ -84,7 +85,7 @@ const DESKTOP_KEY_CODE_MAP: Record<DesktopKey, Partial<Record<AutomationMethod, 
 const escapeAppleScriptLiteral = (value: string): string =>
   value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 
-type DesktopStreamCaptureTarget =
+export type DesktopStreamCaptureTarget =
   | { type: 'display'; displayId: number | string }
   | {
       type: 'app';
@@ -237,6 +238,7 @@ export class DesktopService {
     }
   >();
   private static readonly MAX_CAPTURE_CACHE_ENTRIES = 8;
+  private static readonly MAX_CONSECUTIVE_CAPTURE_ERRORS = 3;
   private automation: IDesktopAutomation;
   private sessionHistory: Map<string, Map<string, DesktopSessionRecord>> = new Map(); // agentId -> Map<sessionId, record>
   private storageManager: FileStorageManager;
@@ -245,6 +247,7 @@ export class DesktopService {
   private readonly liveStreamControllerService: LiveStreamController | null;
   private readonly windowManagementService: WindowManagementService | null;
   private displayInfoCache: { displays: DisplayInfo[]; expiresAt: number } | null = null;
+  private readonly streamErrorCounts = new Map<string, number>();
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager = new FileStorageManager(),
     @inject('LiveStreamControllerService')
@@ -497,6 +500,15 @@ export class DesktopService {
         });
       }
     }
+  }
+
+  public getCaptureTarget(
+    agentId: string,
+    sessionId: string,
+    streamId: string
+  ): DesktopStreamCaptureTarget | undefined {
+    const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+    return this.desktopStreamCaptureTargets.get(key);
   }
 
   /**
@@ -782,6 +794,7 @@ export class DesktopService {
     this.desktopStreamLabels.delete(key);
     this.pausedDesktopStreams.delete(key);
     this.alwaysOnDesktopStreams.delete(key);
+    this.streamErrorCounts.delete(key);
     await this.stopDesktopCaptureForStream(key);
 
     console.log(`   ✅ Cleaned up state for ${streamId}`);
@@ -1571,33 +1584,75 @@ export class DesktopService {
       captureError = error;
       console.warn('⚠️  [DesktopService] Failed to capture live stream frame:', error);
       if (this.shouldStopStreamAfterError(error)) {
-        await this.stopDesktopStream(
-          params.agentId,
-          params.sessionId,
-          params.streamId,
-          'error',
-          params.label,
-          params.streamType
+        const recovered = await this.tryRecoverCaptureTarget({
+          ...params,
+          key,
+          captureTarget: target,
+        });
+        if (recovered) {
+          this.streamErrorCounts.delete(key);
+          scheduleNextRun();
+          return;
+        }
+        const consecutiveErrors = (this.streamErrorCounts.get(key) ?? 0) + 1;
+        this.streamErrorCounts.set(key, consecutiveErrors);
+        if (consecutiveErrors >= DesktopService.MAX_CONSECUTIVE_CAPTURE_ERRORS) {
+          await this.stopDesktopStream(
+            params.agentId,
+            params.sessionId,
+            params.streamId,
+            'error',
+            params.label,
+            params.streamType
+          );
+          this.streamErrorCounts.delete(key);
+          return;
+        }
+        console.warn(
+          `⚠️ [DesktopService] Capture error for stream ${params.streamId} (attempt ${consecutiveErrors}/${DesktopService.MAX_CONSECUTIVE_CAPTURE_ERRORS}). Will retry before forcing Chrome restart.`
         );
+        scheduleNextRun();
         return;
       }
     }
 
     if (!captureResult) {
       if (!captureError && this.shouldStopStreamAfterError('capture_returned_null')) {
-        await this.stopDesktopStream(
-          params.agentId,
-          params.sessionId,
-          params.streamId,
-          'error',
-          params.label,
-          params.streamType
+        const recovered = await this.tryRecoverCaptureTarget({
+          ...params,
+          key,
+          captureTarget: target,
+        });
+        if (recovered) {
+          this.streamErrorCounts.delete(key);
+          scheduleNextRun();
+          return;
+        }
+        const consecutiveErrors = (this.streamErrorCounts.get(key) ?? 0) + 1;
+        this.streamErrorCounts.set(key, consecutiveErrors);
+        if (consecutiveErrors >= DesktopService.MAX_CONSECUTIVE_CAPTURE_ERRORS) {
+          await this.stopDesktopStream(
+            params.agentId,
+            params.sessionId,
+            params.streamId,
+            'error',
+            params.label,
+            params.streamType
+          );
+          this.streamErrorCounts.delete(key);
+          return;
+        }
+        console.warn(
+          `⚠️ [DesktopService] Capture returned null for stream ${params.streamId} (attempt ${consecutiveErrors}/${DesktopService.MAX_CONSECUTIVE_CAPTURE_ERRORS}). Retrying without tearing down stream.`
         );
+        scheduleNextRun();
         return;
       }
       scheduleNextRun();
       return;
     }
+
+    this.streamErrorCounts.delete(key);
 
     if (!this.desktopStreamCaptureTargets.has(key)) {
       console.log(
@@ -1629,6 +1684,7 @@ export class DesktopService {
           params.label,
           params.streamType
         );
+        this.streamErrorCounts.delete(key);
         return;
       }
     }
@@ -1642,6 +1698,10 @@ export class DesktopService {
     }
     if (!error) {
       return false;
+    }
+    const code = typeof (error as any)?.code === 'string' ? (error as any).code : undefined;
+    if (code === SCREEN_CAPTURE_WINDOW_NOT_FOUND_CODE) {
+      return true;
     }
     const message =
       typeof (error as any)?.message === 'string'
@@ -1657,6 +1717,84 @@ export class DesktopService {
       /could not create image from window/i.test(message) ||
       /screencapture(?:[^A-Za-z]+)failed/i.test(message)
     );
+  }
+
+  private async tryRecoverCaptureTarget(params: {
+    agentId: string;
+    sessionId: string;
+    streamId: string;
+    streamType: 'desktop' | 'app';
+    label: string;
+    key: string;
+    captureTarget: DesktopStreamCaptureTarget;
+  }): Promise<boolean> {
+    const target = params.captureTarget;
+    if (target.type !== 'app') {
+      return false;
+    }
+    if (!this.windowManagementService) {
+      return false;
+    }
+
+    try {
+      const resolved = await this.windowManagementService.resolveWindow(
+        target.windowId,
+        target.appId
+      );
+      if (!resolved) {
+        return false;
+      }
+
+      const numericId =
+        typeof resolved.windowNumber === 'number'
+          ? resolved.windowNumber
+          : Number.parseInt(resolved.id ?? '', 10);
+      if (!Number.isFinite(numericId)) {
+        return false;
+      }
+
+      const newWindowId = String(Math.trunc(numericId));
+      const previousWindowId = String(target.windowId ?? '');
+
+      const bounds = resolved.bounds
+        ? {
+            x: resolved.bounds.x,
+            y: resolved.bounds.y,
+            width: resolved.bounds.width,
+            height: resolved.bounds.height,
+          }
+        : target.cachedWindowInfo?.bounds;
+
+      target.windowId = newWindowId;
+      target.cachedWindowInfo = {
+        ...(target.cachedWindowInfo ?? {}),
+        numericId,
+        bounds,
+        appName: resolved.appName ?? target.cachedWindowInfo?.appName ?? target.appName,
+        windowName:
+          resolved.title ??
+          target.cachedWindowInfo?.windowName ??
+          target.windowName ??
+          resolved.appName,
+        isOnScreen:
+          typeof resolved.isOnScreen === 'boolean'
+            ? resolved.isOnScreen
+            : target.cachedWindowInfo?.isOnScreen,
+        lastUpdated: Date.now(),
+      };
+      target.appName = target.cachedWindowInfo.appName ?? target.appName;
+      target.windowName = target.cachedWindowInfo.windowName ?? target.windowName;
+
+      this.desktopStreamCaptureTargets.set(params.key, target);
+
+      console.log(
+        `🔁 [DesktopService] Recovered capture target for stream ${params.streamId}: window ${previousWindowId || 'unknown'} → ${newWindowId}`
+      );
+      return true;
+    } catch (error) {
+      console.warn('⚠️ [DesktopService] Failed to recover capture target after error:', error);
+      return false;
+    }
   }
 
   private async stopDesktopCaptureForStream(key: string): Promise<void> {

@@ -77,19 +77,9 @@ export const DEFAULT_TERMINAL_ALLOWED_COMMANDS = [
   'env',
 ];
 
-export const DEFAULT_TERMINAL_ALLOWED_READ_DIRECTORIES = [
-  '${workspace}',
-  '${session}',
-  '${session_tools}',
-  '/tmp',
-];
+export const DEFAULT_TERMINAL_ALLOWED_READ_DIRECTORIES = ['${session}', '${session_tools}', '/tmp'];
 
-export const DEFAULT_TERMINAL_ALLOWED_WRITE_DIRECTORIES = [
-  '${workspace}',
-  '${session}',
-  '${session_tools}',
-  '/tmp',
-];
+export const DEFAULT_TERMINAL_ALLOWED_WRITE_DIRECTORIES = ['${session}', '${session_tools}', '/tmp'];
 
 export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfileDefinition[] = [
   {

@@ -13,6 +13,7 @@ import {
 import { Earth as Globe, Monitor, Terminal } from 'lucide-react';
 
 import { GradientButton } from '../../../../components/GradientButton';
+import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import api from '../../../../hooks/api';
 import { Agent } from '../../../../stores/agentStore';
 
@@ -67,10 +68,8 @@ export function AgentSecurity({
   // Guard clause for undefined agent
   if (!agent) {
     return (
-      <div className="flex-1 min-h-0 flex flex-col">
-        <div className="flex items-center justify-center py-16">
-          <div className="text-sm text-slate-400">No agent selected</div>
-        </div>
+      <div className="col-span-full rounded-2xl border border-slate-800/60 bg-slate-950/40 p-6 text-sm text-slate-400">
+        No agent selected. Choose an agent to adjust sandbox profiles.
       </div>
     );
   }
@@ -192,61 +191,54 @@ export function AgentSecurity({
 
   if (loading) {
     return (
-      <div className="flex-1 min-h-0 flex flex-col">
-        <div className="flex items-center justify-center py-16">
-          <div className="text-sm text-slate-400">Loading security profiles...</div>
-        </div>
+      <div className="col-span-full rounded-2xl border border-slate-800/60 bg-slate-950/40 p-6 text-sm text-slate-400">
+        Loading security profiles...
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="flex-1 min-h-0 flex flex-col">
-        <div className="flex items-center justify-center py-16">
-          <div className="text-center max-w-md">
-            <div className="text-sm font-medium text-red-400 mb-2">Error loading profiles</div>
-            <div className="text-xs text-slate-400 mb-4">{error}</div>
-            <GradientButton onClick={loadProfiles} variant="primary-light" size="sm">
-              Retry
-            </GradientButton>
-          </div>
+      <div className="col-span-full rounded-2xl border border-slate-800/60 bg-slate-950/40 p-6">
+        <div className="text-sm font-medium text-red-400 mb-2">Error loading profiles</div>
+        <div className="text-xs text-slate-400">{error}</div>
+        <div className="mt-4">
+          <GradientButton onClick={loadProfiles} variant="primary-light" size="sm">
+            Retry
+          </GradientButton>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
-      {/* Browser Profile Section */}
-      <div>
-        <div className="flex items-center gap-2 mb-3">
-          <Globe className="w-4 h-4 text-blue-500" />
-          <h3 className="text-sm font-semibold text-slate-100">Browser Profile</h3>
-        </div>
-        <p className="text-xs text-slate-400 mb-3">
-          Select which browser profile to use for web automation tasks
-        </p>
-        <select
-          value={resolvedBrowserProfileId}
-          onChange={e => handleBrowserProfileChange(e.target.value)}
-          className="w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none disabled:opacity-60"
-          disabled={disabled || browserProfiles.length === 0}
-        >
-          {browserProfiles.map(profile => (
-            <option key={profile.id} value={profile.id}>
-              {profile.name}
-              {profile.description ? ` • ${profile.description}` : ''}
-            </option>
-          ))}
-        </select>
-        {browserProfiles.length === 0 && (
-          <p className="text-xs text-slate-500 mt-2">
-            No browser profiles available. Create one in the Browser page.
-          </p>
-        )}
-        {selectedBrowserProfile && (
-          <div className="mt-3">
+    <>
+      <DetailSectionCard
+        title="Browser Profile"
+        description="Select which browser profile to use for web automation tasks."
+        titleIcon={<Globe className="w-4 h-4 text-blue-500" />}
+        className="h-full"
+      >
+        <div className="space-y-3">
+          <select
+            value={resolvedBrowserProfileId}
+            onChange={e => handleBrowserProfileChange(e.target.value)}
+            className="w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none disabled:opacity-60"
+            disabled={disabled || browserProfiles.length === 0}
+          >
+            {browserProfiles.map(profile => (
+              <option key={profile.id} value={profile.id}>
+                {profile.name}
+                {profile.description ? ` • ${profile.description}` : ''}
+              </option>
+            ))}
+          </select>
+          {browserProfiles.length === 0 && (
+            <p className="text-xs text-slate-500">
+              No browser profiles available. Create one in the Browser page.
+            </p>
+          )}
+          {selectedBrowserProfile && (
             <BrowserSecurityCard
               name={selectedBrowserProfile.name}
               description={selectedBrowserProfile.description}
@@ -254,85 +246,85 @@ export function AgentSecurity({
               variant="preview"
               showProfileTypePrefix={false}
             />
-          </div>
-        )}
-      </div>
-
-      {/* Terminal Profile Section */}
-      <div>
-        <div className="flex items-center gap-2 mb-3">
-          <Terminal className="w-4 h-4 text-green-500" />
-          <h3 className="text-sm font-semibold text-slate-100">Terminal Profile</h3>
+          )}
         </div>
-        <p className="text-xs text-slate-400 mb-3">
-          Select which terminal profile to use for command execution
-        </p>
-        <select
-          value={resolvedTerminalProfileId}
-          onChange={e => handleTerminalProfileChange(e.target.value)}
-          className="w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none disabled:opacity-60"
-          disabled={disabled || terminalProfiles.length === 0}
-        >
-          {terminalProfiles.map(profile => (
-            <option key={profile.id} value={profile.id}>
-              {profile.name}
-              {profile.description ? ` • ${profile.description}` : ''}
-            </option>
-          ))}
-        </select>
-        {terminalProfiles.length === 0 && (
-          <p className="text-xs text-slate-500 mt-2">
-            No terminal profiles available. Create one in the Terminal page.
-          </p>
-        )}
-        {selectedTerminalProfile && (
-          <div className="mt-3">
+      </DetailSectionCard>
+
+      <DetailSectionCard
+        title="Terminal Profile"
+        description="Select which terminal profile to use for command execution."
+        titleIcon={<Terminal className="w-4 h-4 text-green-500" />}
+        className="h-full"
+      >
+        <div className="space-y-3">
+          <select
+            value={resolvedTerminalProfileId}
+            onChange={e => handleTerminalProfileChange(e.target.value)}
+            className="w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none disabled:opacity-60"
+            disabled={disabled || terminalProfiles.length === 0}
+          >
+            {terminalProfiles.map(profile => (
+              <option key={profile.id} value={profile.id}>
+                {profile.name}
+                {profile.description ? ` • ${profile.description}` : ''}
+              </option>
+            ))}
+          </select>
+          {terminalProfiles.length === 0 && (
+            <p className="text-xs text-slate-500">
+              No terminal profiles available. Create one in the Terminal page.
+            </p>
+          )}
+          {selectedTerminalProfile && (
             <TerminalSecurityCard
               name={selectedTerminalProfile.name}
               description={selectedTerminalProfile.description}
               allowedCommands={selectedTerminalProfile.settings?.securitySettings?.allowedCommands}
-              allowedReadDirectories={selectedTerminalProfile.settings?.securitySettings?.allowedReadDirectories}
-              allowedWriteDirectories={selectedTerminalProfile.settings?.securitySettings?.allowedWriteDirectories}
+              allowedReadDirectories={
+                selectedTerminalProfile.settings?.securitySettings?.allowedReadDirectories
+              }
+              allowedWriteDirectories={
+                selectedTerminalProfile.settings?.securitySettings?.allowedWriteDirectories
+              }
               variant="preview"
               showProfileTypePrefix={false}
             />
-          </div>
-        )}
-      </div>
-
-      {/* Desktop & App Access Section */}
-      <div>
-        <div className="flex items-center gap-2 mb-3">
-          <Monitor className="w-4 h-4 text-indigo-400" />
-          <h3 className="text-sm font-semibold text-slate-100">Desktop App Profile</h3>
+          )}
         </div>
-        <p className="text-xs text-slate-400 mb-3">
-          Choose which desktop/app profile this agent uses. Profiles control the bundle IDs the
-          computer agent can automate. Include <code className="text-slate-200">desktop</code> in a
-          profile to allow clicks on the raw desktop surface (outside of app windows).
-        </p>
+      </DetailSectionCard>
 
-        <select
-          value={desktopAppProfiles.length > 0 ? resolvedDesktopAppProfileId : ''}
-          onChange={event => handleDesktopAppProfileChange(event.target.value)}
-          className="w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none disabled:opacity-60"
-          disabled={disabled || desktopAppProfiles.length === 0}
-        >
-          {desktopAppProfiles.map(profile => (
-            <option key={profile.id} value={profile.id}>
-              {profile.name}
-              {profile.description ? ` • ${profile.description}` : ''}
-            </option>
-          ))}
-        </select>
-        {desktopAppProfiles.length === 0 && (
-          <p className="text-xs text-slate-500 mt-2">
-            No desktop/app profiles available yet. Agents will fall back to the default &ldquo;All
-            Apps & Desktop Access&rdquo; profile.
-          </p>
-        )}
-        {selectedDesktopAppProfile && (
-          <div className="mt-3">
+      <DetailSectionCard
+        title="Desktop & Apps"
+        description="Choose which desktop/app profile this agent uses. Profiles control the bundle IDs the computer agent can automate."
+        titleIcon={<Monitor className="w-4 h-4 text-indigo-400" />}
+        className="h-full"
+      >
+        <div className="text-xs text-slate-400 mb-3">
+          Include <code className="text-slate-200">desktop</code> in a profile to allow clicks on
+          the raw desktop surface (outside of app windows).
+        </div>
+
+        <div className="space-y-3">
+          <select
+            value={desktopAppProfiles.length > 0 ? resolvedDesktopAppProfileId : ''}
+            onChange={event => handleDesktopAppProfileChange(event.target.value)}
+            className="w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none disabled:opacity-60"
+            disabled={disabled || desktopAppProfiles.length === 0}
+          >
+            {desktopAppProfiles.map(profile => (
+              <option key={profile.id} value={profile.id}>
+                {profile.name}
+                {profile.description ? ` • ${profile.description}` : ''}
+              </option>
+            ))}
+          </select>
+          {desktopAppProfiles.length === 0 && (
+            <p className="text-xs text-slate-500">
+              No desktop/app profiles available yet. Agents will fall back to the default
+              &ldquo;All Apps & Desktop Access&rdquo; profile.
+            </p>
+          )}
+          {selectedDesktopAppProfile && (
             <DesktopAppSecurityCard
               name={selectedDesktopAppProfile.name}
               description={selectedDesktopAppProfile.description}
@@ -340,9 +332,9 @@ export function AgentSecurity({
               variant="preview"
               showProfileTypePrefix={false}
             />
-          </div>
-        )}
-      </div>
-    </div>
+          )}
+        </div>
+      </DetailSectionCard>
+    </>
   );
 }

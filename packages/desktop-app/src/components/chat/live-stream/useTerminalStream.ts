@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { getApiUrl, getRemoteSessionId } from '../../../config/api';
+import {
+  getApiUrl,
+  getRemoteSessionId,
+  getRemoteSessionToken,
+  getRemoteUserAuthHeaders,
+} from '../../../config/api';
 import api from '../../../hooks/api';
 import {
   decryptPayloadForSession,
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
 } from '../../../utils/requestEncryption';
+import { getSigningHeaders } from '../../../utils/requestSigning';
 
 /** Internal status for SSE connection state */
 type InternalStreamStatus = 'connecting' | 'live' | 'replay' | 'ended' | 'error';
@@ -35,6 +41,8 @@ interface UseTerminalStreamResult {
 
 const USER_MESSAGE_FLUSH_DELAY = 1300;
 const USER_MESSAGE_MAX_CHARS = 2000;
+const INITIAL_RECONNECT_DELAY_MS = 500;
+const MAX_RECONNECT_DELAY_MS = 5000;
 
 type PendingUserInputBuffer = {
   buffer: string;
@@ -213,9 +221,11 @@ export function useTerminalStream({
   const [lastChunkRevision, setLastChunkRevision] = useState(0);
 
   // Refs for SSE connection management
-  const eventSourceRef = useRef<EventSource | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const contentRef = useRef<string>('');
   const isFirstMessageRef = useRef<boolean>(true);
+  const reconnectAttemptRef = useRef(0);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Connect to terminal SSE stream
   useEffect(() => {
@@ -223,81 +233,254 @@ export function useTerminalStream({
       return;
     }
 
-    // Reset state for new connection
-    isFirstMessageRef.current = true;
-    setStatus('connecting');
+    let cancelled = false;
+    let receivedTerminalEnd = false;
 
-    // Build SSE URL
-    const baseUrl = getApiUrl(
-      `/terminal/sessions/${encodeURIComponent(resolvedTerminalSessionId)}/stream`
-    );
-    // Use & if URL already has query params, otherwise use ?
-    const separator = baseUrl.includes('?') ? '&' : '?';
-    const url = sessionId
-      ? `${baseUrl}${separator}sessionId=${encodeURIComponent(sessionId)}`
-      : baseUrl;
+    const clearReconnectTimer = () => {
+      if (reconnectTimerRef.current !== null) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+    };
 
-    console.log('[useTerminalStream] Connecting to SSE:', url);
+    const scheduleReconnect = () => {
+      if (cancelled || receivedTerminalEnd) {
+        return;
+      }
+      const attempt = reconnectAttemptRef.current;
+      const delay = Math.min(
+        MAX_RECONNECT_DELAY_MS,
+        INITIAL_RECONNECT_DELAY_MS * Math.pow(2, attempt)
+      );
+      reconnectAttemptRef.current = attempt + 1;
+      clearReconnectTimer();
+      reconnectTimerRef.current = setTimeout(() => {
+        reconnectTimerRef.current = null;
+        if (!cancelled && !receivedTerminalEnd) {
+          startConnection();
+        }
+      }, delay);
+    };
 
-    const eventSource = new EventSource(url, { withCredentials: true });
-    eventSourceRef.current = eventSource;
+    const startConnection = () => {
+      if (cancelled) {
+        return;
+      }
 
-    eventSource.onmessage = event => {
-      const sessionEncryptionId = getRemoteSessionId();
-      void (async () => {
+      // Reset state for fresh connection
+      isFirstMessageRef.current = true;
+      setStatus('connecting');
+
+      // Build SSE URL
+      const baseUrl = getApiUrl(
+        `/terminal/sessions/${encodeURIComponent(resolvedTerminalSessionId)}/stream`
+      );
+      const query = new URLSearchParams();
+      if (sessionId) {
+        query.set('sessionId', sessionId);
+      }
+      if (resolvedAgentId) {
+        query.set('agentId', resolvedAgentId);
+      }
+      const separator = baseUrl.includes('?') ? '&' : '?';
+      const url = query.size > 0 ? `${baseUrl}${separator}${query.toString()}` : baseUrl;
+
+      console.log('[useTerminalStream] Connecting to SSE:', url);
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      const connect = async () => {
         try {
-          let parsed: any = JSON.parse(event.data);
-          if (sessionEncryptionId && isEncryptedEnvelope(parsed)) {
-            parsed = await decryptPayloadForSession(
-              sessionEncryptionId,
-              parsed as EncryptedPayloadEnvelope
-            );
+          const headers: Record<string, string> = {
+            Accept: 'text/event-stream',
+            ...getRemoteUserAuthHeaders(),
+          };
+          const remoteSessionToken = getRemoteSessionToken();
+          if (remoteSessionToken) {
+            headers['X-Aglit-Remote-Session'] = remoteSessionToken;
           }
-
-          if (!parsed || typeof parsed !== 'object') {
-            console.warn('[useTerminalStream] Ignoring non-object SSE payload');
-            return;
-          }
-
-          if (parsed.type === 'status') {
-            setStatus(parsed.status === 'live' ? 'live' : 'replay');
-            console.log('[useTerminalStream] Status:', parsed.status);
-          } else if (parsed.type === 'output') {
-            const chunk = parsed.content ?? '';
-            if (chunk.length > 0) {
-              if (isFirstMessageRef.current) {
-                contentRef.current = chunk;
-                setContent(chunk);
-                isFirstMessageRef.current = false;
-              } else {
-                contentRef.current += chunk;
-                setContent(contentRef.current);
+          const remoteSessionId = getRemoteSessionId();
+          if (remoteSessionId) {
+            try {
+              const signingHeaders = await getSigningHeaders(remoteSessionId, {});
+              if (signingHeaders) {
+                headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+                headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
               }
-              setLastChunk(chunk);
-              setLastChunkRevision(prev => prev + 1);
+            } catch (signingError) {
+              console.warn('[useTerminalStream] Failed to sign SSE request:', signingError);
             }
-          } else if (parsed.type === 'ended') {
-            setStatus('ended');
-            console.log('[useTerminalStream] Stream ended:', parsed.reason);
+            headers['X-Aglit-Encrypted'] = '1';
+          }
+
+          const response = await fetch(url, {
+            method: 'GET',
+            headers,
+            credentials: 'include',
+            signal: controller.signal,
+          });
+
+          if (!response.ok || !response.body) {
+            if (response.status === 404) {
+              receivedTerminalEnd = true;
+              setStatus('ended');
+            }
+            throw new Error(`SSE connection failed (${response.status})`);
+          }
+
+          reconnectAttemptRef.current = 0;
+
+          const encryptedStream = response.headers.get('x-aglit-encrypted') === '1';
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+
+          const processSegment = async (segment: string) => {
+            const dataLines = segment
+              .split('\n')
+              .filter(line => line.startsWith('data:'))
+              .map(line => line.slice(5).trimStart());
+            if (dataLines.length === 0) {
+              return;
+            }
+            const raw = dataLines.join('\n');
+            if (!raw) {
+              return;
+            }
+
+            try {
+              const sessionEncryptionId = getRemoteSessionId();
+              let parsed: any = JSON.parse(raw);
+              if (encryptedStream) {
+                if (!sessionEncryptionId) {
+                  console.warn('[useTerminalStream] Missing session key for encrypted SSE payload');
+                  return;
+                }
+                if (!isEncryptedEnvelope(parsed)) {
+                  console.warn('[useTerminalStream] Expected encrypted SSE payload');
+                  return;
+                }
+                parsed = await decryptPayloadForSession(
+                  sessionEncryptionId,
+                  parsed as EncryptedPayloadEnvelope
+                );
+              } else if (sessionEncryptionId && isEncryptedEnvelope(parsed)) {
+                parsed = await decryptPayloadForSession(
+                  sessionEncryptionId,
+                  parsed as EncryptedPayloadEnvelope
+                );
+              }
+
+              if (!parsed || typeof parsed !== 'object') {
+                console.warn('[useTerminalStream] Ignoring non-object SSE payload');
+                return;
+              }
+
+              if (parsed.type === 'status') {
+                setStatus(parsed.status === 'live' ? 'live' : 'replay');
+                return;
+              }
+
+              if (parsed.type === 'user_input' && hideUserActionsFromAgent) {
+                return;
+              }
+
+              if (parsed.type === 'ended' || parsed.ended === true) {
+                receivedTerminalEnd = true;
+                setStatus('ended');
+                console.log('[useTerminalStream] Stream ended:', parsed.reason);
+                return;
+              }
+
+              if (parsed.status === 'error') {
+                console.error('[useTerminalStream] Stream reported error:', parsed.error);
+                setStatus('error');
+                return;
+              }
+
+              const isReplay = parsed.replay === true;
+              if (isReplay) {
+                const replayContent = typeof parsed.data === 'string' ? parsed.data : '';
+                setContent(replayContent);
+                contentRef.current = replayContent;
+                setLastChunk(null);
+                setLastChunkRevision(prev => prev + 1);
+                return;
+              }
+
+              if (parsed.type === 'output') {
+                const chunk = parsed.content ?? parsed.data ?? '';
+                if (chunk.length > 0) {
+                  if (isFirstMessageRef.current) {
+                    contentRef.current = chunk;
+                    setContent(chunk);
+                    isFirstMessageRef.current = false;
+                  } else {
+                    contentRef.current += chunk;
+                    setContent(contentRef.current);
+                  }
+                  setLastChunk(chunk);
+                  setLastChunkRevision(prev => prev + 1);
+                  setStatus('live');
+                }
+              }
+            } catch (error) {
+              console.warn('[useTerminalStream] Failed to parse SSE message:', error);
+            }
+          };
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) {
+              break;
+            }
+            buffer += decoder.decode(value, { stream: true });
+            const segments = buffer.split('\n\n');
+            buffer = segments.pop() || '';
+            for (const segment of segments) {
+              if (!segment.trim()) {
+                continue;
+              }
+              await processSegment(segment);
+            }
+          }
+
+          if (buffer.trim().length > 0) {
+            await processSegment(buffer);
           }
         } catch (error) {
-          console.warn('[useTerminalStream] Failed to parse SSE message:', error);
+          if ((error as any)?.name !== 'AbortError') {
+            console.warn('[useTerminalStream] SSE error:', error);
+            setStatus('error');
+          }
+        } finally {
+          if (abortControllerRef.current === controller) {
+            abortControllerRef.current = null;
+          }
+
+          if (!cancelled && !receivedTerminalEnd) {
+            scheduleReconnect();
+          }
         }
-      })();
+      };
+
+      void connect();
     };
 
-    eventSource.onerror = error => {
-      console.warn('[useTerminalStream] SSE error:', error);
-      setStatus('error');
-      eventSource.close();
-    };
+    startConnection();
 
     return () => {
-      console.log('[useTerminalStream] Closing SSE connection');
-      eventSource.close();
-      eventSourceRef.current = null;
+      cancelled = true;
+      receivedTerminalEnd = true;
+      clearReconnectTimer();
+      const controller = abortControllerRef.current;
+      if (controller) {
+        controller.abort();
+        abortControllerRef.current = null;
+      }
     };
-  }, [enabled, resolvedTerminalSessionId, sessionId]);
+  }, [enabled, resolvedTerminalSessionId, sessionId, resolvedAgentId, hideUserActionsFromAgent]);
 
   // Update content ref when content changes
   useEffect(() => {
