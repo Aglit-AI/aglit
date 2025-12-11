@@ -1,0 +1,171 @@
+/**
+ * Integration tests for the Root Agent hero example phrases.
+ *
+ * Run with:
+ *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/agent/system/tests/root-agent.test.ts --runInBand
+ */
+
+import { ROOT_AGENT_EXAMPLE_PHRASES, ROOT_AGENT_ID } from '../root-agent';
+
+const SERVER_PORT = process.env.SERVER_PORT || '49117';
+const SERVER_URL = `http://localhost:${SERVER_PORT}`;
+
+interface ExecuteToolOptions {
+  sessionId?: string;
+}
+
+interface ToolExecutionResult {
+  success: boolean;
+  response: string;
+  error?: string;
+  rawResult?: any;
+  sessionId?: string;
+}
+
+const HERO_PHRASES = ROOT_AGENT_EXAMPLE_PHRASES.filter(phrase =>
+  phrase.tags?.includes('hero')
+);
+
+jest.setTimeout(180000);
+
+describe('Root Agent hero example phrases', () => {
+  let serverAvailable = false;
+
+  beforeAll(async () => {
+    serverAvailable = await checkServerHealth();
+    if (!serverAvailable) {
+      console.log('⚠️ Dev server not reachable - hero flow tests will be skipped.');
+      console.log('   Start the desktop app with: pnpm run dev');
+    }
+  }, 20000);
+
+  if (HERO_PHRASES.length === 0) {
+    it('should have at least one hero phrase defined', () => {
+      throw new Error('No hero example phrases found for root agent');
+    });
+    return;
+  }
+
+  HERO_PHRASES.forEach((heroPhrase, index) => {
+    const title = truncatePhrase(heroPhrase.phrase);
+
+    it(
+      `[Hero ${index + 1}] ${title}`,
+      async () => {
+        if (!serverAvailable) {
+          console.log(`⏭️ Skipping hero flow "${title}" - server unavailable`);
+          return;
+        }
+
+        const result = await executeToolAPI(
+          'p1_system_create_chat',
+          {
+            initial_text: heroPhrase.phrase,
+            enable_agent_mode: true,
+            context: `Hero example phrase ${index + 1} (${title})`,
+            x_aglit_ai_tool_reason: `Hero flow: ${title}`,
+            __userInitiated: true,
+          },
+          ROOT_AGENT_ID
+        );
+
+        if (!result.success) {
+          console.log(
+            `❌ Hero flow "${title}" failed: ${result.error ?? result.response}`
+          );
+        }
+
+        expect(result.success).toBe(true);
+        const returnedSessionId =
+          (result.rawResult?._meta?.sessionId as string | undefined) || result.sessionId;
+        expect(returnedSessionId).toBeTruthy();
+        console.log(`   🧠 Session for "${title}" => ${returnedSessionId}`);
+      },
+      180000
+    );
+  });
+});
+
+async function executeToolAPI(
+  toolName: string,
+  args: Record<string, any>,
+  agentId: string,
+  options?: ExecuteToolOptions
+): Promise<ToolExecutionResult> {
+  const sessionId = options?.sessionId ?? `hero-session-${Date.now()}`;
+
+  try {
+    const response = await fetch(`${SERVER_URL}/agents/${agentId}/tools/execute`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        params: {
+          name: toolName,
+          arguments: args,
+        },
+        _meta: {
+          sessionId,
+        },
+      }),
+    });
+
+    if (!response.ok) {
+      const text = await response.text();
+      return { success: false, response: '', error: `HTTP ${response.status}: ${text}` };
+    }
+
+    const payload = await response.json();
+
+    if (payload.error) {
+      return {
+        success: false,
+        response: '',
+        error: payload.error.message || JSON.stringify(payload.error),
+      };
+    }
+
+    const toolResult = payload?.result ?? payload;
+    const content = toolResult?.content;
+    let text = '';
+
+    if (Array.isArray(content)) {
+      text = content
+        .filter((chunk: any) => chunk?.type === 'text' && typeof chunk?.text === 'string')
+        .map((chunk: any) => chunk.text)
+        .join('\n');
+    } else if (typeof toolResult?.text === 'string') {
+      text = toolResult.text;
+    } else if (typeof content === 'string') {
+      text = content;
+    }
+
+    const isError = toolResult?.isError === true;
+    const returnedSessionId: string | undefined =
+      (toolResult?._meta?.sessionId as string | undefined) ?? sessionId;
+
+    return {
+      success: !isError,
+      response: text,
+      error: isError ? text : undefined,
+      rawResult: toolResult,
+      sessionId: returnedSessionId,
+    };
+  } catch (error: any) {
+    return { success: false, response: '', error: error.message };
+  }
+}
+
+async function checkServerHealth(): Promise<boolean> {
+  try {
+    const response = await fetch(`${SERVER_URL}/health`, { method: 'GET' });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+function truncatePhrase(phrase: string, maxLength = 80): string {
+  return phrase.length > maxLength ? `${phrase.slice(0, maxLength - 1)}…` : phrase;
+}

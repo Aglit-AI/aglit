@@ -14,7 +14,7 @@
  *   - macOS host with Blender installed in /Applications
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js tests/integration/gemini-blender-open-recent.test.ts --runInBand
+ *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tests/gemini-blender-open-recent.test.ts --runInBand
  */
 
 import * as fs from 'fs';
@@ -25,15 +25,31 @@ const SERVER_PORT = process.env.SERVER_PORT || '49117';
 const SERVER_URL = `http://localhost:${SERVER_PORT}`;
 const GEMINI_MODEL = 'gemini-2.5-flash';
 const TEST_AGENT_ID = 'test-gemini-blender';
+const providerFilterEnv =
+  process.env.DESKTOP_TEST_PROVIDERS ||
+  process.env.GEMINI_DESKTOP_PROVIDERS ||
+  process.env.TEST_PROVIDERS ||
+  process.env.PROVIDERS;
+const providerFilter = providerFilterEnv
+  ?.split(',')
+  .map(value => value.trim().toLowerCase())
+  .filter(Boolean);
+const shouldSkipForProviderFilter =
+  providerFilter && providerFilter.length > 0 ? !providerFilter.includes('gemini') : false;
+if (shouldSkipForProviderFilter) {
+  console.log(
+    `⏭️ Skipping Gemini Blender test because provider filter excludes gemini (filter=${providerFilterEnv})`
+  );
+}
+const describeGemini = shouldSkipForProviderFilter ? describe.skip : describe;
 
 const REQUIRED_TOOL_SEQUENCE = [
   'p1_desktop_open',
   'p1_desktop_view',
-  'p1_file_image_analyze',
   'p1_desktop_click',
   'p1_desktop_view',
-  'p1_file_image_analyze',
   'p1_desktop_click',
+  'p1_system_finalize_message',
 ] as const;
 
 const DESKTOP_TOOLS = [
@@ -42,17 +58,18 @@ const DESKTOP_TOOLS = [
   'p1_desktop_click',
   'p1_desktop_view',
   'p1_desktop_get_displays',
-  'p1_file_image_analyze',
+  'p1_system_finalize_message',
 ] as const;
 
 const OPEN_RECENT_INSTRUCTIONS = [
-  'Open the most recent Blender file using ONLY desktop tools. Follow this exact order no matter what:',
+  'Open the most recent Blender file using ONLY desktop tools. Follow this exact order and rely on the vision metadata bundled with each p1_desktop_view response—do NOT call p1_file_image_analyze.',
   '1. Call p1_desktop_open (bundle org.blenderfoundation.blender, appName Blender) and wait for launch.',
-  '2. Run p1_desktop_view to capture the File menu and immediately feed the resulting screenshot into p1_file_image_analyze asking for precise x,y coordinates for File ▸ Open Recent (mention the screenshot path you analyzed).',
-  '3. Use p1_desktop_click at those coordinates to open File ▸ Open Recent.',
-  '4. Run p1_desktop_view again to capture the recents menu, then call p1_file_image_analyze on that screenshot to pick a recent file entry and report the coordinates.',
-  '5. Use p1_desktop_click on that recent file entry.',
-  'Always narrate each action briefly and continue through the list even if an earlier step fails. Call out when image analysis is used and the screenshot that was analyzed.',
+  '2. Use p1_desktop_view to capture the File menu. Read the first entry in `result.windows`, inspect `vision.indexPath` / `vision.indexUri` (the JSON index) via a terminal tool to find File ▸ Open Recent. Compute window-relative coordinates and convert them to screen coordinates using the provided bounds.',
+  '3. Use p1_desktop_click with those coordinates and the exact `windowId` from the p1_desktop_view response.',
+  '4. Run p1_desktop_view again to capture the recents menu and pick the top entry using the JSON pointed to by `vision.indexPath`. Never call p1_file_image_analyze.',
+  '5. Use p1_desktop_click on that recent file entry (again referencing the correct windowId).',
+  '6. Finish by calling p1_system_finalize_message summarizing which recent file was opened and whether the workflow succeeded.',
+  'Narrate each action briefly, continue even if a tool fails, but never introduce extra provider/tool calls.',
 ].join('\n');
 
 interface ToolExecution {
@@ -120,9 +137,8 @@ async function ensureTestAgent(): Promise<boolean> {
       'Even if a tool fails (e.g., Blender is closed or permissions are missing) you must continue to the next step,',
       'describe what happened, and never skip or reorder the requested tooling sequence.',
       'When a user asks to open Blender, you MUST use p1_desktop_open, p1_desktop_view,',
-      'p1_file_image_analyze, p1_desktop_click, p1_desktop_view, p1_file_image_analyze,',
-      'and p1_desktop_click again—exactly in that order.',
-      'Always mention when you request coordinates from image analysis (and which screenshot you analyzed) so reviewers can verify the reasoning.',
+      'p1_desktop_click, p1_desktop_view, p1_desktop_click, and finally p1_system_finalize_message—exactly in that order.',
+      'Each p1_desktop_view response includes `windows` with a pointer to the JSON index file. Use that JSON data (read it with terminal tools) to find menu entries, compute coordinates yourself, and always include the corresponding `windowId` in every p1_desktop_click call. Do not call p1_file_image_analyze.',
     ].join(' '),
     hidden: true,
     toolIds: DESKTOP_TOOLS,
@@ -359,7 +375,7 @@ function blenderIsInstalled(): boolean {
   return possiblePaths.some(path => fs.existsSync(path));
 }
 
-describe('Gemini Blender Recent File Workflow', () => {
+describeGemini('Gemini Blender Recent File Workflow', () => {
   jest.setTimeout(180000);
 
   let serverAvailable = false;
@@ -409,6 +425,7 @@ describe('Gemini Blender Recent File Workflow', () => {
       const createResult = await executeToolAPI('p1_system_create_chat', {
         initial_text: OPEN_RECENT_INSTRUCTIONS,
         enable_agent_mode: true,
+        __userInitiated: true,
       });
 
       if (!createResult.success) {
@@ -490,7 +507,100 @@ describe('Gemini Blender Recent File Workflow', () => {
       }
 
       expect(orderSatisfied).toBe(true);
+
+      const viewLog = loadToolResultFromConversation(conversationPath, 'p1_desktop_view');
+      expect(viewLog).toBeTruthy();
+      expect(viewLog?.json).toBeTruthy();
+      const firstWindow = viewLog?.json?.windows?.[0];
+      expect(firstWindow).toBeTruthy();
+      const visionMeta = firstWindow?.vision;
+      expect(visionMeta).toBeTruthy();
+      const indexPath = visionMeta?.indexPath as string | undefined;
+      expect(typeof indexPath).toBe('string');
+      if (indexPath) {
+        const exists = fs.existsSync(indexPath);
+        expect(exists).toBe(true);
+        if (exists) {
+          const rawIndex = fs.readFileSync(indexPath, 'utf-8');
+          let indexData: any;
+          try {
+            indexData = JSON.parse(rawIndex);
+          } catch (error) {
+            console.log(`❌ Failed to parse vision index at ${indexPath}:`, error);
+            throw error;
+          }
+          expect(indexData).toBeTruthy();
+          expect(Array.isArray(indexData.elements)).toBe(true);
+          expect(indexData.elements.length).toBeGreaterThan(0);
+          expect(indexData.analysisSummary?.status).toBe('complete');
+          const firstElement = indexData.elements[0];
+          expect(firstElement).toBeTruthy();
+          expect(typeof firstElement?.bbox?.x).toBe('number');
+          expect(typeof firstElement?.bbox?.y).toBe('number');
+          expect(typeof firstElement?.bbox?.width).toBe('number');
+          expect(typeof firstElement?.bbox?.height).toBe('number');
+        }
+      }
     },
     180000
   );
 });
+
+function loadToolResultFromConversation(conversationPath: string, toolName: string): {
+  text: string;
+  json?: any;
+} | null {
+  if (!conversationPath || !fs.existsSync(conversationPath)) {
+    return null;
+  }
+
+  const lines = fs
+    .readFileSync(conversationPath, 'utf-8')
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean);
+
+  for (const line of lines) {
+    try {
+      const entry = JSON.parse(line);
+      if (entry?.role !== 'tool' || entry?.tool_name !== toolName) {
+        continue;
+      }
+      const text = extractTextFromToolContent(entry.content);
+      if (!text) {
+        continue;
+      }
+      let json: any;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = undefined;
+      }
+      return { text, json };
+    } catch {
+      continue;
+    }
+  }
+
+  return null;
+}
+
+function extractTextFromToolContent(content: any): string | null {
+  if (!content) {
+    return null;
+  }
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (Array.isArray(content)) {
+    for (const chunk of content) {
+      if (chunk && typeof chunk.text === 'string') {
+        return chunk.text;
+      }
+    }
+  }
+  if (typeof content === 'object' && typeof content.text === 'string') {
+    return content.text;
+  }
+  return null;
+}

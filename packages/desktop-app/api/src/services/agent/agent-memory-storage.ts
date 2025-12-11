@@ -8,6 +8,12 @@ const MEMORY_DIR_NAME = 'agents';
 const MEMORY_FILE_NAME = 'memories.json';
 export const MEMORY_BYTE_LIMIT = 5 * 1024;
 
+export interface AgentMemoriesData {
+  text: string | null;
+  updatedAt: string | null;
+  sizeBytes: number;
+}
+
 function getAgentMemoryDir(agentId: string): string {
   const agentDir = path.join(PathManager.getUserDataPath(), MEMORY_DIR_NAME, agentId);
   try {
@@ -38,6 +44,29 @@ export async function readAgentMemories(agentId: string): Promise<string | null>
     return null;
   } catch (error) {
     console.warn(`⚠️ [AgentMemoryStorage] Failed to read memories for ${agentId}:`, error);
+    return null;
+  }
+}
+
+export async function readAgentMemoriesWithMetadata(
+  agentId: string
+): Promise<AgentMemoriesData | null> {
+  try {
+    const filePath = getMemoryFilePath(agentId);
+    if (!fs.existsSync(filePath)) {
+      return null;
+    }
+    const raw = await fsPromises.readFile(filePath, 'utf-8');
+    const data = JSON.parse(raw);
+    const text = typeof data?.text === 'string' ? data.text : null;
+    const updatedAt = typeof data?.updatedAt === 'string' ? data.updatedAt : null;
+    return {
+      text,
+      updatedAt,
+      sizeBytes: Buffer.byteLength(text ?? '', 'utf8'),
+    };
+  } catch (error) {
+    console.warn(`⚠️ [AgentMemoryStorage] Failed to read memories metadata for ${agentId}:`, error);
     return null;
   }
 }

@@ -58,3 +58,18 @@ export const isDesktopVisualInteractionTool = (toolId: string): boolean => {
 };
 
 export const VISUAL_TOOL_IDS = VISUAL_DESKTOP_TOOL_IDS;
+
+export const resolveToolExecutionKey = (
+  execution: ToolExecutionRecord,
+  fallback: string
+): string => {
+  if (execution && typeof execution.id === 'string' && execution.id.trim().length > 0) {
+    return execution.id.trim();
+  }
+  const timestampSource =
+    typeof execution?.timestamp === 'string' || execution?.timestamp instanceof Date
+      ? new Date(execution.timestamp).getTime()
+      : Date.now();
+  const toolName = execution?.toolName || 'tool';
+  return `${fallback}-${toolName}-${timestampSource}`;
+};

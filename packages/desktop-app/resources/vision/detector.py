@@ -14,7 +14,9 @@ import argparse
 import json
 import math
 import os
+import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,6 +40,12 @@ except Exception:  # pragma: no cover
 
 
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parent / 'models' / 'yolov8n.pt'
+MAC_VISION_SCRIPT = Path(__file__).resolve().parent / 'macos_ocr.swift'
+MAC_VISION_BINARY = Path(os.path.join(os.path.expanduser('~'), '.aglit-ai', 'vision', 'bin', 'macos-ocr'))
+
+
+def build_swift_env() -> Dict[str, str]:
+    return os.environ.copy()
 
 
 @dataclass
@@ -127,7 +135,112 @@ def run_detector(detector: Any, image_path: str, conf: float) -> List[Detection]
     return detections
 
 
-def run_ocr(reader: Any, image_path: str) -> List[Dict[str, Any]]:
+def normalize_language(lang: str) -> str:
+    lang = (lang or '').strip()
+    if not lang:
+        return 'en-US'
+    if ',' in lang:
+        return lang
+    if '-' in lang:
+        return lang
+    if len(lang) == 2:
+        lower = lang.lower()
+        region = 'US' if lower == 'en' else lower.upper()
+        return f'{lower}-{region}'
+    return lang
+
+
+def ensure_macos_ocr_binary() -> Optional[Path]:
+    if sys.platform != 'darwin':
+        return None
+    if not MAC_VISION_SCRIPT.exists():
+        return None
+    return None
+
+
+def run_macos_vision_ocr(image_path: str, lang: str) -> Optional[List[Dict[str, Any]]]:
+    if sys.platform != 'darwin':
+        return None
+    if not MAC_VISION_SCRIPT.exists():
+        return None
+
+    normalized_lang = normalize_language(lang)
+    binary_path = ensure_macos_ocr_binary()
+    if binary_path is not None and not binary_path.exists():
+        binary_path = None
+
+    module_cache_dir = Path(tempfile.gettempdir()) / 'aglit-swift-module-cache'
+    module_cache_dir.mkdir(parents=True, exist_ok=True)
+
+    env = build_swift_env()
+    env.setdefault('CLANG_MODULE_CACHE_PATH', str(module_cache_dir))
+    env.setdefault('SWIFT_MODULECACHE_PATH', str(module_cache_dir))
+
+    command_variants: List[List[str]] = []
+    if binary_path is not None:
+        command_variants.append([str(binary_path), '-module-cache-path', str(module_cache_dir)])
+    command_variants.append(['xcrun', 'swift', str(MAC_VISION_SCRIPT), '-module-cache-path', str(module_cache_dir)])
+
+    last_error: Optional[BaseException] = None
+    result = None
+    for base_cmd in command_variants:
+        cmd = [*base_cmd, '--image', image_path, '--lang', normalized_lang]
+        try:
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=90,
+                env=env,
+            )
+            last_error = None
+            break
+        except FileNotFoundError as exc:
+            last_error = exc
+        except subprocess.SubprocessError as exc:
+            detail = ''
+            if hasattr(exc, 'stderr') and isinstance(exc.stderr, str):
+                detail = exc.stderr.strip()
+            if detail:
+                print(f"⚠️ macOS Vision OCR command failed: {detail}", file=sys.stderr)
+            last_error = exc
+            # If compiled binary fails, continue to interpreter fallback
+            continue
+
+    if result is None:
+        if last_error:
+            print(f"⚠️ macOS Vision OCR failed: {last_error}", file=sys.stderr)
+        return None
+
+    try:
+        payload = json.loads(result.stdout or '{}')
+    except json.JSONDecodeError as exc:
+        snippet = result.stdout.strip().splitlines()[0] if result.stdout else ''
+        print(f"⚠️ macOS Vision OCR output parse error: {exc} {snippet}", file=sys.stderr)
+        return None
+
+    entries = []
+    for idx, entry in enumerate(payload.get('entries', [])):
+        bbox = entry.get('bbox') or [0.0, 0.0, 0.0, 0.0]
+        if len(bbox) != 4:
+            continue
+        entries.append(
+            {
+                "id": f"ocr-{idx}",
+                "text": str(entry.get('text', '')).strip(),
+                "confidence": float(entry.get('confidence', 0.0)),
+                "bbox": (float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])),
+            }
+        )
+    return entries
+
+
+def run_ocr(reader: Any, image_path: str, lang: str) -> List[Dict[str, Any]]:
+    mac_entries = run_macos_vision_ocr(image_path, lang)
+    if mac_entries is not None:
+        return mac_entries
+
     if reader is None:
         return []
 
@@ -340,7 +453,7 @@ def main() -> None:
         ocr_reader_ref = ocr_reader if req.get("ocr_lang") is None else load_ocr(str(req.get("ocr_lang")))
 
         detections = run_detector(detector_ref, str(image_path), confidence) if detector_ref else []
-        ocr_entries = run_ocr(ocr_reader_ref, str(image_path)) if ocr_reader_ref else []
+        ocr_entries = run_ocr(ocr_reader_ref, str(image_path), ocr_lang)
         payload = build_payload(
             image_path,
             metadata,

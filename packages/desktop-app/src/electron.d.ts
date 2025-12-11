@@ -95,6 +95,7 @@ interface ElectronAPI {
     body?: string;
     silent?: boolean;
   }) => Promise<{ success: boolean; message?: string; error?: string }>;
+  focusApp: () => Promise<{ success: boolean; message?: string; error?: string }>;
 
   // Auto-updater API
   updater: {

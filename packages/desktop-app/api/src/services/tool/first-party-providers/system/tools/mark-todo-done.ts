@@ -26,7 +26,7 @@ export class MarkTodoDoneTool extends BaseTool {
 
 To mark as COMPLETED, provide proofViaTool with a reference to a tool execution that proves the task was done. The tool execution contains any frames/screenshots captured during execution.
 
-IMPORTANT: For the best proof of completion, prefer visual tools (image analysis, browser interactions, screenshots, screen captures with annotations) over terminal/text-based tools. A screenshot clearly showing the completed work is ideal evidence. Image analysis must be used for things that require visual verification.
+IMPORTANT: For todos that require visual proof, you MUST use the p1_file_image_analyze tool on the image before you can mark a task as complete to get bounding boxes and the p1_file_annotate tool to draw the boxes on the image. For text files, you should use the p1_file_annotate to highlight the lines that are proof.
 
 To mark as CANCELLED, provide cancelledType and cancelledReason. Types:
 - "not_possible": Task cannot be done (missing permissions, external blocker, etc.)

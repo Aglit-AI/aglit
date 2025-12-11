@@ -8,7 +8,9 @@ import { augmentResultWithTerminalHistory } from '../terminal-history-service';
 import {
   annotateTerminalToolResult,
   applyTerminalReasonMetadata,
+  buildWorkingDirectoryMetadata,
   extractReasonFromArgs,
+  formatWorkingDirectoryForDisplay,
 } from './terminal-tool-utils';
 
 @singleton()
@@ -266,7 +268,7 @@ export class OpenTerminalTool {
 ✅ Terminal session created successfully
 
 **Shell:** ${session.shell}
-**Working Directory:** ${session.workingDirectory}
+**Working Directory:** ${formatWorkingDirectoryForDisplay(session.workingDirectory)}
 **Created:** ${session.createdAt.toISOString()}
 **Execution Mode:** ${session.executionMode}
 
@@ -282,7 +284,7 @@ Available terminal apps on this system: ${availableApps.join(', ')}
         _meta: {
           sessionId: session.sessionId,
           windowId: session.windowId,
-          workingDirectory: session.workingDirectory,
+          ...buildWorkingDirectoryMetadata(session.workingDirectory),
           shell: session.shell,
           executionMode: session.executionMode,
           browserProfile: browserProfile, // Include browserProfile from agent context for security section display

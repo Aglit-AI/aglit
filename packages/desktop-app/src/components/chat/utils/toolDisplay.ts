@@ -1,0 +1,132 @@
+import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
+import { deriveToolIcon } from '@aglit-ai/types';
+
+const extractAppIcon = (record?: Record<string, unknown> | null): string | null => {
+  if (!record) {
+    return null;
+  }
+  const rawIcon = record.appIcon;
+  if (typeof rawIcon === 'string') {
+    const trimmed = rawIcon.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return null;
+};
+
+export const resolveToolAppIcon = (
+  execution: ToolExecutionRecord,
+  pendingApproval?: SessionPausedAction | null
+): string | null => {
+  const metadataIcon = extractAppIcon(execution.metadata as Record<string, unknown> | undefined);
+  if (metadataIcon) {
+    return metadataIcon;
+  }
+
+  const resultMeta =
+    execution.result &&
+    typeof execution.result === 'object' &&
+    (execution.result as any)?._meta &&
+    typeof (execution.result as any)._meta === 'object'
+      ? ((execution.result as any)._meta as Record<string, unknown>)
+      : null;
+  const resultIcon = extractAppIcon(resultMeta);
+  if (resultIcon) {
+    return resultIcon;
+  }
+
+  const pendingIcon =
+    pendingApproval &&
+    pendingApproval.tool &&
+    typeof pendingApproval.tool === 'object' &&
+    'appIcon' in pendingApproval.tool
+      ? extractAppIcon(pendingApproval.tool as Record<string, unknown>)
+      : null;
+  if (pendingIcon) {
+    return pendingIcon;
+  }
+
+  return deriveToolIcon(execution.toolName);
+};
+
+export const resolveToolDisplayName = (
+  execution: ToolExecutionRecord,
+  pendingApproval?: SessionPausedAction | null
+): string | null => {
+  const metadata = execution.metadata as Record<string, unknown> | undefined;
+  const metadataDisplayName =
+    typeof metadata?.displayName === 'string' && metadata.displayName.trim().length > 0
+      ? metadata.displayName.trim()
+      : null;
+  if (metadataDisplayName) {
+    return metadataDisplayName;
+  }
+  const executionDisplayName =
+    typeof execution.displayName === 'string' && execution.displayName.trim().length > 0
+      ? execution.displayName.trim()
+      : null;
+  if (executionDisplayName) {
+    return executionDisplayName;
+  }
+  const pendingDisplayName =
+    typeof pendingApproval?.tool?.displayName === 'string' &&
+    pendingApproval.tool.displayName.trim().length > 0
+      ? pendingApproval.tool.displayName.trim()
+      : typeof pendingApproval?.tool?.name === 'string' &&
+          pendingApproval.tool.name.trim().length > 0
+        ? pendingApproval.tool.name.trim()
+        : null;
+  if (pendingDisplayName) {
+    return pendingDisplayName;
+  }
+  return null;
+};
+
+const resolveToolIdForApproval = (execution: ToolExecutionRecord): string => {
+  const resolvedId =
+    (typeof execution.metadata?.resolvedToolId === 'string'
+      ? execution.metadata.resolvedToolId
+      : '') || (typeof execution.toolName === 'string' ? execution.toolName : '');
+  return resolvedId.trim().toLowerCase();
+};
+
+export const doesExecutionMatchPendingApproval = (
+  execution: ToolExecutionRecord,
+  pending: SessionPausedAction | null | undefined
+): boolean => {
+  if (!pending || pending.status !== 'pending') {
+    return false;
+  }
+
+  const executionId = typeof execution.id === 'string' ? execution.id.trim() : '';
+  const pendingId = typeof pending.id === 'string' ? pending.id.trim() : '';
+  if (executionId && pendingId) {
+    if (
+      executionId === pendingId ||
+      executionId.endsWith(pendingId) ||
+      pendingId.endsWith(executionId)
+    ) {
+      return true;
+    }
+  }
+
+  const executionResolvedId = resolveToolIdForApproval(execution);
+  const pendingResolvedId =
+    typeof pending.tool?.resolvedId === 'string'
+      ? pending.tool.resolvedId.trim().toLowerCase()
+      : '';
+  if (pendingResolvedId && executionResolvedId === pendingResolvedId) {
+    return true;
+  }
+
+  const pendingToolName =
+    typeof pending.tool?.name === 'string' ? pending.tool.name.trim().toLowerCase() : '';
+  const executionToolName =
+    typeof execution.toolName === 'string' ? execution.toolName.trim().toLowerCase() : '';
+  if (pendingToolName && executionToolName && executionToolName.includes(pendingToolName)) {
+    return true;
+  }
+
+  return false;
+};

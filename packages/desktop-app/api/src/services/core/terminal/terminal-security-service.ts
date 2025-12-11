@@ -263,7 +263,6 @@ export class TerminalSecurityService {
 
       if (candidate === '*') return '*';
       if (candidate === '${session}' && agentSessionPath) return agentSessionPath;
-      if (candidate === '${workspace}') return workingDirectory;
       if (
         candidate === '${home}' ||
         candidate === '${user_home}' ||

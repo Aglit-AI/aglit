@@ -315,7 +315,7 @@ export class AssetProvider {
       };
 
       if (context?.streamUpdate) {
-        context.streamUpdate('image', annotationPayload);
+        context.streamUpdate('annotation_stream', annotationPayload);
       }
 
       await this.publishAnnotationLiveStream({

@@ -53,10 +53,6 @@ const filesToCopy = [
     ),
     target: path.join(runtimeScriptsDir, 'setup-python-deps.js'),
   },
-  {
-    source: path.join(packageDir, 'api', 'dist', 'runtime', 'cli-capture-helper.js'),
-    target: path.join(runtimeScriptsDir, 'cli-capture-helper.js'),
-  },
 ];
 
 const runtimeHelperFiles = [

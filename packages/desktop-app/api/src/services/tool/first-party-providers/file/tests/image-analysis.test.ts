@@ -8,7 +8,7 @@
  *   - Dev server running (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js tests/integration/image-analysis.test.ts --runInBand
+ *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/file/tests/image-analysis.test.ts --runInBand
  */
 
 import { spawn } from 'child_process';
@@ -19,6 +19,39 @@ const SERVER_PORT = process.env.SERVER_PORT || '49117';
 const SERVER_URL = `http://localhost:${SERVER_PORT}`;
 const PROVIDERS = ['gemini', 'claude', 'codex', 'qwen'] as const;
 type Provider = (typeof PROVIDERS)[number];
+
+const providerFilterEnv =
+  process.env.IMAGE_ANALYSIS_PROVIDERS ||
+  process.env.TEST_PROVIDERS ||
+  process.env.PROVIDERS;
+const providerFilter = providerFilterEnv
+  ?.split(',')
+  .map(value => value.trim().toLowerCase())
+  .filter(Boolean);
+
+const TARGET_PROVIDERS: Provider[] =
+  providerFilter && providerFilter.length > 0
+    ? PROVIDERS.filter(provider => providerFilter.includes(provider))
+    : [...PROVIDERS];
+
+if (providerFilter && providerFilter.length > 0) {
+  const unknown = providerFilter.filter(
+    candidate => !PROVIDERS.includes(candidate as Provider)
+  );
+  if (unknown.length > 0) {
+    console.warn(
+      `⚠️ Unknown providers in IMAGE_ANALYSIS_PROVIDERS filter: ${unknown.join(', ')}`
+    );
+  }
+  if (TARGET_PROVIDERS.length === 0) {
+    throw new Error(
+      `IMAGE_ANALYSIS_PROVIDERS filter (${providerFilterEnv}) excluded all supported providers (${PROVIDERS.join(', ')})`
+    );
+  }
+  console.log(
+    `🧪 Image analysis test running with provider filter: ${TARGET_PROVIDERS.join(', ')}`
+  );
+}
 
 // Test image dimensions (average screen window size)
 const IMAGE_WIDTH = 1280;
@@ -349,7 +382,7 @@ async function ensureTestAgents(): Promise<Map<Provider, boolean>> {
   const results = new Map<Provider, boolean>();
 
   console.log('🔧 Ensuring test agents exist...');
-  for (const provider of PROVIDERS) {
+  for (const provider of TARGET_PROVIDERS) {
     const success = await createTestAgent(provider);
     results.set(provider, success);
   }
@@ -393,7 +426,7 @@ describe('ImageAnalysisTool E2E Tests', () => {
   });
 
   // Test each provider
-  for (const provider of PROVIDERS) {
+  for (const provider of TARGET_PROVIDERS) {
     it(`should analyze image with ${provider.toUpperCase()} provider`, async () => {
       if (!serverAvailable) {
         console.log(`⏭️ Skipping ${provider} - server not available`);

@@ -324,6 +324,17 @@ async function main() {
       )
     );
 
+    // Start published-agents watcher (auto-build + deploy to local store)
+    watchers.push(
+      runCommandBackground(
+        'pnpm',
+        ['--filter', '@aglit-ai/published-agents', 'run', 'dev'],
+        ROOT_DIR,
+        'PUBLISHED-AGENTS',
+        { failOnExit: false }
+      )
+    );
+
     // Start mobile-app (Expo)
     watchers.push(
       runCommandBackground(

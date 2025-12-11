@@ -12,13 +12,17 @@ import { LiveStreamControllerService } from '../../../../live-stream/live-stream
 import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
 import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
+import {
+  ensureDetachedSessionDirectories,
+  SessionDirectoryInfo,
+} from '../../../utils/session-desktop-artifacts';
 import {
   BaseDesktopTool,
   extractReasonFromArgs,
   formatAppStreamLabel,
 } from '../../desktop/base-desktop-tool';
-import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
+import { DESKTOP_CATEGORIES, DEFAULT_PATHS, ERROR_MESSAGES } from '../../desktop/constants';
+import type { DisplayInfo } from '../../desktop/types';
 import {
   ScreenVisionPayload,
   ScreenVisionService,
@@ -63,6 +67,8 @@ interface AppViewWindow {
 
 export class DesktopViewTool extends BaseDesktopTool {
   private screenVisionService?: ScreenVisionService;
+  private static readonly FRAME_VISION_CACHE_LIMIT = 32;
+  private static frameVisionCache = new Map<string, ScreenVisionPayload>();
 
   get id(): string {
     return 'p1_desktop_view';
@@ -83,6 +89,7 @@ Returns:
 - **Screenshots**: Visual captures of app windows
 - **Accessibility tree**: UI element hierarchy (buttons, text fields, menus) for automation
 - **Scripting info**: Available scripting languages (AppleScript, Python, VBA) with example code
+- **Vision index**: Each capture writes an \`index.json\` next to the screenshot with OCR/detector hits. Use MCP shell tools (for example, open a terminal with \`p1_terminal_open_terminal\`, run commands via \`p1_terminal_type\`, and read output with \`p1_terminal_view_terminal\`) to inspect that file and pull the \`bbox\` center coordinates for the UI element you want to click (such as File -> Open Recent). Always rely on the JSON rather than estimating offsets.
 
 Note: System-level dialogs (file pickers, permission prompts, system preferences) may not be captured by app tools. For these, use desktop tools (p1_desktop_view) which capture the entire screen.`;
   }
@@ -217,20 +224,46 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
       for (const [index, window] of prioritizedWindows.entries()) {
         const windowStart = performance.now();
         try {
-          // Augment the window object with appId for captureWindowScreenshot
-          const windowWithBundleId = {
-            ...window,
+          await this.prepareWindowForCapture({
             appId,
-            ownerName: window.ownerName ?? appName ?? appId,
-          };
-          const screenshot = await this.captureWindowScreenshot(windowWithBundleId, context, {
             appName,
-            appId,
-            format,
-            recordLatest: index === 0,
-            sessionDirs,
-            dimensions: { width: 1280 },
+            window,
           });
+          let reusedVisionMetadata: Record<string, unknown> | undefined;
+          let screenshot: WindowScreenshotCapture | null = null;
+
+          const reusedCapture = await this.tryReuseLiveStreamWindowCapture({
+            context,
+            appId,
+            appName,
+            window,
+            sessionDirs,
+            recordLatest: index === 0,
+          });
+
+          if (reusedCapture) {
+            screenshot = reusedCapture.capture;
+            reusedVisionMetadata = reusedCapture.metadata;
+          } else {
+            // Augment the window object with appId for captureWindowScreenshot
+            const windowWithBundleId = {
+              ...window,
+              appId,
+              ownerName: window.ownerName ?? appName ?? appId,
+            };
+            screenshot = await this.captureWindowScreenshot(windowWithBundleId, context, {
+              appName,
+              appId,
+              format,
+              recordLatest: index === 0,
+              sessionDirs,
+            });
+          }
+
+          if (!screenshot) {
+            throw new Error('Failed to obtain screenshot for window.');
+          }
+
           const vision = await this.generateVisionIndex({
             screenshotPath: screenshot.screenshotPath,
             artifactPath: screenshot.artifactPath,
@@ -238,6 +271,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
               appId,
               windowId: screenshot.windowId,
               appName,
+              ...(reusedVisionMetadata ?? {}),
             },
           });
 
@@ -330,6 +364,17 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
             capture.screenshot.screenshotSessionAssetUri ??
             this.toSessionAssetUri(capture.screenshot.screenshotPath) ??
             capture.screenshot.screenshotPath,
+          vision: capture.vision
+            ? {
+                indexPath: capture.vision.indexPath,
+                indexUri:
+                  capture.vision.sessionAssetUri ??
+                  this.toSessionAssetUri(capture.vision.indexPath) ??
+                  capture.vision.indexPath,
+                status: capture.vision.payload.analysisSummary.status,
+                elementCount: capture.vision.payload.elements.length,
+              }
+            : null,
         })),
         // Include all available windows so agent knows what other windows exist
         availableWindows: allWindowIds,
@@ -533,6 +578,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         artifactPath?: string;
         screenshotSessionAssetUri?: string;
       };
+      vision?: ScreenVisionAttachment;
     }>;
 
     for (const display of displays) {
@@ -540,6 +586,14 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         const capture = await this.captureDisplayScreenshot(display, context, {
           format,
           recordLatest: Boolean(display.primary),
+        });
+        const vision = await this.generateVisionIndex({
+          screenshotPath: capture.screenshotPath,
+          artifactPath: capture.artifactPath,
+          metadata: {
+            displayId: display.id,
+            bounds: display.bounds,
+          },
         });
 
         captures.push({
@@ -553,6 +607,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
             artifactPath: capture.artifactPath,
             screenshotSessionAssetUri: capture.screenshotSessionAssetUri,
           },
+          vision: vision ?? undefined,
         });
       } catch (error: any) {
         return this.formatErrorResult(
@@ -600,6 +655,17 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         primary: capture.primary,
         bounds: capture.bounds,
         screenshot: capture.screenshot,
+        vision: capture.vision
+          ? {
+              indexPath: capture.vision.indexPath,
+              indexUri:
+                capture.vision.sessionAssetUri ??
+                this.toSessionAssetUri(capture.vision.indexPath) ??
+                capture.vision.indexPath,
+              status: capture.vision.payload.analysisSummary.status,
+              elementCount: capture.vision.payload.elements.length,
+            }
+          : null,
       })),
       format,
       timestamp: timestampIso,
@@ -677,6 +743,148 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
     }
 
     return finalResult;
+  }
+
+  private async tryReuseLiveStreamWindowCapture(params: {
+    context?: ToolExecutionContext;
+    appId: string;
+    appName?: string | null;
+    window: {
+      id: number;
+      title: string;
+      isFrontmost: boolean;
+      bounds: { x: number; y: number; width: number; height: number };
+    };
+    sessionDirs: SessionDirectoryInfo;
+    recordLatest: boolean;
+  }): Promise<{ capture: WindowScreenshotCapture; metadata: Record<string, unknown> } | null> {
+    const { context, appId, appName, window, sessionDirs, recordLatest } = params;
+    if (!context?.agentId || !context?.sessionId) {
+      return null;
+    }
+
+    try {
+      const streamControllerService = container.resolve(LiveStreamControllerService);
+      const derivedStreamId = deriveDesktopStreamId(context.sessionId, {
+        appId,
+        windowId: window.id,
+      });
+      const { frame, stream } = await streamControllerService.getLatestVisualFrameForIdentity({
+        agentId: context.agentId,
+        sessionId: context.sessionId,
+        streamId: derivedStreamId,
+        appId,
+        windowId: window.id,
+        windowName: window.title,
+        streamType: 'app',
+      });
+
+      if (!frame?.path) {
+        return null;
+      }
+
+      const localPath = this.resolveLocalPathFromUri(frame.path);
+      if (!localPath) {
+        return null;
+      }
+
+      try {
+        await fs.promises.access(localPath, fs.constants.R_OK);
+      } catch {
+        return null;
+      }
+
+      const extension = path.extname(localPath).replace('.', '').toLowerCase();
+      const normalizedFormat: 'webp' | 'png' | 'jpg' =
+        extension === 'png'
+          ? 'png'
+          : extension === 'jpg' || extension === 'jpeg'
+            ? 'jpg'
+            : 'webp';
+
+      const bundleSegment = this.sanitizePathSegment(appId || 'app') || 'app';
+      const windowSegment =
+        this.sanitizePathSegment(`window-${window.id || 'unknown'}`) || 'window';
+      const timestampSegment = this.generateTimestampedFolderName('capture');
+      const assetSegments = ['apps', bundleSegment, windowSegment, timestampSegment];
+      const filename = this.generateTimestampedFilename(
+        DEFAULT_PATHS.SCREENSHOT_PREFIX,
+        normalizedFormat
+      );
+
+      const persistedPath = await this.persistScreenshotAsset(
+        localPath,
+        filename,
+        context,
+        {
+          appName: appName ?? stream?.appName ?? appId,
+          appId,
+          appBundleId: appId,
+          windowTitle: window.title ?? stream?.windowName ?? appId,
+        },
+        sessionDirs,
+        assetSegments
+      );
+
+      if (!persistedPath) {
+        return null;
+      }
+
+      if (recordLatest) {
+        const dimensions = await this.getImageDimensions(persistedPath);
+        await this.recordLatestScreenshotMetadata(context, {
+          appName: appName ?? stream?.appName ?? appId,
+          appId,
+          appBundleId: appId,
+          windowTitle: window.title ?? stream?.windowName ?? appId,
+          screenshotPath: persistedPath,
+          timestamp: new Date().toISOString(),
+          imageWidth: dimensions?.width,
+          imageHeight: dimensions?.height,
+        });
+      }
+
+      const normalizedBounds =
+        window.bounds && typeof window.bounds === 'object'
+          ? {
+              x: typeof window.bounds.x === 'number' ? window.bounds.x : 0,
+              y: typeof window.bounds.y === 'number' ? window.bounds.y : 0,
+              width: typeof window.bounds.width === 'number' ? window.bounds.width : 0,
+              height: typeof window.bounds.height === 'number' ? window.bounds.height : 0,
+            }
+          : { x: 0, y: 0, width: 0, height: 0 };
+      const artifactPath = path.join(sessionDirs.sessionPath, ...assetSegments);
+      const capture: WindowScreenshotCapture = {
+        outputPath: persistedPath,
+        filename,
+        format: normalizedFormat,
+        windowTitle: window.title ?? stream?.windowName ?? appId,
+        appName: appName ?? stream?.appName ?? appId,
+        appId,
+        windowId: window.id,
+        bounds: normalizedBounds,
+        isFrontmost: Boolean(window.isFrontmost),
+        screenshotPath: persistedPath,
+        artifactPath,
+        screenshotSessionAssetUri: this.toSessionAssetUri(persistedPath),
+      };
+
+      const metadata: Record<string, unknown> = {
+        reusedFromLiveStream: true,
+        sourceFrameUri: frame.path,
+        sourceStreamId: stream?.streamId ?? derivedStreamId,
+        sourceTimestamp: frame.timestamp ?? stream?.updatedAt ?? null,
+      };
+
+      console.log(
+        `[DesktopView] Reused live stream screenshot for ${appId} window ${window.id} (${window.title || 'Untitled'})`
+      );
+
+      return { capture, metadata };
+    } catch (error) {
+      console.warn('⚠️ [DesktopView] Failed to reuse live stream capture:', error);
+      return null;
+    }
   }
 
   private async collectLiveStreamFrames(context?: ToolExecutionContext): Promise<
@@ -890,6 +1098,110 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
     return normalized;
   }
 
+  private async prepareWindowForCapture({
+    appId,
+    appName,
+    window,
+  }: {
+    appId: string;
+    appName?: string | null;
+    window: { id: number; ownerName?: string; bounds?: { x: number; y: number; width: number; height: number } };
+  }): Promise<void> {
+    if (!window || typeof window.id !== 'number') {
+      return;
+    }
+
+    try {
+      await this.desktopService.focusWindow(
+        appId,
+        window.id,
+        window.ownerName || appName || appId
+      );
+    } catch (error: any) {
+      console.warn(
+        `⚠️ [DesktopView] Failed to focus window ${window.id} for ${appId}:`,
+        error?.message || error
+      );
+    }
+
+    await this.alignWindowForCapture(appId, window);
+
+    // Allow the OS a brief moment to settle after focus/resize before capture
+    await new Promise(resolve => setTimeout(resolve, 120));
+  }
+
+  private resolveCaptureDisplay(displays: DisplayInfo[]): DisplayInfo | null {
+    if (!Array.isArray(displays) || displays.length === 0) {
+      return null;
+    }
+    const primary = displays.find(display => display.primary);
+    if (primary) {
+      return primary;
+    }
+    return displays.reduce<DisplayInfo>((current, candidate) => {
+      const currentX = current.bounds?.x ?? Number.MAX_SAFE_INTEGER;
+      const candidateX = candidate.bounds?.x ?? Number.MAX_SAFE_INTEGER;
+      return candidateX < currentX ? candidate : current;
+    }, displays[0]);
+  }
+
+  private async alignWindowForCapture(
+    appId: string,
+    window: { id: number; bounds?: { x: number; y: number; width: number; height: number } }
+  ): Promise<void> {
+    if (process.env.AGLIT_DISABLE_VIEW_TOOL_ALIGNMENT === 'true') {
+      return;
+    }
+
+    const bounds = window.bounds;
+    if (
+      !bounds ||
+      typeof bounds.x !== 'number' ||
+      typeof bounds.y !== 'number' ||
+      typeof bounds.width !== 'number' ||
+      typeof bounds.height !== 'number'
+    ) {
+      return;
+    }
+
+    try {
+      const displays = await this.desktopService.getDisplays();
+      if (!Array.isArray(displays) || displays.length === 0) {
+        return;
+      }
+      const anchorDisplay = this.resolveCaptureDisplay(displays);
+      if (!anchorDisplay || !anchorDisplay.bounds) {
+        return;
+      }
+      const marginX = 24;
+      const marginY = 60;
+      const maxWidth = Math.max(320, anchorDisplay.bounds.width - marginX * 2);
+      const maxHeight = Math.max(240, anchorDisplay.bounds.height - marginY - 40);
+      const desiredBounds = {
+        x: anchorDisplay.bounds.x + marginX,
+        y: anchorDisplay.bounds.y + marginY,
+        width: Math.min(bounds.width, maxWidth),
+        height: Math.min(bounds.height, maxHeight),
+      };
+      const deltaX = Math.abs(bounds.x - desiredBounds.x);
+      const deltaY = Math.abs(bounds.y - desiredBounds.y);
+      if (deltaX < 6 && deltaY < 6) {
+        return;
+      }
+
+      await this.desktopService.setWindowBounds(window.id, appId, desiredBounds, true);
+      window.bounds = {
+        ...window.bounds,
+        ...desiredBounds,
+      };
+    } catch (error: any) {
+      console.warn(
+        `⚠️ [DesktopView] Could not align window ${window.id} for capture:`,
+        error?.message || error
+      );
+    }
+  }
+
   private async annotateLiveStreams(
     context: ToolExecutionContext,
     appId: string,
@@ -988,5 +1300,170 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
     } catch (error) {
       console.warn('⚠️ [DesktopView] Failed to mark app stream error:', error);
     }
+  }
+
+  private getVisionService(): ScreenVisionService | null {
+    if (this.screenVisionService) {
+      return this.screenVisionService;
+    }
+    try {
+      this.screenVisionService = container.resolve(ScreenVisionService);
+      return this.screenVisionService;
+    } catch (error) {
+      console.warn('⚠️ [DesktopView] ScreenVisionService unavailable:', error);
+      return null;
+    }
+  }
+
+  private async generateVisionIndex(
+    params: {
+      screenshotPath: string;
+      artifactPath: string;
+      metadata?: Record<string, unknown>;
+    },
+    options?: { defer?: boolean }
+  ): Promise<ScreenVisionAttachment> {
+    const service = this.getVisionService();
+    if (!service || !params.screenshotPath || !params.artifactPath) {
+      return null;
+    }
+
+    const frameCacheKey =
+      typeof params.metadata?.sourceFrameUri === 'string'
+        ? params.metadata.sourceFrameUri
+        : undefined;
+
+    if (frameCacheKey) {
+      const cachedPayload =
+        DesktopViewTool.getVisionPayloadFromFrameCache(frameCacheKey);
+      if (cachedPayload) {
+        const merged = this.mergeVisionMetadata(
+          { ...cachedPayload, imagePath: params.screenshotPath },
+          params.metadata
+        );
+        const cachedIndexPath = path.join(params.artifactPath, 'index.json');
+        await fs.promises.writeFile(cachedIndexPath, JSON.stringify(merged, null, 2), 'utf8');
+        return {
+          indexPath: cachedIndexPath,
+          sessionAssetUri: this.toSessionAssetUri(cachedIndexPath),
+          payload: merged,
+        };
+      }
+    }
+
+    const analyze = async (): Promise<ScreenVisionAttachment> => {
+      try {
+        const result = await service.analyzeScreenshot({
+          imagePath: params.screenshotPath,
+          outputDir: params.artifactPath,
+          metadata: params.metadata,
+        });
+        if (!result) {
+          return null;
+        }
+        if (frameCacheKey) {
+          DesktopViewTool.storeVisionPayloadInFrameCache(
+            frameCacheKey,
+            result.payload
+          );
+        }
+        return {
+          indexPath: result.indexPath,
+          sessionAssetUri: this.toSessionAssetUri(result.indexPath),
+          payload: result.payload,
+        };
+      } catch (error) {
+        console.warn('⚠️ [DesktopView] Vision analysis failed:', error);
+        return null;
+      }
+    };
+
+    if (!options?.defer) {
+      return await analyze();
+    }
+
+    const placeholderPayload: ScreenVisionPayload = {
+      version: 1,
+      generatedAt: new Date().toISOString(),
+      imagePath: params.screenshotPath,
+      imageSize: { width: 0, height: 0 },
+      elements: [],
+      analysisSummary: {
+        status: 'pending',
+        notes: ['Vision analysis running in the background. Refresh index.json for updates.'],
+      },
+      metadata: params.metadata,
+    };
+    const placeholderPath = path.join(params.artifactPath, 'index.json');
+    try {
+      await fs.promises.writeFile(
+        placeholderPath,
+        JSON.stringify(placeholderPayload, null, 2),
+        'utf8'
+      );
+    } catch (error) {
+      console.warn(
+        '⚠️ [DesktopView] Failed to write deferred vision placeholder, falling back to synchronous analysis:',
+        error
+      );
+      return await analyze();
+    }
+
+    void analyze().catch(error => {
+      console.warn('⚠️ [DesktopView] Deferred vision analysis failed:', error);
+    });
+
+    return {
+      indexPath: placeholderPath,
+      sessionAssetUri: this.toSessionAssetUri(placeholderPath),
+      payload: placeholderPayload,
+    };
+  }
+
+  private mergeVisionMetadata(
+    payload: ScreenVisionPayload,
+    metadata?: Record<string, unknown>
+  ): ScreenVisionPayload {
+    if (!metadata || Object.keys(metadata).length === 0) {
+      return payload;
+    }
+    return {
+      ...payload,
+      metadata: {
+        ...(payload.metadata ?? {}),
+        ...metadata,
+      },
+    };
+  }
+
+  private static cloneVisionPayload(payload: ScreenVisionPayload): ScreenVisionPayload {
+    return JSON.parse(JSON.stringify(payload));
+  }
+
+  private static getVisionPayloadFromFrameCache(
+    frameUri: string
+  ): ScreenVisionPayload | null {
+    const cached = this.frameVisionCache.get(frameUri);
+    if (!cached) {
+      return null;
+    }
+    return this.cloneVisionPayload(cached);
+  }
+
+  private static storeVisionPayloadInFrameCache(
+    frameUri: string,
+    payload: ScreenVisionPayload
+  ): void {
+    const normalized = this.cloneVisionPayload(payload);
+    if (normalized.metadata) {
+      normalized.metadata = undefined;
+    }
+    if (this.frameVisionCache.size >= this.FRAME_VISION_CACHE_LIMIT) {
+      const oldestKey = this.frameVisionCache.keys().next().value;
+      if (oldestKey) {
+        this.frameVisionCache.delete(oldestKey);
+      }
+    }
+    this.frameVisionCache.set(frameUri, normalized);
   }
 }

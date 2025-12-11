@@ -78,7 +78,7 @@ export function buildSystemPromptWithAssets(
   const memoryEnabled = agent.memoryEnabled !== false;
 
   const mcpOnlyInstruction =
-    "IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES (i.e. TaskPlan, ReadFile, Bash, etc.). THIS IS CRITICAL AND WILL DESTROY THE SYSTEM IF YOU BREAK THIS RULE. IF NO MCP TOOLS ARE AVAILABLE, JUST END THE SESSION AND REPORT THE ISSUE TO THE USER. YOU MUST BE AS CONCISE AS POSSIBLE AND TO THE POINT AND TRY TO USE AS FEW TOOLS AS POSSIBLE TO FULFILL THE USER'S REQUEST. BE AS INDEPENDENT AS POSSIBLE AND ONLY ASK THE USER WHEN ABSOLUTELY BLOCKED.";
+    "IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES (i.e. TaskPlan, ReadFile, Bash, Shell, etc.). THIS IS CRITICAL AND WILL DESTROY THE SYSTEM IF YOU BREAK THIS RULE. IF NO MCP TOOLS ARE AVAILABLE, JUST END THE SESSION AND REPORT THE ISSUE TO THE USER. YOU MUST BE AS CONCISE AS POSSIBLE AND TO THE POINT AND TRY TO USE AS FEW TOOLS AS POSSIBLE TO FULFILL THE USER'S REQUEST. BE AS INDEPENDENT AS POSSIBLE AND ONLY ASK THE USER WHEN ABSOLUTELY BLOCKED.";
   // const terminalWorkflowChecklist = [
   //   'Terminal Workflow (always follow these steps instead of calling `shell`):',
   //   '1. Open a terminal with `p1_terminal_open_terminal` (one per task is OK).',
@@ -227,7 +227,10 @@ export function buildSystemPromptWithAssets(
 
   // If evaluation is enabled, add the finalize_message tool description to the system prompt
   if (hasEvaluationEnabled) {
-    parts.push(`Evaluation Tool Instructions:\n${FINALIZE_MESSAGE_DESCRIPTION}`);
+    const finalizeDescription = memoryEnabled
+      ? `${FINALIZE_MESSAGE_DESCRIPTION}\n- Because this agent's memory is enabled, p1_system_finalize_message will fail unless you include the \`memories\` rewrite (<=5KB).`
+      : FINALIZE_MESSAGE_DESCRIPTION;
+    parts.push(`Evaluation Tool Instructions:\n${finalizeDescription}`);
   }
 
   // Memory guidelines are always included when the agent allows memory rewrites

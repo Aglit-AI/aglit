@@ -1,0 +1,400 @@
+import {
+  type ChildProcessWithoutNullStreams,
+  spawn,
+} from 'child_process';
+import { randomUUID } from 'crypto';
+import * as fs from 'fs';
+import * as readline from 'readline';
+
+import { PathManager } from '../../utils/path-manager';
+
+export const SCREEN_CAPTURE_WINDOW_NOT_FOUND_CODE = 'SCREEN_CAPTURE_WINDOW_NOT_FOUND';
+
+const HELPER_WINDOW_NOT_FOUND_REGEX = /HelperError\s+error\s+1|missing\s+window/i;
+
+export type ScreenCaptureKitTarget = 'window' | 'display';
+
+export interface ScreenCaptureKitCaptureRequest {
+  target: ScreenCaptureKitTarget;
+  windowNumber?: number;
+  displayId?: number;
+  width?: number;
+  height?: number;
+  timeoutMs?: number;
+  sessionKey?: string;
+  keepAlive?: boolean;
+}
+
+export interface ScreenCaptureKitCaptureResult {
+  buffer: Buffer;
+  width: number;
+  height: number;
+  format: 'png';
+}
+
+type HelperResponse =
+  | {
+      type: 'result';
+      requestId: string;
+      format: 'png';
+      width: number;
+      height: number;
+      data: string;
+    }
+  | {
+      type: 'ack';
+      requestId: string;
+    }
+  | {
+      type: 'error';
+      requestId: string;
+      error: { message?: string };
+    };
+
+export class ScreenCaptureKitWorker {
+  private helperPath: string | null = null;
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private rl: readline.Interface | null = null;
+  private pendingRequests = new Map<
+    string,
+    (
+      | {
+          kind: 'capture';
+          resolve: (value: ScreenCaptureKitCaptureResult) => void;
+          reject: (reason?: unknown) => void;
+          timer: NodeJS.Timeout;
+        }
+      | {
+          kind: 'command';
+          resolve: () => void;
+          reject: (reason?: unknown) => void;
+          timer: NodeJS.Timeout;
+        }
+    )
+  >();
+  private startPromise: Promise<void> | null = null;
+  private isDisposing = false;
+
+  private resolveHelperPath(): string {
+    if (this.helperPath && fs.existsSync(this.helperPath)) {
+      return this.helperPath;
+    }
+
+    const candidates = PathManager.getScreenCaptureHelperCandidates();
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        this.helperPath = candidate;
+        return candidate;
+      }
+    }
+
+    throw new Error(
+      [
+        'Screen capture helper not found.',
+        ...candidates.map(candidate => `- ${candidate}`),
+        'Build the helper via `swift build` in packages/desktop-app/native/screen-capture-helper or reinstall the desktop app.',
+      ].join('\n')
+    );
+  }
+
+  async warm(): Promise<void> {
+    await this.ensureProcess();
+  }
+
+  async capture(request: ScreenCaptureKitCaptureRequest): Promise<ScreenCaptureKitCaptureResult> {
+    if (process.platform !== 'darwin') {
+      throw new Error('ScreenCaptureKit is only available on macOS');
+    }
+
+    await this.ensureProcess();
+
+    const requestId = randomUUID();
+    const payload = JSON.stringify({
+      type: 'capture',
+      requestId,
+      target: request.target,
+      windowNumber: request.windowNumber,
+      displayId: request.displayId,
+      width: request.width,
+      height: request.height,
+      timeoutMs: request.timeoutMs,
+      sessionKey: request.sessionKey,
+      keepAlive: request.keepAlive ?? false,
+    });
+
+    return new Promise<ScreenCaptureKitCaptureResult>((resolve, reject) => {
+      const child = this.child;
+      if (!child || !child.stdin || child.killed) {
+        reject(new Error('Screen capture helper unavailable'));
+        return;
+      }
+
+      const timeoutMs = Math.max(2000, (request.timeoutMs ?? 8000) + 2000);
+      const timer = setTimeout(() => {
+        this.rejectPendingRequest(
+          requestId,
+          new Error('Screen capture helper timed out before responding')
+        );
+      }, timeoutMs);
+      timer.unref?.();
+
+      this.pendingRequests.set(requestId, { kind: 'capture', resolve, reject, timer });
+
+      try {
+        child.stdin.write(`${payload}\n`);
+      } catch (error) {
+        this.rejectPendingRequest(
+          requestId,
+          error instanceof Error ? error : new Error(String(error))
+        );
+      }
+    });
+  }
+
+  async release(sessionKey: string): Promise<void> {
+    if (!sessionKey) {
+      return;
+    }
+    await this.ensureProcess();
+
+    const requestId = randomUUID();
+    const payload = JSON.stringify({
+      type: 'release',
+      requestId,
+      sessionKey,
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      const child = this.child;
+      if (!child || !child.stdin || child.killed) {
+        reject(new Error('Screen capture helper unavailable'));
+        return;
+      }
+
+      const timer = setTimeout(() => {
+        this.rejectPendingRequest(
+          requestId,
+          new Error('Screen capture helper timed out before responding')
+        );
+      }, 5000);
+      timer.unref?.();
+
+      this.pendingRequests.set(requestId, { kind: 'command', resolve, reject, timer });
+
+      try {
+        child.stdin.write(`${payload}\n`);
+      } catch (error) {
+        this.rejectPendingRequest(
+          requestId,
+          error instanceof Error ? error : new Error(String(error))
+        );
+      }
+    });
+  }
+
+  async dispose(): Promise<void> {
+    this.isDisposing = true;
+    this.startPromise = null;
+    if (this.rl) {
+      this.rl.removeAllListeners();
+      this.rl.close();
+      this.rl = null;
+    }
+    this.rejectAllPending(new Error('Screen capture helper disposed'));
+
+    const child = this.child;
+    this.child = null;
+    if (!child) {
+      return;
+    }
+
+    await new Promise<void>(resolve => {
+      const cleanup = () => {
+        child.removeAllListeners();
+        resolve();
+      };
+      child.once('exit', cleanup);
+      try {
+        child.kill('SIGTERM');
+        setTimeout(() => {
+          if (!child.killed) {
+            try {
+              child.kill('SIGKILL');
+            } catch {
+              // ignore
+            }
+          }
+        }, 1500).unref?.();
+      } catch {
+        cleanup();
+      }
+    });
+    this.isDisposing = false;
+  }
+
+  private async ensureProcess(): Promise<void> {
+    if (this.child && !this.child.killed) {
+      return;
+    }
+    if (this.isDisposing) {
+      return;
+    }
+    if (this.startPromise) {
+      return this.startPromise;
+    }
+
+    this.startPromise = new Promise<void>((resolve, reject) => {
+      try {
+        const helperPath = this.resolveHelperPath();
+        const child = spawn(helperPath, [], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: {
+            ...process.env,
+            AGLIT_SUPPRESS_STDIO_LOGS: '1',
+          },
+        });
+
+        this.child = child;
+        if (child.stdin?.setDefaultEncoding) {
+          child.stdin.setDefaultEncoding('utf8');
+        }
+
+        const rl = readline.createInterface({ input: child.stdout });
+        this.rl = rl;
+        rl.on('line', line => {
+          this.handleHelperLine(line);
+        });
+
+        child.stderr?.on('data', chunk => {
+          const text = chunk?.toString?.();
+          if (text && text.trim().length > 0) {
+            console.warn('[ScreenCaptureKitWorker] helper stderr:', text.trim());
+          }
+        });
+
+        child.once('error', error => {
+          if (this.startPromise) {
+            reject(error);
+          } else {
+            this.handleProcessExit(error);
+          }
+        });
+
+        child.once('exit', () => {
+          this.handleProcessExit();
+        });
+
+        child.once('spawn', () => {
+          resolve();
+        });
+      } catch (error) {
+        reject(error);
+      }
+    }).finally(() => {
+      this.startPromise = null;
+    });
+
+    return this.startPromise;
+  }
+
+  private handleHelperLine(line: string): void {
+    let parsed: HelperResponse | null = null;
+    try {
+      parsed = JSON.parse(line) as HelperResponse;
+    } catch (error) {
+      console.warn('[ScreenCaptureKitWorker] Failed to parse helper output:', error);
+      return;
+    }
+
+    if (!parsed?.requestId) {
+      return;
+    }
+
+    const pending = this.pendingRequests.get(parsed.requestId);
+    if (!pending) {
+      return;
+    }
+    this.pendingRequests.delete(parsed.requestId);
+    clearTimeout(pending.timer);
+
+    if (parsed.type === 'error') {
+      pending.reject(this.normalizeHelperError(parsed.error?.message));
+      return;
+    }
+
+    if (parsed.type === 'ack') {
+      if (pending.kind === 'command') {
+        pending.resolve();
+        return;
+      }
+      pending.reject(new Error('Received unexpected ack for capture request'));
+      return;
+    }
+
+    if (pending.kind !== 'capture') {
+      pending.reject(new Error('Received capture result for non-capture request'));
+      return;
+    }
+
+    try {
+      const buffer = Buffer.from(parsed.data, 'base64');
+      pending.resolve({
+        buffer,
+        width: parsed.width,
+        height: parsed.height,
+        format: parsed.format,
+      });
+    } catch (error) {
+      pending.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  private rejectPendingRequest(requestId: string, error: Error): void {
+    const pending = this.pendingRequests.get(requestId);
+    if (!pending) {
+      return;
+    }
+    this.pendingRequests.delete(requestId);
+    clearTimeout(pending.timer);
+    pending.reject(error);
+  }
+
+  private rejectAllPending(error: Error): void {
+    for (const pending of this.pendingRequests.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    this.pendingRequests.clear();
+  }
+
+  private normalizeHelperError(message?: string | null): Error {
+    const rawMessage = typeof message === 'string' && message.trim().length > 0
+      ? message.trim()
+      : 'Screen capture helper reported an error';
+    const error = new Error(rawMessage) as Error & { code?: string };
+    if (HELPER_WINDOW_NOT_FOUND_REGEX.test(rawMessage)) {
+      error.message = 'Screen capture target window was not found (window closed or replaced).';
+      error.code = SCREEN_CAPTURE_WINDOW_NOT_FOUND_CODE;
+    }
+    return error;
+  }
+
+  private handleProcessExit(processError?: Error): void {
+    if (this.rl) {
+      this.rl.removeAllListeners();
+      this.rl.close();
+      this.rl = null;
+    }
+
+    this.startPromise = null;
+    const error =
+      processError ??
+      new Error('Screen capture helper exited unexpectedly. Restarting helper on next capture.');
+    this.rejectAllPending(error);
+
+    if (this.child) {
+      this.child.removeAllListeners();
+      this.child = null;
+    }
+  }
+}

@@ -93,6 +93,30 @@ export interface SessionContext {
   autoApproveTools?: boolean;
 }
 
+export interface SessionBugReport {
+  name: string;
+  description: string;
+  date: string;
+  stacktrace: string;
+}
+
+export type BugReportSource = 'agent-finalize' | 'user-submitted';
+
+export interface AggregatedBugReport {
+  id: string;
+  bug: SessionBugReport;
+  recordedAt: string;
+  source: BugReportSource;
+  agentId?: string;
+  agentName?: string;
+  sessionId?: string;
+  sessionTitle?: string;
+  provider?: string | null;
+  model?: string | null;
+  reporterEmail?: string | null;
+  reporterName?: string | null;
+}
+
 /**
  * Represents a complete conversation session reconstructed from filesystem data
  */
@@ -114,6 +138,8 @@ export interface SessionConversation {
   liveStreamSnapshots?: Record<string, LiveStream>;
   /** Follow-up suggestions from p1_system_finalize_message */
   followUpSuggestions?: string[];
+  /** Agent-reported bugs captured during session finalization */
+  bugs?: SessionBugReport[];
 }
 
 /**
@@ -135,6 +161,7 @@ export interface SessionMessage {
   toolUseId?: string; // Links to specific tool execution
   hidden?: boolean; // Whether message should be hidden by default
   attachments?: SessionMessageAttachment[];
+  metadata?: Record<string, unknown>;
   /**
    * Message type for rendering:
    * - 'thought': LLM direct output (shown with gradient effect while streaming)
@@ -415,4 +442,58 @@ export interface ConversationSearchResponse {
   results: ConversationSearchResult[];
   query: string;
   count: number;
+}
+
+export function sanitizeBugReports(
+  value: unknown,
+  options: { required?: boolean } = {}
+): { bugs?: SessionBugReport[]; error?: string } {
+  const { required = true } = options;
+
+  if (typeof value === 'undefined') {
+    return required
+      ? {
+          error:
+            'bugs is required when finalizing the task. Provide [] if no bugs were encountered.',
+        }
+      : { bugs: undefined };
+  }
+
+  if (!Array.isArray(value)) {
+    return {
+      error: 'bugs must be an array of bug objects with name, description, date, and stacktrace.',
+    };
+  }
+
+  const sanitized: SessionBugReport[] = [];
+
+  for (let index = 0; index < value.length; index += 1) {
+    const rawEntry = value[index];
+    if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
+      return {
+        error: `Bug entry at index ${index} must be an object containing name, description, date, and stacktrace.`,
+      };
+    }
+
+    const entry = rawEntry as Record<string, unknown>;
+    const name = typeof entry.name === 'string' ? entry.name.trim() : '';
+    const description = typeof entry.description === 'string' ? entry.description.trim() : '';
+    const date = typeof entry.date === 'string' ? entry.date.trim() : '';
+    const stacktrace = typeof entry.stacktrace === 'string' ? entry.stacktrace.trim() : '';
+
+    if (!name || !description || !date || !stacktrace) {
+      return {
+        error: `Bug entry ${index + 1} must include non-empty name, description, date, and stacktrace strings.`,
+      };
+    }
+
+    sanitized.push({
+      name,
+      description,
+      date,
+      stacktrace,
+    });
+  }
+
+  return { bugs: sanitized };
 }

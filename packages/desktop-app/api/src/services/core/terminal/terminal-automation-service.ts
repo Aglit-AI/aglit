@@ -35,6 +35,9 @@ const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true'
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? (...args) => console.log(...args)
   : () => {};
+const DEFAULT_CONTAINER_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+
+const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
 
 type PtyProcess = {
   write: (data: string) => void;
@@ -353,10 +356,6 @@ export class TerminalService {
         return sessionToolsPath;
       }
 
-      if (candidate === '${workspace}') {
-        return this.normalizePath(process.cwd());
-      }
-
       if (candidate === '${home}' || candidate === '${user_home}' || candidate === '${userHome}') {
         return this.normalizePath(os.homedir());
       }
@@ -646,6 +645,7 @@ export class TerminalService {
       const backend = await this.containerManager.getBackend(containerRuntime);
       options.containerRuntime = containerRuntime;
       const result = await backend.executeCommand(session.containerSession, command);
+      this.streamContainerCommandOutput(session, result.output, result.error);
 
       const duration = Date.now() - startTime;
       console.log(
@@ -664,6 +664,10 @@ export class TerminalService {
     } catch (error) {
       const duration = Date.now() - startTime;
       console.error(`❌ [TerminalService] Container execution failed: ${error}`);
+      if (session) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.streamContainerCommandOutput(session, undefined, message);
+      }
 
       return {
         sessionId: session?.sessionId ?? windowId,
@@ -674,6 +678,25 @@ export class TerminalService {
         duration,
         workingDirectory: session?.workingDirectory || options.workingDirectory || process.cwd(),
       };
+    }
+  }
+
+  private streamContainerCommandOutput(
+    session: TerminalSession,
+    stdout?: string,
+    stderr?: string
+  ): void {
+    const hasStdout = typeof stdout === 'string' && stdout.length > 0;
+    const hasStderr = typeof stderr === 'string' && stderr.length > 0;
+
+    if (hasStdout) {
+      this.emitVirtualTerminalChunk(session, stdout);
+    }
+    if (hasStderr) {
+      this.emitVirtualTerminalChunk(session, hasStdout ? `\n${stderr}` : stderr);
+    }
+    if (!hasStdout && !hasStderr) {
+      this.emitVirtualTerminalChunk(session, '\n');
     }
   }
 
@@ -694,6 +717,20 @@ export class TerminalService {
     return this.securityService.isCommandAllowed(command, securityOptions);
   }
 
+  private hasCommandRestrictions(allowedCommands?: string[]): boolean {
+    if (!allowedCommands || allowedCommands.length === 0) {
+      return false;
+    }
+    return !allowedCommands.includes('*');
+  }
+
+  private hasDirectoryRestrictions(directories?: string[]): boolean {
+    if (!directories || directories.length === 0) {
+      return false;
+    }
+    return !directories.includes('*');
+  }
+
   /**
    * Create or get existing terminal session
    */
@@ -707,7 +744,20 @@ export class TerminalService {
       throw new Error('agentId is required when creating or retrieving a terminal session.');
     }
     const { environmentVariables = {}, executionMode: requestedExecutionMode, profileId } = options;
-    const executionMode = requestedExecutionMode ?? 'unrestricted';
+    const hasCommandRestrictions = this.hasCommandRestrictions(options.allowedCommands);
+    const hasReadRestrictions = this.hasDirectoryRestrictions(options.allowedReadDirectories);
+    const hasWriteRestrictions = this.hasDirectoryRestrictions(options.allowedWriteDirectories);
+
+    let executionMode: 'container' | 'unrestricted' = requestedExecutionMode ?? 'unrestricted';
+    if (hasCommandRestrictions || hasReadRestrictions || hasWriteRestrictions) {
+      if (executionMode !== 'container') {
+        console.log(
+          '🔒 [TerminalService] Forcing container execution mode due to restricted commands or directories'
+        );
+        executionMode = 'container';
+        options.executionMode = 'container';
+      }
+    }
     const windowId =
       typeof options.windowId === 'string' && options.windowId.trim().length > 0
         ? options.windowId.trim()
@@ -999,6 +1049,14 @@ export class TerminalService {
             console.log(
               `${this.runtimeEmoji(warmContainer.runtime)} [TerminalService] Adopted pre-warmed container ${warmContainer.containerId} for session ${sessionId}`
             );
+            try {
+              this.ensurePty(session, options);
+            } catch (ptyError) {
+              console.warn(
+                `⚠️ [TerminalService] Failed to initialize container PTY for session ${sessionId}:`,
+                ptyError instanceof Error ? ptyError.message : ptyError
+              );
+            }
           } else {
             console.log(
               `🥶 [TerminalService] No warm container available for session ${sessionId} (agent: ${normalizedAgentId})`
@@ -1047,6 +1105,14 @@ export class TerminalService {
           console.log(
             `${this.runtimeEmoji(backend.name)} [TerminalService] Created container session: ${session.containerSession.containerId}`
           );
+          try {
+            this.ensurePty(session, options);
+          } catch (ptyError) {
+            console.warn(
+              `⚠️ [TerminalService] Failed to initialize container PTY for session ${sessionId}:`,
+              ptyError instanceof Error ? ptyError.message : ptyError
+            );
+          }
         } catch (containerError) {
           this.sessions.delete(sessionId);
           const message =
@@ -2686,6 +2752,10 @@ This README is generated once per session and provides guidance for analyzing te
     session: TerminalSession,
     options?: TerminalSecurityOptions
   ): PtyProcess | undefined {
+    if (session.executionMode === 'container') {
+      return this.ensureContainerPty(session, options);
+    }
+
     if (session.executionMode !== 'unrestricted') {
       return undefined;
     }
@@ -2741,6 +2811,86 @@ This README is generated once per session and provides guidance for analyzing te
       env,
     });
 
+    return this.attachPtyToSession(session, pty);
+  }
+
+  private ensureContainerPty(
+    session: TerminalSession,
+    options?: TerminalSecurityOptions
+  ): PtyProcess | undefined {
+    if (session.pty) {
+      return session.pty;
+    }
+
+    const containerSession = session.containerSession;
+    if (!containerSession) {
+      console.warn(
+        `⚠️ [TerminalService] Cannot initialize container PTY without active container session (${session.sessionId})`
+      );
+      return undefined;
+    }
+
+    let ptyModule: NodePtyModule;
+    try {
+      ptyModule = loadNodePty();
+    } catch (error) {
+      console.warn(
+        `⚠️ [TerminalService] Container PTY unavailable for session ${session.sessionId}:`,
+        error instanceof Error ? error.message : error
+      );
+      return undefined;
+    }
+
+    const sandboxPath = containerSession.user?.sandboxBinDir;
+    const hasRestrictions = this.hasCommandRestrictions(session.allowedCommands);
+    const shouldRestrictPath = Boolean(sandboxPath && hasRestrictions);
+
+    const shellSteps: string[] = [];
+    if (shouldRestrictPath && sandboxPath) {
+      shellSteps.push(`export PATH=${shellQuote(`${sandboxPath}:${DEFAULT_CONTAINER_PATH}`)}`);
+    }
+    const containerWorkingDir =
+      containerSession.workingDirectory && containerSession.workingDirectory.trim().length > 0
+        ? containerSession.workingDirectory.trim()
+        : '/workspace';
+
+    shellSteps.push(`cd ${shellQuote(containerWorkingDir)}`);
+    if (options?.autoRunCommand) {
+      shellSteps.push(`eval ${shellQuote(options.autoRunCommand)}`);
+    }
+    shellSteps.push('exec bash -l');
+
+    const script = shellSteps.join(' && ');
+    const podmanArgs = [
+      'exec',
+      '--interactive',
+      '--tty',
+      '--user',
+      containerSession.user?.userSpec || '0:0',
+      '--workdir',
+      containerWorkingDir,
+      containerSession.containerId,
+      '/bin/sh',
+      '-lc',
+      script,
+    ];
+
+    const pty = ptyModule.spawn('podman', podmanArgs, {
+      name: 'xterm-256color',
+      cols: 120,
+      rows: 32,
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        AGLIT_TERMINAL_ID: session.windowId,
+      },
+    });
+
+    return this.attachPtyToSession(session, pty);
+  }
+
+  private attachPtyToSession(session: TerminalSession, pty: PtyProcess): PtyProcess {
+    session.isActive = true;
     session.pty = pty;
     session.ptyBacklog = session.ptyBacklog || '';
     session.streamSubscribers = session.streamSubscribers || new Map();

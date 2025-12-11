@@ -135,10 +135,40 @@ const extractSsePayload = (segment: string): any => {
   }
 };
 
+const logSsePayloadPreview = (context: string, payload: unknown): void => {
+  try {
+    if (!payload || typeof payload !== 'object') {
+      console.log('🧊 [RemoteAccess] SSE payload (non-object)', { context, preview: payload });
+      return;
+    }
+    const typedPayload = payload as Record<string, unknown>;
+    const hasBinary = typedPayload._binary === true;
+    const dataValue = typedPayload.data;
+    const dataLength = typeof dataValue === 'string' ? dataValue.length : undefined;
+    const preview: Record<string, unknown> = {
+      context,
+      type: typedPayload.type,
+      hasBinary,
+      dataLength,
+      keys: Object.keys(typedPayload),
+    };
+    if (typeof typedPayload.sessionId === 'string') {
+      preview.sessionId = typedPayload.sessionId;
+    }
+    if (typeof typedPayload.displayId === 'string') {
+      preview.displayId = typedPayload.displayId;
+    }
+    console.log('🧊 [RemoteAccess] SSE payload', preview);
+  } catch {
+    // Swallow logging errors to avoid interfering with streaming
+  }
+};
+
 const pipeEncryptedSseStream = async (
   reader: ReadableStreamDefaultReader<Uint8Array>,
   res: Response,
-  encryptionKey: Buffer
+  encryptionKey: Buffer,
+  contextLabel = 'sse'
 ): Promise<void> => {
   const remoteSessionService = container.resolve(RemoteSessionService);
   const decoder = new TextDecoder();
@@ -150,6 +180,7 @@ const pipeEncryptedSseStream = async (
       if (done) {
         if (buffer.trim().length > 0) {
           const payload = extractSsePayload(buffer);
+          logSsePayloadPreview(contextLabel, payload);
           const envelope = remoteSessionService.encryptPayloadWithKey(encryptionKey, payload);
           res.write(`data: ${JSON.stringify(envelope)}\n\n`);
         }
@@ -166,6 +197,7 @@ const pipeEncryptedSseStream = async (
           continue;
         }
         const payload = extractSsePayload(segment);
+        logSsePayloadPreview(contextLabel, payload);
         const envelope = remoteSessionService.encryptPayloadWithKey(encryptionKey, payload);
         res.write(`data: ${JSON.stringify(envelope)}\n\n`);
       }
@@ -1569,7 +1601,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         }
 
         if (encryptionKey) {
-          await pipeEncryptedSseStream(reader, res, encryptionKey);
+          await pipeEncryptedSseStream(reader, res, encryptionKey, 'session-live-streams');
         } else {
           const decoder = new TextDecoder();
           try {
@@ -1692,7 +1724,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         }
 
         if (encryptionKey) {
-          await pipeEncryptedSseStream(reader, res, encryptionKey);
+          await pipeEncryptedSseStream(reader, res, encryptionKey, 'terminal-stream');
         } else {
           const decoder = new TextDecoder();
           try {
@@ -1822,7 +1854,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
               }
 
               if (encryptionKey) {
-                await pipeEncryptedSseStream(reader, res, encryptionKey);
+                await pipeEncryptedSseStream(reader, res, encryptionKey, 'chat-events');
               } else {
                 const decoder = new TextDecoder();
                 try {
@@ -2047,7 +2079,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
 
       if (encryptionKey) {
-        await pipeEncryptedSseStream(reader, res, encryptionKey);
+        await pipeEncryptedSseStream(reader, res, encryptionKey, 'provider-stream');
       } else {
         const decoder = new TextDecoder();
         try {

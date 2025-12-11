@@ -31,6 +31,23 @@ export interface ManagedDesktopAppProfileDefinition {
   settings: DesktopAppProfileSettingsDefinition;
 }
 
+export const DEFAULT_BROWSER_APP_BUNDLE_IDS = [
+  'com.google.Chrome',
+  'com.google.Chrome.beta',
+  'com.google.Chrome.canary',
+  'com.google.Chrome.dev',
+  'org.chromium.Chromium',
+  'com.apple.Safari',
+  'org.mozilla.firefox',
+  'org.mozilla.firefoxdeveloperedition',
+  'com.microsoft.edgemac',
+  'com.microsoft.edgemac.beta',
+  'com.microsoft.edgemac.canary',
+  'com.brave.Browser',
+  'com.brave.Browser.beta',
+  'com.vivaldi.Vivaldi',
+] as const;
+
 export const MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS: ReadonlyArray<ManagedDesktopAppProfileDefinition> =
   [
     {
@@ -57,7 +74,7 @@ export const MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS: ReadonlyArray<ManagedDeskt
       version: 2,
       settings: {
         securitySettings: {
-          allowedAppIds: ['browser'],
+          allowedAppIds: [...DEFAULT_BROWSER_APP_BUNDLE_IDS],
         },
         metadata: {
           managed: true,

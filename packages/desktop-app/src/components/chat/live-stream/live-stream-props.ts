@@ -72,6 +72,8 @@ export type StartFrameSpec = number;
 export interface LiveStreamWindowBaseProps {
   /** The live stream event containing frames, annotations, and metadata */
   event: LiveStream;
+  /** Shrink preview width to match the rendered content when true */
+  fitPreviewToContent?: boolean;
   /** Browser profile ID associated with this stream (if available) */
   browserProfileId?: string;
   /** Whether manual interactions should be hidden from the agent conversation */

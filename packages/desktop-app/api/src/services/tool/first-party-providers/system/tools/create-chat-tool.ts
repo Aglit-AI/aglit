@@ -156,7 +156,12 @@ export class CreateChatTool extends ChatInvocationTool {
       : await this.createNewSession(agentId, agentConfig);
 
     if (normalizedSessionContext) {
-      await this.persistSessionContext(sessionPath, provider, normalizedSessionContext);
+      await this.persistSessionContext(
+        sessionPath,
+        provider,
+        agentConfig.model ?? null,
+        normalizedSessionContext
+      );
     }
 
     if (normalizedArgs.enable_agent_mode === true) {
@@ -230,6 +235,7 @@ export class CreateChatTool extends ChatInvocationTool {
   private async persistSessionContext(
     sessionPath: string,
     provider: Provider,
+    model: string | null,
     context: string | null
   ): Promise<void> {
     const configPath = path.join(sessionPath, 'session-config.json');
@@ -247,7 +253,7 @@ export class CreateChatTool extends ChatInvocationTool {
 
     const nextConfig: Record<string, unknown> = {
       provider: (existing?.provider as string | undefined) ?? provider,
-      model: existing?.model ?? null,
+      model: (existing?.model as string | undefined) ?? model ?? null,
       createdAt: existing?.createdAt ?? timestamp,
       updatedAt: timestamp,
       ...(existing ?? {}),

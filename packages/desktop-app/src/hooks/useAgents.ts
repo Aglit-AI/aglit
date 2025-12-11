@@ -7,7 +7,7 @@ import api from './api';
 import { ensureAgentName } from '../utils/agentName';
 
 // Query keys for caching
-const agentKeys = {
+export const agentKeys = {
   all: ['agents'] as const,
   lists: () => [...agentKeys.all, 'list'] as const,
   list: (filters: string) => [...agentKeys.lists(), { filters }] as const,
@@ -35,6 +35,42 @@ const callApi = async <T = any>(url: string, options?: RequestInit): Promise<T> 
 
   return api.call<T>({ method, path: url, body });
 };
+
+export interface AgentMemoriesResponse {
+  text: string | null;
+  updatedAt: string | null;
+  sizeBytes: number;
+  byteLimit: number;
+  memoryEnabled: boolean;
+}
+
+export async function fetchAgentMemories(agentId: string): Promise<AgentMemoriesResponse> {
+  return await api.call<AgentMemoriesResponse>({
+    method: 'GET',
+    path: '/agents/:agentId/memories',
+    params: { agentId },
+  });
+}
+
+export async function updateAgentMemories(
+  agentId: string,
+  text: string
+): Promise<AgentMemoriesResponse> {
+  return await api.call<AgentMemoriesResponse>({
+    method: 'PUT',
+    path: '/agents/:agentId/memories',
+    params: { agentId },
+    body: { text },
+  });
+}
+
+export async function deleteAgentMemories(agentId: string): Promise<AgentMemoriesResponse> {
+  return await api.call<AgentMemoriesResponse>({
+    method: 'DELETE',
+    path: '/agents/:agentId/memories',
+    params: { agentId },
+  });
+}
 
 // Hook to get all agents with caching
 export function useAgents() {

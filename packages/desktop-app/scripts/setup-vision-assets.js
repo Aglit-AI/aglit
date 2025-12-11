@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-const { spawnSync } = require('child_process');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
@@ -40,6 +40,7 @@ const defaultModelUrl =
   process.env.AGLIT_VISION_MODEL_URL ||
   'https://github.com/ultralytics/assets/releases/download/v0.0.0/yolov8n.pt';
 const venvDir = path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'vision');
+const MAX_REDIRECTS = 5;
 
 function log(msg, prefix = '[setup-vision-assets]') {
   console.log(`${prefix} ${msg}`);
@@ -49,7 +50,20 @@ function warn(msg, prefix = '[setup-vision-assets]') {
   console.warn(`${prefix} ${msg}`);
 }
 
-function ensureVenv(prefix) {
+function spawnAsync(command, args, options = {}, prefix) {
+  return new Promise(resolve => {
+    const child = spawn(command, args, { stdio: 'inherit', ...options });
+    child.on('close', code => {
+      resolve(code === 0);
+    });
+    child.on('error', err => {
+      warn(`Command failed: ${command} ${args.join(' ')} (${err.message})`, prefix);
+      resolve(false);
+    });
+  });
+}
+
+async function ensureVenv(prefix) {
   if (fs.existsSync(venvDir)) {
     log(`Virtual environment already exists at ${venvDir}`, prefix);
     return ensurePip(prefix);
@@ -59,11 +73,8 @@ function ensureVenv(prefix) {
   log(`Creating virtual environment at ${venvDir}`, prefix);
   fs.mkdirSync(path.dirname(venvDir), { recursive: true });
 
-  const result = spawnSync(pythonExec, ['-m', 'venv', venvDir], {
-    stdio: 'inherit',
-  });
-
-  if (result.status !== 0) {
+  const created = await spawnAsync(pythonExec, ['-m', 'venv', venvDir], {}, prefix);
+  if (!created) {
     warn('Failed to create virtual environment', prefix);
     return false;
   }
@@ -72,25 +83,21 @@ function ensureVenv(prefix) {
   return ensurePip(prefix);
 }
 
-function ensurePip(prefix) {
+async function ensurePip(prefix) {
   const venvPython = getVenvPython();
   if (!fs.existsSync(venvPython)) {
     warn(`Vision Python interpreter missing at ${venvPython}`, prefix);
     return false;
   }
 
-  const ensurePipResult = spawnSync(venvPython, ['-m', 'ensurepip', '--upgrade'], {
-    stdio: 'inherit',
-  });
-  if (ensurePipResult.status !== 0) {
+  const pipBootstrapped = await spawnAsync(venvPython, ['-m', 'ensurepip', '--upgrade'], {}, prefix);
+  if (!pipBootstrapped) {
     warn('Failed to bootstrap pip inside the vision virtual environment', prefix);
     return false;
   }
 
-  const upgradeResult = spawnSync(venvPython, ['-m', 'pip', 'install', '--upgrade', 'pip'], {
-    stdio: 'inherit',
-  });
-  if (upgradeResult.status !== 0) {
+  const pipUpgraded = await spawnAsync(venvPython, ['-m', 'pip', 'install', '--upgrade', 'pip'], {}, prefix);
+  if (!pipUpgraded) {
     warn('Failed to upgrade pip inside the vision virtual environment', prefix);
     return false;
   }
@@ -103,13 +110,13 @@ function getVenvPython() {
   return path.join(venvDir, binDir, 'python');
 }
 
-function installPythonDeps(prefix) {
+async function installPythonDeps(prefix) {
   if (!fs.existsSync(requirementsPath)) {
     warn(`requirements.txt missing at ${requirementsPath}, skipping pip install`, prefix);
     return false;
   }
 
-  if (!ensureVenv(prefix)) {
+  if (!(await ensureVenv(prefix))) {
     warn('Cannot install dependencies without virtual environment', prefix);
     return false;
   }
@@ -123,11 +130,13 @@ function installPythonDeps(prefix) {
     `Installing detector requirements via ${venvPython} -m pip install -r ${requirementsPath}`,
     prefix
   );
-  const result = spawnSync(venvPython, ['-m', 'pip', 'install', '-r', requirementsPath], {
-    stdio: 'inherit',
-    cwd: ROOT,
-  });
-  if (result.status !== 0) {
+  const depsInstalled = await spawnAsync(
+    venvPython,
+    ['-m', 'pip', 'install', '-r', requirementsPath],
+    { cwd: ROOT },
+    prefix
+  );
+  if (!depsInstalled) {
     warn('pip install for vision dependencies failed; detector will fall back to placeholders.', prefix);
     return false;
   }
@@ -135,61 +144,89 @@ function installPythonDeps(prefix) {
   return true;
 }
 
-function downloadModelIfNeeded(prefix) {
+function isUsableModel(modelPath) {
+  try {
+    const stats = fs.statSync(modelPath);
+    return stats.isFile() && stats.size > 1024;
+  } catch {
+    return false;
+  }
+}
+
+function downloadFileWithRedirect(url, destination, prefix, depth = 0) {
+  return new Promise(resolve => {
+    const request = https.get(url, response => {
+      const status = response.statusCode || 0;
+      if (status >= 300 && status < 400 && response.headers.location) {
+        response.resume();
+        if (depth >= MAX_REDIRECTS) {
+          warn(`Model download exceeded redirect limit (${MAX_REDIRECTS}).`, prefix);
+          return resolve(false);
+        }
+        const redirectUrl = new URL(response.headers.location, url).toString();
+        return downloadFileWithRedirect(redirectUrl, destination, prefix, depth + 1).then(resolve);
+      }
+
+      if (status >= 400) {
+        warn(`Model download failed (status ${status}). Detector may fallback.`, prefix);
+        response.resume();
+        return resolve(false);
+      }
+
+      const tempPath = `${destination}.download`;
+      const file = fs.createWriteStream(tempPath);
+      response.pipe(file);
+      file.on('finish', () => {
+        file.close(() => {
+          fs.rename(tempPath, destination, err => {
+            if (err) {
+              warn(`Failed to finalize model download: ${err.message}`, prefix);
+              return resolve(false);
+            }
+            resolve(true);
+          });
+        });
+      });
+      response.on('error', err => {
+        warn(`Model download stream error: ${err.message}`, prefix);
+        file.close(() => fs.unlink(tempPath, () => resolve(false)));
+      });
+    });
+
+    request.on('error', err => {
+      warn(`Model download error: ${err.message}`, prefix);
+      resolve(false);
+    });
+  });
+}
+
+async function downloadModelIfNeeded(prefix) {
   const modelPath = process.env.AGLIT_VISION_MODEL || defaultModelPath;
-  if (fs.existsSync(modelPath)) {
+  if (isUsableModel(modelPath)) {
     log(`Model already present at ${modelPath}`, prefix);
-    return Promise.resolve(true);
+    return true;
   }
 
-  if (modelPath === defaultModelPath) {
-    fs.mkdirSync(modelsDir, { recursive: true });
-  } else {
-    fs.mkdirSync(path.dirname(modelPath), { recursive: true });
-  }
+  const targetDir = modelPath === defaultModelPath ? modelsDir : path.dirname(modelPath);
+  fs.mkdirSync(targetDir, { recursive: true });
 
   const downloadUrl = process.env.AGLIT_VISION_MODEL_URL || defaultModelUrl;
   log(`Downloading YOLO model from ${downloadUrl}`, prefix);
 
-  const tempPath = `${modelPath}.download`;
-  const file = fs.createWriteStream(tempPath);
-
-  return new Promise(resolve => {
-    https
-      .get(downloadUrl, response => {
-        if (response.statusCode && response.statusCode >= 400) {
-          warn(`Model download failed (status ${response.statusCode}). Detector may fallback.`, prefix);
-          file.close(() => fs.unlink(tempPath, () => resolve(false)));
-          return;
-        }
-
-        response.pipe(file);
-        file.on('finish', () => {
-          file.close(() => {
-            fs.rename(tempPath, modelPath, err => {
-              if (err) {
-                warn(`Failed to finalize model download: ${err.message}`, prefix);
-                resolve(false);
-                return;
-              }
-              log(`Model stored at ${modelPath}`, prefix);
-              resolve(true);
-            });
-          });
-        });
-      })
-      .on('error', err => {
-        warn(`Model download error: ${err.message}`, prefix);
-        file.close(() => fs.unlink(tempPath, () => resolve(false)));
-      });
-  });
+  const success = await downloadFileWithRedirect(downloadUrl, modelPath, prefix);
+  if (!success || !isUsableModel(modelPath)) {
+    warn('Model download failed or produced an invalid file. Detector may fallback.', prefix);
+    return false;
+  }
+  log(`Model stored at ${modelPath}`, prefix);
+  return true;
 }
 
 async function ensureVisionRuntime(options = {}) {
   const prefix = options.logPrefix || '[setup-vision-assets]';
   log(`Using vision resources at ${visionDir}`, prefix);
   try {
-    const depsInstalled = installPythonDeps(prefix);
+    const depsInstalled = await installPythonDeps(prefix);
     if (!depsInstalled) {
       return false;
     }

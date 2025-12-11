@@ -8,7 +8,9 @@ import { augmentResultWithTerminalHistory } from '../terminal-history-service';
 import {
   annotateTerminalToolResult,
   applyTerminalReasonMetadata,
+  buildWorkingDirectoryMetadata,
   extractReasonFromArgs,
+  formatWorkingDirectoryForDisplay,
 } from './terminal-tool-utils';
 
 /**
@@ -527,7 +529,7 @@ The headless stream remains the source of truth. Please recreate the session wit
               text: `**Headless Terminal Session (persisted backlog)**
 
 Session ID \`${sessionId}\` | Terminal ID \`${windowId}\`
-Working Directory: \`${session.workingDirectory}\`
+Working Directory: \`${formatWorkingDirectoryForDisplay(session.workingDirectory)}\`
 
 The live command history was unavailable, so the persisted backlog has been replayed instead${
                 isTruncated ? ` (last ${MAX_TERMINAL_OUTPUT_LABEL}).` : '.'
@@ -702,6 +704,8 @@ Run another command or wait for more output before calling \`view_terminal\` aga
       }
     }
 
+    const workingDirectoryMeta = buildWorkingDirectoryMetadata(session.workingDirectory);
+
     const baseResult: CallToolResult = {
       content: [
         {
@@ -724,6 +728,7 @@ Run another command or wait for more output before calling \`view_terminal\` aga
         newBytes: terminalBuffer.length,
         alternateScreenActive: session.alternateScreenActive || false,
         terminalTitle: session.terminalTitle,
+        ...workingDirectoryMeta,
       },
     };
 

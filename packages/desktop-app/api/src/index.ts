@@ -7,6 +7,7 @@ import 'reflect-metadata';
 // Export main routers
 export { createAgentRouter } from './routers/agent-router';
 export { createBrowserProfileRouter } from './routers/browser-profile-router';
+export { createBugReportRouter } from './routers/bug-report-router';
 export { createDesktopAppProfileRouter } from './routers/desktop-app-profile-router';
 export { createDesktopSessionRouter } from './routers/desktop-session-router';
 export { createGeminiRouter } from './routers/gemini-router';
@@ -52,6 +53,8 @@ export { ApiKeyOAuthProvider } from './services/auth/api-key-oauth-provider';
 export { ApiKeyService } from './services/auth/api-key-service';
 export { AutoUpdaterService } from './services/core/auto-updater-service';
 export { BrowserService } from './services/core/browser/browser-automation-service';
+export { BugReportService } from './services/bug/bug-report-service';
+export { BugReportStorageService } from './services/bug/bug-report-storage-service';
 export { ContainerBackendManager } from './services/core/container-service';
 export { WindowRecordingService } from './services/core/window';
 export { DesktopService } from './services/core/desktop-automation-service';

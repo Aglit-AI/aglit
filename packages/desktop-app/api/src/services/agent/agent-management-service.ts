@@ -32,6 +32,7 @@ import {
 } from '../chat/chat-orchestrator-service';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { SessionManager } from '../core/session-manager';
 import { ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import {
@@ -56,6 +57,22 @@ const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true'
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? console.log.bind(console)
   : () => undefined;
+
+const MAX_UNKNOWN_TOOL_LOG_LENGTH = 2000;
+
+const safeStringifyForToolLog = (value: unknown, maxLength = MAX_UNKNOWN_TOOL_LOG_LENGTH) => {
+  try {
+    const serialized = JSON.stringify(value);
+    if (typeof serialized === 'string' && serialized.length > maxLength) {
+      return `${serialized.slice(0, maxLength)}…`;
+    }
+    return serialized;
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : typeof error === 'string' ? error : 'unknown';
+    return `[unserializable: ${message}]`;
+  }
+};
 
 // Terminal stream context helpers (moved from stream-snapshot-service)
 interface TerminalStreamContext {
@@ -335,6 +352,7 @@ export class AgentManagementService {
     private toolApprovalService: ToolApprovalService,
     @inject('LiveStreamControllerService') liveStreamController?: LiveStreamControllerService,
     @inject('RemoteAccessService') private remoteAccessService?: RemoteAccessService,
+    @inject(delay(() => SessionManager)) private sessionManager?: SessionManager,
     @inject(delay(() => SystemSettingsService))
     private systemSettingsService?: SystemSettingsService
   ) {
@@ -1096,6 +1114,9 @@ export class AgentManagementService {
   registerEphemeralAgent(agentConfig: AgentConfig, options?: { ttlMs?: number }): AgentConfig {
     const normalized: AgentConfig = {
       ...agentConfig,
+      toolIds: this.ensureAlwaysEnabledToolIds(
+        Array.isArray(agentConfig.toolIds) ? (agentConfig.toolIds as ToolId[]) : []
+      ),
       toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext || {},
     };
 
@@ -1252,6 +1273,16 @@ export class AgentManagementService {
       ...agent,
       toolIds,
     };
+  }
+
+  private ensureAlwaysEnabledToolIds(toolIds?: ToolId[] | null): ToolId[] {
+    const normalized = Array.isArray(toolIds) ? [...toolIds] : [];
+    for (const toolId of ALWAYS_ENABLED_TOOL_IDS) {
+      if (!normalized.includes(toolId as ToolId)) {
+        normalized.push(toolId as ToolId);
+      }
+    }
+    return normalized;
   }
 
   private applyRootAgentExampleTagFallbacks(agent: AgentConfig): AgentConfig {
@@ -1568,10 +1599,15 @@ export class AgentManagementService {
     const version = this.generateVersion(agentId);
     const normalizedAssets = this.normalizeAgentAssets(agentConfig.assets);
 
+    const normalizedToolIds = this.ensureAlwaysEnabledToolIds(
+      Array.isArray(agentConfig.toolIds) ? (agentConfig.toolIds as ToolId[]) : []
+    );
+
     const newAgent: AgentConfig = {
       ...agentConfig,
       id: agentId,
       name: uniqueName,
+      toolIds: normalizedToolIds,
       toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext || {},
       assets: normalizedAssets,
       version,
@@ -1660,12 +1696,19 @@ export class AgentManagementService {
         : this.normalizeAgentAssets(existingAgent.assets);
 
     // Apply updates while preserving the ID and updating version info
+    const normalizedToolIds = this.ensureAlwaysEnabledToolIds(
+      Array.isArray(updates.toolIds)
+        ? (updates.toolIds as ToolId[])
+        : (existingAgent.toolIds as ToolId[] | undefined)
+    );
+
     const updatedAgent: AgentConfig = {
       ...existingAgent,
       ...updates,
       id: agentId, // Always preserve the original ID
       version: newVersion,
       updatedAt: now,
+      toolIds: normalizedToolIds,
       toolIdToAgentSpecificToolContext:
         updates.toolIdToAgentSpecificToolContext ??
         existingAgent.toolIdToAgentSpecificToolContext ??
@@ -2096,6 +2139,14 @@ export class AgentManagementService {
       tool = await toolsProviderService.findTool(toolName);
 
       if (!tool) {
+        console.warn(
+          `[AgentManagementService] Tool not found: ${toolName} (agent=${agentId})`,
+          {
+            args: safeStringifyForToolLog(args),
+            meta: safeStringifyForToolLog(_meta),
+            params: safeStringifyForToolLog(req.body?.params),
+          }
+        );
         const errorResponse = {
           jsonrpc: '2.0',
           id: req.body.id || null,
@@ -2183,6 +2234,10 @@ export class AgentManagementService {
         if (sessionPathFromMeta) {
           sessionPath = sessionPathFromMeta;
         }
+      }
+
+      if (requestSessionId && sessionPath) {
+        await this.ensureSessionArtifactsForTool(agentConfig, agentId, requestSessionId, sessionPath);
       }
 
       const effectiveContext =
@@ -2831,6 +2886,121 @@ export class AgentManagementService {
     } catch (error) {
       console.warn(
         `⚠️ [AgentManagementService] Failed to log remote MCP tool execution for ${toolName}:`,
+        error
+      );
+    }
+  }
+
+  private async ensureSessionArtifactsForTool(
+    agentConfig: AgentConfig,
+    agentId: string,
+    sessionId: string,
+    sessionPath: string
+  ): Promise<void> {
+    try {
+      let ensuredPath = sessionPath;
+      if (!fs.existsSync(sessionPath)) {
+        try {
+          const manager =
+            this.sessionManager ??
+            (container.isRegistered(SessionManager)
+              ? container.resolve(SessionManager)
+              : null);
+          if (manager) {
+            ensuredPath = await manager.initializeSession({
+              agentId,
+              sessionId,
+              agentName: agentConfig.name,
+              agentDescription: agentConfig.description,
+              tools: agentConfig.toolIds ?? [],
+            });
+          } else {
+            await fs.promises.mkdir(sessionPath, { recursive: true });
+          }
+        } catch (error) {
+          console.warn(
+            `⚠️ [AgentManagementService] Failed to initialize session folder for ${sessionId}:`,
+            error
+          );
+          await fs.promises.mkdir(sessionPath, { recursive: true });
+        }
+      }
+
+      await this.writeSessionConfigForToolSession(ensuredPath, agentConfig);
+      await this.ensureConversationLogFile(ensuredPath);
+    } catch (error) {
+      console.warn(
+        `⚠️ [AgentManagementService] Failed to ensure session artifacts for ${sessionId}:`,
+        error
+      );
+    }
+  }
+
+  private async writeSessionConfigForToolSession(
+    sessionPath: string,
+    agentConfig: AgentConfig
+  ): Promise<void> {
+    try {
+      const configPath = path.join(sessionPath, 'session-config.json');
+      let existing: Record<string, unknown> | null = null;
+      if (fs.existsSync(configPath)) {
+        try {
+          const raw = await fs.promises.readFile(configPath, 'utf-8');
+          existing = JSON.parse(raw);
+        } catch (error) {
+          console.warn(
+            '⚠️ [AgentManagementService] Failed to parse existing session-config.json:',
+            error
+          );
+        }
+      }
+
+      const timestamp = new Date().toISOString();
+      const existingProvider =
+        typeof existing?.provider === 'string' ? (existing.provider as string) : null;
+      const resolvedProvider =
+        existingProvider && existingProvider.trim().length > 0
+          ? existingProvider.trim()
+          : typeof agentConfig.provider === 'string' && agentConfig.provider.trim().length > 0
+            ? agentConfig.provider.trim()
+            : 'claude';
+      const existingModel =
+        typeof existing?.model === 'string' ? (existing.model as string) : null;
+      const resolvedModel =
+        existingModel && existingModel.trim().length > 0
+          ? existingModel.trim()
+          : typeof agentConfig.model === 'string' && agentConfig.model.trim().length > 0
+            ? agentConfig.model.trim()
+            : null;
+
+      const nextConfig: Record<string, unknown> = {
+        ...(existing ?? {}),
+        provider: resolvedProvider,
+        model: resolvedModel,
+        createdAt: existing?.createdAt ?? timestamp,
+        updatedAt: timestamp,
+      };
+
+      await fs.promises.writeFile(configPath, JSON.stringify(nextConfig, null, 2), 'utf-8');
+    } catch (error) {
+      console.warn(
+        '⚠️ [AgentManagementService] Failed to persist session-config.json for on-demand session:',
+        error
+      );
+    }
+  }
+
+  private async ensureConversationLogFile(sessionPath: string): Promise<void> {
+    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+    if (fs.existsSync(conversationLogPath)) {
+      return;
+    }
+    try {
+      await fs.promises.mkdir(sessionPath, { recursive: true });
+      await fs.promises.writeFile(conversationLogPath, '', 'utf-8');
+    } catch (error) {
+      console.warn(
+        '⚠️ [AgentManagementService] Failed to create conversation log for on-demand session:',
         error
       );
     }

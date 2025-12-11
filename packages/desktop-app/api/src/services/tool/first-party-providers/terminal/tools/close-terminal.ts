@@ -7,7 +7,9 @@ import {
 import {
     annotateTerminalToolResult,
     applyTerminalReasonMetadata,
+    buildWorkingDirectoryMetadata,
     extractReasonFromArgs,
+    formatWorkingDirectoryForDisplay,
 } from './terminal-tool-utils';
 
 export class CloseTerminalTool {
@@ -235,7 +237,7 @@ No action needed - the session is already unavailable.`,
 **Session ID:** \`${sessionId}\`
 **Terminal ID:** \`${resolvedTerminalId}\`
 **Shell:** ${sessionInfo.shell}
-**Working Directory:** ${sessionInfo.workingDirectory}
+**Working Directory:** ${formatWorkingDirectoryForDisplay(sessionInfo.workingDirectory)}
 **Execution Mode:** ${sessionInfo.executionMode}
 **Duration:** ${sessionInfo.createdAt} → ${sessionInfo.lastActivity}
 
@@ -256,6 +258,7 @@ To start a new terminal session, use \`open_terminal\`.`,
           action: 'close_terminal',
           reason,
           toolReason: reason,
+          ...buildWorkingDirectoryMetadata(sessionInfo.workingDirectory),
         },
       };
 

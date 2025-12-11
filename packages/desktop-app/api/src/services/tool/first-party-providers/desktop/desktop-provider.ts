@@ -35,6 +35,7 @@ import { DesktopSelectMenuItemTool } from './tools/select-menu-item';
 import { DesktopSetBoundsTool } from './tools/set-window-bounds';
 import { DesktopTypeTool } from './tools/type';
 import { DesktopViewTool } from './tools/view-application';
+import { ScreenVisionService } from '../../../vision/screen-vision-service';
 
 /**
  * Desktop Provider - Provides desktop automation tools
@@ -162,6 +163,7 @@ export class DesktopProvider {
       DesktopFocusWindowTool,
     ]);
 
+    this.prewarmVisionWorker();
     logger.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);
   }
 
@@ -944,6 +946,14 @@ export class DesktopProvider {
       }
     } catch (error) {
       logger.warn('⚠️ [DesktopProvider] Failed to track app resource:', error);
+    }
+  }
+  private prewarmVisionWorker(): void {
+    try {
+      const visionService = container.resolve(ScreenVisionService);
+      visionService.prewarmWorker();
+    } catch (error) {
+      console.warn('⚠️  [DesktopProvider] Failed to prewarm ScreenVisionService:', error);
     }
   }
 }

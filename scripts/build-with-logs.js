@@ -13,8 +13,8 @@ const logger = createLogger('build');
 
 function runBuildCommand(command, args, workspace = null) {
   return new Promise((resolve, reject) => {
-    const fullArgs = workspace ? ['run', command, `--workspace=${workspace}`] : ['run', command, '--workspaces'];
-    const label = workspace ? `${workspace}-${command}` : `all-${command}`;
+    const fullArgs = workspace ? ['run', command, '--workspace=' + workspace] : ['run', command, '--workspaces'];
+    const label = workspace ? workspace + '-' + command : 'all-' + command;
 
     logger.info(`Starting build: npm ${fullArgs.join(' ')}`);
 
@@ -71,7 +71,8 @@ async function main() {
   const command = process.argv[2] || 'build';
   const workspace = process.argv[3];
 
-  logger.info(`🚀 Starting build process: ${command}${workspace ? ` for ${workspace}` : ' (all workspaces)'}`);
+  const workspaceLabel = workspace ? ' for ' + workspace : ' (all workspaces)';
+  logger.info(`🚀 Starting build process: ${command}${workspaceLabel}`);
 
   try {
     if (workspace) {

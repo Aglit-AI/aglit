@@ -825,6 +825,10 @@ function buildTimelineItems(
         const userTimestamp = otherItems[lastUserIndex].timestamp.getTime();
         thoughtsAfterFinalize.forEach((thought, idx) => {
           // Give each thought a timestamp just after user message (1ms apart to maintain order)
+          const originalTimestampMs = thought.timestamp?.getTime?.();
+          if (typeof originalTimestampMs === 'number' && Number.isFinite(originalTimestampMs)) {
+            (thought as any).__originalTimestampMs = originalTimestampMs;
+          }
           thought.timestamp = new Date(userTimestamp + 1 + idx);
         });
 
@@ -845,6 +849,15 @@ function buildTimelineItems(
     execution: ToolExecutionRecord;
     timestamp: number;
   }> = [];
+
+  const getChronologicalTimestamp = (item: ChatTimelineItem): number => {
+    const override = (item as any)?.__originalTimestampMs;
+    if (typeof override === 'number' && Number.isFinite(override)) {
+      return override;
+    }
+    const timestampMs = item.timestamp?.getTime?.();
+    return typeof timestampMs === 'number' && Number.isFinite(timestampMs) ? timestampMs : 0;
+  };
 
   const insertSyntheticAssistantMessage = (timestampMs: number): number => {
     const syntheticTimestamp = new Date(timestampMs);
@@ -897,7 +910,7 @@ function buildTimelineItems(
       return;
     }
 
-    const messageTimestamp = messageItem.timestamp.getTime();
+    const messageTimestamp = getChronologicalTimestamp(messageItem);
 
     // Find the most recent user message before this assistant message
     // Synthetic messages before that user message should NOT be transferred
@@ -905,7 +918,7 @@ function buildTimelineItems(
     for (let i = timeline.length - 1; i >= 0; i--) {
       const timelineItem = timeline[i];
       if (timelineItem.type === 'message' && timelineItem.data?.role === 'user') {
-        const userTs = timelineItem.timestamp.getTime();
+        const userTs = getChronologicalTimestamp(timelineItem);
         if (userTs < messageTimestamp) {
           userMessageCutoff = userTs;
           break;
@@ -990,7 +1003,7 @@ function buildTimelineItems(
 
       // Attach any pending tools waiting for the next assistant response
       if (messageEntry.data.role === 'assistant' && pendingTools.length > 0) {
-        const messageTimestamp = messageEntry.timestamp.getTime();
+        const messageTimestamp = getChronologicalTimestamp(messageEntry);
         const attachable: typeof pendingTools = [];
         const remaining: typeof pendingTools = [];
 
@@ -1033,12 +1046,13 @@ function buildTimelineItems(
       // All tools are always shown as badges on messages, never as standalone cards
       // Find the closest preceding assistant message by timestamp
       let targetMessageIndex: number | null = null;
+      let targetMessageTimestamp = Number.NEGATIVE_INFINITY;
       const toolTimestamp = item.timestamp.getTime();
 
       for (let i = timeline.length - 1; i >= 0; i--) {
         const timelineItem = timeline[i];
         if (timelineItem.type === 'message') {
-          const messageTimestamp = timelineItem.timestamp.getTime();
+          const messageTimestamp = getChronologicalTimestamp(timelineItem);
 
           // If we hit a user message that comes BEFORE the tool timestamp,
           // don't attach to any earlier assistant message - the tool belongs
@@ -1055,8 +1069,10 @@ function buildTimelineItems(
 
           // Found an assistant message that precedes this tool
           if (timelineItem.data.role === 'assistant' && messageTimestamp <= toolTimestamp) {
-            targetMessageIndex = i;
-            break;
+            if (messageTimestamp > targetMessageTimestamp) {
+              targetMessageIndex = i;
+              targetMessageTimestamp = messageTimestamp;
+            }
           }
         }
       }
@@ -1090,7 +1106,7 @@ function buildTimelineItems(
         if (timelineItem.type !== 'message' || timelineItem.data.role !== 'assistant') {
           continue;
         }
-        const diff = Math.abs(timelineItem.timestamp.getTime() - pending.timestamp);
+        const diff = Math.abs(getChronologicalTimestamp(timelineItem) - pending.timestamp);
         if (diff < candidateDiff) {
           candidateDiff = diff;
           candidateIndex = i;
@@ -1495,6 +1511,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [sessionProfileIds, fetchedProfiles]
   );
 
+
   const sessionIdForStreams = useMemo(
     () => currentSession?.id ?? sessionId ?? initialSession?.id ?? null,
     [currentSession?.id, initialSession?.id, sessionId]
@@ -1768,6 +1785,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setLayoutHydrated(true);
   }, [sessionId, layoutAgentId]);
   const [isToolDialogOpen, setIsToolDialogOpen] = useState(false);
+  const [todoDialogSignal, setTodoDialogSignal] = useState(0);
   const [todoSelectedExecution, setTodoSelectedExecution] = useState<ToolExecutionRecord | null>(
     null
   );
@@ -2156,6 +2174,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
     },
     [currentSession?.toolExecutions, liveStreams]
+  );
+
+  const handleReasoningStreamPreview = useCallback(
+    (streamId: string, frameTimestamp?: number | null) => {
+      if (!streamId) {
+        return;
+      }
+      setExpandedStreamStartFrame(typeof frameTimestamp === 'number' ? frameTimestamp : null);
+      setActiveStreamId(streamId);
+      setMinimizedStreamIds(prev => {
+        if (!prev.has(streamId)) {
+          return prev;
+        }
+        const next = new Set(prev);
+        next.delete(streamId);
+        return next;
+      });
+    },
+    [setActiveStreamId, setExpandedStreamStartFrame, setMinimizedStreamIds]
   );
 
   // Callback for viewing tool execution dialog from todo Done pill
@@ -2589,6 +2626,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const handleQueue = useCallback(async () => {
     await handleQueueMessage();
   }, [handleQueueMessage]);
+
+  const handleOpenTodoDialog = useCallback(() => {
+    setTodoDialogSignal(prev => prev + 1);
+  }, []);
 
   const queueDisabled = queueing || message.trim().length === 0;
 
@@ -3202,6 +3243,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 wasSessionManuallyStopped={Boolean(wasManuallyStoppedSession)}
                 liveStreams={liveStreams}
                 resolveStreamById={timelineStreamResolver ?? undefined}
+                onLiveStreamPreviewOpen={handleReasoningStreamPreview}
                 onAssistantDialogOpen={
                   sessionIdForStreams ? () => void reconnectSession() : undefined
                 }
@@ -3215,6 +3257,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 }}
                 userMessageSentCounter={userMessageSentCounter}
                 showHiddenMessages={showHiddenMessages}
+                onOpenTodoDialog={handleOpenTodoDialog}
               />
             </div>
           </div>
@@ -3295,6 +3338,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           liveStreams={liveStreams}
           resolveStreamById={timelineStreamResolver ?? undefined}
           sessionId={sessionIdForStreams}
+          queueDialogSignal={todoDialogSignal}
           onViewProof={handleViewProof}
           onViewToolExecution={handleViewToolExecution}
           onCancelTodo={handleCancelTodo}
@@ -3818,6 +3862,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               }
             : null
         }
+        liveStreams={liveStreams}
+        resolveStreamById={timelineStreamResolver ?? undefined}
         onApprove={() => {
           if (effectivePendingApproval) {
             // Capture the approval ID before closing
@@ -3976,9 +4022,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ) : null;
 
   if (isPublicLayout) {
-    return (
-      <>
-        {dialogContent}
+  return (
+    <>
+      {dialogContent}
         {showPublicFloatingDock ? (
           <div
             className="pointer-events-none fixed right-4 bottom-4 z-[100000] hidden xl:flex"
@@ -4015,6 +4061,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               setTodoSelectedExecution(null);
               setIsToolDialogOpen(false);
             }}
+            liveStreams={liveStreams}
+            resolveStreamById={timelineStreamResolver ?? undefined}
           />
         )}
         {approveAllWarningDialog}
@@ -4122,6 +4170,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             setTodoSelectedExecution(null);
             setIsToolDialogOpen(false);
           }}
+          liveStreams={liveStreams}
+          resolveStreamById={timelineStreamResolver ?? undefined}
         />
       )}
       {approveAllWarningDialog}

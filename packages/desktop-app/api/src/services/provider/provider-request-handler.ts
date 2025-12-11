@@ -18,6 +18,7 @@ import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-servic
 import type { ToolApprovalService } from '../agent/tool-approval-service';
 import type { ApiKeyService } from '../auth/api-key-service';
 import { appendSessionContext } from '../chat/chat-history-service';
+import { ChatContextBuilder } from '../chat/chat-context-builder';
 import type { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
 import {
   broadcastToSubscribers,
@@ -85,7 +86,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     // liveStreamEventStore,
     sessionTodoService,
     systemSettingsService,
+    toolsProviderService,
   } = deps;
+
+  const chatContextBuilder = new ChatContextBuilder(toolsProviderService);
 
   const queueProcessingSessions = new Set<string>();
 
@@ -466,7 +470,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
 
-      // const toolCatalogSection = await chatContextBuilder.buildToolCatalogSection(agentConfig);
+      const toolCatalogSection = await chatContextBuilder.buildToolCatalogSection(agentConfig);
 
       let memoryText: string | null = null;
       if (agentConfig?.memoryEnabled !== false) {
@@ -483,10 +487,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let systemPromptForSession = agentConfig
         ? buildSystemPromptWithAssets(agentConfig, memoryText)
         : undefined;
-      // systemPromptForSession = chatContextBuilder.appendToolCatalog(
-      //   systemPromptForSession,
-      //   toolCatalogSection
-      // );
+      systemPromptForSession = chatContextBuilder.appendToolCatalog(
+        systemPromptForSession,
+        toolCatalogSection
+      );
       const agentVersion = agentConfig?.version ?? null;
       void agentVersion; // currently unused in simplified handler
 
@@ -806,7 +810,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             model: effectiveModelForAgent ?? null,
             agentConfig,
             workingDirectory: sessionPath,
-            // toolCatalogSection,
+            toolCatalogSection,
           })
           .then((invocationHandle: ProviderInvocationHandle) => {
             const adapter = sessionOrchestratorService.getAdapter(effectiveProviderForAgent);

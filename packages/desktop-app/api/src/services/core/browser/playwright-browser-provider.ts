@@ -455,6 +455,7 @@ export class PlaywrightBrowserProvider {
   });
   private sessions: Map<string, BrowserSession> = new Map();
   private sessionAliases: Map<string, Set<string>> = new Map();
+  private desktopWindowSessionMap: Map<string, string> = new Map();
   private storageManager: FileStorageManager;
   private defaultSessionId = 'default';
   private playwrightModule: typeof import('playwright') | null = null;
@@ -552,7 +553,19 @@ export class PlaywrightBrowserProvider {
       return windowId;
     }
     const trimmed = windowId.trim();
-    return trimmed.length > 0 ? trimmed : undefined;
+    if (trimmed.length === 0) {
+      return undefined;
+    }
+
+    const mappedSessionKey = this.desktopWindowSessionMap.get(trimmed);
+    if (mappedSessionKey) {
+      const mappedSession = this.sessions.get(mappedSessionKey);
+      if (mappedSession) {
+        return mappedSession.windowId;
+      }
+    }
+
+    return trimmed;
   }
 
   private async configureDevtoolsPreferences(sessionProfilePath: string): Promise<void> {
@@ -640,6 +653,55 @@ export class PlaywrightBrowserProvider {
       }
     }
     this.sessions.delete(session.internalSessionId);
+    this.unregisterDesktopWindowAlias(session);
+  }
+
+  private registerDesktopWindowAlias(session: BrowserSession, desktopWindowId: string): void {
+    const trimmed = typeof desktopWindowId === 'string' ? desktopWindowId.trim() : '';
+    if (!trimmed) {
+      return;
+    }
+
+    this.unregisterDesktopWindowAlias(session);
+    this.desktopWindowSessionMap.set(trimmed, session.internalSessionId);
+    session.lastKnownWindowId = trimmed;
+  }
+
+  private unregisterDesktopWindowAlias(session: BrowserSession): void {
+    const current = typeof session.lastKnownWindowId === 'string'
+      ? session.lastKnownWindowId.trim()
+      : '';
+    if (!current) {
+      return;
+    }
+    const mappedKey = this.desktopWindowSessionMap.get(current);
+    if (mappedKey && mappedKey === session.internalSessionId) {
+      this.desktopWindowSessionMap.delete(current);
+    }
+    session.lastKnownWindowId = undefined;
+  }
+
+  protected getSessionByWindowIdentifier(windowId: string): BrowserSession | undefined {
+    const trimmed = typeof windowId === 'string' ? windowId.trim() : '';
+    if (!trimmed) {
+      return undefined;
+    }
+
+    const mappedKey = this.desktopWindowSessionMap.get(trimmed);
+    if (mappedKey) {
+      const session = this.sessions.get(mappedKey);
+      if (session) {
+        return session;
+      }
+    }
+
+    const normalized = this.normalizeBrowserId(trimmed);
+    for (const session of this.sessions.values()) {
+      if (this.normalizeBrowserId(session.windowId) === normalized) {
+        return session;
+      }
+    }
+    return undefined;
   }
 
   private resolveInternalSessionId(
@@ -3013,6 +3075,9 @@ app.on('window-all-closed', () => {
         fallbackWindowName: title || url,
       });
       const desktopWindowId = windowIdentity.desktopWindowId;
+      if (desktopWindowId && session) {
+        this.registerDesktopWindowAlias(session, desktopWindowId);
+      }
 
       return { title, currentUrl, sessionPath, session, desktopWindowId };
     };
@@ -5611,6 +5676,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
       if (!origins || origins.length === 0) {
         return null;
       }
+      console.log(
+        `📋 [BrowserService] Using allowed origins from profile ${profileId}: ${origins.join(', ')}`
+      );
       return [...origins];
     } catch (error) {
       console.warn(
@@ -5651,14 +5719,18 @@ Remember: This data persists until the browser session is closed. Use it to unde
       if (this.isDomainAllowed(url, allowedOrigins)) {
         route.continue();
       } else {
-        // Silently block requests to disallowed domains
+        console.warn(
+          `🚫 [BrowserService] Blocked request: ${url}. Allowed origins: ${allowedOrigins.join(', ')}`
+        );
         route.abort();
       }
     });
 
     session.networkBlockingEnabled = true;
     session.networkBlockingAllowedOrigins = [...allowedOrigins];
-    console.log(`🔒 [BrowserService] Network blocking active for session: ${session.sessionId}`);
+    console.log(
+      `🔒 [BrowserService] Network blocking active for session: ${session.sessionId}. Allowed origins: ${allowedOrigins.join(', ')}`
+    );
   }
 
   /**

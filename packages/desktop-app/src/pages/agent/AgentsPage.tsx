@@ -5,6 +5,7 @@ import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAge
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 
 import {
   AgentAsset,
@@ -58,7 +59,12 @@ import {
   useGetAgent,
   useUpdateAgent,
   useUpdateAgentTools,
+  fetchAgentMemories as fetchAgentMemoriesApi,
+  updateAgentMemories as updateAgentMemoriesApi,
+  deleteAgentMemories as deleteAgentMemoriesApi,
+  agentKeys,
 } from '../../hooks/useAgents';
+import type { AgentMemoriesResponse } from '../../hooks/useAgents';
 import { useRemoteChatPublish } from '../../hooks/useRemoteChatPublish';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
@@ -100,6 +106,21 @@ const DEFAULT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   { phrase: 'Create a summary of recent changes', tags: ['create'] },
   { phrase: 'What should I focus on today?', tags: ['create'] },
 ];
+
+const formatBytes = (bytes: number): string => {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return '0 B';
+  }
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  const formatted = value % 1 === 0 ? value.toFixed(0) : value.toFixed(1);
+  return `${formatted} ${units[unitIndex]}`;
+};
 
 const isEvaluationToolId = (toolId: string): toolId is (typeof EVALUATION_TOOL_IDS)[number] =>
   (EVALUATION_TOOL_IDS as readonly string[]).includes(toolId);
@@ -292,6 +313,7 @@ interface ToolsTabContentProps {
   onToolTimeoutChange: (value: number | null) => void;
   memoryEnabled: boolean;
   onMemoryEnabledChange: (value: boolean) => void;
+  onViewMemories: () => void;
 }
 
 const ToolsTabContent = ({
@@ -316,6 +338,7 @@ const ToolsTabContent = ({
   onToolTimeoutChange,
   memoryEnabled,
   onMemoryEnabledChange,
+  onViewMemories,
 }: ToolsTabContentProps) => (
   <ToolsTab
     item={item}
@@ -339,6 +362,7 @@ const ToolsTabContent = ({
     onToolTimeoutChange={onToolTimeoutChange}
     memoryEnabled={memoryEnabled}
     onMemoryEnabledChange={onMemoryEnabledChange}
+    onViewMemories={onViewMemories}
   />
 );
 
@@ -470,6 +494,7 @@ type ExecutableTool = Pick<MCPTool, 'name'> & Partial<MCPTool>;
 export function AgentsPage() {
   const toast = useToast();
   usePerformanceMonitor('AgentsPage');
+  const queryClient = useQueryClient();
   const {
     agents,
     currentAgentId,
@@ -824,6 +849,88 @@ export function AgentsPage() {
     DEFAULT_TOOL_TIMEOUT_SECONDS
   );
   const [memoryEnabled, setMemoryEnabled] = useState<boolean>(true);
+  const [memoryDialogOpen, setMemoryDialogOpen] = useState(false);
+  const [memoryDialogLoading, setMemoryDialogLoading] = useState(false);
+  const [memoryDialogSaving, setMemoryDialogSaving] = useState(false);
+  const [memoryDialogDeleting, setMemoryDialogDeleting] = useState(false);
+  const [memoryDialogText, setMemoryDialogText] = useState('');
+  const [memoryDialogError, setMemoryDialogError] = useState<string | null>(null);
+  const [memoryDialogUpdatedAt, setMemoryDialogUpdatedAt] = useState<string | null>(null);
+  const [memoryDialogSize, setMemoryDialogSize] = useState(0);
+  const [memoryDialogByteLimit, setMemoryDialogByteLimit] = useState<number | null>(null);
+  const applyMemoriesResponse = useCallback((data: AgentMemoriesResponse | null) => {
+    setMemoryDialogText(data?.text ?? '');
+    setMemoryDialogUpdatedAt(data?.updatedAt ?? null);
+    setMemoryDialogSize(data?.sizeBytes ?? 0);
+    setMemoryDialogByteLimit(data?.byteLimit ?? null);
+  }, []);
+  const loadMemoriesForDialog = useCallback(async () => {
+    if (!current?.id) {
+      return;
+    }
+    setMemoryDialogLoading(true);
+    setMemoryDialogError(null);
+    try {
+      const response = await fetchAgentMemoriesApi(current.id);
+      applyMemoriesResponse(response);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to load agent memories. Please try again.';
+      setMemoryDialogError(message);
+    } finally {
+      setMemoryDialogLoading(false);
+    }
+  }, [applyMemoriesResponse, current?.id]);
+  const handleOpenMemoryDialog = useCallback(() => {
+    if (!current?.id) {
+      toast.error('Select an agent to view memories.');
+      return;
+    }
+    setMemoryDialogOpen(true);
+    void loadMemoriesForDialog();
+  }, [current?.id, loadMemoriesForDialog, toast]);
+  const handleCloseMemoryDialog = useCallback(() => {
+    setMemoryDialogOpen(false);
+    setMemoryDialogError(null);
+  }, []);
+  const handleSaveMemories = useCallback(async () => {
+    if (!current?.id) {
+      return;
+    }
+    setMemoryDialogSaving(true);
+    setMemoryDialogError(null);
+    try {
+      const response = await updateAgentMemoriesApi(current.id, memoryDialogText);
+      applyMemoriesResponse(response);
+      toast.success('Memories updated.');
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to update memories. Please try again.';
+      setMemoryDialogError(message);
+      toast.error('Unable to update memories.');
+    } finally {
+      setMemoryDialogSaving(false);
+    }
+  }, [applyMemoriesResponse, current?.id, memoryDialogText, toast]);
+  const handleDeleteMemories = useCallback(async () => {
+    if (!current?.id) {
+      return;
+    }
+    setMemoryDialogDeleting(true);
+    setMemoryDialogError(null);
+    try {
+      const response = await deleteAgentMemoriesApi(current.id);
+      applyMemoriesResponse(response);
+      toast.success('Memories cleared.');
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to delete memories. Please try again.';
+      setMemoryDialogError(message);
+      toast.error('Unable to delete memories.');
+    } finally {
+      setMemoryDialogDeleting(false);
+    }
+  }, [applyMemoriesResponse, current?.id, toast]);
   const prevApprovalStateRef = useRef<boolean | null>(null);
   const prevReasonStateRef = useRef<boolean | null>(null);
   const prevAgentIdForRefsRef = useRef<string | null>(null);
@@ -831,6 +938,25 @@ export function AgentsPage() {
 
   // Derived state for save-related variables
   const saveLoading = saveStatus === 'saving';
+  const memoryDialogActionInProgress = memoryDialogSaving || memoryDialogDeleting;
+  const formattedMemoryUpdatedAt = useMemo(() => {
+    if (!memoryDialogUpdatedAt) {
+      return null;
+    }
+    try {
+      return new Date(memoryDialogUpdatedAt).toLocaleString();
+    } catch {
+      return memoryDialogUpdatedAt;
+    }
+  }, [memoryDialogUpdatedAt]);
+  const formattedMemoryLimit = useMemo(
+    () => formatBytes(memoryDialogByteLimit ?? 5 * 1024),
+    [memoryDialogByteLimit]
+  );
+  const formattedMemoryUsage = useMemo(
+    () => `${formatBytes(memoryDialogSize)} / ${formattedMemoryLimit}`,
+    [formattedMemoryLimit, memoryDialogSize]
+  );
 
   const { updateAgentTools } = useUpdateAgentTools();
   const {
@@ -946,6 +1072,93 @@ export function AgentsPage() {
 
   const hasUnsavedChanges = hasToolsChanges || hasToolContextChanges;
 
+  const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [detailsFormData, setDetailsFormData] = useState<AgentDetailsFormData>({
+    name: '',
+    systemPrompt: '',
+    shortDescription: '',
+    picture: '',
+    categories: [] as string[],
+    startDirectory: '',
+    examplePhrases: [] as AgentExamplePhrase[],
+    assets: [] as AgentAsset[],
+    provider: 'system',
+    model: '',
+  });
+
+  const resolvedExamplePhrases = useMemo(() => {
+    const fromConfig = sanitizeExamplePhrases(agentConfig?.examplePhrases || []);
+    if (fromConfig.length > 0) {
+      return fromConfig;
+    }
+
+    const fromCurrent = sanitizeExamplePhrases(current?.examplePhrases || []);
+    if (fromCurrent.length > 0) {
+      return fromCurrent;
+    }
+
+    const isDefaultAgent = agentConfig?.isDefault ?? current?.isDefault ?? false;
+    return isDefaultAgent ? DEFAULT_EXAMPLE_PHRASES : [];
+  }, [
+    agentConfig?.examplePhrases,
+    agentConfig?.isDefault,
+    current?.examplePhrases,
+    current?.isDefault,
+  ]);
+
+  const detailsComparisonSource = agentConfig ?? current;
+
+  const hasDetailsChanges = useMemo(() => {
+    if (!detailsComparisonSource || !isFormInitialized) return false;
+
+    const sanitizedCurrentExamplePhrases = sanitizeExamplePhrases(
+      detailsFormData.examplePhrases || []
+    );
+    const sanitizedSavedExamplePhrases = sanitizeExamplePhrases(
+      detailsComparisonSource.examplePhrases || []
+    );
+    const sanitizedResolvedExamplePhrases = sanitizeExamplePhrases(resolvedExamplePhrases || []);
+    const sanitizedCurrentAssets = sanitizeAgentAssets(detailsFormData.assets);
+    const sanitizedSavedAssets = sanitizeAgentAssets(detailsComparisonSource.assets);
+
+    const currentSnapshot = {
+      name: detailsFormData.name || '',
+      systemPrompt: detailsFormData.systemPrompt || '',
+      shortDescription: detailsFormData.shortDescription || '',
+      picture: detailsFormData.picture || '',
+      categories: [...(detailsFormData.categories || [])].sort(),
+      startDirectory: (detailsFormData.startDirectory || '').trim(),
+      examplePhrases: sanitizedCurrentExamplePhrases,
+      assets: sanitizedCurrentAssets,
+    };
+
+    const savedSnapshot = {
+      name: detailsComparisonSource.name || '',
+      systemPrompt: detailsComparisonSource.systemPrompt || '',
+      shortDescription: detailsComparisonSource.shortDescription || '',
+      picture: detailsComparisonSource.picture || '',
+      categories: [...(detailsComparisonSource.categories || [])].sort(),
+      startDirectory: detailsComparisonSource.startDirectory
+        ? detailsComparisonSource.startDirectory.trim()
+        : '',
+      examplePhrases: sanitizedSavedExamplePhrases,
+      assets: sanitizedSavedAssets,
+    };
+
+    const usesDefaultExamplePhraseFallback =
+      sanitizedSavedExamplePhrases.length === 0 &&
+      sanitizedResolvedExamplePhrases.length > 0 &&
+      JSON.stringify(sanitizedCurrentExamplePhrases) ===
+        JSON.stringify(sanitizedResolvedExamplePhrases);
+
+    if (usesDefaultExamplePhraseFallback) {
+      currentSnapshot.examplePhrases = [];
+      savedSnapshot.examplePhrases = [];
+    }
+
+    return JSON.stringify(currentSnapshot) !== JSON.stringify(savedSnapshot);
+  }, [detailsComparisonSource, detailsFormData, resolvedExamplePhrases, isFormInitialized]);
+
   const hasSecurityChanges = useMemo(() => {
     if (!isFormInitialized) return false;
     const persistedConfig = normalizeSecurityConfig(agentConfig?.securityConfig);
@@ -953,6 +1166,59 @@ export function AgentsPage() {
       serializeSecurityConfig(securityConfigDraft) !== serializeSecurityConfig(persistedConfig)
     );
   }, [agentConfig?.securityConfig, securityConfigDraft, isFormInitialized]);
+
+  const previousChangeFlagsRef = useRef({
+    hasToolsChanges,
+    hasToolContextChanges,
+    hasDetailsChanges,
+    hasSecurityChanges,
+  });
+
+  useEffect(() => {
+    const prev = previousChangeFlagsRef.current;
+    if (!isFormInitialized) {
+      previousChangeFlagsRef.current = {
+        hasToolsChanges,
+        hasToolContextChanges,
+        hasDetailsChanges,
+        hasSecurityChanges,
+      };
+      return;
+    }
+
+    const agentId = current?.id ?? null;
+    const formatLogMessage = (label: string, active: boolean) =>
+      `[AgentsPage] ${label} ${active ? 'changes detected' : 'changes cleared'} (agentId=${
+        agentId ?? 'unknown'
+      })`;
+
+    if (prev.hasToolsChanges !== hasToolsChanges) {
+      console.log(formatLogMessage('Tools', hasToolsChanges));
+    }
+    if (prev.hasToolContextChanges !== hasToolContextChanges) {
+      console.log(formatLogMessage('Tool context', hasToolContextChanges));
+    }
+    if (prev.hasDetailsChanges !== hasDetailsChanges) {
+      console.log(formatLogMessage('Details form', hasDetailsChanges));
+    }
+    if (prev.hasSecurityChanges !== hasSecurityChanges) {
+      console.log(formatLogMessage('Security', hasSecurityChanges));
+    }
+
+    previousChangeFlagsRef.current = {
+      hasToolsChanges,
+      hasToolContextChanges,
+      hasDetailsChanges,
+      hasSecurityChanges,
+    };
+  }, [
+    hasToolsChanges,
+    hasToolContextChanges,
+    hasDetailsChanges,
+    hasSecurityChanges,
+    isFormInitialized,
+    current?.id,
+  ]);
 
   // Settings modal state
   const [_showSettingsModal, _setShowSettingsModal] = useState(false);
@@ -1184,18 +1450,29 @@ export function AgentsPage() {
 
   // Callback when import succeeds
   const handleImportSuccess = useCallback(
-    async (agents: AgentConfig[]) => {
-      await refetchAgents();
-      if (agents.length > 0) {
-        setCurrentAgent(agents[0].id);
+    async (importedAgents: AgentConfig[]) => {
+      if (importedAgents.length > 0) {
+        importedAgents.forEach(agent => {
+          upsertAgentFromConfig(agent);
+        });
+        queryClient.setQueryData<AgentConfig[] | undefined>(agentKeys.lists(), oldList => {
+          const existing = oldList ? [...oldList] : [];
+          const byId = new Map(existing.map(agent => [agent.id, agent]));
+          importedAgents.forEach(agent => {
+            byId.set(agent.id, agent);
+          });
+          return Array.from(byId.values());
+        });
+        setCurrentAgent(importedAgents[0].id);
       }
+      await refetchAgents();
       toast.success(
-        agents.length > 0
-          ? `Imported ${agents.length} agent${agents.length === 1 ? '' : 's'}.`
+        importedAgents.length > 0
+          ? `Imported ${importedAgents.length} agent${importedAgents.length === 1 ? '' : 's'}.`
           : 'Import complete.'
       );
     },
-    [refetchAgents, setCurrentAgent, toast]
+    [queryClient, refetchAgents, setCurrentAgent, toast, upsertAgentFromConfig]
   );
 
   const handleOpenAgentDocs = useCallback(() => {
@@ -1454,21 +1731,6 @@ export function AgentsPage() {
     consumeNavigation();
   }, [applyAgentBuilderSessionContext, consumeNavigation, pendingNavigation, setCurrentAgent]);
 
-  // Details tab state
-  const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
-  const [detailsFormData, setDetailsFormData] = useState<AgentDetailsFormData>({
-    name: '',
-    systemPrompt: '',
-    shortDescription: '',
-    picture: '',
-    categories: [] as string[],
-    startDirectory: '',
-    examplePhrases: [] as AgentExamplePhrase[],
-    assets: [] as AgentAsset[],
-    provider: 'system',
-    model: '',
-  });
-
   const handleDetailsFormChange = useCallback<AgentDetailsChangeHandler>((field, value) => {
     setDetailsFormData(prev => {
       if (field === 'provider') {
@@ -1495,80 +1757,6 @@ export function AgentsPage() {
   const handleDetailsSystemPromptChange = useCallback((systemPrompt: string) => {
     setDetailsFormData(prev => ({ ...prev, systemPrompt }));
   }, []);
-
-  const resolvedExamplePhrases = useMemo(() => {
-    const fromConfig = sanitizeExamplePhrases(agentConfig?.examplePhrases || []);
-    if (fromConfig.length > 0) {
-      return fromConfig;
-    }
-
-    const fromCurrent = sanitizeExamplePhrases(current?.examplePhrases || []);
-    if (fromCurrent.length > 0) {
-      return fromCurrent;
-    }
-
-    const isDefaultAgent = agentConfig?.isDefault ?? current?.isDefault ?? false;
-    return isDefaultAgent ? DEFAULT_EXAMPLE_PHRASES : [];
-  }, [
-    agentConfig?.examplePhrases,
-    agentConfig?.isDefault,
-    current?.examplePhrases,
-    current?.isDefault,
-  ]);
-
-  // Check if details form has changes (after all useState declarations)
-  const detailsComparisonSource = agentConfig ?? current;
-
-  const hasDetailsChanges = useMemo(() => {
-    if (!detailsComparisonSource || !isFormInitialized) return false;
-
-    const sanitizedCurrentExamplePhrases = sanitizeExamplePhrases(
-      detailsFormData.examplePhrases || []
-    );
-    const sanitizedSavedExamplePhrases = sanitizeExamplePhrases(
-      detailsComparisonSource.examplePhrases || []
-    );
-    const sanitizedResolvedExamplePhrases = sanitizeExamplePhrases(resolvedExamplePhrases || []);
-    const sanitizedCurrentAssets = sanitizeAgentAssets(detailsFormData.assets);
-    const sanitizedSavedAssets = sanitizeAgentAssets(detailsComparisonSource.assets);
-
-    const currentSnapshot = {
-      name: detailsFormData.name || '',
-      systemPrompt: detailsFormData.systemPrompt || '',
-      shortDescription: detailsFormData.shortDescription || '',
-      picture: detailsFormData.picture || '',
-      categories: [...(detailsFormData.categories || [])].sort(),
-      startDirectory: (detailsFormData.startDirectory || '').trim(),
-      examplePhrases: sanitizedCurrentExamplePhrases,
-      assets: sanitizedCurrentAssets,
-    };
-
-    const savedSnapshot = {
-      name: detailsComparisonSource.name || '',
-      systemPrompt: detailsComparisonSource.systemPrompt || '',
-      shortDescription: detailsComparisonSource.shortDescription || '',
-      picture: detailsComparisonSource.picture || '',
-      categories: [...(detailsComparisonSource.categories || [])].sort(),
-      startDirectory: detailsComparisonSource.startDirectory
-        ? detailsComparisonSource.startDirectory.trim()
-        : '',
-      examplePhrases: sanitizedSavedExamplePhrases,
-      assets: sanitizedSavedAssets,
-    };
-
-    const usesDefaultExamplePhraseFallback =
-      sanitizedSavedExamplePhrases.length === 0 &&
-      sanitizedResolvedExamplePhrases.length > 0 &&
-      JSON.stringify(sanitizedCurrentExamplePhrases) ===
-        JSON.stringify(sanitizedResolvedExamplePhrases);
-
-    if (usesDefaultExamplePhraseFallback) {
-      currentSnapshot.examplePhrases = [];
-      savedSnapshot.examplePhrases = [];
-    }
-
-    return JSON.stringify(currentSnapshot) !== JSON.stringify(savedSnapshot);
-  }, [detailsComparisonSource, detailsFormData, resolvedExamplePhrases, isFormInitialized]);
 
   // Combined unsaved changes state (after all useState declarations)
   const hasAnyUnsavedChangesPlaceholder =
@@ -1937,6 +2125,11 @@ export function AgentsPage() {
   }, [toolApprovalRequired, toolReasonRequired]);
 
   useEffect(() => {
+    if (!isFormInitialized) {
+      prevApprovalStateRef.current = toolApprovalRequired;
+      return;
+    }
+
     if (prevApprovalStateRef.current === null) {
       prevApprovalStateRef.current = toolApprovalRequired;
       return;
@@ -1948,9 +2141,14 @@ export function AgentsPage() {
 
     prevApprovalStateRef.current = toolApprovalRequired;
     syncApprovalFlag(toolApprovalRequired);
-  }, [toolApprovalRequired, syncApprovalFlag]);
+  }, [toolApprovalRequired, syncApprovalFlag, isFormInitialized]);
 
   useEffect(() => {
+    if (!isFormInitialized) {
+      prevReasonStateRef.current = toolReasonRequired;
+      return;
+    }
+
     if (prevReasonStateRef.current === null) {
       prevReasonStateRef.current = toolReasonRequired;
       return;
@@ -1962,7 +2160,7 @@ export function AgentsPage() {
 
     prevReasonStateRef.current = toolReasonRequired;
     syncReasonFlag(toolApprovalRequired && toolReasonRequired);
-  }, [toolReasonRequired, toolApprovalRequired, syncReasonFlag]);
+  }, [toolReasonRequired, toolApprovalRequired, syncReasonFlag, isFormInitialized]);
 
   useEffect(() => {
     // Reset initialization flag when agent changes
@@ -2652,6 +2850,17 @@ export function AgentsPage() {
     currentAgentStatus,
   ]);
 
+  const agentQuickActions = current
+    ? [
+        {
+          id: 'clone-agent',
+          icon: <Copy size={14} />,
+          onClick: () => setShowCloneModal(true),
+          title: 'Clone agent',
+        },
+      ]
+    : [];
+
   // Footer actions configuration
   const isAnySaving =
     saveLoading || detailsSaveStatus === 'saving' || securitySaveStatus === 'saving';
@@ -2735,6 +2944,7 @@ export function AgentsPage() {
           onToolTimeoutChange: handleToolTimeoutChange,
           memoryEnabled,
           onMemoryEnabledChange: setMemoryEnabled,
+          onViewMemories: handleOpenMemoryDialog,
         },
       },
       {
@@ -2888,6 +3098,7 @@ export function AgentsPage() {
           item={current}
           tabs={tabs}
           actions={actions}
+          quickActions={agentQuickActions}
           loading={agentLoading}
           title={current?.name || 'Select an agent'}
           subtitle={current?.shortDescription || 'Choose an agent from the list'}
@@ -2928,30 +3139,54 @@ export function AgentsPage() {
                 onClick={async () => {
                   if (!current) return;
                   try {
-                    // Use the clone_agent tool via the tool execution API
-                    const result = await api.call<{ result: { content: Array<{ text: string }> } }>(
-                      {
-                        method: 'POST',
-                        path: '/agents/:agentId/tools/execute',
-                        params: { agentId: ROOT_AGENT_ID },
-                        body: {
-                          params: {
-                            name: 'p1_system_clone_agent',
-                            arguments: {
-                              sourceAgentId: current.id,
-                            },
+                    // Use the create_or_update_agent tool in clone mode via the tool execution API
+                    const result = await api.call<any>({
+                      method: 'POST',
+                      path: '/agents/:agentId/tools/execute',
+                      params: { agentId: ROOT_AGENT_ID },
+                      body: {
+                        params: {
+                          name: 'p1_system_create_or_update_agent',
+                          arguments: {
+                            cloneFrom: current.id,
+                            x_aglit_ai_tool_reason: 'Cloning agent from Agents page UI',
+                            __userInitiated: true,
                           },
                         },
-                      }
-                    );
+                      },
+                    });
                     // Parse the result to get the new agent config
-                    const toolResult = result?.result?.content?.[0]?.text;
-                    if (toolResult) {
-                      const parsed = JSON.parse(toolResult);
-                      if (parsed.config) {
-                        upsertAgentFromConfig(parsed.config);
-                        setCurrentAgent(parsed.agentId);
+                    const toolResult = result?.result;
+                    const metaResult = toolResult?._meta?.result;
+                    let clonedAgentConfig: AgentConfig | null = null;
+                    let clonedAgentId: string | null = null;
+
+                    if (metaResult?.config && metaResult?.agentId) {
+                      clonedAgentConfig = metaResult.config as AgentConfig;
+                      clonedAgentId = metaResult.agentId as string;
+                    } else {
+                      const toolResultText =
+                        toolResult?.content?.[0]?.text ??
+                        result?.result?.content?.[0]?.text ??
+                        null;
+                      if (toolResultText) {
+                        try {
+                          const parsed = JSON.parse(toolResultText);
+                          if (parsed?.config && parsed?.agentId) {
+                            clonedAgentConfig = parsed.config;
+                            clonedAgentId = parsed.agentId;
+                          }
+                        } catch (parseError) {
+                          console.warn('Failed to parse clone agent response JSON:', parseError);
+                        }
                       }
+                    }
+
+                    if (clonedAgentConfig && clonedAgentId) {
+                      upsertAgentFromConfig(clonedAgentConfig);
+                      setCurrentAgent(clonedAgentId);
+                    } else {
+                      toast.error('Agent cloned but response could not be parsed.');
                     }
                     setShowCloneModal(false);
                   } catch (error) {
@@ -2997,6 +3232,90 @@ export function AgentsPage() {
           examplePhraseTagFilter={enhanceExampleTagFilter || undefined}
         />
       )}
+
+      <Dialog
+        isOpen={memoryDialogOpen}
+        onClose={handleCloseMemoryDialog}
+        title="Agent Memories"
+        maxWidth="4xl"
+        showCloseButton={true}
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-slate-200">
+            Review everything this agent has stored between runs. Memories should summarize the most
+            important IDs, assets, or lessons so future sessions can pick up quickly.
+          </p>
+          <div className="flex flex-wrap gap-4 text-xs text-slate-400">
+            <span>
+              <span className="text-slate-300">Usage:</span> {formattedMemoryUsage}
+            </span>
+            <span>
+              <span className="text-slate-300">Last updated:</span>{' '}
+              {formattedMemoryUpdatedAt ?? 'No memories saved yet'}
+            </span>
+          </div>
+          {!memoryEnabled && (
+            <div className="rounded-lg border border-amber-300/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+              Memory is currently disabled for this agent. You can still edit the stored text, but
+              it will not load during sessions until memory is enabled.
+            </div>
+          )}
+          {memoryDialogError && (
+            <div className="rounded-lg border border-red-400/40 bg-red-500/10 px-4 py-3 text-xs text-red-200">
+              {memoryDialogError}
+            </div>
+          )}
+          {memoryDialogLoading ? (
+            <div className="rounded-lg border border-slate-700/70 bg-slate-900/70 px-4 py-12 text-center text-sm text-slate-300">
+              Loading memories…
+            </div>
+          ) : (
+            <textarea
+              className="min-h-[320px] w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-4 py-3 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
+              value={memoryDialogText}
+              onChange={event => setMemoryDialogText(event.target.value)}
+              placeholder="Summaries, IDs, and lessons go here..."
+              disabled={memoryDialogLoading || memoryDialogActionInProgress}
+            />
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/60 pt-4">
+            <button
+              type="button"
+              onClick={handleDeleteMemories}
+              disabled={memoryDialogLoading || memoryDialogActionInProgress}
+              className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition ${
+                memoryDialogLoading || memoryDialogActionInProgress
+                  ? 'cursor-not-allowed border-slate-700/50 text-slate-500'
+                  : 'border-red-500/40 text-red-200 hover:border-red-400/70 hover:text-red-100'
+              }`}
+            >
+              <Trash2 size={16} />
+              Delete all memories
+            </button>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={handleCloseMemoryDialog}
+                className="rounded-lg border border-slate-700/70 px-4 py-2 text-sm font-semibold text-slate-200 hover:border-slate-500 hover:text-white"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveMemories}
+                disabled={memoryDialogLoading || memoryDialogActionInProgress}
+                className={`rounded-lg px-5 py-2 text-sm font-semibold text-white transition ${
+                  memoryDialogLoading || memoryDialogActionInProgress
+                    ? 'cursor-not-allowed bg-slate-700/70'
+                    : 'bg-sky-600 hover:bg-sky-500'
+                }`}
+              >
+                {memoryDialogSaving ? 'Updating…' : 'Update memories'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </Dialog>
 
       {/* Agent Documentation Dialog */}
       {showAgentDocs && (

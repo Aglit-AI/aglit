@@ -271,7 +271,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Get latest annotation for footer
   const latestAnnotation = useMemo(() => getLatestAnnotation(annotations), [annotations]);
-  const footerText = useMemo(() => formatFooterText(latestAnnotation), [latestAnnotation]);
 
   // Build action map from annotations (frame index -> annotation)
   const frameToActionMap = useMemo(() => {
@@ -444,7 +443,19 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Get current action for the selected frame
   const currentAction = useMemo(() => {
-    if (!currentFrame || !annotations?.length) return null;
+    if (!currentFrame) return null;
+
+    const originalIndex = visualFrames.indexOf(currentFrame);
+    if (originalIndex >= 0) {
+      const mappedAnnotation = frameToActionMap.get(originalIndex);
+      if (mappedAnnotation) {
+        return mappedAnnotation;
+      }
+    }
+
+    if (!annotations?.length) {
+      return null;
+    }
 
     let closestAction: ToolAnnotation | null = null;
     let minTimeDiff = Infinity;
@@ -457,13 +468,15 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       }
     }
 
-    // Tolerance: 5 seconds
-    if (closestAction && minTimeDiff < 5000) {
+    if (closestAction && minTimeDiff < 10000) {
       return closestAction;
     }
 
     return null;
-  }, [annotations, currentFrame]);
+  }, [annotations, currentFrame, visualFrames, frameToActionMap]);
+
+  const footerAnnotation = currentAction ?? latestAnnotation;
+  const footerText = useMemo(() => formatFooterText(footerAnnotation), [footerAnnotation]);
 
   const isRunning = status === 'running';
   const hasContent = frameSrc != null;

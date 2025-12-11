@@ -9,6 +9,7 @@ import { promisify } from 'util';
 import { singleton } from 'tsyringe';
 
 import { PathManager } from '../../utils/path-manager';
+import { ensureVisionRuntimeInstall } from './vision-runtime-manager';
 
 export interface ScreenVisionElement {
   id: string;
@@ -62,6 +63,7 @@ const execFileAsync = promisify(execFile);
 @singleton()
 export class ScreenVisionService {
   private cache = new Map<string, ScreenVisionPayload>();
+  private prewarmTriggered = false;
   private worker: {
     process: import('child_process').ChildProcessWithoutNullStreams;
     reader: readline.Interface;
@@ -74,44 +76,27 @@ export class ScreenVisionService {
       }
     >;
   } | null = null;
-
-  /**
-   * Downscale very large screenshots before vision to reduce latency.
-   * Falls back to the original image if resizing fails.
-   */
-  private async prepareVisionImage(imagePath: string): Promise<string> {
-    try {
-      const resizedPath = path.join(
-        os.tmpdir(),
-        `aglit-vision-${Date.now()}-${path.basename(imagePath)}`
-      );
-
-      // Use macOS `sips` if available for a quick downscale to max 512px
-      const resizeStart = performance.now();
-      await execFileAsync('sips', ['-Z', '512', imagePath, '--out', resizedPath], {
-        timeout: 5_000,
-      });
-      console.log(`[Perf] Vision image resizing took ${(performance.now() - resizeStart).toFixed(2)}ms`);
-
-      const resizedStat = await fs.promises.stat(resizedPath).catch(() => null);
-      if (resizedStat && resizedStat.size > 0) {
-        return resizedPath;
-      }
-    } catch (error) {
-      console.warn('⚠️ [ScreenVision] Image resizing failed, falling back to original:', error);
-      // fall back to original
-    }
-    return imagePath;
-  }
+  private static readonly dependencyErrorMessage =
+    'Screen Vision dependency is not available yet. Open Settings → Dependencies and install "Screen Vision", then retry the action.';
 
   async analyzeScreenshot(params: {
     imagePath: string;
     outputDir: string;
     metadata?: Record<string, unknown>;
   }): Promise<ScreenVisionResult> {
+    const analyzeStart = performance.now();
+    console.log(
+      `[Vision] analyzeScreenshot start (image=${params.imagePath}, outputDir=${params.outputDir})`
+    );
     const originalSize = await this.getImageSize(params.imagePath);
-    const sourceImagePath = await this.prepareVisionImage(params.imagePath);
-    const resizedSize = await this.getImageSize(sourceImagePath);
+    const downscaleTarget =
+      Number(process.env.AGLIT_VISION_DOWNSCALE_WIDTH ?? '') || 1280;
+    const { sourceImagePath, resizedSize } = await this.prepareSourceImage(
+      params.imagePath,
+      params.outputDir,
+      originalSize,
+      downscaleTarget > 0 ? downscaleTarget : null
+    );
 
     try {
       await fs.promises.mkdir(params.outputDir, { recursive: true });
@@ -162,7 +147,30 @@ export class ScreenVisionService {
 
     const detectorIndexPath = path.join(params.outputDir, 'index.json');
     await fs.promises.writeFile(detectorIndexPath, JSON.stringify(merged, null, 2), 'utf8');
+    console.log(
+      `[Vision] analyzeScreenshot completed in ${(performance.now() - analyzeStart).toFixed(2)}ms`
+    );
     return { indexPath: detectorIndexPath, payload: merged };
+  }
+
+  prewarmWorker(): void {
+    if (this.prewarmTriggered) {
+      return;
+    }
+    this.prewarmTriggered = true;
+    this.ensureWorker()
+      .then(() => console.log('[Vision] Worker prewarmed and ready'))
+      .catch(error => {
+        this.prewarmTriggered = false;
+        console.warn('[Vision] Failed to prewarm worker:', error);
+      });
+  }
+
+  private async ensureRuntimeReady(reason: string): Promise<void> {
+    const ready = await ensureVisionRuntimeInstall({ reason: `screen-vision-${reason}` });
+    if (!ready) {
+      throw new Error(ScreenVisionService.dependencyErrorMessage);
+    }
   }
 
   private async getImageSize(imagePath: string): Promise<{ width: number; height: number } | null> {
@@ -180,6 +188,50 @@ export class ScreenVisionService {
       return null;
     }
     return null;
+  }
+
+  private async prepareSourceImage(
+    imagePath: string,
+    outputDir: string,
+    originalSize: { width: number; height: number } | null,
+    targetWidth: number | null
+  ): Promise<{ sourceImagePath: string; resizedSize: { width: number; height: number } | null }> {
+    if (!originalSize || !targetWidth || originalSize.width <= targetWidth) {
+      return { sourceImagePath: imagePath, resizedSize: originalSize };
+    }
+
+    const scale = targetWidth / originalSize.width;
+    const targetHeight = Math.max(1, Math.round(originalSize.height * scale));
+    const baseName = path.basename(imagePath, path.extname(imagePath));
+    const originalFormat = path.extname(imagePath).replace('.', '').toLowerCase();
+    const resizedFormat = ['png', 'jpg', 'jpeg'].includes(originalFormat)
+      ? originalFormat
+      : 'jpeg';
+    const resizedPath = path.join(
+      outputDir,
+      `resized-${baseName}.${resizedFormat}`
+    );
+
+    try {
+      const args = [
+        '-s',
+        'format',
+        resizedFormat,
+        '-Z',
+        String(targetWidth),
+        '--out',
+        resizedPath,
+        imagePath,
+      ];
+      await execFileAsync('sips', args);
+      return {
+        sourceImagePath: resizedPath,
+        resizedSize: { width: targetWidth, height: targetHeight },
+      };
+    } catch (error) {
+      console.warn('[Vision] Failed to downscale screenshot, falling back to original:', error);
+      return { sourceImagePath: imagePath, resizedSize: originalSize };
+    }
   }
 
   private rescalePayload(
@@ -208,6 +260,8 @@ export class ScreenVisionService {
     outputDir: string;
     metadata?: Record<string, unknown>;
   }): Promise<ScreenVisionPayload> {
+    await this.ensureRuntimeReady('service');
+
     // Prefer persistent worker to avoid cold-start latency
     const workerPayload = await this.runWithPersistentWorker(params).catch(err => {
       console.warn('[ScreenVision] Persistent worker failed, falling back to CLI:', err);
@@ -283,13 +337,12 @@ export class ScreenVisionService {
     if (modelOverride) {
       modelPath = modelOverride;
     } else {
-      // Look for deki-yolo.pt first (trained UI detector), then fallback to yolov8n.pt
+      const tinyModelPath = path.join(venvModelsDir, 'yolov8n.pt');
       const dekiModelPath = path.join(venvModelsDir, 'deki-yolo.pt');
-      const yoloModelPath = path.join(venvModelsDir, 'yolov8n.pt');
-      if (fs.existsSync(dekiModelPath)) {
+      if (fs.existsSync(tinyModelPath)) {
+        modelPath = tinyModelPath;
+      } else if (fs.existsSync(dekiModelPath)) {
         modelPath = dekiModelPath;
-      } else if (fs.existsSync(yoloModelPath)) {
-        modelPath = yoloModelPath;
       }
     }
     if (modelPath) {
@@ -366,6 +419,8 @@ export class ScreenVisionService {
   }
 
   private async ensureWorker(): Promise<NonNullable<typeof this.worker>> {
+    await this.ensureRuntimeReady('worker');
+
     if (this.worker && !this.worker.process.killed) {
       return this.worker;
     }
@@ -398,12 +453,16 @@ export class ScreenVisionService {
         'vision',
         'models'
       );
+      const tinyModelPath = path.join(venvModelsDir, 'yolov8n.pt');
       const dekiModelPath = path.join(venvModelsDir, 'deki-yolo.pt');
-      if (fs.existsSync(dekiModelPath)) {
+      if (fs.existsSync(tinyModelPath)) {
+        modelArgs = ['--model', tinyModelPath];
+      } else if (fs.existsSync(dekiModelPath)) {
         modelArgs = ['--model', dekiModelPath];
       }
     }
 
+    console.log(`[Vision] Spawning worker using ${pythonExec} ${scriptPath}`);
     const child = spawn(pythonExec, [scriptPath, '--server', ...modelArgs], {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -430,6 +489,7 @@ export class ScreenVisionService {
           if (parsed.status === 'ready') {
             clearTimeout(readyTimeout);
             rl.off('line', onLine);
+            console.log('[Vision] Worker reported ready');
             resolve();
           }
         } catch {
@@ -456,6 +516,7 @@ export class ScreenVisionService {
           const entry = pending.get(requestId)!;
           pending.delete(requestId);
           clearTimeout(entry.timeout);
+          console.log(`[Vision] Worker response received for ${requestId}`);
           if (parsed.status === 'error') {
             entry.reject(new Error(parsed.error || 'Vision worker error'));
             return;
@@ -505,7 +566,11 @@ export class ScreenVisionService {
     metadata?: Record<string, unknown>;
   }): Promise<ScreenVisionPayload | null> {
     try {
+      const ensureStart = performance.now();
       const worker = await this.ensureWorker();
+      console.log(
+        `[Vision] ensureWorker took ${(performance.now() - ensureStart).toFixed(2)}ms (pending=${worker.pending.size})`
+      );
       const requestId = crypto.randomUUID();
 
       // Determine model path - prefer deki-yolo.pt if available
@@ -518,8 +583,11 @@ export class ScreenVisionService {
           'vision',
           'models'
         );
+        const tinyModelPath = path.join(venvModelsDir, 'yolov8n.pt');
         const dekiModelPath = path.join(venvModelsDir, 'deki-yolo.pt');
-        if (fs.existsSync(dekiModelPath)) {
+        if (fs.existsSync(tinyModelPath)) {
+          modelPath = tinyModelPath;
+        } else if (fs.existsSync(dekiModelPath)) {
           modelPath = dekiModelPath;
         }
       }
@@ -533,6 +601,7 @@ export class ScreenVisionService {
         ocr_lang: process.env.AGLIT_VISION_OCR_LANG,
         model: modelPath,
       };
+      console.log(`[Vision] Dispatching request ${requestId} to worker (image=${params.imagePath})`);
 
       await fs.promises.mkdir(params.outputDir, { recursive: true });
 

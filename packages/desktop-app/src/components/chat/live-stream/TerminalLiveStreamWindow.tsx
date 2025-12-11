@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 
 import type { LiveStream, TerminalFrame, ToolAnnotation } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
@@ -100,17 +100,27 @@ async function loadTerminalContent(path: string): Promise<string> {
   // Check cache first
   const cached = terminalContentCache.get(path);
   if (cached !== undefined) {
+    console.log('[TerminalLiveStreamWindow] Using cached terminal frame', {
+      path,
+      length: cached.length,
+    });
     return cached;
   }
 
   try {
     const url = resolveSessionAssetSrc([path]);
     if (!url) {
+      console.warn('[TerminalLiveStreamWindow] Could not resolve asset URL for frame', { path });
       return '';
     }
 
+    console.log('[TerminalLiveStreamWindow] Fetching terminal frame', { path, url });
     // Use secure fetch with signed headers for remote session requests
     const content = await fetchTextWithSignedHeaders(url);
+    console.log('[TerminalLiveStreamWindow] Loaded terminal frame content', {
+      path,
+      length: content?.length ?? 0,
+    });
     // Cache the content
     terminalContentCache.set(path, content);
     return content;
@@ -149,6 +159,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   hideUserActionsFromAgent,
   startFrame,
   zIndex,
+  fitPreviewToContent = false,
 }: TerminalLiveStreamWindowProps) {
   const {
     streamId,
@@ -182,6 +193,8 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   // Allow interaction as long as we have the required identifiers - the PTY may still be alive
   // even if the session has stopped. The backend will return an error if the resource is gone.
   const hasInteractionContext = Boolean(sessionId && agentId && windowId);
+  const isStreamStatusRunning = status === 'running' || typeof status !== 'string';
+  const shouldStreamLiveTerminal = hasInteractionContext && (isInteractive || isStreamStatusRunning);
 
   // Use terminal stream hook for interactive mode
   // Only enable when we have all required context
@@ -191,12 +204,65 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     streamId,
     terminalSessionId: windowId,
     agentId: agentId ?? '', // hasInteractionContext ensures this is valid when enabled
-    enabled: isInteractive && hasInteractionContext,
+    enabled: shouldStreamLiveTerminal,
     hideUserActionsFromAgent,
   });
 
   // Derive display title
   const title = useMemo(() => deriveStreamTitle(appName, windowName), [appName, windowName]);
+
+  useEffect(() => {
+    if (isPreview) {
+      return;
+    }
+    console.log('[TerminalLiveStreamWindow] Fullscreen render/update', {
+      streamId,
+      sessionId,
+      windowId,
+      mode,
+      hasInteractionContext,
+      frameCount: frames?.length ?? 0,
+    });
+    return () => {
+      if (!isPreview) {
+        console.log('[TerminalLiveStreamWindow] Fullscreen cleanup', { streamId });
+      }
+    };
+  }, [isPreview, streamId, sessionId, windowId, mode, hasInteractionContext, frames?.length]);
+
+  useEffect(() => {
+    if (isPreview) {
+      return;
+    }
+    console.log('[TerminalLiveStreamWindow] Mode changed', {
+      streamId,
+      sessionId,
+      windowId,
+      mode,
+      hasInteractionContext,
+    });
+  }, [isPreview, streamId, sessionId, windowId, mode, hasInteractionContext]);
+
+  useEffect(() => {
+    if (isPreview || !isInteractive) {
+      return;
+    }
+    console.log('[TerminalLiveStreamWindow] Terminal stream status update', {
+      streamId,
+      status: terminalStream.status,
+      lastChunkRevision: terminalStream.lastChunkRevision,
+    });
+  }, [isPreview, isInteractive, streamId, terminalStream.status, terminalStream.lastChunkRevision]);
+
+  useEffect(() => {
+    if (!isPreview && mode === 'interact' && !hasInteractionContext) {
+      console.warn('[TerminalLiveStreamWindow] Interact mode requested without context', {
+        streamId,
+        sessionId,
+        windowId,
+      });
+    }
+  }, [isPreview, mode, hasInteractionContext, streamId, sessionId, windowId]);
 
   // Get all terminal frames (deduplicated by timestamp)
   const terminalFrames = useMemo(() => {
@@ -209,7 +275,6 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     // Sort by timestamp to maintain order
     return Array.from(seenTimestamps.values()).sort((a, b) => a.timestamp - b.timestamp);
   }, [frames]);
-  const hasMultipleFrames = terminalFrames.length > 1;
 
   // Build frame-to-annotation map
   const frameToActionMap = useMemo(() => {
@@ -374,6 +439,48 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     return filteredFrames[index] ?? null;
   }, [filteredFrames, currentFrameIndex]);
 
+  const latestAnnotation = useMemo(() => getLatestAnnotation(annotations), [annotations]);
+
+  const currentAnnotation = useMemo(() => {
+    if (!currentFrame) {
+      return null;
+    }
+
+    const originalIndex = terminalFrames.indexOf(currentFrame);
+    if (originalIndex >= 0) {
+      const mapped = frameToActionMap.get(originalIndex);
+      if (mapped) {
+        return mapped;
+      }
+    }
+
+    if (!annotations?.length) {
+      return null;
+    }
+
+    const timestamp = typeof currentFrame.timestamp === 'number' ? currentFrame.timestamp : null;
+    if (!timestamp) {
+      return null;
+    }
+
+    let closest: ToolAnnotation | null = null;
+    let minDiff = Infinity;
+    for (const annotation of annotations) {
+      if (typeof annotation.timestamp !== 'number') {
+        continue;
+      }
+      const diff = Math.abs(annotation.timestamp - timestamp);
+      if (diff < minDiff) {
+        minDiff = diff;
+        closest = annotation;
+      }
+    }
+    return closest && minDiff < 10000 ? closest : null;
+  }, [annotations, currentFrame, terminalFrames, frameToActionMap]);
+
+  const footerAnnotation = currentAnnotation ?? latestAnnotation;
+  const footerText = useMemo(() => formatFooterText(footerAnnotation), [footerAnnotation]);
+
   // Loaded frame content state
   const [loadedFrameContent, setLoadedFrameContent] = useState<string>('');
 
@@ -392,27 +499,51 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
 
   // Terminal content to display
   const terminalContent = useMemo(() => {
-    // In interactive mode, use live content
-    if (isInteractive && terminalStream.content) {
+    if (shouldStreamLiveTerminal && terminalStream.content) {
       return terminalStream.content;
     }
-    // In replay mode, use loaded frame content from path
     return loadedFrameContent;
-  }, [isInteractive, terminalStream.content, loadedFrameContent]);
-
-  // Get latest annotation for footer
-  const latestAnnotation = useMemo(() => getLatestAnnotation(annotations), [annotations]);
-  const footerText = useMemo(() => formatFooterText(latestAnnotation), [latestAnnotation]);
+  }, [shouldStreamLiveTerminal, terminalStream.content, loadedFrameContent]);
 
   // Handle terminal input
+  useEffect(() => {
+    if (isPreview) {
+      return;
+    }
+    console.log('[TerminalLiveStreamWindow] Content state', {
+      streamId,
+      isInteractive,
+      terminalContentLength: terminalContent?.length ?? 0,
+      loadedFrameLength: loadedFrameContent?.length ?? 0,
+      framePath: currentFrame?.path,
+      frameTimestamp: currentFrame?.timestamp,
+    });
+  }, [
+    isPreview,
+    streamId,
+    isInteractive,
+    terminalContent,
+    loadedFrameContent,
+    currentFrame?.path,
+    currentFrame?.timestamp,
+  ]);
+
   const handleInput = useCallback(
     (data: string) => {
+      if (!isPreview) {
+        console.log('[TerminalLiveStreamWindow] User input captured', {
+          streamId,
+          mode,
+          isInteractive,
+          length: data?.length ?? 0,
+        });
+      }
       if (isInteractive) {
         terminalStream.sendInput(data);
       }
       onInput?.(data);
     },
-    [isInteractive, terminalStream, onInput]
+    [isInteractive, terminalStream, onInput, isPreview, streamId, mode]
   );
 
   // Handle frame strip scroll
@@ -425,23 +556,24 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   }, []);
 
   const isRunning = status === 'running';
-  const showTimeline = !isPreview && hasMultipleFrames && mode === 'replay';
+  // Temporarily hide the frame timeline in full-screen mode to prevent layout conflicts.
+  const showTimeline = false;
 
   // Container classes based on variant
   const containerClasses = isPreview
     ? 'relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col'
     : 'flex flex-col overflow-hidden rounded-2xl bg-slate-950/95 border border-slate-800/70';
 
+  const containerStyle: CSSProperties = {
+    ...(isPreview ? { height: `${previewHeight - 10}px`, minHeight: `${previewHeight - 10}px` } : {}),
+    ...(fitPreviewToContent && isPreview
+      ? { width: 'fit-content', maxWidth: '100%' }
+      : { width: '100%' }),
+    ...(zIndex !== undefined ? { zIndex, position: 'relative' } : {}),
+  };
+
   return (
-    <div
-      className={`${containerClasses} ${className ?? ''}`}
-      style={{
-        ...(isPreview
-          ? { height: `${previewHeight - 10}px`, minHeight: `${previewHeight - 10}px` }
-          : {}),
-        ...(zIndex !== undefined ? { zIndex, position: 'relative' as const } : {}),
-      }}
-    >
+    <div className={`${containerClasses} ${className ?? ''}`} style={containerStyle}>
       {/* Header */}
       <LiveStreamWindowHeader
         title={title}
@@ -477,7 +609,9 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
         onWheel={
           isPreview
             ? event => {
-                event.preventDefault();
+                if (event.cancelable) {
+                  event.preventDefault();
+                }
                 event.stopPropagation();
               }
             : undefined
@@ -485,7 +619,9 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
         onTouchMove={
           isPreview
             ? event => {
-                event.preventDefault();
+                if (event.cancelable) {
+                  event.preventDefault();
+                }
                 event.stopPropagation();
               }
             : undefined

@@ -8,6 +8,8 @@
 export {
   CRYPTO_ACCOUNTANT_AGENT,
   CRYPTO_ACCOUNTANT_PROFILE_IDS,
+  CRYPTO_ACCOUNTANT_UNSANDBOXED_AGENT,
+  CRYPTO_ACCOUNTANT_EXAMPLE_PHRASES,
 } from './agents/crypto-accountant.js';
 export {
   CRYPTO_ACCOUNTANT_PROFILES,
@@ -31,7 +33,11 @@ export {
 } from './archive-builder.js';
 
 // Export list of all published agents
-import { CRYPTO_ACCOUNTANT_AGENT } from './agents/crypto-accountant.js';
+import type { AgentConfig } from '@aglit-ai/types';
+import {
+  CRYPTO_ACCOUNTANT_AGENT,
+  CRYPTO_ACCOUNTANT_UNSANDBOXED_AGENT,
+} from './agents/crypto-accountant.js';
 import { CRYPTO_ACCOUNTANT_PROFILES } from './profiles/crypto-accountant-profiles.js';
 import { CRYPTO_ACCOUNTANT_CUSTOM_TOOLS } from './tools/crypto-accountant-tools.js';
 
@@ -43,7 +49,7 @@ export {
 export type { CustomToolRecord } from './tools/crypto-accountant-tools.js';
 
 export interface PublishedAgent {
-  agent: typeof CRYPTO_ACCOUNTANT_AGENT;
+  agent: AgentConfig;
   profiles: typeof CRYPTO_ACCOUNTANT_PROFILES;
   customTools?: unknown[];
 }
@@ -51,6 +57,11 @@ export interface PublishedAgent {
 export const PUBLISHED_AGENTS: Record<string, PublishedAgent> = {
   'crypto-accountant-agent': {
     agent: CRYPTO_ACCOUNTANT_AGENT,
+    profiles: CRYPTO_ACCOUNTANT_PROFILES,
+    customTools: CRYPTO_ACCOUNTANT_CUSTOM_TOOLS,
+  },
+  'crypto-accountant-agent-unsandboxed': {
+    agent: CRYPTO_ACCOUNTANT_UNSANDBOXED_AGENT,
     profiles: CRYPTO_ACCOUNTANT_PROFILES,
     customTools: CRYPTO_ACCOUNTANT_CUSTOM_TOOLS,
   },

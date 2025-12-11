@@ -314,10 +314,9 @@ function deployPublishedAgents() {
 
   try {
     // Build and deploy published agents
-    execSync('pnpm run build && AGLIT_ENV=development pnpm run deploy', {
+    execSync('pnpm run build && pnpm run deploy:dev', {
       cwd: publishedAgentsDir,
       stdio: 'pipe',
-      env: { ...process.env, AGLIT_ENV: 'development' },
     });
     console.log(`${GREEN}✓ Published agents deployed to local KV${RESET}`);
   } catch (error) {

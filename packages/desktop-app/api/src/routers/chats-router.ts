@@ -26,6 +26,7 @@ import {
 import { SessionTodoService } from '../services/chat/session-todo-service';
 import { ConversationSearchService } from '../services/chat/conversation-search-service';
 import { BrowserService } from '../services/core/browser/browser-automation-service';
+import { BugReportService } from '../services/bug/bug-report-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -61,6 +62,7 @@ export interface ChatsRouterDependencies {
   jsDebugService?: JsDebugService;
   toolsProviderService?: any;
   toolApprovalService?: ToolApprovalService;
+  bugReportService?: BugReportService;
 }
 
 /**
@@ -134,6 +136,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
         return null;
       }
     })();
+  const bugReportService =
+    deps.bugReportService || container.resolve(BugReportService);
 
   let browserService = deps.browserService;
   if (!browserService) {
@@ -679,6 +683,34 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
   };
 
   /**
+   * GET /chats/bug-reports
+   * Aggregate recent bug reports captured via finalize_message metadata
+   */
+  const getBugReportsHandler = async (req: Request, res: Response) => {
+    try {
+      const limitParam = parseInt((req.query.limit as string) ?? '', 10);
+      const limit = Number.isFinite(limitParam) ? Math.min(Math.max(limitParam, 1), 250) : 100;
+      const sessionLimitParam = parseInt((req.query.sessionLimit as string) ?? '', 10);
+      const sessionLimit = Number.isFinite(sessionLimitParam)
+        ? Math.min(Math.max(sessionLimitParam, limit), 500)
+        : Math.min(Math.max(limit * 3, 60), 500);
+
+      const { items } = await bugReportService.getBugReportFeed({
+        limit,
+        sessionSampleSize: sessionLimit,
+      });
+
+      res.json({
+        success: true,
+        bugs: items,
+      });
+    } catch (error) {
+      console.error('❌ [ChatsRouter] Failed to load bug reports:', error);
+      res.status(500).json({ success: false, error: 'Failed to load bug reports' });
+    }
+  };
+
+  /**
    * POST /chats/speech-to-text
    * Transcribe audio to text using Whisper
    */
@@ -1176,6 +1208,33 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
     // Send acknowledgment
     sessionEventSubscriber({ type: 'connected', sessionId, streamId: targetStreamId });
 
+    // Send initial live stream snapshot so UI can hydrate immediately without polling.
+    const resolvedAgentId =
+      (typeof session.agentId === 'string' && session.agentId.trim().length > 0
+        ? session.agentId.trim()
+        : resolveAgentIdForSession(sessionId, undefined, storageManager)) || undefined;
+    if (resolvedAgentId && liveStreamStateService) {
+      try {
+        const snapshots = liveStreamStateService.loadStateWithFrames(resolvedAgentId, sessionId);
+        if (snapshots && Object.keys(snapshots).length > 0) {
+          console.log(
+            `🖼️ [SessionEventsStream] Sending live stream snapshot for ${sessionId} (${Object.keys(snapshots).length} streams)`
+          );
+          sessionEventSubscriber({
+            type: 'live_stream_snapshot',
+            sessionId,
+            agentId: resolvedAgentId,
+            snapshots,
+          });
+        }
+      } catch (snapshotError) {
+        console.warn(
+          `⚠️ [SessionEventsStream] Failed to load initial live stream snapshot for ${sessionId}:`,
+          snapshotError
+        );
+      }
+    }
+
     // Handle client disconnect
     let clientDisconnected = false;
     function handleDisconnect() {
@@ -1341,6 +1400,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       path: '/speech-to-text',
       method: 'POST',
       handler: speechToTextHandler,
+    },
+    {
+      path: '/bug-reports',
+      method: 'GET',
+      handler: getBugReportsHandler,
     },
     // List chats - root path for chat listing
     {

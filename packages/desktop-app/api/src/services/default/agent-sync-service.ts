@@ -59,7 +59,7 @@ function normalizeAgentStoreUrl(url: string): string {
     const agentMatch = parsed.pathname.match(/^\/agents\/([^/]+)\/?$/);
     if (agentMatch) {
       const agentId = agentMatch[1];
-      // Convert to the canonical store API URL
+      // Convert to the canonical store API URL (env-configured)
       const storeBase = getAgentStoreBaseUrl();
       const normalizedUrl = `${storeBase}/agents/${agentId}`;
       console.log(`[AgentSync] Normalized URL: ${url} -> ${normalizedUrl}`);
@@ -522,17 +522,18 @@ export class AgentSyncService {
     if (browserEntry) {
       try {
         const profiles = JSON.parse(browserEntry.getData().toString('utf8'));
+        console.log(
+          `📥 [AgentSync] Importing ${profiles.length ?? 0} browser profiles from archive`
+        );
         if (Array.isArray(profiles)) {
           for (const profile of profiles) {
             if (!profile?.id) continue;
             const prefixedId = `${importPrefix}${profile.id}`;
             const prefixedName = this.prefixResourceName(profile.name);
 
-            // Store browser profile with prefixed ID, name, and import source
-            await this.storageManager.put('browser-profiles', prefixedId, {
-              ...profile,
-              id: prefixedId,
-              name: prefixedName,
+            await this.browserProfileService.upsertImportedProfile(profile, {
+              targetId: prefixedId,
+              nameOverride: prefixedName,
               importSource,
             });
           }

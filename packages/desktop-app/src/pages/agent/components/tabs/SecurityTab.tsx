@@ -1,4 +1,5 @@
 import { AgentSecurityConfig } from '@aglit-ai/types';
+import { KeyRound } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Agent } from '../../../../stores/agentStore';
@@ -24,11 +25,8 @@ export function SecurityTab({
 }: SecurityTabProps) {
   const isSystemAgent = item?.categories?.includes('System') ?? false;
   return (
-    <div className="space-y-6 py-8">
-      <DetailSectionCard
-        title="Sandbox Profiles"
-        description="Control which browser and container profiles this agent will launch with."
-      >
+    <div className="py-6">
+      <div className="grid gap-6 grid-cols-1 sm:grid-cols-2 auto-rows-fr">
         <AgentSecurity
           agent={item}
           onSecurityConfigChange={onSecurityConfigChange}
@@ -38,14 +36,16 @@ export function SecurityTab({
           securityConfigOverride={securityConfigOverride}
           disabled={isSystemAgent}
         />
-      </DetailSectionCard>
 
-      <DetailSectionCard
-        title="API Keys"
-        description="Generate and manage API keys for accessing this agent from external systems."
-      >
-        <ApiKeysPanel agent={item} />
-      </DetailSectionCard>
+        <DetailSectionCard
+          title="API Keys"
+          description="Generate and manage API keys for accessing this agent from external systems."
+          className="h-full"
+          titleIcon={<KeyRound className="w-4 h-4 text-amber-300" />}
+        >
+          <ApiKeysPanel agent={item} />
+        </DetailSectionCard>
+      </div>
     </div>
   );
 }

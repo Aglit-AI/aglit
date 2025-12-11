@@ -65,8 +65,7 @@ export function parseToolId(toolId: string): { displayName: string; category: st
 // Directory variable tooltips
 export const DIRECTORY_TOOLTIPS: Record<string, string> = {
   '${session}':
-    'Temporary session directory for this agent run. Files here are cleaned up after the session ends.',
-  '${workspace}': 'The current project or working directory opened by the user.',
+    'Sandboxed session directory for this agent run.',
 };
 
 /**

@@ -27,6 +27,7 @@ export interface LiveStreamWindowProps extends LiveStreamWindowBaseProps {
  */
 export function LiveStreamWindow({
   event,
+  fitPreviewToContent = false,
   browserProfileId,
   hideUserActionsFromAgent,
   variant = 'full',
@@ -48,6 +49,7 @@ export function LiveStreamWindow({
       return (
         <TerminalLiveStreamWindow
           event={event}
+          fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
           variant={variant}
           placement={placement}
@@ -67,6 +69,7 @@ export function LiveStreamWindow({
       return (
         <FileLiveStreamWindow
           event={event}
+          fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
           variant={variant}
           placement={placement}
@@ -88,6 +91,7 @@ export function LiveStreamWindow({
       return (
         <VisualLiveStreamWindow
           event={event}
+          fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
           hideUserActionsFromAgent={hideUserActionsFromAgent}
           variant={variant}

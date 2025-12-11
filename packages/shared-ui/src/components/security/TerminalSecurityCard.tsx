@@ -2,6 +2,8 @@
  * Terminal/Container security settings card component.
  * Displays and optionally allows editing of allowed commands and directories.
  */
+import { useEffect, useState } from 'react';
+
 import { HelpCircle, Terminal } from 'lucide-react';
 import { SecuritySectionCard } from './SecuritySectionCard';
 import { StringListEditor } from './StringListEditor';
@@ -79,6 +81,19 @@ export function TerminalSecurityCard({
   const safeReadDirs = allowedReadDirectories.map(d => sanitizeDisplayText(d, 512));
   const safeWriteDirs = allowedWriteDirectories.map(d => sanitizeDisplayText(d, 512));
 
+  const COMMANDS_PAGE_SIZE = 5;
+  const [commandPage, setCommandPage] = useState(0);
+  const totalCommandPages = Math.max(1, Math.ceil(safeCommands.length / COMMANDS_PAGE_SIZE));
+
+  useEffect(() => {
+    setCommandPage(prev => Math.min(prev, Math.max(0, totalCommandPages - 1)));
+  }, [totalCommandPages]);
+
+  const commandStartIndex = commandPage * COMMANDS_PAGE_SIZE;
+  const commandEndIndex = Math.min(commandStartIndex + COMMANDS_PAGE_SIZE, safeCommands.length);
+  const paginatedCommands = safeCommands.slice(commandStartIndex, commandEndIndex);
+  const showCommandPagination = safeCommands.length > COMMANDS_PAGE_SIZE;
+
   const icon = (
     <Terminal className={`h-5 w-5 ${
       variant === 'preview' ? 'text-green-400' : 'text-green-500'
@@ -111,15 +126,47 @@ export function TerminalSecurityCard({
                 Allowed Commands
               </span>
               <div className="flex flex-wrap gap-1.5">
-                {safeCommands.map((cmd, idx) => (
+                {paginatedCommands.map((cmd, idx) => (
                   <span
-                    key={idx}
+                    key={`${cmd}-${idx}`}
                     className="px-2 py-0.5 rounded bg-slate-700/50 text-xs text-green-200/70 font-mono"
                   >
                     {cmd}
                   </span>
                 ))}
               </div>
+              {showCommandPagination && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-400">
+                  <span>
+                    Showing {commandStartIndex + 1}-{commandEndIndex} of {safeCommands.length}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      className="rounded border border-slate-700/70 px-2 py-0.5 text-[11px] text-slate-200 hover:border-slate-500 disabled:opacity-40 disabled:hover:border-slate-700"
+                      onClick={() => setCommandPage(prev => Math.max(0, prev - 1))}
+                      disabled={commandPage === 0}
+                    >
+                      Previous
+                    </button>
+                    <span className="text-slate-500">
+                      Page {commandPage + 1} / {totalCommandPages}
+                    </span>
+                    <button
+                      type="button"
+                      className="rounded border border-slate-700/70 px-2 py-0.5 text-[11px] text-slate-200 hover:border-slate-500 disabled:opacity-40 disabled:hover:border-slate-700"
+                      onClick={() =>
+                        setCommandPage(prev =>
+                          Math.min(prev + 1, totalCommandPages - 1)
+                        )
+                      }
+                      disabled={commandPage >= totalCommandPages - 1}
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -224,10 +271,10 @@ export function TerminalSecurityCard({
         label="Read Access"
         values={allowedReadDirectories}
         onChange={onReadDirectoriesChange}
-        placeholder="${workspace}"
+        placeholder="${session}"
         addPlaceholder="/path/to/directory"
         addButtonLabel="Add directory"
-        helpText="Directories the agent can read from. Use ${workspace} for the current project."
+        helpText="Directories the agent can read from. Use ${session} to refer to the agent's isolated workspace."
         getValueTooltip={getDirectoryTooltip}
         readOnly={isReadDirsReadOnly}
         disabled={disabled}

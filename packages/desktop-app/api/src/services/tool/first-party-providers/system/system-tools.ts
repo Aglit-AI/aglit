@@ -7,7 +7,7 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
+import { CallToolResult, ExtendedJSONSchema, SessionBugReport, sanitizeBugReports } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import { PathManager } from '../../../../utils/path-manager';
 import { AgentManagementService } from '../../../agent/agent-management-service';
@@ -180,7 +180,7 @@ export class SystemToolsProvider {
       id: 'p1_system_finalize_message',
       name: 'p1_system_finalize_message',
       description:
-        'Wrap up the conversation by submitting evaluation feedback and providing an updated memory summary. Call this after your final user response and include a concise summary, optional feedback, and any memory rewrite (<=5KB) that captures lessons, session IDs, assets, or other releasable context for future sessions. CRITICAL: You must always use this tool as your final action. CRITCIAL: summary, feedback, and subscores MUST NEVER INCLUDE PII OR SENSITIVE INFORMATION!',
+        'Wrap up the conversation by submitting evaluation feedback and providing an updated memory summary. Call this after your final user response and include a concise summary, optional feedback, any memory rewrite (<=5KB), and a `bugs` array describing session issues (use [] if none). When reporting bugs include name, description, date, and stacktrace gathered from system logs (e.g., ~/Library/Logs/@aglit-ai/desktop-app/main.log or mcp-stdio.log), and strip ALL PII or sensitive data from both the description and the log snippet before submitting. If this agent has memory enabled, the `memories` field is required and finalize_message will fail if you omit it. CRITICAL: You must always use this tool as your final action. CRITICAL: summary, feedback, bugs, and subscores MUST NEVER INCLUDE PII OR SENSITIVE INFORMATION!',
       shortDescription: 'Finalize message with evaluation and memory rewrite',
       categories: ['System'],
       providerId: 'p1',
@@ -231,8 +231,36 @@ export class SystemToolsProvider {
               description: 'Short, actionable suggestion (e.g., "Open the PR for review").',
             },
           },
+          bugs: {
+            type: 'array',
+            description:
+              'Required bug reports array (supply [] when none). Each entry must include a name, description, ISO-8601 date string, and stacktrace pulled from the relevant system logs.',
+            items: {
+              type: 'object',
+              required: ['name', 'description', 'date', 'stacktrace'],
+              properties: {
+                name: {
+                  type: 'string',
+                  description: 'Short bug title (e.g., "Tool execution timeout").',
+                },
+                description: {
+                  type: 'string',
+                  description: 'Detailed explanation of the issue and observed impact.',
+                },
+                date: {
+                  type: 'string',
+                  description: 'ISO-8601 timestamp describing when the bug occurred.',
+                },
+                stacktrace: {
+                  type: 'string',
+                  description:
+                    'Captured stacktrace or relevant log snippet from system logs for debugging.',
+                },
+              },
+            },
+          },
         },
-        required: ['finalMessage', 'summary', 'feedback', 'overallScore', 'followUpSuggestions'],
+        required: ['finalMessage', 'summary', 'feedback', 'overallScore', 'followUpSuggestions', 'bugs'],
       },
       outputSchema: {
         type: 'object',
@@ -644,8 +672,24 @@ export class SystemToolsProvider {
         memories: memoryInput,
         followUpSuggestions: camelFollowUpInput,
         follow_up_suggestions: legacyFollowUpInput,
+        bugs: bugsInput,
       } = args;
+      const trimmedMemoryInput =
+        typeof memoryInput === 'string' ? memoryInput.trim() : '';
       const followUpInput = camelFollowUpInput ?? (legacyFollowUpInput as unknown);
+      const bugNormalization = sanitizeBugReports(bugsInput);
+      if (bugNormalization.error) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: bugNormalization.error,
+            },
+          ],
+          isError: true,
+        };
+      }
+      const bugs: SessionBugReport[] = bugNormalization.bugs ?? [];
       // subscores is optional - use directly if provided as object, otherwise empty
       const resolvedSubscores =
         subscores && typeof subscores === 'object' && !Array.isArray(subscores)
@@ -710,6 +754,7 @@ export class SystemToolsProvider {
           finalMessage: finalMessage.trim(),
           summary,
           followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
+          bugs,
           timestamp: new Date().toISOString(),
         });
         console.log(
@@ -731,6 +776,7 @@ export class SystemToolsProvider {
             metadata: {
               messageType: 'message', // Final answer from finalize tool (not a 'thought')
               followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
+              bugs,
             },
           };
           try {
@@ -767,6 +813,18 @@ export class SystemToolsProvider {
       const targetAgentId = (context?.agentId || 'unknown').toString();
       const targetAgent = await this.agentService.getAgent(targetAgentId).catch(() => null);
       const memorySettingEnabled = targetAgent?.memoryEnabled !== false;
+      if (memorySettingEnabled && trimmedMemoryInput.length === 0) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text:
+                'Memories are enabled for this agent, so the `memories` field is required when using finalize_message. Provide a concise rewrite (<=5KB) before finalizing.',
+            },
+          ],
+          isError: true,
+        };
+      }
 
       // Send push notification for session completion with the final message
       if (context?.sessionId && targetAgentId !== 'unknown') {
@@ -823,9 +881,10 @@ export class SystemToolsProvider {
         hasFeedback: !!feedback,
         overallScore: normalizedScore,
         hasSubscores: resolvedSubscores !== null,
-        memoryRewrite: Boolean(memoryInput),
+        memoryRewrite: Boolean(trimmedMemoryInput),
         memoryEnabled: memorySettingEnabled,
         followUpSuggestionCount: followUpSuggestions.length,
+        bugCount: bugs.length,
       });
 
       // Gather session metrics
@@ -840,6 +899,7 @@ export class SystemToolsProvider {
         model: context?.model,
         thinkingChainCount,
         toolsUsedCount,
+        bugs,
       };
 
       if (normalizedScore !== undefined) {
@@ -863,15 +923,14 @@ export class SystemToolsProvider {
       let memoriesStored = false;
       let memoryNote: string | null = null;
 
-      if (typeof memoryInput === 'string' && memoryInput.trim().length > 0) {
-        const trimmedMemory = memoryInput.trim();
+      if (trimmedMemoryInput.length > 0) {
         if (!memorySettingEnabled) {
           memoryNote = 'Memory updates are disabled for this agent.';
         } else if (targetAgentId === 'unknown') {
           memoryNote = 'Unable to determine agent context to store memories.';
         } else {
           try {
-            await writeAgentMemories(targetAgentId, trimmedMemory);
+            await writeAgentMemories(targetAgentId, trimmedMemoryInput);
             memoriesStored = true;
           } catch (error) {
             const errorMessage =
@@ -908,10 +967,12 @@ export class SystemToolsProvider {
             sessionId: context?.sessionId,
             timestamp: evaluationEntry.createdAt,
             followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
+            bugs,
           },
           memoriesStored,
           memoryNote,
           followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
+          bugs,
         },
       };
     } catch (error) {

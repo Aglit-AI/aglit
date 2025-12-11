@@ -20,6 +20,8 @@ export interface LatestScreenshotMetadata {
   appId?: string;
   appBundleId?: string;
   windowTitle?: string;
+  imageWidth?: number;
+  imageHeight?: number;
 }
 
 const storageManager = new FileStorageManager();

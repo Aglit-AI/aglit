@@ -483,6 +483,7 @@ import {
   BrowserProfileService,
   BrowserProvider,
   BrowserService,
+  BugReportService,
   ChatGPTDesktopManager,
   ChatHistoryService,
   ChatOrchestratorService,
@@ -491,6 +492,7 @@ import {
   ConversationSearchService,
   createAgentRouter,
   createBrowserProfileRouter,
+  createBugReportRouter,
   createChatsRouter,
   createDesktopAppProfileRouter,
   createDesktopSessionRouter,
@@ -546,6 +548,7 @@ import { ProviderProcessManagerService } from '../api/src/services/provider/prov
 
 import { getFetch } from '../api/src/utils/fetch';
 import { PathManager } from '../api/src/utils/path-manager';
+import { ensureVisionRuntimeInBackground } from '../api/src/services/vision/vision-runtime-manager';
 import { PermissionManager } from '../api/src/utils/permission-manager';
 
 const rawSelfAutomationId =
@@ -1567,25 +1570,6 @@ async function ensureRuntime(stage: 'electron' | 'node') {
       );
     }
 
-    try {
-      const { ensureVisionRuntime } = require('../scripts/setup-vision-assets.js') as {
-        ensureVisionRuntime?: (options?: Record<string, unknown>) => Promise<boolean>;
-      };
-      if (typeof ensureVisionRuntime === 'function') {
-        installers.push({
-          name: 'Vision runtime',
-          installer: () => ensureVisionRuntime({ logPrefix: `[Vision:${stage}]` }),
-        });
-      } else {
-        console.warn(`⚠️  Vision runtime installer export missing during ${stage} startup`);
-      }
-    } catch (error) {
-      console.warn(
-        `⚠️  Failed to load Vision runtime installer during ${stage} startup:`,
-        error instanceof Error ? error.message : error
-      );
-    }
-
     if (installers.length === 0) {
       console.warn(`⚠️  No runtime installers available during ${stage} startup`);
       return false;
@@ -2450,6 +2434,13 @@ async function initializeServices() {
       );
       console.log('✅ Session live stream router created');
 
+      console.log('🔧 Creating bug report router...');
+      const bugReportRouter = createBugReportRouter({
+        bugReportService: container.resolve(BugReportService),
+        storageManager,
+      });
+      console.log('✅ Bug report router created');
+
       // Create and mount the tasks router
       console.log('🔧 Creating tasks router...');
       const taskService = container.resolve<TaskService>(TaskService);
@@ -2805,6 +2796,7 @@ async function initializeServices() {
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
       // Mount unified chats router (session history + provider invocation)
       validateAndMountRouter('/chats', chatsRouter, 'Chats');
+      validateAndMountRouter('/bug-reports', bugReportRouter, 'Bug Reports');
       validateAndMountRouter('/session-assets', sessionAssetsRouter, 'Session Assets');
       validateAndMountRouter(
         '/session-live-streams',
@@ -4295,6 +4287,8 @@ if (isElectronContext) {
         // In MCP-only mode, just keep the process running for Claude Desktop
         console.log('🔧 Running in MCP-only mode - no Electron window created');
       }
+
+      ensureVisionRuntimeInBackground('electron-startup');
     } catch (error) {
       console.error('❌ Failed to initialize application:', error);
       if (!isMCPOnly) {
@@ -4317,6 +4311,7 @@ if (isElectronContext) {
       await initializeServices();
       servicesInitialized = true; // Mark as initialized
       console.log('✅ MCP Server started successfully in Node.js mode');
+      ensureVisionRuntimeInBackground('node-startup');
       // Keep process running for Claude Desktop stdio communication
     } catch (error) {
       console.error('❌ Failed to initialize MCP server:', error);
@@ -4487,6 +4482,21 @@ if (isElectronContext) {
       }
       if (expressApp) {
         expressApp = null;
+      }
+      const hasWindowRecordingService =
+        container.isRegistered('WindowRecordingService') ||
+        container.isRegistered(WindowRecordingService);
+      if (hasWindowRecordingService) {
+        try {
+          const windowRecordingService = container.isRegistered('WindowRecordingService')
+            ? container.resolve<WindowRecordingService>('WindowRecordingService')
+            : container.resolve(WindowRecordingService);
+          if (typeof windowRecordingService.shutdown === 'function') {
+            await windowRecordingService.shutdown();
+          }
+        } catch (error) {
+          console.warn('⚠️ [DesktopApp] Failed to shutdown WindowRecordingService:', error);
+        }
       }
     } catch (error) {
       // Ignore cleanup errors on exit

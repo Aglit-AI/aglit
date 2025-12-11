@@ -1,11 +1,19 @@
 import { memo, useMemo } from 'react';
 
-import { ToolExecutionRecord, ToolId } from '@aglit-ai/types';
+import {
+  LiveStream,
+  ToolExecutionRecord,
+  ToolId,
+  VisualFrame,
+  deriveStreamTitle,
+} from '@aglit-ai/types';
 import { Square } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import {
   AppClickPreview,
+  AppOpenRequestPreview,
+  AppOpenResponsePreview,
   AppScrollPreview,
   AppTypePreview,
   AppViewPreview,
@@ -27,11 +35,17 @@ import {
   TerminalSnapshotPreview,
   getLanguageFromPath,
 } from './tool-previews';
+import { normalizeToolIdentifier } from './toolIdentifiers';
+import { resolveToolPreviewFrame, computeClickOverlay } from './utils/toolPreview';
 
 interface FormattedToolRequestAndResponseProps {
   execution: ToolExecutionRecord;
   showResponse?: boolean;
+  liveStreams?: LiveStream[];
+  resolveStreamById?: (streamId: string) => LiveStream | null;
 }
+
+const EMPTY_STREAMS: LiveStream[] = [];
 
 // Helper to extract screenshot URL from result
 const extractScreenshotUrl = (
@@ -107,6 +121,50 @@ const resolveAppIdFromArgs = (
   return undefined;
 };
 
+const extractTextSummary = (result: unknown): string | undefined => {
+  if (!result) {
+    return undefined;
+  }
+  if (typeof result === 'string') {
+    const trimmed = result.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (typeof result === 'object') {
+    const record = result as Record<string, unknown>;
+    const content = record.content;
+    if (typeof content === 'string') {
+      const trimmed = content.trim();
+      return trimmed.length > 0 ? trimmed : undefined;
+    }
+    if (Array.isArray(content)) {
+      const textParts = content
+        .map(entry => {
+          if (typeof entry === 'string') {
+            const trimmed = entry.trim();
+            return trimmed.length > 0 ? trimmed : null;
+          }
+          if (entry && typeof entry === 'object') {
+            const text = (entry as Record<string, unknown>).text;
+            if (typeof text === 'string') {
+              const trimmed = text.trim();
+              return trimmed.length > 0 ? trimmed : null;
+            }
+          }
+          return null;
+        })
+        .filter((value): value is string => Boolean(value));
+      if (textParts.length > 0) {
+        return textParts.join('\n\n');
+      }
+    }
+    const text = record.text;
+    if (typeof text === 'string' && text.trim().length > 0) {
+      return text;
+    }
+  }
+  return undefined;
+};
+
 const TOOLS_WITH_FORMATTED_VIEW = new Set<string>([
   'p1_file_write',
   'p1_file_update',
@@ -121,6 +179,7 @@ const TOOLS_WITH_FORMATTED_VIEW = new Set<string>([
   'p1_browser_execute_javascript',
   'p1_browser_download_file',
   'p1_browser_check_download_progress',
+  'p1_desktop_open',
   'p1_desktop_view',
   'p1_desktop_click',
   'p1_desktop_scroll',
@@ -140,10 +199,47 @@ export const hasFormattedView = (execution: ToolExecutionRecord): boolean => {
 function FormattedToolRequestAndResponseComponent({
   execution,
   showResponse = true,
+  liveStreams = EMPTY_STREAMS,
+  resolveStreamById,
 }: FormattedToolRequestAndResponseProps): React.ReactElement | null {
   const toolId = execution.toolName as ToolId;
   const args = execution.arguments || {};
   const result = execution.result;
+  const argsRecord = useMemo(() => {
+    if (execution.arguments && typeof execution.arguments === 'object') {
+      return execution.arguments as Record<string, any>;
+    }
+    return {};
+  }, [execution.arguments]);
+  const normalizedToolId = useMemo(() => {
+    const resolved =
+      (execution.metadata as Record<string, unknown> | undefined)?.resolvedToolId;
+    const rawId =
+      typeof resolved === 'string' && resolved.trim().length > 0 ? resolved : execution.toolName;
+    return normalizeToolIdentifier(rawId);
+  }, [execution.metadata, execution.toolName]);
+  const previewMeta = useMemo(() => {
+    const meta = (execution as Record<string, unknown>)._meta;
+    return meta && typeof meta === 'object' ? (meta as Record<string, any>) : undefined;
+  }, [execution]);
+  const previewResolution = useMemo(() => {
+    if (!normalizedToolId) {
+      return null;
+    }
+    return resolveToolPreviewFrame({
+      normalizedToolId,
+      args: argsRecord,
+      metadata: previewMeta,
+      streams: liveStreams,
+      resolveStreamById,
+    });
+  }, [normalizedToolId, argsRecord, previewMeta, liveStreams, resolveStreamById]);
+  const previewFrame = previewResolution?.frame ?? null;
+  const previewStream = previewResolution?.stream ?? null;
+  const previewStreamLabel = previewStream
+    ? deriveStreamTitle(previewStream.appName, previewStream.windowName)
+    : previewResolution?.metadataLabel ?? null;
+  const previewStreamIcon = previewResolution?.streamIcon ?? null;
 
   // Standard field names - all tools should use these
   const filePath = args.file_path as string | undefined;
@@ -369,6 +465,88 @@ function FormattedToolRequestAndResponseComponent({
       );
     }
 
+    case 'p1_desktop_open': {
+      const reason =
+        (args.reason as string | undefined) ||
+        (args.x_aglit_ai_tool_reason as string | undefined);
+      const waitForLaunchArg =
+        typeof args.waitForLaunch === 'boolean'
+          ? args.waitForLaunch
+          : typeof (args as Record<string, unknown>).wait_for_launch === 'boolean'
+            ? ((args as Record<string, unknown>).wait_for_launch as boolean)
+            : undefined;
+      const activateAppArg =
+        typeof args.activateApp === 'boolean'
+          ? args.activateApp
+          : typeof (args as Record<string, unknown>).activate_app === 'boolean'
+            ? ((args as Record<string, unknown>).activate_app as boolean)
+            : undefined;
+      const argumentAppId =
+        (args.appId as string | undefined) ||
+        (args.bundleId as string | undefined) ||
+        ((args as Record<string, unknown>).app_id as string | undefined);
+      const argumentAppName = args.appName as string | undefined;
+
+      if (!showResponse) {
+        return (
+          <AppOpenRequestPreview
+            appId={argumentAppId}
+            appName={argumentAppName}
+            reason={reason}
+            waitForLaunch={waitForLaunchArg ?? true}
+            activateApp={activateAppArg ?? false}
+          />
+        );
+      }
+
+      const resultRecord =
+        result && typeof result === 'object' ? (result as Record<string, unknown>) : null;
+      const meta = (resultRecord?._meta as Record<string, unknown> | undefined) ??
+        (execution.metadata as Record<string, unknown> | undefined);
+      const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
+      const frameSrc =
+        previewFrame && typeof previewFrame.path === 'string'
+          ? resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path
+          : undefined;
+      const summary = extractTextSummary(result);
+      const launchConfirmed = meta?.launchConfirmed as boolean | undefined;
+      const frontmost = meta?.frontmost as boolean | null | undefined;
+      const resolvedAppId =
+        (meta?.appId as string | undefined) ||
+        (meta?.desktopAppleBundleId as string | undefined) ||
+        argumentAppId;
+      const resolvedAppName = (meta?.appName as string | undefined) || argumentAppName;
+      const success =
+        (meta?.success as boolean | undefined) ?? (execution?.isError ? false : undefined) ?? true;
+      const liveStreamEnabled = Boolean(
+        meta?.desktopAppleBundleId || meta?.appId || argumentAppId
+      );
+      const message =
+        typeof meta?.message === 'string'
+          ? meta.message
+          : typeof resultRecord?.message === 'string'
+            ? (resultRecord.message as string)
+            : undefined;
+      return (
+        <AppOpenResponsePreview
+          appId={resolvedAppId}
+          appName={resolvedAppName}
+          activateApp={activateAppArg ?? false}
+          liveStreamEnabled={liveStreamEnabled}
+          launchConfirmed={launchConfirmed}
+          frontmost={frontmost}
+          success={success}
+          summary={summary}
+          message={message}
+          screenshotUrl={screenshotUrl}
+          streamFrameSrc={frameSrc ?? screenshotUrl}
+          streamOverlay={null}
+          streamLabel={previewStreamLabel}
+          streamIcon={previewStreamIcon}
+        />
+      );
+    }
+
     // Desktop & App visual tools share the same tool identifiers now.
     case 'p1_desktop_view':
     case 'p1_desktop_screenshot': {
@@ -400,12 +578,26 @@ function FormattedToolRequestAndResponseComponent({
     }
 
     case 'p1_desktop_click': {
-      const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
       const meta = (
         result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
       ) as Record<string, unknown> | undefined;
+      const latestFrame = (meta?.latestFrame || meta?.frame) as VisualFrame | undefined;
+      const frameForPreview: VisualFrame | null = previewFrame ?? latestFrame ?? null;
+      const frameSrc =
+        frameForPreview && typeof frameForPreview.path === 'string'
+          ? resolveSessionAssetSrc([frameForPreview.path]) ?? frameForPreview.path
+          : undefined;
+      const overlay = frameForPreview ? computeClickOverlay(argsRecord, frameForPreview) : null;
+      const screenshotUrl = frameSrc ? undefined : extractScreenshotUrl(result, execution.metadata);
       const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
-      const appName = meta?.appName as string | undefined;
+      const appName = (meta?.appName as string | undefined) ?? previewStream?.appName ?? undefined;
+      const streamLabel =
+        previewStreamLabel ??
+        (meta?.windowTitle as string | undefined) ??
+        appName ??
+        undefined;
+      const streamIcon =
+        previewStreamIcon ?? (meta?.appIcon as string | undefined) ?? undefined;
       const x = typeof args.x === 'number' ? args.x : 0;
       const y = typeof args.y === 'number' ? args.y : 0;
       const clickType =
@@ -421,6 +613,10 @@ function FormattedToolRequestAndResponseComponent({
             x={x}
             y={y}
             screenshotUrl={screenshotUrl}
+            frameSrc={frameSrc ?? null}
+            overlay={overlay ?? null}
+            streamLabel={streamLabel}
+            streamIcon={streamIcon}
           />
         );
       }
@@ -431,6 +627,10 @@ function FormattedToolRequestAndResponseComponent({
           y={y}
           clickType={clickType}
           screenshotUrl={screenshotUrl}
+          frameSrc={frameSrc ?? null}
+          overlay={overlay ?? null}
+          streamLabel={streamLabel}
+          streamIcon={streamIcon}
         />
       );
     }

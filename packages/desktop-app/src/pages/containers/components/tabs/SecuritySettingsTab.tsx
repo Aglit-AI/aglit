@@ -25,8 +25,8 @@ interface SecuritySettingsTabProps {
   disabled?: boolean;
 }
 
-const DEFAULT_ALLOWED_READ_DIRECTORIES = ['${workspace}', '${session}', '/tmp'];
-const DEFAULT_ALLOWED_WRITE_DIRECTORIES = ['${workspace}', '${session}', '/tmp'];
+const DEFAULT_ALLOWED_READ_DIRECTORIES = ['${session}', '/tmp'];
+const DEFAULT_ALLOWED_WRITE_DIRECTORIES = ['${session}', '/tmp'];
 const DEFAULT_ALLOWED_COMMANDS = [
   'ls',
   'cat',
