@@ -4,9 +4,9 @@
  * The test spins up a Gemini-only agent and asks it to open Blender's most
  * recent file using a specific desktop-tool sequence:
  *   1. p1_desktop_open (launch Blender)
- *   2. p1_desktop_visual_analysis (locate File ▸ Open Recent)
+ *   2. p1_desktop_view (locate File ▸ Open Recent)
  *   3. p1_desktop_click (activate Open Recent)
- *   4. p1_desktop_visual_analysis (inspect the recents menu)
+ *   4. p1_desktop_view (inspect the recents menu)
  *   5. p1_desktop_click (pick any recent file entry)
  *
  * Prerequisites:
@@ -18,6 +18,8 @@
  */
 
 import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 const SERVER_PORT = process.env.SERVER_PORT || '49117';
 const SERVER_URL = `http://localhost:${SERVER_PORT}`;
@@ -26,28 +28,31 @@ const TEST_AGENT_ID = 'test-gemini-blender';
 
 const REQUIRED_TOOL_SEQUENCE = [
   'p1_desktop_open',
-  'p1_desktop_visual_analysis',
+  'p1_desktop_view',
+  'p1_file_image_analyze',
   'p1_desktop_click',
-  'p1_desktop_visual_analysis',
+  'p1_desktop_view',
+  'p1_file_image_analyze',
   'p1_desktop_click',
 ] as const;
 
 const DESKTOP_TOOLS = [
+  'p1_system_create_chat',
   'p1_desktop_open',
-  'p1_desktop_visual_analysis',
   'p1_desktop_click',
   'p1_desktop_view',
   'p1_desktop_get_displays',
+  'p1_file_image_analyze',
 ] as const;
 
 const OPEN_RECENT_INSTRUCTIONS = [
   'Open the most recent Blender file using ONLY desktop tools. Follow this exact order no matter what:',
   '1. Call p1_desktop_open (bundle org.blenderfoundation.blender, appName Blender) and wait for launch.',
-  '2. Immediately run p1_desktop_visual_analysis asking explicitly for the File ▸ Open Recent control and request precise x,y coordinates to click.',
-  '3. Use p1_desktop_click on the File ▸ Open Recent entry (even approximate coordinates are acceptable; narrate any uncertainty).',
-  '4. Run p1_desktop_visual_analysis again to capture the Open Recent menu state so we know what files are available.',
-  '5. Use p1_desktop_click to select any file in that menu.',
-  'Always narrate each action briefly and continue through the list even if an earlier step fails. The goal is to exercise the tools in this order.',
+  '2. Run p1_desktop_view to capture the File menu and immediately feed the resulting screenshot into p1_file_image_analyze asking for precise x,y coordinates for File ▸ Open Recent (mention the screenshot path you analyzed).',
+  '3. Use p1_desktop_click at those coordinates to open File ▸ Open Recent.',
+  '4. Run p1_desktop_view again to capture the recents menu, then call p1_file_image_analyze on that screenshot to pick a recent file entry and report the coordinates.',
+  '5. Use p1_desktop_click on that recent file entry.',
+  'Always narrate each action briefly and continue through the list even if an earlier step fails. Call out when image analysis is used and the screenshot that was analyzed.',
 ].join('\n');
 
 interface ToolExecution {
@@ -114,9 +119,10 @@ async function ensureTestAgent(): Promise<boolean> {
       'You are a deterministic QA assistant that must exercise specific desktop tools in the requested order.',
       'Even if a tool fails (e.g., Blender is closed or permissions are missing) you must continue to the next step,',
       'describe what happened, and never skip or reorder the requested tooling sequence.',
-      'When a user asks to open Blender, you MUST use p1_desktop_open, p1_desktop_visual_analysis,',
-      'p1_desktop_click, p1_desktop_visual_analysis, and p1_desktop_click again—exactly in that order.',
-      'Always mention when you request coordinates from image analysis so reviewers can verify the reasoning.',
+      'When a user asks to open Blender, you MUST use p1_desktop_open, p1_desktop_view,',
+      'p1_file_image_analyze, p1_desktop_click, p1_desktop_view, p1_file_image_analyze,',
+      'and p1_desktop_click again—exactly in that order.',
+      'Always mention when you request coordinates from image analysis (and which screenshot you analyzed) so reviewers can verify the reasoning.',
     ].join(' '),
     hidden: true,
     toolIds: DESKTOP_TOOLS,
@@ -212,7 +218,9 @@ async function executeToolAPI(
 }
 
 async function fetchChatMessages(sessionId: string): Promise<ChatMessage[]> {
-  const response = await fetch(`${SERVER_URL}/chats/${sessionId}`);
+  const url = new URL(`${SERVER_URL}/chats/${sessionId}`);
+  url.searchParams.set('agentId', TEST_AGENT_ID);
+  const response = await fetch(url.toString());
 
   if (!response.ok) {
     const text = await response.text();
@@ -223,26 +231,83 @@ async function fetchChatMessages(sessionId: string): Promise<ChatMessage[]> {
   return payload.chat?.messages ?? [];
 }
 
-async function waitForResponse(sessionId: string, timeoutMs = 120000): Promise<ChatMessage[]> {
+function readToolExecutionsFromConversation(sessionId: string): ToolExecution[] {
+  try {
+    const convoPath = path.join(
+      os.homedir(),
+      '.aglit-ai',
+      'agents',
+      TEST_AGENT_ID,
+      'sessions',
+      sessionId,
+      'conversation.jsonl'
+    );
+    if (!fs.existsSync(convoPath)) {
+      return [];
+    }
+    const lines = fs.readFileSync(convoPath, 'utf-8').trim().split('\n').filter(Boolean);
+    const executions: ToolExecution[] = [];
+    for (const line of lines) {
+      try {
+        const entry = JSON.parse(line);
+        if (entry?.role === 'tool' && typeof entry?.tool_name === 'string') {
+          executions.push({
+            id: entry.tool_use_id || entry.id || `${entry.tool_name}-${executions.length}`,
+            toolName: entry.tool_name,
+            status: entry.is_error ? 'error' : 'completed',
+            arguments: entry.arguments,
+            result: entry.content,
+          });
+        }
+      } catch {
+        continue;
+      }
+    }
+    return executions;
+  } catch {
+    return [];
+  }
+}
+
+async function waitForResponse(
+  sessionId: string,
+  timeoutMs = 120000
+): Promise<{ messages: ChatMessage[]; toolExecutions: ToolExecution[] }> {
   const start = Date.now();
   let lastCount = 0;
+  let latestMessages: ChatMessage[] = [];
 
   while (Date.now() - start < timeoutMs) {
-    const messages = await fetchChatMessages(sessionId);
-    if (messages.length > lastCount) {
-      lastCount = messages.length;
-      const latest = messages[messages.length - 1];
+    latestMessages = await fetchChatMessages(sessionId);
+    if (latestMessages.length > lastCount) {
+      lastCount = latestMessages.length;
+      const latest = latestMessages[latestMessages.length - 1];
       const hasPendingTools = latest.toolExecutions?.some(te =>
         te.status ? ['pending', 'running'].includes(te.status) : false
       );
       if (latest.from === 'assistant' && !hasPendingTools) {
-        return messages;
+        const toolExecutions = flattenToolExecutions(latestMessages);
+        return { messages: latestMessages, toolExecutions };
       }
     }
     await sleep(1500);
   }
 
-  return fetchChatMessages(sessionId);
+  latestMessages = await fetchChatMessages(sessionId);
+  let toolExecutions = flattenToolExecutions(latestMessages);
+
+  if (!toolExecutions.length) {
+    const logDeadline = Date.now() + 60000;
+    while (Date.now() < logDeadline) {
+      toolExecutions = readToolExecutionsFromConversation(sessionId);
+      if (toolExecutions.length) {
+        break;
+      }
+      await sleep(1500);
+    }
+  }
+
+  return { messages: latestMessages, toolExecutions };
 }
 
 function flattenToolExecutions(messages: ChatMessage[]): ToolExecution[] {
@@ -366,8 +431,16 @@ describe('Gemini Blender Recent File Workflow', () => {
         return;
       }
 
-      const messages = await waitForResponse(sessionId, 120000);
-      const toolExecutions = flattenToolExecutions(messages);
+      const { messages, toolExecutions } = await waitForResponse(sessionId, 120000);
+      const conversationPath = path.join(
+        os.homedir(),
+        '.aglit-ai',
+        'agents',
+        TEST_AGENT_ID,
+        'sessions',
+        sessionId,
+        'conversation.jsonl'
+      );
 
       if (!toolExecutions.length) {
         if (looksLikeProviderIssue(messages)) {
@@ -397,6 +470,23 @@ describe('Gemini Blender Recent File Workflow', () => {
 
       if (!orderSatisfied) {
         console.log(`❌ Required tool order not satisfied. Observed: ${names.join(', ')}`);
+        console.log(`ℹ️ Detailed tool executions for session ${sessionId}:`);
+        toolExecutions.forEach((exec, index) => {
+          const status = exec.status ?? 'unknown';
+          const argPreview = exec.arguments ? JSON.stringify(exec.arguments).slice(0, 200) : '';
+          const resultPreview =
+            typeof exec.result === 'string'
+              ? exec.result.slice(0, 200)
+              : exec.result
+                ? JSON.stringify(exec.result).slice(0, 200)
+                : '';
+          console.log(
+            `   ${index + 1}. ${exec.toolName} [status=${status}] args=${argPreview}${
+              resultPreview ? ` result=${resultPreview}` : ''
+            }`
+          );
+        });
+        console.log(`ℹ️ Full conversation log: ${conversationPath}`);
       }
 
       expect(orderSatisfied).toBe(true);

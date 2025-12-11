@@ -1,5 +1,5 @@
 /**
- * E2E Integration Tests for ImageAnalysisTool (p1_file_analyze) across providers
+ * E2E Integration Tests for ImageAnalysisTool (p1_file_image_analyze) across providers
  *
  * Tests image analysis by calling the running dev server's execute_tool API
  * with different provider configurations (gemini, claude, codex, qwen).
@@ -11,8 +11,8 @@
  *   pnpm exec jest --config tests/integration/jest.config.js tests/integration/image-analysis.test.ts --runInBand
  */
 
-import * as fs from 'fs';
 import { spawn } from 'child_process';
+import * as fs from 'fs';
 
 const TEST_IMAGE_PATH = '/tmp/aglit-test-image-analysis.png';
 const SERVER_PORT = process.env.SERVER_PORT || '49117';
@@ -315,7 +315,7 @@ async function createTestAgent(provider: Provider): Promise<boolean> {
       name: `Test Image Analysis (${provider})`,
       shortDescription: `Test agent for image analysis using ${provider} provider`,
       provider: provider,
-      toolIds: ['p1_file_analyze'],
+      toolIds: ['p1_file_image_analyze'],
       systemPrompt: 'You are a helpful assistant that analyzes images. When given an image, describe what you see concisely.',
       hidden: true, // Don't show in UI
     };
@@ -411,7 +411,7 @@ describe('ImageAnalysisTool E2E Tests', () => {
 
       const startTime = Date.now();
       const result = await executeToolAPI(
-        'p1_file_analyze',
+        'p1_file_image_analyze',
         {
           file_path: TEST_IMAGE_PATH,
           query: 'Describe this image briefly. What colors and shapes do you see?',

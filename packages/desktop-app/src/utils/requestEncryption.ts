@@ -142,8 +142,17 @@ function base64ToArrayBuffer(value: string): ArrayBuffer {
   return bytes.buffer;
 }
 
-function base64ToUint8Array(value: string): Uint8Array {
-  return new Uint8Array(base64ToArrayBuffer(value));
+function ensureArrayBuffer(view: Uint8Array<ArrayBufferLike>): ArrayBuffer {
+  if (
+    view.byteOffset === 0 &&
+    view.byteLength === view.buffer.byteLength &&
+    view.buffer instanceof ArrayBuffer
+  ) {
+    return view.buffer;
+  }
+  const buffer = new ArrayBuffer(view.byteLength);
+  new Uint8Array(buffer).set(view);
+  return buffer;
 }
 
 interface LoadedEncryptionEntry extends StoredEncryptionEntry {}
@@ -216,12 +225,13 @@ export async function encryptPayloadForSession(
   payload: unknown
 ): Promise<EncryptedPayloadEnvelope> {
   const key = await getDerivedAesKey(sessionId);
-  const iv = crypto.getRandomValues(new Uint8Array(AES_GCM_NONCE_LENGTH));
+  const ivBytes = crypto.getRandomValues(new Uint8Array(AES_GCM_NONCE_LENGTH));
+  const ivBuffer = ensureArrayBuffer(ivBytes);
   const plaintext = new TextEncoder().encode(JSON.stringify(payload ?? {}));
   const ciphertext = await crypto.subtle.encrypt(
     {
       name: 'AES-GCM',
-      iv,
+      iv: ivBuffer,
     },
     key,
     plaintext
@@ -230,7 +240,7 @@ export async function encryptPayloadForSession(
   return {
     _aglitEncrypted: true,
     algorithm: ENCRYPTED_PAYLOAD_ALGORITHM,
-    nonce: arrayBufferToBase64(iv.buffer),
+    nonce: arrayBufferToBase64(ivBuffer),
     ciphertext: arrayBufferToBase64(ciphertext),
   };
 }
@@ -240,12 +250,12 @@ export async function decryptPayloadForSession(
   envelope: EncryptedPayloadEnvelope
 ): Promise<any> {
   const key = await getDerivedAesKey(sessionId);
-  const iv = base64ToUint8Array(envelope.nonce);
+  const ivBuffer = base64ToArrayBuffer(envelope.nonce);
   const ciphertext = base64ToArrayBuffer(envelope.ciphertext);
   const plaintext = await crypto.subtle.decrypt(
     {
       name: 'AES-GCM',
-      iv,
+      iv: ivBuffer,
     },
     key,
     ciphertext

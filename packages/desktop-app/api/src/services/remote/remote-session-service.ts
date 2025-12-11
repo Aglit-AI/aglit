@@ -917,6 +917,21 @@ export class RemoteSessionService {
     data: Buffer,
     metadata: Record<string, unknown> = {}
   ): EncryptedPayloadEnvelope {
+    try {
+      const metadataPreview: Record<string, unknown> = {};
+      for (const [entryKey, entryValue] of Object.entries(metadata)) {
+        if (entryKey === 'data') {
+          continue;
+        }
+        metadataPreview[entryKey] = entryValue;
+      }
+      console.log('🧊 [RemoteAccess] encryptBinaryPayload', {
+        byteLength: data.length,
+        metadata: metadataPreview,
+      });
+    } catch {
+      // Swallow logging failures to avoid breaking encryption flow
+    }
     const payload = {
       _binary: true,
       encoding: 'base64' as const,

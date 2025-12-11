@@ -97,8 +97,13 @@ async function fetchWithSignedHeaders(url: string): Promise<string> {
     throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
   }
 
-  const isEncrypted = response.headers.get('x-aglit-encrypted') === '1';
-  if (isEncrypted) {
+  const encryptedHeader = response.headers.get('x-aglit-encrypted') === '1';
+  const contentType = response.headers.get('content-type') || '';
+  if (encryptedHeader) {
+    console.debug('[SecureMedia] Detected encrypted media via header:', {
+      url,
+      contentType,
+    });
     if (!sessionId) {
       throw new Error('Session encryption key missing for secure media response');
     }
@@ -106,17 +111,23 @@ async function fetchWithSignedHeaders(url: string): Promise<string> {
     if (!isEncryptedEnvelope(envelope)) {
       throw new Error('Encrypted media payload malformed');
     }
-    const decrypted = await decryptPayloadForSession(sessionId, envelope);
-    if (!decrypted?._binary || typeof decrypted.data !== 'string') {
-      throw new Error('Encrypted media payload missing binary data');
-    }
-    const binary = base64ToUint8Array(decrypted.data);
-    const blob = new Blob([binary], {
-      type: typeof decrypted.contentType === 'string' ? decrypted.contentType : 'application/octet-stream',
-    });
-    return blobToDataUrl(blob);
+    return await decryptBinaryEnvelope(sessionId, envelope);
   }
 
+  if (contentType.includes('application/json')) {
+    try {
+      const clone = response.clone();
+      const envelope = (await clone.json()) as EncryptedPayloadEnvelope;
+      if (sessionId && isEncryptedEnvelope(envelope)) {
+        console.debug('[SecureMedia] Decrypting media based on JSON payload:', { url });
+        return await decryptBinaryEnvelope(sessionId, envelope);
+      }
+    } catch (parseError) {
+      console.warn('[SecureMedia] JSON parse failed while probing encrypted media:', parseError);
+    }
+  }
+
+  console.debug('[SecureMedia] Treating media response as plaintext blob:', { url, contentType });
   const blob = await response.blob();
   return blobToDataUrl(blob);
 }
@@ -148,6 +159,19 @@ function base64ToUint8Array(base64: string): Uint8Array {
     bytes[i] = binaryString.charCodeAt(i);
   }
   return bytes;
+}
+
+function toArrayBuffer(view: Uint8Array<ArrayBufferLike>): ArrayBuffer {
+  if (
+    view.byteOffset === 0 &&
+    view.byteLength === view.buffer.byteLength &&
+    view.buffer instanceof ArrayBuffer
+  ) {
+    return view.buffer;
+  }
+  const buffer = new ArrayBuffer(view.byteLength);
+  new Uint8Array(buffer).set(view);
+  return buffer;
 }
 
 /**
@@ -206,27 +230,79 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
     throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
   }
 
-  const isEncrypted = response.headers.get('x-aglit-encrypted') === '1';
-  if (isEncrypted) {
-    if (!sessionId) {
-      throw new Error('Session encryption key missing for text fetch');
-    }
+  const encryptedHeader = response.headers.get('x-aglit-encrypted') === '1';
+  const contentType = response.headers.get('content-type') || '';
+  if (encryptedHeader) {
+    console.debug('[SecureMedia] Detected encrypted text payload via header:', { url });
     const envelope = (await response.json()) as EncryptedPayloadEnvelope;
-    if (!isEncryptedEnvelope(envelope)) {
-      throw new Error('Encrypted payload malformed');
-    }
-    const decrypted = await decryptPayloadForSession(sessionId, envelope);
-    if (typeof decrypted === 'string') {
-      return decrypted;
-    }
-    if (decrypted?._binary && typeof decrypted.data === 'string') {
-      const binary = base64ToUint8Array(decrypted.data);
-      return new TextDecoder().decode(binary);
-    }
-    throw new Error('Encrypted payload missing data');
+    return await decryptTextEnvelope(sessionId, envelope);
   }
 
+  if (contentType.includes('application/json')) {
+    try {
+      const clone = response.clone();
+      const envelope = (await clone.json()) as EncryptedPayloadEnvelope;
+      if (isEncryptedEnvelope(envelope)) {
+        console.debug('[SecureMedia] Decrypting text payload based on JSON envelope:', { url });
+        return await decryptTextEnvelope(sessionId, envelope);
+      }
+    } catch (parseError) {
+      console.warn('[SecureMedia] JSON parse failed while probing encrypted text:', parseError);
+    }
+  }
+
+  console.debug('[SecureMedia] Treating text response as plaintext:', { url, contentType });
   return response.text();
+}
+
+async function decryptBinaryEnvelope(
+  sessionId: string,
+  envelope: EncryptedPayloadEnvelope
+): Promise<string> {
+  const decrypted = await decryptPayloadForSession(sessionId, envelope);
+  if (!decrypted?._binary || typeof decrypted.data !== 'string') {
+    console.error('[SecureMedia] Decrypted envelope missing binary data', {
+      sessionId,
+      hasBinaryFlag: !!decrypted?._binary,
+      dataType: typeof decrypted?.data,
+      availableKeys: decrypted && typeof decrypted === 'object' ? Object.keys(decrypted) : null,
+    });
+    throw new Error('Encrypted media payload missing binary data');
+  }
+  try {
+    const dataLength = typeof decrypted.data === 'string' ? decrypted.data.length : 0;
+    console.debug('[SecureMedia] Decrypted binary envelope', {
+      sessionId,
+      contentType: decrypted.contentType,
+      dataLength,
+    });
+  } catch {
+    /* ignore debug logging errors */
+  }
+  const binary = base64ToUint8Array(decrypted.data);
+  const blob = new Blob([toArrayBuffer(binary)], {
+    type:
+      typeof decrypted.contentType === 'string' ? decrypted.contentType : 'application/octet-stream',
+  });
+  return blobToDataUrl(blob);
+}
+
+async function decryptTextEnvelope(
+  sessionId: string | null,
+  envelope: EncryptedPayloadEnvelope
+): Promise<string> {
+  if (!sessionId) {
+    throw new Error('Session encryption key missing for text fetch');
+  }
+  const decrypted = await decryptPayloadForSession(sessionId, envelope);
+  if (typeof decrypted === 'string') {
+    return decrypted;
+  }
+  if (decrypted?._binary && typeof decrypted.data === 'string') {
+    const binary = base64ToUint8Array(decrypted.data);
+    return new TextDecoder().decode(binary);
+  }
+  throw new Error('Encrypted payload missing data');
 }
 
 // ============================================================================

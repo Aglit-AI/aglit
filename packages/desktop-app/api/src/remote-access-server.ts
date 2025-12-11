@@ -33,7 +33,10 @@ import {
 import { RemoteAccessChatPageService } from './routers/remote-access-chat-page-service.js';
 import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.js';
 import type { ConversationSummary, SessionConversation } from '@aglit-ai/types';
-import { REMOTE_ACCESS_ROUTES } from '@aglit-ai/types';
+import {
+  REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
+  REMOTE_ACCESS_ROUTES,
+} from '@aglit-ai/types';
 import { AgentManagementService } from './services/agent/agent-management-service.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
 import { ChatHistoryService } from './services/chat/chat-history-service.js';
@@ -86,6 +89,93 @@ const extractSessionIdFromSegments = (segments: string[]): string | null => {
     return segments[sessionsIndex + 1];
   }
   return null;
+};
+
+const ensureExposedHeaders = (res: Response, headers: string[]): void => {
+  const existing = res.getHeader('Access-Control-Expose-Headers');
+  const current =
+    typeof existing === 'string'
+      ? existing
+          .split(',')
+          .map(entry => entry.trim())
+          .filter(Boolean)
+      : [];
+  const normalized = new Set(current.map(value => value.toLowerCase()));
+  let updated = false;
+  for (const header of headers) {
+    const trimmed = header.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const key = trimmed.toLowerCase();
+    if (!normalized.has(key)) {
+      normalized.add(key);
+      current.push(trimmed);
+      updated = true;
+    }
+  }
+  if (updated) {
+    res.setHeader('Access-Control-Expose-Headers', current.join(', '));
+  }
+};
+
+const extractSsePayload = (segment: string): any => {
+  const lines = segment.split('\n');
+  const dataLines = lines
+    .filter(line => line.startsWith('data:'))
+    .map(line => line.slice(5).trimStart());
+  const joined = dataLines.join('\n').trim();
+  if (!joined) {
+    return { raw: segment };
+  }
+  try {
+    return JSON.parse(joined);
+  } catch {
+    return { raw: joined };
+  }
+};
+
+const pipeEncryptedSseStream = async (
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  res: Response,
+  encryptionKey: Buffer
+): Promise<void> => {
+  const remoteSessionService = container.resolve(RemoteSessionService);
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        if (buffer.trim().length > 0) {
+          const payload = extractSsePayload(buffer);
+          const envelope = remoteSessionService.encryptPayloadWithKey(encryptionKey, payload);
+          res.write(`data: ${JSON.stringify(envelope)}\n\n`);
+        }
+        res.end();
+        break;
+      }
+
+      buffer += decoder.decode(value, { stream: true });
+      const segments = buffer.split('\n\n');
+      buffer = segments.pop() || '';
+
+      for (const segment of segments) {
+        if (!segment.trim()) {
+          continue;
+        }
+        const payload = extractSsePayload(segment);
+        const envelope = remoteSessionService.encryptPayloadWithKey(encryptionKey, payload);
+        res.write(`data: ${JSON.stringify(envelope)}\n\n`);
+      }
+    }
+  } catch (error) {
+    console.error('❌ [RemoteAccess] Encrypted SSE stream failure:', error);
+    if (!res.writableEnded) {
+      res.end();
+    }
+  }
 };
 
 const extractSessionIdFromCandidate = (candidate: unknown): string | null => {
@@ -168,21 +258,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     res.set({
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': [
-        'Content-Type',
-        'Authorization',
-        'X-Aglit-Authorization',
-        'X-Aglit-Remote-Session',
-        'x-aglit-agent-id',
-        'x-aglit-request-nonce',
-        'x-aglit-request-signature',
-        'x-api-key',
-        'mcp-protocol-version',
-        'Mcp-Session-Id',
-        'x-requested-with',
-        'accept',
-      ].join(', '),
-      'Access-Control-Expose-Headers': 'Mcp-Session-Id, mcp-protocol-version',
+      'Access-Control-Allow-Headers': REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
+      'Access-Control-Expose-Headers': 'Mcp-Session-Id, mcp-protocol-version, X-Aglit-Encrypted',
       'Access-Control-Allow-Credentials': 'true',
     });
     if (req.method === 'OPTIONS') {
@@ -625,7 +702,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         setHeaders: (res: Response) => {
           res.set('Access-Control-Allow-Origin', '*');
           res.set('Access-Control-Allow-Methods', 'GET');
-          res.set('Access-Control-Allow-Headers', 'Content-Type, x-api-key');
+          res.set('Access-Control-Allow-Headers', REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE);
           res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
           res.set('Pragma', 'no-cache');
         },
@@ -869,7 +946,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       setHeaders: (res: any) => {
         res.set('Access-Control-Allow-Origin', '*');
         res.set('Access-Control-Allow-Methods', 'GET');
-        res.set('Access-Control-Allow-Headers', 'Content-Type, x-api-key');
+        res.set('Access-Control-Allow-Headers', REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE);
       },
     })
   );
@@ -1193,6 +1270,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
       const arrayBuffer = await response.arrayBuffer();
       const buffer = Buffer.from(arrayBuffer);
+      console.log('🧊 [RemoteAccess] Session asset upstream payload', {
+        path: normalizedPath,
+        agentId,
+        sessionId: requestedSessionId,
+        byteLength: buffer.length,
+      });
       const remoteReq = req as RemoteAccessRequest;
       if (remoteReq.encryptionKey) {
         const remoteSessionService = container.resolve(RemoteSessionService);
@@ -1210,6 +1293,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         );
         res.setHeader('Content-Type', 'application/json');
         res.setHeader('X-Aglit-Encrypted', '1');
+        ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
         return res.status(response.status).json(envelope);
       }
 
@@ -1349,19 +1433,43 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         method: 'GET',
       });
 
+      if (!response.ok) {
+        const errorBody = await response.text();
+        return res.status(response.status).send(errorBody);
+      }
+
+      const arrayBuffer = await response.arrayBuffer();
+      const buffer = Buffer.from(arrayBuffer);
+      console.log('🧊 [RemoteAccess] Session asset payload (prefixed route)', {
+        path: normalizedPath,
+        agentId,
+        sessionId: requestedSessionId,
+        byteLength: buffer.length,
+      });
+      const remoteReq = req as RemoteAccessRequest;
+      const encryptionKey = remoteReq.encryptionKey ?? null;
+
+      if (encryptionKey) {
+        const remoteSessionService = container.resolve(RemoteSessionService);
+        const contentType = response.headers.get('content-type') || 'application/octet-stream';
+        const cacheControl = response.headers.get('cache-control') || 'private, max-age=60';
+        const filename = segments.length > 0 ? segments[segments.length - 1] : 'asset.bin';
+        const envelope = remoteSessionService.encryptBinaryPayload(encryptionKey, buffer, {
+          contentType,
+          cacheControl,
+          filename,
+        });
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('X-Aglit-Encrypted', '1');
+        ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
+        return res.status(response.status).json(envelope);
+      }
+
       res.status(response.status);
       response.headers.forEach((value, key) => {
         res.setHeader(key, value);
       });
-
-      if (!response.ok) {
-        const errorBody = await response.text();
-        res.send(errorBody);
-        return;
-      }
-
-      const arrayBuffer = await response.arrayBuffer();
-      res.end(Buffer.from(arrayBuffer));
+      res.end(buffer);
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to proxy session asset request:', error);
       res.status(500).json({
@@ -1430,6 +1538,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         headers,
       });
 
+      const contentType = response.headers.get('content-type');
       res.status(response.status);
       response.headers.forEach((value, key) => {
         res.setHeader(key, value);
@@ -1447,6 +1556,37 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
 
       const reader = response.body.getReader();
+      const remoteReq = req as RemoteAccessRequest;
+      const encryptionKey = remoteReq.encryptionKey ?? null;
+
+      if (contentType?.includes('text/event-stream')) {
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+        if (encryptionKey) {
+          res.setHeader('X-Aglit-Encrypted', '1');
+          ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
+        }
+
+        if (encryptionKey) {
+          await pipeEncryptedSseStream(reader, res, encryptionKey);
+        } else {
+          const decoder = new TextDecoder();
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              res.write(decoder.decode(value));
+            }
+          } catch (streamError) {
+            console.error('Stream relay error (session-live-streams):', streamError);
+          } finally {
+            res.end();
+          }
+        }
+        return;
+      }
+
       const decoder = new TextDecoder();
       try {
         while (true) {
@@ -1535,9 +1675,15 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
       // Handle SSE streams for terminal output
       if (contentType?.includes('text/event-stream')) {
+        const remoteReq = req as RemoteAccessRequest;
+        const encryptionKey = remoteReq.encryptionKey ?? null;
         res.setHeader('Content-Type', 'text/event-stream');
         res.setHeader('Cache-Control', 'no-cache');
         res.setHeader('Connection', 'keep-alive');
+        if (encryptionKey) {
+          res.setHeader('X-Aglit-Encrypted', '1');
+          ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
+        }
 
         const reader = response.body?.getReader();
         if (!reader) {
@@ -1545,17 +1691,21 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           return;
         }
 
-        const decoder = new TextDecoder();
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            res.write(decoder.decode(value));
+        if (encryptionKey) {
+          await pipeEncryptedSseStream(reader, res, encryptionKey);
+        } else {
+          const decoder = new TextDecoder();
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              res.write(decoder.decode(value));
+            }
+          } catch (streamError) {
+            console.error('Stream relay error (terminal):', streamError);
+          } finally {
+            res.end();
           }
-        } catch (streamError) {
-          console.error('Stream relay error (terminal):', streamError);
-        } finally {
-          res.end();
         }
         return;
       }
@@ -1655,9 +1805,15 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
             res.status(response.status);
 
             if (contentType?.includes('text/event-stream')) {
+              const remoteReq = req as RemoteAccessRequest;
+              const encryptionKey = remoteReq.encryptionKey ?? null;
               res.setHeader('Content-Type', 'text/event-stream');
               res.setHeader('Cache-Control', 'no-cache');
               res.setHeader('Connection', 'keep-alive');
+              if (encryptionKey) {
+                res.setHeader('X-Aglit-Encrypted', '1');
+                ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
+              }
 
               const reader = response.body?.getReader();
               if (!reader) {
@@ -1665,22 +1821,26 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
                 return;
               }
 
-              const decoder = new TextDecoder();
-              try {
-                while (true) {
-                  const { done, value } = await reader.read();
-                  if (done) {
-                    break;
+              if (encryptionKey) {
+                await pipeEncryptedSseStream(reader, res, encryptionKey);
+              } else {
+                const decoder = new TextDecoder();
+                try {
+                  while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) {
+                      break;
+                    }
+                    if (value) {
+                      res.write(decoder.decode(value));
+                    }
                   }
-                  if (value) {
-                    res.write(decoder.decode(value));
-                  }
+                } catch (streamError) {
+                  console.error('Stream error (provider-invocations):', streamError);
+                  throw streamError;
+                } finally {
+                  res.end();
                 }
-              } catch (streamError) {
-                console.error('Stream error (provider-invocations):', streamError);
-                throw streamError;
-              } finally {
-                res.end();
               }
               return;
             }
@@ -1873,6 +2033,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       res.setHeader('Content-Type', 'text/event-stream');
       res.setHeader('Cache-Control', 'no-cache');
       res.setHeader('Connection', 'keep-alive');
+      const remoteReq = req as RemoteAccessRequest;
+      const encryptionKey = remoteReq.encryptionKey ?? null;
+      if (encryptionKey) {
+        res.setHeader('X-Aglit-Encrypted', '1');
+        ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
+      }
 
       const reader = response.body?.getReader();
       if (!reader) {
@@ -1880,21 +2046,25 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         return;
       }
 
-      const decoder = new TextDecoder();
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) {
-            break;
+      if (encryptionKey) {
+        await pipeEncryptedSseStream(reader, res, encryptionKey);
+      } else {
+        const decoder = new TextDecoder();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) {
+              break;
+            }
+            if (value) {
+              res.write(decoder.decode(value));
+            }
           }
-          if (value) {
-            res.write(decoder.decode(value));
-          }
+        } catch (streamError) {
+          console.error('Stream aborted:', streamError);
+        } finally {
+          res.end();
         }
-      } catch (streamError) {
-        console.error('Stream aborted:', streamError);
-      } finally {
-        res.end();
       }
       return;
     }
@@ -2349,7 +2519,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       setHeaders: (res: any) => {
         res.set('Access-Control-Allow-Origin', '*');
         res.set('Access-Control-Allow-Methods', 'GET');
-        res.set('Access-Control-Allow-Headers', 'Content-Type, x-api-key');
+        res.set('Access-Control-Allow-Headers', REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE);
       },
       index: false,
     })

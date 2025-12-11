@@ -1,4 +1,10 @@
 import { chatAPI } from '../api/chat-api';
+import { getRemoteSessionId } from '../config/api';
+import {
+  decryptPayloadForSession,
+  isEncryptedEnvelope,
+  type EncryptedPayloadEnvelope,
+} from '../utils/requestEncryption';
 
 interface ProviderInvocationStreamOptions {
   agentId: string;
@@ -153,6 +159,9 @@ export async function streamProviderInvocation(
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    const remoteSessionId = getRemoteSessionId();
+    const isEncryptedStream =
+      response.headers.get('x-aglit-encrypted') === '1' && !!remoteSessionId;
 
     while (true) {
       const { done, value } = await reader.read();
@@ -176,7 +185,13 @@ export async function streamProviderInvocation(
         }
 
         try {
-          const event = JSON.parse(payload);
+          let event = JSON.parse(payload);
+          if (isEncryptedStream && remoteSessionId && isEncryptedEnvelope(event)) {
+            event = await decryptPayloadForSession(
+              remoteSessionId,
+              event as EncryptedPayloadEnvelope
+            );
+          }
           onEvent(event);
         } catch (error) {
           console.warn('⚠️ [ProviderInvocationStream] SSE event parse failed:', error, segment);
@@ -190,8 +205,11 @@ export async function streamProviderInvocation(
       const payload = trailing.slice(6);
       if (payload) {
         try {
-          const event = JSON.parse(payload);
-          onEvent(event);
+      let event = JSON.parse(payload);
+      if (isEncryptedStream && remoteSessionId && isEncryptedEnvelope(event)) {
+        event = await decryptPayloadForSession(remoteSessionId, event as EncryptedPayloadEnvelope);
+      }
+      onEvent(event);
         } catch (error) {
           console.warn(
             '⚠️ [ProviderInvocationStream] SSE trailing event parse failed:',

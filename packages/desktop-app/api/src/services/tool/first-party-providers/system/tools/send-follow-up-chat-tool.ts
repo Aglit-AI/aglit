@@ -149,7 +149,17 @@ export class SendFollowUpChatTool extends ChatInvocationTool {
         : 20;
 
     const history = loadConversationHistory({ agentId, sessionId, limit: historyLimit });
-    const historyBlock = formatConversationHistory(history);
+    const filteredHistory = history.filter(entry => {
+      if (entry.role !== 'tool') {
+        return true;
+      }
+      const toolName = entry.toolName?.toLowerCase();
+      if (!toolName) {
+        return true;
+      }
+      return !['p1_system_view_chat', 'p1_system_wait', 'p1_system_create_chat'].includes(toolName);
+    });
+    const historyBlock = formatConversationHistory(filteredHistory);
     const prompt = this.buildPrompt(historyBlock, followUpText, attachments);
 
     // Process image attachment if provided

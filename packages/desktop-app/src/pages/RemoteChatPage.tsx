@@ -11,6 +11,7 @@ import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import {
   clearRemoteSessionToken,
   getRemoteSessionClientId,
+  getRemoteSessionId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
   setRemoteSessionId,
@@ -21,7 +22,12 @@ import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
-import { generateKeyPair, isEd25519Supported, storeKeyPair } from '../utils/requestSigning';
+import {
+  generateKeyPair,
+  getSigningHeaders,
+  isEd25519Supported,
+  storeKeyPair,
+} from '../utils/requestSigning';
 import {
   generateEncryptionKeyPair,
   storeEncryptionKeyPair,
@@ -502,6 +508,19 @@ export function RemoteChatPage() {
         const existingToken = getRemoteSessionToken();
         if (existingToken) {
           headers['X-Aglit-Remote-Session'] = existingToken;
+        }
+
+        const remoteSessionId = getRemoteSessionId();
+        if (remoteSessionId) {
+          try {
+            const signingHeaders = await getSigningHeaders(remoteSessionId, {});
+            if (signingHeaders) {
+              headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+              headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+            }
+          } catch (signingError) {
+            console.warn('[RemoteChat] Failed to sign session validation request:', signingError);
+          }
         }
 
         const authUrl =

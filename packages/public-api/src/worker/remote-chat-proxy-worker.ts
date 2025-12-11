@@ -3,7 +3,11 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-import { REMOTE_ACCESS_ERRORS, REMOTE_ACCESS_ROUTES } from '@aglit-ai/types';
+import {
+  REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
+  REMOTE_ACCESS_ERRORS,
+  REMOTE_ACCESS_ROUTES,
+} from '@aglit-ai/types';
 import { UserInformationService } from '../core/services/user-information-service';
 import { AuthorizationService } from '../services/authorization-service';
 
@@ -224,6 +228,15 @@ const applyCorsHeaders = (headers: Headers, origin: string | undefined, env: Rem
   if (allAllowedOrigins.has(origin)) {
     headers.set('Access-Control-Allow-Origin', origin);
     headers.set('Access-Control-Allow-Credentials', 'true');
+    headers.set(
+      'Access-Control-Expose-Headers',
+      [
+        'X-Aglit-Encrypted',
+        'X-Aglit-Request-Nonce',
+        'X-Aglit-Request-Signature',
+        'X-Aglit-Remote-Session',
+      ].join(', ')
+    );
     headers.set('Vary', 'Origin');
   }
 };
@@ -1032,11 +1045,9 @@ const handleSessionSyncOptions = (c: HonoRequestContext) => {
   c.header('Access-Control-Allow-Origin', origin);
   c.header('Access-Control-Allow-Credentials', 'true');
   c.header('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-  c.header(
-    'Access-Control-Allow-Headers',
-    'Content-Type, X-Requested-With, X-Aglit-Agent-Id, X-Aglit-Authorization, X-Aglit-Request-Nonce, X-Aglit-Request-Signature, X-Aglit-Remote-Session'
-  );
+  c.header('Access-Control-Allow-Headers', REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE);
   c.header('Access-Control-Max-Age', '86400');
+  c.header('Access-Control-Expose-Headers', 'X-Aglit-Encrypted');
   const response = c.body(null, 204);
   applySecurityHeaders(response.headers, nonce, allowedOrigins);
   return response;
@@ -1064,11 +1075,9 @@ const handleRemoteAccessOptions = (c: HonoRequestContext) => {
   c.header('Access-Control-Allow-Origin', origin!);
   c.header('Access-Control-Allow-Credentials', 'true');
   c.header('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-  c.header(
-    'Access-Control-Allow-Headers',
-    'Content-Type, X-Requested-With, Authorization, X-Aglit-Agent-Id, X-Aglit-Authorization, X-Aglit-Request-Nonce, X-Aglit-Request-Signature, X-Aglit-Remote-Session'
-  );
+  c.header('Access-Control-Allow-Headers', REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE);
   c.header('Access-Control-Max-Age', '86400');
+  c.header('Access-Control-Expose-Headers', 'X-Aglit-Encrypted');
   const response = c.body(null, 204);
   applySecurityHeaders(response.headers, nonce, allowedOrigins);
   return response;

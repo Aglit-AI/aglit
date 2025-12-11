@@ -6,6 +6,12 @@ import {
   getRemoteUserAuthHeaders,
 } from '../config/api';
 import { getSigningHeaders } from '../utils/requestSigning';
+import {
+  decryptPayloadForSession,
+  encryptPayloadForSession,
+  isEncryptedEnvelope,
+  type EncryptedPayloadEnvelope,
+} from '../utils/requestEncryption';
 
 // Extend Window interface for stream handling
 declare global {
@@ -171,7 +177,7 @@ class UnifiedAPIService {
       ) {
         headers['x-api-key'] = publicChatApiKey;
       }
-      let body: any;
+      let body: BodyInit | undefined;
 
       // Add request signing headers for ALL requests in remote session mode (2FA)
       // This protects both read (GET) and write (POST/PUT/DELETE) operations
@@ -184,22 +190,40 @@ class UnifiedAPIService {
       // and the server must verify JSON.stringify(req.body) + nonce matches the signature
       const isMutatingRequest =
         request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'OPTIONS';
-      let bodyToSign: unknown = request.body;
-      if (isMutatingRequest && remoteSessionId && !request.isFormData && !request.body) {
-        // Use {} for empty body to ensure signature matches what server receives
-        bodyToSign = {};
+      const shouldDefaultEmptyBody =
+        isMutatingRequest &&
+        remoteSessionId &&
+        !request.isFormData &&
+        (request.body === undefined || request.body === null);
+      let canonicalBody: unknown = shouldDefaultEmptyBody ? {} : request.body;
+      let payloadToSend: unknown = canonicalBody;
+
+      if (remoteSessionId && !request.isFormData && payloadToSend !== undefined) {
+        try {
+          payloadToSend = await encryptPayloadForSession(remoteSessionId, payloadToSend);
+        } catch (encryptionError) {
+          console.warn('[API] Failed to encrypt request payload:', encryptionError);
+          throw encryptionError;
+        }
+      }
+
+      if (
+        payloadToSend &&
+        typeof payloadToSend === 'object' &&
+        (payloadToSend as Partial<EncryptedPayloadEnvelope>)._aglitEncrypted === true
+      ) {
+        headers['X-Aglit-Encrypted'] = '1';
       }
 
       if (request.isFormData) {
         // For FormData, don't set Content-Type (browser will set it with boundary)
-        body = request.body; // FormData object
-      } else if (request.body || (isMutatingRequest && remoteSessionId)) {
+        body = request.body as BodyInit;
+      } else if (payloadToSend !== undefined) {
         // For JSON, set Content-Type and stringify
-        // Also send {} for signed requests with no body to match signature
         if (!('Content-Type' in headers) && !('content-type' in headers)) {
           headers['Content-Type'] = 'application/json';
         }
-        body = JSON.stringify(bodyToSign);
+        body = JSON.stringify(payloadToSend);
       } else {
         // No body (non-mutating or non-remote session)
         body = undefined;
@@ -208,8 +232,14 @@ class UnifiedAPIService {
       if (remoteSessionId && !request.isFormData) {
         try {
           // Sign the body object (not stringified) - server does the same
-          // For GET requests, bodyToSign will be undefined, which is fine
-          const signingHeaders = await getSigningHeaders(remoteSessionId, bodyToSign ?? {});
+          // For GET requests, sign {} to match Express json() behavior
+          const signingTarget =
+            payloadToSend !== undefined
+              ? payloadToSend
+              : canonicalBody !== undefined
+                ? canonicalBody
+                : {};
+          const signingHeaders = await getSigningHeaders(remoteSessionId, signingTarget ?? {});
           if (signingHeaders) {
             headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
             headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
@@ -236,59 +266,80 @@ class UnifiedAPIService {
 
       const response = await fetch(this.getApiUrl(resolvedPath), fetchOptions);
 
-      if (!response.ok) {
-        let errorBody: any = null;
-        const contentType = response.headers.get('content-type');
-        const canParseJson = contentType && contentType.includes('application/json');
+      if (request.rawResponse) {
+        return response as unknown as T;
+      }
 
-        if (canParseJson) {
+      const contentType = response.headers.get('content-type') || '';
+      const isJsonResponse = contentType.includes('application/json');
+      const isEncryptedResponse = response.headers.get('x-aglit-encrypted') === '1';
+      const responseText = await response.text();
+      let parsedBody: any = null;
+
+      if (isJsonResponse) {
+        if (responseText.trim().length > 0) {
+          let jsonPayload: any;
           try {
-            errorBody = await response.json();
-          } catch {
-            // Ignore JSON parse errors; fall back to status text
+            jsonPayload = JSON.parse(responseText);
+          } catch (parseError) {
+            console.error('[API] Failed to parse JSON response:', parseError, responseText);
+            throw new Error('Invalid JSON response received from server');
+          }
+
+          if (isEncryptedResponse) {
+            if (!remoteSessionId) {
+              throw new Error('Encrypted response received without an active remote session');
+            }
+            if (!isEncryptedEnvelope(jsonPayload)) {
+              throw new Error('Encrypted response payload was malformed');
+            }
+            parsedBody = await decryptPayloadForSession(
+              remoteSessionId,
+              jsonPayload as EncryptedPayloadEnvelope
+            );
+          } else {
+            parsedBody = jsonPayload;
           }
         } else {
-          try {
-            const textBody = await response.text();
-            // Check if this is an HTML error page (tunnel/proxy error)
-            const isHtmlError =
-              textBody &&
-              (textBody.trim().toLowerCase().startsWith('<!doctype') ||
-                textBody.trim().startsWith('<html') ||
-                textBody.includes('502 Bad Gateway') ||
-                textBody.includes('504 Gateway Timeout') ||
-                textBody.includes('Connecting to desktop agent'));
-
-            // Only capture non-HTML responses as error context
-            if (!isHtmlError && textBody) {
-              errorBody = textBody;
-            } else if (isHtmlError) {
-              // For HTML errors, use a generic message instead of full HTML
-              errorBody = `Tunnel Error (HTTP ${response.status})`;
-            } else {
-              errorBody = null;
-            }
-          } catch {
-            // Ignore text read errors
-          }
+          parsedBody = null;
         }
+      } else {
+        parsedBody = responseText;
+      }
 
-        const errorMessage =
-          (errorBody && typeof errorBody === 'object' && errorBody.error?.message) ||
-          (typeof errorBody === 'string' && errorBody.trim().length > 0
-            ? errorBody.trim()
-            : null) ||
-          `REST API error: ${response.status} ${response.statusText}`;
+      if (!response.ok) {
+        const errorBody = parsedBody;
+        let errorMessage: string;
+
+        if (errorBody && typeof errorBody === 'object') {
+          errorMessage =
+            (errorBody as any)?.error?.message ||
+            (errorBody as any)?.error ||
+            (errorBody as any)?.message ||
+            `REST API error: ${response.status} ${response.statusText}`;
+        } else if (typeof errorBody === 'string' && errorBody.trim().length > 0) {
+          const trimmed = errorBody.trim();
+          const normalized = trimmed.toLowerCase();
+          const isHtmlError =
+            normalized.startsWith('<!doctype') ||
+            normalized.startsWith('<html') ||
+            trimmed.includes('502 Bad Gateway') ||
+            trimmed.includes('504 Gateway Timeout') ||
+            trimmed.includes('Connecting to desktop agent');
+          errorMessage = isHtmlError ? `Tunnel Error (HTTP ${response.status})` : trimmed;
+        } else {
+          errorMessage = `REST API error: ${response.status} ${response.statusText}`;
+        }
 
         const error = new Error(errorMessage);
         const hint =
           errorBody &&
           typeof errorBody === 'object' &&
-          errorBody.error &&
-          typeof errorBody.error === 'object' &&
-          errorBody.error.data &&
-          typeof errorBody.error.data === 'object'
-            ? (errorBody.error.data as Record<string, unknown>).hint
+          (errorBody as any).error &&
+          typeof (errorBody as any).error === 'object' &&
+          (errorBody as any).error.data &&
+          typeof (errorBody as any).error.data === 'object'
+            ? ((errorBody as any).error.data as Record<string, unknown>).hint
             : undefined;
         if (typeof hint === 'string' && hint.trim().length > 0) {
           (error as any).hint = hint.trim();
@@ -296,12 +347,7 @@ class UnifiedAPIService {
         throw error;
       }
 
-      if (request.rawResponse) {
-        return response as unknown as T;
-      }
-
-      const result = await response.json();
-      return result;
+      return parsedBody as T;
     } catch (restError) {
       // Suppress console errors for known optional features with 404 errors
       const isOptionalFeature = this.isOptionalFeature(request.path);

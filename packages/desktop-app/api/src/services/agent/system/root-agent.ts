@@ -462,7 +462,7 @@ const FILE_TOOLS: ToolId[] = [
   'p1_file_write' as ToolId,
   'p1_file_update' as ToolId,
   'p1_file_delete' as ToolId,
-  'p1_file_analyze' as ToolId,
+  'p1_file_image_analyze' as ToolId,
   'p1_file_annotate' as ToolId,
 ];
 

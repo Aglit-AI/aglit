@@ -351,30 +351,6 @@ async function deleteTestAgent(agentId: string): Promise<void> {
   }
 }
 
-/**
- * Whether the failure looks like a provider misconfiguration (missing API key, etc)
- */
-function looksLikeProviderMisconfiguration(result: ToolExecutionResult): boolean {
-  const haystack = `${result.error ?? ''} ${result.response ?? ''}`.toLowerCase();
-  if (!haystack.trim()) {
-    return false;
-  }
-  const patterns = [
-    'provider finished without returning',
-    'provider exited with code',
-    'api key',
-    'authentication',
-    'unauthorized',
-    'rate limit',
-    'quota',
-    'not found',
-    'failed to',
-    'cannot connect',
-    'timed out',
-  ];
-  return patterns.some(pattern => haystack.includes(pattern));
-}
-
 describe('CreateChatTool E2E Tests', () => {
   let serverAvailable = false;
   let agentStatus: Map<Provider, boolean> = new Map();
@@ -446,18 +422,14 @@ describe('CreateChatTool E2E Tests', () => {
         );
 
         if (!result.success) {
-          if (looksLikeProviderMisconfiguration(result)) {
-            console.log(
-              `   ⚠️ ${provider.toUpperCase()} provider unavailable (likely missing credentials) - skipping assertions`
-            );
-            return;
-          }
           console.log(`   ❌ Create chat failed: ${result.error ?? result.response}`);
           expect(result.success).toBe(true);
           return;
         }
 
         expect(result.success).toBe(true);
+        expect(result.response).toContain('p1_system_wait');
+        expect(result.response).toContain('p1_system_view_chat');
 
         const returnedSessionId =
           (result.rawResult?._meta?.sessionId as string | undefined) || result.sessionId;
@@ -534,12 +506,6 @@ describe('CreateChatTool E2E Tests', () => {
         );
 
         if (!result.success) {
-          if (looksLikeProviderMisconfiguration(result)) {
-            console.log(
-              `   ⚠️ ${provider.toUpperCase()} provider unavailable during follow-up - skipping assertions`
-            );
-            return;
-          }
           console.log(`   ❌ Follow-up failed: ${result.error ?? result.response}`);
           expect(result.success).toBe(true);
           return;
@@ -593,16 +559,13 @@ describe('CreateChatTool E2E Tests', () => {
       );
 
       if (!result.success) {
-        if (looksLikeProviderMisconfiguration(result)) {
-          console.log(
-            `   ⚠️ ${availableProvider.toUpperCase()} provider unavailable (credentials missing?) - skipping assertion`
-          );
-          return;
-        }
         console.log(`   ❌ Create chat failed: ${result.error ?? result.response}`);
         expect(result.success).toBe(true);
         return;
       }
+
+      expect(result.response).toContain('p1_system_wait');
+      expect(result.response).toContain('p1_system_view_chat');
 
       const sessionId =
         (result.rawResult?._meta?.sessionId as string | undefined) ?? result.sessionId;

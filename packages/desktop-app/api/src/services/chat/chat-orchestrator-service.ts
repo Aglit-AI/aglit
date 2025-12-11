@@ -38,7 +38,6 @@ import type { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
 import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-service';
 import { EvaluationStorageService } from '../agent/evaluation-storage-service';
-import type { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import type {
   ProviderAdapter,
@@ -227,69 +226,6 @@ const buildStartBody = (entry?: ProviderInvocationRegistryEntry): string => {
   const agentLabel = entry?.agentName?.trim();
   const agentDisplay = agentLabel && agentLabel.length > 0 ? agentLabel : 'the agent';
   return `Please avoid using this computer while the ${agentDisplay} agent completes the task.`;
-};
-
-const ensureDefaultDesktopStreamForSession = async (
-  entry: ProviderInvocationRegistryEntry
-): Promise<void> => {
-  if (!entry.sessionId || !entry.agentId) {
-    return;
-  }
-  try {
-    const desktopService = container.isRegistered(DesktopService)
-      ? container.resolve(DesktopService)
-      : null;
-    if (!desktopService) {
-      return;
-    }
-
-    // Check if agent has desktop access before starting stream
-    const agentManagementService = container.isRegistered('AgentManagementService')
-      ? container.resolve<AgentManagementService>('AgentManagementService')
-      : null;
-    const desktopAppProfileService = container.isRegistered('DesktopAppProfileService')
-      ? container.resolve<DesktopAppProfileService>('DesktopAppProfileService')
-      : null;
-
-    if (agentManagementService && desktopAppProfileService) {
-      try {
-        const agentConfig = await agentManagementService.getAgent(entry.agentId);
-        const desktopAppProfileId = agentConfig?.securityConfig?.desktopAppProfileId;
-        const allowedAppIds = await desktopAppProfileService.getAllowedAppIds(desktopAppProfileId);
-
-        // Skip desktop stream if agent doesn't have desktop access (* or 'desktop')
-        const hasDesktopAccess =
-          allowedAppIds.includes('*') || allowedAppIds.some(id => id.toLowerCase() === 'desktop');
-
-        if (!hasDesktopAccess) {
-          console.log(
-            `ℹ️ [ChatOrchestratorService] Skipping desktop stream for session ${entry.sessionId} - agent ${entry.agentId} has no desktop access`
-          );
-          return;
-        }
-      } catch (accessCheckError) {
-        // If we can't check access, proceed with starting stream (fail open)
-        console.warn(
-          `⚠️ [ChatOrchestratorService] Failed to check desktop access for ${entry.agentId}, proceeding with stream:`,
-          accessCheckError
-        );
-      }
-    }
-
-    void desktopService
-      .ensureDefaultDesktopStream(entry.agentId, entry.sessionId, { alwaysOn: false })
-      .catch(error => {
-        console.warn(
-          `⚠️ [ChatOrchestratorService] Failed to auto-start desktop stream for session ${entry.sessionId}:`,
-          error
-        );
-      });
-  } catch (error) {
-    console.warn(
-      `⚠️ [ChatOrchestratorService] Error while ensuring desktop stream for ${entry.sessionId}:`,
-      error
-    );
-  }
 };
 
 // ---------------------------------------------------------------------------
@@ -543,7 +479,6 @@ export function registerProviderInvocation(
     status: entry.status ?? existing?.status ?? 'active',
   };
   activeProviderInvocations.set(streamId, entryWithStatus);
-  void ensureDefaultDesktopStreamForSession(entryWithStatus);
 
   if (options.persist !== false) {
     persistActiveInvocationRecord(streamId, entryWithStatus);
@@ -814,9 +749,8 @@ async function adjustDesktopCapturesForSession(
     if (desktopService) {
       if (shouldPause) {
         desktopService.markSessionActivity(agentId, sessionId, 'pending-approval');
-        // await desktopService.ensureDefaultDesktopStream(agentId, sessionId, { alwaysOn: true });      } else {
+      } else {
         desktopService.markSessionActivity(agentId, sessionId, 'approval-resolved');
-        await desktopService.ensureDefaultDesktopStream(agentId, sessionId);
       }
     }
   } catch (error) {

@@ -1567,6 +1567,25 @@ async function ensureRuntime(stage: 'electron' | 'node') {
       );
     }
 
+    try {
+      const { ensureVisionRuntime } = require('../scripts/setup-vision-assets.js') as {
+        ensureVisionRuntime?: (options?: Record<string, unknown>) => Promise<boolean>;
+      };
+      if (typeof ensureVisionRuntime === 'function') {
+        installers.push({
+          name: 'Vision runtime',
+          installer: () => ensureVisionRuntime({ logPrefix: `[Vision:${stage}]` }),
+        });
+      } else {
+        console.warn(`⚠️  Vision runtime installer export missing during ${stage} startup`);
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️  Failed to load Vision runtime installer during ${stage} startup:`,
+        error instanceof Error ? error.message : error
+      );
+    }
+
     if (installers.length === 0) {
       console.warn(`⚠️  No runtime installers available during ${stage} startup`);
       return false;

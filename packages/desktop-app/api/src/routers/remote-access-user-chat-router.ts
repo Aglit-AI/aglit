@@ -44,6 +44,34 @@ const HEADER_REQUEST_SIGNATURE = 'x-aglit-request-signature';
 const ENCRYPTED_RESPONSE_HEADER = 'x-aglit-encrypted';
 const RESPONSE_ENCRYPTION_FLAG = Symbol('aglitResponseEncryption');
 
+const ensureExposedHeaders = (res: Response, headers: string[]): void => {
+  const existing = res.getHeader('Access-Control-Expose-Headers');
+  const current =
+    typeof existing === 'string'
+      ? existing
+          .split(',')
+          .map(entry => entry.trim())
+          .filter(Boolean)
+      : [];
+  const normalized = new Set(current.map(value => value.toLowerCase()));
+  let updated = false;
+  for (const header of headers) {
+    const trimmed = header.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const key = trimmed.toLowerCase();
+    if (!normalized.has(key)) {
+      normalized.add(key);
+      current.push(trimmed);
+      updated = true;
+    }
+  }
+  if (updated) {
+    res.setHeader('Access-Control-Expose-Headers', current.join(', '));
+  }
+};
+
 const isTruthyQueryValue = (value: unknown): boolean => {
   if (typeof value === 'string') {
     const normalized = value.trim().toLowerCase();
@@ -114,8 +142,14 @@ const wrapResponseEncryption = (
 
   const originalJson = res.json.bind(res);
   res.json = (body: any) => {
+    if (sessionService.isEncryptedEnvelope(body)) {
+      res.setHeader(ENCRYPTED_RESPONSE_HEADER, '1');
+      ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
+      return originalJson(body);
+    }
     const encrypted = sessionService.encryptPayloadWithKey(encryptionKey, body);
     res.setHeader(ENCRYPTED_RESPONSE_HEADER, '1');
+    ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
     return originalJson(encrypted);
   };
 
@@ -1213,13 +1247,31 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         ? (req.headers['x-aglit-agent-id'] as string).trim()
         : null);
 
+    if (res.headersSent) {
+      console.warn(
+        '⚠️ [UserChat] Active sessions stream invoked after headers were already sent; aborting connection'
+      );
+      res.end();
+      return;
+    }
+
+    const remoteSessionService = container.resolve(RemoteSessionService);
+    const encryptionKey = req.encryptionKey ?? null;
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
+    if (encryptionKey) {
+      res.setHeader(ENCRYPTED_RESPONSE_HEADER, '1');
+      ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
+    }
     if (typeof (res as any).flushHeaders === 'function') {
       (res as any).flushHeaders();
     }
+    console.log('🔌 [UserChat] Active sessions stream connected', {
+      filterAgentId,
+      encrypted: !!encryptionKey,
+    });
 
     const safeWrite = (data: string): boolean => {
       if (res.writableEnded) {
@@ -1245,12 +1297,6 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       }
       return sessions;
     };
-
-    const remoteSessionService = container.resolve(RemoteSessionService);
-    const encryptionKey = req.encryptionKey ?? null;
-    if (encryptionKey) {
-      res.setHeader(ENCRYPTED_RESPONSE_HEADER, '1');
-    }
 
     const serializeEvent = (payload: any) => {
       if (!encryptionKey) {
@@ -1293,6 +1339,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     req.on('close', () => {
       clearInterval(keepAlive);
       activeSessionsStreamSubscribers.delete(subscriber);
+      console.log('🔌 [UserChat] Active sessions stream disconnected');
     });
   };
 

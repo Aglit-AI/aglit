@@ -191,7 +191,7 @@ export class CreateChatTool extends ChatInvocationTool {
       },
     });
 
-    const answer = await this.invokeProvider({
+    this.scheduleBackgroundInvocation({
       provider,
       agentId,
       sessionId,
@@ -201,23 +201,7 @@ export class CreateChatTool extends ChatInvocationTool {
       imageAttachment,
     });
 
-    this.appendConversationEntry(sessionPath, {
-      role: 'assistant',
-      content: answer,
-      metadata: {
-        provider,
-        source: this.id,
-      },
-    });
-
-    const summary = this.buildSummary(
-      agentId,
-      sessionId,
-      sessionPath,
-      initialText,
-      answer,
-      attachments
-    );
+    const summary = this.buildAsyncSummary(agentId, sessionId, sessionPath, attachments.length);
 
     return {
       content: [{ type: 'text', text: summary }],
@@ -306,34 +290,79 @@ export class CreateChatTool extends ChatInvocationTool {
     return sections.join('\n\n');
   }
 
-  private buildSummary(
+  private buildAsyncSummary(
     agentId: string,
     sessionId: string,
     sessionPath: string,
-    initialText: string,
-    answer: string,
-    attachments: ProcessedAttachment[]
+    attachmentCount: number
   ): string {
     const lines = [
-      `📨 **Chat created for agent ${agentId}**`,
-      `Session: ${sessionId}`,
+      `📨 Chat request queued for agent ${agentId}.`,
+      `Session ID: ${sessionId}`,
       `Working directory: ${sessionPath}`,
-      '',
-      `**Initial request**`,
-      initialText,
-      '',
-      '**Assistant response**',
-      answer,
     ];
 
-    if (attachments.length > 0) {
-      lines.push('', '**Attachments**');
-      attachments.forEach(att => {
-        lines.push(`- ${att.label} (${att.sizeLabel}${att.mimeType ? `, ${att.mimeType}` : ''})`);
-      });
+    if (attachmentCount > 0) {
+      lines.push(`Attachments embedded: ${attachmentCount}`);
     }
 
+    lines.push(
+      '',
+      'Next steps:',
+      '1. Call `p1_system_wait` for 5-10 seconds to give the provider time to respond.',
+      '2. Call `p1_system_view_chat` with this session ID to read the conversation.',
+      'Repeat wait + view until the assistant finishes or a follow-up is needed.'
+    );
+
     return lines.join('\n');
+  }
+
+  private scheduleBackgroundInvocation(params: {
+    provider: Provider;
+    agentId: string;
+    sessionId: string;
+    sessionPath: string;
+    prompt: string;
+    agentConfig?: AgentConfig | null;
+    imageAttachment?: { path: string; mimeType: string };
+  }): void {
+    void (async () => {
+      try {
+        const answer = await this.invokeProvider({
+          provider: params.provider,
+          agentId: params.agentId,
+          sessionId: params.sessionId,
+          sessionPath: params.sessionPath,
+          prompt: params.prompt,
+          agentConfig: params.agentConfig,
+          imageAttachment: params.imageAttachment,
+        });
+
+        this.appendConversationEntry(params.sessionPath, {
+          role: 'assistant',
+          content: answer,
+          metadata: {
+            provider: params.provider,
+            source: this.id,
+          },
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(
+          `[CreateChatTool] Provider invocation failed for session ${params.sessionId}:`,
+          error
+        );
+        this.appendConversationEntry(params.sessionPath, {
+          role: 'system',
+          content: `⚠️ Provider invocation failed: ${message}`,
+          metadata: {
+            provider: params.provider,
+            source: this.id,
+            error: true,
+          },
+        });
+      }
+    })();
   }
 
   private async enableAgentMode(sessionId: string, sessionPath: string): Promise<void> {
