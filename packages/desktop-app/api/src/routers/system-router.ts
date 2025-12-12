@@ -4,6 +4,7 @@ import {
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
   StorageInterface,
+  UpdateUserSettingsRequest,
 } from '@aglit-ai/types';
 import { execFileSync, execSync } from 'child_process';
 import { BrowserWindow, shell } from 'electron';
@@ -530,6 +531,32 @@ export function createSystemRouter(
     handler: getCliAuthStatusHandler,
   });
 
+  const checkGeminiCredentialsHandler = async (_req: Request, res: Response) => {
+    try {
+      const geminiConfigDir = process.env.GEMINI_CONFIG_DIR || path.join(os.homedir(), '.gemini');
+      const exists =
+        fs.existsSync(geminiConfigDir) && fs.statSync(geminiConfigDir).isDirectory();
+
+      res.json({
+        success: true,
+        data: {
+          exists,
+        },
+      });
+    } catch (error) {
+      res.status(500).json({
+        success: false,
+        error: 'Failed to check Gemini credentials',
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/setup/providers/gemini/credentials',
+    method: 'GET',
+    handler: checkGeminiCredentialsHandler,
+  });
+
   const setupClaudeCliHandler = async (_req: Request, res: Response) => {
     try {
       console.log(`🖥️ [System] Opening terminal for Claude CLI setup`);
@@ -851,14 +878,7 @@ export function createSystemRouter(
 
       const systemSettings = await systemSettingsService.getSettings();
       const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
-      let provider =
-        typeof systemSettings.provider === 'string' && systemSettings.provider.trim().length > 0
-          ? systemSettings.provider
-          : undefined;
-      const model =
-        typeof systemSettings.model === 'string' && systemSettings.model.trim().length > 0
-          ? systemSettings.model
-          : undefined;
+      const providerSettings = systemSettings.providerSettings ?? {};
 
       // Get user and return their LLM provider setting and remote access setting
       try {
@@ -884,29 +904,11 @@ export function createSystemRouter(
           throw new Error(`User ${userId} not found`);
         }
 
-        if (!provider && typeof user.llmProvider === 'string' && user.llmProvider.trim()) {
-          provider = normalizeProviderInput(user.llmProvider) ?? user.llmProvider.trim();
-          try {
-            await systemSettingsService.updateSettings({ provider });
-          } catch (migrationError) {
-            console.warn(
-              '⚠️ [SystemRouter] Failed to migrate user provider setting to system settings:',
-              migrationError
-            );
-          }
-        }
-
-        const compatibilityProvider = provider
-          ? mapProviderForCompatibility(provider)
-          : user.llmProvider && mapProviderForCompatibility(user.llmProvider);
-
         res.json({
           success: true,
           settings: {
             userId: user.id,
-            provider: provider ?? null,
-            model: model ?? null,
-            ...(compatibilityProvider ? { llmProvider: compatibilityProvider } : {}),
+            providerSettings,
             enableAnywhereAccess,
             requireTwoFactor: twoFactorRequired,
             createdAt: user.createdAt,
@@ -933,17 +935,7 @@ export function createSystemRouter(
 
   const updateUserSettingsHandler = async (req: Request, res: Response) => {
     try {
-      const {
-        llmProvider,
-        enableAnywhereAccess,
-        provider: providerInput,
-        model: rawModel,
-      } = req.body as {
-        llmProvider?: string;
-        enableAnywhereAccess?: boolean;
-        provider?: string;
-        model?: string | null;
-      };
+      const { enableAnywhereAccess, providerSettings } = req.body as UpdateUserSettingsRequest;
 
       if (enableAnywhereAccess !== undefined && typeof enableAnywhereAccess !== 'boolean') {
         return res.status(400).json({
@@ -952,34 +944,22 @@ export function createSystemRouter(
         });
       }
 
-      const normalizedProvider =
-        providerInput !== undefined
-          ? normalizeProviderInput(providerInput)
-          : llmProvider !== undefined
-            ? normalizeProviderInput(llmProvider)
-            : undefined;
+      const normalizeProvider = (val?: string | null) =>
+        val === undefined || val === null ? undefined : normalizeProviderInput(val) ?? undefined;
 
-      if (
-        providerInput !== undefined &&
-        normalizedProvider === undefined &&
-        providerInput.trim() !== ''
-      ) {
-        return res.status(400).json({
-          success: false,
-          error: 'Invalid provider. Must be "claude", "codex", "anthropic", "openai", or "gemini"',
-        });
-      }
-
-      if (
-        llmProvider !== undefined &&
-        normalizedProvider === undefined &&
-        llmProvider.trim() !== ''
-      ) {
-        return res.status(400).json({
-          success: false,
-          error: 'Invalid llmProvider. Must be "anthropic" or "openai"',
-        });
-      }
+      const normalizedProviderSettings =
+        providerSettings && typeof providerSettings === 'object'
+          ? {
+              chatProvider: normalizeProvider(providerSettings.chatProvider),
+              chatModel:
+                typeof providerSettings.chatModel === 'string' ? providerSettings.chatModel : undefined,
+              visionProvider: normalizeProvider(providerSettings.visionProvider),
+              visionModel:
+                typeof providerSettings.visionModel === 'string'
+                  ? providerSettings.visionModel
+                  : undefined,
+            }
+          : undefined;
 
       const systemSettingsService = container.resolve(SystemSettingsService);
 
@@ -1011,13 +991,9 @@ export function createSystemRouter(
         console.log(`✅ [System] Created default local user: ${userId}`);
       }
 
-      const sanitizedModel =
-        typeof rawModel === 'string' && rawModel.trim().length > 0 ? rawModel.trim() : undefined;
-
-      if (normalizedProvider !== null || rawModel !== undefined) {
+      if (normalizedProviderSettings) {
         await systemSettingsService.updateSettings({
-          ...(normalizedProvider !== null ? { provider: normalizedProvider } : {}),
-          ...(rawModel !== undefined ? { model: sanitizedModel } : {}),
+          providerSettings: normalizedProviderSettings,
         });
       }
 
@@ -1038,19 +1014,13 @@ export function createSystemRouter(
 
       const finalRemoteAccessSetting = await remoteAccessService.getUserRemoteAccessSetting(userId);
       const systemSettings = await systemSettingsService.getSettings();
-
-      const responseLegacyProvider =
-        systemSettings.provider !== undefined
-          ? mapProviderForCompatibility(systemSettings.provider)
-          : mapProviderForCompatibility(user.llmProvider);
+      console.info('[SystemRouter] /user-settings updated settings:', systemSettings);
 
       res.json({
         success: true,
         settings: {
           userId,
-          provider: systemSettings.provider ?? null,
-          model: systemSettings.model ?? null,
-          ...(responseLegacyProvider ? { llmProvider: responseLegacyProvider } : {}),
+          providerSettings: systemSettings.providerSettings ?? {},
           enableAnywhereAccess: finalRemoteAccessSetting,
           updatedAt: user.updatedAt,
           publicUrl,
@@ -1069,8 +1039,8 @@ export function createSystemRouter(
     try {
       const systemSettingsService = container.resolve(SystemSettingsService);
       const settings = await systemSettingsService.getSettings();
-      let hasCompleted =
-        typeof settings.provider === 'string' && settings.provider.trim().length > 0;
+      const providerSettings = settings.providerSettings ?? {};
+      let hasCompleted = typeof providerSettings.chatProvider === 'string';
 
       if (!hasCompleted) {
         const userInformationService = container.resolve(UserInformationService);
@@ -1132,39 +1102,13 @@ export function createSystemRouter(
       const userId = 'default-user';
 
       const systemSettings = await systemSettingsService.getSettings();
-      let provider =
-        typeof systemSettings.provider === 'string' && systemSettings.provider.trim().length > 0
-          ? systemSettings.provider
-          : undefined;
-      const model =
-        typeof systemSettings.model === 'string' && systemSettings.model.trim().length > 0
-          ? systemSettings.model
-          : undefined;
 
-      if (!provider) {
-        try {
-          const { user } = await userInformationService.getUser(userId);
-          if (user.llmProvider) {
-            const normalized = normalizeProviderInput(user.llmProvider);
-            if (normalized) {
-              provider = normalized;
-              await systemSettingsService.updateSettings({ provider });
-            }
-          }
-        } catch (error) {
-          console.warn('⚠️ [SystemSettings] Unable to fetch user for provider migration:', error);
-        }
-      }
-
-      const compatibilityProvider = provider ? mapProviderForCompatibility(provider) : undefined;
       const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
 
       res.json({
         success: true,
         settings: {
-          provider: provider ?? null,
-          model: model ?? null,
-          ...(compatibilityProvider ? { llmProvider: compatibilityProvider } : {}),
+          providerSettings: systemSettings.providerSettings ?? {},
           enableAnywhereAccess: systemSettings.enableAnywhereAccess ?? false,
           requireTwoFactor: twoFactorRequired,
         },
@@ -1180,57 +1124,44 @@ export function createSystemRouter(
 
   const updateLLMProviderHandler = async (req: Request, res: Response) => {
     try {
-      const {
-        provider: providerInput,
-        llmProvider,
-        model: rawModel,
-      } = req.body as {
+      const { provider: providerInput, model: rawModel } = req.body as {
         provider?: string;
-        llmProvider?: 'anthropic' | 'openai';
         model?: string | null;
       };
 
       const normalizedProvider =
-        providerInput !== undefined
-          ? normalizeProviderInput(providerInput)
-          : llmProvider !== undefined
-            ? normalizeProviderInput(llmProvider)
-            : undefined;
+        providerInput !== undefined && providerInput.trim() === ''
+          ? undefined
+          : providerInput !== undefined
+          ? normalizeProviderInput(providerInput) ?? undefined
+          : undefined;
 
-      if (!normalizedProvider) {
+      if (providerInput !== undefined && normalizedProvider === undefined && providerInput.trim() !== '') {
         return res.status(400).json({
           success: false,
           error: 'Invalid provider. Must be "claude", "codex", "anthropic", "openai", or "gemini"',
         });
       }
 
-      const sanitizedModel =
-        typeof rawModel === 'string' && rawModel.trim().length > 0 ? rawModel.trim() : undefined;
+      const sanitizedModel = typeof rawModel === 'string' ? rawModel : undefined;
 
       const systemSettingsService = container.resolve(SystemSettingsService);
 
       await systemSettingsService.updateSettings({
-        provider: normalizedProvider,
-        ...(rawModel !== undefined ? { model: sanitizedModel } : {}),
+        providerSettings: {
+          ...(normalizedProvider !== undefined ? { chatProvider: normalizedProvider } : {}),
+          ...(rawModel !== undefined ? { chatModel: sanitizedModel } : {}),
+        },
       });
 
       const settings = await systemSettingsService.getSettings();
-      const resolvedProvider =
-        typeof settings.provider === 'string' && settings.provider.trim().length > 0
-          ? settings.provider
-          : normalizedProvider;
-      const compatibilityProvider = resolvedProvider
-        ? mapProviderForCompatibility(resolvedProvider)
-        : undefined;
 
-      console.log(`✅ [SystemSettings] Provider settings updated to: ${normalizedProvider}`);
+      console.log(`✅ [SystemSettings] Provider settings updated`);
 
       res.json({
         success: true,
         message: 'Provider settings updated successfully',
-        provider: settings.provider ?? normalizedProvider,
-        model: settings.model ?? null,
-        ...(compatibilityProvider ? { llmProvider: compatibilityProvider } : {}),
+        providerSettings: settings.providerSettings ?? {},
       });
     } catch (error: any) {
       console.error('❌ [SystemSettings] Failed to update provider settings:', error);
@@ -1405,6 +1336,24 @@ export function createSystemRouter(
     }
   };
 
+  const revokeAllRemoteSecuritySessionsHandler = async (_req: Request, res: Response) => {
+    try {
+      const remoteSessionService = container.resolve(RemoteSessionService);
+      const summary = await remoteSessionService.revokeAllSessions();
+
+      res.json({
+        success: true,
+        summary,
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to revoke all remote sessions:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to revoke all remote sessions',
+      });
+    }
+  };
+
   const cancelRemoteSecurityChallengeHandler = async (req: Request, res: Response) => {
     try {
       const { challengeId } = req.params ?? {};
@@ -1527,6 +1476,19 @@ export function createSystemRouter(
     path: '/security/remote-sessions',
     method: 'GET',
     handler: getRemoteSecuritySessionsHandler,
+    vmProxy: false,
+  });
+
+  baseRouter.registerRoute({
+    path: '/security/remote-sessions',
+    method: 'DELETE',
+    handler: revokeAllRemoteSecuritySessionsHandler,
+    vmProxy: false,
+  });
+  routeRegistry.register('DELETE', '/system/security/remote-sessions', {
+    path: '/security/remote-sessions',
+    method: 'DELETE',
+    handler: revokeAllRemoteSecuritySessionsHandler,
     vmProxy: false,
   });
 

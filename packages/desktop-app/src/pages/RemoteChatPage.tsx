@@ -30,6 +30,7 @@ import {
 } from '../utils/requestSigning';
 import {
   generateEncryptionKeyPair,
+  setServerEncryptionPublicKey,
   storeEncryptionKeyPair,
 } from '../utils/requestEncryption';
 
@@ -297,6 +298,7 @@ export function RemoteChatPage() {
     string | string[] | null
   >(null);
   const sessionIdParamRef = useRef<string | null>(null);
+  const encryptionRepairAttemptedRef = useRef(false);
   const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
     null
   );
@@ -545,6 +547,29 @@ export function RemoteChatPage() {
           if (typeof payload.sessionToken === 'string' && payload.sessionToken.trim().length > 0) {
             setRemoteSessionToken(payload.sessionToken.trim());
           }
+          const sessionIdFromPayload =
+            typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0
+              ? payload.sessionId.trim()
+              : getRemoteSessionId();
+          if (sessionIdFromPayload) {
+            setRemoteSessionId(sessionIdFromPayload);
+          }
+          const serverPublicKey =
+            typeof payload.serverEncryptionPublicKey === 'string' &&
+            payload.serverEncryptionPublicKey.trim().length > 0
+              ? payload.serverEncryptionPublicKey.trim()
+              : null;
+          if (sessionIdFromPayload && serverPublicKey) {
+            void setServerEncryptionPublicKey(sessionIdFromPayload, serverPublicKey).catch(
+              error => {
+                console.warn(
+                  '[RemoteChat] Failed to persist server encryption key:',
+                  error instanceof Error ? error.message : error
+                );
+              }
+            );
+          }
+          encryptionRepairAttemptedRef.current = false;
           setIsAuthenticated(true);
           setShowLoginDialog(false);
           setRequiresTwoFactor(false);
@@ -560,11 +585,40 @@ export function RemoteChatPage() {
           reason === 'missing_session' ||
           reason === 'invalid_session' ||
           reason === 'revoked' ||
-          reason === 'expired';
+          reason === 'expired' ||
+          reason === 'no_encryption_key' ||
+          reason === 'signature_required';
+
+        if (
+          reason === 'no_encryption_key' &&
+          payload?.serverEncryptionPublicKey &&
+          !encryptionRepairAttemptedRef.current
+        ) {
+          const sessionIdForRepair = getRemoteSessionId();
+          if (sessionIdForRepair) {
+            encryptionRepairAttemptedRef.current = true;
+            try {
+              await setServerEncryptionPublicKey(
+                sessionIdForRepair,
+                String(payload.serverEncryptionPublicKey)
+              );
+              await runSessionValidation({ silent: true });
+              return;
+            } catch (repairError) {
+              console.warn('[RemoteChat] Failed to repair encryption keys:', repairError);
+            }
+          }
+        }
 
         if (requiresTwoFactorAuth) {
-          if (reason === 'invalid_session' || reason === 'revoked' || reason === 'expired') {
+          if (
+            reason === 'invalid_session' ||
+            reason === 'revoked' ||
+            reason === 'expired' ||
+            reason === 'signature_required'
+          ) {
             clearRemoteSessionToken();
+            setRemoteSessionId(null);
           }
 
           setRequiresTwoFactor(true);
@@ -586,6 +640,10 @@ export function RemoteChatPage() {
 
           if (reason === 'invalid_session') {
             setTwoFactorError('Session expired. Enter a new code to continue.');
+          } else if (reason === 'no_encryption_key') {
+            setTwoFactorError('Session encryption expired. Approve the device again.');
+          } else if (reason === 'signature_required') {
+            setTwoFactorError('Session keys are missing. Approve the device again.');
           }
 
           return;
@@ -621,6 +679,29 @@ export function RemoteChatPage() {
 
   useEffect(() => {
     void runSessionValidation();
+  }, [runSessionValidation]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const handleAuthRequired = () => {
+      clearRemoteSessionToken();
+      setRemoteSessionId(null);
+      encryptionRepairAttemptedRef.current = false;
+      setRequiresTwoFactor(true);
+      setIsAuthenticated(false);
+      setShowLoginDialog(false);
+      setTwoFactorError('Session expired. Approve the device to continue.');
+      setTwoFactorChallenge(null);
+      void runSessionValidation({ silent: true, forceChallengeReset: true });
+    };
+
+    window.addEventListener('remoteSessionAuthRequired', handleAuthRequired);
+    return () => {
+      window.removeEventListener('remoteSessionAuthRequired', handleAuthRequired);
+    };
   }, [runSessionValidation]);
 
   const handleTwoFactorCodeChange = useCallback((value: string) => {
@@ -873,16 +954,19 @@ export function RemoteChatPage() {
   }, []);
 
   const resolvedProvider = useMemo(
-    () => normalizeProvider(agent?.provider),
-    [agent?.provider, normalizeProvider]
+    () => normalizeProvider(agent?.providerSettings?.chatProvider),
+    [agent?.providerSettings?.chatProvider, normalizeProvider]
   );
 
   const resolvedModel = useMemo(() => {
-    if (typeof agent?.model === 'string' && agent.model.trim().length > 0) {
-      return agent.model.trim();
+    if (
+      typeof agent?.providerSettings?.chatModel === 'string' &&
+      agent.providerSettings.chatModel.trim().length > 0
+    ) {
+      return agent.providerSettings.chatModel.trim();
     }
     return null;
-  }, [agent?.model]);
+  }, [agent?.providerSettings?.chatModel]);
 
   useActiveSessionsStream(isAuthenticated);
 
@@ -1265,7 +1349,9 @@ export function RemoteChatPage() {
     }
 
     const hasAgentWithProvider =
-      agent && typeof agent.provider === 'string' && agent.provider.trim().length > 0;
+      agent &&
+      typeof agent.providerSettings?.chatProvider === 'string' &&
+      agent.providerSettings.chatProvider.trim().length > 0;
     if (hasAgentWithProvider) {
       return; // Already hydrated with full agent data
     }

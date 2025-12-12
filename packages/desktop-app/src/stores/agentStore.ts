@@ -4,6 +4,7 @@ import {
   AgentExamplePhrase,
   AgentSecurityConfig,
   AgentToolContext,
+  ProviderModelSettings,
   normalizeExamplePhraseList,
   ToolName,
 } from '@aglit-ai/types';
@@ -29,6 +30,7 @@ export interface Agent extends Omit<AgentConfig, 'toolIds' | 'toolIdToAgentSpeci
   // Override toolIds to use ToolName union type for frontend
   toolIds: ToolName[];
   toolIdToAgentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
+  providerSettings?: ProviderModelSettings;
 
   disabled?: boolean;
 
@@ -163,8 +165,8 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
   }
 
   try {
-    const data = await api.call({ method: 'GET', path: '/agents' });
-    const agents: Agent[] = (data.agents || []).map((agent: AgentConfig) =>
+    const data = await api.call<{ agents?: AgentConfig[] }>({ method: 'GET', path: '/agents' });
+    const agents: Agent[] = (data.agents ?? []).map((agent: AgentConfig) =>
       mapAgentConfigToAgent(agent)
     );
     // Deduplicate by id to avoid duplicates after migrations

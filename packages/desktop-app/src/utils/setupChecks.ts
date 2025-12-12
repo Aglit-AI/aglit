@@ -1,11 +1,17 @@
 import api from '@/hooks/api';
-import type { Provider } from '@aglit-ai/types';
+import type { Provider, ProviderModelSettings } from '@aglit-ai/types';
 import { normalizeProviderInput } from '@aglit-ai/types';
-import { getDefaultModelForProvider } from './providerSettings';
+import {
+  getDefaultModelForProvider,
+  getDefaultVisionModelForProvider,
+  modelSupportsVision,
+  providerSupportsVision,
+} from './providerSettings';
 
-export type SetupStepKey = 'provider' | 'dependencies' | 'complete';
+export type SetupStepKey = 'provider' | 'vision-provider' | 'dependencies' | 'complete';
 
 let lastProviderSeen: Provider | null = null;
+let lastVisionProviderSeen: Provider | null = null;
 
 interface ProviderCliStatus {
   claudeCodeLoggedIn: boolean;
@@ -19,10 +25,11 @@ interface ProviderCliStatus {
 }
 
 export interface ProviderSetupStatus {
-  provider: Provider | null;
-  model: string | null;
+  providerSettings: ProviderModelSettings | null;
   providerConfigured: boolean;
   providerAuthenticated: boolean;
+  visionProviderConfigured: boolean;
+  visionProviderAuthenticated: boolean;
   cliStatus: ProviderCliStatus;
 }
 
@@ -47,13 +54,18 @@ export interface DependencySetupStatus {
 }
 
 export async function fetchProviderSetupStatus(): Promise<ProviderSetupStatus> {
-  const [{ provider, model }, cliStatus] = await Promise.all([
+  const [{ providerSettings }, cliStatus] = await Promise.all([
     fetchProviderSettingsSafe(),
     fetchCliStatusSafe(),
   ]);
 
-  const normalizedProvider = normalizeProviderInput(provider) ?? null;
+  const normalizedProvider = normalizeProviderInput(providerSettings?.chatProvider) ?? null;
+  const normalizedVisionProvider =
+    normalizeProviderInput(providerSettings?.visionProvider ?? undefined) ?? null;
   const providerConfigured = normalizedProvider !== null;
+  const visionProviderConfigured = Boolean(
+    providerSettings?.visionProvider ?? providerSettings?.visionModel
+  );
   let providerAuthenticated = false;
   if (normalizedProvider === 'claude') {
     providerAuthenticated = cliStatus.claudeCodeLoggedIn;
@@ -65,26 +77,35 @@ export async function fetchProviderSetupStatus(): Promise<ProviderSetupStatus> {
     providerAuthenticated = cliStatus.qwenLoggedIn;
   }
 
+  let visionProviderAuthenticated = false;
+  if (normalizedVisionProvider === 'claude') {
+    visionProviderAuthenticated = cliStatus.claudeCodeLoggedIn;
+  } else if (normalizedVisionProvider === 'codex') {
+    visionProviderAuthenticated = cliStatus.codexLoggedIn;
+  } else if (normalizedVisionProvider === 'gemini') {
+    visionProviderAuthenticated = cliStatus.geminiCodeLoggedIn;
+  } else if (normalizedVisionProvider === 'qwen') {
+    visionProviderAuthenticated = cliStatus.qwenLoggedIn;
+  }
+
   return {
-    provider: normalizedProvider,
-    model,
+    providerSettings,
     providerConfigured,
     providerAuthenticated,
+    visionProviderConfigured,
+    visionProviderAuthenticated,
     cliStatus,
   };
 }
 
 async function fetchProviderSettingsSafe(): Promise<{
-  provider: Provider | null;
-  model: string | null;
+  providerSettings: ProviderModelSettings | null;
 }> {
   try {
     const response = await api.call<{
       success: boolean;
       settings?: {
-        provider?: string | null;
-        llmProvider?: string | null;
-        model?: string | null;
+        providerSettings?: ProviderModelSettings;
       };
     }>({
       method: 'GET',
@@ -92,25 +113,69 @@ async function fetchProviderSettingsSafe(): Promise<{
     });
 
     if (response?.success && response.settings) {
-      const candidate = response.settings.provider ?? response.settings.llmProvider ?? undefined;
+      const candidate = response.settings.providerSettings?.chatProvider ?? undefined;
       const normalized = normalizeProviderInput(candidate) ?? null;
+      const normalizedVision = normalizeProviderInput(
+        response.settings.providerSettings?.visionProvider ?? null
+      );
       let model =
-        typeof response.settings.model === 'string' && response.settings.model.trim().length > 0
-          ? response.settings.model.trim()
+        typeof response.settings.providerSettings?.chatModel === 'string' &&
+        response.settings.providerSettings.chatModel.trim().length > 0
+          ? response.settings.providerSettings.chatModel.trim()
+          : null;
+      let visionModel =
+        typeof response.settings.providerSettings?.visionModel === 'string' &&
+        response.settings.providerSettings.visionModel.trim().length > 0
+          ? response.settings.providerSettings.visionModel.trim()
           : null;
       if (lastProviderSeen && normalized && normalized !== lastProviderSeen) {
         model = null;
       }
+      if (lastVisionProviderSeen && normalizedVision && normalizedVision !== lastVisionProviderSeen) {
+        visionModel = null;
+      }
       if (normalized) {
         lastProviderSeen = normalized;
       }
-      return { provider: normalized, model: model ?? getDefaultModelForProvider(normalized) };
+      if (normalizedVision) {
+        lastVisionProviderSeen = normalizedVision;
+      }
+
+      const resolvedVisionProvider =
+        normalizedVision ?? (providerSupportsVision(normalized) ? normalized : null);
+      let resolvedVisionModel =
+        visionModel ?? getDefaultVisionModelForProvider(normalizedVision ?? normalized ?? undefined);
+      if (
+        resolvedVisionProvider &&
+        resolvedVisionProvider !== normalized &&
+        resolvedVisionModel &&
+        resolvedVisionModel === (visionModel ?? model ?? null)
+      ) {
+        resolvedVisionModel = getDefaultVisionModelForProvider(resolvedVisionProvider);
+      }
+      if (resolvedVisionProvider && resolvedVisionModel) {
+        const supported = modelSupportsVision(resolvedVisionProvider, resolvedVisionModel);
+        if (!supported) {
+          resolvedVisionModel = getDefaultVisionModelForProvider(resolvedVisionProvider);
+        }
+      }
+
+      return {
+        providerSettings: {
+          chatProvider: normalized ?? undefined,
+          chatModel: model ?? getDefaultModelForProvider(normalized) ?? undefined,
+          visionProvider: resolvedVisionProvider ?? undefined,
+          visionModel: resolvedVisionModel ?? undefined,
+        },
+      };
     }
   } catch (error) {
     console.warn('[Setup] Failed to fetch provider settings:', error);
   }
 
-  return { provider: null, model: null };
+  return {
+    providerSettings: null,
+  };
 }
 
 async function fetchCliStatusSafe(): Promise<ProviderCliStatus> {
@@ -204,6 +269,17 @@ export function determineInitialSetupStep(
     !providerStatus || !providerStatus.providerConfigured || !providerStatus.providerAuthenticated;
   if (providerIncomplete) {
     return 'provider';
+  }
+
+  const visionIncomplete =
+    providerStatus.visionProviderConfigured &&
+    !providerStatus.visionProviderAuthenticated &&
+    providerSupportsVision(providerStatus.providerSettings?.visionProvider);
+  const visionMissing =
+    providerSupportsVision(providerStatus.providerSettings?.chatProvider ?? null) &&
+    !providerStatus.visionProviderConfigured;
+  if (visionIncomplete || visionMissing) {
+    return 'vision-provider';
   }
 
   const dependenciesIncomplete =

@@ -16,16 +16,15 @@ import { PathManager } from '../../../../utils/path-manager';
 import { formatFileSize, inferMimeTypeFromPath } from '../file/file-tool-service';
 import { SystemSettingsService } from '../../../system-settings-service';
 
-export const TARGET_IMAGE_BYTES = 30 * 1024; // Keep attachments ≤30KB to protect Codex context windows
+export const TARGET_IMAGE_BYTES = 30 * 1024; // Keep attachments ≤30KB to protect context windows
 
 export interface PreparedImageAttachment {
   base64: string;
   sizeBytes: number;
   sizeLabel: string;
   mimeType: string;
-  targetBytes: number;
-  wasResized: boolean;
-  metTarget: boolean;
+  originalWidth?: number;
+  originalHeight?: number;
 }
 
 interface PrepareOptions {
@@ -33,6 +32,7 @@ interface PrepareOptions {
   initialQuality?: number;
   minQuality?: number;
   qualityStep?: number;
+  minDimension?: number;
 }
 
 interface AnalyzeParams {
@@ -50,8 +50,9 @@ export async function resolveModelForSession(
   // We deliberately ignore sessionConfig.model because it may contain stale values
   // from when the session was initialized. The source of truth is always system settings.
   const agentModel =
-    typeof agentConfig?.model === 'string' && agentConfig.model.trim().length > 0
-      ? agentConfig.model.trim()
+    typeof agentConfig?.providerSettings?.chatModel === 'string' &&
+    agentConfig.providerSettings.chatModel.trim().length > 0
+      ? agentConfig.providerSettings.chatModel.trim()
       : null;
 
   if (agentModel) {
@@ -62,9 +63,8 @@ export async function resolveModelForSession(
   try {
     const systemSettingsService = container.resolve(SystemSettingsService);
     const settings = await systemSettingsService.getSettings();
-    return typeof settings.model === 'string' && settings.model.trim().length > 0
-      ? settings.model.trim()
-      : null;
+    const model = settings.providerSettings?.chatModel;
+    return typeof model === 'string' && model.trim().length > 0 ? model.trim() : null;
   } catch {
     return null;
   }
@@ -72,60 +72,33 @@ export async function resolveModelForSession(
 
 export async function prepareImageAttachment(
   imagePath: string,
-  options: PrepareOptions = {}
+  _options: PrepareOptions = {}
 ): Promise<PreparedImageAttachment> {
-  const targetBytes = options.targetBytes ?? TARGET_IMAGE_BYTES;
   let workingBuffer = Buffer.from(await fs.readFile(imagePath));
+  let originalWidth: number | undefined;
+  let originalHeight: number | undefined;
+  try {
+    const meta = await sharp(workingBuffer).metadata();
+    if (meta.width && meta.height) {
+      originalWidth = meta.width;
+      originalHeight = meta.height;
+    }
+  } catch {
+    // best effort; continue
+  }
 
   if (workingBuffer.length === 0) {
     throw new Error('Screenshot file is empty.');
   }
 
-  if (workingBuffer.length <= targetBytes) {
-    const mimeType = inferMimeTypeFromPath(imagePath) ?? 'image/png';
-    return {
-      base64: workingBuffer.toString('base64'),
-      sizeBytes: workingBuffer.length,
-      sizeLabel: formatFileSize(workingBuffer.length),
-      mimeType,
-      targetBytes,
-      wasResized: false,
-      metTarget: true,
-    };
-  }
-
-  let wasResized = false;
-  try {
-    const resized = await resizeBufferIfNeeded(workingBuffer, targetBytes);
-    if (resized !== workingBuffer) {
-      wasResized = true;
-      workingBuffer = Buffer.from(resized);
-    }
-  } catch (error) {
-    console.warn('[CaptureAnalysisHelper] Failed to resize screenshot before compression:', error);
-  }
-
-  const prepared = await compressToLimit(workingBuffer, {
-    initialQuality: options.initialQuality ?? 70,
-    minQuality: options.minQuality ?? 35,
-    qualityStep: options.qualityStep ?? 10,
-    targetBytes,
-  });
-
-  if (!prepared.metTarget) {
-    console.warn(
-      `⚠️ [CaptureAnalysisHelper] Screenshot still ${formatFileSize(prepared.buffer.length)} after compression (target ${formatFileSize(targetBytes)}). Returning best effort.`
-    );
-  }
-
+  const mimeType = inferMimeTypeFromPath(imagePath) ?? 'image/png';
   return {
-    base64: prepared.buffer.toString('base64'),
-    sizeBytes: prepared.buffer.length,
-    sizeLabel: formatFileSize(prepared.buffer.length),
-    mimeType: prepared.mimeType,
-    targetBytes,
-    wasResized,
-    metTarget: prepared.metTarget,
+    base64: workingBuffer.toString('base64'),
+    sizeBytes: workingBuffer.length,
+    sizeLabel: formatFileSize(workingBuffer.length),
+    mimeType,
+    originalWidth,
+    originalHeight,
   };
 }
 
@@ -149,7 +122,11 @@ export async function analyzeImageAttachment(params: AnalyzeParams): Promise<str
     throw new Error(`Agent '${params.agentId}' is not registered.`);
   }
 
-  const provider = (agentConfig?.provider as ProviderIdentifier | undefined) || 'claude';
+  const provider =
+    (agentConfig?.providerSettings?.chatProvider as ProviderIdentifier | undefined) ||
+    (() => {
+      throw new Error('No chat provider configured for agent');
+    })();
   const sessionPath = await ensureSessionDirectory(params.agentId, params.sessionId);
   const mimeType = inferMimeTypeFromPath(params.imagePath) || 'image/png';
   const model = await resolveModelForSession(agentConfig, sessionPath);
@@ -364,66 +341,6 @@ function extractAssistantLine(line: string): { content: string; isDelta: boolean
   }
 
   return null;
-}
-
-const MAX_ANALYSIS_DIMENSION = 640;
-const MIN_ANALYSIS_DIMENSION = 256;
-
-async function resizeBufferIfNeeded(buffer: Buffer, targetBytes: number): Promise<Buffer> {
-  try {
-    const metadata = await sharp(buffer).metadata();
-    if (!metadata.width || !metadata.height) {
-      return buffer;
-    }
-
-    const needsDownscale =
-      metadata.width > MAX_ANALYSIS_DIMENSION || metadata.height > MAX_ANALYSIS_DIMENSION;
-    const bytesTooLarge = buffer.length > targetBytes * 2;
-
-    if (!needsDownscale && !bytesTooLarge) {
-      return buffer;
-    }
-
-    const scale = Math.min(
-      MAX_ANALYSIS_DIMENSION / metadata.width,
-      MAX_ANALYSIS_DIMENSION / metadata.height,
-      1
-    );
-    const width = Math.max(MIN_ANALYSIS_DIMENSION, Math.floor(metadata.width * scale));
-    const height = Math.max(MIN_ANALYSIS_DIMENSION, Math.floor(metadata.height * scale));
-
-    return await sharp(buffer)
-      .resize({ width, height, fit: 'inside', withoutEnlargement: true })
-      .toBuffer();
-  } catch (error) {
-    console.warn('[CaptureAnalysisHelper] Unable to downscale screenshot:', error);
-    return buffer;
-  }
-}
-
-async function compressToLimit(
-  buffer: Buffer,
-  options: { targetBytes: number; initialQuality: number; minQuality: number; qualityStep: number }
-): Promise<{ buffer: Buffer; mimeType: string; metTarget: boolean }> {
-  let quality = options.initialQuality;
-  let lastBuffer: Buffer = buffer;
-
-  while (quality >= options.minQuality) {
-    const candidate = await sharp(buffer).jpeg({ quality, mozjpeg: true }).toBuffer();
-
-    lastBuffer = candidate;
-    if (candidate.length <= options.targetBytes) {
-      return { buffer: candidate, mimeType: 'image/jpeg', metTarget: true };
-    }
-    quality -= options.qualityStep;
-    buffer = candidate;
-  }
-
-  return {
-    buffer: Buffer.from(lastBuffer),
-    mimeType: 'image/jpeg',
-    metTarget: lastBuffer.length <= options.targetBytes,
-  };
 }
 
 export { TARGET_IMAGE_BYTES as MAX_IMAGE_EMBED_BYTES };

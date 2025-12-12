@@ -661,8 +661,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const settings = await systemSettingsService.getSettings();
       res.json({
         success: true,
-        provider: settings.provider || null,
-        model: settings.model || null,
+        providerSettings: settings.providerSettings || {},
       });
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to get provider settings:', error);
@@ -685,31 +684,29 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         });
       }
 
-      const { provider, model } = req.body || {};
+      const { providerSettings } = req.body || {};
 
-      // Validate provider if provided
-      const validProviders = ['claude', 'codex', 'gemini', 'qwen'];
-      if (provider !== undefined && provider !== null && !validProviders.includes(provider)) {
-        return res.status(400).json({
-          success: false,
-          error: 'invalid_provider',
-          message: `Invalid provider. Must be one of: ${validProviders.join(', ')}`,
-        });
+      if (providerSettings && typeof providerSettings === 'object') {
+        const validProviders = ['claude', 'codex', 'gemini', 'qwen'];
+        const { chatProvider, visionProvider } = providerSettings as Record<string, any>;
+        if (
+          (chatProvider !== undefined && chatProvider !== null && !validProviders.includes(chatProvider)) ||
+          (visionProvider !== undefined && visionProvider !== null && !validProviders.includes(visionProvider))
+        ) {
+          return res.status(400).json({
+            success: false,
+            error: 'invalid_provider',
+            message: `Invalid provider. Must be one of: ${validProviders.join(', ')}`,
+          });
+        }
       }
 
-      const updates: { provider?: string; model?: string } = {};
-      if (provider !== undefined) {
-        updates.provider = provider || undefined;
-      }
-      if (model !== undefined) {
-        updates.model = typeof model === 'string' ? model.trim() || undefined : undefined;
-      }
-
-      const updatedSettings = await systemSettingsService.updateSettings(updates);
+      const updatedSettings = await systemSettingsService.updateSettings({
+        providerSettings: providerSettings || {},
+      });
       res.json({
         success: true,
-        provider: updatedSettings.provider || null,
-        model: updatedSettings.model || null,
+        providerSettings: updatedSettings.providerSettings || {},
       });
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to update provider settings:', error);

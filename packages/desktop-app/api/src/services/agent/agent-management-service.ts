@@ -377,21 +377,25 @@ export class AgentManagementService {
 
   private async applySystemModel(agent: AgentConfig): Promise<AgentConfig> {
     const hasExplicitModel =
-      typeof agent.model === 'string' &&
-      agent.model.trim().length > 0 &&
-      agent.model.trim().toLowerCase() !== 'system';
+      typeof agent.providerSettings?.chatModel === 'string' &&
+      agent.providerSettings.chatModel.trim().length > 0 &&
+      agent.providerSettings.chatModel.trim().toLowerCase() !== 'system';
 
     if (!hasExplicitModel && this.systemSettingsService) {
       try {
         const settings = await this.systemSettingsService.getSettings();
         const defaultModel =
-          typeof settings.model === 'string' && settings.model.trim().length > 0
-            ? settings.model.trim()
+          typeof settings.providerSettings?.chatModel === 'string' &&
+          settings.providerSettings.chatModel.trim().length > 0
+            ? settings.providerSettings.chatModel.trim()
             : null;
         if (defaultModel) {
           return {
             ...agent,
-            model: defaultModel,
+            providerSettings: {
+              ...(agent.providerSettings ?? {}),
+              chatModel: defaultModel,
+            },
           };
         }
       } catch (error) {
@@ -1454,15 +1458,22 @@ export class AgentManagementService {
     }
 
     const providerValue =
-      typeof agent.provider === 'string' && agent.provider.trim().length > 0
-        ? agent.provider.trim()
-        : '';
+      typeof agent.providerSettings?.chatProvider === 'string' && agent.providerSettings.chatProvider.length > 0
+        ? agent.providerSettings.chatProvider
+        : undefined;
 
-    if (providerValue && providerValue !== 'default') {
-      if (providerValue === agent.provider) {
-        return agent;
+    if (providerValue) {
+      // If user selected a provider, let it override the stored agent provider
+      if (providerValue !== agent.providerSettings?.chatProvider) {
+        return {
+          ...agent,
+          providerSettings: {
+            ...(agent.providerSettings ?? {}),
+            chatProvider: providerValue,
+          },
+        };
       }
-      return { ...agent, provider: providerValue };
+      return agent;
     }
 
     if (!this.userInformationService) {
@@ -1476,7 +1487,10 @@ export class AgentManagementService {
       }
       return {
         ...agent,
-        provider: resolved,
+        providerSettings: {
+          ...(agent.providerSettings ?? {}),
+          chatProvider: resolved,
+        },
       };
     } catch (error) {
       console.warn(
@@ -2635,11 +2649,54 @@ export class AgentManagementService {
 
       let result: CallToolResult;
       try {
+        const sessionConfig = sessionPath ? readSessionConfig(sessionPath) : null;
+        let systemVisionProvider: string | undefined;
+        let systemVisionModel: string | null | undefined;
+        if (this.systemSettingsService) {
+          try {
+            const settings = await this.systemSettingsService.getSettings();
+            systemVisionProvider =
+              typeof settings.providerSettings?.visionProvider === 'string'
+                ? settings.providerSettings.visionProvider
+                : undefined;
+            systemVisionModel =
+              typeof settings.providerSettings?.visionModel === 'string' ||
+              settings.providerSettings?.visionModel === null
+                ? settings.providerSettings?.visionModel ?? undefined
+                : undefined;
+          } catch {
+            systemVisionProvider = undefined;
+            systemVisionModel = undefined;
+          }
+        }
+        const resolvedProviderSettings =
+          sessionConfig?.providerSettings && typeof sessionConfig.providerSettings === 'object'
+            ? (sessionConfig.providerSettings as any)
+            : undefined;
+        const resolvedChatProvider =
+          (typeof resolvedProviderSettings?.chatProvider === 'string' &&
+            resolvedProviderSettings.chatProvider) ||
+          (typeof _meta?.chatProvider === 'string' ? (_meta.chatProvider as string) : undefined);
+        const resolvedChatModel =
+          (typeof resolvedProviderSettings?.chatModel === 'string' &&
+            resolvedProviderSettings.chatModel) ||
+          (typeof _meta?.chatModel === 'string' ? (_meta.chatModel as string) : undefined);
         const executionContext = {
           id: toolExecutionId,
           agentId,
           toolContext: requestToolContext,
           sessionId: requestSessionId,
+          provider: resolvedChatProvider,
+          model: resolvedChatModel,
+          visionProvider:
+            typeof resolvedProviderSettings?.visionProvider === 'string'
+              ? (resolvedProviderSettings.visionProvider as any)
+              : systemVisionProvider,
+          visionModel:
+            typeof resolvedProviderSettings?.visionModel === 'string' ||
+            resolvedProviderSettings?.visionModel === null
+              ? (resolvedProviderSettings.visionModel as any)
+              : systemVisionModel,
           timeoutMs: toolTimeoutMs ?? undefined,
           abortSignal,
           displayName: tool.displayName,
@@ -2956,27 +3013,35 @@ export class AgentManagementService {
       }
 
       const timestamp = new Date().toISOString();
-      const existingProvider =
-        typeof existing?.provider === 'string' ? (existing.provider as string) : null;
-      const resolvedProvider =
-        existingProvider && existingProvider.trim().length > 0
-          ? existingProvider.trim()
-          : typeof agentConfig.provider === 'string' && agentConfig.provider.trim().length > 0
-            ? agentConfig.provider.trim()
-            : 'claude';
-      const existingModel =
-        typeof existing?.model === 'string' ? (existing.model as string) : null;
-      const resolvedModel =
-        existingModel && existingModel.trim().length > 0
-          ? existingModel.trim()
-          : typeof agentConfig.model === 'string' && agentConfig.model.trim().length > 0
-            ? agentConfig.model.trim()
-            : null;
+      const existingProviderSettings =
+        existing?.providerSettings && typeof existing.providerSettings === 'object'
+          ? (existing.providerSettings as Record<string, unknown>)
+          : {};
+      const resolvedChatProvider =
+        (existingProviderSettings.chatProvider as string | undefined) ||
+        agentConfig.providerSettings?.chatProvider ||
+        'claude';
+      const resolvedChatModel =
+        (existingProviderSettings.chatModel as string | undefined) ||
+        agentConfig.providerSettings?.chatModel ||
+        null;
 
       const nextConfig: Record<string, unknown> = {
         ...(existing ?? {}),
-        provider: resolvedProvider,
-        model: resolvedModel,
+        providerSettings: {
+          ...(existingProviderSettings ?? {}),
+          chatProvider: resolvedChatProvider,
+          chatModel: resolvedChatModel,
+          visionProvider:
+            (existingProviderSettings.visionProvider as string | undefined) ??
+            agentConfig.providerSettings?.visionProvider ??
+            null,
+          visionModel:
+            (existingProviderSettings.visionModel as string | undefined) ??
+            agentConfig.providerSettings?.visionModel ??
+            null,
+        },
+        // Legacy fields are intentionally omitted to avoid flattening
         createdAt: existing?.createdAt ?? timestamp,
         updatedAt: timestamp,
       };

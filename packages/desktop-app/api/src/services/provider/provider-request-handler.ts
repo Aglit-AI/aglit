@@ -96,9 +96,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     }
     try {
       const settings = await systemSettingsService.getSettings();
-      return typeof settings.model === 'string' && settings.model.trim().length > 0
-        ? settings.model.trim()
-        : null;
+      const model = settings.providerSettings?.chatModel;
+      return typeof model === 'string' && model.length > 0 ? model : null;
     } catch (error) {
       console.warn(
         '⚠️ [ProviderInvocationRouter] Failed to load system default model:',
@@ -114,7 +113,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     }
     try {
       const settings = await systemSettingsService.getSettings();
-      return normalizeProvider(settings.provider) ?? null;
+      return normalizeProvider(settings.providerSettings?.chatProvider ?? undefined) ?? null;
     } catch (error) {
       console.warn(
         '⚠️ [ProviderInvocationRouter] Failed to load system default provider:',
@@ -236,16 +235,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const systemDefaultProvider = await getSystemDefaultProvider();
 
       const providerFromConfig =
-        normalizeProvider(agentConfig?.provider) ?? systemDefaultProvider ?? 'claude';
+        normalizeProvider(agentConfig?.providerSettings?.chatProvider) ?? systemDefaultProvider;
 
       // Model precedence: agentConfig.model > systemDefaultModel
       // We deliberately ignore session-config.json model because it may contain stale values
       // from when the session was initialized. The source of truth is always system settings.
       const systemDefaultModel = await getSystemDefaultModel();
       const modelFromConfig =
-        typeof agentConfig?.model === 'string' && agentConfig.model.trim().length > 0
-          ? agentConfig.model.trim()
-          : (systemDefaultModel ?? undefined);
+        typeof agentConfig?.providerSettings?.chatModel === 'string' &&
+        agentConfig.providerSettings.chatModel.trim().length > 0
+          ? agentConfig.providerSettings.chatModel.trim()
+          : systemDefaultModel ?? undefined;
 
       const queueResponse = await fetchImpl(
         `http://localhost:${internalPort}/chats/${encodeURIComponent(agentId)}/stream`,
@@ -441,12 +441,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       // Provider/Model Precedence:
-      const agentProvider = agentConfig?.provider as Provider | undefined;
-      const agentModel = agentConfig?.model;
+      const agentProvider = agentConfig?.providerSettings?.chatProvider as Provider | undefined;
+      const agentModel = agentConfig?.providerSettings?.chatModel;
       const systemDefaultModel = await getSystemDefaultModel();
 
-      const effectiveProviderForAgent =
-        provider || (agentConfig?.provider as Provider | undefined) || 'claude';
+      const effectiveProviderForAgent = (provider ||
+        agentConfig?.providerSettings?.chatProvider) as Provider | undefined;
       const effectiveModelForAgent: string | null =
         model || agentModel || systemDefaultModel || null;
 
@@ -456,7 +456,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
 
-      if (agentProvider && agentProvider !== provider) {
+      if (agentProvider && provider && agentProvider !== provider) {
         verboseLog(
           `🔄 [ProviderInvocationRouter] Agent ${agentId} configured to use provider: ${agentProvider}, but using requested provider: ${provider} (CLI/API takes precedence)`
         );
@@ -798,6 +798,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       promptParts.push(String(query));
       const effectivePrompt = promptParts.join('\n\n');
 
+      if (!effectiveProviderForAgent) {
+        throw new Error('No provider configured for agent or request.');
+      }
+
       await new Promise<void>(resolve => {
         sessionOrchestratorService
           .startInvocation({
@@ -963,7 +967,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               }
 
               const streamResult = sessionOrchestratorService.handleStreamEvent(
-                effectiveProviderForAgent,
+                effectiveProviderForAgent as Provider,
                 event,
                 {
                   sessionId: actualSessionId,

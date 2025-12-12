@@ -77,6 +77,9 @@ export interface SessionConfigSummary {
   /** Raw provider type for logo lookup (e.g., "gemini", "claude") */
   providerRaw: Provider | null;
   model: string | null;
+  visionProvider: string | null;
+  visionProviderRaw: Provider | null;
+  visionModel: string | null;
   agentVersion: string | null;
   agentName: string | null;
 }
@@ -372,25 +375,48 @@ export function ChatSessionSettingsDialog({
           </div>
         </div>
         {/* Provider + Model row */}
-        <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800/50">
-          <span className="text-slate-400">Provider</span>
-          <div className="flex items-center gap-2">
-            {sessionConfigSummary.providerRaw && (
-              <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center">
-                <img
-                  src={getAssetPath(getProviderLogoFile(sessionConfigSummary.providerRaw))}
-                  alt={sessionConfigSummary.provider ?? 'Provider'}
-                  className="h-full w-full object-contain"
-                />
-              </div>
-            )}
-            <span className="font-semibold text-slate-100">
-              {sessionConfigSummary.provider ?? 'Unknown'}
-            </span>
-            <span className="text-slate-500">·</span>
-            <span className="text-sm text-slate-300 truncate max-w-[200px]">
-              {sessionConfigSummary.model ?? 'Not recorded'}
-            </span>
+        <div className="flex flex-col border-b border-slate-800/50">
+          <div className="flex items-center justify-between px-3 py-2">
+            <span className="text-slate-400">Chat AI Provider</span>
+            <div className="flex items-center gap-2">
+              {sessionConfigSummary.providerRaw && (
+                <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center">
+                  <img
+                    src={getAssetPath(getProviderLogoFile(sessionConfigSummary.providerRaw))}
+                    alt={sessionConfigSummary.provider ?? 'Provider'}
+                    className="h-full w-full object-contain"
+                  />
+                </div>
+              )}
+              <span className="font-semibold text-slate-100">
+                {sessionConfigSummary.provider ?? 'Unknown'}
+              </span>
+              <span className="text-slate-500">·</span>
+              <span className="text-sm text-slate-300 truncate max-w-[200px]">
+                {sessionConfigSummary.model ?? 'Not recorded'}
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center justify-between px-3 py-2">
+            <span className="text-slate-400">Vision AI Provider</span>
+            <div className="flex items-center gap-2">
+              {sessionConfigSummary.visionProviderRaw && (
+                <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center">
+                  <img
+                    src={getAssetPath(getProviderLogoFile(sessionConfigSummary.visionProviderRaw))}
+                    alt={sessionConfigSummary.visionProvider ?? 'Vision provider'}
+                    className="h-full w-full object-contain"
+                  />
+                </div>
+              )}
+              <span className="font-semibold text-slate-100">
+                {sessionConfigSummary.visionProvider ?? 'Unknown'}
+              </span>
+              <span className="text-slate-500">·</span>
+              <span className="text-sm text-slate-300 truncate max-w-[200px]">
+                {sessionConfigSummary.visionModel ?? 'Not recorded'}
+              </span>
+            </div>
           </div>
         </div>
         {/* Session ID row */}

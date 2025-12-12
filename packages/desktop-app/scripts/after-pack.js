@@ -8,6 +8,8 @@
 const { ensurePodman } = require('./install-podman.js');
 const { ensurePython } = require('../../../scripts/install-python.js');
 const { ensurePlaywrightBrowsers } = require('../../../scripts/install-playwright-browsers.js');
+const { validateMainFromAsar } = require('./validate-electron-main-bundle');
+const { reportBundleSize } = require('./report-bundle-size');
 const path = require('path');
 const fs = require('fs');
 const { spawnSync } = require('child_process');
@@ -23,6 +25,26 @@ module.exports = async function afterPack(context) {
   if (process.env.AGLIT_FAST_PACK === '1') {
     console.log('⚡ Fast pack mode - skipping runtime installers and binary signing');
     return;
+  }
+
+  // Validate the packaged app.asar contains a full, parseable main bundle
+  try {
+    const productFilename = context.packager.appInfo.productFilename;
+    const asarPath =
+      context.electronPlatformName === 'darwin'
+        ? path.join(context.appOutDir, `${productFilename}.app`, 'Contents', 'Resources', 'app.asar')
+        : path.join(context.appOutDir, 'resources', 'app.asar');
+    validateMainFromAsar(asarPath);
+    console.log('✅ app.asar main bundle passed syntax validation');
+
+    // Enforce reasonable bundle size before shipping
+    reportBundleSize({
+      appOutDir: context.appOutDir,
+      productFilename,
+    });
+  } catch (error) {
+    console.error('❌ app.asar validation failed:', error.message);
+    throw error;
   }
 
   try {

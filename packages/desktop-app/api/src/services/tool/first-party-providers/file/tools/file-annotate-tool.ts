@@ -297,7 +297,6 @@ export class FileAnnotateTool {
     annotatedNormalizedPath: string;
     imageWidth: number;
     imageHeight: number;
-    imageDataUrl: string | null;
     streamId: string | null;
   }> {
     const { agentId, sessionId, absolutePath, relativeSegments, originalFileName, annotationId } =
@@ -338,16 +337,6 @@ export class FileAnnotateTool {
       }
     );
 
-    let imageDataUrl: string | null = null;
-    try {
-      imageDataUrl = await annotator.imageToBase64DataUrl(annotationAbsolutePath);
-    } catch (conversionError) {
-      console.warn(
-        '[FileAnnotateTool] Unable to convert annotated asset to base64 data URL:',
-        conversionError
-      );
-    }
-
     const annotatedNormalizedPath = this.buildNormalizedSessionAssetPath(
       agentId,
       sessionId,
@@ -379,7 +368,6 @@ export class FileAnnotateTool {
       annotatedNormalizedPath,
       imageWidth,
       imageHeight,
-      imageDataUrl,
       streamId,
     };
   }
@@ -531,20 +519,18 @@ export class FileAnnotateTool {
         ? `Highlighted ${summaryParts.join(' and ')} on ${originalFileName}. The annotation is now available in the live streams panel.`
         : `Highlighted evidence on asset ${originalFileName}.`;
 
-      const resultContent: Array<{ type: string; text?: string; data?: string; mimeType?: string }> = [
+      const resultContent: Array<{ type: string; text?: string; data?: string; mimeType?: string; url?: string }> = [
         {
           type: 'text',
           text: summaryText,
         },
       ];
       const providerId = context?.provider;
-      // Gemini's MCP schema rejects non-text content; keep inline images for other providers only.
-      const canStreamInlineImage = providerId !== 'gemini';
-
-      if (imageResult?.imageDataUrl && canStreamInlineImage) {
+      // Avoid embedding large base64 payloads in tool logs; return a fetchable asset path instead.
+      if (imageResult?.annotatedNormalizedPath) {
         resultContent.push({
           type: 'image',
-          data: imageResult.imageDataUrl,
+          url: imageResult.annotatedNormalizedPath,
           mimeType: 'image/png',
         });
       }
@@ -565,7 +551,7 @@ export class FileAnnotateTool {
         imageWidth: imageResult?.imageWidth,
         imageHeight: imageResult?.imageHeight,
         timestamp: new Date().toISOString(),
-        imageDataUrl: imageResult?.imageDataUrl ?? undefined,
+        // Deliberately omit inline data URLs to keep tool-use logs small; use asset paths instead.
         streams: {
           image: imageResult?.streamId ?? undefined,
           text: textResult?.streamId ?? undefined,
@@ -580,7 +566,6 @@ export class FileAnnotateTool {
         annotationId,
         assetPath: normalizedPath,
         annotatedAssetPath: imageResult?.annotatedNormalizedPath,
-        imageDataUrl: imageResult?.imageDataUrl ?? undefined,
         imageWidth: imageResult?.imageWidth,
         imageHeight: imageResult?.imageHeight,
         imageAnnotations: imageResult?.processedAnnotations,

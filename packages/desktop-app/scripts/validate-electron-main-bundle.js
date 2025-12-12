@@ -1,0 +1,108 @@
+#!/usr/bin/env node
+
+/**
+ * Validates that the Electron main bundle is syntactically valid.
+ * Helps catch truncated/corrupted builds before we ship a broken app.asar.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+function loadAsarModule() {
+  const candidates = ['@electron/asar', 'asar'];
+  for (const mod of candidates) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      return require(mod);
+    } catch {
+      /* continue */
+    }
+  }
+
+  // Fallback: try the copy bundled with app-builder-lib (used by electron-builder)
+  try {
+    const asarPath = require.resolve('app-builder-lib/out/asar/asar');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    return require(asarPath);
+  } catch {
+    return null;
+  }
+}
+
+function assertNonEmpty(source, label) {
+  if (!source || source.length === 0) {
+    throw new Error(`${label} is empty - bundle may be corrupted`);
+  }
+}
+
+function parseSource(source, label) {
+  try {
+    // vm.Script parses without executing, so we can detect truncation quickly
+    new vm.Script(source.toString(), { filename: label });
+  } catch (error) {
+    const reason = error && error.message ? error.message : 'unknown parse error';
+    throw new Error(`${label} failed syntax check: ${reason}`);
+  }
+}
+
+function validateMainFile(mainPath) {
+  const resolvedPath = path.resolve(mainPath);
+  if (!fs.existsSync(resolvedPath)) {
+    throw new Error(`Electron main bundle not found at ${resolvedPath}`);
+  }
+
+  const source = fs.readFileSync(resolvedPath);
+  assertNonEmpty(source, 'Electron main bundle');
+  parseSource(source, resolvedPath);
+}
+
+function validateMainFromAsar(asarPath, asarEntryPath = 'dist-electron/desktop-app/electron/main.js') {
+  const resolvedAsar = path.resolve(asarPath);
+  if (!fs.existsSync(resolvedAsar)) {
+    throw new Error(`app.asar not found at ${resolvedAsar}`);
+  }
+
+  // Lazy-require to avoid adding a hard dependency; fall back to app-builder-lib copy
+  const asar = loadAsarModule();
+  if (!asar) {
+    console.warn('⚠️  Skipping app.asar validation because the "asar" module is not available');
+    return;
+  }
+
+  const extractor =
+    (typeof asar.extractFile === 'function' && asar.extractFile.bind(asar)) ||
+    (typeof asar.extractFileFromArchive === 'function' &&
+      ((archive, file) => asar.extractFileFromArchive(archive, file)));
+
+  if (extractor) {
+    const source = extractor(resolvedAsar, asarEntryPath);
+    assertNonEmpty(source, `asar entry ${asarEntryPath}`);
+    parseSource(source, `${resolvedAsar}:${asarEntryPath}`);
+    return;
+  }
+
+  if (typeof asar.extractAll === 'function') {
+    const os = require('os');
+    const crypto = require('crypto');
+    const tmpDir = path.join(os.tmpdir(), `aglit-asar-${crypto.randomBytes(6).toString('hex')}`);
+    fs.mkdirSync(tmpDir, { recursive: true });
+    try {
+      asar.extractAll(resolvedAsar, tmpDir);
+      const filePath = path.join(tmpDir, asarEntryPath);
+      const source = fs.readFileSync(filePath);
+      assertNonEmpty(source, `asar entry ${asarEntryPath}`);
+      parseSource(source, `${resolvedAsar}:${asarEntryPath}`);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+    return;
+  }
+
+  console.warn('⚠️  Skipping app.asar validation because no extractFile API is available');
+}
+
+module.exports = {
+  validateMainFile,
+  validateMainFromAsar,
+};

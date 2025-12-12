@@ -1,5 +1,12 @@
 export type Provider = 'claude' | 'codex' | 'gemini' | 'qwen' | 'mock';
 
+export interface ProviderModelSettings {
+  chatProvider?: Provider;
+  chatModel?: string;
+  visionProvider?: Provider;
+  visionModel?: string;
+}
+
 /**
  * Map of provider to their logo asset filename.
  * Consuming apps should resolve these filenames using their own asset utilities.

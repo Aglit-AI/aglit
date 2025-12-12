@@ -375,7 +375,10 @@ export function AppPortalHomePage() {
               id: conversation.id,
               agentId: conversation.agentId,
               agentName: conversation.agentName,
-              title: conversation.title ?? conversation.agentName ?? 'Untitled chat',
+            title:
+              stripPastedTags(conversation.title ?? '') ||
+              conversation.agentName ||
+              'Untitled chat',
               preview: conversation.preview ?? null,
               lastActivity: conversation.lastActivity ?? new Date().toISOString(),
             }))
@@ -1189,7 +1192,9 @@ export function AppPortalHomePage() {
                           </div>
                           <div className="flex-1">
                             <p className="text-sm font-semibold text-slate-100">
-                              {conversation.title || conversation.agentName || 'Untitled chat'}
+                            {stripPastedTags(conversation.title ?? '') ||
+                              conversation.agentName ||
+                              'Untitled chat'}
                             </p>
                             <p className="mt-1 line-clamp-2 text-sm text-slate-400">
                               {stripPastedTags(conversation.preview || '') ||

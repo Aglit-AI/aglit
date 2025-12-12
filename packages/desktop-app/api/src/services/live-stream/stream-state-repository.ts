@@ -462,6 +462,15 @@ export class StreamStateRepository {
         console.warn(
           `⚠️ [StreamStateRepository] State path is a directory (expected file) for ${agent}/${session}: ${statePath}`
         );
+        try {
+          // Clean up the unexpected directory so future writes succeed.
+          fs.rmSync(statePath, { recursive: true, force: true });
+        } catch (cleanupError) {
+          console.warn(
+            `⚠️ [StreamStateRepository] Failed to remove unexpected state directory for ${agent}/${session}:`,
+            cleanupError
+          );
+        }
         return {};
       }
       const raw = fs.readFileSync(statePath, 'utf-8');
@@ -811,6 +820,17 @@ export class StreamStateRepository {
     StreamStateRepository.enqueueFileWrite(
       `state:${statePath}`,
       async () => {
+        try {
+          const existing = await fs.promises.stat(statePath).catch(() => null);
+          if (existing?.isDirectory?.()) {
+            await fs.promises.rm(statePath, { recursive: true, force: true });
+          }
+        } catch (cleanupError) {
+          console.warn(
+            `⚠️ [StreamStateRepository] Failed to clear unexpected state directory for ${agent}/${session}:`,
+            cleanupError
+          );
+        }
         const tmpPath = `${statePath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
         const serialized = safeStringify(state);
         await fs.promises.writeFile(tmpPath, serialized, 'utf-8');

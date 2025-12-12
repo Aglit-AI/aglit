@@ -4,7 +4,7 @@
  * Provides endpoints for managing user preferences and settings
  */
 
-import { Provider } from '@aglit-ai/types';
+import { Provider, ProviderModelSettings } from '@aglit-ai/types';
 import { Response } from 'express';
 import { container } from 'tsyringe';
 import { UserInformationService } from '../services/user/user-information-service';
@@ -42,34 +42,6 @@ const normalizeProviderInput = (value: unknown): Provider | undefined => {
   }
   return undefined;
 };
-
-const mapProviderForCompatibility = (
-  value: string | null | undefined
-): 'anthropic' | 'openai' | 'google' | undefined => {
-  if (!value) {
-    return undefined;
-  }
-  const lower = value.trim().toLowerCase();
-  if (['claude', 'anthropic'].includes(lower)) {
-    return 'anthropic';
-  }
-  if (['codex', 'openai'].includes(lower)) {
-    return 'openai';
-  }
-  if (lower === 'gemini') {
-    return 'google';
-  }
-  return undefined;
-};
-
-/**
- * Request body for updating LLM provider
- */
-export interface UpdateLLMProviderRequest {
-  llmProvider?: 'anthropic' | 'openai' | 'google';
-  provider?: string;
-  model?: string | null;
-}
 
 /**
  * Request body for updating VM setting
@@ -120,16 +92,7 @@ export function createUserSettingsRouter(
       const systemSettingsService = container.resolve(SystemSettingsService);
       const systemSettings = await systemSettingsService.getSettings();
 
-      const provider =
-        typeof systemSettings.provider === 'string' ? systemSettings.provider : undefined;
-      const model =
-        typeof systemSettings.model === 'string' && systemSettings.model.trim().length > 0
-          ? systemSettings.model
-          : undefined;
-      const compatibilityProvider =
-        provider !== undefined
-          ? mapProviderForCompatibility(provider)
-          : mapProviderForCompatibility(user.llmProvider);
+      const providerSettings = systemSettings.providerSettings ?? {};
       const anywhereAccess =
         typeof systemSettings.enableAnywhereAccess === 'boolean'
           ? systemSettings.enableAnywhereAccess
@@ -142,9 +105,7 @@ export function createUserSettingsRouter(
       res.json({
         success: true,
         settings: {
-          provider: provider ?? null,
-          model: model ?? null,
-          llmProvider: compatibilityProvider || 'anthropic',
+          providerSettings,
           enableAnywhereAccess: anywhereAccess,
           runInVirtualMachine,
           plan: user.plan || 'Free',
@@ -178,68 +139,64 @@ export function createUserSettingsRouter(
         });
       }
 
-      const {
-        provider: providerInput,
-        llmProvider,
-        model: rawModel,
-      } = req.body as UpdateLLMProviderRequest;
+      const { providerSettings: requestProviderSettings } = req.body as {
+        providerSettings?: ProviderModelSettings;
+      };
 
-      const hasProviderInput = providerInput !== undefined || llmProvider !== undefined;
-      let normalizedProvider: Provider | undefined;
+      const normalizedProviderSettings =
+        requestProviderSettings && typeof requestProviderSettings === 'object'
+          ? {
+              chatProvider:
+                typeof requestProviderSettings.chatProvider === 'string'
+                  ? normalizeProviderInput(requestProviderSettings.chatProvider)
+                  : undefined,
+              chatModel:
+                typeof requestProviderSettings.chatModel === 'string'
+                  ? requestProviderSettings.chatModel
+                  : undefined,
+              visionProvider:
+                typeof requestProviderSettings.visionProvider === 'string'
+                  ? normalizeProviderInput(requestProviderSettings.visionProvider)
+                  : undefined,
+              visionModel:
+                typeof requestProviderSettings.visionModel === 'string'
+                  ? requestProviderSettings.visionModel
+                  : undefined,
+            }
+          : undefined;
 
-      if (hasProviderInput) {
-        normalizedProvider =
-          providerInput !== undefined
-            ? normalizeProviderInput(providerInput)
-            : normalizeProviderInput(llmProvider);
-
-        if (!normalizedProvider) {
-          const allowedProviders = ['claude', 'codex', 'gemini', 'anthropic', 'openai', 'google'];
-          return res.status(400).json({
-            error: 'Bad Request',
-            message: `provider must be one of: ${allowedProviders.join(', ')}`,
-          });
-        }
-      } else {
-        normalizedProvider = undefined;
+      if (
+        normalizedProviderSettings &&
+        requestProviderSettings &&
+        typeof requestProviderSettings.chatProvider === 'string' &&
+        !normalizedProviderSettings.chatProvider &&
+        requestProviderSettings.chatProvider.trim() !== ''
+      ) {
+        const allowedProviders = ['claude', 'codex', 'gemini', 'anthropic', 'openai', 'google'];
+        return res.status(400).json({
+          error: 'Bad Request',
+          message: `provider must be one of: ${allowedProviders.join(', ')}`,
+        });
       }
-
-      const sanitizedModel =
-        typeof rawModel === 'string' && rawModel.trim().length > 0 ? rawModel.trim() : undefined;
 
       const systemSettingsService = container.resolve(SystemSettingsService);
-      const updates: Partial<{ provider: Provider; model?: string }> = {};
-      if (normalizedProvider) {
-        updates.provider = normalizedProvider;
-      }
-      if (rawModel !== undefined) {
-        updates.model = sanitizedModel;
-      }
-      if (Object.keys(updates).length > 0) {
-        await systemSettingsService.updateSettings(updates);
+      if (normalizedProviderSettings) {
+        await systemSettingsService.updateSettings({
+          providerSettings: normalizedProviderSettings,
+        });
       }
 
       const response = await userService.getUser(req.userId);
       const settings = await systemSettingsService.getSettings();
-      const provider =
-        typeof settings.provider === 'string' ? settings.provider : (normalizedProvider ?? null);
-      const model =
-        typeof settings.model === 'string' && settings.model.trim().length > 0
-          ? settings.model
-          : (sanitizedModel ?? null);
-      const compatibilityProvider = provider ? mapProviderForCompatibility(provider) : undefined;
+      const providerSettings = settings.providerSettings ?? {};
 
-      console.log(
-        `✅ [UserSettings] Updated provider for user ${req.userEmail}: ${provider}${model ? ` (model: ${model})` : ''}`
-      );
+      console.log(`✅ [UserSettings] Updated providerSettings for user ${req.userEmail}`);
 
       res.json({
         success: true,
         message: 'Provider settings updated successfully',
         settings: {
-          provider,
-          model,
-          ...(compatibilityProvider ? { llmProvider: compatibilityProvider } : {}),
+          providerSettings,
         },
         user: response.user,
       });

@@ -139,7 +139,10 @@ export class SendFollowUpChatTool extends ChatInvocationTool {
 
     const provider =
       (parsed.provider as Provider | undefined) ||
-      ((agentConfig.provider as Provider | undefined) ?? 'claude');
+      (agentConfig.providerSettings?.chatProvider as Provider | undefined);
+    if (!provider) {
+      return this.createErrorResult('No chat provider configured. Please set a chat provider first.');
+    }
 
     const sessionPath = this.assertSessionExists(agentId, sessionId);
     const attachments = await this.processAttachments(parsed.attachments, sessionPath);

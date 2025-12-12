@@ -61,13 +61,16 @@ if (!shouldBundleRobotjs) {
 
 async function build() {
   try {
+    // Write to a temporary directory and atomically replace the target dir to
+    // avoid consumers (e.g., electron-builder) observing a half-written bundle.
+    const tempOutDir = path.join(outDir, '..', '_electron-tmp');
     await esbuild.build({
       entryPoints,
       bundle: true,
       platform: 'node',
       target: 'node20',
       format: 'cjs',
-      outdir: outDir,
+      outdir: tempOutDir,
       outbase: electronDir,
       entryNames: '[name]',
       minify: isProd,
@@ -76,6 +79,12 @@ async function build() {
       logLevel: 'info',
       external: externalModules,
     });
+
+    // Replace old output atomically
+    if (fs.existsSync(outDir)) {
+      fs.rmSync(outDir, { recursive: true, force: true });
+    }
+    fs.renameSync(tempOutDir, outDir);
 
     console.log(`[build-electron-main] Wrote bundled Electron files to ${outDir}`);
   } catch (error) {

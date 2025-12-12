@@ -3,12 +3,14 @@ import * as path from 'path';
 
 import { AgentConfig, CallToolResult, Provider } from '@aglit-ai/types';
 
+import { container } from 'tsyringe';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { SessionManager } from '../../../../core/session-manager';
 import { ChatOrchestratorService } from '../../../../chat/chat-orchestrator-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
 import { inferMimeTypeFromPath } from '../../file/file-tool-service';
+import { SystemSettingsService } from '../../../../system-settings-service';
 
 interface SingleChatSpec {
   initial_text: string;
@@ -174,7 +176,10 @@ export class CreateChatsTool extends ChatInvocationTool {
 
     const provider =
       (spec.provider as Provider | undefined) ||
-      ((agentConfig.provider as Provider | undefined) ?? 'claude');
+      (agentConfig.providerSettings?.chatProvider as Provider | undefined);
+    if (!provider) {
+      throw new Error('No chat provider configured. Please set a chat provider first.');
+    }
 
     const sessionContextValue = typeof spec.context === 'string' ? spec.context.trim() : '';
     const normalizedSessionContext = sessionContextValue.length > 0 ? sessionContextValue : null;
@@ -187,9 +192,15 @@ export class CreateChatsTool extends ChatInvocationTool {
         }
       : await this.createNewSession(agentId, agentConfig);
 
-    if (normalizedSessionContext) {
-      await this.persistSessionContext(sessionPath, provider, normalizedSessionContext);
-    }
+    const visionDefaults = await this.resolveVisionDefaults(provider, agentConfig);
+    await this.persistSessionContext(
+      sessionPath,
+      provider,
+      agentConfig.providerSettings?.chatModel ?? null,
+      normalizedSessionContext,
+      visionDefaults.visionProvider,
+      visionDefaults.visionModel
+    );
 
     const attachments = await this.processAttachments(spec.attachments, sessionPath);
     const prompt = this.buildPrompt(initialText, attachments, normalizedSessionContext);
@@ -253,25 +264,75 @@ export class CreateChatsTool extends ChatInvocationTool {
     };
   }
 
+  private async resolveVisionDefaults(
+    provider: Provider,
+    agentConfig: AgentConfig
+  ): Promise<{ visionProvider: Provider | null; visionModel: string | null }> {
+    try {
+      const settings = await container.resolve(SystemSettingsService).getSettings();
+      const visionProvider =
+        typeof settings.providerSettings?.visionProvider === 'string'
+          ? settings.providerSettings.visionProvider
+          : undefined;
+      const visionModel =
+        typeof settings.providerSettings?.visionModel === 'string'
+          ? settings.providerSettings.visionModel
+          : undefined;
+
+      return {
+        visionProvider: visionProvider ?? provider,
+        visionModel:
+          visionModel ??
+          (agentConfig.providerSettings?.chatModel ?? settings.providerSettings?.chatModel ?? null),
+      };
+    } catch {
+      return {
+        visionProvider: provider,
+        visionModel: agentConfig.providerSettings?.chatModel ?? null,
+      };
+    }
+  }
+
   private async createNewSession(agentId: string, agentConfig: AgentConfig) {
     const newSessionId = this.generateSessionId();
     const newSessionPath = this.ensureSessionDirectory(agentId, newSessionId);
-    await this.persistSessionContext(newSessionPath, agentConfig.provider ?? 'claude', null);
+    const chatProvider = agentConfig.providerSettings?.chatProvider as Provider | undefined;
+    if (!chatProvider) {
+      throw new Error('No chat provider configured for agent');
+    }
+    const visionProvider =
+      agentConfig.providerSettings?.visionProvider ??
+      agentConfig.providerSettings?.chatProvider ??
+      chatProvider;
+    const visionModel =
+      agentConfig.providerSettings?.visionModel ?? agentConfig.providerSettings?.chatModel ?? null;
+    await this.persistSessionContext(
+      newSessionPath,
+      chatProvider,
+      agentConfig.providerSettings?.chatModel ?? null,
+      null,
+      visionProvider,
+      visionModel
+    );
     return { sessionId: newSessionId, sessionPath: newSessionPath };
   }
 
   private async persistSessionContext(
     sessionPath: string,
     provider: string,
-    context: string | null
+    model: string | null,
+    context: string | null,
+    visionProvider?: Provider | null,
+    visionModel?: string | null
   ) {
-    if (!context) {
-      return;
-    }
-
     const configPath = path.join(sessionPath, 'session-config.json');
     const payload = {
-      provider,
+      providerSettings: {
+        chatProvider: provider,
+        chatModel: model ?? null,
+        visionProvider: visionProvider ?? null,
+        visionModel: visionModel ?? null,
+      },
       context,
       updatedAt: new Date().toISOString(),
     };

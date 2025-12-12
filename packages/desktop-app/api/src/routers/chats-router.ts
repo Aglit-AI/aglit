@@ -35,6 +35,7 @@ import { JsDebugService } from '../services/core/js-debug-service';
 import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
+import { stripPastedTags } from '../utils/text-utils';
 import { createProviderRequestHandler } from '../services/provider/provider-request-handler';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { transcribeAudio } from '../services/whisper-bridge';
@@ -648,12 +649,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
         } else if (hasPendingApproval) {
           status = 'paused';
         }
+        const sanitizedTitle =
+          stripPastedTags(conv.title || '').trim() ||
+          conv.title ||
+          `Session ${conv.id.split('-').pop()}`;
 
         const summary: ConversationSummary = {
           id: conv.id,
           agentId: conv.agentId,
           agentName: conv.agentName,
-          title: conv.title,
+          title: sanitizedTitle,
           lastActivity: conv.lastActivity,
           messageCount: 0, // Not included in summary mode
           toolExecutionCount: 0, // Not included in summary mode

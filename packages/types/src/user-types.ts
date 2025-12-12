@@ -31,8 +31,6 @@ export type User = {
   subscriptionID?: string;
   planExpirationDate?: number; // Epoch timestamp in milliseconds
   isAutomaticRenewalDisabled?: boolean;
-  // LLM provider preference
-  llmProvider?: 'anthropic' | 'openai';
   // Anywhere access (user-level toggle for Web/Mobile app access to all agents)
   enableAnywhereAccess?: boolean;
   // Virtual machine settings
@@ -65,8 +63,6 @@ export type UpdateUserRequest = {
   subscriptionID?: string;
   planExpirationDate?: number;
   isAutomaticRenewalDisabled?: boolean;
-  // LLM provider preference
-  llmProvider?: 'anthropic' | 'openai';
   // Anywhere access (user-level toggle for Web/Mobile app access to all agents)
   enableAnywhereAccess?: boolean;
   // Virtual machine settings

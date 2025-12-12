@@ -1,9 +1,11 @@
 import { CallToolResult } from '@aglit-ai/types';
 import os from 'os';
+import path from 'path';
 import { container } from 'tsyringe';
 
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { buildDefaultToolReason } from '../../../tool-reason';
+import { PathManager } from '../../../../../utils/path-manager';
 
 const normalizeReason = (reason: string): string | null => {
   if (typeof reason !== 'string') {
@@ -123,14 +125,30 @@ export function formatWorkingDirectoryForDisplay(pathValue?: string): string {
 
   const normalized = pathValue.replace(/\\/g, '/');
   const homeDir = os.homedir().replace(/\\/g, '/');
+  const userDataDir = PathManager.getUserDataPath().replace(/\\/g, '/');
+  const defaultUserDataDir = path.join(os.homedir(), '.aglit-ai').replace(/\\/g, '/');
+
   if (normalized.startsWith(homeDir)) {
     const suffix = normalized.slice(homeDir.length);
     return suffix ? `~${suffix}` : '~';
   }
 
+  // If the path lives under the effective user data dir (which may differ from ~/.aglit-ai),
+  // present it as ~/.aglit-ai for consistency.
+  if (normalized.startsWith(userDataDir)) {
+    const suffix = normalized.slice(userDataDir.length);
+    return suffix ? `~/.aglit-ai${suffix}` : '~/.aglit-ai';
+  }
+
   const aglitIndex = normalized.indexOf('/.aglit-ai/');
   if (aglitIndex >= 0) {
     return `~${normalized.slice(aglitIndex)}`;
+  }
+
+  // Also catch absolute paths that start with the default ~/.aglit-ai even if userDataDir is different
+  if (normalized.startsWith(defaultUserDataDir)) {
+    const suffix = normalized.slice(defaultUserDataDir.length);
+    return suffix ? `~/.aglit-ai${suffix}` : '~/.aglit-ai';
   }
 
   return normalized;

@@ -65,6 +65,10 @@ export type ToolExecutionContext = {
   provider?: Provider;
   /** Model used for this session */
   model?: string;
+  /** Vision-capable provider for this session (e.g., 'gemini', 'claude', 'qwen') */
+  visionProvider?: Provider;
+  /** Vision model to use for this session */
+  visionModel?: string | null;
 };
 
 export interface ToolExecutionParams {

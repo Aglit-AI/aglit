@@ -23,6 +23,7 @@ import { ChatHistoryService } from '../services/chat/chat-history-service.js';
 import { ConversationSearchService } from '../services/chat/conversation-search-service.js';
 import { RemoteAccessService } from '../services/remote/remote-access-service.js';
 import { SystemSettingsService } from '../services/system-settings-service.js';
+import { DesktopAppProfileService } from '../services/profile/desktop-app-profile-service.js';
 import {
   REMOTE_SESSION_COOKIE,
   RemoteSessionService,
@@ -34,6 +35,8 @@ import {
 } from '../services/chat/chat-orchestrator-service.js';
 import { RemoteAccessChatPageService } from './remote-access-chat-page-service.js';
 import type { EncryptedPayloadEnvelope } from '../services/remote/remote-session-service.js';
+import { BrowserProfileService } from '../services/profile/browser-profile-service.js';
+import { TerminalProfileService } from '../services/profile/terminal-profile-service.js';
 
 const AUTH_ROUTE = '/chats/auth';
 const HEADER_REMOTE_SESSION = 'x-aglit-remote-session';
@@ -41,6 +44,7 @@ const HEADER_CLIENT_INSTANCE = 'x-aglit-client-instance';
 const HEADER_DEVICE_LABEL = 'x-aglit-device-label';
 const HEADER_REQUEST_NONCE = 'x-aglit-request-nonce';
 const HEADER_REQUEST_SIGNATURE = 'x-aglit-request-signature';
+const HEADER_SERVER_ENCRYPTION_KEY = 'x-aglit-server-encryption-key';
 const ENCRYPTED_RESPONSE_HEADER = 'x-aglit-encrypted';
 const RESPONSE_ENCRYPTION_FLAG = Symbol('aglitResponseEncryption');
 
@@ -381,7 +385,9 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
 
       // Verify request signature for ALL requests if session has a signing key
       // This ensures both read (GET) and write (POST/PUT/DELETE) operations are protected
-      if (await remoteSessionService.sessionHasSigningKey(session.sessionId)) {
+      const isAuthValidationRequest = req.path === AUTH_ROUTE && req.method === 'GET';
+
+      if ((await remoteSessionService.sessionHasSigningKey(session.sessionId)) && !isAuthValidationRequest) {
         const sigInfo = getSignatureInfo(remoteReq);
 
         if (!sigInfo.nonce || !sigInfo.signature || !sigInfo.source) {
@@ -437,6 +443,13 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         const encryptionContext = await remoteSessionService.getEncryptionContext(
           session.sessionId
         );
+        const serverPublicKey = await remoteSessionService.getServerEncryptionPublicKey(
+          session.sessionId
+        );
+        if (serverPublicKey) {
+          response.setHeader(HEADER_SERVER_ENCRYPTION_KEY, serverPublicKey);
+          ensureExposedHeaders(response, [HEADER_SERVER_ENCRYPTION_KEY, 'X-Aglit-Encrypted']);
+        }
         remoteReq.encryptionKey = encryptionContext.key;
         remoteReq.encryptionKeyAlgorithm = encryptionContext.algorithm;
         wrapResponseEncryption(response, encryptionContext.key, remoteSessionService);
@@ -450,11 +463,24 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
           return;
         }
       } catch (error) {
+        let rotatedKey: string | null = null;
+        try {
+          const repair = await remoteSessionService.repairEncryptionKeys(session.sessionId);
+          if (repair.repaired && repair.serverPublicKey) {
+            rotatedKey = repair.serverPublicKey;
+            response.setHeader(HEADER_SERVER_ENCRYPTION_KEY, repair.serverPublicKey);
+            ensureExposedHeaders(response, [HEADER_SERVER_ENCRYPTION_KEY]);
+          }
+        } catch (repairError) {
+          console.error('❌ [UserChat] Failed to repair encryption keys:', repairError);
+        }
         console.error('❌ [UserChat] Missing encryption keys for session:', error);
         return response.status(401).json({
           authenticated: false,
           requiresTwoFactor: true,
           reason: 'no_encryption_key',
+          serverEncryptionPublicKey: rotatedKey ?? undefined,
+          sessionId: session.sessionId,
         });
       }
 
@@ -484,6 +510,9 @@ export interface RemoteAccessUserChatRouters {
 export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters {
   const staticRouter = Router();
   const apiRouter = Router();
+  const desktopAppProfileService = container.resolve(DesktopAppProfileService);
+  const browserProfileService = container.resolve(BrowserProfileService);
+  const terminalProfileService = container.resolve(TerminalProfileService);
 
   const withMetrics =
     (
@@ -510,6 +539,120 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   };
 
   setActiveSessionsChangeCallback(broadcastActiveSessions);
+
+  // Expose desktop app profiles for remote access (read-only)
+  apiRouter.get(
+    '/desktop-app-profiles',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('GET /desktop-app-profiles', async (_req, res) => {
+      try {
+        const profiles = await desktopAppProfileService.listProfiles();
+        return res.json({ profiles });
+      } catch (error) {
+        console.error('❌ [UserChat] Failed to list desktop app profiles:', error);
+        return res.status(500).json({ error: 'Failed to list desktop app profiles' });
+      }
+    })
+  );
+
+  // Expose terminal profiles (read-only)
+  apiRouter.get(
+    '/terminals/profiles',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('GET /terminals/profiles', async (_req, res) => {
+      try {
+        const profiles = await terminalProfileService.listProfiles();
+        return res.json({ profiles });
+      } catch (error) {
+        console.error('❌ [UserChat] Failed to list terminal profiles:', error);
+        return res.status(500).json({ error: 'Failed to list terminal profiles' });
+      }
+    })
+  );
+
+  apiRouter.get(
+    '/terminals/profiles/:profileId',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('GET /terminals/profiles/:profileId', async (req, res) => {
+      try {
+        const profileId = req.params?.profileId;
+        if (typeof profileId !== 'string' || profileId.trim().length === 0) {
+          return res.status(400).json({ error: 'profileId is required' });
+        }
+        const profile = await terminalProfileService.getProfile(profileId.trim());
+        if (!profile) {
+          return res.status(404).json({ error: 'Terminal profile not found' });
+        }
+        return res.json({ profile });
+      } catch (error) {
+        console.error('❌ [UserChat] Failed to fetch terminal profile:', error);
+        return res.status(500).json({ error: 'Failed to get terminal profile' });
+      }
+    })
+  );
+
+  // Expose browser profiles (read-only)
+  apiRouter.get(
+    '/browser-profiles',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('GET /browser-profiles', async (_req, res) => {
+      try {
+        const profiles = await browserProfileService.listProfiles();
+        return res.json({ profiles });
+      } catch (error) {
+        console.error('❌ [UserChat] Failed to list browser profiles:', error);
+        return res.status(500).json({ error: 'Failed to list browser profiles' });
+      }
+    })
+  );
+
+  apiRouter.get(
+    '/browser-profiles/:profileId',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('GET /browser-profiles/:profileId', async (req, res) => {
+      try {
+        const profileId = req.params?.profileId;
+        if (typeof profileId !== 'string' || profileId.trim().length === 0) {
+          return res.status(400).json({ error: 'profileId is required' });
+        }
+        const profile = await browserProfileService.getProfile(profileId.trim());
+        if (!profile) {
+          return res.status(404).json({ error: 'Browser profile not found' });
+        }
+        return res.json({ profile });
+      } catch (error) {
+        console.error('❌ [UserChat] Failed to fetch browser profile:', error);
+        return res.status(500).json({ error: 'Failed to get browser profile' });
+      }
+    })
+  );
+
+  apiRouter.get(
+    '/desktop-app-profiles/:profileId',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('GET /desktop-app-profiles/:profileId', async (req, res) => {
+      try {
+        const profileId = req.params?.profileId;
+        if (typeof profileId !== 'string' || profileId.trim().length === 0) {
+          return res.status(400).json({ error: 'profileId is required' });
+        }
+        const profile = await desktopAppProfileService.getProfile(profileId.trim());
+        if (!profile) {
+          return res.status(404).json({ error: 'Desktop app profile not found' });
+        }
+        return res.json({ profile });
+      } catch (error) {
+        console.error('❌ [UserChat] Failed to fetch desktop app profile:', error);
+        return res.status(500).json({ error: 'Failed to get desktop app profile' });
+      }
+    })
+  );
 
   apiRouter.post(
     AUTH_ROUTE,
@@ -606,6 +749,13 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             verification.sessionToken,
             host
           );
+          if (verification.session.encryptionServerPublicKey) {
+            response.setHeader(
+              HEADER_SERVER_ENCRYPTION_KEY,
+              verification.session.encryptionServerPublicKey
+            );
+            ensureExposedHeaders(response, [HEADER_SERVER_ENCRYPTION_KEY, 'X-Aglit-Encrypted']);
+          }
 
           return response.json({
             authenticated: true,
@@ -710,6 +860,14 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
         if (session) {
           remoteReq.remoteSession = session;
+          const serverPublicKey = await remoteSessionService.getServerEncryptionPublicKey(
+            session.sessionId
+          );
+
+          if (serverPublicKey) {
+            response.setHeader(HEADER_SERVER_ENCRYPTION_KEY, serverPublicKey);
+            ensureExposedHeaders(response, [HEADER_SERVER_ENCRYPTION_KEY]);
+          }
 
           if (source === 'header' && token) {
             const host = req.get('Host') ?? undefined;
@@ -721,6 +879,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             requiresTwoFactor: false,
             sessionId: session.sessionId,
             challenge: null,
+            serverEncryptionPublicKey: serverPublicKey ?? null,
           });
         }
 
@@ -1405,8 +1564,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           // Only include non-sensitive operational metadata
           const sanitizedSessionContext: SanitizedSessionContext | undefined = sessionContext
             ? {
-                provider: sessionContext.provider,
-                model: sessionContext.model,
+                providerSettings: sessionContext.providerSettings,
                 hasPendingApproval: sessionContext.hasPendingApproval,
                 hasError: sessionContext.hasError,
                 channel: sessionContext.channel,

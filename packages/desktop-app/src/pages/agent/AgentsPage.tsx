@@ -1626,24 +1626,24 @@ export function AgentsPage() {
   const hasLocalAgentPublish = current?.id ? Boolean(localPublishStates[current.id]) : false;
 
   // Enhance session state
-  const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
-  const [enhanceProvider, setEnhanceProvider] = useState<Provider>('claude');
-  const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
-  const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
-  const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
-    null
-  );
-  const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
-  const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
-  const preferredProviderRef = useRef<Provider>('claude');
-  const preferredModelRef = useRef<string | null>(null);
-  const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
-    useState<SessionConversation | null>(null);
+const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
+const [enhanceProvider, setEnhanceProvider] = useState<Provider>('claude');
+const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
+const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
+const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
+  null
+);
+const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
+const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
+const preferredProviderRef = useRef<Provider>('claude');
+const preferredModelRef = useRef<string | undefined>(undefined);
+const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
+  useState<SessionConversation | null>(null);
 
-  const [showLaunchChatDialog, setShowLaunchChatDialog] = useState(false);
-  const [launchSessionAgentId, setLaunchSessionAgentId] = useState<string | null>(null);
-  const [launchProvider, setLaunchProvider] = useState<Provider>('claude');
-  const [launchSessionModel, setLaunchSessionModel] = useState<string | null>(null);
+const [showLaunchChatDialog, setShowLaunchChatDialog] = useState(false);
+const [launchSessionAgentId, setLaunchSessionAgentId] = useState<string | null>(null);
+const [launchProvider, setLaunchProvider] = useState<Provider>('claude');
+const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>(undefined);
   const [launchSessionInitialMessage, setLaunchSessionInitialMessage] = useState('');
   const [launchSessionAutoLaunch, setLaunchSessionAutoLaunch] = useState(false);
   const [launchChatDialogKey, setLaunchChatDialogKey] = useState(0);
@@ -1679,24 +1679,25 @@ export function AgentsPage() {
 
   const fetchPreferredProvider = useCallback(async (): Promise<{
     provider: Provider;
-    model: string | null;
+    model?: string;
   }> => {
     try {
-      const { provider, model } = await fetchProviderSettings();
+      const { chatProvider: provider, chatModel: model } = await fetchProviderSettings();
+      const safeModel = model ?? undefined;
 
       if (preferredProviderRef.current !== provider) {
         preferredProviderRef.current = provider;
         setEnhanceProvider(provider);
       }
 
-      if (preferredModelRef.current !== model) {
-        preferredModelRef.current = model;
-        setEnhanceSessionModel(model);
+      if (preferredModelRef.current !== safeModel) {
+        preferredModelRef.current = safeModel;
+        setEnhanceSessionModel(safeModel);
       }
 
       setSystemDefaultProvider(provider);
 
-      return { provider, model };
+      return { provider, model: safeModel };
     } catch (error) {
       console.error('❌ [AgentsPage] Failed to resolve preferred provider:', error);
       setSystemDefaultProvider(preferredProviderRef.current);
@@ -1829,7 +1830,9 @@ export function AgentsPage() {
     const source = agentConfig ?? current;
     if (source) {
       const normalized = normalizeProviderInput(
-        typeof source.provider === 'string' ? source.provider : undefined
+        typeof source.providerSettings?.chatProvider === 'string'
+          ? source.providerSettings.chatProvider
+          : undefined
       );
       const providerSelection: Provider | 'system' = normalized ?? 'system';
 
@@ -1843,7 +1846,10 @@ export function AgentsPage() {
         examplePhrases: resolvedExamplePhrases,
         assets: sanitizeAgentAssets(source.assets),
         provider: providerSelection,
-        model: typeof source.model === 'string' ? source.model : '',
+        model:
+          typeof source.providerSettings?.chatModel === 'string'
+            ? source.providerSettings.chatModel
+            : '',
       });
       const nextTimeout =
         typeof source.toolTimeoutSeconds === 'number'
@@ -2203,9 +2209,14 @@ export function AgentsPage() {
       assets: sanitizeAgentAssets(agentConfig.assets),
       provider:
         normalizeProviderInput(
-          typeof agentConfig.provider === 'string' ? agentConfig.provider : undefined
+          typeof agentConfig.providerSettings?.chatProvider === 'string'
+            ? agentConfig.providerSettings.chatProvider
+            : undefined
         ) ?? 'system',
-      model: typeof agentConfig.model === 'string' ? agentConfig.model : '',
+      model:
+        typeof agentConfig.providerSettings?.chatModel === 'string'
+          ? agentConfig.providerSettings.chatModel
+          : '',
     });
 
     // Update the agent in the store with the loaded data
@@ -2456,9 +2467,14 @@ export function AgentsPage() {
           assets: sanitizeAgentAssets(current.assets),
           provider:
             normalizeProviderInput(
-              typeof current.provider === 'string' ? current.provider : undefined
+              typeof current.providerSettings?.chatProvider === 'string'
+                ? current.providerSettings.chatProvider
+                : undefined
             ) ?? 'system',
-          model: typeof current.model === 'string' ? current.model : '',
+          model:
+            typeof current.providerSettings?.chatModel === 'string'
+              ? current.providerSettings.chatModel
+              : '',
         });
       }
       setDetailsSaveStatus('idle');
@@ -2520,7 +2536,11 @@ export function AgentsPage() {
       setAgentStartDirectory(current.id, updatedAgent.startDirectory ?? updates.startDirectory);
       setAgentAssets(current.id, persistedAssets);
 
-      const updatedProviderNormalized = normalizeProviderInput(updatedAgent.provider ?? undefined);
+      const updatedProviderNormalized = normalizeProviderInput(
+        typeof updatedAgent.providerSettings?.chatProvider === 'string'
+          ? updatedAgent.providerSettings.chatProvider
+          : undefined
+      );
 
       setDetailsFormData({
         name: updatedAgent.name || updates.name || '',
@@ -2532,7 +2552,10 @@ export function AgentsPage() {
         examplePhrases: persistedExamplePhrases,
         assets: persistedAssets,
         provider: updatedProviderNormalized ?? 'system',
-        model: updatedAgent.model || trimmedModel || '',
+        model:
+          typeof updatedAgent.providerSettings?.chatModel === 'string'
+            ? updatedAgent.providerSettings.chatModel
+            : trimmedModel || '',
       });
 
       // Refresh cached agent data to keep derived state in sync
@@ -2572,9 +2595,14 @@ export function AgentsPage() {
       assets: sanitizeAgentAssets(agentConfig.assets),
       provider:
         normalizeProviderInput(
-          typeof agentConfig.provider === 'string' ? agentConfig.provider : undefined
+          typeof agentConfig.providerSettings?.chatProvider === 'string'
+            ? agentConfig.providerSettings.chatProvider
+            : undefined
         ) ?? 'system',
-      model: typeof agentConfig.model === 'string' ? agentConfig.model : '',
+      model:
+        typeof agentConfig.providerSettings?.chatModel === 'string'
+          ? agentConfig.providerSettings.chatModel
+          : '',
     });
     setDetailsSaveStatus('idle');
   }, [current, agentConfig, resolvedExamplePhrases]);
@@ -2637,10 +2665,11 @@ export function AgentsPage() {
   const handleLaunchAgent = useCallback(
     async (agentId: string, examplePhrase?: AgentExamplePhrase | string) => {
       const agent = agents.find(a => a.id === agentId);
-      const agentProvider = normalizeProviderInput(agent?.provider);
+      const agentProvider = normalizeProviderInput(agent?.providerSettings?.chatProvider);
       const agentModel =
-        typeof agent?.model === 'string' && agent.model.trim().length > 0
-          ? agent.model.trim()
+        typeof agent?.providerSettings?.chatModel === 'string' &&
+        agent.providerSettings.chatModel.trim().length > 0
+          ? agent.providerSettings.chatModel.trim()
           : null;
 
       const phraseObject: AgentExamplePhrase | null =

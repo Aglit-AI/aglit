@@ -507,10 +507,41 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
         return liveStreams.find(s => s.streamId === streamId) ?? null;
       };
 
+      const resolveByWindowId = (windowId?: string): LiveStream | null => {
+        if (!windowId) {
+          return null;
+        }
+        const trimmedWindowId = windowId.trim();
+        if (!trimmedWindowId) {
+          return null;
+        }
+
+        // Look for a stream whose windowId matches (helps when streamId !== windowId)
+        if (storeStreams) {
+          const match = Object.values(storeStreams).find(
+            stream => stream?.windowId === trimmedWindowId
+          );
+          if (match) {
+            return match;
+          }
+        }
+
+        if (resolveStreamById) {
+          const viaResolver = resolveStreamById(trimmedWindowId);
+          if (viaResolver?.windowId === trimmedWindowId) {
+            return viaResolver;
+          }
+        }
+
+        return liveStreams.find(stream => stream.windowId === trimmedWindowId) ?? null;
+      };
+
       // 1. Try proof.streamId (set when AI passes windowId to mark_todo_done)
       if (proof.streamId) {
         const stream = resolveStream(proof.streamId);
         if (stream) return stream;
+        const windowMatch = resolveByWindowId(proof.streamId);
+        if (windowMatch) return windowMatch;
       }
 
       // 2. Try looking up the tool execution from props to get windowId
@@ -523,6 +554,8 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
         if (windowId) {
           const stream = resolveStream(windowId);
           if (stream) return stream;
+          const windowMatch = resolveByWindowId(windowId);
+          if (windowMatch) return windowMatch;
         }
       }
 

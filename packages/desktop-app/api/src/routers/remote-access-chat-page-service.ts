@@ -1,6 +1,6 @@
 import { CookieOptions, Response } from 'express';
 import { container } from 'tsyringe';
-import type { AgentConfig } from '@aglit-ai/types';
+import type { AgentConfig, Provider } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import {
   RemoteAccessService,
@@ -17,6 +17,7 @@ import type {
 } from '../services/remote/remote-access-service.js';
 import { resolveDesktopIndexHtmlPath } from '../utils/dist-path-resolver.js';
 import { SystemSettingsService } from '../services/system-settings-service.js';
+import type { SystemSettings } from '../services/system-settings-service.js';
 
 const MAIN_SERVER_PORT = parseInt(process.env.SERVER_PORT || process.env.PORT || '49117', 10);
 const MAIN_SERVER_URL = `http://127.0.0.1:${MAIN_SERVER_PORT}`;
@@ -130,7 +131,7 @@ const buildSafeAgentBootstrapPayload = (agent: any, fallbackId: string) => {
 
 const applySystemDefaultsToAgent = (
   agent: AgentConfig | null | undefined,
-  systemSettings?: { provider?: unknown; model?: unknown } | null
+  systemSettings?: SystemSettings | null
 ): AgentConfig | null => {
   if (!agent) {
     return agent ?? null;
@@ -144,11 +145,11 @@ const applySystemDefaultsToAgent = (
     return trimmed.length > 0 ? trimmed : null;
   };
 
-  const systemProvider = normalizeSetting(systemSettings?.provider);
-  const systemModel = normalizeSetting(systemSettings?.model);
+  const systemProvider = normalizeSetting(systemSettings?.providerSettings?.chatProvider);
+  const systemModel = normalizeSetting(systemSettings?.providerSettings?.chatModel);
 
-  const currentProvider = normalizeSetting(agent.provider);
-  const currentModel = normalizeSetting(agent.model);
+  const currentProvider = normalizeSetting(agent.providerSettings?.chatProvider);
+  const currentModel = normalizeSetting(agent.providerSettings?.chatModel);
 
   const needsProvider =
     systemProvider && (!currentProvider || currentProvider.toLowerCase() === 'system');
@@ -160,8 +161,11 @@ const applySystemDefaultsToAgent = (
 
   return {
     ...agent,
-    ...(needsProvider ? { provider: systemProvider! } : {}),
-    ...(needsModel ? { model: systemModel! } : {}),
+    providerSettings: {
+      ...(agent.providerSettings ?? {}),
+      ...(needsProvider ? { chatProvider: systemProvider! as Provider } : {}),
+      ...(needsModel ? { chatModel: systemModel! } : {}),
+    },
   };
 };
 

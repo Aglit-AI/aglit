@@ -7,14 +7,19 @@ import {
 import api from '@/hooks/api';
 import { useToastStore } from '@/hooks/useToast';
 import { getAssetPath } from '@/utils/assets';
-import { getDefaultModelForProvider } from '@/utils/providerSettings';
+import {
+  getDefaultModelForProvider,
+  modelSupportsVision,
+  providerSupportsVision,
+  resolveVisionModelRecommendation,
+} from '@/utils/providerSettings';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { ProviderSetupStatus } from '@/utils/setupChecks';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
-import { Provider } from '@aglit-ai/types';
+import { Provider, UpdateUserSettingsRequest, providerDisplayLabel } from '@aglit-ai/types';
 import { ArrowRight, Check, Loader2, ShieldAlert } from 'lucide-react';
 
 import { useProviderSetup } from './useProviderSetup';
@@ -31,17 +36,25 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     status: providerStatus,
     providerSelection,
     providerModelInput,
+    visionProviderSelection,
+    visionProviderModelInput,
     setProviderSelection,
     setProviderModelInput,
+    setVisionProviderSelection,
+    setVisionProviderModelInput,
     setUserModifiedProvider,
     setUserModifiedModel,
+    setUserModifiedVisionProvider,
+    setUserModifiedVisionModel,
     isSaving,
     error: providerStepError,
     setError: setProviderStepError,
     refresh,
     save,
   } = useProviderSetup();
+  const chatProvider = providerStatus?.providerSettings?.chatProvider ?? null;
   const [_isRefreshing, setIsRefreshing] = useState(false);
+  const [isClearing, setIsClearing] = useState(false);
   const { addToast } = useToastStore();
 
   useEffect(() => {
@@ -61,6 +74,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
   const providerComplete = Boolean(
     providerStatus?.providerConfigured && providerStatus?.providerAuthenticated
   );
+  const visionConfigured = Boolean(providerStatus?.visionProviderConfigured);
 
   const handleProviderSelection = (provider: Provider) => {
     const providerChanged = providerSelection !== provider;
@@ -72,12 +86,86 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     setUserModifiedProvider(true);
     setProviderSelection(provider);
     setProviderStepError(null);
+
+    if (
+      providerSupportsVision(provider) &&
+      !visionConfigured &&
+      !visionProviderSelection &&
+      !visionProviderModelInput.trim().length
+    ) {
+      const recommendedVisionModel = resolveVisionModelRecommendation(provider, providerModelInput);
+      setVisionProviderSelection(provider);
+      setVisionProviderModelInput(recommendedVisionModel ?? '');
+      setUserModifiedVisionProvider(true);
+      setUserModifiedVisionModel(true);
+    }
+  };
+
+  const handleClearSelection = async () => {
+    setIsClearing(true);
+    try {
+      if (import.meta.env.DEV) {
+        console.info('[ProviderSetupDialog] Clearing chat + vision provider selection');
+      }
+      setProviderSelection(null);
+      setProviderModelInput('');
+      setVisionProviderSelection(null);
+      setVisionProviderModelInput('');
+      setUserModifiedProvider(false);
+      setUserModifiedModel(false);
+      setUserModifiedVisionProvider(false);
+      setUserModifiedVisionModel(false);
+      setProviderStepError(null);
+
+      await api.call<{ success: boolean }, UpdateUserSettingsRequest>({
+        method: 'PUT',
+        path: '/system/user-settings',
+        body: {
+          providerSettings: {
+            chatProvider: null,
+            chatModel: null,
+            visionProvider: null,
+            visionModel: null,
+          },
+        },
+      });
+      if (import.meta.env.DEV) {
+        console.info('[ProviderSetupDialog] Cleared provider settings via /system/user-settings');
+      }
+      const updated = await refresh();
+      if (typeof window !== 'undefined' && updated) {
+        window.dispatchEvent(
+          new CustomEvent<ProviderSetupStatus>('aglit-provider-setup-updated', {
+            detail: updated,
+          })
+        );
+      }
+    } catch (error) {
+      setProviderStepError('Failed to clear selection. Please try again.');
+      console.warn('⚠️ [ProviderSetup] Clear selection failed:', error);
+    } finally {
+      setIsClearing(false);
+    }
   };
 
   const handleProviderModelChange = (value: string) => {
     setProviderModelInput(value);
     setUserModifiedModel(true);
     setProviderStepError(null);
+
+    if (
+      providerSelection &&
+      providerSupportsVision(providerSelection) &&
+      modelSupportsVision(providerSelection, value) &&
+      !visionConfigured &&
+      !visionProviderSelection
+    ) {
+      const recommendedVisionModel = resolveVisionModelRecommendation(providerSelection, value);
+      setVisionProviderSelection(providerSelection);
+      setVisionProviderModelInput(recommendedVisionModel ?? value);
+      setUserModifiedVisionProvider(true);
+      setUserModifiedVisionModel(true);
+    }
   };
 
   const launchProviderTerminal = useCallback(async () => {
@@ -127,7 +215,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
   }, [providerSelection]);
 
   const providerTerminalElement =
-    providerSelection && providerStatus?.provider ? (
+    providerSelection && chatProvider ? (
       <InteractiveTerminal
         key={`provider-${providerSelection}`}
         title="Provider Login Terminal"
@@ -159,16 +247,18 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
 
   const handleSave = async () => {
     const updated = await save();
-    if (updated?.provider) {
-      const modelLabel = updated.model ? ` and model “${updated.model}”` : '';
+    const updatedProvider = updated?.providerSettings?.chatProvider;
+    const updatedModel = updated?.providerSettings?.chatModel;
+    if (updatedProvider) {
+      const modelLabel = updatedModel ? ` and model “${updatedModel}”` : '';
       addToast(`Provider set to ${providerLabel}${modelLabel}`, 'success');
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent<ProviderSetupStatus>('aglit-provider-setup-updated', {
-            detail: updated,
-          })
-        );
-      }
+    }
+    if (typeof window !== 'undefined' && updated) {
+      window.dispatchEvent(
+        new CustomEvent<ProviderSetupStatus>('aglit-provider-setup-updated', {
+          detail: updated,
+        })
+      );
     }
     onClose();
   };
@@ -178,13 +268,16 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
       <div className="flex flex-col h-[80vh] max-h-[80vh] gap-5">
         <div className="flex flex-col flex-grow rounded-lg border border-blue-400/20 bg-slate-950/60 p-4 min-h-0">
           <ProviderStep
-            status={providerStatus}
-            providerSelection={providerSelection}
-            selectedModel={providerModelInput}
-            onSelectProvider={handleProviderSelection}
-            onModelChange={handleProviderModelChange}
-            terminal={providerTerminalElement}
-            errorMessage={providerStepError}
+            title="Chat AI Provider"
+          description="Select the provider you have API access for and finish the CLI login once prompted."
+          providerComplete={providerComplete}
+          providerSelection={providerSelection}
+          defaultProvider={chatProvider}
+          selectedModel={providerModelInput}
+          onSelectProvider={handleProviderSelection}
+          onModelChange={handleProviderModelChange}
+          terminal={providerTerminalElement}
+          errorMessage={providerStepError}
           />
         </div>
 
@@ -194,21 +287,268 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
               ? 'Provider authentication complete.'
               : 'Select your provider and authenticate via the CLI.'}
           </span>
-          <GradientButton
-            onClick={() => void handleSave()}
-            disabled={isSaving}
-            className="px-6 py-2 text-sm"
-            variant="primary-light"
-          >
-            {isSaving ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <span className="flex items-center gap-2">
-                Save
-                <ArrowRight className="h-4 w-4" />
-              </span>
+          <div className="flex items-center gap-2">
+            {import.meta.env.DEV && (
+              <button
+                type="button"
+                onClick={handleClearSelection}
+                className="rounded-md border border-amber-300/60 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:border-amber-200/80 hover:text-white disabled:opacity-60"
+                disabled={isClearing || isSaving}
+              >
+                Clear selection (Local Dev Only)
+              </button>
             )}
-          </GradientButton>
+            <GradientButton
+              onClick={() => void handleSave()}
+              disabled={isSaving}
+              className="px-6 py-2 text-sm"
+              variant="primary-light"
+            >
+              {isSaving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <span className="flex items-center gap-2">
+                  Save
+                  <ArrowRight className="h-4 w-4" />
+                </span>
+              )}
+            </GradientButton>
+          </div>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProps) {
+  usePerformanceMonitor('VisionProviderSetupDialog');
+  useWhyDidYouUpdate('VisionProviderSetupDialog', { isOpen });
+  const {
+    status: providerStatus,
+    visionProviderSelection,
+    visionProviderModelInput,
+    setVisionProviderSelection,
+    setVisionProviderModelInput,
+    setUserModifiedVisionProvider,
+    setUserModifiedVisionModel,
+    isSaving,
+    error: providerStepError,
+    setError: setProviderStepError,
+    refresh,
+    save,
+  } = useProviderSetup();
+  const chatProvider = providerStatus?.providerSettings?.chatProvider ?? null;
+  const visionProvider = providerStatus?.providerSettings?.visionProvider ?? null;
+  const [_isRefreshing, setIsRefreshing] = useState(false);
+  const [isClearing, setIsClearing] = useState(false);
+  const { addToast } = useToastStore();
+
+  useEffect(() => {
+    if (!isOpen) {
+      setProviderStepError(null);
+      return;
+    }
+
+    setIsRefreshing(true);
+    refresh()
+      .catch(() => {
+        /* handled */
+      })
+      .finally(() => setIsRefreshing(false));
+  }, [isOpen, refresh, setProviderStepError]);
+
+  const providerComplete = Boolean(
+    providerStatus?.visionProviderConfigured && providerStatus?.visionProviderAuthenticated
+  );
+
+  const handleVisionProviderSelection = (provider: Provider) => {
+    setVisionProviderSelection(provider);
+    setUserModifiedVisionProvider(true);
+    setVisionProviderModelInput(
+      resolveVisionModelRecommendation(provider, visionProviderModelInput) ?? ''
+    );
+    setUserModifiedVisionModel(true);
+    setProviderStepError(null);
+  };
+
+  const handleVisionModelChange = (value: string) => {
+    setVisionProviderModelInput(value);
+    setUserModifiedVisionModel(true);
+    setProviderStepError(null);
+  };
+
+  const handleClearSelection = async () => {
+    setIsClearing(true);
+    try {
+      if (import.meta.env.DEV) {
+        console.info('[VisionProviderSetupDialog] Clearing vision provider selection');
+      }
+      setVisionProviderSelection(null);
+      setVisionProviderModelInput('');
+      setUserModifiedVisionProvider(false);
+      setUserModifiedVisionModel(false);
+      setProviderStepError(null);
+
+      await api.call<{ success: boolean }, UpdateUserSettingsRequest>({
+        method: 'PUT',
+        path: '/system/user-settings',
+        body: {
+          providerSettings: {
+            chatProvider: null,
+            chatModel: null,
+            visionProvider: null,
+            visionModel: null,
+          },
+        },
+      });
+      if (import.meta.env.DEV) {
+        console.info('[VisionProviderSetupDialog] Cleared provider settings via /system/user-settings');
+      }
+      const updated = await refresh();
+      if (typeof window !== 'undefined' && updated) {
+        window.dispatchEvent(
+          new CustomEvent<ProviderSetupStatus>('aglit-provider-setup-updated', {
+            detail: updated,
+          })
+        );
+      }
+    } catch (error) {
+      setProviderStepError('Failed to clear selection. Please try again.');
+      console.warn('⚠️ [VisionProviderSetup] Clear selection failed:', error);
+    } finally {
+      setIsClearing(false);
+    }
+  };
+
+  const handleClose = () => {
+    setProviderStepError(null);
+    onClose();
+  };
+
+  const handleSave = async () => {
+    const updated = await save();
+    const updatedVisionProvider = updated?.providerSettings?.visionProvider;
+    const updatedVisionModel = updated?.providerSettings?.visionModel;
+    if (updatedVisionProvider) {
+      const label = providerDisplayLabel(updatedVisionProvider);
+      const modelLabel = updatedVisionModel ? ` and model “${updatedVisionModel}”` : '';
+      addToast(`Vision provider set to ${label}${modelLabel}`, 'success');
+    }
+    if (typeof window !== 'undefined' && updated) {
+      window.dispatchEvent(
+        new CustomEvent<ProviderSetupStatus>('aglit-provider-setup-updated', {
+          detail: updated,
+        })
+      );
+    }
+    onClose();
+  };
+
+  const visionProviderTerminalElement =
+    visionProviderSelection && chatProvider ? (
+      <InteractiveTerminal
+        key={`vision-provider-${visionProviderSelection}`}
+        title="Vision Provider Login Terminal"
+        autoLaunch={isOpen && Boolean(visionProviderSelection)}
+        launchTerminal={async () => {
+          const response = await api.call<{
+            success: boolean;
+            data?: { sessionId: string; streamId: string; windowId?: string };
+            error?: string;
+          }>({
+            method: 'POST',
+            path: '/system/setup/providers/:providerId/login-terminal',
+            params: { providerId: visionProviderSelection },
+          });
+
+          if (!response?.success || !response.data) {
+            throw new Error(response?.error || 'Unable to launch the CLI login. Try again in a moment.');
+          }
+
+          setProviderStepError(null);
+          return {
+            sessionId: response.data.sessionId,
+            streamId: response.data.streamId,
+            terminalSessionId: response.data.windowId ?? response.data.sessionId,
+            agentId: null,
+          };
+        }}
+        metadata={{ privacyMode: 'private' }}
+        inline
+        instructions={
+          <div className="space-y-2">
+            <p>
+              Follow the CLI prompts to authenticate{' '}
+              <span className="font-semibold">
+                {providerDisplayLabel(visionProviderSelection)}
+              </span>
+              . Once the CLI reports success, type{' '}
+              <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code>.
+            </p>
+          </div>
+        }
+        restartLabel="Open CLI"
+        onStatusChange={() => {
+          setTimeout(() => void refresh(), 0);
+        }}
+        onLaunchError={error => setProviderStepError(error.message)}
+        showControls={false}
+        showWrapper={false}
+      />
+    ) : null;
+
+  return (
+    <Dialog isOpen={isOpen} onClose={handleClose} maxWidth="4xl">
+      <div className="flex flex-col h-[80vh] max-h-[80vh] gap-5">
+        <div className="flex flex-col flex-grow rounded-lg border border-blue-400/20 bg-slate-950/60 p-4 min-h-0">
+          <ProviderStep
+            title="Vision AI Provider"
+            description="Choose a provider with image + text support. OpenAI does not support vision."
+            providerComplete={providerComplete}
+            providerSelection={visionProviderSelection}
+            defaultProvider={visionProvider ?? chatProvider ?? null}
+            selectedModel={visionProviderModelInput}
+            onSelectProvider={handleVisionProviderSelection}
+            onModelChange={handleVisionModelChange}
+            terminal={visionProviderTerminalElement}
+            errorMessage={providerStepError}
+            isVisionStep
+          />
+        </div>
+
+        <div className="flex items-center justify-between text-xs text-blue-200/70">
+          <span>
+            {providerComplete
+              ? 'Vision provider authentication complete.'
+              : 'Select your vision provider and authenticate via the CLI.'}
+          </span>
+          <div className="flex items-center gap-2">
+            {import.meta.env.DEV && (
+              <button
+                type="button"
+                onClick={handleClearSelection}
+                className="rounded-md border border-amber-300/60 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:border-amber-200/80 hover:text-white disabled:opacity-60"
+                disabled={isClearing || isSaving}
+              >
+                Clear selection (Local Dev Only)
+              </button>
+            )}
+            <GradientButton
+              onClick={() => void handleSave()}
+              disabled={isSaving}
+              className="px-6 py-2 text-sm"
+              variant="primary-light"
+            >
+              {isSaving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <span className="flex items-center gap-2">
+                  Save
+                  <ArrowRight className="h-4 w-4" />
+                </span>
+              )}
+            </GradientButton>
+          </div>
         </div>
       </div>
     </Dialog>
@@ -216,25 +556,32 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
 }
 
 interface ProviderStepProps {
-  status: ProviderSetupStatus | null;
+  title: string;
+  description: string;
+  providerComplete: boolean;
   providerSelection: Provider | null;
+  defaultProvider: Provider | null;
   selectedModel: string;
   onSelectProvider: (provider: Provider) => void;
   onModelChange: (model: string) => void;
   terminal: ReactNode;
   errorMessage: string | null;
+  isVisionStep?: boolean;
 }
 
 function ProviderStep({
-  status,
+  title,
+  description,
+  providerComplete,
   providerSelection,
+  defaultProvider,
   selectedModel,
   onSelectProvider,
   onModelChange,
   terminal,
   errorMessage,
+  isVisionStep = false,
 }: ProviderStepProps) {
-  const providerComplete = status?.providerConfigured && status.providerAuthenticated;
 
   const [currentPage, setCurrentPage] = useState(0);
 
@@ -258,9 +605,9 @@ function ProviderStep({
       case 'gemini':
         return [
           '',
+          'gemini-2.5-flash',
           'gemini-3.0-pro',
           'gemini-2.5-pro',
-          'gemini-2.5-flash',
           'gemini-2.5-flash-lite',
         ];
       case 'qwen':
@@ -270,52 +617,64 @@ function ProviderStep({
     }
   };
 
-  type ProviderCostTier = 'free' | 'paid';
-  const allProviderCards: Array<{
-    id: Provider;
-    name: string;
-    description: string;
-    image: string;
-    costTier: ProviderCostTier;
-  }> = [
-    {
-      id: 'gemini',
-      name: 'Gemini (Google)',
-      description: 'Free to use with quotas.',
-      image: getAssetPath('google.png'),
-      costTier: 'free',
-    },
-    {
-      id: 'claude',
-      name: 'Claude (Anthropic)',
-      description: 'Requires a subscription.',
-      image: getAssetPath('anthropic.png'),
-      costTier: 'paid',
-    },
-    {
-      id: 'codex',
-      name: 'GPT (OpenAI)',
-      description: 'Requires a subscription.',
-      image: getAssetPath('chat-gpt.png'),
-      costTier: 'paid',
-    },
-    {
-      id: 'qwen',
-      name: 'Qwen (Alibaba)',
-      description: 'Free to use.',
-      image: getAssetPath('qwen.png'),
-      costTier: 'free',
-    },
-  ];
+  const allProviderCards = useMemo(
+    () =>
+      [
+        {
+          id: 'gemini' as Provider,
+          name: 'Gemini (Google)',
+          description: 'Free to use with quotas.',
+          image: getAssetPath('google.png'),
+          costTier: 'free' as const,
+          supportsVision: true,
+        },
+        {
+          id: 'claude' as Provider,
+          name: 'Claude (Anthropic)',
+          description: 'Requires a subscription.',
+          image: getAssetPath('anthropic.png'),
+          costTier: 'paid' as const,
+          supportsVision: true,
+        },
+        {
+          id: 'codex' as Provider,
+          name: 'GPT (OpenAI)',
+          description: 'Requires a subscription.',
+          image: getAssetPath('chat-gpt.png'),
+          costTier: 'paid' as const,
+          supportsVision: false,
+        },
+        {
+          id: 'qwen' as Provider,
+          name: 'Qwen (Alibaba)',
+          description: 'Free to use.',
+          image: getAssetPath('qwen.png'),
+          costTier: 'free' as const,
+          supportsVision: true,
+        },
+      ] satisfies Array<{
+        id: Provider;
+        name: string;
+        description: string;
+        image: string;
+        costTier: 'free' | 'paid';
+        supportsVision: boolean;
+      }>,
+    []
+  );
 
   const providersPerPage = 6;
-  const totalPages = Math.ceil(allProviderCards.length / providersPerPage);
-  const paginatedCards = allProviderCards.slice(
+  const visibleCards = useMemo(
+    () => (isVisionStep ? allProviderCards.filter(card => card.supportsVision) : allProviderCards),
+    [allProviderCards, isVisionStep]
+  );
+  const totalPages = Math.ceil(visibleCards.length / providersPerPage);
+  const paginatedCards = visibleCards.slice(
     currentPage * providersPerPage,
     (currentPage + 1) * providersPerPage
   );
 
-  const activeProvider = providerSelection ?? status?.provider ?? null;
+  const activeProvider = providerSelection ?? (providerComplete ? defaultProvider : null);
 
   useEffect(() => {
     if (activeProvider) {
@@ -329,20 +688,26 @@ function ProviderStep({
     }
   }, [activeProvider, allProviderCards, currentPage, providersPerPage]);
 
-  const availableModelsForActiveProvider = activeProvider ? getAvailableModels(activeProvider) : [''];
+  const availableModelsForActiveProvider = (() => {
+    if (!activeProvider) return [''];
+    const models = getAvailableModels(activeProvider);
+    if (isVisionStep && activeProvider === 'qwen') {
+      return ['', 'vision-model'];
+    }
+    return models;
+  })();
   const modelSuggestions = availableModelsForActiveProvider.filter(model => model.trim().length > 0);
   const modelListId =
     activeProvider && modelSuggestions.length > 0 ? `provider-model-options-${activeProvider}` : undefined;
-  const modelPlaceholder = modelSuggestions[0] || 'default';
+  const defaultModelPlaceholder =
+    getDefaultModelForProvider(activeProvider) || modelSuggestions[0] || 'default';
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
       <header className="flex items-center justify-between">
         <div>
-          <h3 className="text-sm font-semibold text-blue-100">Choose your AI provider</h3>
-          <p className="text-xs text-blue-200/70">
-            Select the provider you have API access for and finish the CLI login once prompted.
-          </p>
+          <h3 className="text-sm font-semibold text-blue-100">{title}</h3>
+          <p className="text-xs text-blue-200/70">{description}</p>
         </div>
         {providerComplete ? (
           <span className="flex items-center gap-1 rounded-full border border-emerald-500/50 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-200">
@@ -410,22 +775,23 @@ function ProviderStep({
             {activeProvider && (
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-blue-100 block">Model name</label>
-                <input
-                  type="text"
+                <select
                   value={selectedModel}
                   onChange={e => onModelChange(e.target.value)}
-                  placeholder={`e.g., ${modelPlaceholder}`}
-                  className="w-full rounded-md border border-blue-400/30 bg-slate-800/60 px-2 py-1.5 text-xs text-blue-100 placeholder-blue-200/50 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
-                  list={modelListId}
-                />
-                {modelListId && (
-                  <datalist id={modelListId}>
-                    {modelSuggestions.map(model => (
-                      <option key={`${modelListId}-${model}`} value={model} />
-                    ))}
-                  </datalist>
-                )}
-                <p className="text-xs text-blue-200/60">Leave blank to use the default model.</p>
+                  className="w-full rounded-md border border-blue-400/30 bg-slate-800/60 px-2 py-1.5 text-xs text-blue-100 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
+                >
+                  <option value="">{`Use default (${defaultModelPlaceholder || 'recommended'})`}</option>
+                  {modelSuggestions.map(model => (
+                    <option key={`${modelListId}-${model}`} value={model}>
+                      {model}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-blue-200/60">
+                  {isVisionStep
+                    ? 'Select an image-capable model.'
+                    : 'Leave blank to use the default model.'}
+                </p>
               </div>
             )}
           </div>

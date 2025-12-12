@@ -113,8 +113,8 @@ export class BugReportService {
           agentName: conversation.agentName,
           sessionId: conversation.id,
           sessionTitle: conversation.title,
-          provider: conversation.sessionContext?.provider,
-          model: conversation.sessionContext?.model,
+          provider: conversation.sessionContext?.providerSettings?.chatProvider,
+          model: conversation.sessionContext?.providerSettings?.chatModel,
         });
       });
     });

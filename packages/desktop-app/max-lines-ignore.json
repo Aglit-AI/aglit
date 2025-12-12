@@ -34,5 +34,6 @@
   "src/pages/containers/ContainersPage.tsx",
   "src/pages/tools/ToolsCategoryPage.tsx",
   "src/pages/RemoteChatPage.tsx",
-  "src/components/Sidebar.tsx"
+  "src/components/Sidebar.tsx",
+  "api/src/services/remote/remote-session-service.ts"
 ]

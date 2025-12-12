@@ -104,6 +104,8 @@ export interface RemoteSessionAuthStatus {
   authenticated: boolean;
   requiresTwoFactor: boolean;
   sessionId?: string | null;
+  sessionToken?: string | null;
+  serverEncryptionPublicKey?: string | null;
   challenge?: {
     challengeId: string;
     deviceLabel: string;

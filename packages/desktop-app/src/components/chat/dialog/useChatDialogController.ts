@@ -427,7 +427,10 @@ export const dedupeToolExecutions = (
 
 export const dedupeSessionToolExecutions = (session: SessionConversation): SessionConversation => {
   const originalExecutions = session.toolExecutions ?? [];
-  const deduped = dedupeToolExecutions(originalExecutions, session.sessionContext?.provider);
+  const deduped = dedupeToolExecutions(
+    originalExecutions,
+    session.sessionContext?.providerSettings?.chatProvider ?? 'unknown'
+  );
   if (
     deduped.length === originalExecutions.length &&
     deduped.every((execution, index) => execution === originalExecutions[index])
@@ -863,7 +866,6 @@ const buildConversationFromEvents = (
 
   const sessionContext: SessionConversation['sessionContext'] = {
     ...context.sessionContext,
-    provider: context.sessionContext?.provider ?? 'claude',
     totalToolCalls: toolExecutions.length,
     hasPendingApproval,
   };
@@ -3657,7 +3659,7 @@ export function useChatDialogController({
       }
 
       const normalizedSessionProvider = normalizeProviderInput(
-        currentSession?.sessionContext?.provider ?? undefined
+        currentSession?.sessionContext?.providerSettings?.chatProvider ?? undefined
       );
       const invocationProvider: Provider = normalizedSessionProvider ?? provider;
 
@@ -3716,16 +3718,42 @@ export function useChatDialogController({
             startTime: new Date(),
             lastActivity: new Date(),
             title: '',
-            messages: [],
-            toolExecutions: [],
-            sessionContext: {
-              provider: invocationProvider,
-              ...(effectiveModel ? { model: effectiveModel } : {}),
+          messages: [],
+          toolExecutions: [],
+          sessionContext: {
+            providerSettings: {
+              chatProvider: invocationProvider,
+              chatModel: effectiveModel ?? undefined,
+              visionProvider: invocationProvider,
+              visionModel: undefined,
             },
-            pausedAction: null,
+          },
+          pausedAction: null,
           };
           sessionIdRef.current = resolvedSessionId;
           setSessionId(resolvedSessionId);
+          if (!sourceSession) {
+            sourceSession = {
+              id: resolvedSessionId,
+              agentId,
+              agentName: resolvedAgent?.name ?? agentId,
+              sessionPath: '',
+              startTime: new Date(),
+              lastActivity: new Date(),
+              title: '',
+              messages: [],
+              toolExecutions: [],
+              pausedAction: null,
+              sessionContext: {
+                providerSettings: {
+                  chatProvider: invocationProvider,
+                  chatModel: effectiveModel ?? undefined,
+                  visionProvider: invocationProvider,
+                  visionModel: undefined,
+                },
+              },
+            };
+          }
           initializeSessionFromConversation(sourceSession);
           // Mark as hydrated immediately to prevent the useEffect from re-fetching
           // and potentially overwriting our optimistic user message with empty data
@@ -3801,11 +3829,15 @@ export function useChatDialogController({
             messages: nextMessages,
             toolExecutions: [],
             pausedAction: null,
-            sessionContext: {
-              provider: invocationProvider,
-              ...(effectiveModel ? { model: effectiveModel } : {}),
+          sessionContext: {
+            providerSettings: {
+              chatProvider: invocationProvider,
+              chatModel: effectiveModel ?? undefined,
+              visionProvider: invocationProvider,
+              visionModel: undefined,
             },
-          };
+          },
+        };
 
       if (userMessageRecord) {
         const existingPending = pendingClientMessagesRef.current[resolvedSessionId] ?? [];

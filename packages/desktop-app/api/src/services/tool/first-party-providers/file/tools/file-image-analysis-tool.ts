@@ -1,8 +1,10 @@
-import { AgentConfig, CallToolResult, Provider } from '@aglit-ai/types';
+import { AgentConfig, CallToolResult, Provider, normalizeProviderInput } from '@aglit-ai/types';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as http from 'http';
+import * as https from 'https';
 
 import { container } from 'tsyringe';
 
@@ -12,12 +14,14 @@ import {
   ChatOrchestratorService,
   ProviderInvocationHandle,
 } from '../../../../chat/chat-orchestrator-service';
+import { readSessionConfig } from '../../../../chat/chat-history-service';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import {
   prepareImageAttachment,
   resolveModelForSession,
 } from '../../common/capture-analysis-helper';
+import { SystemSettingsService } from '../../../../system-settings-service';
 import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
   ensureTerminalSessionForFileOps,
@@ -47,11 +51,11 @@ export class ImageAnalysisTool {
   }
 
   get description(): string {
-    return `Ask the active agent a question about an image by embedding its contents directly into a temporary provider invocation. Large images are automatically compressed to ≤50KB. Pass the image file path plus a query describing what you need to know about the image. Only supports common image formats (JPEG, PNG, GIF, BMP, WebP, etc.).`;
+    return `Ask the active agent a question about an image by embedding its contents directly into a temporary provider invocation. Images are sent at their original resolution (no resizing) so the provider can inspect fine details. Pass the image file path plus a query describing what you need to know about the image. Only supports common image formats (JPEG, PNG, GIF, BMP, WebP, etc.).`;
   }
 
   get shortDescription(): string {
-    return 'Ask a question about an image (auto-compressed to ≤50KB)';
+    return 'Ask a question about an image (no resizing applied)';
   }
 
   get categories(): string[] {
@@ -79,6 +83,19 @@ export class ImageAnalysisTool {
           type: 'string',
           description: 'Question or instructions for the agent when analyzing this image.',
         },
+        provider: {
+          type: 'string',
+          description:
+            'LLM provider to use for analysis. Use "default" to inherit the agent/system default vision provider.',
+          enum: ['default', 'claude', 'gemini', 'qwen', 'codex'],
+          default: 'default',
+        },
+        model: {
+          type: 'string',
+          description:
+            'Model to use for analysis. Use "default" to inherit the default for the selected provider.',
+          default: 'default',
+        },
         windowId: {
           type: 'string',
           description:
@@ -98,6 +115,12 @@ export class ImageAnalysisTool {
     }
     if (typeof args.query !== 'string' || !args.query.trim()) {
       throw new Error('query is required and must be a non-empty string.');
+    }
+    if (args.provider && typeof args.provider !== 'string') {
+      throw new Error('provider must be a string when provided.');
+    }
+    if (args.model && typeof args.model !== 'string') {
+      throw new Error('model must be a string when provided.');
     }
 
     // Check if the file has a valid image extension
@@ -151,23 +174,41 @@ export class ImageAnalysisTool {
         requestedTerminalId
       );
 
-      sessionId = ensuredSessionId;
-      resolvedTerminalId = windowId;
-
       const agentId = context?.agentId?.trim();
       if (!agentId) {
         throw new Error('Agent context is required to analyze files.');
       }
+      sessionId = ensuredSessionId;
+      resolvedTerminalId = windowId;
+      const sessionPath = this.ensureSessionPath(agentId, sessionId);
       const normalizedInputPath = normalizeInputPath(args.file_path);
       if (!normalizedInputPath) {
         throw new Error('file_path cannot be empty after normalization.');
       }
 
-      const resolvedFilePath = resolveAbsoluteFilePath(
+      let resolvedFilePath = resolveAbsoluteFilePath(
         normalizedInputPath,
         terminalService,
         windowId
       );
+
+      if (!fs.existsSync(resolvedFilePath)) {
+        // Try to download remote images when given an http/https URL
+        if (this.looksLikeUrl(normalizedInputPath)) {
+          resolvedFilePath = await this.downloadUrlToSession(
+            normalizedInputPath,
+            sessionPath,
+            'download'
+          );
+        } else {
+          // Fall back to the latest compressed image in session/image-analyze if present
+          const fallback = this.findLatestSessionImage(sessionPath);
+          if (fallback) {
+            resolvedFilePath = fallback;
+          }
+        }
+      }
+
       const displayPath = this.toDisplayPath(resolvedFilePath);
       lastResolvedPath = resolvedFilePath;
       lastDisplayPath = displayPath;
@@ -220,15 +261,70 @@ export class ImageAnalysisTool {
         throw new Error(`Agent '${agentId}' is not registered.`);
       }
 
-      const provider = (agentConfig.provider as Provider | undefined) ?? 'claude';
-      const sessionPath = this.ensureSessionPath(agentId, sessionId);
-      const model = await resolveModelForSession(agentConfig, sessionPath);
+      const sessionConfig = sessionPath ? readSessionConfig(sessionPath) : null;
+      let systemVisionProvider: Provider | null = null;
+      let systemVisionModel: string | null = null;
+      let systemProvider: Provider | null = null;
+      try {
+        const settings = await container.resolve(SystemSettingsService).getSettings();
+        systemProvider = normalizeProviderInput(settings.providerSettings?.chatProvider ?? undefined) ?? null;
+        systemVisionProvider =
+          normalizeProviderInput(settings.providerSettings?.visionProvider ?? undefined) ??
+          systemProvider ??
+          null;
+        systemVisionModel =
+          typeof settings.providerSettings?.visionModel === 'string' &&
+          settings.providerSettings.visionModel.trim().length > 0
+            ? settings.providerSettings.visionModel.trim()
+            : null;
+      } catch {
+        // best effort fallback
+      }
 
-      // Prepare and compress the image to fit within TARGET_IMAGE_BYTES (50KB)
+      const requestedProvider =
+        typeof rawArgs.provider === 'string' && rawArgs.provider.trim().length > 0
+          ? rawArgs.provider.trim()
+          : 'default';
+      const normalizedRequestedProvider =
+        requestedProvider === 'default'
+          ? null
+          : normalizeProviderInput(requestedProvider) ?? null;
+
+      const requestedModel =
+        typeof rawArgs.model === 'string' && rawArgs.model.trim().length > 0
+          ? rawArgs.model.trim()
+          : 'default';
+
+      const contextVisionProvider =
+        (context?.visionProvider as Provider | undefined) ??
+        (sessionConfig?.visionProvider
+          ? normalizeProviderInput(sessionConfig.visionProvider as string) ?? undefined
+          : undefined);
+      const provider =
+        normalizedRequestedProvider ??
+        contextVisionProvider ??
+        systemVisionProvider ??
+        (agentConfig.providerSettings?.visionProvider as Provider | undefined) ??
+        (agentConfig.providerSettings?.chatProvider as Provider | undefined) ??
+        systemProvider ??
+        'claude';
+      const model =
+        requestedModel === 'default' || requestedModel.length === 0
+          ? context?.visionModel ??
+            (typeof sessionConfig?.visionModel === 'string'
+              ? sessionConfig.visionModel
+              : sessionConfig?.visionModel === null
+                ? null
+                : null) ??
+            systemVisionModel ??
+            (await resolveModelForSession(agentConfig, sessionPath))
+          : requestedModel;
+
+      // Prepare the image without resizing or compression so the provider sees full detail
       const preparedImage = await prepareImageAttachment(filePath);
       console.log(
         `[ImageAnalysisTool:${executionId}] Image prepared: original=${formatFileSize(stats.size)}, ` +
-          `compressed=${preparedImage.sizeLabel}, wasResized=${preparedImage.wasResized}, metTarget=${preparedImage.metTarget}`
+          `final=${preparedImage.sizeLabel}`
       );
 
       const mimeType = preparedImage.mimeType;
@@ -241,11 +337,13 @@ export class ImageAnalysisTool {
         isBinary: true, // Always treat as binary since we're using the prepared attachment
         sizeLabel: preparedImage.sizeLabel,
         sizeBytes: preparedImage.sizeBytes,
+        originalWidth: preparedImage.originalWidth,
+        originalHeight: preparedImage.originalHeight,
         textContent: undefined,
         base64Content: preparedImage.base64,
       });
 
-      // Write the compressed image to a temp file for providers that need file paths
+      // Write the original image data to a temp file for providers that need file paths
       const imageAttachmentPath = this.prepareCompressedImageFile(
         preparedImage.base64,
         preparedImage.mimeType,
@@ -368,6 +466,8 @@ export class ImageAnalysisTool {
     isBinary: boolean;
     sizeLabel: string;
     sizeBytes: number;
+    originalWidth?: number;
+    originalHeight?: number;
     textContent?: string;
     base64Content?: string;
   }): string {
@@ -379,13 +479,16 @@ export class ImageAnalysisTool {
     sections.push(`User query:\n${params.query}`);
     sections.push(
       [
-        'Image info:',
-        `• Path: ${params.displayPath}`,
-        `• Size: ${params.sizeLabel} (${params.sizeBytes} bytes)`,
-        params.mimeType ? `• MIME: ${params.mimeType}` : null,
-      ]
-        .filter(Boolean)
-        .join('\n')
+      'Image info:',
+      `• Path: ${params.displayPath}`,
+      `• Size: ${params.sizeLabel} (${params.sizeBytes} bytes)`,
+      params.mimeType ? `• MIME: ${params.mimeType}` : null,
+      params.originalWidth && params.originalHeight
+        ? `• Dimensions: ${params.originalWidth}×${params.originalHeight}`
+        : null,
+    ]
+      .filter(Boolean)
+      .join('\n')
     );
 
     if (params.isBinary) {
@@ -683,6 +786,60 @@ export class ImageAnalysisTool {
       );
       // Fall back to original file
       return originalPath;
+    }
+  }
+
+  private looksLikeUrl(value: string): boolean {
+    return /^https?:\/\//i.test(value.trim());
+  }
+
+  private async downloadUrlToSession(url: string, sessionPath: string, prefix: string): Promise<string> {
+    const parsed = new URL(url);
+    const extFromUrl = path.extname(parsed.pathname) || '.jpg';
+    const fileName = `${Date.now()}-${prefix}${extFromUrl}`;
+    const targetDir = path.join(sessionPath, 'image-analyze');
+    const targetPath = path.join(targetDir, fileName);
+    fs.mkdirSync(targetDir, { recursive: true });
+
+    const client = url.startsWith('https') ? https : http;
+    await new Promise<void>((resolve, reject) => {
+      const req = client.get(url, res => {
+        if (res.statusCode && res.statusCode >= 400) {
+          reject(new Error(`HTTP ${res.statusCode} while downloading image`));
+          res.resume();
+          return;
+        }
+        const stream = fs.createWriteStream(targetPath);
+        res.pipe(stream);
+        stream.on('finish', () => stream.close(() => resolve()));
+        stream.on('error', reject);
+      });
+      req.on('error', reject);
+      req.setTimeout(15000, () => {
+        req.destroy(new Error('Timeout downloading image'));
+      });
+    });
+
+    return targetPath;
+  }
+
+  private findLatestSessionImage(sessionPath: string): string | null {
+    try {
+      const dir = path.join(sessionPath, 'image-analyze');
+      const entries = fs.readdirSync(dir);
+      let latest: { path: string; mtime: number } | null = null;
+      for (const entry of entries) {
+        const full = path.join(dir, entry);
+        const stat = fs.statSync(full);
+        if (stat.isFile()) {
+          if (!latest || stat.mtimeMs > latest.mtime) {
+            latest = { path: full, mtime: stat.mtimeMs };
+          }
+        }
+      }
+      return latest?.path ?? null;
+    } catch {
+      return null;
     }
   }
 }

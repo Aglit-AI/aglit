@@ -55,6 +55,16 @@ import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
 
+type ProfilesResponse = { profiles?: ContainerProfile[] };
+type ProfileMutationResponse = { profile?: ContainerProfile };
+type LaunchProfileResponse = {
+  success: boolean;
+  error?: string;
+  message?: string;
+  session?: { sessionId?: string; windowId?: string; streamId?: string; agentId?: string };
+  stream?: { sessionId?: string; streamId?: string; windowId?: string };
+};
+
 // Container Profile interface extending BaseListItem
 interface ContainerProfile extends BaseListItem {
   isDefault?: boolean;
@@ -313,11 +323,11 @@ export function ContainersPage() {
   const pendingProfileNavigation = useProfileNavigationStore(state => state.pendingRequest);
   const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
   const toast = useToast();
-  const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
-  const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
-  const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
-  const preferredProviderRef = useRef<SessionProvider>('claude');
-  const preferredModelRef = useRef<string | null>(null);
+const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
+const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
+const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
+const preferredProviderRef = useRef<SessionProvider>('claude');
+const preferredModelRef = useRef<string | undefined>(undefined);
   const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
   const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
     null
@@ -519,22 +529,23 @@ export function ContainersPage() {
 
   const fetchPreferredProvider = useCallback(async (): Promise<{
     provider: SessionProvider;
-    model: string | null;
+    model?: string;
   }> => {
     try {
-      const { provider, model } = await fetchProviderSettings();
+      const { chatProvider: provider, chatModel: model } = await fetchProviderSettings();
+      const safeModel = model ?? undefined;
 
       if (preferredProviderRef.current !== provider) {
         preferredProviderRef.current = provider;
         setEnhanceSessionProvider(provider);
       }
 
-      if (preferredModelRef.current !== model) {
-        preferredModelRef.current = model;
-        setEnhanceSessionModel(model);
+      if (preferredModelRef.current !== safeModel) {
+        preferredModelRef.current = safeModel;
+        setEnhanceSessionModel(safeModel);
       }
 
-      return { provider, model };
+      return { provider, model: safeModel };
     } catch (error) {
       console.error('❌ [ContainersPage] Failed to resolve preferred provider:', error);
       return {
@@ -895,8 +906,8 @@ export function ContainersPage() {
   const loadProfiles = useCallback(async () => {
     try {
       setLoading(true);
-      const response = await api.call({ method: 'GET', path: '/terminals/profiles' });
-      const profileList = (response.profiles || []).map(normalizeContainerProfile);
+      const response = await api.call<ProfilesResponse>({ method: 'GET', path: '/terminals/profiles' });
+      const profileList = (response.profiles ?? []).map(normalizeContainerProfile);
       setProfiles(profileList);
 
       // Only clear selection if currently selected profile no longer exists
@@ -931,7 +942,7 @@ export function ContainersPage() {
     };
 
     try {
-      const response = await api.call<{ profile?: ContainerProfile }>({
+      const response = await api.call<ProfileMutationResponse>({
         method: 'POST',
         path: '/terminals/profiles',
         body: {
@@ -965,7 +976,7 @@ export function ContainersPage() {
 
   const createProfileFromDraft = useCallback(async () => {
     const body = creationReviewBody;
-    const response = await api.call<{ profile?: ContainerProfile }>({
+    const response = await api.call<ProfileMutationResponse>({
       method: 'POST',
       path: '/terminals/profiles',
       body,
@@ -1021,7 +1032,7 @@ export function ContainersPage() {
         markProfileLaunching(profileId, true);
 
         // Use the dedicated container profile launch API
-        const response = await api.call({
+        const response = await api.call<LaunchProfileResponse>({
           method: 'POST',
           path: '/terminals/profiles/:profileId/launch',
           params: { profileId },
@@ -1220,7 +1231,7 @@ export function ContainersPage() {
       };
 
       try {
-        const response = await api.call({
+        const response = await api.call<ProfileMutationResponse>({
           method: 'PUT',
           path: `/terminals/profiles/${profileId}`,
           body: {
@@ -1279,7 +1290,7 @@ export function ContainersPage() {
       const metadata = { ...existingMetadata, categories: details.categories };
 
       try {
-        const response = await api.call({
+        const response = await api.call<ProfileMutationResponse>({
           method: 'PUT',
           path: `/terminals/profiles/${profileId}`,
           body: {
@@ -1293,10 +1304,11 @@ export function ContainersPage() {
         });
 
         if (response.profile) {
+          const updated = normalizeContainerProfile(response.profile);
           setProfiles(prev =>
             prev
               .map(profile =>
-                profile.id === profileId ? normalizeContainerProfile(response.profile) : profile
+                profile.id === profileId ? updated : profile
               )
               .sort((a, b) => a.name.localeCompare(b.name))
           );

@@ -19,7 +19,7 @@ export async function resolveProvider(
   requestedProvider: LLMProvider,
   userInformationService: UserInformationService,
   userId: string = 'default-user'
-): Promise<Provider> {
+): Promise<Provider | null> {
   // If not 'default', pass through the explicit provider
   if (requestedProvider !== 'default') {
     console.log(`✅ [ProviderResolver] Using explicit provider: ${requestedProvider}`);
@@ -29,11 +29,11 @@ export async function resolveProvider(
   // Resolve 'default' using user settings
   try {
     const defaultProvider = await userInformationService.getDefaultProvider(userId);
-    console.log(`✅ [ProviderResolver] Resolved 'default' to: ${defaultProvider}`);
-    return defaultProvider;
+    console.log(`✅ [ProviderResolver] Resolved 'default' to: ${defaultProvider ?? 'unset'}`);
+    return defaultProvider ?? null;
   } catch (error) {
     console.error('❌ [ProviderResolver] Failed to resolve default provider:', error);
-    return 'claude';
+    return null;
   }
 }
 
@@ -45,27 +45,13 @@ export async function resolveProvider(
  * @param user - Pre-fetched user object (or null)
  * @returns Resolved provider
  */
-export function resolveProviderSync(requestedProvider: LLMProvider, user: User | null): Provider {
+export function resolveProviderSync(requestedProvider: LLMProvider, user: User | null): Provider | null {
   // If not 'default', pass through
   if (requestedProvider !== 'default') {
     return requestedProvider as Provider;
   }
 
-  // Resolve 'default' using user settings
-  if (!user || !user.llmProvider) {
-    console.log('ℹ️ [ProviderResolver] No user LLM provider set, defaulting to claude');
-    return 'claude';
-  }
-
-  const providerMap: Record<'anthropic' | 'openai' | 'google', Provider> = {
-    anthropic: 'claude',
-    openai: 'codex',
-    google: 'gemini',
-  };
-
-  const resolved = providerMap[user.llmProvider];
-  console.log(
-    `✅ [ProviderResolver] Resolved 'default' to: ${resolved} (from ${user.llmProvider})`
-  );
-  return resolved;
+  // No default without explicit chat provider
+  console.log('ℹ️ [ProviderResolver] No default provider set');
+  return null;
 }

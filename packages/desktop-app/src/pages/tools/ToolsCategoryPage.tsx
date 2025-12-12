@@ -1020,13 +1020,13 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   );
   const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
-  const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
+const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
   const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
   const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
     null
   );
-  const preferredProviderRef = useRef<SessionProvider>('claude');
-  const preferredModelRef = useRef<string | null>(null);
+const preferredProviderRef = useRef<SessionProvider>('claude');
+const preferredModelRef = useRef<string | undefined>(undefined);
   const defaultBuilderContextId = useMemo<RootAgentContextId>(() => {
     if (category === 'builtin') {
       return ROOT_AGENT_CONTEXT_IDS.toolBuilderBrowser;
@@ -1186,22 +1186,23 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
   const fetchPreferredProvider = useCallback(async (): Promise<{
     provider: SessionProvider;
-    model: string | null;
+    model?: string;
   }> => {
     try {
-      const { provider, model } = await fetchProviderSettings();
+      const { chatProvider: provider, chatModel: model } = await fetchProviderSettings();
+      const safeModel = model ?? undefined;
 
       if (preferredProviderRef.current !== provider) {
         preferredProviderRef.current = provider;
         setEnhanceSessionProvider(provider);
       }
 
-      if (preferredModelRef.current !== model) {
-        preferredModelRef.current = model;
-        setEnhanceSessionModel(model);
+      if (preferredModelRef.current !== safeModel) {
+        preferredModelRef.current = safeModel;
+        setEnhanceSessionModel(safeModel);
       }
 
-      return { provider, model };
+      return { provider, model: safeModel };
     } catch (error) {
       console.error('❌ [ToolsCategoryPage] Failed to resolve preferred provider:', error);
       return {

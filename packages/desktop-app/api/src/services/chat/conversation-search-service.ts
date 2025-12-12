@@ -128,14 +128,18 @@ export class ConversationSearchService {
         score: number;
       }>;
 
-      return results.map(row => ({
-        sessionId: row.session_id,
-        agentId: row.agent_id,
-        title: row.title || `Session ${row.session_id.split('-').pop()}`,
-        snippet: row.snippet,
-        lastActivity: new Date(row.last_activity),
-        score: row.score,
-      }));
+      return results.map(row => {
+        const fallbackTitle = `Session ${row.session_id.split('-').pop()}`;
+        const sanitizedTitle = stripPastedTags(row.title || '').trim() || fallbackTitle;
+        return {
+          sessionId: row.session_id,
+          agentId: row.agent_id,
+          title: sanitizedTitle,
+          snippet: row.snippet,
+          lastActivity: new Date(row.last_activity),
+          score: row.score,
+        };
+      });
     } catch (error) {
       console.error('❌ [ConversationSearchService] Search failed:', error);
       return [];
@@ -264,6 +268,7 @@ export class ConversationSearchService {
 
     // Extract title and last activity
     const { title, lastActivity } = this.extractSessionMetadata(sessionPath, sessionId);
+    const sanitizedTitle = stripPastedTags(title).trim() || title;
 
     // Begin transaction for atomic update
     const transaction = db.transaction(() => {
@@ -284,7 +289,7 @@ export class ConversationSearchService {
         INSERT INTO indexed_sessions (session_id, agent_id, title, last_activity, indexed_at, file_mtime)
         VALUES (?, ?, ?, ?, ?, ?)
       `
-      ).run(sessionId, agentId, title, lastActivity, Date.now(), fileMtime);
+      ).run(sessionId, agentId, sanitizedTitle, lastActivity, Date.now(), fileMtime);
     });
 
     transaction();
@@ -366,7 +371,10 @@ export class ConversationSearchService {
       try {
         const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
         if (config.title && typeof config.title === 'string') {
-          title = config.title;
+          const sanitizedConfigTitle = stripPastedTags(config.title).trim();
+          if (sanitizedConfigTitle) {
+            title = sanitizedConfigTitle;
+          }
         }
       } catch {
         // Ignore parse errors

@@ -11,20 +11,21 @@ import {
   encryptPayloadForSession,
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
+  setServerEncryptionPublicKey,
 } from '../utils/requestEncryption';
 
 // Extend Window interface for stream handling
 declare global {
   interface Window {
-    handleStreamData?: (data: any) => void;
+    handleStreamData?: (data: unknown) => void;
   }
 }
 
 // API request interface for the generic call method
-interface APIRequest {
+interface APIRequest<TBody = unknown> {
   method: string;
   path: string;
-  body?: any;
+  body?: TBody;
   params?: Record<string, string>;
   headers?: Record<string, string>;
   rawResponse?: boolean;
@@ -38,6 +39,10 @@ interface APIRequest {
  * Now uses a single generic call() method instead of individual wrapper methods.
  */
 class UnifiedAPIService {
+  private isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null;
+  }
+
   private hasHeader(headers: Record<string, string>, name: string): boolean {
     const target = name.toLowerCase();
     return Object.keys(headers).some(headerName => headerName.toLowerCase() === target);
@@ -66,7 +71,7 @@ class UnifiedAPIService {
    * Generic method to call IPC endpoint (Electron) or REST endpoint (web)
    * Respects environment mode - no fallback behavior for security
    */
-  async call<T = any>(request: APIRequest): Promise<T> {
+  async call<T = unknown, TBody = unknown>(request: APIRequest<TBody>): Promise<T> {
     // In remote/public chat, suppress agent list fetch spam (simple flag)
     if (
       typeof window !== 'undefined' &&
@@ -74,24 +79,30 @@ class UnifiedAPIService {
       request.method?.toUpperCase() === 'GET' &&
       request.path?.startsWith('/agents')
     ) {
-      const payload: any = { agents: [] };
+      const payload = { agents: [] as never[] };
       return payload as T;
     }
 
     // Use IPC in Electron environment (handle FormData conversion)
     if (this.isElectron() && !request.rawResponse) {
-      const electronAPI = window.electronAPI as any;
+      const electronAPI = window.electronAPI as
+        | { invoke?: (channel: string, payload: APIRequest<unknown>) => Promise<unknown> }
+        | undefined;
       if (!electronAPI?.invoke) {
         throw new Error('Electron IPC not available');
       }
 
       try {
-        let ipcRequest = request;
+        let ipcRequest: APIRequest<unknown> = request as APIRequest<unknown>;
 
         // Convert FormData to base64 for IPC transmission
         if (request.isFormData && request.body instanceof FormData) {
           const formData = request.body;
-          const entries: any = {};
+          const entries: Record<
+            string,
+            | { type: 'file'; data: string; filename: string; mimetype: string }
+            | { type: 'string'; data: string }
+          > = {};
 
           // Extract files and convert to base64
           for (const [key, value] of formData.entries()) {
@@ -116,12 +127,12 @@ class UnifiedAPIService {
 
           ipcRequest = {
             ...request,
-            body: { _formData: entries },
+            body: { _formData: entries } as unknown as TBody,
           };
         }
 
         const result = await electronAPI.invoke('api', ipcRequest);
-        return result;
+        return result as T;
       } catch (ipcError) {
         const isOptionalFeature = this.isOptionalFeature(request.path);
         const is404Error = this.is404Error(ipcError);
@@ -265,6 +276,17 @@ class UnifiedAPIService {
       }
 
       const response = await fetch(this.getApiUrl(resolvedPath), fetchOptions);
+      if (remoteSessionId) {
+        const serverEncryptionKey = response.headers.get('x-aglit-server-encryption-key');
+        if (serverEncryptionKey) {
+          void setServerEncryptionPublicKey(remoteSessionId, serverEncryptionKey).catch(error => {
+            console.warn(
+              `[API] Failed to persist server encryption key for session ${remoteSessionId}:`,
+              error
+            );
+          });
+        }
+      }
 
       if (request.rawResponse) {
         return response as unknown as T;
@@ -274,11 +296,11 @@ class UnifiedAPIService {
       const isJsonResponse = contentType.includes('application/json');
       const isEncryptedResponse = response.headers.get('x-aglit-encrypted') === '1';
       const responseText = await response.text();
-      let parsedBody: any = null;
+      let parsedBody: unknown = null;
 
       if (isJsonResponse) {
         if (responseText.trim().length > 0) {
-          let jsonPayload: any;
+          let jsonPayload: unknown;
           try {
             jsonPayload = JSON.parse(responseText);
           } catch (parseError) {
@@ -311,11 +333,12 @@ class UnifiedAPIService {
         const errorBody = parsedBody;
         let errorMessage: string;
 
-        if (errorBody && typeof errorBody === 'object') {
+        if (this.isRecord(errorBody)) {
+          const errorSection = this.isRecord(errorBody.error) ? errorBody.error : undefined;
           errorMessage =
-            (errorBody as any)?.error?.message ||
-            (errorBody as any)?.error ||
-            (errorBody as any)?.message ||
+            (errorSection?.message as string | undefined) ||
+            (errorBody.error as string | undefined) ||
+            (errorBody.message as string | undefined) ||
             `REST API error: ${response.status} ${response.statusText}`;
         } else if (typeof errorBody === 'string' && errorBody.trim().length > 0) {
           const trimmed = errorBody.trim();
@@ -333,13 +356,11 @@ class UnifiedAPIService {
 
         const error = new Error(errorMessage);
         const hint =
-          errorBody &&
-          typeof errorBody === 'object' &&
-          (errorBody as any).error &&
-          typeof (errorBody as any).error === 'object' &&
-          (errorBody as any).error.data &&
-          typeof (errorBody as any).error.data === 'object'
-            ? ((errorBody as any).error.data as Record<string, unknown>).hint
+          this.isRecord(errorBody) &&
+          this.isRecord(errorBody.error) &&
+          this.isRecord(errorBody.error.data) &&
+          typeof errorBody.error.data.hint === 'string'
+            ? errorBody.error.data.hint
             : undefined;
         if (typeof hint === 'string' && hint.trim().length > 0) {
           (error as any).hint = hint.trim();
@@ -397,19 +418,25 @@ class UnifiedAPIService {
   }
 
   // Special streaming method that needs custom SSE handling
-  async streamChat(chatId: string, requestBody: any, agentId: string): Promise<any> {
+  async streamChat<TResponse = unknown>(
+    chatId: string,
+    requestBody: unknown,
+    agentId: string
+  ): Promise<TResponse> {
     // Try IPC first if available
     if (this.isElectron()) {
       try {
-        const electronAPI = window.electronAPI as any;
-        if (electronAPI.invoke) {
+        const electronAPI = window.electronAPI as
+          | { invoke?: (channel: string, payload: APIRequest<unknown>) => Promise<unknown> }
+          | undefined;
+        if (electronAPI?.invoke) {
           const result = await electronAPI.invoke('api', {
             method: 'POST',
             path: `/agents/${agentId}/send`,
             body: requestBody,
             params: { agentId },
           });
-          return result;
+          return result as TResponse;
         }
       } catch {
         // Fall back to REST
@@ -474,7 +501,7 @@ class UnifiedAPIService {
         } catch {}
       }
 
-      return { success: true };
+      return { success: true } as TResponse;
     } catch (restError) {
       console.error(`❌ [API] streamChat failed via both IPC and REST:`, restError);
       throw restError;

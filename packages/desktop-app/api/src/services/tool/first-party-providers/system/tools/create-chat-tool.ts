@@ -3,6 +3,7 @@ import * as path from 'path';
 
 import { CallToolResult, AgentConfig, Provider } from '@aglit-ai/types';
 
+import { container } from 'tsyringe';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { SessionManager } from '../../../../core/session-manager';
 import {
@@ -14,6 +15,7 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
 import { inferMimeTypeFromPath } from '../../file/file-tool-service';
 import { updateSessionAgentMode } from '../../../../chat/chat-history-service';
+import { SystemSettingsService } from '../../../../system-settings-service';
 
 interface CreateChatArgs {
   initial_text: string;
@@ -142,7 +144,10 @@ export class CreateChatTool extends ChatInvocationTool {
 
     const provider =
       (normalizedArgs.provider as Provider | undefined) ||
-      ((agentConfig.provider as Provider | undefined) ?? 'claude');
+      (agentConfig.providerSettings?.chatProvider as Provider | undefined);
+    if (!provider) {
+      return this.createErrorResult('No chat provider configured. Please set a chat provider first.');
+    }
 
     const sessionContextValue =
       typeof normalizedArgs.context === 'string' ? normalizedArgs.context.trim() : '';
@@ -156,14 +161,22 @@ export class CreateChatTool extends ChatInvocationTool {
         }
       : await this.createNewSession(agentId, agentConfig);
 
-    if (normalizedSessionContext) {
-      await this.persistSessionContext(
-        sessionPath,
-        provider,
-        agentConfig.model ?? null,
-        normalizedSessionContext
-      );
-    }
+    const visionProviderForSession =
+      agentConfig.providerSettings?.visionProvider ??
+      agentConfig.providerSettings?.chatProvider ??
+      provider ??
+      null;
+    const visionModelForSession =
+      agentConfig.providerSettings?.visionModel ?? agentConfig.providerSettings?.chatModel ?? null;
+
+    await this.persistSessionContext(
+      sessionPath,
+      provider,
+      agentConfig.providerSettings?.chatModel ?? null,
+      normalizedSessionContext,
+      visionProviderForSession,
+      visionModelForSession
+    );
 
     if (normalizedArgs.enable_agent_mode === true) {
       await this.enableAgentMode(sessionId, sessionPath);
@@ -218,11 +231,44 @@ export class CreateChatTool extends ChatInvocationTool {
     return { sessionId, sessionPath };
   }
 
+  private async resolveVisionDefaults(
+    provider: Provider,
+    agentConfig: AgentConfig
+  ): Promise<{ visionProvider: Provider | null; visionModel: string | null }> {
+    try {
+      const settings = await container.resolve(SystemSettingsService).getSettings();
+      const visionProvider =
+        typeof settings.providerSettings?.visionProvider === 'string'
+          ? settings.providerSettings.visionProvider
+          : undefined;
+      const visionModel =
+        typeof settings.providerSettings?.visionModel === 'string'
+          ? settings.providerSettings.visionModel
+          : undefined;
+
+      return {
+        visionProvider: visionProvider ?? provider,
+        visionModel:
+          visionModel ??
+          (agentConfig.providerSettings?.chatModel ??
+            settings.providerSettings?.chatModel ??
+            null),
+      };
+    } catch {
+      return {
+        visionProvider: provider,
+        visionModel: agentConfig.providerSettings?.chatModel ?? null,
+      };
+    }
+  }
+
   private async persistSessionContext(
     sessionPath: string,
     provider: Provider,
     model: string | null,
-    context: string | null
+    context: string | null,
+    visionProvider?: Provider | null,
+    visionModel?: string | null
   ): Promise<void> {
     const configPath = path.join(sessionPath, 'session-config.json');
     const timestamp = new Date().toISOString();
@@ -238,11 +284,16 @@ export class CreateChatTool extends ChatInvocationTool {
     }
 
     const nextConfig: Record<string, unknown> = {
-      provider: (existing?.provider as string | undefined) ?? provider,
-      model: (existing?.model as string | undefined) ?? model ?? null,
+      ...(existing ?? {}),
+      providerSettings: {
+        ...(existing?.providerSettings as Record<string, unknown> | undefined),
+        chatProvider: provider,
+        chatModel: model ?? null,
+        visionProvider: visionProvider ?? null,
+        visionModel: visionModel ?? null,
+      },
       createdAt: existing?.createdAt ?? timestamp,
       updatedAt: timestamp,
-      ...(existing ?? {}),
     };
 
     if (context) {
@@ -324,7 +375,7 @@ export class CreateChatTool extends ChatInvocationTool {
           agentId: params.agentId,
           sessionId: params.sessionId,
           query: params.prompt,
-          model: params.agentConfig?.model ?? null,
+          model: params.agentConfig?.providerSettings?.chatModel ?? null,
           suppressUserMessageLog: true,
           recordUserMessage: false,
         });

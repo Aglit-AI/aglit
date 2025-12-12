@@ -45,15 +45,16 @@ export function VersionsTab({ tool }: VersionsTabProps) {
       setLoading(true);
       setError(null);
 
-      const response = await api.call({
+      const response = await api.call<{ versions?: Version[] }>({
         method: 'GET',
         path: `/user/tools/${tool.id}/versions`,
       });
 
-      setVersions(response.versions || []);
-    } catch (err: any) {
+      setVersions(response.versions ?? []);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to load versions';
       console.error('Failed to load versions:', err);
-      setError(err.message || 'Failed to load versions');
+      setError(message);
     } finally {
       setLoading(false);
     }

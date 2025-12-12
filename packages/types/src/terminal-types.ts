@@ -48,23 +48,17 @@ export interface TerminalProfile {
   createdAt: string;
   lastUsed?: string;
   isActive?: boolean;
-  settings?: {
-    securitySettings?: TerminalSecuritySettings;
-    sandbox?: TerminalSandboxSettings;
-    shellPreferences?: {
-      preferredShell?: string; // 'bash', 'zsh', 'sh'
-      promptCustomization?: string;
-      initCommands?: string[]; // Commands to run on session start
+    settings?: {
+      securitySettings?: TerminalSecuritySettings;
+      sandbox?: TerminalSandboxSettings;
+      shellPreferences?: {
+        preferredShell?: string; // 'bash', 'zsh', 'sh'
+        promptCustomization?: string;
+        initCommands?: string[]; // Commands to run on session start
+      };
+      metadata?: TerminalProfileMetadata;
+      [key: string]: any;
     };
-    llmProvider?: {
-      provider: Provider | 'default'; // LLM provider for file analysis and coding
-      model?: string; // Model name (e.g., 'claude-3-sonnet', 'gpt-4')
-      temperature?: number; // Temperature for analysis tasks
-      maxTokens?: number; // Max tokens for responses
-    };
-    metadata?: TerminalProfileMetadata;
-    [key: string]: any;
-  };
   /**
    * Tracks the source if this profile was imported.
    * When present, indicates the profile was imported from an external source.

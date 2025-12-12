@@ -11,6 +11,7 @@ import type {
 } from '@aglit-ai/types';
 
 import { SessionManager } from '../core/session-manager';
+import { stripPastedTags } from '../../utils/text-utils';
 
 interface TodoListFile {
   items: SessionTodoItem[];
@@ -77,9 +78,13 @@ export class SessionTodoService {
       if (!parsed || !Array.isArray(parsed.items)) {
         return { items: [], nextOrder: 0 };
       }
+      const sanitizedItems = parsed.items.map(item => ({
+        ...item,
+        content: stripPastedTags(item.content ?? '').trim(),
+      }));
       return {
-        items: parsed.items,
-        nextOrder: parsed.nextOrder ?? parsed.items.length,
+        items: sanitizedItems,
+        nextOrder: parsed.nextOrder ?? sanitizedItems.length,
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -141,7 +146,7 @@ export class SessionTodoService {
     const addedItems: SessionTodoItem[] = [];
 
     for (const content of contents) {
-      const trimmed = content.trim();
+      const trimmed = stripPastedTags(content).trim();
       if (!trimmed) continue;
 
       const item: SessionTodoItem = {
@@ -176,7 +181,7 @@ export class SessionTodoService {
     type: SessionTodoItemType,
     metadata?: Record<string, unknown>
   ): Promise<{ item: SessionTodoItem; items: SessionTodoItem[] }> {
-    const trimmed = content.trim();
+    const trimmed = stripPastedTags(content).trim();
     if (!trimmed) {
       throw new Error('Content must be non-empty');
     }
