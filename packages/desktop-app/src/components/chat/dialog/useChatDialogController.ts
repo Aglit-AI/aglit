@@ -2774,6 +2774,52 @@ export function useChatDialogController({
         return;
       }
 
+      if (
+        event.type === 'provider_error' ||
+        event.type === 'provider_quota_exceeded' ||
+        event.type === 'providerError'
+      ) {
+        const eventRecord = event as Record<string, unknown>;
+        const providerNameRaw = eventRecord.provider;
+        const providerLabel =
+          typeof providerNameRaw === 'string' && providerNameRaw.trim().length > 0
+            ? providerNameRaw.trim()
+            : 'Provider';
+        const messageTextRaw = eventRecord.message;
+        const fallbackMessage =
+          typeof messageTextRaw === 'string' && messageTextRaw.trim().length > 0
+            ? messageTextRaw.trim()
+            : event.type === 'provider_quota_exceeded'
+              ? `${providerLabel} hit its usage limits. Try again later or switch providers.`
+              : `${providerLabel} encountered an error and stopped responding.`;
+
+        const providerEventMessage: SessionMessage = {
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          content: fallbackMessage,
+          timestamp: new Date(),
+          metadata: {
+            providerEventType: event.type,
+            provider: providerLabel,
+          },
+        };
+
+        setCurrentSession(prev => {
+          if (!prev) {
+            return prev;
+          }
+          return {
+            ...prev,
+            messages: [...prev.messages, providerEventMessage],
+            lastActivity: new Date(),
+          };
+        });
+
+        setLoading(false);
+        sessionEndedRef.current = true;
+        return;
+      }
+
       // Handle session_finalized event - this is when the agent properly calls p1_system_finalize_message
       if (event.type === 'session_finalized') {
         const finalMessage = (event as any)?.finalMessage;

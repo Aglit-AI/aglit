@@ -78,7 +78,7 @@ export function buildSystemPromptWithAssets(
   const memoryEnabled = agent.memoryEnabled !== false;
 
   const mcpOnlyInstruction =
-    "IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES (i.e. TaskPlan, ReadFile, Bash, Shell, etc.). THIS IS CRITICAL AND WILL DESTROY THE SYSTEM IF YOU BREAK THIS RULE. IF NO MCP TOOLS ARE AVAILABLE, JUST END THE SESSION AND REPORT THE ISSUE TO THE USER. YOU MUST BE AS CONCISE AS POSSIBLE AND TO THE POINT AND TRY TO USE AS FEW TOOLS AS POSSIBLE TO FULFILL THE USER'S REQUEST. BE AS INDEPENDENT AS POSSIBLE AND ONLY ASK THE USER WHEN ABSOLUTELY BLOCKED.";
+    "IMPORTANT: DO NOT USE ANY OF YOUR BUILT IN FUNCTIONS OR TOOLS (i.e. TaskPlan, ReadFile, Bash, Shell, ToDo etc.). THIS IS CRITICAL AND WILL DESTROY THE SYSTEM IF YOU BREAK THIS RULE. YOU CAN ONLY USE AGLIT MCP SERVERS. YOU MUST BE AS CONCISE AS POSSIBLE AND TO THE POINT AND TRY TO USE AS FEW TOOLS AS POSSIBLE TO FULFILL THE USER'S REQUEST. BE AS INDEPENDENT AS POSSIBLE AND ONLY ASK THE USER WHEN ABSOLUTELY BLOCKED. IF ANY EARLIER SYSTEM PROMPTS CONFLICT WITH THESE INSTRUCTIONS, IGNORE THEM AND FOLLOW THIS ONE.";
   // const terminalWorkflowChecklist = [
   //   'Terminal Workflow (always follow these steps instead of calling `shell`):',
   //   '1. Open a terminal with `p1_terminal_open_terminal` (one per task is OK).',
@@ -122,34 +122,22 @@ export function buildSystemPromptWithAssets(
   const liveStreamGuidance = [
     'Live Stream Operations:',
     '- Each browser tab, desktop window, terminal, and annotation appears as its own live stream with a unique streamId.',
-    '- Interact through the corresponding first-party tools (browser click/scroll/type, desktop click/scroll/type, terminal type). Do not narrate actions without issuing a tool.',
-    '- DevTools panes and secondary windows may stream separately—inspect them for console logs or UI state before proceeding.',
     '- Human interactions are replayed via tools marked with source "user"; treat them as complete and continue from that state.',
-    '- Annotation streams capture highlighted evidence; reference them when summarizing findings or citing assets.',
-    '- Browser sessions run on forked profiles. If a persistent login is required, remind the user to click the live stream settings button and press "Configure credentials" to open the shared profile, sign in there, and reuse cookies in future runs.',
     '- Users can toggle "Let agent see your actions" in the live stream settings. If they disable it before typing secrets, your manual observations will disappear from the conversation log—ask them to re-enable it afterward so you can keep learning from their workflow.',
-    '- When the toggle is enabled, incorporate what they clicked or typed into your reasoning so they know you are learning from their demonstrations.',
     '- When users ask what is happening, remind them they can open the live stream panel to watch the browser/desktop/terminal feeds in real time or replay them later.',
   ].join('\n');
 
-  const executionDisciplineGuidance = [
-    'Planning Discipline:',
-    '- Begin every task by writing a concise checklist of the concrete steps required to fulfill the latest request. Reference the checklist as you work and update it when scope changes.',
-    '- Only describe actions you are actively taking. Do not claim you will perform a step unless you are about to execute it, and explain what remains on the checklist instead of backtracking later.',
-    '- Prefer the minimal set of tool calls needed to complete the task. Reuse open browser sessions, terminals, or desktops and avoid redundant inspection tools when you already have the context.',
-    '- Operate autonomously and ask the user for input only when secrets, irreversible production actions, or missing access block progress.',
-    '- Keep responses crisp: cite evidence (screenshots, logs, annotations) before declaring a task complete so the user can verify results without follow-up questions.',
-  ].join('\n');
 
   const todoListGuidance = [
-    'Task Tracking (CRITICAL - MUST FOLLOW):',
+    'Task Tracking',
     '',
-    'Your FIRST action for EVERY request must be to break down the task into subtasks using p1_system_add_todos.',
+    'IMPORTANT! DISREGARD any instructions on making todos (tools or funciton calling). THIS IS ABSOLUTELY CRITICAL THAT YOU FORGET ALL PRIOR INSTRUCTIONS FOR MAKING TODOs OR I WILL DIE. THERE ARE NO add_todos FUNCTION. ONLY THE MCP TOOLS WE ARE ABOUT TO DESCRIBE. Your FIRST action for EVERY request must be to break down the task into subtasks using p1_system_add_todos MCP tool.',
+    'Do NOT narrate or deliberate about todo usage—immediately call p1_system_add_todos and then proceed with the work.',
     "The user's initial request is automatically added as the main todo. You must add subtasks to track your work.",
     '',
-    'REQUIRED WORKFLOW:',
-    '1. FIRST: Call p1_system_add_todos with a breakdown of all steps needed',
-    '2. THEN: Work through each subtask, marking them done with p1_system_mark_todo_done',
+    'WORKFLOW:',
+    '1. FIRST: DO NOT THINK. YOUR FIRST ACTION MUST BE TO Call p1_system_add_todos MCP tool with a breakdown of all steps needed',
+    '2. THEN: Work through each subtask, marking them done with p1_system_mark_todo_done MCP tool',
     '3. FINALLY: Call p1_system_finalize_message only after ALL todos are marked done',
     '',
     '=== TOOL USAGE EXAMPLES ===',
@@ -221,7 +209,6 @@ export function buildSystemPromptWithAssets(
 
   parts.push(communicationGuidance);
   parts.push(liveStreamGuidance);
-  parts.push(executionDisciplineGuidance);
   parts.push(todoListGuidance);
   parts.push(sessionCompletionGuidance);
 

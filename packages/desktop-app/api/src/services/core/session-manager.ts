@@ -93,7 +93,7 @@ export class SessionManager {
 ## Overview
 This folder contains a complete session for agent **${agentId}** with session ID **${sessionId}**.
 
-All browser and terminal interactions are captured in their respective subfolders with full context preservation.
+All browser and terminal interactions are captured in their respective subfolders with full context preservation. Browser captures vary by provider: Playwright sessions include HTML/network assets while desktop-automation sessions only persist the screenshots and metadata returned from tool responses.
 
 ## Session Structure
 
@@ -101,12 +101,13 @@ All browser and terminal interactions are captured in their respective subfolder
 ${sessionPath}/
 ├── claude.md          # This file - Session overview and analysis guide
 ├── agents.md          # Agent configuration and capabilities
-├── browser/           # Browser session data (if browser tools were used)
-│   ├── history/       # Page navigation history with full captures
-│   ├── network-requests/ # HTTP request/response logs
-│   ├── screenshots/   # Page screenshots
-│   ├── console-logs/  # Browser console output
-│   └── profiles/      # Browser profile data
+├── browsers/          # Browser session data (if browser tools were used)
+│   └── <browser-id>/  # Provider-specific capture folder (matches tool windowId)
+│       ├── history/       # Playwright: page navigation history with full captures
+│       ├── network-requests/ # Playwright: HTTP request/response logs
+│       ├── screenshots/   # Playwright: page screenshots
+│       ├── console-logs/  # Playwright: browser console output
+│       └── claude.md      # Playwright: browser-specific analysis guide
 └── terminal/          # Terminal session data (if terminal tools were used)
     ├── metadata.json  # Session metadata
     ├── terminal.json  # Multi-key file (command-history, metadata, terminalBacklog)
@@ -115,6 +116,7 @@ ${sessionPath}/
     ├── terminalBuffer/ # Interactive input/output
     └── README.md      # Terminal-specific analysis guide
 \`\`\`
+Replace \`<browser-id>\` with the folder name found under \`browsers/\` (typically the normalized \`windowId\`). Only Playwright sessions populate the nested capture folders.
 
 ## Data Access via StorageManager
 
@@ -123,8 +125,9 @@ All session data is stored using the StorageManager service with the following n
 **Base Namespace**: \`agents/${agentId}/sessions/${sessionId}\`
 
 ### Browser Data
-- **Namespace**: \`agents/${agentId}/sessions/${sessionId}/browser\`
-- **Access**: Use \`storageManager.list('agents/${agentId}/sessions/${sessionId}/browser')\`
+- **Namespace**: \`agents/${agentId}/sessions/${sessionId}/browsers\`
+- **Access**: Use \`storageManager.list('agents/${agentId}/sessions/${sessionId}/browsers')\`
+- **Note**: Playwright implementations create rich capture folders under \`browsers/<browser-id>/\`. Desktop-automation providers only persist the files referenced in each tool response (screenshots, recordings, etc.).
 
 ### Terminal Data
 - **Namespace**: \`agents/${agentId}/sessions/${sessionId}/terminal\`
@@ -133,15 +136,17 @@ All session data is stored using the StorageManager service with the following n
 ## Common Analysis Tasks
 
 ### 1. Browser Session Analysis
+> The commands below apply to Playwright sessions where \`browsers/<browser-id>/history/\` exists.
+
 \`\`\`bash
-# List all browser history captures
-ls -la browser/history/
+# Replace <browser-id> with the folder name under browsers/
+ls -la browsers/<browser-id>/history/
 
 # Search network requests for specific API calls
-grep -r "api/endpoint" browser/history/*/network-requests/
+grep -r "api/endpoint" browsers/<browser-id>/history/*/network-requests/
 
 # Find console errors
-find browser/history -name "console-logs.json" -exec jq '.[] | select(.type == "error")' {} +
+find browsers/<browser-id>/history -name "console-logs.json" -exec jq '.[] | select(.type == "error")' {} +
 \`\`\`
 
 ### 2. Terminal Session Analysis
@@ -168,7 +173,7 @@ ls -t terminal/logs/ | head -10
 
 1. **Start with \`agents.md\`** - Understand the agent's purpose and capabilities
 2. **Check \`terminal/README.md\`** - If terminal tools were used, get terminal-specific guidance
-3. **Review \`browser/claude.md\`** - If browser tools were used, understand browser session structure
+3. **Review \`browsers/<browser-id>/claude.md\`** - Playwright sessions include per-browser analysis guides
 4. **Explore timestamped data** - Use chronological analysis to understand the session flow
 5. **Search across folders** - Use grep/find to locate specific interactions
 

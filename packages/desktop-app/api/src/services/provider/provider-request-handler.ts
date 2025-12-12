@@ -7,35 +7,32 @@ import type { AgentConfig, Provider } from '@aglit-ai/types';
 
 import type { LiveStreamEventStore } from '../live-stream/live-stream-event-store';
 import type { StreamStateRepository } from '../live-stream/stream-state-repository';
-import type { AdapterInvocationContext } from './adapters/base-adapter';
+import type { AdapterInvocationContext, ProviderEventPayload } from './adapters/base-adapter';
 import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
 
-import { PathManager } from '../../utils/path-manager';
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
 import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-service';
 import type { ToolApprovalService } from '../agent/tool-approval-service';
 import type { ApiKeyService } from '../auth/api-key-service';
-import { appendSessionContext } from '../chat/chat-history-service';
 import { ChatContextBuilder } from '../chat/chat-context-builder';
+import { appendSessionContext } from '../chat/chat-history-service';
 import type { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
 import {
   broadcastToSubscribers,
   emitEventToSession,
   getActiveProviderInvocations,
-  isSessionFinalized,
   ProviderInvocationHandle,
   registerProviderInvocation,
-  setSessionAutoApproveTools,
-  unregisterProviderInvocation,
+  setSessionAutoApproveTools
 } from '../chat/chat-orchestrator-service';
 import type { SessionTodoService } from '../chat/session-todo-service';
 import type { BrowserService } from '../core/browser/browser-automation-service';
-import type { WindowRecordingService } from '../core/window/window-recording-service';
 import type { DesktopService } from '../core/desktop-automation-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { TerminalService } from '../core/terminal/terminal-automation-service';
+import type { WindowRecordingService } from '../core/window/window-recording-service';
 import { SystemSettingsService } from '../system-settings-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -487,10 +484,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let systemPromptForSession = agentConfig
         ? buildSystemPromptWithAssets(agentConfig, memoryText)
         : undefined;
-      systemPromptForSession = chatContextBuilder.appendToolCatalog(
-        systemPromptForSession,
-        toolCatalogSection
-      );
+      // systemPromptForSession = chatContextBuilder.appendToolCatalog(
+      //   systemPromptForSession,
+      //   toolCatalogSection
+      // );
       const agentVersion = agentConfig?.version ?? null;
       void agentVersion; // currently unused in simplified handler
 
@@ -553,6 +550,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       );
 
       const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+
+      const requestImageAttachment: { path: string; mimeType: string } | undefined = undefined;
 
       // Check if conversation history exists
       let hasConversationHistory = false;
@@ -811,6 +810,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             agentConfig,
             workingDirectory: sessionPath,
             toolCatalogSection,
+            imageAttachment: requestImageAttachment,
           })
           .then((invocationHandle: ProviderInvocationHandle) => {
             const adapter = sessionOrchestratorService.getAdapter(effectiveProviderForAgent);
@@ -1107,9 +1107,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               adapterContext.exitSignal = signal;
 
               let assistantResponse: string | undefined;
+              let trimmedAssistantResponse: string | undefined;
+              let providerEventPayload: ProviderEventPayload | undefined;
               try {
                 const processResult = adapter.handleProcessExit?.(adapterContext);
                 assistantResponse = processResult?.assistantResponse;
+                providerEventPayload = providerEventPayload ?? processResult?.providerEvent;
               } catch (adapterError) {
                 console.warn(
                   '⚠️ [ProviderInvocationRouter] Adapter failed during process exit handling:',
@@ -1118,18 +1121,68 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               }
 
               if (assistantResponse && assistantResponse.trim()) {
-                adapterContext.logAssistantMessage(assistantResponse.trim());
+                trimmedAssistantResponse = assistantResponse.trim();
+                adapterContext.logAssistantMessage(trimmedAssistantResponse);
                 appendAssistantOutput(
-                  assistantResponse.endsWith('\n') ? assistantResponse : `${assistantResponse}\n`
+                  trimmedAssistantResponse.endsWith('\n')
+                    ? trimmedAssistantResponse
+                    : `${trimmedAssistantResponse}\n`
                 );
                 safeWrite({
                   type: 'message_added',
                   message: {
                     role: 'assistant',
-                    content: assistantResponse.trim(),
+                    content: trimmedAssistantResponse,
                     timestamp: new Date(),
                   },
                 });
+              }
+
+              if (!success && !providerEventPayload) {
+                const providerLabel =
+                  adapter.displayName || effectiveProviderForAgent?.toString() || 'Provider';
+                const fallbackMessage =
+                  typeof code === 'number'
+                    ? `${providerLabel} exited unexpectedly (code ${code}).`
+                    : `${providerLabel} exited unexpectedly.`;
+                providerEventPayload = {
+                  type: 'provider_error',
+                  message: fallbackMessage,
+                  details: {
+                    exitCode: code,
+                    signal,
+                  },
+                };
+              }
+
+              if (providerEventPayload) {
+                const providerEvent = {
+                  type: providerEventPayload.type,
+                  provider: effectiveProviderForAgent,
+                  message: providerEventPayload.message,
+                  details: providerEventPayload.details,
+                  sessionId: actualSessionId,
+                  agentId,
+                };
+                safeWrite(providerEvent);
+
+                if (!trimmedAssistantResponse && providerEventPayload.message.trim().length > 0) {
+                  const fallbackMessage = providerEventPayload.message.trim();
+                  adapterContext.logAssistantMessage(fallbackMessage, {
+                    metadata: { providerEventType: providerEventPayload.type },
+                  });
+                  appendAssistantOutput(
+                    fallbackMessage.endsWith('\n') ? fallbackMessage : `${fallbackMessage}\n`
+                  );
+                  safeWrite({
+                    type: 'message_added',
+                    message: {
+                      role: 'assistant',
+                      content: fallbackMessage,
+                      timestamp: new Date(),
+                    },
+                  });
+                }
               }
 
               // NOTE: We no longer emit session_stop here. The p1_system_finalize_message tool

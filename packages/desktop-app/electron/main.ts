@@ -539,6 +539,7 @@ import {
   TerminalProfileService,
   TerminalService,
   ToolsProviderService,
+  ToolMetricsService,
   UserInformationService,
   WarmSessionManager,
   WindowRecordingService,
@@ -1840,6 +1841,8 @@ async function initializeServices() {
         container.resolve<WindowRecordingService>(WindowRecordingService);
       container.registerInstance('WindowRecordingService', desktopCapturerService);
       console.log('✅ WindowRecordingService initialized and registered');
+      desktopCapturerService.warmScreenshotWorker();
+      console.log('🔥 Screenshot worker prewarm triggered');
 
       // Initialize and register ApiKeyService (depends on StorageManager)
       const apiKeyService = container.resolve<ApiKeyService>(ApiKeyService);
@@ -1929,6 +1932,7 @@ async function initializeServices() {
         toolApprovalService,
         liveStreamControllerService,
         remoteAccessService,
+        sessionManager,
         systemSettingsService
       );
       await agentManagementService.initializeAsync();
@@ -1988,6 +1992,10 @@ async function initializeServices() {
       container.registerInstance('ToolsProviderService', toolsProviderService);
       agentManagementService.setToolsProviderService(toolsProviderService);
       console.log('✅ ToolsProviderService resolved and registered');
+
+      const toolMetricsService = container.resolve<ToolMetricsService>(ToolMetricsService);
+      container.registerInstance('ToolMetricsService', toolMetricsService);
+      console.log('✅ ToolMetricsService initialized');
 
       const providerProcessManager = container.resolve<ProviderProcessManagerService>(
         ProviderProcessManagerService
@@ -2266,6 +2274,7 @@ async function initializeServices() {
         {
           oauthManager,
           toolsProviderService,
+          toolMetricsService,
         },
         {
           prefix: 'user',

@@ -58,8 +58,16 @@ const USER_DATA_ROOT =
   process.env.AGLIT_USER_DATA_PATH || path.join(os.homedir(), '.aglit-ai');
 
 const BROKEN_ARM_IMAGE_URL =
-  'https://upload.wikimedia.org/wikipedia/commons/e/e5/Communitive_midshaft_humeral_fracture_callus.jpg';
-const TEXT_SNIPPET = ['cat', 'dog', 'cat'].join('\n');
+  'https://upload.wikimedia.org/wikipedia/commons/thumb/f/f5/Communitive_midshaft_humeral_fracture_callus.jpg/500px-Communitive_midshaft_humeral_fracture_callus.jpg';
+const TEXT_SNIPPET_LINES = [
+  'Pet Status Report:',
+  'The cat is red and naps near the heater.',
+  'The dog is blue and guards the yard gate.',
+  'The finch is yellow and sings every morning.',
+  'Reminder: feed the pets at 7am sharp.',
+];
+const TEXT_SNIPPET = TEXT_SNIPPET_LINES.join('\n');
+const MAX_CREATE_CHAT_ATTACHMENT_BYTES = 100 * 1024;
 
 type ToolExecution = {
   id: string;
@@ -306,67 +314,75 @@ function adler32(data: Buffer): number {
   return ((b << 16) | a) >>> 0;
 }
 
-function buildImageAnnotations() {
-  return [
-    {
-      label: 'Upper Highlight',
-      description: 'Top-left quadrant',
-      color: '#f5b342',
-      boundingBox: {
-        topLeft: { x: 20, y: 20 },
-        topRight: { x: 150, y: 20 },
-        bottomRight: { x: 150, y: 120 },
-        bottomLeft: { x: 20, y: 120 },
-      },
-    },
-    {
-      label: 'Lower Accent',
-      description: 'Bottom-right quadrant',
-      color: '#2fd8a7',
-      boundingBox: {
-        topLeft: { x: 200, y: 130 },
-        topRight: { x: 320, y: 130 },
-        bottomRight: { x: 320, y: 210 },
-        bottomLeft: { x: 200, y: 210 },
-      },
-    },
-  ];
-}
+type NormalizedBoundingBox = {
+  topLeft: { x: number; y: number };
+  topRight: { x: number; y: number };
+  bottomRight: { x: number; y: number };
+  bottomLeft: { x: number; y: number };
+};
 
-function buildTextSpans() {
+type AnnotationTarget = {
+  keyword: string;
+  center: { x: number; y: number };
+  maxDistance: number;
+  minWidth: number;
+  minHeight: number;
+};
+
+type TextSpanLineTarget = {
+  labelKeyword: string;
+  startLine: number;
+  endLine: number;
+};
+
+type TextSpanSnippetTarget = {
+  labelKeyword: string;
+  snippet: string;
+  color?: string;
+};
+
+const IMAGE_VALIDATION_TARGETS: AnnotationTarget[] = [
+  {
+    keyword: 'fracture',
+    center: { x: 0.7, y: 0.64 },
+    maxDistance: 0.2,
+    minWidth: 0.08,
+    minHeight: 0.1,
+  },
+  {
+    keyword: 'callus',
+    center: { x: 0.82, y: 0.8 },
+    maxDistance: 0.2,
+    minWidth: 0.08,
+    minHeight: 0.1,
+  },
+];
+
+const TEXT_VALIDATION = {
+  lineSpan: {
+    labelKeyword: 'color',
+    startLine: 2,
+    endLine: 3,
+  } as TextSpanLineTarget,
+  snippetSpan: {
+    labelKeyword: 'dog',
+    snippet: 'dog is blue',
+    color: '#ff55aa',
+  } as TextSpanSnippetTarget,
+};
+
+const buildAnnotationInstructions = (imageAssetPath: string, textAssetPath: string): string => {
   return [
-    {
-      label: 'Invoice Lines',
-      description: 'Order totals extracted from the report',
-      startLine: 2,
-      endLine: 3,
-    },
-    {
-      label: 'Follow Up',
-      snippet: 'needs follow-up with supplier',
-      color: '#ff55aa',
-    },
-  ];
-}
+    'You are verifying the annotate tool. Always inspect the provided assets directly before drawing boxes.',
+    `1) Radiograph: Inspect ${imageAssetPath}. Use a single p1_file_annotate call to highlight the primary fracture line along the humeral shaft and the callus formation around the healing site. Label the boxes “Primary fracture line” (#f5b342) and “Callus formation” (#2fd8a7) and choose absolute pixel coordinates (0–499 for x, 0–784 for y) that tightly cover the real regions—do not reuse canned coordinates.`,
+    `2) Text notes: Open ${textAssetPath}. Run p1_file_annotate again to highlight the lines describing the cat and dog colors (lines 2-3) and explicitly tag the phrase “dog is blue” with color #ff55aa using the “Dog color keyword” label.`,
+    '3) After both tool calls, briefly summarize what you highlighted.',
+  ].join('\n\n');
+};
 
 function generateSessionId(provider: Provider): string {
   const random = Math.random().toString(36).slice(2, 8);
   return `annotate-${provider}-${Date.now().toString(36)}-${random}`;
-}
-
-function buildAnnotationInstructions(
-  imagePayload: Record<string, any>,
-  textPayload: Record<string, any>
-): string {
-  return [
-    'You are a QA specialist validating our file annotation tool. The required session assets already exist on disk at the session-assets URIs provided below.',
-    'Call p1_file_annotate exactly twice using the JSON payloads below. Do not change the asset paths, labels, colors, or bounding boxes/snippets—just copy the payload directly when invoking the tool.',
-    'After both tool calls complete, briefly summarize what you highlighted.',
-    'Image annotation payload:',
-    JSON.stringify(imagePayload, null, 2),
-    'Text annotation payload:',
-    JSON.stringify(textPayload, null, 2),
-  ].join('\n\n');
 }
 
 async function fetchChatMessages(agentId: string, sessionId: string): Promise<ChatMessage[]> {
@@ -391,6 +407,137 @@ function flattenToolExecutions(messages: ChatMessage[]): ToolExecution[] {
     }
   }
   return executions;
+}
+
+function getNormalizedBoundingBox(
+  annotation: any,
+  imageMeta: { imageWidth?: number; imageHeight?: number }
+): NormalizedBoundingBox | null {
+  const normalized = annotation?.normalizedBoundingBox;
+  if (
+    normalized &&
+    normalized.topLeft &&
+    normalized.topRight &&
+    normalized.bottomRight &&
+    normalized.bottomLeft
+  ) {
+    return normalized as NormalizedBoundingBox;
+  }
+  const absolute = annotation?.absoluteBoundingBox;
+  if (
+    absolute &&
+    imageMeta.imageWidth &&
+    imageMeta.imageHeight &&
+    absolute.topLeft &&
+    absolute.topRight &&
+    absolute.bottomRight &&
+    absolute.bottomLeft
+  ) {
+    const { imageWidth, imageHeight } = imageMeta;
+    return {
+      topLeft: {
+        x: absolute.topLeft.x / imageWidth,
+        y: absolute.topLeft.y / imageHeight,
+      },
+      topRight: {
+        x: absolute.topRight.x / imageWidth,
+        y: absolute.topRight.y / imageHeight,
+      },
+      bottomRight: {
+        x: absolute.bottomRight.x / imageWidth,
+        y: absolute.bottomRight.y / imageHeight,
+      },
+      bottomLeft: {
+        x: absolute.bottomLeft.x / imageWidth,
+        y: absolute.bottomLeft.y / imageHeight,
+      },
+    };
+  }
+  return null;
+}
+
+function getBoundingBoxMetrics(boundingBox: NormalizedBoundingBox) {
+  const minX = Math.min(boundingBox.topLeft.x, boundingBox.bottomLeft.x);
+  const maxX = Math.max(boundingBox.topRight.x, boundingBox.bottomRight.x);
+  const minY = Math.min(boundingBox.topLeft.y, boundingBox.topRight.y);
+  const maxY = Math.max(boundingBox.bottomLeft.y, boundingBox.bottomRight.y);
+  const width = Math.max(0, maxX - minX);
+  const height = Math.max(0, maxY - minY);
+  const centerX = minX + width / 2;
+  const centerY = minY + height / 2;
+  return { width, height, centerX, centerY };
+}
+
+function annotationMatchesTarget(
+  annotation: any,
+  target: AnnotationTarget,
+  imageMeta: { imageWidth?: number; imageHeight?: number }
+): boolean {
+  const text = `${annotation?.label ?? ''} ${annotation?.description ?? ''}`.toLowerCase();
+  if (!text.includes(target.keyword)) {
+    return false;
+  }
+  const boundingBox = getNormalizedBoundingBox(annotation, imageMeta);
+  if (!boundingBox) {
+    return false;
+  }
+  const { width, height, centerX, centerY } = getBoundingBoxMetrics(boundingBox);
+  const distance = Math.hypot(centerX - target.center.x, centerY - target.center.y);
+  return (
+    distance <= target.maxDistance &&
+    width >= target.minWidth &&
+    height >= target.minHeight
+  );
+}
+
+function summarizeAnnotation(annotation: any, imageMeta: { imageWidth?: number; imageHeight?: number }): string {
+  const boundingBox = getNormalizedBoundingBox(annotation, imageMeta);
+  if (!boundingBox) {
+    return `${annotation?.label ?? 'unknown'} (no bounding box)`;
+  }
+  const { width, height, centerX, centerY } = getBoundingBoxMetrics(boundingBox);
+  return `${annotation?.label ?? 'unknown'} center=(${centerX.toFixed(2)}, ${centerY.toFixed(
+    2
+  )}) size=(${width.toFixed(2)} x ${height.toFixed(2)})`;
+}
+
+function textSpanMatchesLineTarget(span: any, target: TextSpanLineTarget): boolean {
+  const label = typeof span?.label === 'string' ? span.label.toLowerCase() : '';
+  if (!label.includes(target.labelKeyword.toLowerCase())) {
+    return false;
+  }
+  const startLine = typeof span?.startLine === 'number' ? span.startLine : null;
+  const endLine = typeof span?.endLine === 'number' ? span.endLine : null;
+  if (startLine === null || endLine === null) {
+    return false;
+  }
+  return startLine <= target.startLine && endLine >= target.endLine;
+}
+
+function normalizeColor(value?: string): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  return value.trim().toLowerCase();
+}
+
+function textSpanMatchesSnippetTarget(span: any, target: TextSpanSnippetTarget): boolean {
+  const label = typeof span?.label === 'string' ? span.label.toLowerCase() : '';
+  if (!label.includes(target.labelKeyword.toLowerCase())) {
+    return false;
+  }
+  const snippet = typeof span?.snippet === 'string' ? span.snippet.toLowerCase() : '';
+  if (!snippet.includes(target.snippet.toLowerCase())) {
+    return false;
+  }
+  if (target.color) {
+    const spanColor = normalizeColor(span?.color);
+    const targetColor = normalizeColor(target.color);
+    if (spanColor && targetColor && spanColor !== targetColor) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function hasPendingTools(message: ChatMessage | undefined): boolean {
@@ -451,13 +598,14 @@ function looksLikeProviderIssue(messages: ChatMessage[]): boolean {
   return keywords.some(keyword => combined.includes(keyword));
 }
 
+const TEST_TIMEOUT_MS = 240000;
+
 describe('FileAnnotateTool E2E Tests', () => {
   let serverAvailable = false;
   let agentStatus: Map<Provider, boolean> = new Map();
-  const createdSessionDirs: string[] = [];
 
   beforeAll(async () => {
-    jest.setTimeout(120000);
+    jest.setTimeout(TEST_TIMEOUT_MS);
 
     console.log(`🔍 Checking server at ${SERVER_URL}...`);
     serverAvailable = await checkServerHealth();
@@ -468,16 +616,6 @@ describe('FileAnnotateTool E2E Tests', () => {
 
     agentStatus = await ensureTestAgents();
   }, 60000);
-
-  afterAll(() => {
-    for (const dir of createdSessionDirs) {
-      try {
-        fs.rmSync(dir, { recursive: true, force: true });
-      } catch (error) {
-        console.warn(`⚠️ Failed to clean up ${dir}:`, error);
-      }
-    }
-  });
 
   for (const provider of TARGET_PROVIDERS) {
     it(`should annotate image and text assets for ${provider.toUpperCase()}`, async () => {
@@ -494,28 +632,38 @@ describe('FileAnnotateTool E2E Tests', () => {
       const agentId = getTestAgentId(provider);
       const sessionId = generateSessionId(provider);
       const sessionDir = path.join(USER_DATA_ROOT, 'agents', agentId, 'sessions', sessionId);
-      createdSessionDirs.push(sessionDir);
 
       console.log(`   Session initialized: ${sessionId}`);
       console.log(`   Preparing reference assets for ${provider}...`);
       const imageData = await downloadBrokenArmImage();
-      const imageAssetPath = ensureSessionAsset(agentId, sessionId, ['artifacts', 'annotate.png'], imageData);
-      const textAssetPath = ensureSessionAsset(agentId, sessionId, ['notes', 'keywords.txt'], TEXT_SNIPPET);
+      const imageRelativeSegments = ['artifacts', 'annotate.png'];
+      const textRelativeSegments = ['notes', 'keywords.txt'];
+      const imageAssetPath = ensureSessionAsset(agentId, sessionId, imageRelativeSegments, imageData);
+      const textAssetPath = ensureSessionAsset(agentId, sessionId, textRelativeSegments, TEXT_SNIPPET);
 
-      const imagePayload = {
-        assetPath: imageAssetPath,
-        imageAnnotations: buildImageAnnotations(),
-      };
-      const textPayload = {
-        assetPath: textAssetPath,
-        textSpans: buildTextSpans(),
-      };
-      const instructions = buildAnnotationInstructions(imagePayload, textPayload);
+      const instructions = buildAnnotationInstructions(imageAssetPath, textAssetPath);
+      const chatAttachments: Array<{ path: string; label?: string; mimeType?: string }> = [
+        {
+          path: textRelativeSegments.join('/'),
+          label: 'Annotation keywords',
+        },
+      ];
+      if (imageData.length <= MAX_CREATE_CHAT_ATTACHMENT_BYTES) {
+        chatAttachments.unshift({
+          path: imageRelativeSegments.join('/'),
+          label: 'Radiograph reference',
+          mimeType: 'image/jpeg',
+        });
+      } else {
+        console.warn(
+          `⚠️ Reference image for ${provider} exceeded attachment limit (${imageData.length} bytes) - skipping image attachment.`
+        );
+      }
 
       console.log(`\n🧪 Testing ${provider.toUpperCase()} file annotations via ${agentId}...`);
-      await createChatSession(agentId, sessionId, instructions);
+      await createChatSession(agentId, sessionId, instructions, chatAttachments);
 
-      const { messages, toolExecutions } = await waitForChatCompletion(agentId, sessionId, 120000);
+      const { messages, toolExecutions } = await waitForChatCompletion(agentId, sessionId, TEST_TIMEOUT_MS);
 
       if (!toolExecutions.length) {
         if (looksLikeProviderIssue(messages)) {
@@ -544,13 +692,31 @@ describe('FileAnnotateTool E2E Tests', () => {
       if (!imageExecution) {
         return;
       }
-      expect(imageExecution.arguments?.imageAnnotations).toEqual(imagePayload.imageAnnotations);
+      expect(Array.isArray(imageExecution.arguments?.imageAnnotations)).toBe(true);
+      expect((imageExecution.arguments?.imageAnnotations?.length ?? 0)).toBeGreaterThanOrEqual(2);
       const imageMeta = imageExecution.result?._meta || {};
       const imageAnnotations = imageMeta.imageAnnotations as any[];
       expect(Array.isArray(imageAnnotations)).toBe(true);
       expect(imageAnnotations.length).toBeGreaterThan(0);
       expect(typeof imageMeta.annotatedAssetPath).toBe('string');
       expect(imageMeta.streams?.image).toBeTruthy();
+
+      const annotationSummaries = imageAnnotations.map(annotation =>
+        summarizeAnnotation(annotation, imageMeta)
+      );
+      for (const target of IMAGE_VALIDATION_TARGETS) {
+        const matched = imageAnnotations.some(annotation =>
+          annotationMatchesTarget(annotation, target, imageMeta)
+        );
+        if (!matched) {
+          console.log(
+            `❌ No annotation matched target "${target.keyword}". Received annotations:\n${annotationSummaries
+              .map(summary => ` - ${summary}`)
+              .join('\n')}`
+          );
+        }
+        expect(matched).toBe(true);
+      }
 
       const textExecution = annotateExecutions.find(
         exec => exec.arguments?.assetPath === textAssetPath
@@ -559,29 +725,66 @@ describe('FileAnnotateTool E2E Tests', () => {
       if (!textExecution) {
         return;
       }
-      expect(textExecution.arguments?.textSpans).toEqual(textPayload.textSpans);
+      expect(Array.isArray(textExecution.arguments?.textSpans)).toBe(true);
+      expect((textExecution.arguments?.textSpans?.length ?? 0)).toBeGreaterThan(0);
       const textMeta = textExecution.result?._meta || {};
       const textSpans = textMeta.textSpans as any[];
       expect(Array.isArray(textSpans)).toBe(true);
       expect(textSpans.length).toBeGreaterThan(0);
-      expect(textSpans[0].startLine).toBeGreaterThan(0);
-      expect(typeof textSpans[1].snippet).toBe('string');
       expect(textMeta.streams?.text).toBeTruthy();
-    }, 120000);
+
+      const lineSpanMatched = textSpans.some(span =>
+        textSpanMatchesLineTarget(span, TEXT_VALIDATION.lineSpan)
+      );
+      const snippetSpanMatched = textSpans.some(span =>
+        textSpanMatchesSnippetTarget(span, TEXT_VALIDATION.snippetSpan)
+      );
+
+      if (!lineSpanMatched || !snippetSpanMatched) {
+        console.log(
+          `⚠️ Text spans for ${provider} did not meet expectations:\n${textSpans
+            .map(
+              span =>
+                ` - ${span.label ?? 'unknown'} lines ${span.startLine ?? '?'}-${
+                  span.endLine ?? '?'
+                } snippet=${JSON.stringify(span.snippet ?? '')} color=${span.color ?? 'n/a'}`
+            )
+            .join('\n')}`
+        );
+      }
+
+      expect(lineSpanMatched).toBe(true);
+      expect(snippetSpanMatched).toBe(true);
+    }, TEST_TIMEOUT_MS);
   }
 });
+
+type ChatAttachment = {
+  path: string;
+  label?: string;
+  mimeType?: string;
+};
 
 async function createChatSession(
   agentId: string,
   sessionId: string,
-  initialText: string
+  initialText: string,
+  attachments?: ChatAttachment[]
 ): Promise<string> {
-  const result = await executeToolAPI(agentId, 'p1_system_create_chat', {
+  const payload: Record<string, any> = {
     initial_text: initialText,
     enable_agent_mode: true,
     hidden: true,
     session_id: sessionId,
     __userInitiated: true,
+  };
+
+  if (attachments && attachments.length > 0) {
+    payload.attachments = attachments;
+  }
+
+  const result = await executeToolAPI(agentId, 'p1_system_create_chat', {
+    ...payload,
   });
 
   if (!result.success) {

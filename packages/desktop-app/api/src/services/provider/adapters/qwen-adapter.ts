@@ -850,8 +850,15 @@ export class QwenAdapter implements ProviderAdapter {
       const errorMessage = this.extractErrorMessage(errorPayload);
       if (errorMessage) {
         console.warn(`[QwenAdapter] Emitting stderr error message: ${errorMessage}`);
+        const responseText = `⚠️ Qwen could not finish the request: ${errorMessage}`;
         return {
-          assistantResponse: `⚠️ Qwen could not finish the request: ${errorMessage}`,
+          assistantResponse: responseText,
+          providerEvent: {
+            type: this.looksLikeQuotaError(errorMessage)
+              ? 'provider_quota_exceeded'
+              : 'provider_error',
+            message: responseText,
+          },
         };
       }
     }
@@ -859,8 +866,16 @@ export class QwenAdapter implements ProviderAdapter {
     const stderrFallback = runtime.stderrBuffer.trim();
     if (stderrFallback.length > 0) {
       console.warn('[QwenAdapter] Using stderr fallback message for response');
+      const eventType = this.looksLikeQuotaError(stderrFallback)
+        ? 'provider_quota_exceeded'
+        : 'provider_error';
+      const responseText = `⚠️ Qwen exited without a response: ${stderrFallback}`;
       return {
-        assistantResponse: `⚠️ Qwen exited without a response: ${stderrFallback}`,
+        assistantResponse: responseText,
+        providerEvent: {
+          type: eventType,
+          message: responseText,
+        },
       };
     }
 
@@ -915,5 +930,15 @@ export class QwenAdapter implements ProviderAdapter {
     }
 
     return null;
+  }
+
+  private looksLikeQuotaError(input: string): boolean {
+    const normalized = input.toLowerCase();
+    return (
+      normalized.includes('quota') ||
+      normalized.includes('rate limit') ||
+      normalized.includes('too many requests') ||
+      normalized.includes('exceeded your current quota')
+    );
   }
 }

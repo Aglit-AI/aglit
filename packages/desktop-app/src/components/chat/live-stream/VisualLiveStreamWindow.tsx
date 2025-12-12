@@ -11,7 +11,12 @@ import {
   useState,
 } from 'react';
 
-import type { LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
+import type {
+  ImageHighlightingAnnotation,
+  LiveStream,
+  ToolAnnotation,
+  VisualFrame,
+} from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
 import { Loader2 } from 'lucide-react';
 
@@ -104,6 +109,49 @@ type ResolvedInteractionTarget = {
   target: { x: number; y: number } | null;
   screen: { x: number; y: number } | null;
   coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+};
+
+type AnnotationBox = {
+  topLeft: { x: number; y: number };
+  topRight: { x: number; y: number };
+  bottomLeft: { x: number; y: number };
+  bottomRight: { x: number; y: number };
+  normalized?: boolean;
+};
+
+type ImageAnnotationOverlay = {
+  id: string;
+  label: string;
+  color: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+};
+
+const isImageHighlightingAnnotation = (
+  annotation: ToolAnnotation | null
+): annotation is ImageHighlightingAnnotation => {
+  if (!annotation) {
+    return false;
+  }
+  const candidate = annotation as Partial<ImageHighlightingAnnotation>;
+  return Array.isArray(candidate.imageAnnotations);
+};
+
+const toRgba = (color: string | undefined, alpha: number): string => {
+  const normalized = (color ?? '').trim().replace(/^#/, '');
+  const fallback = `rgba(245, 179, 66, ${alpha})`;
+  const expand = (value: string) =>
+    value.length === 3 ? value.split('').map(char => char + char).join('') : value;
+  const hex = expand(normalized);
+  if (!/^[0-9a-f]{6}$/i.test(hex)) {
+    return fallback;
+  }
+  const r = parseInt(hex.slice(0, 2), 16);
+  const g = parseInt(hex.slice(2, 4), 16);
+  const b = parseInt(hex.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 };
 
 /**
@@ -1090,6 +1138,68 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     ? 'relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col'
     : 'flex flex-col overflow-hidden rounded-2xl bg-slate-950/95 border border-slate-800/70 max-h-[85vh]';
 
+  const imageAnnotationOverlays = useMemo<ImageAnnotationOverlay[]>(() => {
+    if (!isImageHighlightingAnnotation(currentAction)) {
+      return [];
+    }
+    const regions = currentAction.imageAnnotations ?? [];
+    if (!regions.length) {
+      return [];
+    }
+    const { imageWidth, imageHeight, offsetX, offsetY } = annotationLayout;
+    if (!imageWidth || !imageHeight) {
+      return [];
+    }
+    const referenceWidth = frameImageNaturalSize.width || imageWidth;
+    const referenceHeight = frameImageNaturalSize.height || imageHeight;
+    if (!referenceWidth || !referenceHeight) {
+      return [];
+    }
+
+    const toNormalizedRect = (
+      bbox: AnnotationBox | undefined
+    ): { left: number; right: number; top: number; bottom: number } | null => {
+      if (!bbox) {
+        return null;
+      }
+      const leftRaw = Math.min(bbox.topLeft.x, bbox.bottomLeft.x);
+      const rightRaw = Math.max(bbox.topRight.x, bbox.bottomRight.x);
+      const topRaw = Math.min(bbox.topLeft.y, bbox.topRight.y);
+      const bottomRaw = Math.max(bbox.bottomLeft.y, bbox.bottomRight.y);
+      if (bbox.normalized) {
+        return { left: leftRaw, right: rightRaw, top: topRaw, bottom: bottomRaw };
+      }
+      return {
+        left: leftRaw / referenceWidth,
+        right: rightRaw / referenceWidth,
+        top: topRaw / referenceHeight,
+        bottom: bottomRaw / referenceHeight,
+      };
+    };
+
+    return regions.reduce<ImageAnnotationOverlay[]>((overlays, region, index) => {
+      const normalizedRect = toNormalizedRect(region.absoluteBoundingBox);
+      if (!normalizedRect) {
+        return overlays;
+      }
+      const widthNorm = Math.max(0, normalizedRect.right - normalizedRect.left);
+      const heightNorm = Math.max(0, normalizedRect.bottom - normalizedRect.top);
+      if (widthNorm <= 0 || heightNorm <= 0) {
+        return overlays;
+      }
+      overlays.push({
+        id: region.id ?? `image-annotation-${index}`,
+        label: region.label ?? 'Annotation',
+        color: region.color ?? '#f5b342',
+        left: offsetX + normalizedRect.left * imageWidth,
+        top: offsetY + normalizedRect.top * imageHeight,
+        width: widthNorm * imageWidth,
+        height: heightNorm * imageHeight,
+      });
+      return overlays;
+    }, []);
+  }, [annotationLayout, currentAction, frameImageNaturalSize]);
+
   // Compute click indicator position for main image
   const clickIndicator = useMemo(() => {
     if (!hasClickCoordinates(currentAction)) return null;
@@ -1270,6 +1380,46 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   });
                 }}
               />
+              {imageAnnotationOverlays.map(box => {
+                const borderColor = toRgba(box.color, 0.85);
+                const fillColor = toRgba(box.color, 0.22);
+                return (
+                  <div
+                    key={box.id}
+                    className="absolute pointer-events-none z-20"
+                    style={{
+                      left: box.left,
+                      top: box.top,
+                      width: box.width,
+                      height: box.height,
+                    }}
+                  >
+                    <div
+                      className="absolute inset-0 rounded-md border-2"
+                      style={{
+                        borderColor,
+                      }}
+                    >
+                      <div
+                        className="absolute inset-0 rounded-md animate-pulse"
+                        style={{
+                          backgroundColor: fillColor,
+                        }}
+                      />
+                    </div>
+                    <div
+                      className="absolute -top-5 left-0 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
+                      title={box.label}
+                      style={{
+                        backgroundColor: borderColor,
+                        color: '#0f172a',
+                      }}
+                    >
+                      {box.label}
+                    </div>
+                  </div>
+                );
+              })}
               {/* Click location indicator - only show in full variant */}
               {clickIndicator && !isPreview && (
                 <div

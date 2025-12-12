@@ -5,11 +5,13 @@ import {
 } from '../services/tool/local-tools-provider-service';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { OAuthManager } from '../services/tool/auth/oauth-manager';
+import { ToolMetricsService } from '../services/tool/tool-metrics-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface UserToolsRouterDependencies {
   oauthManager: OAuthManager;
   toolsProviderService: ToolsProviderService;
+  toolMetricsService?: ToolMetricsService;
 }
 
 export function createUserToolsRouter(deps: UserToolsRouterDependencies, config: BaseRouterConfig) {
@@ -18,6 +20,8 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
   // Initialize services
   const userToolsService = container.resolve(LocalToolsProviderService);
   const toolsProviderService = deps.toolsProviderService || container.resolve(ToolsProviderService);
+  const toolMetricsService =
+    deps.toolMetricsService || container.resolve<ToolMetricsService>(ToolMetricsService);
 
   // Get all available tools
   const getUserToolsHandler = async (_req: any, res: any) => {
@@ -182,6 +186,16 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
     }
   };
 
+  const getToolMetricsHandler = async (_req: any, res: any) => {
+    try {
+      const metrics = await toolMetricsService.getAllMetrics();
+      res.json({ metrics });
+    } catch (error) {
+      console.error('Get tool metrics error:', error);
+      res.status(500).json({ error: 'Failed to load tool metrics' });
+    }
+  };
+
   // Register unified routes that work for both REST and IPC
   baseRouter.registerRoutes([
     {
@@ -193,6 +207,11 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
       path: '/tools',
       method: 'POST',
       handler: createToolHandler,
+    },
+    {
+      path: '/tools/metrics',
+      method: 'GET',
+      handler: getToolMetricsHandler,
     },
     {
       path: '/tools/:toolId',

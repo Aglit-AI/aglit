@@ -1,7 +1,11 @@
 import { useState, useCallback } from 'react';
 import { Provider } from '@aglit-ai/types';
 import api from '@/hooks/api';
-import { ProviderSetupStatus, fetchProviderSetupStatus } from '@/utils/setupChecks';
+import {
+  ProviderSetupStatus,
+  fetchProviderSetupStatus,
+} from '@/utils/setupChecks';
+import { getDefaultModelForProvider } from '@/utils/providerSettings';
 
 export function useProviderSetup(initial?: ProviderSetupStatus | null) {
   const [status, setStatus] = useState<ProviderSetupStatus | null>(initial ?? null);
@@ -15,16 +19,22 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
+    const previousProvider = providerSelection;
     const next = await fetchProviderSetupStatus();
     setStatus(next);
     if (!userModifiedProvider) {
       setProviderSelection(next.provider ?? null);
     }
     if (!userModifiedModel) {
-      setProviderModelInput(next.model ?? '');
+      const providerChanged =
+        Boolean(previousProvider) && Boolean(next.provider) && previousProvider !== next.provider;
+      const defaultModel = getDefaultModelForProvider(next.provider);
+      setProviderModelInput(
+        providerChanged ? defaultModel ?? '' : next.model ?? defaultModel ?? ''
+      );
     }
     return next;
-  }, [userModifiedProvider, userModifiedModel]);
+  }, [providerSelection, userModifiedProvider, userModifiedModel]);
 
   const save = useCallback(async () => {
     if (!providerSelection) {
@@ -35,12 +45,23 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
     setIsSaving(true);
     try {
       const trimmedModel = providerModelInput.trim();
+      const providerChanged =
+        Boolean(status?.provider) && Boolean(providerSelection) && status?.provider !== providerSelection;
+      const modelUnchangedFromPrevious =
+        trimmedModel.length === 0 ||
+        (status?.model ? status.model.trim() : '') === trimmedModel;
+      const modelToPersist =
+        providerChanged && modelUnchangedFromPrevious
+          ? null
+          : trimmedModel.length > 0
+            ? trimmedModel
+            : null;
       await api.call({
         method: 'PUT',
         path: '/system/user-settings',
         body: {
           llmProvider: providerSelection,
-          model: trimmedModel.length > 0 ? trimmedModel : null,
+          model: modelToPersist,
         },
       });
       setUserModifiedProvider(false);
@@ -55,7 +76,7 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
     } finally {
       setIsSaving(false);
     }
-  }, [providerSelection, providerModelInput, refresh]);
+  }, [providerSelection, providerModelInput, refresh, status]);
 
   return {
     status,

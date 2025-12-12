@@ -1,7 +1,9 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { singleton } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
+
+import type { FileStorageManager } from '../../../core/file-storage-manager';
 
 export interface DownloadState {
   streamId: string;
@@ -11,6 +13,8 @@ export interface DownloadState {
   fileName: string;
   filePath: string;
   url: string;
+  /** Smoothed bytes/sec estimate based on filesize deltas */
+  averageBytesPerSecond?: number;
   error?: string;
   startTime: number;
   /** The expected filename (without .crdownload) */
@@ -19,6 +23,17 @@ export interface DownloadState {
   browserType?: 'chrome' | 'safari' | 'edge' | 'firefox';
   /** Browser window ID where the download was initiated */
   windowId?: string;
+  /** Agent/session identifiers for resolving session storage */
+  agentId: string;
+  sessionId: string;
+  /** Session download directory and stored file path */
+  sessionDownloadsDir: string;
+  sessionFilePath?: string;
+  storedInSession?: boolean;
+  /** Speed sampling */
+  lastSampleBytes?: number;
+  lastSampleTimestamp?: number;
+  expectedSizeSource?: 'head' | 'safari' | 'inline' | 'unknown';
 }
 
 interface RegisterDownloadOptions {
@@ -46,7 +61,9 @@ export class BrowserDownloadManager {
   private activeDownloads = new Map<string, DownloadState>();
   private downloadsDir: string;
 
-  constructor() {
+  constructor(
+    @inject('StorageManager') private readonly storageManager: FileStorageManager
+  ) {
     this.downloadsDir = path.join(os.homedir(), 'Downloads');
   }
 
@@ -62,6 +79,7 @@ export class BrowserDownloadManager {
 
     const expectedFileName = fileName || this.deriveNameFromUrl(url) || 'download';
     const streamId = this.buildStreamId(expectedFileName, url, sessionId);
+    const sessionDownloadsDir = this.getSessionDownloadsDirectory(agentId, sessionId);
 
     const state: DownloadState = {
       streamId,
@@ -75,11 +93,72 @@ export class BrowserDownloadManager {
       expectedFileName,
       browserType,
       windowId,
+      agentId,
+      sessionId,
+      sessionDownloadsDir,
     };
 
     this.activeDownloads.set(streamId, state);
 
     return { streamId, expectedFileName };
+  }
+
+  /**
+   * Prepare a target path inside the session downloads directory.
+   * Returns an absolute path and stores it on the download state.
+   */
+  public prepareSessionFilePath(streamId: string, preferredFileName?: string): string {
+    const state = this.getStateOrThrow(streamId);
+    const baseName =
+      (preferredFileName && preferredFileName.trim().length > 0
+        ? preferredFileName.trim()
+        : state.expectedFileName) || 'download';
+    const targetPath =
+      state.sessionFilePath && this.isPathWithin(state.sessionFilePath, state.sessionDownloadsDir)
+        ? state.sessionFilePath
+        : this.buildUniqueSessionPath(state.sessionDownloadsDir, baseName);
+    state.sessionFilePath = targetPath;
+    return targetPath;
+  }
+
+  /**
+   * Mark a download as completed using a file already saved in the session folder.
+   */
+  public finalizeSessionDownload(
+    streamId: string,
+    storedPath: string,
+    totalBytes: number,
+    fileName?: string
+  ): DownloadState {
+    const state = this.getStateOrThrow(streamId);
+    state.status = 'completed';
+    state.storedInSession = true;
+    state.sessionFilePath = storedPath;
+    state.filePath = storedPath;
+    state.fileName = fileName ?? path.basename(storedPath);
+    state.totalBytesDownloaded = totalBytes;
+    state.totalBytesExpected = totalBytes;
+    this.updateSpeedEstimate(state, totalBytes);
+    return state;
+  }
+
+  /**
+   * Update expected total size if we can determine it (e.g., via HEAD request or Safari plist)
+   */
+  public updateExpectedSize(
+    streamId: string,
+    totalBytes: number,
+    source: DownloadState['expectedSizeSource'] = 'unknown'
+  ): void {
+    if (!Number.isFinite(totalBytes) || totalBytes <= 0) {
+      return;
+    }
+    const state = this.activeDownloads.get(streamId);
+    if (!state) {
+      return;
+    }
+    state.totalBytesExpected = totalBytes;
+    state.expectedSizeSource = source ?? 'unknown';
   }
 
   /**
@@ -92,6 +171,17 @@ export class BrowserDownloadManager {
       return null;
     }
 
+    if (state.storedInSession && state.sessionFilePath && fs.existsSync(state.sessionFilePath)) {
+      const stats = fs.statSync(state.sessionFilePath);
+      state.status = 'completed';
+      state.totalBytesDownloaded = stats.size;
+      state.totalBytesExpected = stats.size;
+      state.filePath = state.sessionFilePath;
+      state.fileName = path.basename(state.sessionFilePath);
+      this.updateSpeedEstimate(state, stats.size);
+      return state;
+    }
+
     // Check various possible file states
     const baseName = state.expectedFileName;
     const possiblePaths = this.getPossibleDownloadPaths(baseName, state.browserType);
@@ -100,11 +190,13 @@ export class BrowserDownloadManager {
     for (const finalPath of possiblePaths.final) {
       if (fs.existsSync(finalPath)) {
         const stats = fs.statSync(finalPath);
+        const sessionPath = this.ensureSessionCopy(state, finalPath);
         state.status = 'completed';
         state.totalBytesDownloaded = stats.size;
         state.totalBytesExpected = stats.size;
-        state.filePath = finalPath;
-        state.fileName = path.basename(finalPath);
+        state.filePath = sessionPath;
+        state.fileName = path.basename(sessionPath);
+        this.updateSpeedEstimate(state, stats.size);
         return state;
       }
     }
@@ -121,10 +213,11 @@ export class BrowserDownloadManager {
         if (inProgressPath.endsWith('.download')) {
           const expectedSize = this.getSafariDownloadExpectedSize(inProgressPath);
           if (expectedSize > 0) {
-            state.totalBytesExpected = expectedSize;
+            this.updateExpectedSize(state.streamId, expectedSize, 'safari');
           }
         }
 
+        this.updateSpeedEstimate(state, stats.size);
         return state;
       }
     }
@@ -141,14 +234,16 @@ export class BrowserDownloadManager {
     // Try to find recently created files matching the pattern
     const recentFile = this.findRecentDownload(baseName, state.startTime);
     if (recentFile) {
-      const stats = fs.statSync(recentFile);
-      state.status = 'completed';
-      state.totalBytesDownloaded = stats.size;
-      state.totalBytesExpected = stats.size;
-      state.filePath = recentFile;
-      state.fileName = path.basename(recentFile);
-      return state;
-    }
+        const stats = fs.statSync(recentFile);
+        const sessionPath = this.ensureSessionCopy(state, recentFile);
+        state.status = 'completed';
+        state.totalBytesDownloaded = stats.size;
+        state.totalBytesExpected = stats.size;
+        state.filePath = sessionPath;
+        state.fileName = path.basename(sessionPath);
+        this.updateSpeedEstimate(state, stats.size);
+        return state;
+      }
 
     // If still nothing found after some time, mark as error
     if (timeSinceStart > 30000) {
@@ -309,5 +404,89 @@ export class BrowserDownloadManager {
       )
     ).toString(36);
     return `download-${safeName}-${hash}`;
+  }
+
+  private getSessionDownloadsDirectory(agentId: string, sessionId: string): string {
+    try {
+      return this.storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', sessionId, 'downloads'],
+        { ensureDirectory: true }
+      );
+    } catch {
+      const fallback = path.join(os.tmpdir(), 'aglit-downloads', agentId, sessionId);
+      fs.mkdirSync(fallback, { recursive: true });
+      return fallback;
+    }
+  }
+
+  private ensureSessionCopy(state: DownloadState, sourcePath: string): string {
+    const normalizedSource = path.resolve(sourcePath);
+    const downloadsDir = state.sessionDownloadsDir;
+    const baseName = path.basename(normalizedSource);
+
+    if (this.isPathWithin(normalizedSource, downloadsDir)) {
+      state.sessionFilePath = normalizedSource;
+      state.storedInSession = true;
+      return normalizedSource;
+    }
+
+    const targetPath =
+      state.sessionFilePath && this.isPathWithin(state.sessionFilePath, downloadsDir)
+        ? state.sessionFilePath
+        : this.buildUniqueSessionPath(downloadsDir, baseName);
+
+    try {
+      fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+      fs.copyFileSync(normalizedSource, targetPath);
+      state.sessionFilePath = targetPath;
+      state.storedInSession = true;
+      return targetPath;
+    } catch (error) {
+      console.warn('⚠️ [BrowserDownloadManager] Failed to copy download to session folder:', error);
+      return normalizedSource;
+    }
+  }
+
+  private isPathWithin(target: string, parent: string): boolean {
+    const normalizedTarget = path.resolve(target);
+    const normalizedParent = path.resolve(parent);
+    return normalizedTarget === normalizedParent || normalizedTarget.startsWith(`${normalizedParent}${path.sep}`);
+  }
+
+  private buildUniqueSessionPath(dir: string, fileName: string): string {
+    const { name, ext } = path.parse(fileName);
+    let candidate = path.join(dir, fileName);
+    let counter = 1;
+    while (fs.existsSync(candidate)) {
+      candidate = path.join(dir, `${name} (${counter})${ext}`);
+      counter += 1;
+    }
+    return candidate;
+  }
+
+  private getStateOrThrow(streamId: string): DownloadState {
+    const state = this.activeDownloads.get(streamId);
+    if (!state) {
+      throw new Error(`Download not found for stream ID: ${streamId}`);
+    }
+    return state;
+  }
+
+  private updateSpeedEstimate(state: DownloadState, currentBytes: number): void {
+    const now = Date.now();
+    if (state.lastSampleBytes !== undefined && state.lastSampleTimestamp) {
+      const deltaBytes = currentBytes - state.lastSampleBytes;
+      const deltaMs = now - state.lastSampleTimestamp;
+      if (deltaBytes >= 0 && deltaMs > 0) {
+        const instantaneous = (deltaBytes * 1000) / deltaMs;
+        const smoothing = 0.4;
+        state.averageBytesPerSecond =
+          typeof state.averageBytesPerSecond === 'number' && Number.isFinite(state.averageBytesPerSecond)
+            ? state.averageBytesPerSecond * (1 - smoothing) + instantaneous * smoothing
+            : instantaneous;
+      }
+    }
+    state.lastSampleBytes = currentBytes;
+    state.lastSampleTimestamp = now;
   }
 }

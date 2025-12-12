@@ -135,6 +135,7 @@ const extractToolIdsFromContent = (content) => {
     /get\s+id\(\)\s*(?::\s*string)?\s*{[^}]*?return\s+['"`]([^'"`]+)['"`]/g,
     /\bid\b\s*:\s*['"`]([^'"`]+)['"`]/g,
     /\btoolId\b\s*=\s*['"`]([^'"`]+)['"`]/g,
+    /\bcase\s+['"`]((?:p1|custom|mcp)_[^'"`]+)['"`]\s*:/g,
   ];
 
   const matches = [];
@@ -178,22 +179,36 @@ const extractToolIds = () => {
 
 const generateToolIdTypes = (toolIds) => {
   const header = '// Auto-generated from tool provider implementations. Do not edit manually.\n';
+  const firstPartyTypeLines = toolIds.map(id => `  | '${id}'`).join('\n');
+  const firstPartyListEntries = toolIds.map(id => `    '${id}',`).join('\n');
   const typeDefinition = `${header}
 /**
  * Strongly-typed tool identifiers extracted from actual tool implementations.
  * This ensures compile-time safety when referencing tool IDs in agent configurations.
  */
-export type ToolId =
-${toolIds.map(id => `  | '${id}'`).join('\n')};
+export type FirstPartyToolId =
+${firstPartyTypeLines};
+export type CustomToolId = \`custom_\${string}\`;
+export type McpToolId = \`mcp_\${string}\`;
+export type ToolId = FirstPartyToolId | CustomToolId | McpToolId;
 
 /**
  * Runtime validation helper
  */
 export function isValidToolId(id: string): id is ToolId {
   const validIds: Set<string> = new Set([
-${toolIds.map(id => `    '${id}',`).join('\n')}
+${firstPartyListEntries}
   ]);
-  return validIds.has(id);
+  if (validIds.has(id)) {
+    return true;
+  }
+  if (/^custom_[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(id)) {
+    return true;
+  }
+  if (/^mcp_[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(id)) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -201,7 +216,7 @@ ${toolIds.map(id => `    '${id}',`).join('\n')}
  */
 export function getAllToolIds(): ToolId[] {
   return [
-${toolIds.map(id => `    '${id}',`).join('\n')}
+${firstPartyListEntries}
   ];
 }
 `;

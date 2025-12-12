@@ -1,10 +1,12 @@
 import {
+  ImageHighlightingAnnotation,
   CallToolResult,
   FileFrame,
   LiveStream,
   ToolAnnotation,
   VisualFrame,
   WELL_KNOWN_APP_IDS,
+  FileSpanTaggingAnnotation,
 } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -29,14 +31,12 @@ interface BoundingBoxCorners {
 
 interface ImageAnnotationArgs {
   label: string;
-  description?: string;
   color?: string;
   boundingBox: BoundingBoxCorners;
 }
 
 interface TextSpanArgs {
   label: string;
-  description?: string;
   snippet?: string;
   startLine?: number;
   endLine?: number;
@@ -49,7 +49,6 @@ interface AnnotateArgs {
   assetPath: string;
   boundingBox?: BoundingBoxCorners;
   label?: string;
-  description?: string;
   imageAnnotations?: ImageAnnotationArgs[];
   textSpans?: TextSpanArgs[];
 }
@@ -57,10 +56,8 @@ interface AnnotateArgs {
 type ProcessedImageAnnotation = {
   id: string;
   label: string;
-  description?: string;
   color?: string;
   absoluteBoundingBox: BoundingBoxCorners;
-  normalizedBoundingBox: BoundingBoxCorners;
   boxForAnnotator: BoundingBox;
 };
 
@@ -70,6 +67,8 @@ type ResolvedTextSpan = TextSpanArgs & {
   displayLines: string[];
   startLine?: number;
   endLine?: number;
+  startColumn?: number;
+  endColumn?: number;
 };
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']);
@@ -85,6 +84,7 @@ const TEXT_EXTENSIONS = new Set([
   '.yaml',
   '.yml',
 ]);
+const TEXT_PREVIEW_CONTEXT_LINES = 1;
 
 /**
  * File Annotate Tool - Annotate images/assets with bounding boxes and labels
@@ -184,12 +184,11 @@ export class FileAnnotateTool {
         imageAnnotations: {
           type: 'array',
           description:
-            'List of image regions to highlight. Each entry accepts the same boundingBox schema plus an optional description and color.',
+            'List of image regions to highlight. Each entry accepts the same boundingBox schema plus an optional color.',
           items: {
             type: 'object',
             properties: {
               label: { type: 'string' },
-              description: { type: 'string' },
               color: { type: 'string' },
               boundingBox: boundingBoxSchema,
             },
@@ -201,11 +200,6 @@ export class FileAnnotateTool {
           description:
             'Caption describing the highlighted region (displayed beneath the annotation).',
         },
-        description: {
-          type: 'string',
-          description:
-            'Optional longer-form description for a single annotation when using the legacy boundingBox + label fields.',
-        },
         textSpans: {
           type: 'array',
           description:
@@ -214,7 +208,6 @@ export class FileAnnotateTool {
             type: 'object',
             properties: {
               label: { type: 'string' },
-              description: { type: 'string' },
               snippet: { type: 'string' },
               startLine: { type: 'number' },
               endLine: { type: 'number' },
@@ -227,11 +220,6 @@ export class FileAnnotateTool {
         },
       },
       required: ['assetPath'],
-      anyOf: [
-        { required: ['boundingBox', 'label'] },
-        { required: ['imageAnnotations'] },
-        { required: ['textSpans'] },
-      ],
     };
   }
 
@@ -268,10 +256,6 @@ export class FileAnnotateTool {
       this.validateBoundingBox(boundingBox);
       annotations.push({
         label: args.label.trim(),
-        description:
-          typeof args.description === 'string' && args.description.trim()
-            ? args.description.trim()
-            : undefined,
         boundingBox,
       });
     }
@@ -291,10 +275,6 @@ export class FileAnnotateTool {
         this.validateBoundingBox(entryBoundingBox);
         annotations.push({
           label: entry.label.trim(),
-          description:
-            typeof entry.description === 'string' && entry.description.trim()
-              ? entry.description.trim()
-              : undefined,
           color: entry.color,
           boundingBox: entryBoundingBox,
         });
@@ -391,6 +371,7 @@ export class FileAnnotateTool {
           captureHeight: imageHeight,
         } as VisualFrame,
       ],
+      imageAnnotations: processedAnnotations,
     });
 
     return {
@@ -412,13 +393,16 @@ export class FileAnnotateTool {
     annotationId: string;
     textSpans: TextSpanArgs[];
   }): Promise<{ spans: ResolvedTextSpan[]; streamId: string | null }> {
-    const spans = await this.resolveTextSpanAnnotations(options.textSpans, options.absolutePath);
+    const { content: textContent, spans } = await this.resolveTextSpanAnnotations(
+      options.textSpans,
+      options.absolutePath
+    );
 
     if (!spans.length) {
       throw new Error('textSpans did not match any content in the file.');
     }
 
-    const frames = this.buildTextFrames(spans);
+    const frames = this.buildTextFrames(spans, textContent);
     const streamId = await this.publishAnnotationLiveStream({
       agentId: options.agentId,
       sessionId: options.sessionId,
@@ -428,6 +412,7 @@ export class FileAnnotateTool {
       label: this.buildTextAnnotationReason(spans),
       streamKey: `${options.normalizedPath}-text`,
       frames,
+      textSpans: spans,
     });
 
     return { spans, streamId };
@@ -552,8 +537,11 @@ export class FileAnnotateTool {
           text: summaryText,
         },
       ];
+      const providerId = context?.provider;
+      // Gemini's MCP schema rejects non-text content; keep inline images for other providers only.
+      const canStreamInlineImage = providerId !== 'gemini';
 
-      if (imageResult?.imageDataUrl) {
+      if (imageResult?.imageDataUrl && canStreamInlineImage) {
         resultContent.push({
           type: 'image',
           data: imageResult.imageDataUrl,
@@ -602,8 +590,6 @@ export class FileAnnotateTool {
 
       if (imageResult?.processedAnnotations?.length) {
         metaPayload.boundingBox = imageResult.processedAnnotations[0].absoluteBoundingBox;
-        metaPayload.normalizedBoundingBox =
-          imageResult.processedAnnotations[0].normalizedBoundingBox;
       }
 
       return {
@@ -744,7 +730,7 @@ export class FileAnnotateTool {
     imageHeight: number,
     index: number
   ): ProcessedImageAnnotation {
-    const { absolute, normalized, minX, minY, maxX, maxY } = this.normalizeBoundingBoxCoordinates(
+    const { absolute, minX, minY, maxX, maxY } = this.measureBoundingBoxCoordinates(
       annotation.boundingBox,
       imageWidth,
       imageHeight
@@ -754,10 +740,8 @@ export class FileAnnotateTool {
     return {
       id: `image-${index}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       label: annotation.label,
-      description: annotation.description,
       color,
       absoluteBoundingBox: absolute,
-      normalizedBoundingBox: normalized,
       boxForAnnotator: {
         x: minX,
         y: minY,
@@ -770,30 +754,18 @@ export class FileAnnotateTool {
     };
   }
 
-  private normalizeBoundingBoxCoordinates(
+  private measureBoundingBoxCoordinates(
     boundingBox: BoundingBoxCorners,
     imageWidth: number,
     imageHeight: number
   ): {
     absolute: BoundingBoxCorners;
-    normalized: BoundingBoxCorners;
     minX: number;
     minY: number;
     maxX: number;
     maxY: number;
   } {
-    const useNormalizedInput = boundingBox.normalized === true;
-
     const convertCorner = (corner: { x: number; y: number }): { x: number; y: number } => {
-      if (useNormalizedInput) {
-        if (corner.x < 0 || corner.x > 1 || corner.y < 0 || corner.y > 1) {
-          throw new Error('Normalized bounding box coordinates must be between 0 and 1.');
-        }
-        return {
-          x: corner.x * imageWidth,
-          y: corner.y * imageHeight,
-        };
-      }
       if (corner.x < 0 || corner.y < 0) {
         throw new Error('Bounding box coordinates must be non-negative.');
       }
@@ -820,38 +792,31 @@ export class FileAnnotateTool {
       throw new Error('Bounding box coordinates exceed image dimensions.');
     }
 
-    const normalized: BoundingBoxCorners = {
-      topLeft: {
-        x: absolute.topLeft.x / imageWidth,
-        y: absolute.topLeft.y / imageHeight,
-      },
-      topRight: {
-        x: absolute.topRight.x / imageWidth,
-        y: absolute.topRight.y / imageHeight,
-      },
-      bottomRight: {
-        x: absolute.bottomRight.x / imageWidth,
-        y: absolute.bottomRight.y / imageHeight,
-      },
-      bottomLeft: {
-        x: absolute.bottomLeft.x / imageWidth,
-        y: absolute.bottomLeft.y / imageHeight,
-      },
-      normalized: true,
-    };
-
-    return { absolute: { ...absolute, normalized: false }, normalized, minX, minY, maxX, maxY };
+    return { absolute: { ...absolute, normalized: false }, minX, minY, maxX, maxY };
   }
 
-  private buildTextFrames(spans: ResolvedTextSpan[]): FileFrame[] {
+  private buildTextFrames(spans: ResolvedTextSpan[], fileContent: string): FileFrame[] {
     const baseTimestamp = Date.now();
     return spans.map((span, index) => ({
       type: 'file',
       operation: 'read',
       summary: this.buildTextFrameSummary(span),
       before: null,
-      after: span.snippet,
+      after: fileContent,
       diff: null,
+      metadata: {
+        textSpan: {
+          id: span.id,
+          label: span.label,
+          color: span.color,
+          startLine: span.startLine,
+          endLine: span.endLine,
+          startColumn: span.startColumn,
+          endColumn: span.endColumn,
+          displayLines: span.displayLines,
+          snippet: span.snippet,
+        },
+      },
       timestamp: baseTimestamp + index,
     }));
   }
@@ -885,9 +850,8 @@ export class FileAnnotateTool {
     return spans
       .map(span => {
         const range = this.formatLineRange(span) ?? '';
-        const description = span.description ? `\n${span.description}` : '';
         const codeBlock = ['```', span.snippet, '```'].join('\n');
-        return `**${span.label}${range}**${description}\n\n${codeBlock}`;
+        return `**${span.label}${range}**\n\n${codeBlock}`;
       })
       .join('\n\n');
   }
@@ -930,10 +894,6 @@ export class FileAnnotateTool {
 
     const normalized: TextSpanArgs = {
       label,
-      description:
-        typeof span.description === 'string' && span.description.trim()
-          ? span.description.trim()
-          : undefined,
       snippet:
         typeof span.snippet === 'string' && span.snippet.length > 0 ? span.snippet : undefined,
       startLine,
@@ -975,17 +935,24 @@ export class FileAnnotateTool {
   private async resolveTextSpanAnnotations(
     spans: TextSpanArgs[] | undefined,
     absolutePath: string
-  ): Promise<ResolvedTextSpan[]> {
+  ): Promise<{ content: string; spans: ResolvedTextSpan[] }> {
     if (!spans || spans.length === 0) {
-      return [];
+      return { content: '', spans: [] };
     }
 
     const fileContent = await fs.promises.readFile(absolutePath, 'utf8');
     const lines = fileContent.split(/\r?\n/);
+    const lineStartOffsets = this.computeLineStartOffsets(fileContent);
 
-    return spans.map((rawSpan, index) => {
+    const resolvedSpans = spans.map((rawSpan, index) => {
       const span = this.normalizeTextSpanArgs(rawSpan, index);
-      const snippetInfo = this.extractSnippetFromContent(fileContent, lines, span, index);
+      const snippetInfo = this.extractSnippetFromContent(
+        fileContent,
+        lines,
+        lineStartOffsets,
+        span,
+        index
+      );
       return {
         ...span,
         id: `text-${index}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
@@ -993,16 +960,85 @@ export class FileAnnotateTool {
         displayLines: snippetInfo.displayLines,
         startLine: snippetInfo.startLine,
         endLine: snippetInfo.endLine,
+        startColumn: snippetInfo.startColumn,
+        endColumn: snippetInfo.endColumn,
       };
     });
+
+    return { content: fileContent, spans: resolvedSpans };
   }
 
   private extractSnippetFromContent(
     content: string,
     lines: string[],
+    lineStartOffsets: number[],
     span: TextSpanArgs,
     index: number
-  ): { snippet: string; displayLines: string[]; startLine?: number; endLine?: number } {
+  ): {
+    snippet: string;
+    displayLines: string[];
+    startLine?: number;
+    endLine?: number;
+    startColumn?: number;
+    endColumn?: number;
+  } {
+    const totalLines = Math.max(1, lines.length);
+    const buildDisplayLines = (
+      startLine?: number,
+      endLine?: number,
+      fallback?: string[]
+    ): string[] => {
+      if (typeof startLine === 'number' && typeof endLine === 'number') {
+        const previewStart = Math.max(1, startLine - TEXT_PREVIEW_CONTEXT_LINES);
+        const previewEnd = Math.min(totalLines, endLine + TEXT_PREVIEW_CONTEXT_LINES);
+        return lines.slice(previewStart - 1, previewEnd);
+      }
+      return fallback ?? [];
+    };
+
+    const hasLineRelativeOffsets =
+      typeof span.startLine === 'number' &&
+      typeof span.startChar === 'number' &&
+      typeof span.endChar === 'number';
+
+    if (hasLineRelativeOffsets) {
+      const startLine = Math.max(
+        1,
+        Math.min(span.startLine as number, totalLines)
+      );
+      const endLine = Math.max(
+        startLine,
+        Math.min((span.endLine ?? span.startLine ?? startLine) as number, totalLines)
+      );
+
+      const startLineIndex = startLine - 1;
+      const endLineIndex = endLine - 1;
+      const startLineText = lines[startLineIndex] ?? '';
+      const endLineText = lines[endLineIndex] ?? '';
+      const startChar = Math.max(
+        0,
+        Math.min(span.startChar as number, startLineText.length)
+      );
+      const endChar = Math.max(0, Math.min(span.endChar as number, endLineText.length));
+      const absoluteStart = (lineStartOffsets[startLineIndex] ?? 0) + startChar;
+      const absoluteEnd = (lineStartOffsets[endLineIndex] ?? content.length) + endChar;
+      if (absoluteEnd <= absoluteStart) {
+        throw new Error(`textSpans[${index}] character offsets produced an empty snippet.`);
+      }
+      const snippet = content.slice(absoluteStart, absoluteEnd);
+      if (!snippet.trim()) {
+        throw new Error(`textSpans[${index}] character offsets produced an empty snippet.`);
+      }
+      return {
+        snippet,
+        displayLines: buildDisplayLines(startLine, endLine, snippet.split(/\r?\n/)),
+        startLine,
+        endLine,
+        startColumn: startChar + 1,
+        endColumn: endChar + 1,
+      };
+    }
+
     if (
       typeof span.startChar === 'number' &&
       typeof span.endChar === 'number' &&
@@ -1014,16 +1050,21 @@ export class FileAnnotateTool {
       if (!snippet) {
         throw new Error(`textSpans[${index}] character offsets produced an empty snippet.`);
       }
+      const startLine = this.computeLineNumberAtIndex(content, clampedStart);
+      const endLine = this.computeLineNumberAtIndex(content, clampedEnd);
+      const startColumn = this.computeColumnNumber(lineStartOffsets, startLine - 1, clampedStart);
+      const endColumn = this.computeColumnNumber(lineStartOffsets, endLine - 1, clampedEnd);
       return {
         snippet,
-        displayLines: snippet.split(/\r?\n/),
-        startLine: this.computeLineNumberAtIndex(content, clampedStart),
-        endLine: this.computeLineNumberAtIndex(content, clampedEnd),
+        displayLines: buildDisplayLines(startLine, endLine, snippet.split(/\r?\n/)),
+        startLine,
+        endLine,
+        startColumn,
+        endColumn,
       };
     }
 
     if (typeof span.startLine === 'number' || typeof span.endLine === 'number') {
-      const totalLines = Math.max(1, lines.length);
       const startLine = Math.max(
         1,
         Math.min(span.startLine ?? span.endLine ?? 1, totalLines)
@@ -1039,7 +1080,7 @@ export class FileAnnotateTool {
       }
       return {
         snippet,
-        displayLines: snippetLines,
+        displayLines: buildDisplayLines(startLine, endLine, snippetLines),
         startLine,
         endLine,
       };
@@ -1057,17 +1098,44 @@ export class FileAnnotateTool {
         fallbackIndex >= 0
           ? this.computeLineNumberAtIndex(content, fallbackIndex + normalizedSnippet.length)
           : undefined;
+      const startColumn =
+        fallbackIndex >= 0 && startLine
+          ? this.computeColumnNumber(lineStartOffsets, startLine - 1, fallbackIndex)
+          : undefined;
+      const endColumn =
+        fallbackIndex >= 0 && endLine
+          ? this.computeColumnNumber(
+              lineStartOffsets,
+              endLine - 1,
+              fallbackIndex + normalizedSnippet.length
+            )
+          : undefined;
       return {
         snippet,
-        displayLines: snippet.split(/\r?\n/),
+        displayLines: buildDisplayLines(startLine, endLine, snippet.split(/\r?\n/)),
         startLine,
         endLine,
+        startColumn,
+        endColumn,
       };
     }
 
     throw new Error(
       `textSpans[${index}] must include snippet text, line numbers, or character offsets.`
     );
+  }
+
+  private computeLineStartOffsets(content: string): number[] {
+    const offsets: number[] = [0];
+    if (!content) {
+      return offsets;
+    }
+    const newlineRegex = /\r?\n/g;
+    let match: RegExpExecArray | null;
+    while ((match = newlineRegex.exec(content)) !== null) {
+      offsets.push(match.index + match[0].length);
+    }
+    return offsets;
   }
 
   private computeLineNumberAtIndex(content: string, index: number): number {
@@ -1082,6 +1150,17 @@ export class FileAnnotateTool {
     return prefix.split(/\r?\n/).length;
   }
 
+  private computeColumnNumber(
+    lineStartOffsets: number[],
+    lineIndex: number,
+    absoluteIndex: number
+  ): number {
+    const clampedLineIndex = Math.max(0, Math.min(lineIndex, lineStartOffsets.length - 1));
+    const lineStart = lineStartOffsets[clampedLineIndex] ?? 0;
+    const column = absoluteIndex - lineStart + 1;
+    return column > 0 ? column : 1;
+  }
+
   private async publishAnnotationLiveStream(params: {
     agentId?: string;
     sessionId?: string;
@@ -1091,6 +1170,8 @@ export class FileAnnotateTool {
     label?: string | null;
     streamKey?: string;
     frames: Array<VisualFrame | FileFrame>;
+    imageAnnotations?: ProcessedImageAnnotation[];
+    textSpans?: ResolvedTextSpan[];
   }): Promise<string | null> {
     const { agentId, sessionId } = params;
     if (!agentId || !sessionId) {
@@ -1109,6 +1190,31 @@ export class FileAnnotateTool {
       action: 'annotate',
       toolId: 'p1_file_annotate',
     };
+
+    if (params.imageAnnotations?.length) {
+      (annotation as ImageHighlightingAnnotation).imageAnnotations = params.imageAnnotations.map(
+        annotation => ({
+          id: annotation.id,
+          label: annotation.label,
+          color: annotation.color,
+          absoluteBoundingBox: annotation.absoluteBoundingBox,
+        })
+      );
+    }
+
+    if (params.textSpans?.length) {
+      (annotation as FileSpanTaggingAnnotation).textSpans = params.textSpans.map(span => ({
+        id: span.id,
+        label: span.label,
+        color: span.color,
+        startLine: span.startLine,
+        endLine: span.endLine,
+        startColumn: span.startColumn,
+        endColumn: span.endColumn,
+        snippet: span.snippet,
+        displayLines: span.displayLines,
+      }));
+    }
 
     const snapshot: LiveStream = {
       streamId,

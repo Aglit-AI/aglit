@@ -23,6 +23,10 @@ export class WaitTool extends BaseTool {
     return ['System'];
   }
 
+  get autoExecute(): boolean {
+    return true;
+  }
+
   get inputSchema() {
     return {
       type: 'object' as const,

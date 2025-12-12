@@ -81,6 +81,7 @@ export { OAuthManager } from './services/tool/auth/oauth-manager';
 export { BrowserProvider } from './services/tool/first-party-providers/browser/browser-provider';
 export { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
 export { ToolsProviderService } from './services/tool/tools-provider-service';
+export { ToolMetricsService } from './services/tool/tool-metrics-service';
 export { UserInformationService } from './services/user/user-information-service';
 export { AgentSyncService } from './services/default/agent-sync-service';
 // RSA services

@@ -21,6 +21,20 @@ type FileStreamIconPalette = {
   background: string;
 };
 
+interface TextSpanPreviewMetadata {
+  id?: string;
+  label?: string;
+  color?: string;
+  startLine?: number;
+  endLine?: number;
+  startColumn?: number;
+  endColumn?: number;
+  snippet?: string;
+  displayLines?: string[];
+}
+
+const TEXT_SPAN_DEFAULT_COLOR = '#38bdf8';
+
 const FILE_STREAM_ICON_COLORS: Record<FileCategory, FileStreamIconPalette> = {
   code: { accent: '#7dd3fc', background: '#0f172a' },
   image: { accent: '#f472b6', background: '#2b1034' },
@@ -50,6 +64,90 @@ const getFileStreamIcon = (category: FileCategory): string => {
     FILE_STREAM_ICON_CACHE[category] = createFileStreamIcon(palette);
   }
   return FILE_STREAM_ICON_CACHE[category] as string;
+};
+
+const normalizeHexToRgba = (color: string | undefined, alpha: number): string => {
+  const fallback = `rgba(56, 189, 248, ${alpha})`; // sky-400
+  if (!color) {
+    return fallback;
+  }
+  const normalized = color.trim().replace(/^#/, '');
+  const expandHex = (value: string): string => {
+    if (value.length === 3) {
+      return value
+        .split('')
+        .map(char => char + char)
+        .join('');
+    }
+    return value;
+  };
+  const hex = expandHex(normalized);
+  if (!/^[0-9a-f]{6}$/i.test(hex)) {
+    return fallback;
+  }
+  const r = parseInt(hex.slice(0, 2), 16);
+  const g = parseInt(hex.slice(2, 4), 16);
+  const b = parseInt(hex.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+};
+
+const extractTextSpanMetadata = (frame: FileFrame | null): TextSpanPreviewMetadata[] => {
+  if (!frame || !frame.metadata || typeof frame.metadata !== 'object') {
+    return [];
+  }
+
+  const metadata = frame.metadata as Record<string, unknown>;
+  const parseCandidate = (candidate: unknown): TextSpanPreviewMetadata | null => {
+    if (!candidate || typeof candidate !== 'object') {
+      return null;
+    }
+    const record = candidate as Record<string, unknown>;
+    const getNumber = (value: unknown): number | undefined =>
+      typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+    return {
+      id: typeof record.id === 'string' ? record.id : undefined,
+      label: typeof record.label === 'string' ? record.label : undefined,
+      color: typeof record.color === 'string' ? record.color : undefined,
+      startLine: getNumber(record.startLine),
+      endLine: getNumber(record.endLine),
+      startColumn: getNumber(record.startColumn),
+      endColumn: getNumber(record.endColumn),
+      snippet: typeof record.snippet === 'string' ? record.snippet : undefined,
+      displayLines: Array.isArray(record.displayLines)
+        ? (record.displayLines.filter(line => typeof line === 'string') as string[])
+        : undefined,
+    };
+  };
+
+  const spans: TextSpanPreviewMetadata[] = [];
+  const singleSpan = parseCandidate(metadata.textSpan);
+  if (singleSpan) {
+    spans.push(singleSpan);
+  }
+  if (Array.isArray(metadata.textSpans)) {
+    metadata.textSpans.forEach(candidate => {
+      const parsed = parseCandidate(candidate);
+      if (parsed) {
+        spans.push(parsed);
+      }
+    });
+  }
+  return spans;
+};
+
+const formatTextSpanRange = (span: TextSpanPreviewMetadata | null): string | null => {
+  if (!span) {
+    return null;
+  }
+  const { startLine, endLine } = span;
+  if (!startLine && !endLine) {
+    return null;
+  }
+  if (typeof startLine === 'number' && typeof endLine === 'number' && endLine !== startLine) {
+    return `Lines ${startLine}-${endLine}`;
+  }
+  const singleLine = startLine ?? endLine;
+  return typeof singleLine === 'number' ? `Line ${singleLine}` : null;
 };
 
 /**
@@ -521,6 +619,18 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     return fileFrames[Math.max(0, Math.min(reversedIndex, fileFrames.length - 1))] ?? null;
   }, [fileFrames, selectedFrameIndex]);
 
+  const activeFrame = useMemo(() => {
+    if (selectedFrameIndex < 0) {
+      return fileFrames[fileFrames.length - 1] ?? null;
+    }
+    return currentFrame;
+  }, [fileFrames, selectedFrameIndex, currentFrame]);
+
+  const textSpanMetadataList = useMemo(
+    () => extractTextSpanMetadata(activeFrame),
+    [activeFrame]
+  );
+
   // Get latest annotation for footer
   const latestAnnotation = useMemo(() => getLatestAnnotation(annotations), [annotations]);
 
@@ -535,6 +645,133 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     () => currentFrame?.summary ?? formatFooterText(latestAnnotation),
     [currentFrame?.summary, latestAnnotation]
   );
+
+  const textSpanLineHighlights = useMemo(() => {
+    if (!textSpanMetadataList.length || !displayContent) {
+      return undefined;
+    }
+    const lines = displayContent.split(/\r?\n/);
+    const totalLines = Math.max(lines.length, 1);
+    const clampLine = (value: number) => Math.min(Math.max(value, 1), totalLines);
+
+    const resolveRange = (
+      span: TextSpanPreviewMetadata
+    ): { startLine: number; endLine: number } | null => {
+      if (typeof span.startLine === 'number' || typeof span.endLine === 'number') {
+        const start = clampLine(span.startLine ?? span.endLine ?? 1);
+        const end = clampLine(span.endLine ?? span.startLine ?? start);
+        return { startLine: start, endLine: Math.max(end, start) };
+      }
+      if (typeof span.snippet === 'string' && span.snippet.length > 0) {
+        const snippet = span.snippet;
+        const joined = displayContent;
+        const index = joined.indexOf(snippet);
+        if (index !== -1) {
+          const prefix = joined.slice(0, index);
+          const start = clampLine(prefix.split(/\r?\n/).length);
+          const end = clampLine(start + snippet.split(/\r?\n/).length - 1);
+          return { startLine: start, endLine: Math.max(end, start) };
+        }
+        const firstLine = span.displayLines?.[0];
+        if (firstLine) {
+          const targetIndex = lines.findIndex(line => line.includes(firstLine));
+          if (targetIndex !== -1) {
+            const start = clampLine(targetIndex + 1);
+            const end = clampLine(start + (span.displayLines?.length ?? 1) - 1);
+            return { startLine: start, endLine: Math.max(end, start) };
+          }
+        }
+      }
+      return null;
+    };
+
+    const buildSegments = (
+      span: TextSpanPreviewMetadata,
+      range: { startLine: number; endLine: number }
+    ): Array<{ line: number; startColumn?: number; endColumn?: number }> => {
+      if (typeof span.startColumn !== 'number' && typeof span.endColumn !== 'number') {
+        return [];
+      }
+      const startColumn = span.startColumn ?? 1;
+      const endColumn = span.endColumn ?? undefined;
+      const segments: Array<{ line: number; startColumn?: number; endColumn?: number }> = [
+        {
+          line: range.startLine,
+          startColumn,
+          endColumn: range.startLine === range.endLine ? endColumn : undefined,
+        },
+      ];
+      if (range.endLine > range.startLine) {
+        segments.push({
+          line: range.endLine,
+          startColumn: 1,
+          endColumn,
+        });
+      }
+      return segments;
+    };
+
+    const highlights = textSpanMetadataList.reduce<
+      Array<{ startLine: number; endLine: number; color: string; lineSegments?: Array<{ line: number; startColumn?: number; endColumn?: number }> }>
+    >((acc, span) => {
+      const range = resolveRange(span);
+      if (!range) {
+        return acc;
+      }
+      acc.push({
+        startLine: range.startLine,
+        endLine: range.endLine,
+        color: span.color ?? TEXT_SPAN_DEFAULT_COLOR,
+        lineSegments: buildSegments(span, range),
+      });
+      return acc;
+    }, []);
+
+    return highlights.length ? highlights : undefined;
+  }, [textSpanMetadataList, displayContent]);
+
+  const textSpanHeader = useMemo(() => {
+    if (!textSpanMetadataList.length) {
+      return null;
+    }
+    return (
+      <div className="flex flex-col gap-2 px-3 py-2 bg-slate-900/40">
+        {textSpanMetadataList.map(span => {
+          const chipColor = span.color ?? TEXT_SPAN_DEFAULT_COLOR;
+          const chipBackground = normalizeHexToRgba(chipColor, 0.18);
+          const chipBorder = normalizeHexToRgba(chipColor, 0.7);
+          const rangeLabel = formatTextSpanRange(span);
+          const contextLines = span.displayLines?.length
+            ? span.displayLines
+            : span.snippet
+              ? [span.snippet]
+              : null;
+          return (
+            <div key={span.id ?? `${span.label}-${rangeLabel ?? 'range'}`} className="flex flex-col gap-1">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-200">
+                <span
+                  className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
+                  style={{
+                    backgroundColor: chipBackground,
+                    border: `1px solid ${chipBorder}`,
+                    color: chipBorder,
+                  }}
+                >
+                  {span.label ?? 'Text span'}
+                </span>
+                {rangeLabel ? <span className="text-[11px] text-slate-400">{rangeLabel}</span> : null}
+              </div>
+              {contextLines ? (
+                <pre className="rounded bg-slate-950/60 px-2 py-1 text-[11px] text-slate-300 whitespace-pre-wrap">
+                  {contextLines.join('\n')}
+                </pre>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }, [textSpanMetadataList]);
 
   // Compute diff content (use provided diff or generate from before/after)
   const diffContent = useMemo(() => {
@@ -741,6 +978,8 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                   scrollable={!isPreview}
                   textSize={isPreview ? 'xxs' : 'xs'}
                   showLineNumbers={!isPreview}
+                  header={textSpanHeader ?? undefined}
+                  lineHighlights={textSpanLineHighlights}
                 />
               </div>
             ) : displayContent ? (
@@ -752,6 +991,8 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                 scrollable={!isPreview}
                 textSize={isPreview ? 'xxs' : 'xs'}
                 showLineNumbers={!isPreview}
+                header={textSpanHeader ?? undefined}
+                lineHighlights={textSpanLineHighlights}
               />
             ) : (
               <div className="flex h-full items-center justify-center text-slate-500 text-sm">

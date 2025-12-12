@@ -32,7 +32,7 @@ export const CRYPTO_ACCOUNTANT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
 
 const CRYPTO_ACCOUNTANT_BROWSER_TOOL_IDS: ToolId[] = [
   'custom_get_satoshi_transactions',
-  'p1_asset_annotate_asset',
+  'p1_file_annotate',
   'p1_browser_navigate',
   'p1_browser_view_logs',
   'p1_browser_execute_javascript',
@@ -42,15 +42,21 @@ const CRYPTO_ACCOUNTANT_BROWSER_TOOL_IDS: ToolId[] = [
   'p1_browser_switch_tab',
 ];
 
-const CRYPTO_ACCOUNTANT_FULL_TOOL_IDS: ToolId[] = [
-  ...CRYPTO_ACCOUNTANT_BROWSER_TOOL_IDS,
+const CRYPTO_ACCOUNTANT_FILE_TOOL_IDS: ToolId[] = [
+  'p1_file_view',
+  'p1_file_write',
+  'p1_file_update',
+  'p1_file_delete',
+];
+
+const CRYPTO_ACCOUNTANT_TERMINAL_TOOL_IDS: ToolId[] = [
   'p1_terminal_open_terminal',
   'p1_terminal_type',
-  'p1_terminal_read',
-  'p1_terminal_file_write',
-  'p1_terminal_file_update',
   'p1_terminal_view_terminal',
   'p1_terminal_close_terminal',
+];
+
+const CRYPTO_ACCOUNTANT_DESKTOP_TOOL_IDS: ToolId[] = [
   'p1_desktop_open',
   'p1_desktop_close',
   'p1_desktop_get_displays',
@@ -61,9 +67,15 @@ const CRYPTO_ACCOUNTANT_FULL_TOOL_IDS: ToolId[] = [
   'p1_desktop_drag',
   'p1_desktop_scroll',
   'p1_desktop_type',
-  'p1_desktop_enter',
   'p1_desktop_start_recording',
   'p1_desktop_stop_recording',
+];
+
+const CRYPTO_ACCOUNTANT_FULL_TOOL_IDS: ToolId[] = [
+  ...CRYPTO_ACCOUNTANT_BROWSER_TOOL_IDS,
+  ...CRYPTO_ACCOUNTANT_FILE_TOOL_IDS,
+  ...CRYPTO_ACCOUNTANT_TERMINAL_TOOL_IDS,
+  ...CRYPTO_ACCOUNTANT_DESKTOP_TOOL_IDS,
 ];
 
 const buildSystemPrompt = (workingEnvironmentLines: string[]): string =>

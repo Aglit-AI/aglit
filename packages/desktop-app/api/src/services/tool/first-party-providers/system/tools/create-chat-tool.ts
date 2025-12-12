@@ -7,6 +7,7 @@ import { AgentManagementService } from '../../../../agent/agent-management-servi
 import { SessionManager } from '../../../../core/session-manager';
 import {
   ChatOrchestratorService,
+  invokeSession,
   setSessionAutoApproveTools,
 } from '../../../../chat/chat-orchestrator-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -171,17 +172,6 @@ export class CreateChatTool extends ChatInvocationTool {
     const attachments = await this.processAttachments(normalizedArgs.attachments, sessionPath);
     const prompt = this.buildPrompt(initialText, attachments, normalizedSessionContext);
 
-    // Process image attachment if provided
-    let imageAttachment: { path: string; mimeType: string } | undefined;
-    if (normalizedArgs.image_attachment?.path) {
-      const imagePath = normalizedArgs.image_attachment.path;
-      const mimeType =
-        normalizedArgs.image_attachment.mime_type ||
-        inferMimeTypeFromPath(imagePath) ||
-        'application/octet-stream';
-      imageAttachment = { path: imagePath, mimeType };
-    }
-
     const attachmentMetadata = this.buildAttachmentMetadata(attachments);
     this.appendConversationEntry(sessionPath, {
       role: 'user',
@@ -190,9 +180,6 @@ export class CreateChatTool extends ChatInvocationTool {
         provider,
         source: this.id,
         attachments: attachmentMetadata,
-        imageAttachment: imageAttachment
-          ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
-          : undefined,
       },
     });
 
@@ -203,7 +190,6 @@ export class CreateChatTool extends ChatInvocationTool {
       sessionPath,
       prompt,
       agentConfig,
-      imageAttachment,
     });
 
     const summary = this.buildAsyncSummary(agentId, sessionId, sessionPath, attachments.length);
@@ -330,28 +316,21 @@ export class CreateChatTool extends ChatInvocationTool {
     sessionPath: string;
     prompt: string;
     agentConfig?: AgentConfig | null;
-    imageAttachment?: { path: string; mimeType: string };
   }): void {
     void (async () => {
       try {
-        const answer = await this.invokeProvider({
+        const success = await invokeSession({
           provider: params.provider,
           agentId: params.agentId,
           sessionId: params.sessionId,
-          sessionPath: params.sessionPath,
-          prompt: params.prompt,
-          agentConfig: params.agentConfig,
-          imageAttachment: params.imageAttachment,
+          query: params.prompt,
+          model: params.agentConfig?.model ?? null,
+          suppressUserMessageLog: true,
+          recordUserMessage: false,
         });
-
-        this.appendConversationEntry(params.sessionPath, {
-          role: 'assistant',
-          content: answer,
-          metadata: {
-            provider: params.provider,
-            source: this.id,
-          },
-        });
+        if (!success) {
+          throw new Error('invokeSession returned false');
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error(

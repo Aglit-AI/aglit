@@ -70,6 +70,10 @@ function ToolDetailDialogComponent({
   const [activeTab, setActiveTab] = useState<TabType>('request');
   const [showJson, setShowJson] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [formattedTabsReady, setFormattedTabsReady] = useState<{ request: boolean; response: boolean }>({
+    request: false,
+    response: false,
+  });
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const settingsPopoverRef = useRef<HTMLDivElement>(null);
 
@@ -148,6 +152,10 @@ function ToolDetailDialogComponent({
   // Extract arguments for JSON view
   const toolArguments = execution?.arguments || pendingApproval?.tool?.arguments || {};
   const hasArguments = Object.keys(toolArguments).length > 0;
+  const memoizedArgumentsJson = useMemo(
+    () => (hasArguments ? JSON.stringify(toolArguments, null, 2) : '{}'),
+    [toolArguments, hasArguments]
+  );
 
   // Extract result for JSON view
   const toolResult = useMemo(() => {
@@ -160,6 +168,50 @@ function ToolDetailDialogComponent({
   }, [execution?.result]);
 
   const hasResult = Boolean(toolResult) && !isApprovalMode;
+  const memoizedResultJson = useMemo(
+    () => (toolResult ? JSON.stringify(toolResult, null, 2) : null),
+    [toolResult]
+  );
+
+  const handleApproveClick = () => {
+    if (isApproving || isRejecting) {
+      return;
+    }
+    onClose();
+    onApprove?.();
+  };
+
+  const handleRejectClick = () => {
+    if (isApproving || isRejecting) {
+      return;
+    }
+    onClose();
+    onReject?.();
+  };
+
+  useEffect(() => {
+    if (
+      !formattedTabsReady.request &&
+      activeTab === 'request' &&
+      !showJson &&
+      showFormattedRequest &&
+      execution
+    ) {
+      setFormattedTabsReady(prev => ({ ...prev, request: true }));
+    }
+  }, [formattedTabsReady.request, activeTab, showJson, showFormattedRequest, execution]);
+
+  useEffect(() => {
+    if (
+      !formattedTabsReady.response &&
+      activeTab === 'response' &&
+      !showJson &&
+      showFormattedRequest &&
+      execution
+    ) {
+      setFormattedTabsReady(prev => ({ ...prev, response: true }));
+    }
+  }, [formattedTabsReady.response, activeTab, showJson, showFormattedRequest, execution]);
 
   // Tab button component
   const TabButton = ({ tab, label }: { tab: TabType; label: string }) => (
@@ -310,18 +362,22 @@ function ToolDetailDialogComponent({
             <div>
               {showJson ? (
                 <pre className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 max-h-[50vh] overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
-                  {hasArguments ? JSON.stringify(toolArguments, null, 2) : '{}'}
+                  {memoizedArgumentsJson}
                 </pre>
-              ) : showFormattedRequest && execution ? (
+              ) : showFormattedRequest && execution && formattedTabsReady.request ? (
                 <FormattedToolRequestAndResponse
                   execution={execution}
                   showResponse={false}
                   liveStreams={liveStreams}
                   resolveStreamById={resolveStreamById}
                 />
+              ) : showFormattedRequest && execution ? (
+                <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 text-sm text-slate-400">
+                  Preparing preview…
+                </div>
               ) : hasArguments ? (
                 <pre className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 max-h-80 overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
-                  {JSON.stringify(toolArguments, null, 2)}
+                  {memoizedArgumentsJson}
                 </pre>
               ) : (
                 <p className="text-sm text-slate-500 italic">No arguments</p>
@@ -338,15 +394,17 @@ function ToolDetailDialogComponent({
             } p-3`}>
               {showJson ? (
                 <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
-                  {JSON.stringify(toolResult, null, 2)}
+                  {memoizedResultJson ?? '{}'}
                 </pre>
-              ) : showFormattedRequest && execution ? (
+              ) : showFormattedRequest && execution && formattedTabsReady.response ? (
                 <FormattedToolRequestAndResponse
                   execution={execution}
                   showResponse={true}
                   liveStreams={liveStreams}
                   resolveStreamById={resolveStreamById}
                 />
+              ) : showFormattedRequest && execution ? (
+                <div className="text-sm text-slate-400">Preparing preview…</div>
               ) : (
                 <ResultContent
                   execution={execution}
@@ -432,7 +490,7 @@ function ToolDetailDialogComponent({
               <button
                 type="button"
                 className="flex-1 rounded-lg border border-slate-600/60 px-4 py-2 text-center text-sm text-slate-200 hover:bg-slate-800/60 disabled:opacity-60"
-                onClick={onReject}
+                onClick={handleRejectClick}
                 disabled={isApproving || isRejecting}
               >
                 {isRejecting ? 'Rejecting…' : 'Reject'}
@@ -440,7 +498,7 @@ function ToolDetailDialogComponent({
               <button
                 type="button"
                 className="flex-1 rounded-lg border border-emerald-500/50 bg-emerald-500/20 px-4 py-2 text-center text-sm font-semibold text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-60"
-                onClick={onApprove}
+                onClick={handleApproveClick}
                 disabled={isApproving || isRejecting}
               >
                 {isApproving ? 'Approving…' : 'Approve'}

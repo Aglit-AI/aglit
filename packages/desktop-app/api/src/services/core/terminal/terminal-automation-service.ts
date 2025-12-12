@@ -1868,9 +1868,9 @@ ls -t logs/ | head -20
 ### 4. Cross-Reference with Browser Data
 If browser tools were also used:
 \`\`\`bash
-# Compare timestamps
+# Compare timestamps (Playwright sessions only)
 jq '."command-history"[].timestamp' terminal.json
-jq '.timestamp' ../browser/history/*/page-metadata.json
+jq '.timestamp' ../browsers/<browser-id>/history/*/page-metadata.json
 \`\`\`
 
 ## Common Analysis Tasks

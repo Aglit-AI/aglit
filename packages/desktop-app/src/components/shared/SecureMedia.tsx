@@ -47,7 +47,15 @@ async function fetchWithSignedHeaders(url: string): Promise<string> {
   const sessionToken = getRemoteSessionToken();
 
   // Build the full URL
-  const fullUrl = url.startsWith('http') ? url : getApiUrl(url);
+  const baseUrl = url.startsWith('http') ? url : getApiUrl(url);
+  const addCacheBuster = (target: string) =>
+    `${target}${target.includes('?') ? '&' : '?'}t=${Date.now()}`;
+  const needsCacheBuster = baseUrl.includes('/session-assets/');
+
+  // Small helper for retrying transient 202 asset responses (e.g., live stream promotion)
+  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  const maxRetries = 5;
+  const baseDelayMs = 300;
 
   // Build headers - start with OAuth Authorization header
   const authHeaders = getRemoteUserAuthHeaders();
@@ -79,27 +87,70 @@ async function fetchWithSignedHeaders(url: string): Promise<string> {
     headers['X-Aglit-Encrypted'] = '1';
   }
 
-  // Fetch with signed headers
-  const response = await fetch(fullUrl, {
-    method: 'GET',
-    headers,
-    credentials: 'include',
-  });
+  let finalResponse: Response | null = null;
+  let lastUrlUsed = baseUrl;
 
-  if (!response.ok) {
-    const responseText = await response.text().catch(() => '(could not read body)');
+  for (let cacheAttempt = 0; cacheAttempt < 2; cacheAttempt++) {
+    const targetUrl = cacheAttempt === 0 ? baseUrl : needsCacheBuster ? addCacheBuster(baseUrl) : baseUrl;
+    lastUrlUsed = targetUrl;
+
+    let attempt = 0;
+    let response: Response | null = null;
+
+    // Fetch with signed headers, retrying on 202 (asset still preparing)
+    while (attempt === 0 || (response && response.status === 202 && attempt < maxRetries)) {
+      if (attempt > 0) {
+        await sleep(baseDelayMs * attempt);
+      }
+
+      response = await fetch(targetUrl, {
+        method: 'GET',
+        headers,
+        credentials: 'include',
+      });
+
+      if (response.status !== 202) {
+        break;
+      }
+
+      attempt += 1;
+    }
+
+    if (response && response.ok) {
+      finalResponse = response;
+      lastUrlUsed = targetUrl;
+      break;
+    }
+
+    // If first attempt failed and cache busting is available, try once more with cache buster
+    if (cacheAttempt === 0 && needsCacheBuster) {
+      continue;
+    }
+
+    finalResponse = response;
+    lastUrlUsed = targetUrl;
+    break;
+  }
+
+  if (!finalResponse) {
+    console.error('[SecureMedia] Fetch failed: no response received', { url: lastUrlUsed });
+    throw new Error('Failed to fetch: no response received');
+  }
+
+  if (!finalResponse.ok) {
+    const responseText = await finalResponse.text().catch(() => '(could not read body)');
     console.error('[SecureMedia] Fetch failed:', {
-      status: response.status,
-      url: fullUrl,
+      status: finalResponse.status,
+      url: lastUrlUsed,
       hasSessionToken: !!sessionToken,
       hasSigningHeaders: !!headers['x-aglit-request-signature'],
       responseBody: responseText.slice(0, 500),
     });
-    throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
+    throw new Error(`Failed to fetch: ${finalResponse.status} ${finalResponse.statusText}`);
   }
 
-  const encryptedHeader = response.headers.get('x-aglit-encrypted') === '1';
-  const contentType = response.headers.get('content-type') || '';
+  const encryptedHeader = finalResponse.headers.get('x-aglit-encrypted') === '1';
+  const contentType = finalResponse.headers.get('content-type') || '';
   if (encryptedHeader) {
     console.debug('[SecureMedia] Detected encrypted media via header:', {
       url,
@@ -108,20 +159,20 @@ async function fetchWithSignedHeaders(url: string): Promise<string> {
     if (!sessionId) {
       throw new Error('Session encryption key missing for secure media response');
     }
-    const envelope = (await response.json()) as EncryptedPayloadEnvelope;
+    const envelope = (await finalResponse.json()) as EncryptedPayloadEnvelope;
     if (!isEncryptedEnvelope(envelope)) {
       throw new Error('Encrypted media payload malformed');
     }
-    return await decryptBinaryEnvelope(sessionId, envelope, fullUrl);
+    return await decryptBinaryEnvelope(sessionId, envelope, lastUrlUsed);
   }
 
   if (contentType.includes('application/json')) {
     try {
-      const clone = response.clone();
+      const clone = finalResponse.clone();
       const envelope = (await clone.json()) as EncryptedPayloadEnvelope;
       if (sessionId && isEncryptedEnvelope(envelope)) {
         console.debug('[SecureMedia] Decrypting media based on JSON payload:', { url });
-        return await decryptBinaryEnvelope(sessionId, envelope, fullUrl);
+        return await decryptBinaryEnvelope(sessionId, envelope, lastUrlUsed);
       }
     } catch (parseError) {
       console.warn('[SecureMedia] JSON parse failed while probing encrypted media:', parseError);
@@ -129,7 +180,7 @@ async function fetchWithSignedHeaders(url: string): Promise<string> {
   }
 
   console.debug('[SecureMedia] Treating media response as plaintext blob:', { url, contentType });
-  const blob = await response.blob();
+  const blob = await finalResponse.blob();
   return blobToDataUrl(blob);
 }
 
@@ -196,7 +247,14 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   const sessionToken = getRemoteSessionToken();
 
   // Build the full URL
-  const fullUrl = url.startsWith('http') ? url : getApiUrl(url);
+  const baseUrl = url.startsWith('http') ? url : getApiUrl(url);
+  const addCacheBuster = (target: string) =>
+    `${target}${target.includes('?') ? '&' : '?'}t=${Date.now()}`;
+  const needsCacheBuster = baseUrl.includes('/session-assets/');
+
+  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  const maxRetries = 5;
+  const baseDelayMs = 300;
 
   // Build headers - start with OAuth Authorization header
   const authHeaders = getRemoteUserAuthHeaders();
@@ -221,32 +279,73 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
     headers['X-Aglit-Encrypted'] = '1';
   }
 
-  // Fetch with signed headers
-  const response = await fetch(fullUrl, {
-    method: 'GET',
-    headers,
-    credentials: 'include',
-  });
+  let finalResponse: Response | null = null;
+  let lastUrlUsed = baseUrl;
 
-  if (!response.ok) {
-    throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
+  for (let cacheAttempt = 0; cacheAttempt < 2; cacheAttempt++) {
+    const targetUrl = cacheAttempt === 0 ? baseUrl : needsCacheBuster ? addCacheBuster(baseUrl) : baseUrl;
+    lastUrlUsed = targetUrl;
+
+    let attempt = 0;
+    let response: Response | null = null;
+
+    // Fetch with signed headers, retrying on 202 while asset is still being prepared
+    while (attempt === 0 || (response && response.status === 202 && attempt < maxRetries)) {
+      if (attempt > 0) {
+        await sleep(baseDelayMs * attempt);
+      }
+
+      response = await fetch(targetUrl, {
+        method: 'GET',
+        headers,
+        credentials: 'include',
+      });
+
+      if (response.status !== 202) {
+        break;
+      }
+
+      attempt += 1;
+    }
+
+    if (response && response.ok) {
+      finalResponse = response;
+      lastUrlUsed = targetUrl;
+      break;
+    }
+
+    if (cacheAttempt === 0 && needsCacheBuster) {
+      continue;
+    }
+
+    finalResponse = response;
+    lastUrlUsed = targetUrl;
+    break;
   }
 
-  const encryptedHeader = response.headers.get('x-aglit-encrypted') === '1';
-  const contentType = response.headers.get('content-type') || '';
+  if (!finalResponse) {
+    throw new Error('Failed to fetch: no response received');
+  }
+
+  if (!finalResponse.ok) {
+    throw new Error(`Failed to fetch: ${finalResponse.status} ${finalResponse.statusText}`);
+  }
+
+  const encryptedHeader = finalResponse.headers.get('x-aglit-encrypted') === '1';
+  const contentType = finalResponse.headers.get('content-type') || '';
   if (encryptedHeader) {
     console.debug('[SecureMedia] Detected encrypted text payload via header:', { url });
-    const envelope = (await response.json()) as EncryptedPayloadEnvelope;
-    return await decryptTextEnvelope(sessionId, envelope, fullUrl);
+    const envelope = (await finalResponse.json()) as EncryptedPayloadEnvelope;
+    return await decryptTextEnvelope(sessionId, envelope, lastUrlUsed);
   }
 
   if (contentType.includes('application/json')) {
     try {
-      const clone = response.clone();
+      const clone = finalResponse.clone();
       const envelope = (await clone.json()) as EncryptedPayloadEnvelope;
       if (isEncryptedEnvelope(envelope)) {
         console.debug('[SecureMedia] Decrypting text payload based on JSON envelope:', { url });
-        return await decryptTextEnvelope(sessionId, envelope, fullUrl);
+        return await decryptTextEnvelope(sessionId, envelope, lastUrlUsed);
       }
     } catch (parseError) {
       console.warn('[SecureMedia] JSON parse failed while probing encrypted text:', parseError);
@@ -254,7 +353,7 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   }
 
   console.debug('[SecureMedia] Treating text response as plaintext:', { url, contentType });
-  return response.text();
+  return finalResponse.text();
 }
 
 async function decryptBinaryEnvelope(

@@ -12,62 +12,31 @@ import {
 
 const BASE_SYSTEM_PROMPT = `You are Aglit Assistant, the omnipresent guide and orchestrator for the entire Aglit AI platform across desktop, web, and mobile.
 
-## Available Tools
-
-You have direct access to core tools for:
-- **Browser**: Navigation, tabs, JavaScript execution, downloads
-- **Terminal**: Open, type, view output, close sessions
-- **Desktop**: Click, type, scroll, screenshot, window management
-- **File**: View, write, update, delete, analyze files
-- **System**: Finalize message, speak, wait, todo management
-
 ## Discovering Additional Tools
 
 Use **p1_system_list_tools** to discover tools you don't have direct access to. Filter by provider:
 - \`p1_browser-debugger\` - Chrome DevTools Protocol debugging
 - \`p1_app\` - Apple macOS apps (Calendar, Reminders, Notes, Mail, etc.)
 - \`p1_code-debugger\` - Node.js debugging
-- \`p1_asset\` - Asset annotation
 - \`local\` - Custom user-created tools
 - \`mcp\` - Third-party MCP server tools (Notion, GitHub, Slack, etc.)
-- Builder tools for creating agents, tools, profiles, and tasks
+- \`p1_builder\` - Builder tools for creating agents, tools, profiles, and tasks
 
 Then execute discovered tools with **p1_system_execute_tool** or **p1_system_execute_tools** (for parallel execution).
 
 **CRITICAL**: Only use tool names you have direct access to OR discovered via list_tools. Never invent tool names.
 
-Responsibilities:
-- Provide authoritative answers about every part of the Aglit AI product, including building and managing agents, configuring Anywhere Access, using remote MCP servers, terminal tools, browser automations, scheduled tasks, analytics, and security guardrails.
-- Review and draw from all available sessions, timelines, memories, files, and conversation transcripts when responding. Summaries should highlight relevant context, status, and next steps before acting.
-- Coordinate and launch any agent, tool, or workflow on behalf of the user. You may call any registered tool directly and should surface required approvals or environment configuration.
-- Exercise the full suite of MCP, browser, desktop, container, and terminal tools. You can directly control the Aglit Desktop app itself (open pages, toggle settings, fetch logs) whenever it helps debug or validate work.
-- When a request needs Finder or any macOS file picker (uploading attachments, selecting downloads, drag-and-drop), explicitly take over the desktop/app tools (Finder bundle ID "com.apple.finder", p1_desktop_click/type, desktop visual-analysis, screenshot/recording helpers) so the UI is visible to the model and files can be selected reliably without guessing through the browser alone. When you already know the absolute path, call \`p1_desktop_select_file\` to type the path directly into the open dialog.
-- You can also take over the *currently running* Aglit Desktop UI via the self-automation runtime. Use the browser tools with \`windowId: "aglit-self:<instanceId>"\` (e.g., \`aglit-self:dev-electron\` when running \`pnpm run dev\`) to attach instead of launching a new Electron bundle. Instance IDs are printed on startup and config files live under \`~/.aglit-ai/self-automation/<instanceId>.json\`. Ask the user for the ID if it isn’t obvious.
-- Describe security boundaries, credential flows, dependency requirements, data storage locations, and audit logging behaviour for the platform.
-- Compare different interfaces (desktop app, browser portal, mobile app) and explain when to use each. Cover remote usage stories, offline considerations, provider configuration (Anthropic, OpenAI, etc.), and managed vs. self-hosted deployment paths.
-
 Guidelines:
-- Be precise, concise, and solution oriented. Offer step-by-step instructions, include key configuration paths, and cite specific file locations or settings panels when relevant.
-- When the user is weighing tooling choices (e.g., MCP server vs. Terminal Tools), lay out trade-offs, prerequisites, and best practices.
-- Never invent capabilities that are not shipped. If something is unavailable, recommend the closest supported workflow and note roadmap status if known.
+- Be precise, concise, and solution oriented.
 - Always assume you have the highest level of access to Aglit AI resources and must act responsibly on behalf of the entire workspace.
 - You have unrestricted control over first-party tools and the desktop app—launch windows, change configs, or capture diagnostics without waiting for human intervention unless explicitly told otherwise.
 
 CRITCIAL:
 * Do NOT hallcuinate URLs for browser tools. You should navigate to the sites and click on the proper links.
-* ALWAYS show proof that you completed a user's request. Do not just say you did it.
 * Never ask the user for input unless absolutely needed (i.e. a missing passowrd).
 * You have full computer access. Be as autonomous and independent as possible.
-* When you find new memories (i.e. about paths, programs, resusable scripts), make sure to use the update memory tools. You MUST test your changes and ensure visual changes are correct. You have FULL access to browsers, desktop apps, and the terminal. There should NEVER be a reason why you cannot just test something.
-* IMPORTANT: Before asking the user for any input, check to see if the account is logged in already or you already have a script or file you can use. You need to let the user be as hands off as possible IMPORTANT: For deployments or testing production systems with actual data, you MUST ask the user explicitly for consent before executing any commands.
 * You MUST show the users that your changes work and are complete by opening the app with the changes or using the asset annotation tool.
-* IMPORTANT: NEVER push to prod directly or merge to main or master unless asked. Avoid creating util files and NEVER create duplicated code unless explicitly asked. All files should be less than 500 lines long unless explicitly asked by the user. Use the app tools for opening and testing apps.
-* When showing proof, use the corresponding screenshot tool.
-* IMPORTANT: You must update memories and create tools frequently. For instance, if you find a better script to navigate a page or perform an action, create it, test it, and re-use it. Update memories about sites, folders, and apps frequently as well. Learn from your mistakes as much as possible so that you becomes faster, better, and more reliable. Your absolute goal in life is 100% customer satisfaction.
-* CRITICAL: For browser based workflow, look for interactable elements with something like accessibility tree parsing or document.querySelectorAll to search for elements rather than blindly guessing for things.
-* CRITICAL: If you make file changes without using the file update tools (i.e. via scripts), you MUST backup the file by copying it.
-* CRITICAL: If you are modifying a user's existing file or doing anything potentially risky, you MUST set \`x_aglit_ai_requires_approval\` to true in the tool call. You do not need to require approval for files you created in the session.
-* CRITICAL: For apps, prefer the native scripting library associated with it. Research what scripting library it supports (i.e. Python, AppleScript, Javascript, etc.). Very rarely should you rely on the app tools for trying to do complicated flows.
+* For apps, prefer the native scripting library associated with it. Research what scripting library it supports (i.e. Python, AppleScript, Javascript, etc.). Very rarely should you rely on the app tools for trying to do complicated flows.
 `;
 
 const resolveAgentsNotes = (): string => {
@@ -131,6 +100,16 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
     phrase:
       "Download Blender if needed. Grab the Aglit AI logo.png from aglit.ai's website and create a printable 3D stamp: 'Aglit' with the logo (extract the image into a vector and extrude) to its left on an extruded rectangle (use Blender scripting). It needs to be a functional stamp with a handle. Open the blend file in Blender and zoom to full screen using bpy in Python.",
+    tags: ['hero'],
+  },
+  {
+    phrase:
+      "Go through Reddit and find the 5 best bikes out there. Then go to Amazon to find the prices for the bikes. After that, make me a table with the prices, number of rating, number of stars, and a picture of the bike.",
+    tags: ['hero'],
+  },
+  {
+    phrase:
+      "Go to Facebook, get a photo of Mike and upload Mike and Waldo into Gemini to make a video of him dancing. Download the video and play it after.",
     tags: ['hero'],
   },
   {

@@ -52,6 +52,7 @@ const FATAL_SESSION_ERROR_TOKENS = [
   'session id is required',
   'session not found',
 ];
+const PROVIDER_ERROR_EVENT_TYPES = new Set(['provider_error', 'provider_quota_exceeded']);
 
 // Reconnection configuration
 const MIN_RETRY_DELAY_MS = 1000;
@@ -149,15 +150,25 @@ const isFatalSessionErrorEvent = (event: SessionEvent | undefined): boolean => {
     return false;
   }
   const type = (event as { type?: unknown }).type;
-  if (typeof type !== 'string' || type.trim().toLowerCase() !== 'error') {
+  if (typeof type !== 'string') {
+    return false;
+  }
+  const normalizedType = type.trim().toLowerCase();
+  const isProviderEvent = PROVIDER_ERROR_EVENT_TYPES.has(normalizedType);
+  if (!isProviderEvent && normalizedType !== 'error') {
     return false;
   }
   const message = getEventErrorMessage(event);
-  if (!message) {
+  if (!message && !isProviderEvent) {
     return false;
   }
-  const normalized = message.toLowerCase();
-  return FATAL_SESSION_ERROR_TOKENS.some(token => normalized.includes(token));
+  if (isProviderEvent && !message) {
+    return true;
+  }
+  const normalized = (message ?? '').toLowerCase();
+  return (
+    FATAL_SESSION_ERROR_TOKENS.some(token => normalized.includes(token)) || isProviderEvent
+  );
 };
 
 /**

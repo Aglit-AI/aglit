@@ -91,8 +91,17 @@ export interface StderrChunkPayload {
   stripped: string;
 }
 
+export type ProviderEventType = 'provider_error' | 'provider_quota_exceeded';
+
+export interface ProviderEventPayload {
+  type: ProviderEventType;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
 export interface ProcessExitResult {
   assistantResponse?: string;
+  providerEvent?: ProviderEventPayload;
 }
 
 export interface StreamEventResult {

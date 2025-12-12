@@ -87,7 +87,7 @@ export function normalizeInputPath(filePath: string): string {
     return String(filePath ?? '');
   }
 
-  const candidate = filePath.trim();
+  let candidate = filePath.trim();
   if (!candidate) {
     return '';
   }
@@ -106,7 +106,8 @@ export function normalizeInputPath(filePath: string): string {
   }
 
   if (candidate.startsWith('~/')) {
-    return path.join(os.homedir(), candidate.slice(2));
+    candidate = path.join(os.homedir(), candidate.slice(2));
+    return rebaseToUserDataPath(candidate);
   }
 
   if (candidate.startsWith('/session-assets/')) {
@@ -128,6 +129,11 @@ export function normalizeInputPath(filePath: string): string {
         );
       }
     }
+  }
+
+  // If path points directly into ~/.aglit-ai but user data dir is relocated, rebase it
+  if (candidate.startsWith(path.join(os.homedir(), '.aglit-ai'))) {
+    return rebaseToUserDataPath(candidate);
   }
 
   return candidate;
@@ -180,6 +186,23 @@ function resolveSessionAssetsPath(assetUrl: string): string | null {
 
   const basePath = PathManager.getUserDataPath();
   return path.join(basePath, 'agents', agentId, 'sessions', sessionId, ...fileSegments);
+}
+
+function rebaseToUserDataPath(absolutePath: string): string {
+  const userDataPath = PathManager.getUserDataPath();
+  const defaultUserData = path.join(os.homedir(), '.aglit-ai');
+
+  if (
+    userDataPath &&
+    defaultUserData &&
+    absolutePath.startsWith(defaultUserData) &&
+    userDataPath !== defaultUserData
+  ) {
+    const suffix = absolutePath.slice(defaultUserData.length);
+    return path.join(userDataPath, suffix);
+  }
+
+  return absolutePath;
 }
 
 export function resolveAbsoluteFilePath(

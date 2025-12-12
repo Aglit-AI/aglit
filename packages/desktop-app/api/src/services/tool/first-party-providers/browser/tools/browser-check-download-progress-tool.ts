@@ -26,7 +26,7 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'Checks the progress of a file download started by p1_browser_download_file. Monitors the ~/Downloads folder for the file.';
+    return 'Checks the progress of a file download started by p1_browser_download_file. Monitors the download until it is copied into the session downloads folder.';
   }
 
   get shortDescription(): string {
@@ -39,6 +39,10 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
 
   get providerId(): string {
     return 'browser';
+  }
+
+  get autoExecute(): boolean {
+    return true;
   }
 
   get inputSchema() {
@@ -102,7 +106,26 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
           state.totalBytesExpected > 0
             ? `${Math.round((state.totalBytesDownloaded / state.totalBytesExpected) * 100)}%`
             : formatFileSize(state.totalBytesDownloaded);
-        message = `⏳ Download in progress: ${state.expectedFileName}\n\nProgress: ${progress} downloaded\nLocation: ${state.filePath}`;
+        const speedText =
+          typeof state.averageBytesPerSecond === 'number' && state.averageBytesPerSecond > 0
+            ? `${formatFileSize(state.averageBytesPerSecond)}/s`
+            : null;
+        const etaText =
+          state.totalBytesExpected > 0 &&
+          state.averageBytesPerSecond &&
+          state.averageBytesPerSecond > 0
+            ? this.formatEta(
+                (state.totalBytesExpected - state.totalBytesDownloaded) /
+                  state.averageBytesPerSecond
+              )
+            : null;
+        const speedLine =
+          speedText && etaText
+            ? `\nSpeed: ${speedText} (ETA ~${etaText})`
+            : speedText
+              ? `\nSpeed: ${speedText}`
+              : '';
+        message = `⏳ Download in progress: ${state.expectedFileName}\n\nProgress: ${progress} downloaded${speedLine}\nLocation: ${state.filePath}`;
         break;
       }
 
@@ -131,10 +154,29 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
           filePath: state.filePath,
           bytesDownloaded: state.totalBytesDownloaded,
           bytesExpected: state.totalBytesExpected,
+          bytesPerSecond: state.averageBytesPerSecond,
         },
       },
       sessionId: context?.sessionId,
       skipAutomaticCapture: true,
     };
+  }
+
+  private formatEta(seconds: number): string {
+    if (!Number.isFinite(seconds) || seconds < 1) {
+      return '<1s';
+    }
+    const rounded = Math.ceil(seconds);
+    const mins = Math.floor(rounded / 60);
+    const secs = rounded % 60;
+    if (mins === 0) {
+      return `${secs}s`;
+    }
+    if (mins < 60) {
+      return `${mins}m ${secs}s`;
+    }
+    const hours = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    return `${hours}h ${remMins}m`;
   }
 }
