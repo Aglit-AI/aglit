@@ -16,6 +16,7 @@ import { LocalToolsProviderService } from './local-tools-provider-service';
 import { ThirdPartyMcpToolsProviderService } from './third-party-mcp-tools-provider-service';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { ToolExecutionStreamingInterceptor } from './tool-execution-streaming-interceptor';
+import { ToolMetricsService } from './tool-metrics-service';
 
 /** Default max tool response size in bytes (10KB) */
 const DEFAULT_MAX_TOOL_RESPONSE_SIZE = 10240;
@@ -44,7 +45,9 @@ export class ToolsProviderService {
     @inject(delay(() => AgentManagementService))
     private readonly agentManagementService: AgentManagementService,
     @inject(delay(() => ToolExecutionStreamingInterceptor))
-    private readonly streamingInterceptor: ToolExecutionStreamingInterceptor
+    private readonly streamingInterceptor: ToolExecutionStreamingInterceptor,
+    @inject(delay(() => ToolMetricsService))
+    private readonly toolMetricsService?: ToolMetricsService
   ) {
     this.adapters = [
       { type: 'first-party', adapter: this.firstPartyProvider },
@@ -113,35 +116,65 @@ export class ToolsProviderService {
       console.warn('[ToolsProviderService] Pre-execution streaming interceptor error:', err);
     }
 
-    // Execute the tool through the appropriate provider adapter
-    let result = await entry.adapter.executeTool(
-      entry.descriptor.originalId,
-      toolId,
-      args,
-      context
-    );
+    const cachedTool = this.toolCache?.get(toolId);
+    const resolvedDisplayName =
+      context?.displayName ||
+      cachedTool?.displayName ||
+      cachedTool?.name ||
+      parsed.toolName ||
+      toolId;
+    const toolNameForMetrics = parsed.toolName || cachedTool?.name || toolId;
+    const executionStart = performance.now();
 
-    // Inject executionId into _meta from context.id for annotation correlation
-    if (context?.id) {
-      result = {
-        ...result,
-        _meta: {
-          ...result._meta,
-          executionId: context.id,
-        },
-      };
-    }
-
-    // Post-execution streaming interceptor: start any remaining streams and
-    // augment the result with the latest frame from the live stream
     try {
-      result = await this.streamingInterceptor.onToolExecutionComplete(toolId, result, context);
-    } catch (err) {
-      console.warn('[ToolsProviderService] Streaming interceptor error:', err);
-    }
+      // Execute the tool through the appropriate provider adapter
+      let result = await entry.adapter.executeTool(
+        entry.descriptor.originalId,
+        toolId,
+        args,
+        context
+      );
 
-    // Apply response size truncation if configured
-    return this.applyResponseSizeLimit(result, context);
+      // Inject executionId into _meta from context.id for annotation correlation
+      if (context?.id) {
+        result = {
+          ...result,
+          _meta: {
+            ...result._meta,
+            executionId: context.id,
+          },
+        };
+      }
+
+      // Post-execution streaming interceptor: start any remaining streams and
+      // augment the result with the latest frame from the live stream
+      try {
+        result = await this.streamingInterceptor.onToolExecutionComplete(toolId, result, context);
+      } catch (err) {
+        console.warn('[ToolsProviderService] Streaming interceptor error:', err);
+      }
+
+      const finalResult = await this.applyResponseSizeLimit(result, context);
+      this.recordToolExecutionMetric(
+        entry.descriptor,
+        toolId,
+        toolNameForMetrics,
+        resolvedDisplayName,
+        performance.now() - executionStart,
+        false
+      );
+      return finalResult;
+    } catch (error) {
+      this.recordToolExecutionMetric(
+        entry.descriptor,
+        toolId,
+        toolNameForMetrics,
+        resolvedDisplayName,
+        performance.now() - executionStart,
+        true
+      );
+      throw error;
+    }
   }
 
   /**
@@ -449,6 +482,30 @@ export class ToolsProviderService {
     }
 
     return entries;
+  }
+
+  private recordToolExecutionMetric(
+    descriptor: ProviderDescriptor,
+    toolId: string,
+    toolName: string | undefined,
+    displayName: string | undefined,
+    durationMs: number,
+    isError: boolean
+  ): void {
+    if (!this.toolMetricsService) {
+      return;
+    }
+
+    void this.toolMetricsService.recordExecution({
+      toolId,
+      toolName,
+      displayName,
+      providerId: descriptor.id,
+      providerName: descriptor.displayName || descriptor.id,
+      providerType: descriptor.type || 'unknown',
+      durationMs,
+      isError,
+    });
   }
 
   private safeNormalizeToolName(value: string): string | undefined {

@@ -17,6 +17,7 @@ import { DesktopService } from '../../../../core/desktop-automation-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
 import { formatAppStreamLabel } from '../../desktop/base-desktop-tool';
+import { DesktopAppSecurityService } from '../../../../core/desktop/desktop-app-security-service';
 // import { MakeCallTool } from './tools/make-call'; // HIDDEN FOR NOW
 import { PhotosTool } from './tools/photos';
 
@@ -68,6 +69,18 @@ import { SendEmailTool } from './tools/mail/send-email';
 
 import { REQUIRED_PERMISSIONS } from './constants';
 
+const APPLE_BUNDLE_ALIAS_MAP: Record<string, string> = {
+  notes: 'com.apple.Notes',
+  reminders: 'com.apple.reminders',
+  calendar: 'com.apple.iCal',
+  mail: 'com.apple.mail',
+  messages: 'com.apple.MobileSMS',
+  facetime: 'com.apple.FaceTime',
+  contacts: 'com.apple.AddressBook',
+  photos: 'com.apple.Photos',
+  maps: 'com.apple.Maps',
+};
+
 @singleton()
 export class AppleProvider {
   name = 'apple';
@@ -75,7 +88,11 @@ export class AppleProvider {
   private tools: Map<string, AppleTool> = new Map();
   private desktopService: DesktopService;
 
-  constructor(@inject(DesktopService) desktopService: DesktopService) {
+  constructor(
+    @inject(DesktopService) desktopService: DesktopService,
+    @inject('DesktopAppSecurityService')
+    private readonly desktopAppSecurityService: DesktopAppSecurityService
+  ) {
     this.desktopService = desktopService;
 
     // Register all Apple Script tools dynamically
@@ -196,6 +213,15 @@ export class AppleProvider {
 
       // Validate arguments using tool's validation method
       tool.validateArgs?.(args);
+
+      const securityBundleId = this.resolveSecurityBundleId(tool, args);
+      if (securityBundleId && context?.agentId) {
+        await this.desktopAppSecurityService.ensureBundleAccess(
+          context.agentId,
+          securityBundleId,
+          tool.displayName || tool.name
+        );
+      }
 
       logger.log(`🍎 [AppleProvider] Executing tool: ${tool.name}`);
 
@@ -617,6 +643,39 @@ Some tools may require user permissions on first use:
     } catch (error) {
       logger.warn('⚠️ [AppleProvider] Failed to annotate app stream:', error);
     }
+  }
+
+  private resolveSecurityBundleId(
+    tool?: AppleTool,
+    args?: Record<string, any>
+  ): string | null {
+    const candidates = [
+      tool?.desktopAppleBundleId,
+      args?.bundleId,
+      args?.appBundleId,
+      args?.appId,
+      tool?.requiredAppleBundleId,
+    ];
+
+    for (const candidate of candidates) {
+      const normalized = this.normalizeBundleId(candidate);
+      if (!normalized) {
+        continue;
+      }
+      const lower = normalized.toLowerCase();
+      if (lower === 'desktop') {
+        return 'desktop';
+      }
+      if (normalized.includes('.')) {
+        return normalized;
+      }
+      const aliasMatch = APPLE_BUNDLE_ALIAS_MAP[lower];
+      if (aliasMatch) {
+        return aliasMatch;
+      }
+    }
+
+    return null;
   }
 
   private normalizeBundleId(value?: string): string | null {

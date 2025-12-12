@@ -76,6 +76,19 @@ const sanitizeAnnotationText = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const isRecordObject = (candidate: unknown): candidate is Record<string, unknown> => {
+  return typeof candidate === 'object' && candidate !== null;
+};
+
+const getAnnotationString = (annotation: ToolAnnotation, key: string): string | null => {
+  const candidate: unknown = annotation;
+  if (!isRecordObject(candidate)) {
+    return null;
+  }
+  const value = candidate[key];
+  return typeof value === 'string' ? value : null;
+};
+
 const formatAnnotationFooter = (annotation?: ToolAnnotation | null): string | null => {
   if (!annotation) {
     return null;
@@ -85,8 +98,8 @@ const formatAnnotationFooter = (annotation?: ToolAnnotation | null): string | nu
     return null;
   }
   const displayName =
-    sanitizeAnnotationText((annotation as Record<string, unknown>).displayName as string) ??
-    sanitizeAnnotationText((annotation as Record<string, unknown>).toolDisplayName as string);
+    sanitizeAnnotationText(getAnnotationString(annotation, 'displayName')) ??
+    sanitizeAnnotationText(getAnnotationString(annotation, 'toolDisplayName'));
   return displayName ? `${displayName}: ${reason}` : reason;
 };
 

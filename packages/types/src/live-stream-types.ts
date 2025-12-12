@@ -630,6 +630,8 @@ export interface FileFrame {
   after: string;
   /** Diff text showing changes */
   diff?: string | null;
+  /** Optional metadata describing the frame (annotations, labels, etc.) */
+  metadata?: Record<string, unknown> | null;
   /** Capture timestamp (ms since epoch) */
   timestamp: number;
 }
@@ -697,6 +699,47 @@ export interface BaseToolAnnotation {
 export interface ClickToolAnnotation extends BaseToolAnnotation {
   action: 'click' | 'double_click' | 'right_click';
   coordinates: { x: number; y: number };
+}
+
+export interface AnnotationBoundingBoxCorner {
+  x: number;
+  y: number;
+}
+
+export interface AnnotationBoundingBox {
+  topLeft: AnnotationBoundingBoxCorner;
+  topRight: AnnotationBoundingBoxCorner;
+  bottomRight: AnnotationBoundingBoxCorner;
+  bottomLeft: AnnotationBoundingBoxCorner;
+}
+
+export interface ImageHighlightingAnnotationRegion {
+  id: string;
+  label: string;
+  color?: string;
+  absoluteBoundingBox?: AnnotationBoundingBox;
+}
+
+export interface FileSpanTaggingAnnotationSpan {
+  id: string;
+  label: string;
+  color?: string;
+  startLine?: number;
+  endLine?: number;
+  startColumn?: number;
+  endColumn?: number;
+  snippet?: string;
+  displayLines?: string[];
+}
+
+export interface ImageHighlightingAnnotation extends BaseToolAnnotation {
+  action: 'annotate';
+  imageAnnotations?: ImageHighlightingAnnotationRegion[];
+}
+
+export interface FileSpanTaggingAnnotation extends BaseToolAnnotation {
+  action: 'annotate';
+  textSpans?: FileSpanTaggingAnnotationSpan[];
 }
 
 // ============================================================================
@@ -811,7 +854,12 @@ export interface DebuggerToolAnnotation extends BaseToolAnnotation {
  * Union of all tool annotation types.
  * Use type narrowing on `action` field to access specific properties.
  */
-export type ToolAnnotation = ClickToolAnnotation | DebuggerToolAnnotation | BaseToolAnnotation;
+export type ToolAnnotation =
+  | ClickToolAnnotation
+  | DebuggerToolAnnotation
+  | ImageHighlightingAnnotation
+  | FileSpanTaggingAnnotation
+  | BaseToolAnnotation;
 
 // ============================================================================
 // Live Stream Event

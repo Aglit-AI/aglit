@@ -1,8 +1,11 @@
 import api from '@/hooks/api';
 import type { Provider } from '@aglit-ai/types';
 import { normalizeProviderInput } from '@aglit-ai/types';
+import { getDefaultModelForProvider } from './providerSettings';
 
 export type SetupStepKey = 'provider' | 'dependencies' | 'complete';
+
+let lastProviderSeen: Provider | null = null;
 
 interface ProviderCliStatus {
   claudeCodeLoggedIn: boolean;
@@ -91,11 +94,17 @@ async function fetchProviderSettingsSafe(): Promise<{
     if (response?.success && response.settings) {
       const candidate = response.settings.provider ?? response.settings.llmProvider ?? undefined;
       const normalized = normalizeProviderInput(candidate) ?? null;
-      const model =
+      let model =
         typeof response.settings.model === 'string' && response.settings.model.trim().length > 0
           ? response.settings.model.trim()
           : null;
-      return { provider: normalized, model };
+      if (lastProviderSeen && normalized && normalized !== lastProviderSeen) {
+        model = null;
+      }
+      if (normalized) {
+        lastProviderSeen = normalized;
+      }
+      return { provider: normalized, model: model ?? getDefaultModelForProvider(normalized) };
     }
   } catch (error) {
     console.warn('[Setup] Failed to fetch provider settings:', error);

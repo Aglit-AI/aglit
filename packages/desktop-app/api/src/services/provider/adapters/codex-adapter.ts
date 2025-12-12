@@ -247,7 +247,7 @@ experimental_use_unified_exec_tool = false
 
 [features]
 shell_tool = false
-unified_exec = false
+unified_exec = true
 
 [mcp_servers."${serverName}"]
 command = "${escapedNodeExecutable}"

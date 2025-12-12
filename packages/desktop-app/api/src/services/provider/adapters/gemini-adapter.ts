@@ -15,6 +15,7 @@ import type {
   HostConfigParams,
   InvocationStartPayload,
   ProcessExitResult,
+  ProviderEventPayload,
   ProviderAdapter,
   SanitizedArgs,
   StderrChunkPayload,
@@ -1564,6 +1565,8 @@ export class GeminiAdapter implements ProviderAdapter {
     // Don't show error messages if the process was killed (user stopped the session)
     const wasKilled = context.exitSignal != null;
 
+    let providerEvent: ProviderEventPayload | undefined;
+
     if (!assistantOutput && !wasKilled) {
       const stderr = runtime.stderrBuffer.trim();
       const stdout = runtime.stdoutBuffer.trim();
@@ -1572,25 +1575,44 @@ export class GeminiAdapter implements ProviderAdapter {
       const detail = combined ? this.truncateForDisplay(combined) : null;
 
       if (limitHint) {
-        assistantResponse =
+        const guidance =
           `⚠️ Gemini could not return a response and may have hit usage limits. ` +
           `Try switching to a different Gemini model or another provider.` +
           (detail ? `\n\nDetails from Gemini:\n${detail}` : '');
+        assistantResponse = guidance;
+        providerEvent = {
+          type: 'provider_quota_exceeded',
+          message: guidance,
+          details: detail ? { detail } : undefined,
+        };
       } else if (combined) {
+        const detailText = this.truncateForDisplay(combined);
         assistantResponse =
           `⚠️ Gemini exited without returning a response. ` +
           `You may need to switch models or retry in a moment.` +
-          `\n\nDetails from Gemini:\n${this.truncateForDisplay(combined)}`;
+          `\n\nDetails from Gemini:\n${detailText}`;
+        providerEvent = {
+          type: 'provider_error',
+          message: assistantResponse,
+          details: { detail: detailText },
+        };
       } else {
         assistantResponse =
           '⚠️ Gemini exited without returning a response. It may have reached usage limits. ' +
           'Try switching models or retrying in a moment.';
+        providerEvent = {
+          type: 'provider_error',
+          message: assistantResponse,
+        };
       }
     }
 
     this.syncMirroredEntries(context.sessionId);
     if (assistantResponse) {
-      return { assistantResponse };
+      return providerEvent ? { assistantResponse, providerEvent } : { assistantResponse };
+    }
+    if (providerEvent) {
+      return { providerEvent };
     }
   }
 

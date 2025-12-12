@@ -11,6 +11,7 @@ import type {
 import { BUILDER_SHORTCUT_COPY, normalizeExamplePhrase } from '@aglit-ai/types';
 import {
   BookOpen,
+  BarChart3,
   Code,
   Copy,
   FileText,
@@ -54,6 +55,7 @@ import {
   ToolDocumentationDialog,
   ToolDocumentationSection,
 } from './components/ToolDocumentationDialog';
+import { ToolMetricsDialog } from './components/ToolMetricsDialog';
 import { ImplementationTab } from './tabs/ImplementationTab';
 import { InputParametersTab } from './tabs/InputParametersTab';
 import { OutputStructureTab } from './tabs/OutputStructureTab';
@@ -1012,6 +1014,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const [isTestModalOpen, setIsTestModalOpen] = useState(false);
   const [isMcpSettingsOpen, setIsMcpSettingsOpen] = useState(false);
   const [isDocumentationOpen, setIsDocumentationOpen] = useState(false);
+  const [isMetricsDialogOpen, setIsMetricsDialogOpen] = useState(false);
   const [documentationSection, setDocumentationSection] = useState<ToolDocumentationSection | null>(
     null
   );
@@ -2602,6 +2605,16 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     : () => {
         void handleCreateTool();
       };
+  const metricsButtonNode = (
+    <button
+      type="button"
+      onClick={() => setIsMetricsDialogOpen(true)}
+      className="inline-flex items-center gap-1 rounded-md border border-slate-600/50 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:text-slate-100 hover:bg-slate-900 hover:border-slate-500/60"
+      title="View tool metrics"
+    >
+      <BarChart3 size={14} /> Metrics
+    </button>
+  );
   const docsButtonNode = (
     <button
       type="button"
@@ -2611,6 +2624,12 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     >
       <BookOpen size={12} /> Docs
     </button>
+  );
+  const titleActionsNode = (
+    <div className="flex items-center gap-2">
+      {docsButtonNode}
+      {metricsButtonNode}
+    </div>
   );
   // No create button for builtin tools - they are first-party and cannot be created by users
   const createButtonNode = isBuiltinCategory ? null : (
@@ -2646,7 +2665,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       headerPrimaryActions={createButtonNode}
       pageTitle={pageCopy.title}
       pageDescription={pageCopy.description}
-      titleAction={docsButtonNode}
+      titleAction={titleActionsNode}
       emptyStateTitle="No MCP providers configured"
       emptyStateDescription="Connect a provider to view its tools"
       noResultsTitle="No matching MCP providers"
@@ -2668,7 +2687,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       headerPrimaryActions={createButtonNode}
       pageTitle={pageCopy.title}
       pageDescription={pageCopy.description}
-      titleAction={docsButtonNode}
+      titleAction={titleActionsNode}
       emptyStateTitle="No tools match your filters"
       emptyStateDescription="Adjust search or filters to find tools"
       noResultsTitle="No tools match your filters"
@@ -2795,6 +2814,10 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
       {/* Tool Providers Modal */}
       <ToolProvidersModal isOpen={isMcpSettingsOpen} onClose={() => setIsMcpSettingsOpen(false)} />
+      <ToolMetricsDialog
+        isOpen={isMetricsDialogOpen}
+        onClose={() => setIsMetricsDialogOpen(false)}
+      />
 
       {category === 'custom' ? (
         <CustomToolDocumentationDialog

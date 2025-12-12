@@ -472,7 +472,25 @@ export function registerProviderInvocation(
   if (!streamId) {
     return;
   }
+
   const existing = activeProviderInvocations.get(streamId);
+  const targetSessionId = entry.sessionId ?? existing?.sessionId;
+
+  // Deduplicate: ensure only one registry entry per sessionId. If an older entry exists
+  // with a different streamId, remove it so stop/kill actions hit the correct process.
+  if (targetSessionId) {
+    for (const [existingStreamId, existingEntry] of activeProviderInvocations.entries()) {
+      if (existingStreamId === streamId) {
+        continue;
+      }
+      if (existingEntry.sessionId === targetSessionId) {
+        console.log(
+          `[ProviderInvocationRegistry] Replacing existing stream ${existingStreamId} for session ${targetSessionId} with ${streamId}`
+        );
+        unregisterProviderInvocation(existingStreamId, { persist: options.persist });
+      }
+    }
+  }
   const entryWithStatus: ProviderInvocationRegistryEntry = {
     ...(existing ?? {}),
     ...entry,
@@ -1222,17 +1240,31 @@ export function killProcessBySessionId(
     return false;
   }
 
+  const { markUserCancelled = true } = options;
+  const matchingStreams: string[] = [];
+
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
     if (entry.sessionId === sessionId) {
-      if (options.markUserCancelled !== false) {
-        // Track this as a user-cancelled session so we don't send push notifications
-        markSessionAsUserCancelled(sessionId);
-      }
-      return killProviderInvocation(streamId, signal);
+      matchingStreams.push(streamId);
     }
   }
 
-  return false;
+  if (matchingStreams.length === 0) {
+    return false;
+  }
+
+  if (markUserCancelled) {
+    // Track this as a user-cancelled session so we don't send push notifications
+    markSessionAsUserCancelled(sessionId);
+  }
+
+  let killedAny = false;
+  for (const streamId of matchingStreams) {
+    const killed = killProviderInvocation(streamId, signal);
+    killedAny = killedAny || killed;
+  }
+
+  return killedAny;
 }
 
 /**
@@ -1329,6 +1361,10 @@ export interface InvokeSessionOptions {
   suppressUserMessageLog?: boolean;
   recordUserMessage?: boolean;
   isRecoverySession?: boolean;
+  imageAttachment?: {
+    path: string;
+    mimeType: string;
+  };
 }
 
 /**
@@ -1350,6 +1386,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     suppressUserMessageLog = false,
     recordUserMessage = true,
     isRecoverySession = false,
+    imageAttachment,
   } = options;
 
   const internalPort = process.env.SERVER_PORT || process.env.PORT || '49117';
@@ -1371,6 +1408,12 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
           suppressUserMessageLog,
           recordUserMessage,
           isRecoverySession,
+          imageAttachment: imageAttachment
+            ? {
+                path: imageAttachment.path,
+                mimeType: imageAttachment.mimeType,
+              }
+            : undefined,
         }),
       }
     );

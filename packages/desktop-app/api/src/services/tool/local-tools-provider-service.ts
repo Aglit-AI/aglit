@@ -8,6 +8,7 @@ import { container, inject, singleton } from 'tsyringe';
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 
 import { FileStorageManager } from '../core/file-storage-manager';
+import { DesktopAppSecurityService } from '../core/desktop/desktop-app-security-service';
 import { OAuthManager } from './auth/oauth-manager';
 import {
   ensureToolDirectory,
@@ -232,7 +233,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   private toolStorageRoot: string;
   constructor(
     @inject('OAuthManager') private oauthManager: OAuthManager,
-    @inject('StorageManager') private storageManager: FileStorageManager
+    @inject('StorageManager') private storageManager: FileStorageManager,
+    @inject('DesktopAppSecurityService')
+    private readonly desktopAppSecurityService: DesktopAppSecurityService
   ) {
     this.userData = this.storageManager.userDataPath;
     this.toolStorageRoot = path.join(this.userData, CUSTOM_TOOL_STORAGE_DIR);
@@ -489,6 +492,18 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       arguments: args || {},
       context,
     };
+
+    const securityBundleId =
+      typeof customTool.tool.desktopAppleBundleId === 'string'
+        ? customTool.tool.desktopAppleBundleId.trim()
+        : '';
+    if (securityBundleId && context?.agentId) {
+      await this.desktopAppSecurityService.ensureBundleAccess(
+        context.agentId,
+        securityBundleId,
+        providerTool.displayName || providerTool.name
+      );
+    }
 
     const storageRoot = this.storageManager?.userDataPath || path.join(os.homedir(), '.aglit-ai');
     const resolvedDirectory = resolveToolDirectory(customTool.id, context?.sessionId);

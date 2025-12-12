@@ -1,19 +1,36 @@
 import { useMemo } from 'react';
+import type { ReactNode } from 'react';
 
 import hljs from 'highlight.js/lib/common';
 import 'highlight.js/styles/github-dark.css';
 
 type CodePreviewTextSize = 'xxs' | 'xs' | 'sm' | 'base';
 
+interface CodePreviewLineHighlightSegment {
+  line: number;
+  startColumn?: number;
+  endColumn?: number;
+}
+
+interface CodePreviewLineHighlight {
+  startLine: number;
+  endLine?: number;
+  color?: string;
+  lineSegments?: CodePreviewLineHighlightSegment[];
+}
+
 interface CodePreviewProps {
   value: string;
   language?: string | null;
   className?: string;
   scrollable?: boolean;
-  header?: React.ReactNode;
+  header?: ReactNode;
   showLineNumbers?: boolean;
   textSize?: CodePreviewTextSize;
+  lineHighlights?: CodePreviewLineHighlight[];
 }
+
+const DEFAULT_HIGHLIGHT_COLOR = '#38bdf8';
 
 const formatLanguage = (language?: string | null): string | null => {
   if (!language) {
@@ -58,6 +75,39 @@ const formatLanguage = (language?: string | null): string | null => {
   return map[normalized] ?? normalized;
 };
 
+const escapeHtml = (value: string): string =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const toRgba = (color: string | undefined, alpha: number): string => {
+  const normalized = (color ?? '').trim().replace(/^#/, '');
+  const fallback = `rgba(56, 189, 248, ${alpha})`; // sky-400
+  if (!normalized) {
+    return fallback;
+  }
+  const expandHex = (value: string): string => {
+    if (value.length === 3) {
+      return value
+        .split('')
+        .map(char => char + char)
+        .join('');
+    }
+    return value;
+  };
+  const hex = expandHex(normalized);
+  if (!/^[0-9a-f]{6}$/i.test(hex)) {
+    return fallback;
+  }
+  const r = parseInt(hex.slice(0, 2), 16);
+  const g = parseInt(hex.slice(2, 4), 16);
+  const b = parseInt(hex.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+};
+
 export const CodePreview = ({
   value,
   language,
@@ -66,10 +116,12 @@ export const CodePreview = ({
   header,
   showLineNumbers = false,
   textSize = 'sm',
+  lineHighlights,
 }: CodePreviewProps) => {
   const resolvedLanguage = formatLanguage(language);
   // Ensure value is a string to prevent hljs errors
   const safeValue = typeof value === 'string' ? value : '';
+  const codeLines = useMemo(() => safeValue.split('\n'), [safeValue]);
   const highlighted = useMemo(() => {
     if (!safeValue) {
       return '';
@@ -84,16 +136,110 @@ export const CodePreview = ({
     }
   }, [safeValue, resolvedLanguage]);
 
-  const lineNumbers = useMemo(() => {
-    if (!showLineNumbers || !safeValue) {
+  const lineHighlightMap = useMemo(() => {
+    if (!lineHighlights || lineHighlights.length === 0) {
       return null;
     }
-    return safeValue.split('\n').map((_, index) => (
-      <span key={`ln-${index}`} className="block px-3 text-right text-xs text-slate-500">
+    const totalLines = Math.max(codeLines.length, 1);
+    const clampLine = (value: number) => Math.min(Math.max(value, 1), totalLines);
+    type LineOverlay = { startColumn?: number; endColumn?: number; color: string };
+    type LineHighlightEntry = { overlays: LineOverlay[] };
+    const map = new Map<number, LineHighlightEntry>();
+    const ensureEntry = (line: number): LineHighlightEntry => {
+      const existing = map.get(line);
+      if (existing) {
+        return existing;
+      }
+      const next = { overlays: [] as LineOverlay[] };
+      map.set(line, next);
+      return next;
+    };
+
+    for (const entry of lineHighlights) {
+      const color = entry.color ?? DEFAULT_HIGHLIGHT_COLOR;
+      const rawStart = Number.isFinite(entry.startLine) ? Math.floor(entry.startLine) : 1;
+      const start = clampLine(rawStart);
+      const endCandidate =
+        entry.endLine && Number.isFinite(entry.endLine)
+          ? Math.floor(entry.endLine)
+          : entry.startLine;
+      const end = clampLine(Math.max(start, endCandidate ?? start));
+
+      const segmentsByLine = new Map<number, CodePreviewLineHighlightSegment[]>();
+      if (Array.isArray(entry.lineSegments) && entry.lineSegments.length > 0) {
+        for (const segment of entry.lineSegments) {
+          if (segment && Number.isFinite(segment.line)) {
+            const targetLine = clampLine(Math.floor(segment.line));
+            const existingSegments = segmentsByLine.get(targetLine) ?? [];
+            existingSegments.push({
+              line: targetLine,
+              startColumn: Number.isFinite(segment.startColumn)
+                ? Math.max(1, Math.floor(segment.startColumn as number))
+                : undefined,
+              endColumn: Number.isFinite(segment.endColumn)
+                ? Math.max(1, Math.floor(segment.endColumn as number))
+                : undefined,
+            });
+            segmentsByLine.set(targetLine, existingSegments);
+          }
+        }
+      }
+
+      for (let line = start; line <= end; line++) {
+        const entryForLine = ensureEntry(line);
+        const segments = segmentsByLine.get(line);
+        if (segments && segments.length > 0) {
+          segments.forEach(segment => {
+            entryForLine.overlays.push({
+              startColumn: segment.startColumn,
+              endColumn: segment.endColumn,
+              color,
+            });
+          });
+        } else {
+          entryForLine.overlays.push({
+            startColumn: 1,
+            endColumn: undefined,
+            color,
+          });
+        }
+      }
+    }
+
+    return map;
+  }, [lineHighlights, codeLines]);
+
+  const highlightedLines = useMemo(() => {
+    if (!safeValue) {
+      return [''];
+    }
+    if (!highlighted) {
+      return codeLines.map(line => escapeHtml(line));
+    }
+    const htmlLines = highlighted.split('\n');
+    if (htmlLines.length === codeLines.length) {
+      return htmlLines;
+    }
+    if (htmlLines.length < codeLines.length) {
+      const padding = Array(codeLines.length - htmlLines.length).fill('&nbsp;');
+      return [...htmlLines, ...padding];
+    }
+    return htmlLines.slice(0, codeLines.length);
+  }, [highlighted, codeLines, safeValue]);
+
+  const lineNumbers = useMemo(() => {
+    if (!showLineNumbers || codeLines.length === 0) {
+      return null;
+    }
+    return codeLines.map((_, index) => (
+      <span
+        key={`ln-${index}`}
+        className="block px-3 py-[2px] text-right text-xs text-slate-500 leading-relaxed"
+      >
         {index + 1}
       </span>
     ));
-  }, [showLineNumbers, safeValue]);
+  }, [showLineNumbers, codeLines]);
 
   const textSizeClass = (() => {
     switch (textSize) {
@@ -109,6 +255,60 @@ export const CodePreview = ({
     }
   })();
 
+  const renderedCodeLines = useMemo(() => {
+    if (highlightedLines.length === 0) {
+      return [
+        <span
+          key="code-line-1"
+          className="block px-3 py-[2px]"
+          dangerouslySetInnerHTML={{ __html: '&nbsp;' }}
+        />,
+      ];
+    }
+    return highlightedLines.map((lineHtml, index) => {
+      const lineNumber = index + 1;
+      const highlightEntry = lineHighlightMap?.get(lineNumber);
+      const overlays = highlightEntry?.overlays ?? [];
+      const hasHighlight = overlays.length > 0;
+      const rawLineText = codeLines[index] ?? '';
+      const overlayElements = overlays.map((overlay, overlayIndex) => {
+        const fill = toRgba(overlay.color, 0.22);
+        const border = toRgba(overlay.color, 0.75);
+        const startColumn = Math.max(1, overlay.startColumn ?? 1);
+        const endColumnRaw = overlay.endColumn ?? rawLineText.length + 1;
+        const endColumn = Math.max(startColumn, endColumnRaw);
+        const widthColumns = Math.max(endColumn - startColumn, 0.35);
+        return (
+          <span
+            key={`overlay-${lineNumber}-${overlayIndex}`}
+            className="absolute inset-y-[2px] pointer-events-none rounded-sm"
+            style={{
+              left: `calc(${startColumn - 1}ch)`,
+              width: `calc(${widthColumns}ch)`,
+              backgroundColor: fill,
+              border: `1px solid ${border}`,
+            }}
+          />
+        );
+      });
+
+      return (
+        <span
+          key={`code-line-${lineNumber}`}
+          className={`block px-3 py-[2px] ${hasHighlight ? 'relative' : ''}`}
+        >
+          {hasHighlight ? overlayElements : null}
+          <span
+            className={hasHighlight ? 'relative z-10 block' : 'block'}
+            dangerouslySetInnerHTML={{ __html: lineHtml && lineHtml.length > 0 ? lineHtml : '&nbsp;' }}
+          />
+        </span>
+      );
+    });
+  }, [highlightedLines, lineHighlightMap, codeLines]);
+
+  const codeClassName = resolvedLanguage ? `language-${resolvedLanguage} block` : 'block';
+
   return (
     <div className={`flex h-full min-h-0 w-full flex-col overflow-hidden ${className ?? ''}`}>
       {header ? <div className="shrink-0 border-b border-slate-800/60">{header}</div> : null}
@@ -123,9 +323,10 @@ export const CodePreview = ({
             className={`hljs m-0 p-3 whitespace-pre-wrap break-words leading-relaxed font-mono text-slate-100 ${textSizeClass}`}
           >
             <code
-              className={resolvedLanguage ? `language-${resolvedLanguage}` : undefined}
-              dangerouslySetInnerHTML={{ __html: highlighted || '&nbsp;' }}
-            />
+              className={codeClassName}
+            >
+              {renderedCodeLines}
+            </code>
           </pre>
         </div>
       </div>

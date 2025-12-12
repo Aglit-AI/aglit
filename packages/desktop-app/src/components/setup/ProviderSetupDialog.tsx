@@ -7,6 +7,7 @@ import {
 import api from '@/hooks/api';
 import { useToastStore } from '@/hooks/useToast';
 import { getAssetPath } from '@/utils/assets';
+import { getDefaultModelForProvider } from '@/utils/providerSettings';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { ProviderSetupStatus } from '@/utils/setupChecks';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
@@ -64,7 +65,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
   const handleProviderSelection = (provider: Provider) => {
     const providerChanged = providerSelection !== provider;
     if (providerChanged) {
-      setProviderModelInput('');
+      setProviderModelInput(getDefaultModelForProvider(provider) ?? '');
       // Mark model as modified so refresh() doesn't overwrite our cleared value
       setUserModifiedModel(true);
     }

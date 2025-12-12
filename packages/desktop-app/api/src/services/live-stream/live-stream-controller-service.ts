@@ -256,6 +256,7 @@ export class LiveStreamControllerService implements LiveStreamController {
 
   // Stream tracking
   private readonly streamCreatedAt = new Map<string, number>();
+  private readonly ensuredStateManifest = new Set<string>();
 
   // Throttle outgoing visual frame broadcasts to prevent flooding frontend
   private readonly lastFrameBroadcastTime = new Map<string, number>();
@@ -571,6 +572,7 @@ export class LiveStreamControllerService implements LiveStreamController {
 
       if (streamType === 'terminal') {
         await this.persistTerminalBacklogContinuously(agentId, sessionId, finalEvent.streamId);
+        this.ensureSessionStateManifest(agentId, sessionId);
       }
     }
 
@@ -929,6 +931,8 @@ export class LiveStreamControllerService implements LiveStreamController {
           // Terminal frames replace rather than accumulate
           frames: [terminalFrame],
         });
+
+        this.ensureSessionStateManifest(agentId, sessionId);
       }
     } catch (error) {
       console.warn(
@@ -946,6 +950,35 @@ export class LiveStreamControllerService implements LiveStreamController {
   ): string {
     const filename = timestamp ? `${streamId}-${timestamp}.ansi` : `${streamId}.ansi`;
     return `/session-assets/${agentId}/${sessionId}/terminal-assets/${filename}`;
+  }
+
+  private ensureSessionStateManifest(agentId: string, sessionId: string): void {
+    const key = `${agentId}:${sessionId}`;
+    if (this.ensuredStateManifest.has(key)) {
+      return;
+    }
+
+    const statePath = this.storageManager.getFullFilePath(
+      ['agents', agentId, 'sessions', sessionId, 'live-streams', 'state.json'],
+      { ensureParent: true }
+    );
+
+    if (!fs.existsSync(statePath)) {
+      try {
+        fs.mkdirSync(path.dirname(statePath), { recursive: true });
+        fs.writeFileSync(statePath, '{}');
+      } catch (error) {
+        console.warn(
+          `⚠️ [LiveStreamControllerService] Failed to create initial state manifest for ${agentId}/${sessionId}:`,
+          error
+        );
+      }
+      this.streamStateRepository.flushPendingStateWrites(agentId, sessionId);
+    }
+
+    if (fs.existsSync(statePath)) {
+      this.ensuredStateManifest.add(key);
+    }
   }
 
   private async annotateLiveStreamWithAction(

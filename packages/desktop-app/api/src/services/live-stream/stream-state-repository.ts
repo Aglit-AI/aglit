@@ -457,6 +457,13 @@ export class StreamStateRepository {
     }
 
     try {
+      const stats = fs.statSync(statePath);
+      if (stats.isDirectory()) {
+        console.warn(
+          `⚠️ [StreamStateRepository] State path is a directory (expected file) for ${agent}/${session}: ${statePath}`
+        );
+        return {};
+      }
       const raw = fs.readFileSync(statePath, 'utf-8');
       const parsed = raw.trim() ? (JSON.parse(raw) as Record<string, any>) : {};
       return this.normalizeLegacyTerminalStateKeys(parsed);
