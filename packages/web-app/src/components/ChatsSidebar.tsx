@@ -538,7 +538,9 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
                         )}
                       </div>
                       <div className="flex-1 min-w-0">
-                        <h3 className="font-semibold text-white truncate">{conversation.title}</h3>
+                        <h3 className="font-semibold text-white truncate">
+                          {stripPastedTags(conversation.title || '') || 'Untitled'}
+                        </h3>
                         <p className="text-sm text-gray-400 mt-1">{conversation.agentName}</p>
                       </div>
                     </div>

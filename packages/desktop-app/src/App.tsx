@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
-import { RemoteSessionSummary, RemoteTwoFactorChallenge } from '@aglit-ai/types';
+import { RemoteSessionSummary, RemoteTwoFactorChallenge, UpdateUserSettingsRequest } from '@aglit-ai/types';
 import { Copy } from 'lucide-react';
 
 // Load debug tools
@@ -10,7 +10,8 @@ import { ErrorToastContainer } from './components/ErrorToast';
 import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
-import { ProviderSetupDialog } from './components/setup/ProviderSetupDialog';
+import { ProviderSetupDialog, VisionProviderSetupDialog } from './components/setup/ProviderSetupDialog';
+import { GeminiAutoSetupDialog } from './components/setup/GeminiAutoSetupDialog';
 import { getApiBaseUrl } from './config/api';
 import api from './hooks/api';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
@@ -31,6 +32,11 @@ import { View, usePageStore } from './stores/pageStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import './utils/debugHelpers';
 import { type SetupStepKey, fetchProviderSetupStatus } from './utils/setupChecks';
+import {
+  getDefaultModelForProvider,
+  getDefaultVisionModelForProvider,
+  providerSupportsVision,
+} from './utils/providerSettings';
 
 const resolveSkipSetupFlag = (): boolean => {
   if (
@@ -122,6 +128,9 @@ export default function App() {
   const [initialSetupChecked, setInitialSetupChecked] = useState(false);
   const [skipSetupFlag, setSkipSetupFlag] = useState(() => resolveSkipSetupFlag());
   const dependencyInstallTriggeredRef = useRef(false);
+  const [showVisionProviderSetupDialog, setShowVisionProviderSetupDialog] = useState(false);
+  const [showGeminiAutoSetupDialog, setShowGeminiAutoSetupDialog] = useState(false);
+  const geminiAutoSetupTriggeredRef = useRef(false);
 
   // Authentication state
   const { isAuthenticated, isAuthResolved } = useAuth();
@@ -139,6 +148,21 @@ export default function App() {
       }
     }
   }, [isBootstrapping]);
+
+  const primeGeminiProviderDefaults = useCallback(async () => {
+    await api.call<{ success: boolean }, UpdateUserSettingsRequest>({
+      method: 'PUT',
+      path: '/system/user-settings',
+      body: {
+        providerSettings: {
+          chatProvider: 'gemini',
+          chatModel: getDefaultModelForProvider('gemini') ?? '',
+          visionProvider: 'gemini',
+          visionModel: getDefaultVisionModelForProvider('gemini') ?? '',
+        },
+      },
+    });
+  }, []);
 
   // Console error toast notifications
   const { errors, removeError } = useConsoleErrorToast();
@@ -270,7 +294,9 @@ export default function App() {
   // Evaluate whether the guided setup should be shown (provider setup only now)
   useEffect(() => {
     if (skipSetupFlag) {
+      setShowGeminiAutoSetupDialog(false);
       setShowProviderSetupDialog(false);
+      setShowVisionProviderSetupDialog(false);
       if (!initialSetupChecked) {
         setInitialSetupChecked(true);
       }
@@ -285,16 +311,44 @@ export default function App() {
       const runInitialSetupCheck = async () => {
         try {
           const providerStatus = await fetchProviderSetupStatus();
+          const chatProvider = providerStatus.providerSettings?.chatProvider ?? null;
+          const visionProvider = providerStatus.providerSettings?.visionProvider ?? null;
 
-          // Only show provider setup if no providers are configured or authenticated
-          if (!providerStatus.providerConfigured || !providerStatus.providerAuthenticated) {
-            setShowProviderSetupDialog(true);
+          const shouldAutoSetupGemini =
+            (!chatProvider || !providerStatus.providerConfigured) &&
+            (!visionProvider || !providerStatus.visionProviderConfigured) &&
+            !geminiAutoSetupTriggeredRef.current;
+
+          if (shouldAutoSetupGemini) {
+            geminiAutoSetupTriggeredRef.current = true;
+            try {
+              await primeGeminiProviderDefaults();
+              setShowGeminiAutoSetupDialog(true);
+              setShowProviderSetupDialog(false);
+              setShowVisionProviderSetupDialog(false);
+              return;
+            } catch (error) {
+              console.warn('⚠️ [App] Gemini auto-setup priming failed:', error);
+            }
+          }
+
+          const needsChatProvider =
+            !providerStatus.providerConfigured || !providerStatus.providerAuthenticated;
+          const needsVisionProvider =
+            providerSupportsVision(chatProvider) &&
+            (!providerStatus.visionProviderConfigured || !providerStatus.visionProviderAuthenticated);
+
+          if (needsChatProvider || needsVisionProvider) {
+            setShowProviderSetupDialog(false);
+            setShowVisionProviderSetupDialog(false);
           } else {
             setShowProviderSetupDialog(false);
+            setShowVisionProviderSetupDialog(false);
           }
         } catch (error) {
           console.warn('⚠️ [App] Failed to evaluate setup status:', error);
-          setShowProviderSetupDialog(true);
+          setShowProviderSetupDialog(false);
+          setShowVisionProviderSetupDialog(false);
         } finally {
           setInitialSetupChecked(true);
         }
@@ -302,14 +356,15 @@ export default function App() {
 
       runInitialSetupCheck().catch(() => {
         setInitialSetupChecked(true);
-        setShowProviderSetupDialog(true);
+        setShowProviderSetupDialog(false);
+        setShowVisionProviderSetupDialog(false);
       });
     }, 0);
 
     return () => {
       clearTimeout(setupCheckTimer);
     };
-  }, [skipSetupFlag, initialSetupChecked]);
+  }, [skipSetupFlag, initialSetupChecked, primeGeminiProviderDefaults]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -687,12 +742,47 @@ export default function App() {
   const handleCloseProviderSetup = useCallback(() => {
     setShowProviderSetupDialog(false);
   }, []);
+  const handleCloseVisionProviderSetup = useCallback(() => {
+    setShowVisionProviderSetupDialog(false);
+  }, []);
+  const handleCloseGeminiAutoSetup = useCallback(() => {
+    setShowGeminiAutoSetupDialog(false);
+  }, []);
+
+  const handleGeminiAutoTerminalFinished = useCallback(async () => {
+    try {
+      const providerStatus = await fetchProviderSetupStatus();
+      const chatProvider = providerStatus.providerSettings?.chatProvider ?? null;
+      const providerReady =
+        providerStatus.providerAuthenticated &&
+        (!providerSupportsVision(chatProvider) || providerStatus.visionProviderAuthenticated);
+
+      if (providerReady) {
+        setShowGeminiAutoSetupDialog(false);
+        setShowProviderSetupDialog(false);
+        setShowVisionProviderSetupDialog(false);
+        return;
+      }
+
+      // If not ready, keep other setup dialogs closed; user can open manually if needed.
+      setShowGeminiAutoSetupDialog(false);
+      setShowProviderSetupDialog(false);
+      setShowVisionProviderSetupDialog(false);
+    } catch (error) {
+      console.warn('⚠️ [App] Failed to refresh provider status after Gemini login:', error);
+    }
+  }, []);
 
   useEffect(() => {
     (window as any).openSetupStepper = (options?: { step?: SetupStepKey }) => {
       const target = options?.step ?? 'provider';
+      setShowGeminiAutoSetupDialog(false);
       if (target === 'provider') {
         setShowProviderSetupDialog(true);
+        setShowVisionProviderSetupDialog(false);
+      } else if (target === 'vision-provider') {
+        setShowVisionProviderSetupDialog(true);
+        setShowProviderSetupDialog(false);
       }
       // Dependencies now install automatically in background - no dialog needed
     };
@@ -844,10 +934,23 @@ export default function App() {
           onInstall={installUpdate}
         />
 
+        {initialSetupChecked && showGeminiAutoSetupDialog && (
+          <GeminiAutoSetupDialog
+            isOpen={showGeminiAutoSetupDialog}
+            onClose={handleCloseGeminiAutoSetup}
+            onTerminalFinished={handleGeminiAutoTerminalFinished}
+          />
+        )}
         {initialSetupChecked && showProviderSetupDialog && (
           <ProviderSetupDialog
             isOpen={showProviderSetupDialog}
             onClose={handleCloseProviderSetup}
+          />
+        )}
+        {initialSetupChecked && showVisionProviderSetupDialog && (
+          <VisionProviderSetupDialog
+            isOpen={showVisionProviderSetupDialog}
+            onClose={handleCloseVisionProviderSetup}
           />
         )}
 

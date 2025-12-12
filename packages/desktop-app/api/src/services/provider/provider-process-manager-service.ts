@@ -324,7 +324,7 @@ export class ProviderProcessManagerService {
       void cleanup();
     });
 
-    const kill = (signal?: NodeJS.Signals) => {
+    const kill = async (signal?: NodeJS.Signals) => {
       try {
         if (child.pid && process.platform !== 'win32') {
           try {
@@ -342,7 +342,14 @@ export class ProviderProcessManagerService {
       } catch (error) {
         console.warn('⚠️ [ProviderProcessManagerService] Failed to kill process:', error);
       }
-      void terminateFn(signal);
+      try {
+        await Promise.resolve(terminateFn(signal));
+      } catch (error) {
+        console.warn(
+          '⚠️ [ProviderProcessManagerService] terminateFn threw during kill; continuing:',
+          error
+        );
+      }
     };
 
     if (child.stdin && !isNonInteractive) {

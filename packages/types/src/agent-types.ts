@@ -1,10 +1,11 @@
 import { ExtendedJSONSchema } from './api';
 import type {
-    AgentAsset,
-    AgentConfigReference,
-    AgentExamplePhrase,
-    AgentToolSettings,
+  AgentAsset,
+  AgentConfigReference,
+  AgentExamplePhrase,
+  AgentToolSettings,
 } from './generated/agent-interface';
+import type { ProviderModelSettings } from './provider-types';
 
 export interface AgentSecurityConfig {
   /** Execution mode - always 'real-machine' now that VMs are removed */
@@ -230,9 +231,9 @@ export interface ApiKey {
  */
 export interface AgentConfig
   extends Omit<
-    AgentConfigReference,
-    'toolIds' | 'toolIdToAgentSpecificToolContext' | 'examplePhrases'
-  > {
+      AgentConfigReference,
+      'toolIds' | 'toolIdToAgentSpecificToolContext' | 'examplePhrases' | 'provider' | 'model'
+    > {
   /** Stable identifier for the agent (UUID). */
   id: string;
   /** Ordered list of tool IDs enabled for this agent. */
@@ -240,6 +241,9 @@ export interface AgentConfig
 
   /** Per-tool configuration overrides scoped to this agent. */
   toolIdToAgentSpecificToolContext?: Partial<Record<string, AgentToolContext>>;
+
+  /** Explicit provider/model selections for this agent. */
+  providerSettings?: ProviderModelSettings;
 
   /** Current version number of the agent configuration. */
   version?: number;
@@ -303,6 +307,9 @@ export interface AgentConfig
 
   /** Example queries users can click to start interacting with the agent. */
   examplePhrases?: AgentExamplePhrase[];
+
+  /** Optional grouped provider/model settings. */
+  providerModelSettings?: ProviderModelSettings;
 
   /**
    * Tracks the source of an imported agent. When present, indicates the agent was

@@ -24,6 +24,7 @@ const MIN_WINDOW_CAPTURE_EDGE = 48;
 const DEFAULT_WINDOW_CAPTURE_WIDTH = 1440;
 const DEFAULT_WINDOW_CAPTURE_HEIGHT = 900;
 const MAX_WINDOW_CAPTURE_DIMENSION = 4096;
+const SCREENSHOT_SESSION_IDLE_MS = 60_000; // Release keep-alive screenshot sessions after idle period
 
 export interface WindowInfo {
   id: string;
@@ -133,6 +134,7 @@ export class WindowRecordingService {
 
   private getSourcesQueue: Promise<any> = Promise.resolve();
   private screenCaptureKitWorker: ScreenCaptureKitWorker | null = null;
+  private screenshotSessionIdleTimers = new Map<string, NodeJS.Timeout>();
 
   // Cache getSources() results to reduce repeated calls
   private getSourcesCache: {
@@ -173,6 +175,65 @@ export class WindowRecordingService {
 
   public warmScreenshotWorker(): void {
     this.warmScreenCaptureKitWorker();
+  }
+
+  private resetScreenshotSessionIdleTimer(sessionKey: string): void {
+    const existing = this.screenshotSessionIdleTimers.get(sessionKey);
+    if (existing) {
+      clearTimeout(existing);
+    }
+    const timer = setTimeout(() => {
+      void this.releaseScreenshotSession(sessionKey);
+      this.screenshotSessionIdleTimers.delete(sessionKey);
+    }, SCREENSHOT_SESSION_IDLE_MS);
+    timer.unref?.();
+    this.screenshotSessionIdleTimers.set(sessionKey, timer);
+  }
+
+  private async releaseScreenshotSession(sessionKey: string): Promise<void> {
+    if (!sessionKey) {
+      return;
+    }
+    const worker = this.screenCaptureKitWorker;
+    if (!worker) {
+      return;
+    }
+    try {
+      await worker.release(sessionKey);
+    } catch (error) {
+      console.warn(
+        `⚠️ [WindowRecordingService] Failed to release ScreenCaptureKit session ${sessionKey}:`,
+        error
+      );
+    }
+  }
+
+  private async releaseAllScreenshotSessions(): Promise<void> {
+    const keys = Array.from(this.screenshotSessionIdleTimers.keys());
+    this.screenshotSessionIdleTimers.forEach(timer => clearTimeout(timer));
+    this.screenshotSessionIdleTimers.clear();
+
+    if (!keys.length) {
+      return;
+    }
+
+    const worker = this.screenCaptureKitWorker;
+    if (!worker) {
+      return;
+    }
+
+    await Promise.all(
+      keys.map(async key => {
+        try {
+          await worker.release(key);
+        } catch (error) {
+          console.warn(
+            `⚠️ [WindowRecordingService] Failed to release ScreenCaptureKit session ${key}:`,
+            error
+          );
+        }
+      })
+    );
   }
 
   private queueGetSources(
@@ -413,6 +474,7 @@ export class WindowRecordingService {
     if (!this.screenCaptureKitWorker) {
       return;
     }
+    await this.releaseAllScreenshotSessions();
     try {
       await this.screenCaptureKitWorker.dispose();
     } catch (error) {
@@ -1546,15 +1608,19 @@ export class WindowRecordingService {
     }
 
     try {
+      const sessionKey = `screenshot-window-${numericId}`;
       const result = await worker.capture({
         target: 'window',
         windowNumber: numericId,
         width,
         height,
         timeoutMs: 6000,
+        keepAlive: true,
+        sessionKey,
       });
       const buffer = await this.convertRawBufferToPreferredFormat(result.buffer, format, quality);
       await fs.writeFile(outputPath, buffer);
+      this.resetScreenshotSessionIdleTimer(sessionKey);
       verboseLog(
         `✅ [WindowRecordingService] ScreenCaptureKit window screenshot saved: ${outputPath} (${buffer.length} bytes)`
       );

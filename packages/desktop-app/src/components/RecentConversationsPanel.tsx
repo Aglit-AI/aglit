@@ -102,7 +102,7 @@ const resolveConversationChannel = (
 ): ConversationChannel => {
   const contextRecord = sessionContext as Record<string, any> | undefined;
   const provider =
-    normalizeMetadataValue(sessionContext?.provider) ??
+    normalizeMetadataValue(sessionContext?.providerSettings?.chatProvider) ??
     normalizeMetadataValue(activeEntry?.provider);
   const mode = normalizeMetadataValue(contextRecord?.mode);
   const sourceValue = normalizeMetadataValue(contextRecord?.source);
@@ -134,6 +134,15 @@ const resolveConversationChannel = (
   }
 
   return 'local';
+};
+
+const sanitizeTitle = (title?: string | null, fallback?: string): string => {
+  const cleaned = stripPastedTags(title ?? '').trim();
+  if (cleaned) {
+    return cleaned;
+  }
+  const cleanedFallback = stripPastedTags(fallback ?? '').trim();
+  return cleanedFallback || fallback || '';
 };
 
 const renderChannelIcon = (channel: ConversationChannel, className: string): React.ReactElement => {
@@ -352,6 +361,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     for (const summary of sourceSummaries) {
       const normalizedSummary: ConversationSummary = {
         ...summary,
+        title: sanitizeTitle(summary.title, 'Session'),
         lastActivity:
           summary.lastActivity instanceof Date
             ? summary.lastActivity
@@ -391,7 +401,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           id: sessionId,
           agentId: activeEntry.agentId || 'unknown-agent',
           agentName: activeEntry.agentName || activeEntry.agentId || 'Active session',
-          title: activeEntry.title || 'Active session',
+          title: sanitizeTitle(activeEntry.title, 'Active session'),
           lastActivity: new Date(lastActivity),
           messageCount: 0,
           toolExecutionCount: 0,
@@ -404,7 +414,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         const mergedSummary = existing
           ? {
               ...existing.summary,
-              title: activeEntry.title || existing.summary.title,
+              title: sanitizeTitle(activeEntry.title, existing.summary.title),
               agentName: activeEntry.agentName || existing.summary.agentName,
               lastActivity: activeEntry.lastActivity
                 ? coerceDate(activeEntry.lastActivity)
@@ -706,11 +716,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const handleSearchResultClick = React.useCallback(
     (result: ConversationSearchResult) => {
       // Convert search result to ConversationSummary format
+      const sanitizedTitle = sanitizeTitle(result.title, 'Session');
       const summary: ConversationSummary = {
         id: result.sessionId,
         agentId: result.agentId,
         agentName: result.agentId, // Will be resolved by the click handler
-        title: result.title,
+        title: sanitizedTitle,
         lastActivity: new Date(result.lastActivity),
         messageCount: 0,
         toolExecutionCount: 0,
@@ -840,7 +851,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   <div className="flex items-start gap-2">
                     <Search size={12} className="mt-0.5 flex-shrink-0 text-slate-400" />
                     <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
-                      {result.title}
+                      {sanitizeTitle(result.title, 'Session')}
                     </div>
                   </div>
                   <div
@@ -910,6 +921,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   channelType,
                   'mt-0.5 flex-shrink-0 text-slate-400'
                 );
+                const displayTitle = sanitizeTitle(
+                  summary.title,
+                  isActive ? 'Active session' : 'Session'
+                );
 
                 return (
                   <button
@@ -951,7 +966,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           defaultIcon
                         )}
                         <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
-                          {summary.title || (isActive ? 'Active session' : 'Session')}
+                          {displayTitle}
                         </div>
                         {metadata?.badge ? (
                           <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-blue-300 bg-blue-500/10 border border-blue-400/30 rounded-full px-2 py-[2px]">

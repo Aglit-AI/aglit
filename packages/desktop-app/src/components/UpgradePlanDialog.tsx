@@ -14,6 +14,18 @@ import {
 } from 'lucide-react';
 
 import api from '../hooks/api';
+
+interface SubscriptionStatusResponse {
+  subscription: {
+    plan: string;
+    isActive: boolean;
+    planExpirationDate?: string | null;
+  };
+}
+
+interface SubscriptionReceiptsResponse {
+  receipts?: unknown[];
+}
 import { useAuth } from '../hooks/useAuth';
 import { UserTier, useSubscriptionSync } from '../hooks/useUser';
 import { Dialog } from './Dialog';
@@ -448,10 +460,16 @@ export function UpgradePlanDialog({
                           try {
                             // Get current subscription status and receipts
                             const [statusResponse, receiptsResponse] = await Promise.all([
-                              api.call({ method: 'GET', path: '/subscriptions/status' }),
+                              api.call<SubscriptionStatusResponse>({
+                                method: 'GET',
+                                path: '/subscriptions/status',
+                              }),
                               api
-                                .call({ method: 'GET', path: '/subscriptions/receipts' })
-                                .catch(() => ({ receipts: [] })),
+                                .call<SubscriptionReceiptsResponse>({
+                                  method: 'GET',
+                                  path: '/subscriptions/receipts',
+                                })
+                                .catch<SubscriptionReceiptsResponse>(() => ({ receipts: [] })),
                             ]);
 
                             // Show subscription management information in an alert

@@ -857,13 +857,10 @@ export function AgentEvaluation({
           }}
           agentId={selectedSession.agentId}
           provider={
-            (selectedSession.sessionContext?.provider as 'claude' | 'codex' | undefined) ?? 'claude'
+            ((selectedSession.sessionContext?.providerSettings?.chatProvider ??
+              'gemini') as Provider)
           }
-          defaultModel={
-            typeof selectedSession.sessionContext?.model === 'string'
-              ? selectedSession.sessionContext.model
-              : null
-          }
+          defaultModel={selectedSession.sessionContext?.providerSettings?.chatModel ?? undefined}
           initialSession={selectedSession}
           allowSessionActions={false}
         />
@@ -879,11 +876,7 @@ export function AgentEvaluation({
           }}
           agentId={retryAgentId}
           provider={retryProvider}
-          defaultModel={
-            typeof retryInitialSession?.sessionContext?.model === 'string'
-              ? retryInitialSession.sessionContext.model
-              : null
-          }
+          defaultModel={retryInitialSession?.sessionContext?.providerSettings?.chatModel ?? null}
           initialMessage={TRY_AGAIN_MESSAGE}
           autoLaunch
           initialSession={retryInitialSession}

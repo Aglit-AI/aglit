@@ -51,15 +51,17 @@ export function ProviderSetupCard({
   const providerReady = Boolean(
     providerStatus?.providerConfigured && providerStatus?.providerAuthenticated
   );
-  const providerLabel = providerDisplayLabel(providerStatus?.provider ?? null);
-  const providerImage = getAssetPath(getProviderLogoFile(providerStatus?.provider ?? null));
-  const displayModel = providerStatus?.model ?? savedModel ?? null;
+  const chatProvider = providerStatus?.providerSettings?.chatProvider ?? null;
+  const chatModel = providerStatus?.providerSettings?.chatModel ?? null;
+  const providerLabel = providerDisplayLabel(chatProvider);
+  const providerImage = getAssetPath(getProviderLogoFile(chatProvider));
+  const displayModel = chatModel ?? savedModel ?? null;
 
   return (
     <SettingsCard
       className={className}
       icon={<Cpu size={16} className="text-blue-300" />}
-      title="AI Provider"
+      title="Chat AI Provider"
       statusSlot={
         <div className="ml-auto">
           <StatusBadge ready={providerReady} label={providerReady ? 'Ready' : 'Needs attention'} />
@@ -93,6 +95,70 @@ export function ProviderSetupCard({
             {providerReady
               ? `${providerLabel} CLI login complete.`
               : 'Select your provider and finish the CLI login to continue.'}
+          </p>
+          <p className="mt-1 text-[11px] text-blue-100/60">
+            Model: {displayModel || 'Default (CLI)'}
+          </p>
+        </div>
+      </div>
+    </SettingsCard>
+  );
+}
+
+export function VisionProviderSetupCard({
+  providerStatus,
+  savedModel,
+  isLoading,
+  onOpenStep,
+  className,
+}: ProviderSetupCardProps) {
+  const providerReady = Boolean(
+    providerStatus?.visionProviderConfigured && providerStatus?.visionProviderAuthenticated
+  );
+  const visionProvider = providerStatus?.providerSettings?.visionProvider ?? null;
+  const visionModel = providerStatus?.providerSettings?.visionModel ?? null;
+  const providerLabel = providerDisplayLabel(visionProvider);
+  const providerImage = getAssetPath(getProviderLogoFile(visionProvider));
+  const displayModel = visionModel ?? savedModel ?? null;
+
+  return (
+    <SettingsCard
+      className={className}
+      icon={<Cpu size={16} className="text-blue-300" />}
+      title="Vision AI Provider"
+      statusSlot={
+        <div className="ml-auto">
+          <StatusBadge ready={providerReady} label={providerReady ? 'Ready' : 'Needs attention'} />
+        </div>
+      }
+      bodyClassName="space-y-2 text-xs"
+      footer={
+        <button
+          type="button"
+          onClick={() => onOpenStep('vision-provider')}
+          disabled={isLoading}
+          className={`${settingsCardButtonClass} border-cyan-400/40 bg-cyan-400/10 text-cyan-100 hover:border-cyan-300 hover:bg-cyan-400/20`}
+        >
+          {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Review Vision Setup'}
+        </button>
+      }
+    >
+      <div className="flex items-center gap-3">
+        <div className="h-12 w-12 rounded-lg border border-white/10 bg-white/90 p-1 flex items-center justify-center">
+          <img
+            src={providerImage}
+            alt={providerLabel}
+            className="h-full w-full object-contain rounded-md"
+          />
+        </div>
+        <div className="flex-1">
+          <p className="text-sm font-semibold text-blue-100">
+            {providerReady ? providerLabel : 'Vision provider not connected'}
+          </p>
+          <p className="text-xs text-blue-100/70">
+            {providerReady
+              ? `${providerLabel} CLI login complete.`
+              : 'Select your vision provider and finish the CLI login to continue.'}
           </p>
           <p className="mt-1 text-[11px] text-blue-100/60">
             Model: {displayModel || 'Default (CLI)'}

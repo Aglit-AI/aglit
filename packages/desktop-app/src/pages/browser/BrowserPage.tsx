@@ -68,6 +68,12 @@ interface BrowserProfile extends BaseListItem {
   };
 }
 
+interface LaunchBrowserProfileResponse {
+  success: boolean;
+  error?: string;
+  message?: string;
+}
+
 type BrowserCreationStep = 'details' | 'security' | 'build';
 
 interface BrowserCreationDraft {
@@ -257,7 +263,7 @@ export function BrowserPage() {
   const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
   const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
   const [enhanceProvider, setEnhanceProvider] = useState<Provider>('claude');
-  const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
+  const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
   const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
     useState<SessionConversation | null>(null);
@@ -267,7 +273,7 @@ export function BrowserPage() {
     null
   );
   const preferredProviderRef = useRef<Provider>('claude');
-  const preferredModelRef = useRef<string | null>(null);
+  const preferredModelRef = useRef<string | undefined>(undefined);
   const [showBrowserDocs, setShowBrowserDocs] = useState(false);
   const [browserDocsTab, setBrowserDocsTab] = useState<'overview' | 'apis'>('overview');
   const serverPortHint = useMemo(() => {
@@ -446,22 +452,23 @@ export function BrowserPage() {
 
   const fetchPreferredProvider = useCallback(async (): Promise<{
     provider: Provider;
-    model: string | null;
+    model?: string;
   }> => {
     try {
-      const { provider, model } = await fetchProviderSettings();
+      const { chatProvider: provider, chatModel: model } = await fetchProviderSettings();
 
       if (preferredProviderRef.current !== provider) {
         preferredProviderRef.current = provider;
         setEnhanceProvider(provider);
       }
 
-      if (preferredModelRef.current !== model) {
-        preferredModelRef.current = model;
-        setEnhanceSessionModel(model);
+      const safeModel = model ?? undefined;
+      if (preferredModelRef.current !== safeModel) {
+        preferredModelRef.current = safeModel;
+        setEnhanceSessionModel(safeModel);
       }
 
-      return { provider, model };
+      return { provider, model: safeModel };
     } catch (error) {
       console.error('❌ [BrowserPage] Failed to resolve preferred provider:', error);
       return {
@@ -1034,7 +1041,7 @@ export function BrowserPage() {
     setLaunchingProfiles(prev => new Set(prev).add(profileId));
     try {
       // Use the new dedicated browser profile launch API
-      const response = await api.call({
+      const response = await api.call<LaunchBrowserProfileResponse>({
         method: 'POST',
         path: '/browser-profiles/:profileId/launch',
         params: { profileId },

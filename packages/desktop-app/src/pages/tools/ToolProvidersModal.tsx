@@ -55,6 +55,30 @@ interface MCPProviderStatus {
   authenticating: number;
 }
 
+interface ToolProvidersResponse {
+  success: boolean;
+  providers?: MCPServerConfig[];
+  total?: number;
+  error?: string;
+}
+
+interface ToolProviderStatusResponse {
+  success: boolean;
+  summary?: MCPProviderStatus;
+  error?: string;
+}
+
+interface ToolProviderOAuthResponse {
+  success: boolean;
+  authUrl?: string;
+  error?: string;
+}
+
+interface ToolProviderMutationResponse {
+  success: boolean;
+  error?: string;
+}
+
 interface ToolProvidersModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -102,7 +126,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
     try {
       setLoading(true);
       console.log('🔍 [ToolProvidersModal] Loading MCP providers...');
-      const response = await call({
+      const response = await call<ToolProvidersResponse>({
         method: 'GET',
         path: '/tool-providers',
       });
@@ -119,7 +143,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       });
 
       if (response.success) {
-        setProviders(response.providers);
+        setProviders(response.providers ?? []);
       } else {
         console.error('❌ [ToolProvidersModal] Failed to load providers:', response.error);
       }
@@ -132,7 +156,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
   const loadStatus = async () => {
     try {
-      const response = await call({
+      const response = await call<ToolProviderStatusResponse>({
         method: 'GET',
         path: '/tool-providers/status/summary',
       });
@@ -143,7 +167,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       });
 
       if (response.success) {
-        setStatus(response.summary);
+        setStatus(response.summary ?? null);
       } else {
         console.error('❌ [ToolProvidersModal] Failed to load status:', response.error);
       }
@@ -252,7 +276,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
         payload.url = trimmedUrl;
       }
 
-      const response = await call({
+      const response = await call<ToolProviderMutationResponse>({
         method: 'POST',
         path: '/tool-providers',
         body: payload,
@@ -310,7 +334,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
   const handleInitiateOAuth = async (providerId: string) => {
     try {
-      const response = await call({
+      const response = await call<ToolProviderOAuthResponse>({
         method: 'POST',
         path: '/tool-providers/:providerId/oauth',
         params: { providerId },

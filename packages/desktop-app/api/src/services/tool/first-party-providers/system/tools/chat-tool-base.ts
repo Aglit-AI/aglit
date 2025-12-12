@@ -230,8 +230,9 @@ export abstract class ChatInvocationTool extends BaseTool {
   }): Promise<string> {
     // Using startInvocation directly (not invokeSession) because we need to capture stdout
     const requestedModel =
-      typeof params.agentConfig?.model === 'string' && params.agentConfig.model.trim().length > 0
-        ? params.agentConfig.model.trim()
+      typeof params.agentConfig?.providerSettings?.chatModel === 'string' &&
+      params.agentConfig.providerSettings.chatModel.trim().length > 0
+        ? params.agentConfig.providerSettings.chatModel.trim()
         : null;
 
     const handle = await this.sessionOrchestrator.startInvocation({

@@ -757,7 +757,7 @@ function buildTimelineItems(
   if (!hideToolEvents && session.toolExecutions) {
     const dedupedExecutions = dedupeToolExecutions(
       session.toolExecutions,
-      session.sessionContext?.provider
+      session.sessionContext?.providerSettings?.chatProvider ?? 'unknown'
     );
     dedupedExecutions.forEach(execution => {
       // Skip user-initiated tools - they're now logged as user messages
@@ -1284,14 +1284,19 @@ function createPlaceholderSession({
     sessionPath: '',
     startTime: timestamp,
     lastActivity: timestamp,
-    title: '',
-    messages: [],
-    toolExecutions: [],
-    sessionContext: {
-      provider,
+  title: '',
+  messages: [],
+  toolExecutions: [],
+  sessionContext: {
+    providerSettings: {
+      chatProvider: provider,
+      chatModel: undefined,
+      visionProvider: provider,
+      visionModel: undefined,
     },
-    pausedAction: null,
-  };
+  },
+  pausedAction: null,
+};
 }
 
 export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
@@ -1318,6 +1323,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     initialSession = null,
     onChatDeleted,
   } = props;
+  const isPublicLayout = layout === 'public';
 
   const {
     message,
@@ -1419,6 +1425,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Fetch full profile data when profile IDs change
   useEffect(() => {
+    if (isPublicLayout) {
+      // Remote/public chat does not expose desktop/terminal profiles; skip optional fetches.
+      setFetchedProfiles({});
+      return;
+    }
+
     const fetchProfiles = async () => {
       const newProfiles: typeof fetchedProfiles = {};
 
@@ -1495,6 +1507,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     fetchProfiles();
   }, [
+    isPublicLayout,
     sessionProfileIds.browserProfileId,
     sessionProfileIds.terminalProfileId,
     sessionProfileIds.desktopAppProfileId,
@@ -1720,7 +1733,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const prevSessionIdRef = useRef<string | null>(null);
   const [pendingAttachment, setPendingAttachment] = useState<PendingAttachmentState | null>(null);
   const [appPickerDialogOpen, setAppPickerDialogOpen] = useState(false);
-  const isPublicLayout = layout === 'public';
   const activeSessionId = sessionId ?? agentId;
   const layoutAgentId = currentSession?.agentId ?? agentId;
 
@@ -1955,24 +1967,43 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [currentExamplePhrase, messagePlaceholder]);
 
   const providerLabel = useMemo(() => {
-    const raw = currentSession?.sessionContext?.provider || provider;
+    const raw =
+      currentSession?.sessionContext?.providerSettings?.chatProvider ||
+      provider;
     if (!raw) return null;
     const normalized = typeof raw === 'string' ? normalizeProviderInput(raw) : raw;
     return providerDisplayLabel(normalized);
-  }, [currentSession?.sessionContext?.provider, provider]);
+  }, [currentSession?.sessionContext?.providerSettings?.chatProvider, provider]);
 
   const modelLabel = useMemo(() => {
-    const raw = currentSession?.sessionContext?.model;
+    const raw =
+      currentSession?.sessionContext?.providerSettings?.chatModel ||
+      (currentSession?.sessionContext as any)?.model;
     if (!raw) return null;
     return raw;
-  }, [currentSession?.sessionContext?.model]);
+  }, [currentSession?.sessionContext?.providerSettings?.chatModel, currentSession?.sessionContext]);
 
   const sessionConfigSummary = useMemo(() => {
-    const rawProvider = currentSession?.sessionContext?.provider || provider;
+    const rawProvider =
+      currentSession?.sessionContext?.providerSettings?.chatProvider ||
+      provider;
     const normalizedProvider =
       typeof rawProvider === 'string' ? normalizeProviderInput(rawProvider) : rawProvider;
     const providerValue = providerLabel ?? provider ?? 'unknown';
-    const modelValue = modelLabel ?? currentSession?.sessionContext?.model ?? 'Not recorded';
+    const modelValue =
+      modelLabel ??
+      currentSession?.sessionContext?.providerSettings?.chatModel ??
+      'Not recorded';
+    const rawVisionProvider =
+      currentSession?.sessionContext?.providerSettings?.visionProvider ??
+      null;
+    const normalizedVisionProvider =
+      typeof rawVisionProvider === 'string'
+        ? normalizeProviderInput(rawVisionProvider)
+        : rawVisionProvider;
+    const visionProviderValue = providerDisplayLabel(normalizedVisionProvider ?? null);
+    const visionModelValue =
+      currentSession?.sessionContext?.providerSettings?.visionModel ?? 'Not recorded';
     const rawAgentVersion = currentSession?.sessionContext?.agentVersion ?? agent?.version ?? null;
     const agentVersionValue = rawAgentVersion !== null ? String(rawAgentVersion) : null;
     const agentNameValue = agent?.name ?? currentSession?.agentName ?? agentId;
@@ -1980,6 +2011,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       provider: providerValue,
       providerRaw: normalizedProvider ?? null,
       model: modelValue,
+      visionProvider: visionProviderValue || 'Unknown',
+      visionProviderRaw: normalizedVisionProvider ?? null,
+      visionModel: visionModelValue ?? 'Not recorded',
       agentVersion: agentVersionValue,
       agentName: agentNameValue,
     };
@@ -1989,8 +2023,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     agentId,
     currentSession?.agentName,
     currentSession?.sessionContext?.agentVersion,
-    currentSession?.sessionContext?.model,
-    currentSession?.sessionContext?.provider,
+    currentSession?.sessionContext?.providerSettings?.chatModel,
+    currentSession?.sessionContext?.providerSettings?.chatProvider,
+    currentSession?.sessionContext,
     modelLabel,
     provider,
     providerLabel,
@@ -2483,7 +2518,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return {
       exportedAt: new Date().toISOString(),
       provider: providerLabel ?? provider,
-      model: modelLabel ?? currentSession.sessionContext?.model ?? 'default',
+      model: modelLabel ?? currentSession.sessionContext?.providerSettings?.chatModel ?? 'default',
       session: exportSession,
     };
   }, [currentSession, providerLabel, provider, modelLabel]);

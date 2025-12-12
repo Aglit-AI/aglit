@@ -157,3 +157,6 @@ export * from './validation/agent-validation';
 
 // Tool validation utilities
 export * from './validation/tool-validation';
+
+// User/system settings
+export type { NullableProviderModelSettings, UpdateUserSettingsRequest } from './user-settings-types';

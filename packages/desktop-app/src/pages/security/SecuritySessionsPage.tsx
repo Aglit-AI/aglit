@@ -12,8 +12,8 @@ import {
   Key,
   Laptop,
   MapPin,
-  RefreshCcw,
   ShieldCheck,
+  ShieldX,
   Smartphone,
   Sparkles,
   Tablet,
@@ -305,6 +305,7 @@ export function SecuritySessionsPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null);
+  const [revokingAll, setRevokingAll] = useState(false);
   const [cancellingChallengeId, setCancellingChallengeId] = useState<string | null>(null);
   const [showSessionDocs, setShowSessionDocs] = useState(false);
   const [docsTab, setDocsTab] = useState<'overview' | 'apis'>('overview');
@@ -560,6 +561,31 @@ export function SecuritySessionsPage() {
     [applySummary]
   );
 
+  const handleRevokeAllSessions = useCallback(async () => {
+    setRevokingAll(true);
+    try {
+      const response = await api.call<{
+        success: boolean;
+        summary: RemoteSessionSummary;
+      }>({
+        method: 'DELETE',
+        path: '/system/security/remote-sessions',
+      });
+
+      if (!response?.success || !response.summary) {
+        throw new Error('Failed to revoke sessions');
+      }
+
+      applySummary(response.summary);
+      setError(null);
+    } catch (err) {
+      console.error('❌ Failed to revoke all remote sessions:', err);
+      alert(err instanceof Error ? err.message : 'Failed to revoke all remote sessions');
+    } finally {
+      setRevokingAll(false);
+    }
+  }, [applySummary]);
+
   const filters = useMemo<FilterPill[]>(
     () => [
       {
@@ -661,11 +687,13 @@ export function SecuritySessionsPage() {
           headerActions={
             <button
               type="button"
-              onClick={() => void refreshSessions()}
-              className="rounded-full border border-blue-400/40 p-2 text-blue-100 transition hover:border-blue-300 hover:text-white"
-              title="Refresh sessions"
+              onClick={() => void handleRevokeAllSessions()}
+              disabled={sessions.length === 0 || revokingAll}
+              className="inline-flex items-center gap-2 rounded-full border border-rose-400/40 px-3 py-1.5 text-sm font-medium text-rose-100 transition hover:border-rose-300 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+              title="Revoke all sessions"
             >
-              <RefreshCcw className="h-4 w-4" />
+              <ShieldX className="h-4 w-4" />
+              <span>{revokingAll ? 'Revoking…' : 'Revoke All'}</span>
             </button>
           }
         />
@@ -784,8 +812,8 @@ export function SecuritySessionsPage() {
                   </p>
                 </section>
                 <p className="text-xs text-slate-400">
-                  Historical entries stay until the device signs out or you revoke it manually. Use
-                  the refresh icon if you pause the SSE connection during heavy debugging.
+                  Historical entries stay until the device signs out or you revoke it manually. The
+                  list updates automatically as sessions change.
                 </p>
               </>
             )}

@@ -16,6 +16,11 @@ interface LiveStreamDebuggerProps {
   onClose: () => void;
 }
 
+interface LaunchBrowserProfileResponse {
+  success: boolean;
+  error?: string;
+}
+
 /**
  * Copy text to clipboard with feedback.
  */
@@ -408,7 +413,7 @@ const SettingsTab = memo(function SettingsTab({
     }
     setLaunching(true);
     try {
-      const response = await api.call({
+      const response = await api.call<LaunchBrowserProfileResponse>({
         method: 'POST',
         path: '/browser-profiles/:profileId/launch',
         params: { profileId: browserProfileId },

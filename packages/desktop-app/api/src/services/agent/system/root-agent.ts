@@ -473,6 +473,13 @@ export const ROOT_AGENT: AgentConfig = {
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   },
   toolTimeoutSeconds: 60,
-  toolIdToAgentSpecificToolContext: {},
+  toolIdToAgentSpecificToolContext: {
+    p1_file_image_analyze: {
+      fixedInputs: {
+        provider: 'default',
+        model: 'default',
+      },
+    },
+  },
   hidden: false,
 };

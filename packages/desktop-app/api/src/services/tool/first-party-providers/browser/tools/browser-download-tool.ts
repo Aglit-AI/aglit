@@ -100,7 +100,6 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
-    const MAX_INLINE_BYTES = 25 * 1024 * 1024; // 25 MB safeguard
     this.validateArgs(args);
     const { agentId, windowId, session } = this.resolveSession(args, context, { required: true });
     const sessionId = session?.sessionId ?? context?.sessionId;
@@ -130,106 +129,13 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       this.downloadManager.updateExpectedSize(streamId, probedSize, 'head');
     }
 
-    const inlineAllowed = process.env.AGLIT_ENABLE_INLINE_OSA_DOWNLOAD !== '0';
-    const shouldTryInline = inlineAllowed && (!probedSize || probedSize <= MAX_INLINE_BYTES);
-
-    // For OSA (native browser) sessions, trigger via AppleScript
-    if (this.browserService.isOSASession(sessionId, agentId, windowId)) {
-      let inlineDownloadResult: { filePath: string; fileName: string; size: number } | null = null;
-      try {
-        await this.browserService.triggerDesktopDownload(sessionId, args.url, { newTab: true });
-
-        // Default to filesystem polling; inline fetch is opt-in only (too fragile for larger files)
-        if (shouldTryInline) {
-          inlineDownloadResult = await this.tryInlineBrowserDownload(
-            windowId,
-            streamId,
-            args.url,
-            expectedFileName
-          );
-        }
-
-        if (inlineDownloadResult) {
-          this.downloadManager.finalizeSessionDownload(
-            streamId,
-            inlineDownloadResult.filePath,
-            inlineDownloadResult.size,
-            inlineDownloadResult.fileName
-          );
-        }
-
-        const completionText = inlineDownloadResult
-          ? `✅ Download saved to session folder: ${inlineDownloadResult.fileName}\n\nPath: ${inlineDownloadResult.filePath}\n\nStream ID: ${streamId}\n\nThe file is immediately available.`
-          : `✅ Download started in browser. Expected file: ${expectedFileName}\n\nStream ID: ${streamId}\n\nThe file will be saved to this session's downloads folder. Use p1_browser_check_download_progress with this stream ID to check progress.`;
-
-        return {
-          result: {
-            content: [
-              {
-                type: 'text',
-                text: completionText,
-              },
-            ],
-            isError: false,
-            _meta: {
-              sessionId,
-              windowId,
-              agentId,
-              action: 'browser_download',
-              streamId,
-              expectedFileName,
-              reason: downloadReason,
-              url: args.url,
-              browserType,
-              filePath: inlineDownloadResult?.filePath,
-            },
-          },
-          sessionId,
-          skipAutomaticCapture: true,
-        };
-      } catch (error) {
-        // Remove the tracking entry on failure
-        this.downloadManager.removeDownload(streamId);
-
-        const errorMessage = error instanceof Error ? error.message : String(error);
-        return {
-          result: {
-            content: [
-              {
-                type: 'text',
-                text: `❌ Failed to trigger download in browser: ${errorMessage}`,
-              },
-            ],
-            isError: true,
-            _meta: {
-              sessionId,
-              windowId,
-              agentId,
-              action: 'browser_download',
-              url: args.url,
-              reason: downloadReason,
-            },
-          },
-          sessionId,
-          skipAutomaticCapture: true,
-        };
-      }
-    }
-
-    // For Playwright sessions, also trigger via navigation (simplified approach)
+    // Prefer Playwright sessions; otherwise fall back to a direct HTTP download.
     const page = session?.page;
-    if (!page) {
-      this.downloadManager.removeDownload(streamId);
-      throw new Error('Browser page is not available. Open a page before attempting to download.');
-    }
 
     try {
-      const savedFile = await this.processPlaywrightDownload(
-        page,
-        args.url,
-        streamId,
-        expectedFileName
-      );
+      const savedFile = page
+        ? await this.processPlaywrightDownload(page, args.url, streamId, expectedFileName)
+        : await this.downloadViaHttp(args.url, streamId, expectedFileName);
 
       if (!savedFile) {
         throw new Error('Browser did not produce a downloadable file.');
@@ -247,7 +153,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: `✅ Download started in browser. Expected file: ${savedFile.fileName}\n\nStream ID: ${streamId}\n\nThe file will be saved to this session's downloads folder. Use p1_browser_check_download_progress with this stream ID to check progress.`,
+              text: `✅ Download started. Saved as ${savedFile.fileName}\n\nStream ID: ${streamId}\n\nThe file will be saved to this session's downloads folder. Use p1_browser_check_download_progress with this stream ID to check progress.`,
             },
           ],
           isError: false,
@@ -363,6 +269,82 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     };
   }
 
+  private async downloadViaHttp(
+    url: string,
+    streamId: string,
+    expectedFileName: string,
+    redirectDepth = 0
+  ): Promise<{ filePath: string; fileName: string; size: number }> {
+    if (redirectDepth > 3) {
+      throw new Error('Too many redirects while downloading file.');
+    }
+
+    const client = url.startsWith('https') ? https : http;
+
+    return await new Promise((resolve, reject) => {
+      const request = client.get(url, response => {
+        // Handle redirects
+        if (
+          response.statusCode &&
+          response.statusCode >= 300 &&
+          response.statusCode < 400 &&
+          response.headers.location
+        ) {
+          const redirectUrl = new URL(response.headers.location, url).toString();
+          response.resume(); // discard body
+          this.downloadViaHttp(redirectUrl, streamId, expectedFileName, redirectDepth + 1)
+            .then(resolve)
+            .catch(reject);
+          return;
+        }
+
+        if (!response.statusCode || response.statusCode >= 400) {
+          reject(new Error(`HTTP ${response.statusCode ?? 'ERR'} while downloading file.`));
+          return;
+        }
+
+        const resolvedFileName = this.deriveFileNameFromHeadersAndUrl(
+          response.headers as Record<string, string>,
+          url,
+          expectedFileName
+        );
+        const sessionPath = this.downloadManager.prepareSessionFilePath(streamId, resolvedFileName);
+
+        fs.promises
+          .mkdir(path.dirname(sessionPath), { recursive: true })
+          .then(() => {
+            const writeStream = fs.createWriteStream(sessionPath);
+            let bytesWritten = 0;
+
+            response.on('data', chunk => {
+              bytesWritten += chunk.length;
+            });
+
+            response.pipe(writeStream);
+
+            writeStream.on('finish', () => {
+              resolve({
+                filePath: sessionPath,
+                fileName: path.basename(sessionPath),
+                size: bytesWritten,
+              });
+            });
+
+            writeStream.on('error', error => {
+              reject(error);
+            });
+
+            response.on('error', error => {
+              reject(error);
+            });
+          })
+          .catch(reject);
+      });
+
+      request.on('error', reject);
+    });
+  }
+
   private deriveFileNameFromResponse(response: APIResponse, fallback: string): string {
     const headers = response.headers();
     const disposition = headers['content-disposition'];
@@ -384,109 +366,6 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     }
 
     return fallback;
-  }
-
-  private async tryInlineBrowserDownload(
-    windowId: string,
-    streamId: string,
-    url: string,
-    expectedFileName: string
-  ): Promise<{ filePath: string; fileName: string; size: number } | null> {
-    try {
-      const MAX_INLINE_BYTES = 25 * 1024 * 1024; // 25 MB safeguard
-      const script = `
-        (async () => {
-          try {
-            const response = await fetch(${JSON.stringify(url)}, { credentials: 'include' });
-            const buffer = await response.arrayBuffer();
-            if (buffer.byteLength > ${MAX_INLINE_BYTES}) {
-              return {
-                ok: false,
-                error: 'INLINE_DOWNLOAD_TOO_LARGE',
-                size: buffer.byteLength,
-                status: response.status,
-                statusText: response.statusText
-              };
-            }
-            const headers = {};
-            for (const [key, value] of response.headers.entries()) {
-              headers[key.toLowerCase()] = value;
-            }
-            const bytes = new Uint8Array(buffer);
-            const chunkSize = 0x8000;
-            let binary = '';
-            for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-              const chunk = bytes.subarray(offset, offset + chunkSize);
-              binary += String.fromCharCode.apply(null, chunk);
-            }
-            const base64 = btoa(binary);
-            return {
-              ok: response.ok,
-              base64,
-              headers,
-              status: response.status,
-              statusText: response.statusText,
-              finalUrl: response.url,
-              size: buffer.byteLength
-            };
-          } catch (error) {
-            return {
-              ok: false,
-              error: error?.message || 'INLINE_DOWNLOAD_FAILED'
-            };
-          }
-        })();
-      `;
-
-      const jsResult = await this.browserService.executeJavaScript(windowId, script);
-      if (!jsResult.success || !jsResult.returnValue) {
-        return null;
-      }
-
-      const payload = jsResult.returnValue as {
-        ok?: boolean;
-        base64?: string;
-        headers?: Record<string, string>;
-        error?: string;
-        status?: number;
-        statusText?: string;
-        finalUrl?: string;
-        size?: number;
-      };
-
-      if (!payload.ok || !payload.base64) {
-        if (payload?.error) {
-          console.warn(
-            '⚠️ [BrowserDownloadTool] Inline OSA download payload error:',
-            payload.error,
-            payload.status,
-            payload.statusText
-          );
-        }
-        return null;
-      }
-
-      const resolvedFileName =
-        this.deriveFileNameFromHeadersAndUrl(
-          payload.headers ?? {},
-          payload.finalUrl ?? url,
-          expectedFileName
-        ) || expectedFileName;
-
-      const sessionPath = this.downloadManager.prepareSessionFilePath(streamId, resolvedFileName);
-      const buffer = Buffer.from(payload.base64, 'base64');
-      await fs.promises.mkdir(path.dirname(sessionPath), { recursive: true });
-      await fs.promises.writeFile(sessionPath, buffer);
-
-      return {
-        filePath: sessionPath,
-        fileName: path.basename(sessionPath),
-        size: buffer.length,
-      };
-    } catch (error) {
-      console.warn('⚠️ [BrowserDownloadTool] Inline OSA download failed:', error);
-      return null;
-    }
   }
 
   private deriveFileNameFromHeadersAndUrl(

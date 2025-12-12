@@ -119,22 +119,23 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const [_remoteConfigStatus, setRemoteConfigStatus] = useState<Record<string, boolean>>({});
   const fetchPreferredProvider = useCallback(async (): Promise<{
     provider: Provider;
-    model: string | null;
+    model?: string;
   }> => {
     try {
-      const { provider, model } = await fetchProviderSettings();
+      const { chatProvider: provider, chatModel: model } = await fetchProviderSettings();
+      const safeModel = model ?? undefined;
 
       if (preferredProviderRef.current !== provider) {
         preferredProviderRef.current = provider;
         setSessionProvider(provider);
       }
 
-      if (preferredModelRef.current !== model) {
-        preferredModelRef.current = model;
-        setSessionModel(model);
+      if (preferredModelRef.current !== safeModel) {
+        preferredModelRef.current = safeModel;
+        setSessionModel(safeModel);
       }
 
-      return { provider, model };
+      return { provider, model: safeModel };
     } catch (error) {
       console.error('❌ [HomePage] Failed to resolve preferred provider:', error);
       return {
@@ -146,9 +147,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const [showChatDialog, setShowChatDialog] = useState(false);
   const [sessionAgentId, setSessionAgentId] = useState('');
   const [sessionProvider, setSessionProvider] = useState<Provider>('codex');
-  const [sessionModel, setSessionModel] = useState<string | null>(null);
+  const [sessionModel, setSessionModel] = useState<string | undefined>(undefined);
   const preferredProviderRef = useRef<Provider>('codex');
-  const preferredModelRef = useRef<string | null>(null);
+  const preferredModelRef = useRef<string | undefined>(undefined);
   const [sessionInitialMessage, setSessionInitialMessage] = useState('');
   const [sessionAutoLaunch, setSessionAutoLaunch] = useState(false);
   const [chatDialogKey, setChatDialogKey] = useState(0);

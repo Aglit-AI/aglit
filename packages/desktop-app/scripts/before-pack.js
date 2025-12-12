@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const { validateDistAssets } = require('./validate-dist-assets');
+const { validateMainFile } = require('./validate-electron-main-bundle');
 
 module.exports = async function beforePack(context) {
   console.log('🔧 Running beforePack hook...');
@@ -24,6 +25,19 @@ module.exports = async function beforePack(context) {
     console.error(error.message);
     console.error('\nTo fix this, run:');
     console.error('  pnpm run clean:dist && pnpm run build:ui\n');
+    process.exit(1);
+  }
+
+  // Ensure the Electron main bundle isn't truncated before packaging
+  const mainPath = path.join(__dirname, '..', 'dist-electron', 'desktop-app', 'electron', 'main.js');
+  try {
+    validateMainFile(mainPath);
+    console.log('✅ Electron main bundle passed syntax validation');
+  } catch (error) {
+    console.error('\n❌ PACKAGING ABORTED: Electron main bundle is invalid');
+    console.error(error.message);
+    console.error('\nTo fix this, run:');
+    console.error('  pnpm run build:electron\n');
     process.exit(1);
   }
 

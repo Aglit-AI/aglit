@@ -39,8 +39,8 @@ import {
   Wrench,
 } from 'lucide-react';
 
-import api from '../hooks/api';
 import { getApiUrl } from '../config/api';
+import api from '../hooks/api';
 import { useAutoUpdater } from '../hooks/useAutoUpdater';
 import { useUserContext } from '../hooks/useUser';
 import { useAgentStatusStore } from '../stores/agentStatusStore';
@@ -55,6 +55,7 @@ import { Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
 import { ChatDialog } from './chat/dialog/ChatDialog';
+import { stripPastedTags } from './chat/PastedContentInput';
 import { SidebarCollapsibleSection } from './sidebar/SidebarCollapsibleSection';
 import { type SidebarIcon, SidebarNavButton } from './sidebar/SidebarNavButton';
 
@@ -234,6 +235,9 @@ export function Sidebar({
   const [isLoadingSetupStatus, setIsLoadingSetupStatus] = React.useState(false);
   const providerSetupStatusRef = React.useRef<ProviderSetupStatus | null>(null);
   const dependencySetupStatusRef = React.useRef<DependencySetupStatus | null>(null);
+  const chatProvider = providerSetupStatus?.providerSettings?.chatProvider;
+  const visionProvider = providerSetupStatus?.providerSettings?.visionProvider;
+  const visionModel = providerSetupStatus?.providerSettings?.visionModel;
   const [chatDialogState, setChatDialogState] = React.useState<{
     isOpen: boolean;
     session: SessionConversation | null;
@@ -423,11 +427,13 @@ export function Sidebar({
       setDependencySetupStatus(dependencyStatus);
       dependencySetupStatusRef.current = dependencyStatus;
 
-      if (providerStatus?.provider) {
-        setProvider(providerStatus.provider);
+      const chatProvider = providerStatus?.providerSettings?.chatProvider;
+      const chatModel = providerStatus?.providerSettings?.chatModel;
+      if (chatProvider) {
+        setProvider(chatProvider);
       }
-      if (typeof providerStatus?.model === 'string') {
-        const trimmedModel = providerStatus.model.trim();
+      if (typeof chatModel === 'string') {
+        const trimmedModel = chatModel.trim();
         setSavedModel(trimmedModel.length > 0 ? trimmedModel : null);
       }
 
@@ -472,11 +478,13 @@ export function Sidebar({
       }
       setProviderSetupStatus(detail);
       providerSetupStatusRef.current = detail;
-      if (detail.provider) {
-        setProvider(detail.provider);
+      const chatProvider = detail.providerSettings?.chatProvider;
+      const chatModel = detail.providerSettings?.chatModel;
+      if (chatProvider) {
+        setProvider(chatProvider);
       }
-      if (typeof detail.model === 'string') {
-        const trimmedModel = detail.model.trim();
+      if (typeof chatModel === 'string') {
+        const trimmedModel = chatModel.trim();
         setSavedModel(trimmedModel.length > 0 ? trimmedModel : null);
       } else {
         setSavedModel(null);
@@ -551,9 +559,8 @@ export function Sidebar({
         const response = await api.call<{
           success: boolean;
           settings: {
-            provider?: string | null;
-            llmProvider?: 'anthropic' | 'openai';
-            model?: string | null;
+            chatProvider?: string | null;
+            chatModel?: string | null;
             enableAnywhereAccess?: boolean;
             requireTwoFactor?: boolean;
           };
@@ -564,16 +571,18 @@ export function Sidebar({
 
         if (response.success && response.settings) {
           const rawProvider =
-            typeof response.settings.provider === 'string' &&
-            response.settings.provider.trim().length > 0
-              ? response.settings.provider.trim()
-              : response.settings.llmProvider || 'claude';
+            typeof response.settings.chatProvider === 'string' &&
+            response.settings.chatProvider.trim().length > 0
+              ? response.settings.chatProvider.trim()
+              : 'claude';
           const normalized = normalizeProviderInput(rawProvider) ?? 'claude';
 
           setProvider(normalized);
 
           const rawModel =
-            typeof response.settings.model === 'string' ? response.settings.model.trim() : '';
+            typeof response.settings.chatModel === 'string'
+              ? response.settings.chatModel.trim()
+              : '';
           setSavedModel(rawModel.length > 0 ? rawModel : null);
 
           if (typeof response.settings.enableAnywhereAccess === 'boolean') {
@@ -613,12 +622,15 @@ export function Sidebar({
         setProviderSetupStatus(nextProviderStatus);
         providerSetupStatusRef.current = nextProviderStatus;
 
-        if (nextProviderStatus?.provider) {
-          setProvider(nextProviderStatus.provider);
+        const nextChatProvider = nextProviderStatus?.providerSettings?.chatProvider;
+        if (nextChatProvider) {
+          setProvider(nextChatProvider);
         }
 
         const nextModel =
-          typeof nextProviderStatus?.model === 'string' ? nextProviderStatus.model.trim() : '';
+          typeof nextProviderStatus?.providerSettings?.chatModel === 'string'
+            ? nextProviderStatus.providerSettings.chatModel.trim()
+            : '';
         setSavedModel(nextModel.length > 0 ? nextModel : null);
       }
 
@@ -942,6 +954,8 @@ export function Sidebar({
                   const sessionId = summary.id;
 
                   const fallbackProvider = normalizeSessionProvider(activeEntry?.provider);
+                  const sanitizedTitle =
+                    stripPastedTags(summary.title || 'Active session').trim() || 'Active session';
 
                   const buildSyntheticConversation = (): SessionConversation => ({
                     id: sessionId,
@@ -950,12 +964,17 @@ export function Sidebar({
                     sessionPath: '',
                     startTime: new Date(summary.lastActivity),
                     lastActivity: new Date(summary.lastActivity),
-                    title: summary.title || 'Active session',
+                    title: sanitizedTitle,
                     messages: [],
                     toolExecutions: [],
                     sessionContext: {
-                      provider: fallbackProvider,
-                    },
+                      providerSettings: {
+                        chatProvider: fallbackProvider,
+                        chatModel: null,
+                        visionProvider: fallbackProvider,
+                        visionModel: null,
+                      },
+                    } as any,
                   });
 
                   if (isActive && isSynthetic) {
@@ -979,7 +998,7 @@ export function Sidebar({
 
                     if (result.success && result.conversation) {
                       const normalizedProvider = normalizeSessionProvider(
-                        result.conversation.sessionContext?.provider
+                        result.conversation.sessionContext?.providerSettings?.chatProvider
                       );
                       openChatDialog(
                         result.conversation,
@@ -1205,7 +1224,7 @@ export function Sidebar({
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium text-slate-100">Anywhere Access</p>
-                        <p className="text-[11px] text-slate-400 truncate">Web & mobile</p>
+                        <p className="text-[11px] text-slate-400 ">Web & mobile access to control and manage your agents with 2FA support and end to end encryption.</p>
                       </div>
                     </div>
                     {user ? (
@@ -1226,7 +1245,7 @@ export function Sidebar({
                             />
                           </button>
                         </div>
-                        {builderAccessEnabled && (
+                        {(
                           <div className="flex items-center justify-between">
                             <span className="text-xs text-slate-400">2FA Required</span>
                             <button
@@ -1409,17 +1428,17 @@ export function Sidebar({
             {/* System Tab (AI Provider, Updates, and Bug telemetry) */}
             {settingsTab === 'system' && (
               <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-3">
-                  {/* AI Provider Card */}
+                <div className="grid grid-cols-2 md:grid-cols-2 gap-3">
+                  {/* Chat AI Provider Card */}
                   <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                     <div className="flex items-center gap-2.5 mb-3">
                       <div className="w-8 h-8 rounded-lg bg-white/90 p-1 flex items-center justify-center">
-                        {providerSetupStatus?.provider ? (
+                        {chatProvider ? (
                           <img
                             src={getAssetPath(
-                              getProviderLogoFile(providerSetupStatus.provider as Provider)
+                              getProviderLogoFile(chatProvider as Provider)
                             )}
-                            alt={providerSetupStatus.provider}
+                            alt={chatProvider}
                             className="w-full h-full object-contain"
                           />
                         ) : (
@@ -1427,10 +1446,10 @@ export function Sidebar({
                         )}
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-slate-100">AI Provider</p>
+                        <p className="text-sm font-medium text-slate-100">Chat AI Provider</p>
                         <p className="text-[11px] text-slate-400 truncate">
-                          {providerSetupStatus?.provider
-                            ? `${providerDisplayLabel(providerSetupStatus.provider as Provider)}: ${savedModel || 'default model'}`
+                          {chatProvider
+                            ? `${providerDisplayLabel(chatProvider as Provider)}: ${savedModel || 'default model'}`
                             : 'Not configured'}
                         </p>
                       </div>
@@ -1440,10 +1459,48 @@ export function Sidebar({
                       disabled={isLoadingSetupStatus}
                       className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-50"
                     >
-                      {providerSetupStatus?.provider ? 'Change Provider' : 'Setup Provider'}
+                      {chatProvider ? 'Change Provider' : 'Setup Provider'}
                     </button>
                   </div>
 
+                  {/* Vision AI Provider Card */}
+                  <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                    <div className="flex items-center gap-2.5 mb-3">
+                      <div className="w-8 h-8 rounded-lg bg-white/90 p-1 flex items-center justify-center">
+                        {providerSetupStatus?.visionProviderConfigured && visionProvider ? (
+                          <img
+                            src={getAssetPath(
+                              getProviderLogoFile(visionProvider as Provider)
+                            )}
+                            alt={visionProvider}
+                            className="w-full h-full object-contain"
+                          />
+                        ) : (
+                          <Bot size={16} className="text-slate-500" />
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-slate-100">Vision AI Provider</p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {providerSetupStatus?.visionProviderConfigured && visionProvider
+                            ? `${providerDisplayLabel(
+                                visionProvider as Provider
+                              )}: ${visionModel || 'default vision model'}`
+                            : 'Not configured'}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => openSetupStepper('vision-provider')}
+                      disabled={isLoadingSetupStatus}
+                      className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-50"
+                    >
+                      {visionProvider ? 'Change Vision Provider' : 'Setup Vision Provider'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {/* Updates Card */}
                   <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                     <div className="flex items-center gap-2.5 mb-3">
@@ -1502,32 +1559,27 @@ export function Sidebar({
                       <p className="text-[11px] text-slate-500 text-center">Desktop app required</p>
                     )}
                   </div>
-                </div>
 
-                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4 space-y-3">
-                  <div className="flex items-start gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-rose-500/10 flex items-center justify-center">
-                      <AlertOctagon size={16} className="text-rose-300" />
+                  <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4 space-y-3">
+                    <div className="flex items-start gap-2.5">
+                      <div className="w-8 h-8 rounded-lg bg-rose-500/10 flex items-center justify-center">
+                        <AlertOctagon size={16} className="text-rose-300" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-medium text-slate-100">Bug reports</p>
+                        <p className="text-[11px] text-slate-400">
+                          All reported issues that the agents ran into.
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-sm font-medium text-slate-100">Bug reports</p>
-                      <p className="text-[11px] text-slate-400">
-                        Stacktraces load when you open the table. Includes finalize_message data and
-                        public submissions.
-                      </p>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsBugDialogOpen(true)}
+                      className="w-full px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-500/20 text-rose-100 hover:bg-rose-500/30 transition-colors"
+                    >
+                      View Bugs
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsBugDialogOpen(true)}
-                    className="w-full px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-500/20 text-rose-100 hover:bg-rose-500/30 transition-colors"
-                  >
-                    View Bugs
-                  </button>
-                  <p className="text-[11px] text-slate-500">
-                    Reports pull stacktraces from ~/Library/Logs/@aglit-ai/desktop-app/main.log and
-                    mcp-stdio.log.
-                  </p>
                 </div>
               </div>
             )}

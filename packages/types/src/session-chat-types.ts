@@ -1,4 +1,5 @@
 import type { LiveStream, WindowIdentity } from './live-stream-types';
+import type { ProviderModelSettings } from './provider-types';
 
 /**
  * Session-based chat types for reconstructing conversation history
@@ -80,8 +81,7 @@ export interface SessionContext {
   totalToolCalls?: number; // Total number of tool executions
   hasError?: boolean; // Whether any tool execution failed
   hasPendingApproval?: boolean; // Whether any tool execution is awaiting approval
-  provider: string; // LLM provider used (claude, codex, etc.)
-  model?: string; // Model name (undefined = "default")
+  providerSettings?: ProviderModelSettings; // Preferred chat/vision provider+model for this session
   agentVersion?: number; // Agent version used in this session
   profiles?: {
     browserProfileId?: string;
@@ -314,8 +314,7 @@ export interface ToolExecutionRecord {
  * Sanitized session context for remote list views - strips sensitive paths and profile info
  */
 export interface SanitizedSessionContext {
-  provider: string;
-  model?: string;
+  providerSettings?: ProviderModelSettings;
   hasPendingApproval?: boolean;
   hasError?: boolean;
   channel?: 'local' | 'public-chat' | 'user-chat' | 'remote-mcp' | 'task';

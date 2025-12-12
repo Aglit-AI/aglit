@@ -1,10 +1,12 @@
 import React from 'react';
-import { SiApple, SiGmail, SiGoogle, SiGooglecalendar, SiGoogledrive } from 'react-icons/si';
-
 import {
+  Apple,
   BarChart3,
   Calendar as CalendarIcon,
+  CalendarRange,
   Database,
+  Globe2,
+  HardDrive,
   GitPullRequest,
   Mail,
   Search,
@@ -30,9 +32,9 @@ export function getToolIcon(
 ): React.ComponentType<{ className?: string; size?: string | number }> {
   const n = (toolName || '').toLowerCase();
   // Prefer brand marks where available
-  if (n.startsWith('gmail_') || n.includes('gmail')) return SiGmail;
-  if (n.startsWith('calendar_') || n.includes('calendar')) return SiGooglecalendar;
-  if (n.startsWith('drive_') || n.includes('drive')) return SiGoogledrive;
+  if (n.startsWith('gmail_') || n.includes('gmail')) return Mail;
+  if (n.startsWith('calendar_') || n.includes('calendar')) return CalendarRange;
+  if (n.startsWith('drive_') || n.includes('drive')) return HardDrive;
   if (n.includes('email')) return Mail;
   if (n.includes('calendar')) return CalendarIcon;
   if (n.includes('drive') || n.includes('file')) return Database;
@@ -64,11 +66,11 @@ export function getCompanyIcon(
   providerId: string
 ): React.ComponentType<{ className?: string; size?: string | number }> {
   const id = (providerId || '').toLowerCase();
-  if (id === 'google') return SiGoogle;
-  if (id === 'google workspace') return SiGoogle;
+  if (id === 'google') return Globe2;
+  if (id === 'google workspace') return Globe2;
   if (id === 'datadog') return BarChart3;
   if (id === 'linear') return GitPullRequest;
-  if (id === 'apple' || id === 'macos') return SiApple;
+  if (id === 'apple' || id === 'macos') return Apple;
   if (id === 'system') return Settings;
   return Wrench;
 }

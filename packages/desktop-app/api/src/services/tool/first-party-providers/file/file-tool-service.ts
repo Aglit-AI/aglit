@@ -110,6 +110,12 @@ export function normalizeInputPath(filePath: string): string {
     return rebaseToUserDataPath(candidate);
   }
 
+  // Handle relative references like ".aglit-ai/agents/..."
+  if (candidate.startsWith('.aglit-ai/')) {
+    candidate = path.join(os.homedir(), candidate);
+    return rebaseToUserDataPath(candidate);
+  }
+
   if (candidate.startsWith('/session-assets/')) {
     const parts = candidate.split('/').filter(Boolean);
     if (parts.length >= 3) {
@@ -136,7 +142,8 @@ export function normalizeInputPath(filePath: string): string {
     return rebaseToUserDataPath(candidate);
   }
 
-  return candidate;
+  const collapsed = collapseDuplicateUserData(candidate);
+  return collapsed;
 }
 
 function resolveSessionUri(uri: string): string {
@@ -203,6 +210,25 @@ function rebaseToUserDataPath(absolutePath: string): string {
   }
 
   return absolutePath;
+}
+
+function collapseDuplicateUserData(absolutePath: string): string {
+  const userDataPath = PathManager.getUserDataPath();
+  const defaultUserData = path.join(os.homedir(), '.aglit-ai');
+
+  const collapse = (base: string, current: string): string => {
+    if (!base) return current;
+    const first = current.indexOf(base);
+    const last = current.lastIndexOf(base);
+    if (first >= 0 && last > first) {
+      return base + current.slice(last + base.length);
+    }
+    return current;
+  };
+
+  let collapsed = collapse(userDataPath, absolutePath);
+  collapsed = collapse(defaultUserData, collapsed);
+  return collapsed;
 }
 
 export function resolveAbsoluteFilePath(

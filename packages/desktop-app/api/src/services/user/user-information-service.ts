@@ -327,14 +327,16 @@ export class UserInformationService {
    * Get the default LLM provider based on user settings
    * Falls back to 'claude' if not set for backward compatibility
    */
-  async getDefaultProvider(userId: string = 'default-user'): Promise<Provider> {
+  async getDefaultProvider(userId: string = 'default-user'): Promise<Provider | null> {
     try {
       const systemSettingsService = this.resolveSystemSettingsService();
       if (systemSettingsService) {
         try {
           const settings = await systemSettingsService.getSettings();
           const provider =
-            typeof settings.provider === 'string' ? settings.provider.trim().toLowerCase() : '';
+            typeof settings.providerSettings?.chatProvider === 'string'
+              ? settings.providerSettings.chatProvider
+              : '';
           if (provider === 'claude') {
             return 'claude';
           }
@@ -351,30 +353,11 @@ export class UserInformationService {
           );
         }
       }
-
-      const user = await this.storage.get<User>('users', userId);
-
-      if (!user || !user.llmProvider) {
-        console.log('ℹ️ [UserInformationService] No LLM provider set, defaulting to claude');
-        return 'claude';
-      }
-
-      // Map user preference to actual provider
-      const providerMap: Record<'anthropic' | 'openai' | 'google', Provider> = {
-        anthropic: 'claude',
-        openai: 'codex',
-        google: 'gemini',
-      };
-
-      const resolvedProvider = providerMap[user.llmProvider];
-      console.log(
-        `✅ [UserInformationService] Resolved provider: ${user.llmProvider} → ${resolvedProvider}`
-      );
-
-      return resolvedProvider;
+      console.log('ℹ️ [UserInformationService] No providerSettings.chatProvider set; leaving provider unset');
+      return null;
     } catch (error) {
       console.error('❌ [UserInformationService] Failed to get default provider:', error);
-      return 'claude'; // Safe fallback
+      return null; // leave unset
     }
   }
 
@@ -387,9 +370,7 @@ export class UserInformationService {
       if (systemSettingsService) {
         try {
           const settings = await systemSettingsService.getSettings();
-          if (typeof settings.provider === 'string' && settings.provider.trim().length > 0) {
-            return true;
-          }
+          return typeof settings.providerSettings?.chatProvider === 'string';
         } catch (systemError) {
           console.warn(
             '⚠️ [UserInformationService] Failed to read system provider for setup check:',
@@ -397,9 +378,7 @@ export class UserInformationService {
           );
         }
       }
-
-      const user = await this.storage.get<User>('users', userId);
-      return user !== null && user.llmProvider !== undefined;
+      return false;
     } catch (error) {
       return false;
     }
@@ -409,42 +388,10 @@ export class UserInformationService {
    * Update user LLM provider preference
    * Convenience method for LLM provider settings
    */
-  async updateLLMProvider(
-    userId: string,
-    llmProvider: 'anthropic' | 'openai' | 'google'
-  ): Promise<UpdateUserResponse> {
-    let provider: Provider;
-    switch (llmProvider) {
-      case 'openai':
-        provider = 'codex';
-        break;
-      case 'anthropic':
-        provider = 'claude';
-        break;
-      case 'google':
-        provider = 'gemini';
-        break;
-      default:
-        provider = 'claude'; // Default fallback
-    }
-    const systemSettingsService = this.resolveSystemSettingsService();
-    if (systemSettingsService) {
-      try {
-        await systemSettingsService.updateSettings({ provider });
-      } catch (error) {
-        console.warn(
-          '⚠️ [UserInformationService] Failed to persist provider to system settings:',
-          error instanceof Error ? error.message : error
-        );
-      }
-    }
-
-    // Return current user snapshot without mutating user record
+  async updateLLMProvider(userId: string): Promise<UpdateUserResponse> {
+    // Deprecated; use system settings providerSettings
     const { user } = await this.getUser(userId);
-    return {
-      user,
-      message: 'Provider preference stored in system settings',
-    };
+    return { user, message: 'LLM provider updates are no longer supported.' };
   }
 
   /**

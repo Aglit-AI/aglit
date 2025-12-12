@@ -100,8 +100,12 @@ export class RemoteMcpSessionService {
     const now = new Date().toISOString();
     let changed = false;
 
-    if (config.provider !== RemoteMcpSessionService.PROVIDER_ID) {
-      config.provider = RemoteMcpSessionService.PROVIDER_ID;
+    if (!config.providerSettings || typeof config.providerSettings !== 'object') {
+      config.providerSettings = {};
+      changed = true;
+    }
+    if (config.providerSettings.chatProvider !== RemoteMcpSessionService.PROVIDER_ID) {
+      config.providerSettings.chatProvider = RemoteMcpSessionService.PROVIDER_ID;
       changed = true;
     }
 

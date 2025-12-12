@@ -1,5 +1,6 @@
 import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from './core/file-storage-manager';
+import { Provider, ProviderModelSettings } from '@aglit-ai/types';
 
 export interface VmExecutionConfig {
   selectedVmId?: string | null;
@@ -14,10 +15,9 @@ export interface VmExecutionConfig {
 }
 
 export interface SystemSettings {
+  providerSettings?: ProviderModelSettings;
   enableAnywhereAccess?: boolean;
   requireAnywhereAccessTwoFactor?: boolean;
-  provider?: string;
-  model?: string;
   runInVirtualMachine?: boolean;
   vmExecutionConfig?: VmExecutionConfig | null;
   updatedAt?: string;
@@ -43,10 +43,7 @@ export class SystemSettingsService {
       return;
     }
 
-    this.settings = await this.storageManager.get<SystemSettings>('systemSettings', 'settings');
-    if (!this.settings) {
-      this.settings = {};
-    }
+    this.settings = (await this.storageManager.get<SystemSettings>('systemSettings', 'settings')) || {};
 
     this.initialized = true;
   }
@@ -74,21 +71,42 @@ export class SystemSettingsService {
     await this.initialize();
 
     const sanitizedUpdates = this.sanitizeUpdates(updates);
+    if (process.env.NODE_ENV !== 'production') {
+      console.info('[SystemSettingsService] updateSettings (raw):', updates);
+      console.info('[SystemSettingsService] updateSettings (sanitized):', sanitizedUpdates);
+    }
+
+    const providerSettings = {
+      ...(this.settings?.providerSettings ?? {}),
+      ...(sanitizedUpdates.providerSettings ?? {}),
+    };
 
     const providerChangeRequested = Object.prototype.hasOwnProperty.call(
-      sanitizedUpdates,
-      'provider'
+      sanitizedUpdates.providerSettings ?? {},
+      'chatProvider'
     );
-    const providerChanged =
-      providerChangeRequested && sanitizedUpdates.provider !== this.settings?.provider;
+    const visionProviderChangeRequested = Object.prototype.hasOwnProperty.call(
+      sanitizedUpdates.providerSettings ?? {},
+      'visionProvider'
+    );
 
-    if (providerChanged && !Object.prototype.hasOwnProperty.call(sanitizedUpdates, 'model')) {
-      sanitizedUpdates.model = undefined;
+    if (
+      providerChangeRequested &&
+      !Object.prototype.hasOwnProperty.call(sanitizedUpdates.providerSettings ?? {}, 'chatModel')
+    ) {
+      providerSettings.chatModel = undefined;
+    }
+    if (
+      visionProviderChangeRequested &&
+      !Object.prototype.hasOwnProperty.call(sanitizedUpdates.providerSettings ?? {}, 'visionModel')
+    ) {
+      providerSettings.visionModel = undefined;
     }
 
     this.settings = {
       ...this.settings,
       ...sanitizedUpdates,
+      providerSettings,
       updatedAt: new Date().toISOString(),
     };
 
@@ -118,22 +136,25 @@ export class SystemSettingsService {
   private sanitizeUpdates(updates: Partial<SystemSettings>): Partial<SystemSettings> {
     const result: Partial<SystemSettings> = { ...updates };
 
-    if ('provider' in result) {
-      if (typeof result.provider === 'string') {
-        const trimmed = result.provider.trim();
-        result.provider = trimmed.length > 0 ? trimmed : undefined;
-      } else {
-        result.provider = undefined;
+    if (updates.providerSettings && typeof updates.providerSettings === 'object') {
+      const ps: ProviderModelSettings = {};
+      if ('chatProvider' in updates.providerSettings) {
+        const val = updates.providerSettings.chatProvider;
+        ps.chatProvider = typeof val === 'string' ? (val as Provider) : undefined;
       }
-    }
-
-    if ('model' in result) {
-      if (typeof result.model === 'string') {
-        const trimmed = result.model.trim();
-        result.model = trimmed.length > 0 ? trimmed : undefined;
-      } else {
-        result.model = undefined;
+      if ('chatModel' in updates.providerSettings) {
+        const val = updates.providerSettings.chatModel;
+        ps.chatModel = typeof val === 'string' ? val : undefined;
       }
+      if ('visionProvider' in updates.providerSettings) {
+        const val = updates.providerSettings.visionProvider;
+        ps.visionProvider = typeof val === 'string' ? (val as Provider) : undefined;
+      }
+      if ('visionModel' in updates.providerSettings) {
+        const val = updates.providerSettings.visionModel;
+        ps.visionModel = typeof val === 'string' ? val : undefined;
+      }
+      result.providerSettings = ps;
     }
 
     if ('runInVirtualMachine' in result) {

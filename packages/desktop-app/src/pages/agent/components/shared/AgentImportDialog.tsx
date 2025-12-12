@@ -204,8 +204,8 @@ function AgentImportPreview({
       <AgentPreviewTabs
         systemPrompt={agent.systemPrompt}
         examplePhrases={examplePhrases}
-        provider={agent.provider}
-        model={agent.model}
+        provider={agent.providerSettings?.chatProvider}
+        model={agent.providerSettings?.chatModel}
         toolIds={agent.toolIds}
         browserProfile={browserProfile}
         terminalProfile={terminalProfile}

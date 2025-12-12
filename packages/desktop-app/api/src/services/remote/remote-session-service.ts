@@ -598,6 +598,44 @@ export class RemoteSessionService {
   }
 
   /**
+   * Revoke all active sessions and cancel pending challenges.
+   */
+  async revokeAllSessions(): Promise<RemoteSessionSummary> {
+    await this.ensureInitialized();
+    await this.cleanupExpiredEntries();
+
+    const now = this.now();
+    let modified = false;
+
+    for (const session of this.sessions.values()) {
+      if (session.status === 'active') {
+        session.status = 'revoked';
+        session.revokedAt = now;
+        this.clearNoncesForSession(session.sessionId);
+        this.clearEncryptionKeyForSession(session.sessionId);
+        modified = true;
+      }
+    }
+
+    for (const challenge of this.challenges.values()) {
+      if (challenge.status === 'pending') {
+        challenge.status = 'revoked';
+        challenge.revokedAt = now;
+        challenge.code = null;
+        modified = true;
+      }
+    }
+
+    if (modified) {
+      this.markDirty();
+      await this.persistState();
+      this.emitSummaryUpdate();
+    }
+
+    return this.getSummary({ includeCodes: true });
+  }
+
+  /**
    * Cancel a pending challenge (e.g., user dismissed the prompt).
    */
   async cancelChallenge(userEmail: string, challengeId: string): Promise<boolean> {
@@ -951,6 +989,59 @@ export class RemoteSessionService {
       return null;
     }
     return this.toClientSession(session);
+  }
+
+  /**
+   * Attempt to repair missing encryption keys for an active session.
+   * Returns the new server public key if rotation occurred.
+   */
+  async repairEncryptionKeys(
+    sessionId: string
+  ): Promise<{ repaired: boolean; serverPublicKey?: string | null }> {
+    await this.ensureInitialized();
+    const session = this.sessions.get(sessionId);
+    if (!session || session.status !== 'active') {
+      return { repaired: false };
+    }
+
+    if (session.encryptionServerPrivateKey && session.encryptionServerPublicKey) {
+      return { repaired: false };
+    }
+
+    if (!session.encryptionPublicKey) {
+      return { repaired: false };
+    }
+
+    try {
+      const algorithm = session.encryptionKeyAlgorithm ?? 'ECDH-P256';
+      const serverKeys = this.generateServerEncryptionKeyPair(algorithm);
+      session.encryptionServerPublicKey = serverKeys.publicKey;
+      session.encryptionServerPrivateKey = serverKeys.privateKey;
+      session.lastAccessedAt = this.now();
+      this.clearEncryptionKeyForSession(sessionId);
+      this.markDirty();
+      await this.persistState();
+      this.emitSummaryUpdate();
+      return { repaired: true, serverPublicKey: serverKeys.publicKey };
+    } catch (error) {
+      console.error(
+        `❌ [RemoteSessionService] Failed to repair encryption keys for session ${sessionId}:`,
+        error
+      );
+      return { repaired: false };
+    }
+  }
+
+  /**
+   * Get the server-side encryption public key for a session, if available.
+   */
+  async getServerEncryptionPublicKey(sessionId: string): Promise<string | null> {
+    await this.ensureInitialized();
+    const session = this.sessions.get(sessionId);
+    if (!session || session.status !== 'active') {
+      return null;
+    }
+    return session.encryptionServerPublicKey ?? null;
   }
 
   private async ensureInitialized(): Promise<void> {

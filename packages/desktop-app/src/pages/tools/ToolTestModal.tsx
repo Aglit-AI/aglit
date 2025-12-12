@@ -568,6 +568,9 @@ interface ContainerProfile {
   isActive?: boolean;
 }
 
+type BrowserProfilesResponse = { profiles?: BrowserProfile[] };
+type ContainerProfilesResponse = { profiles?: ContainerProfile[] };
+
 interface ToolTestModalProps {
   tool: MCPTool | null;
   isOpen: boolean;
@@ -777,12 +780,12 @@ async function requestBrowserProfiles(): Promise<BrowserProfile[]> {
 
   if (!browserProfilesPromise) {
     browserProfilesPromise = api
-      .call({
+      .call<BrowserProfilesResponse>({
         method: 'GET',
         path: '/browser-profiles',
       })
       .then(response => {
-        const profiles: BrowserProfile[] = response?.profiles || [];
+        const profiles: BrowserProfile[] = response?.profiles ?? [];
         cachedBrowserProfiles = profiles;
         return profiles;
       })
@@ -801,12 +804,12 @@ async function requestContainerProfiles(): Promise<ContainerProfile[]> {
 
   if (!containerProfilesPromise) {
     containerProfilesPromise = api
-      .call({
+      .call<ContainerProfilesResponse>({
         method: 'GET',
         path: '/terminals/profiles',
       })
       .then(response => {
-        const profiles: ContainerProfile[] = response?.profiles || [];
+        const profiles: ContainerProfile[] = response?.profiles ?? [];
         cachedContainerProfiles = profiles;
         return profiles;
       })

@@ -18,6 +18,7 @@ import {
 } from '../utils/requestSigning';
 import {
   generateEncryptionKeyPair,
+  setServerEncryptionPublicKey,
   storeEncryptionKeyPair,
 } from '../utils/requestEncryption';
 
@@ -208,6 +209,20 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
         if (response.ok && payload?.authenticated) {
           // Already authenticated - redirect or notify
           setIsComplete(true);
+          const sessionId =
+            typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0
+              ? payload.sessionId.trim()
+              : null;
+          const serverPublicKey =
+            typeof payload.serverEncryptionPublicKey === 'string' &&
+            payload.serverEncryptionPublicKey.trim().length > 0
+              ? payload.serverEncryptionPublicKey.trim()
+              : null;
+          if (sessionId && serverPublicKey) {
+            void setServerEncryptionPublicKey(sessionId, serverPublicKey).catch(error => {
+              console.warn('[RemoteTwoFactor] Failed to persist server encryption key:', error);
+            });
+          }
           if (onComplete) {
             onComplete({
               sessionToken: payload.sessionToken || '',

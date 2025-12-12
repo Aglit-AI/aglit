@@ -1,6 +1,7 @@
 import {
   AgentConfig,
   ConversationLogEntry,
+  ProviderModelSettings,
   SessionBugReport,
   SessionConversation,
   SessionHistoryQuery,
@@ -74,8 +75,7 @@ const splitConcatenatedJson = (line: string): string[] => {
 };
 
 type ExtractedLLMInfo = {
-  provider: string;
-  model?: string;
+  providerSettings: ProviderModelSettings;
   agentVersion?: number;
   title?: string | null;
   profiles?: {
@@ -391,14 +391,8 @@ export class ChatHistoryService {
 
     // Extract provider/model/agentVersion early so we can use it for external MCP session detection
     const extractedInfo = await this.extractLLMInfo(sessionPath);
-    const {
-      provider,
-      model,
-      agentVersion,
-      profiles,
-      title: titleOverride,
-      autoApproveTools,
-    } = extractedInfo;
+    const { providerSettings, agentVersion, profiles, title: titleOverride, autoApproveTools } =
+      extractedInfo;
 
     // Always load messages for title generation, even if not requested
     const allMessages = await this.loadConversationMessages(sessionPath, []);
@@ -462,8 +456,11 @@ export class ChatHistoryService {
     let messages = options.includeMessages ? allMessages : [];
 
     // Treat both "unknown" and explicit MCP providers as external MCP
+    const providerKey = providerSettings?.chatProvider
+      ? String(providerSettings.chatProvider).toLowerCase()
+      : 'unknown';
     const isExternalMcpProvider =
-      provider === 'unknown' || provider === 'mcp' || provider === 'remote-mcp';
+      providerKey === 'unknown' || providerKey === 'mcp' || providerKey === 'remote-mcp';
 
     // For external MCP sessions with tool executions but no messages,
     // add a synthetic message explaining the session
@@ -509,10 +506,19 @@ ${toolsList}
       }
     }
 
-    // Generate title using all messages
-    const generatedTitle = this.generateTitle(allMessages, toolExecutions, sessionId, provider);
+    // Generate title using first user message (persist for stability unless user renames)
+    const generatedTitle = this.generateTitle(
+      allMessages,
+      toolExecutions,
+      sessionId,
+      providerSettings
+    );
+    const baseTitle =
+      titleOverride && titleOverride.trim().length > 0 ? titleOverride.trim() : generatedTitle.title;
     const title =
-      titleOverride && titleOverride.trim().length > 0 ? titleOverride.trim() : generatedTitle;
+      stripPastedTags(baseTitle).trim() ||
+      generatedTitle.title ||
+      `Session ${sessionId.split('-').pop()}`;
 
     // Load agent name
     const agentName = await this.loadAgentName(sessionPath, agentId);
@@ -525,8 +531,7 @@ ${toolsList}
     const sessionContext = {
       totalToolCalls: toolExecutions.length,
       hasError: toolExecutions.some(t => t.isError),
-      provider,
-      ...(model ? { model } : {}),
+      providerSettings,
       ...(agentVersion ? { agentVersion } : {}),
       hasPendingApproval,
       ...(profiles ? { profiles } : {}),
@@ -1025,8 +1030,8 @@ ${toolsList}
     messages: SessionMessage[],
     toolExecutions: ToolExecutionRecord[],
     sessionId: string,
-    provider?: string
-  ): string {
+    providerSettings?: ProviderModelSettings
+  ): { title: string; source: 'first_message' | 'external_mcp' | 'tool' | 'session_id' } {
     // Try to get title from first user message
     const firstUserMessage = messages.find(m => m.role === 'user');
     if (firstUserMessage) {
@@ -1040,29 +1045,34 @@ ${toolsList}
         const words = tokens.slice(0, 6);
         const preview = words.join(' ');
         const capitalizedPreview = preview.charAt(0).toUpperCase() + preview.slice(1);
-        return tokens.length > 6 ? `${capitalizedPreview}...` : capitalizedPreview;
+        const title = tokens.length > 6 ? `${capitalizedPreview}...` : capitalizedPreview;
+        return { title, source: 'first_message' };
       }
     }
 
     // For external MCP sessions with tool executions
-    if (provider === 'unknown' && toolExecutions.length > 0) {
+    const providerKey = providerSettings?.chatProvider
+      ? String(providerSettings.chatProvider).toLowerCase()
+      : 'unknown';
+
+    if (providerKey === 'unknown' && toolExecutions.length > 0) {
       const uniqueTools = [...new Set(toolExecutions.map(t => t.toolName))];
       if (uniqueTools.length === 1) {
-        return `External MCP: ${uniqueTools[0]}`;
+        return { title: `External MCP: ${uniqueTools[0]}`, source: 'external_mcp' };
       } else if (uniqueTools.length <= 3) {
-        return `External MCP: ${uniqueTools.join(', ')}`;
+        return { title: `External MCP: ${uniqueTools.join(', ')}`, source: 'external_mcp' };
       } else {
-        return `External MCP: ${uniqueTools.length} tools`;
+        return { title: `External MCP: ${uniqueTools.length} tools`, source: 'external_mcp' };
       }
     }
 
     // Fallback: Use first tool execution
     if (toolExecutions.length > 0) {
-      return `${toolExecutions[0].toolName} session`;
+      return { title: `${toolExecutions[0].toolName} session`, source: 'tool' };
     }
 
     // Final fallback: Use session ID
-    return `Session ${sessionId.split('-').pop()}`;
+    return { title: `Session ${sessionId.split('-').pop()}`, source: 'session_id' };
   }
 
   /**
@@ -1173,26 +1183,46 @@ ${toolsList}
         : null;
     const configTitle =
       typeof sessionConfig?.title === 'string' && sessionConfig.title.trim().length > 0
-        ? sessionConfig.title.trim()
+        ? stripPastedTags(sessionConfig.title).trim()
         : null;
+    const rawVisionProvider =
+      typeof sessionConfig?.providerSettings?.visionProvider === 'string' &&
+      sessionConfig.providerSettings.visionProvider.trim().length > 0
+        ? sessionConfig.providerSettings.visionProvider.trim()
+        : undefined;
+    const visionProvider = rawVisionProvider
+      ? normalizeProviderInput(rawVisionProvider) ?? undefined
+      : undefined;
+    const visionModel =
+      typeof sessionConfig?.providerSettings?.visionModel === 'string' &&
+      sessionConfig.providerSettings.visionModel.trim().length > 0
+        ? sessionConfig.providerSettings.visionModel.trim()
+        : undefined;
     const autoApproveTools =
       typeof sessionConfig?.autoApproveTools === 'boolean'
         ? sessionConfig.autoApproveTools
         : undefined;
 
-    if (sessionConfig?.provider && typeof sessionConfig.provider === 'string') {
-      const normalizedProvider = normalizeProviderInput(sessionConfig.provider);
+    const sessionChatProvider = sessionConfig?.providerSettings?.chatProvider;
+
+    if (sessionChatProvider && typeof sessionChatProvider === 'string') {
+      const normalizedProvider = normalizeProviderInput(sessionChatProvider);
       if (normalizedProvider) {
         const model =
-          typeof sessionConfig.model === 'string' && sessionConfig.model.trim().length > 0
-            ? sessionConfig.model.trim()
+          typeof sessionConfig?.providerSettings?.chatModel === 'string' &&
+          sessionConfig.providerSettings.chatModel.trim().length > 0
+            ? sessionConfig.providerSettings.chatModel.trim()
             : undefined;
         const agentVersion =
           typeof sessionConfig.agentVersion === 'number' ? sessionConfig.agentVersion : undefined;
 
         return {
-          provider: normalizedProvider,
-          ...(model ? { model } : {}),
+          providerSettings: {
+            chatProvider: normalizedProvider,
+            ...(model ? { chatModel: model } : {}),
+            ...(visionProvider ? { visionProvider } : {}),
+            ...(visionModel ? { visionModel } : {}),
+          },
           ...(agentVersion ? { agentVersion } : {}),
           ...(configTitle ? { title: configTitle } : {}),
           ...(configProfiles ? { profiles: configProfiles } : {}),
@@ -1218,9 +1248,14 @@ ${toolsList}
           try {
             const entry: ConversationLogEntry = JSON.parse(line);
             if (entry.metadata?.provider || entry.metadata?.model) {
+              const normalizedProvider = normalizeProviderInput(entry.metadata.provider || null) || undefined;
               return {
-                provider: entry.metadata.provider || 'unknown',
-                model: entry.metadata.model,
+                providerSettings: {
+                  chatProvider: normalizedProvider,
+                  chatModel: entry.metadata.model,
+                  visionProvider,
+                  visionModel,
+                },
                 ...(configTitle ? { title: configTitle } : {}),
                 ...(configProfiles ? { profiles: configProfiles } : {}),
                 ...(contextText ? { contextText } : {}),
@@ -1239,7 +1274,11 @@ ${toolsList}
 
     // Fallback to defaults if provider/model metadata not found
     return {
-      provider: 'unknown',
+      providerSettings: {
+        chatProvider: undefined,
+        ...(visionProvider ? { visionProvider } : {}),
+        ...(visionModel ? { visionModel } : {}),
+      },
       ...(configProfiles ? { profiles: configProfiles } : {}),
       ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
     };
@@ -1303,7 +1342,7 @@ ${toolsList}
    * Update the display title for a session by persisting it to session-config.json
    */
   async updateSessionTitle(agentId: string, sessionId: string, title: string): Promise<string> {
-    const trimmedTitle = typeof title === 'string' ? title.trim() : '';
+    const trimmedTitle = typeof title === 'string' ? stripPastedTags(title).trim() : '';
     if (!trimmedTitle) {
       throw new Error('Title must be a non-empty string');
     }
@@ -1612,8 +1651,7 @@ export interface SessionConfigProfiles {
 }
 
 export interface SessionConfigPayload {
-  provider?: string;
-  model?: string | null;
+  providerSettings?: ProviderModelSettings;
   agentVersion?: number | string | null;
   createdAt?: string;
   updatedAt?: string;
@@ -1653,7 +1691,6 @@ export async function updateSessionProfiles(
       config = {};
       const timestamp = new Date().toISOString();
       config.createdAt = timestamp;
-      config.provider = config.provider || 'unknown';
     }
 
     const nextProfiles: SessionConfigProfiles = {
@@ -1717,7 +1754,6 @@ export async function updateSessionAgentMode(
       config = {};
       const timestamp = new Date().toISOString();
       config.createdAt = timestamp;
-      config.provider = config.provider || 'unknown';
     }
 
     if (config.autoApproveTools === autoApproveTools) {
@@ -1766,6 +1802,10 @@ export function readSessionConfig(sessionPath: string): SessionConfigPayload | n
       return null;
     }
     const raw = fs.readFileSync(configPath, 'utf-8');
+    if (!raw || raw.trim().length === 0) {
+      // Gracefully handle empty files that can be left behind by interrupted writes
+      return null;
+    }
     return JSON.parse(raw) as SessionConfigPayload;
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to read session config:', error);

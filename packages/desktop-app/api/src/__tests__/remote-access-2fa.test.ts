@@ -40,6 +40,15 @@ describe('Remote access two-factor security', () => {
         jest.fn().mockResolvedValue({ session: null, reason: 'missing_session' }),
       subscribe: jest.fn().mockReturnValue(() => {}),
       publishSummaryUpdate: jest.fn(),
+      repairEncryptionKeys: jest.fn().mockResolvedValue({ repaired: false }),
+      getServerEncryptionPublicKey: jest.fn().mockResolvedValue(null),
+      sessionHasSigningKey: jest.fn().mockResolvedValue(false),
+      verifyRequestSignature: jest.fn(),
+      verifyUrlSignature: jest.fn(),
+      getEncryptionContext: jest.fn(),
+      encryptPayloadWithKey: jest.fn(),
+      decryptPayloadWithKey: jest.fn(),
+      isEncryptedEnvelope: jest.fn().mockReturnValue(false),
     };
 
     container.registerInstance(SystemSettingsService, mockSystemSettings as any);

@@ -86,7 +86,7 @@ export interface ProviderInvocationHandle {
   stderr: EventEmitter;
   onExit: (listener: (code: number | null, signal: NodeJS.Signals | null) => void) => void;
   onError: (listener: (error: Error) => void) => void;
-  kill: (signal?: NodeJS.Signals) => void;
+  kill: (signal?: NodeJS.Signals) => Promise<void> | void;
   cleanup: () => Promise<void>;
   pid?: number;
   displayCommand: string;
@@ -1621,7 +1621,7 @@ export class ChatOrchestratorService {
     const agentConfig = request.agentConfig ?? (await this.safeFetchAgent(agentId));
     endFetchAgent();
 
-    const agentProvider = agentConfig?.provider as ProviderIdentifier | undefined;
+    const agentProvider = agentConfig?.providerSettings?.chatProvider as ProviderIdentifier | undefined;
 
     if (agentProvider && agentProvider !== request.provider) {
       console.log(
@@ -2132,12 +2132,14 @@ export class ChatOrchestratorService {
         `[ChatOrchestratorService] Process for session ${sessionId} exited (code=${code}, signal=${signal})`
       );
 
+      const isFinalized = wasSessionFinalized(sessionId);
+
       // Check if session exited cleanly (code 0) but without calling finalize tool
       // If so, restart to steer the agent to finalize properly (max 3 attempts)
       // IMPORTANT: Check this BEFORE unregistering so the session stays active during recovery
       const shouldRestart =
         code === 0 &&
-        !wasSessionFinalized(sessionId) &&
+        !isFinalized &&
         !wasSessionUserCancelled(sessionId) &&
         shouldRestartForFinalization(sessionId);
 
@@ -2227,11 +2229,7 @@ export class ChatOrchestratorService {
             clearFinalizedFlag(sessionId);
           }
         });
-      } else if (
-        code === 0 &&
-        !wasSessionFinalized(sessionId) &&
-        !wasSessionUserCancelled(sessionId)
-      ) {
+      } else if (code === 0 && !isFinalized && !wasSessionUserCancelled(sessionId)) {
         console.warn(
           `⚠️ [ChatOrchestratorService] Session ${sessionId} exited without finalizing ` +
             `(max restart attempts reached)`
@@ -2244,10 +2242,10 @@ export class ChatOrchestratorService {
           sessionId,
           agentId,
         });
-        // Clean up tracking data
-        clearFinalizedFlag(sessionId);
-      } else if (code === 0 && wasSessionFinalized(sessionId)) {
-        // Session properly finalized - emit session_stop to close the UI
+      } else if (code === 0 && isFinalized) {
+        // Session properly finalized - emit session_stop to close the UI.
+        // IMPORTANT: do NOT clear the finalized flag here; the provider may emit multiple exits
+        // (e.g., expected SIGTERM after finalize_message) and we must not restart finalization steering.
         console.log(`✅ [ChatOrchestratorService] Session ${sessionId} properly finalized`);
         emitEventToSession(sessionId, {
           type: 'session_stop',
@@ -2255,23 +2253,35 @@ export class ChatOrchestratorService {
           sessionId,
           agentId,
         });
-        clearFinalizedFlag(sessionId);
       } else if (code !== 0 || signal) {
-        // Abnormal exit (non-zero code or killed by signal) - emit session_stop
-        console.warn(
-          `⚠️ [ChatOrchestratorService] Session ${sessionId} exited abnormally ` +
-            `(code=${code}, signal=${signal})`
-        );
-        emitEventToSession(sessionId, {
-          type: 'session_stop',
-          success: false,
-          exitCode: code,
-          signal,
-          sessionId,
-          agentId,
-          reason: signal ? `Terminated by signal: ${signal}` : `Exited with code: ${code}`,
-        });
-        clearFinalizedFlag(sessionId);
+        if (isFinalized) {
+          // Treat post-finalize termination (often SIGTERM) as expected and avoid restarting.
+          console.log(
+            `✅ [ChatOrchestratorService] Session ${sessionId} already finalized; ignoring exit (code=${code}, signal=${signal})`
+          );
+          emitEventToSession(sessionId, {
+            type: 'session_stop',
+            success: true,
+            sessionId,
+            agentId,
+          });
+        } else {
+          // Abnormal exit (non-zero code or killed by signal) - emit session_stop
+          console.warn(
+            `⚠️ [ChatOrchestratorService] Session ${sessionId} exited abnormally ` +
+              `(code=${code}, signal=${signal})`
+          );
+          emitEventToSession(sessionId, {
+            type: 'session_stop',
+            success: false,
+            exitCode: code,
+            signal,
+            sessionId,
+            agentId,
+            reason: signal ? `Terminated by signal: ${signal}` : `Exited with code: ${code}`,
+          });
+          clearFinalizedFlag(sessionId);
+        }
       }
     });
 

@@ -1,12 +1,17 @@
 import { ActiveSessionSnapshot } from '@aglit-ai/types';
 
 import { chatAPI } from '../../api/chat-api';
-import { getRemoteSessionId } from '../../config/api';
+import {
+  clearRemoteSessionToken,
+  getRemoteSessionId,
+  setRemoteSessionId,
+} from '../../config/api';
 import {
   decryptPayloadForSession,
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
 } from '../../utils/requestEncryption';
+import { setServerEncryptionPublicKey } from '../../utils/requestEncryption';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { sessionEventsManager } from './sessionEventsManager';
 
@@ -277,6 +282,34 @@ class SSESubscriptionManager {
   }
 
   /**
+   * Handle auth failures from stream endpoints by clearing remote session state
+   * and notifying listeners to re-run 2FA if needed.
+   */
+  private handleAuthFailure(reason?: string): void {
+    try {
+      clearRemoteSessionToken();
+      setRemoteSessionId(null);
+    } catch {
+      /* ignore */
+    }
+
+    if (typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(
+          new CustomEvent('remoteSessionAuthRequired', {
+            detail: {
+              source: 'stream',
+              reason,
+            },
+          })
+        );
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  /**
    * Mark a session as stopped locally (optimistic update).
    * This creates a persistent override that ignores stale "active" SSE events.
    * The override clears only when backend confirms stop/end via SSE (or page refresh).
@@ -381,11 +414,36 @@ class SSESubscriptionManager {
           headers,
         });
 
-        if (!response.ok || !response.body) {
+        if (!response.ok) {
+          if (response.status === 401) {
+            let reason: string | undefined;
+            try {
+              const body = await response.json();
+              if (body && typeof body === 'object') {
+                reason = (body as any)?.reason;
+              }
+            } catch {
+              /* ignore parse errors */
+            }
+            this.handleAuthFailure(reason);
+          }
           throw new Error(`Failed to connect to active sessions stream: ${response.status}`);
         }
 
         const remoteSessionId = getRemoteSessionId();
+        const serverEncryptionKey = response.headers.get('x-aglit-server-encryption-key');
+        if (remoteSessionId && serverEncryptionKey) {
+          void setServerEncryptionPublicKey(remoteSessionId, serverEncryptionKey).catch(error => {
+            debugWarn(
+              '[SSEManager] Failed to persist server encryption key from stream response:',
+              error
+            );
+          });
+        }
+
+        if (!response.body) {
+          throw new Error('Failed to connect to active sessions stream: missing body');
+        }
         const isEncryptedStream =
           response.headers.get('x-aglit-encrypted') === '1' && !!remoteSessionId;
 
@@ -444,6 +502,7 @@ class SSESubscriptionManager {
           debugLog('🔌 [SSEManager] Connection aborted');
         } else {
           console.error('❌ [SSEManager] Stream error:', error);
+          this.handleAuthFailure();
         }
         this.isConnecting = false;
         this.scheduleReconnect();

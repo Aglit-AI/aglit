@@ -9,6 +9,8 @@ interface DialogProps {
   isOpen: boolean;
   onClose: () => void;
   title?: string;
+  description?: string;
+  showHeaderIcon?: boolean;
   children: React.ReactNode;
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl' | '5xl' | '6xl' | '7xl';
   showCloseButton?: boolean;
@@ -25,6 +27,8 @@ export function Dialog({
   isOpen,
   onClose,
   title,
+  description,
+  showHeaderIcon = true,
   children,
   maxWidth = 'md',
   showCloseButton = true,
@@ -75,19 +79,28 @@ export function Dialog({
     headerContent !== undefined ? (
       headerContent
     ) : title ? (
-      <div className="flex items-center px-4 sm:px-8 py-4 sm:py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
+      <div className="flex items-center px-4 sm:px-8 py-3 sm:py-5 bg-slate-950/95 backdrop-blur-xl border-b border-slate-800/70 flex-shrink-0">
         <div className="flex items-center gap-3">
-          <Sparkles className="h-5 w-5 sm:h-6 sm:w-6 text-cyan-300" />
-          <h2 className="text-lg sm:text-2xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
-            {title}
-          </h2>
+          {showHeaderIcon ? (
+            <span className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-xl bg-slate-900/90 ring-1 ring-slate-700/70 text-cyan-200">
+              <Sparkles className="h-[18px] w-[18px]" />
+            </span>
+          ) : null}
+          <div className="flex flex-col gap-1">
+            <h2 className="text-sm sm:text-lg font-semibold leading-tight text-slate-50">
+              {title}
+            </h2>
+            {description ? (
+              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">{description}</p>
+            ) : null}
+          </div>
         </div>
       </div>
     ) : null;
 
   const containerBaseClasses =
     variant === 'default'
-      ? 'bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)]'
+      ? 'bg-slate-950 border border-slate-800/70 rounded-3xl shadow-[0_18px_64px_rgba(0,0,0,0.55)]'
       : 'bg-transparent border-none shadow-none rounded-none';
 
   const overlayBaseClasses =
