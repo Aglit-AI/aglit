@@ -1,0 +1,486 @@
+# =============================================================================
+# SOURCE FILE - Edit this file directly
+# =============================================================================
+# Apple App Tools - Input/Output Schemas
+# Provider: p1_app
+#
+# This file defines input/output schemas for macOS app automation tools.
+# Changes here are used to generate: packages/types/src/generated/tool-schemas.ts
+#
+# To regenerate after editing: node scripts/sync-tool-interface.js
+# =============================================================================
+
+p1_app_execute_applescript:
+  displayName: Execute AppleScript
+  inputSchema:
+    type: object
+    properties:
+      script:
+        type: string
+        description: The Apple Script code to execute
+      returnType:
+        type: string
+        enum: [string, json, boolean, number]
+        description: Expected return type for result parsing (default string)
+      timeout:
+        type: number
+        description: Execution timeout in milliseconds (1000-60000)
+        minimum: 1000
+        maximum: 60000
+    required: [script]
+  outputSchema:
+    type: object
+    properties:
+      result:
+        description: Script execution result
+      returnType:
+        type: string
+        description: Type of the returned value
+      executionTime:
+        type: number
+        description: Execution time in milliseconds
+      scriptLength:
+        type: integer
+        description: Length of the executed script
+    required: [result]
+
+p1_app_calendar:
+  displayName: Calendar
+  inputSchema:
+    type: object
+    properties:
+      action:
+        type: string
+        enum: [list, create, update, delete]
+        description: Calendar action to perform
+      calendarName:
+        type: string
+        description: Name of the calendar
+      eventTitle:
+        type: string
+        description: Title of the event
+      startDate:
+        type: string
+        description: Event start date (ISO 8601)
+      endDate:
+        type: string
+        description: Event end date (ISO 8601)
+      location:
+        type: string
+        description: Event location
+      notes:
+        type: string
+        description: Event notes
+    required: [action]
+  outputSchema:
+    type: object
+    properties:
+      events:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            title:
+              type: string
+            startDate:
+              type: string
+            endDate:
+              type: string
+            location:
+              type: string
+            calendar:
+              type: string
+        description: List of calendar events
+      success:
+        type: boolean
+        description: Whether action completed successfully
+    required: [success]
+
+p1_app_reminders:
+  displayName: Reminders
+  inputSchema:
+    type: object
+    properties:
+      action:
+        type: string
+        enum: [list, create, complete, delete]
+        description: Reminders action to perform
+      listName:
+        type: string
+        description: Name of the reminders list
+      reminderTitle:
+        type: string
+        description: Title of the reminder
+      dueDate:
+        type: string
+        description: Due date (ISO 8601)
+      notes:
+        type: string
+        description: Reminder notes
+      priority:
+        type: integer
+        minimum: 0
+        maximum: 9
+        description: Priority level (0 = none, 1 = high, 5 = medium, 9 = low)
+    required: [action]
+  outputSchema:
+    type: object
+    properties:
+      reminders:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            title:
+              type: string
+            dueDate:
+              type: string
+            completed:
+              type: boolean
+            list:
+              type: string
+        description: List of reminders
+      success:
+        type: boolean
+        description: Whether action completed successfully
+    required: [success]
+
+p1_app_notes:
+  displayName: Notes
+  inputSchema:
+    type: object
+    properties:
+      action:
+        type: string
+        enum: [list, create, read, update, delete]
+        description: Notes action to perform
+      folderName:
+        type: string
+        description: Name of the notes folder
+      noteTitle:
+        type: string
+        description: Title of the note
+      noteBody:
+        type: string
+        description: Body content of the note
+    required: [action]
+  outputSchema:
+    type: object
+    properties:
+      notes:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            title:
+              type: string
+            body:
+              type: string
+            folder:
+              type: string
+            createdDate:
+              type: string
+            modifiedDate:
+              type: string
+        description: List of notes
+      success:
+        type: boolean
+        description: Whether action completed successfully
+    required: [success]
+
+p1_app_mail:
+  displayName: Mail
+  inputSchema:
+    type: object
+    properties:
+      action:
+        type: string
+        enum: [list, send, read]
+        description: Mail action to perform
+      to:
+        type: array
+        items:
+          type: string
+        description: Recipient email addresses
+      cc:
+        type: array
+        items:
+          type: string
+        description: CC email addresses
+      bcc:
+        type: array
+        items:
+          type: string
+        description: BCC email addresses
+      subject:
+        type: string
+        description: Email subject
+      body:
+        type: string
+        description: Email body
+      mailboxName:
+        type: string
+        description: Mailbox to list/read from
+      limit:
+        type: integer
+        description: Maximum number of messages to return
+    required: [action]
+  outputSchema:
+    type: object
+    properties:
+      messages:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            subject:
+              type: string
+            from:
+              type: string
+            to:
+              type: array
+            date:
+              type: string
+            read:
+              type: boolean
+        description: List of email messages
+      success:
+        type: boolean
+        description: Whether action completed successfully
+    required: [success]
+
+p1_app_messages:
+  displayName: Messages
+  inputSchema:
+    type: object
+    properties:
+      action:
+        type: string
+        enum: [send, list]
+        description: Messages action to perform
+      recipient:
+        type: string
+        description: Recipient phone number or email
+      message:
+        type: string
+        description: Message text to send
+      limit:
+        type: integer
+        description: Maximum messages to return
+    required: [action]
+  outputSchema:
+    type: object
+    properties:
+      messages:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            text:
+              type: string
+            sender:
+              type: string
+            date:
+              type: string
+            isFromMe:
+              type: boolean
+        description: List of messages
+      success:
+        type: boolean
+        description: Whether action completed successfully
+    required: [success]
+
+p1_app_contacts:
+  displayName: Contacts
+  inputSchema:
+    type: object
+    properties:
+      action:
+        type: string
+        enum: [list, search, create]
+        description: Contacts action to perform
+      searchQuery:
+        type: string
+        description: Search query for contacts
+      firstName:
+        type: string
+        description: Contact first name
+      lastName:
+        type: string
+        description: Contact last name
+      email:
+        type: string
+        description: Contact email
+      phone:
+        type: string
+        description: Contact phone number
+    required: [action]
+  outputSchema:
+    type: object
+    properties:
+      contacts:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            firstName:
+              type: string
+            lastName:
+              type: string
+            emails:
+              type: array
+            phones:
+              type: array
+        description: List of contacts
+      success:
+        type: boolean
+        description: Whether action completed successfully
+    required: [success]
+
+p1_app_photos:
+  displayName: Photos
+  inputSchema:
+    type: object
+    properties:
+      action:
+        type: string
+        enum: [list_albums, list_photos, export]
+        description: Photos action to perform
+      albumName:
+        type: string
+        description: Name of the album
+      limit:
+        type: integer
+        description: Maximum items to return
+      exportPath:
+        type: string
+        description: Path to export photos to
+    required: [action]
+  outputSchema:
+    type: object
+    properties:
+      albums:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            photoCount:
+              type: integer
+        description: List of photo albums
+      photos:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            filename:
+              type: string
+            date:
+              type: string
+            width:
+              type: integer
+            height:
+              type: integer
+        description: List of photos
+      success:
+        type: boolean
+        description: Whether action completed successfully
+    required: [success]
+
+p1_app_maps:
+  displayName: Maps
+  inputSchema:
+    type: object
+    properties:
+      action:
+        type: string
+        enum: [search, directions, open_location]
+        description: Maps action to perform
+      query:
+        type: string
+        description: Search query or address
+      startAddress:
+        type: string
+        description: Starting address for directions
+      endAddress:
+        type: string
+        description: Destination address for directions
+      transportType:
+        type: string
+        enum: [driving, walking, transit]
+        description: Transportation type for directions
+      latitude:
+        type: number
+        description: Latitude coordinate
+      longitude:
+        type: number
+        description: Longitude coordinate
+    required: [action]
+  outputSchema:
+    type: object
+    properties:
+      results:
+        type: array
+        items:
+          type: object
+          properties:
+            name:
+              type: string
+            address:
+              type: string
+            latitude:
+              type: number
+            longitude:
+              type: number
+        description: Search results
+      directions:
+        type: object
+        properties:
+          distance:
+            type: string
+          duration:
+            type: string
+          steps:
+            type: array
+        description: Directions result
+      success:
+        type: boolean
+        description: Whether action completed successfully
+    required: [success]
+
+p1_app_make_call:
+  displayName: Make Call
+  inputSchema:
+    type: object
+    properties:
+      phoneNumber:
+        type: string
+        description: Phone number to call
+    required: [phoneNumber]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether call was initiated
+      phoneNumber:
+        type: string
+        description: Phone number called
+    required: [success]

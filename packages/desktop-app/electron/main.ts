@@ -22,11 +22,22 @@ const execAsync = promisify(exec);
 const DEFAULT_SERVER_PORT = 49117;
 const ONE_DAY_IN_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_LOG_RETENTION_DAYS = 7;
+// Get user data path with tilde expansion (env may not be loaded yet)
+function getUserDataPathEarly(): string {
+  const override = process.env.AGLIT_USER_DATA_PATH;
+  if (override) {
+    return override.startsWith('~/')
+      ? path.join(os.homedir(), override.slice(2))
+      : override;
+  }
+  return path.join(os.homedir(), '.aglit-ai');
+}
+
 const ADDITIONAL_BINARY_PATHS = [
   '/usr/local/bin',
   '/opt/podman/bin',
   '/opt/homebrew/bin',
-  path.join(os.homedir(), '.aglit-ai', 'bin'),
+  path.join(getUserDataPathEarly(), 'bin'),
   path.join(os.homedir(), '.local', 'bin'),
 ];
 
@@ -3285,7 +3296,6 @@ async function initializeServices() {
               ipcEvent: any,
               args: {
                 agentId?: string;
-                provider?: string;
                 query?: string;
                 attachments?: Array<{
                   name: string;
@@ -3295,19 +3305,16 @@ async function initializeServices() {
                 }>;
                 sessionId?: string;
                 streamId?: string;
-                model?: string;
                 suppressUserMessageLog?: boolean;
                 reconnect?: boolean;
               }
             ) => {
               const {
                 agentId,
-                provider,
                 query,
                 attachments,
                 sessionId,
                 streamId,
-                model,
                 suppressUserMessageLog,
                 reconnect,
               } = args || {};
@@ -3315,8 +3322,8 @@ async function initializeServices() {
               // If reconnect is true with sessionId, skip query validation
               if (reconnect && sessionId && agentId) {
                 // Allow reconnection without query
-              } else if (!agentId || !provider || !query) {
-                throw new Error('agentId, provider, and query are required');
+              } else if (!agentId || !query) {
+                throw new Error('agentId and query are required');
               }
 
               const routePath = `/chats/${agentId}/stream`;
@@ -3420,17 +3427,12 @@ async function initializeServices() {
               };
 
               const requestBody: Record<string, any> = {
-                provider,
                 query,
                 streamId: resolvedStreamId, // Pass streamId for process tracking
               };
 
               if (sessionId) {
                 requestBody.sessionId = sessionId;
-              }
-
-              if (model) {
-                requestBody.model = model;
               }
 
               if (suppressUserMessageLog) {

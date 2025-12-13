@@ -9,6 +9,7 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 type ProposedToolUpdate = ToolBuilderRequest & {
+  toolId?: string;
   files?: Record<string, string>;
 };
 

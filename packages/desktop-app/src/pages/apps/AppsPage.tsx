@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { Clock, Info, Plus, RefreshCw, RotateCcw, Save, Shield, Trash2 } from 'lucide-react';
+import { Clock, Info, Plus, RefreshCw, RotateCcw, Save, Settings, Shield, Trash2 } from 'lucide-react';
 
 import { Dialog } from '../../components/Dialog';
 import {
@@ -46,8 +46,10 @@ export function AppsPage() {
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isClosingAllApps, setIsClosingAllApps] = useState(false);
 
   // Footer save/reset signals
   const [resetSignal, setResetSignal] = useState(0);
@@ -208,7 +210,7 @@ export function AppsPage() {
       .filter(Boolean);
 
     if (allowedAppIds.length === 0) {
-      toast.error('At least one allowed app ID is required (e.g., "browser" or "*" for all)');
+      toast.error('At least one allowed app ID is required (e.g., "*" for all)');
       return;
     }
 
@@ -264,6 +266,40 @@ export function AppsPage() {
     },
     [loadProfiles, selectedProfile?.settings]
   );
+
+  const handleCloseAllApps = useCallback(async () => {
+    try {
+      setIsClosingAllApps(true);
+
+      if (selectedProfileId) {
+        // Close app resources for the selected profile
+        await api.call({
+          method: 'DELETE',
+          path: `/desktop-app-profiles/${encodeURIComponent(selectedProfileId)}/resources`,
+        });
+      } else {
+        // Close resources for all profiles
+        for (const profile of profiles) {
+          await api
+            .call({
+              method: 'DELETE',
+              path: `/desktop-app-profiles/${encodeURIComponent(profile.id)}/resources`,
+            })
+            .catch(error => {
+              console.warn(`Failed to close apps for profile ${profile.id}:`, error);
+            });
+        }
+      }
+
+      toast.success('All app sessions closed successfully');
+      setShowSettingsModal(false);
+    } catch (error) {
+      console.error('Failed to close all apps:', error);
+      toast.error('Failed to close all app sessions');
+    } finally {
+      setIsClosingAllApps(false);
+    }
+  }, [selectedProfileId, profiles, toast]);
 
   // Wrapper component for the Sessions tab
   const SessionsTabContent = useCallback(
@@ -393,6 +429,13 @@ export function AppsPage() {
               >
                 <RefreshCw size={16} className={isRefreshing ? 'animate-spin' : ''} />
               </button>
+              <button
+                onClick={() => setShowSettingsModal(true)}
+                className="p-1.5 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
+                title="App Settings"
+              >
+                <Settings size={16} />
+              </button>
             </div>
           }
           sections={profileSections}
@@ -471,7 +514,7 @@ export function AppsPage() {
               className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100"
             />
             <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-              Comma-separated list. Use "*" for full access, "browser" for Playwright, or bundle IDs
+              Comma-separated list. Use "*" for full access or bundle IDs
               like "com.apple.Safari"
             </p>
           </div>
@@ -491,6 +534,44 @@ export function AppsPage() {
               className="rounded-xl bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-500 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isCreating ? 'Creating...' : 'Create Profile'}
+            </button>
+          </div>
+        </div>
+      </Dialog>
+
+      {/* Settings Modal */}
+      <Dialog
+        isOpen={showSettingsModal}
+        onClose={() => setShowSettingsModal(false)}
+        title="App Settings"
+        maxWidth="sm"
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-neutral-200 dark:border-slate-700/60 p-4">
+            <h4 className="text-sm font-medium text-neutral-900 dark:text-white mb-2">
+              Close All Apps
+            </h4>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-3">
+              Close all apps that were opened by agents
+              {selectedProfileId ? ' for this profile' : ' across all profiles'}.
+            </p>
+            <button
+              type="button"
+              onClick={handleCloseAllApps}
+              disabled={isClosingAllApps}
+              className="w-full rounded-xl bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-500 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isClosingAllApps ? 'Closing...' : 'Close All Apps'}
+            </button>
+          </div>
+
+          <div className="flex justify-end pt-2">
+            <button
+              type="button"
+              onClick={() => setShowSettingsModal(false)}
+              className="rounded-xl border border-neutral-300 dark:border-slate-600 px-4 py-2 text-sm font-medium text-neutral-600 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-slate-700 transition-colors duration-200"
+            >
+              Close
             </button>
           </div>
         </div>

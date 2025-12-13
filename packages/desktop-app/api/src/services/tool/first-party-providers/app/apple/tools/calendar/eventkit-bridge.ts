@@ -1,12 +1,16 @@
 import { spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { resolveEventkitScriptPath } from '../eventkit-script';
+import { PathManager } from '../../../../../../../utils/path-manager';
 
 const SCRIPT_PATH = resolveEventkitScriptPath();
-const VENV_DIR = path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'eventkit');
-const VENV_PYTHON = path.join(VENV_DIR, 'bin', 'python3');
+function getVenvDir(): string {
+  return path.join(PathManager.getUserDataPath(), 'python-venvs', 'eventkit');
+}
+function getVenvPython(): string {
+  return path.join(getVenvDir(), 'bin', 'python3');
+}
 
 let setupPromise: Promise<void> | null = null;
 
@@ -17,8 +21,8 @@ async function ensurePythonEnvironment(): Promise<void> {
   }
 
   // Check if environment already exists and is ready
-  if (fs.existsSync(VENV_PYTHON)) {
-    const checkResult = spawnSync(VENV_PYTHON, ['-c', 'import objc'], {
+  if (fs.existsSync(getVenvPython())) {
+    const checkResult = spawnSync(getVenvPython(), ['-c', 'import objc'], {
       encoding: 'utf8',
       timeout: 5000,
     });
@@ -43,11 +47,11 @@ async function ensurePythonEnvironment(): Promise<void> {
       }
 
       // Create venv directory
-      fs.mkdirSync(VENV_DIR, { recursive: true });
+      fs.mkdirSync(getVenvDir(), { recursive: true });
 
       // Create virtual environment
       console.log('📦 Creating virtual environment...');
-      const venvResult = spawnSync(systemPython, ['-m', 'venv', VENV_DIR], {
+      const venvResult = spawnSync(systemPython, ['-m', 'venv', getVenvDir()], {
         encoding: 'utf8',
         timeout: 30000,
       });
@@ -59,7 +63,7 @@ async function ensurePythonEnvironment(): Promise<void> {
       // Install pyobjc
       console.log('📥 Installing pyobjc (this may take a minute)...');
       const installResult = spawnSync(
-        VENV_PYTHON,
+        getVenvPython(),
         [
           '-m',
           'pip',
@@ -80,7 +84,7 @@ async function ensurePythonEnvironment(): Promise<void> {
 
       // Verify installation
       const verifyResult = spawnSync(
-        VENV_PYTHON,
+        getVenvPython(),
         ['-c', 'import objc; from EventKit import EKEventStore'],
         {
           encoding: 'utf8',
@@ -128,7 +132,7 @@ async function runPythonScript<T>(
       return;
     }
 
-    const python = spawn(VENV_PYTHON, [SCRIPT_PATH, ...options.args], {
+    const python = spawn(getVenvPython(), [SCRIPT_PATH, ...options.args], {
       cwd: options.cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env },

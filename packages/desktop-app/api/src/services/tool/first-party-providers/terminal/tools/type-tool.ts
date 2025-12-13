@@ -138,6 +138,9 @@ Terminal-specific tips:
       if (typeof rawArgs.windowId === 'string' && rawArgs.windowId.trim().length > 0) {
         requestedTerminalId = rawArgs.windowId.trim();
         windowId = requestedTerminalId;
+      } else if (typeof rawArgs.windowId === 'number') {
+        requestedTerminalId = String(rawArgs.windowId);
+        windowId = requestedTerminalId;
       }
 
       const userInitiated = rawArgs.__userInitiated === true;

@@ -20,6 +20,7 @@ import { WELL_KNOWN_APP_IDS, getDefaultAppName, getStreamTypeFromAppId } from '@
 
 import {
   broadcastToSubscribers,
+  emitEventToSession,
   getActiveProviderInvocations,
   getProviderInvocationEntry,
   notifyActiveSessionsChanged,
@@ -63,13 +64,6 @@ const deriveStreamIdentityFromType = (
   streamId: string
 ): { appId: string; appName: string; windowId: string; windowName: string } => {
   switch (streamType) {
-    case 'browser':
-      return {
-        appId: WELL_KNOWN_APP_IDS.BROWSER,
-        appName: 'Browser',
-        windowId: streamId,
-        windowName: 'Browser',
-      };
     case 'terminal':
       return {
         appId: WELL_KNOWN_APP_IDS.TERMINAL,
@@ -92,7 +86,8 @@ const deriveStreamIdentityFromType = (
         windowName: 'Display #1',
       };
     default:
-      // App or unknown type
+      // App streams (including browsers) use their bundle ID directly
+      // e.g., "com.google.Chrome", "com.apple.Safari", "com.apple.finder"
       return {
         appId: streamType || 'app',
         appName: getDefaultAppName(streamType || 'app'),
@@ -576,19 +571,45 @@ export class LiveStreamControllerService implements LiveStreamController {
       }
     }
 
+    // Determine stream type for logging (recalculated here since previous streamType is block-scoped)
+    const eventStreamType: ManagedStreamType | null =
+      normalizeManagedStreamType(
+        finalEvent.appId ? getStreamTypeFromAppId(finalEvent.appId) : null
+      ) ?? normalizeManagedStreamType(finalEvent.type as LiveStreamType | string | undefined);
+
     try {
       const activeSessions = getActiveProviderInvocations();
       const session = activeSessions.find(s => s.sessionId === sessionId);
 
-      // if (event.type === 'terminal_stream_data') {
-      //   console.log(`[LiveStreamControllerService] Looking up session for terminal event:`, {
-      //     sessionId,
-      //     foundSession: !!session,
-      //     sessionStreamId: session?.streamId,
-      //     activeSessionsCount: activeSessions.length,
-      //     activeSessionIds: activeSessions.map(s => ({ sid: s.sessionId, streamId: s.streamId })),
-      //   });
-      // }
+      if (eventStreamType === 'terminal') {
+        console.log(`[LiveStreamControllerService] Looking up session for terminal event:`, {
+          sessionId,
+          foundSession: !!session,
+          sessionStreamId: session?.streamId,
+          activeSessionsCount: activeSessions.length,
+          activeSessionIds: activeSessions.map(s => ({ sid: s.sessionId, streamId: s.streamId })),
+        });
+      }
+
+      if (!session && eventStreamType === 'terminal') {
+        console.log(
+          `[LiveStreamControllerService] No active provider invocation for terminal event - attempting fallback broadcast. sessionId=${sessionId}`
+        );
+        // Fallback: try emitting directly to session even without active provider invocation
+        // This handles cases where the AI session ended but the terminal is still running
+        const fallbackPayload = {
+          type: 'live_stream_event' as const,
+          sessionId,
+          agentId,
+          event: finalEvent,
+        };
+        const fallbackEmitted = emitEventToSession(sessionId, fallbackPayload);
+        if (fallbackEmitted) {
+          console.log(`[LiveStreamControllerService] Fallback terminal broadcast succeeded for sessionId=${sessionId}`);
+        } else {
+          console.log(`[LiveStreamControllerService] Fallback terminal broadcast failed - no active connection for sessionId=${sessionId}`);
+        }
+      }
 
       if (session) {
         const entry = getProviderInvocationEntry(session.streamId);
@@ -601,14 +622,14 @@ export class LiveStreamControllerService implements LiveStreamController {
 
         const hasSubscribers = entry?.subscribers && entry.subscribers.size > 0;
 
-        // if (event.type === 'terminal_stream_data') {
-        //   console.log(`[LiveStreamControllerService] Emitting terminal event:`, {
-        //     streamId: session.streamId,
-        //     subscriberCount: entry?.subscribers?.size ?? 0,
-        //     hasWriteEvent,
-        //     willBroadcast: hasSubscribers ? 'subscribers' : hasWriteEvent ? 'writeEvent' : 'none',
-        //   });
-        // }
+        if (eventStreamType === 'terminal') {
+          console.log(`[LiveStreamControllerService] Emitting terminal event:`, {
+            streamId: session.streamId,
+            subscriberCount: entry?.subscribers?.size ?? 0,
+            hasWriteEvent: !!entry?.writeEvent,
+            willBroadcast: hasSubscribers ? 'subscribers' : entry?.writeEvent ? 'writeEvent' : 'none',
+          });
+        }
 
         if (canBroadcastFrame) {
           if (entry?.writeEvent) {
@@ -1248,29 +1269,14 @@ export class LiveStreamControllerService implements LiveStreamController {
       return [];
     }
 
-    const values: unknown[] = [];
-    const directKeys = ['windowId', 'windowIdentifier', 'windowSessionId', 'windowName'];
-    for (const key of directKeys) {
-      if (key in record) {
-        values.push((record as Record<string, unknown>)[key]);
-      }
+    // ONLY use windowId for deduplication - nothing else is a reliable unique identifier
+    const windowId = (record as Record<string, unknown>).windowId;
+    if (windowId === undefined || windowId === null) {
+      return [];
     }
 
-    const windowField = (record as Record<string, unknown>).window;
-    if (typeof windowField === 'string' || typeof windowField === 'number') {
-      values.push(windowField);
-    } else if (windowField && typeof windowField === 'object') {
-      const windowRecord = windowField as Record<string, unknown>;
-      values.push(windowRecord.id, windowRecord.windowId);
-    }
-
-    const resolved = new Set<string>();
-    for (const candidate of values) {
-      for (const normalized of this.normalizeWindowIdentifier(candidate)) {
-        resolved.add(normalized);
-      }
-    }
-    return Array.from(resolved);
+    const normalized = this.normalizeWindowIdentifier(windowId);
+    return normalized;
   }
 
   private normalizeWindowIdentifier(value: unknown): string[] {
@@ -1659,19 +1665,6 @@ export class LiveStreamControllerService implements LiveStreamController {
       );
     };
 
-    const browserMatch = () => {
-      const windowId =
-        hints.windowId ??
-        (typeof hints.windowId === 'string' || typeof hints.windowId === 'number'
-          ? String(hints.windowId)
-          : undefined);
-      return (
-        findByAppId(WELL_KNOWN_APP_IDS.BROWSER, stream =>
-          windowId ? stream.windowId === windowId : true
-        ) ?? null
-      );
-    };
-
     const desktopMatch = () => {
       const displayId = hints.displayId ?? undefined;
       if (displayId) {
@@ -1721,7 +1714,8 @@ export class LiveStreamControllerService implements LiveStreamController {
     };
 
     if (normalizedToolId.startsWith('p1_browser_')) {
-      const target = browserMatch();
+      // Browsers are apps - they use actual bundle IDs (e.g., com.google.Chrome)
+      const target = appMatch();
       if (target) {
         return target;
       }
@@ -1797,17 +1791,11 @@ export class LiveStreamControllerService implements LiveStreamController {
 
   private resolveToolIdForHints(hints: StreamIdentityHints): string {
     const normalizedAppId = hints.appId?.toLowerCase() ?? null;
-    if (normalizedAppId === WELL_KNOWN_APP_IDS.BROWSER || hints.streamType === 'browser') {
-      return 'p1_browser_view_application';
-    }
     if (normalizedAppId === WELL_KNOWN_APP_IDS.TERMINAL || hints.streamType === 'terminal') {
       return 'p1_terminal_view_application';
     }
-    if (
-      normalizedAppId &&
-      normalizedAppId !== WELL_KNOWN_APP_IDS.DESKTOP &&
-      normalizedAppId !== WELL_KNOWN_APP_IDS.BROWSER
-    ) {
+    // Any bundle ID (including browsers like com.google.Chrome) is an app
+    if (normalizedAppId && normalizedAppId !== WELL_KNOWN_APP_IDS.DESKTOP) {
       return 'p1_app_view_application';
     }
     return 'p1_desktop_view_application';

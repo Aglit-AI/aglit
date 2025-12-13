@@ -146,8 +146,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   }, []);
   const [showChatDialog, setShowChatDialog] = useState(false);
   const [sessionAgentId, setSessionAgentId] = useState('');
-  const [sessionProvider, setSessionProvider] = useState<Provider>('codex');
-  const [sessionModel, setSessionModel] = useState<string | undefined>(undefined);
+  const [_sessionProvider, setSessionProvider] = useState<Provider>('codex');
+  const [_sessionModel, setSessionModel] = useState<string | undefined>(undefined);
   const preferredProviderRef = useRef<Provider>('codex');
   const preferredModelRef = useRef<string | undefined>(undefined);
   const [sessionInitialMessage, setSessionInitialMessage] = useState('');
@@ -613,7 +613,16 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               </p>
               <p className="text-xs text-slate-400 mt-1 flex items-center gap-1.5">
                 <Smartphone className="h-3 w-3" />
-                Download the mobile app for the best experience.
+                <a
+                  href="https://apps.apple.com/us/app/aglit-ai/id6754395814"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-sky-400 hover:text-sky-300 underline underline-offset-2"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  Download our iOS app
+                </a>
+                {' '}for the best mobile experience.
               </p>
             </div>
           </button>
@@ -627,8 +636,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           isOpen={showChatDialog && Boolean(sessionAgentId)}
           onClose={handleSessionClose}
           agentId={sessionAgentId}
-          provider={sessionProvider}
-          defaultModel={sessionModel}
           initialMessage={sessionInitialMessage}
           autoLaunch={sessionAutoLaunch}
           onAutoLaunchComplete={handleAutoLaunchComplete}

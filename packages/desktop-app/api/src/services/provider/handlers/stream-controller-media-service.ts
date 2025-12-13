@@ -1,7 +1,3 @@
-// Compression threshold - compress frames larger than this
-const SIZE_THRESHOLD_KB = 200;
-const SIZE_THRESHOLD_BYTES = SIZE_THRESHOLD_KB * 1024;
-
 // Chunk size for SSE messages - split frames larger than this into chunks
 const SSE_CHUNK_SIZE_KB = 64;
 const SSE_CHUNK_SIZE_BYTES = SSE_CHUNK_SIZE_KB * 1024;
@@ -70,102 +66,19 @@ export const extractAppNameFromTool = (toolEventData: any): string | null => {
 };
 
 /**
- * Compresses large base64-encoded frames to prevent SSE JSON fragmentation.
- * Converts images >4MB to WebP format at quality 100 (lossless compression).
+ * Pass-through function for frame data - no compression or resizing.
+ * Frames are sent as-is to preserve quality.
  *
  * @param frameData - Base64-encoded image data
  * @param format - Current image format (jpeg, png, etc.)
- * @returns Object with compressed frameData and updated format
+ * @returns Object with original frameData and format unchanged
  */
 export const compressFrameIfNeeded = async (
   frameData: string,
   format: string
 ): Promise<{ frameData: string; format: string }> => {
-  if (!frameData || typeof frameData !== 'string' || frameData.length === 0) {
-    return { frameData, format };
-  }
-
-  // Calculate approximate buffer size from base64 string
-  // Base64 encoding increases size by ~33%, so we divide by 0.75 to get original size
-  const estimatedBytes = (frameData.length * 3) / 4;
-
-  if (estimatedBytes <= SIZE_THRESHOLD_BYTES) {
-    // Frame is small enough, no compression needed
-    return { frameData, format };
-  }
-
-  try {
-    const sharp = require('sharp');
-
-    // Decode base64 to buffer
-    const buffer = Buffer.from(frameData, 'base64');
-    const sizeKB = (buffer.length / 1024).toFixed(1);
-
-    console.log(`🔄 [StreamCompression] Converting large frame (${sizeKB}KB) to WebP`);
-
-    const maxOutputSizeBytes = 50 * 1024; // 50KB binary target
-
-    // Progressive quality reduction to meet 50KB target
-    const qualityLevels = [70, 50, 35, 25];
-    let compressedBuffer = buffer;
-    let compressedSizeKB = sizeKB;
-
-    for (const quality of qualityLevels) {
-      compressedBuffer = await sharp(buffer).webp({ quality }).toBuffer();
-      compressedSizeKB = (compressedBuffer.length / 1024).toFixed(1);
-
-      if (compressedBuffer.length <= maxOutputSizeBytes) {
-        console.log(
-          `✅ [StreamCompression] Compressed to ${compressedSizeKB}KB at quality ${quality}`
-        );
-        break;
-      }
-      console.log(
-        `⚠️ [StreamCompression] Quality ${quality} yielded ${compressedSizeKB}KB, trying lower`
-      );
-    }
-
-    // If still too large, also resize the image
-    if (compressedBuffer.length > maxOutputSizeBytes) {
-      console.log(
-        `⚠️ [StreamCompression] Still ${compressedSizeKB}KB after quality reduction, resizing`
-      );
-      const metadata = await sharp(buffer).metadata();
-      const width = metadata.width || 1920;
-      const height = metadata.height || 1080;
-
-      // Progressively reduce dimensions until we meet the target
-      let scale = 0.75;
-      while (compressedBuffer.length > maxOutputSizeBytes && scale >= 0.25) {
-        const newWidth = Math.floor(width * scale);
-        const newHeight = Math.floor(height * scale);
-        compressedBuffer = await sharp(buffer)
-          .resize(newWidth, newHeight, { fit: 'inside' })
-          .webp({ quality: 35 })
-          .toBuffer();
-        compressedSizeKB = (compressedBuffer.length / 1024).toFixed(1);
-
-        if (compressedBuffer.length <= maxOutputSizeBytes) {
-          console.log(
-            `✅ [StreamCompression] Resized to ${newWidth}x${newHeight}, final size ${compressedSizeKB}KB`
-          );
-          break;
-        }
-        scale -= 0.15;
-      }
-    }
-
-    // Note: If still too large after compression, chunking will handle it
-    console.log(`✅ [StreamCompression] Final size: ${compressedSizeKB}KB`);
-
-    return {
-      frameData: compressedBuffer.toString('base64'),
-      format: 'webp',
-    };
-  } catch (error) {
-    console.warn('⚠️ [StreamCompression] WebP conversion failed, using original:', error);
-    return { frameData, format };
-  }
+  // No compression or resizing - return original data as-is
+  return { frameData, format };
 };
 
 /**

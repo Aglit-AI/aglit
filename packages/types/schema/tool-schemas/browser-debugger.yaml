@@ -1,0 +1,462 @@
+# =============================================================================
+# SOURCE FILE - Edit this file directly
+# =============================================================================
+# Browser Debugger Tools - Input/Output Schemas
+# Provider: p1_browser-debugger
+#
+# This file defines input/output schemas for Chrome DevTools Protocol tools.
+# Changes here are used to generate: packages/types/src/generated/tool-schemas.ts
+#
+# To regenerate after editing: node scripts/sync-tool-interface.js
+# =============================================================================
+
+p1_browser-debugger_add_breakpoint:
+  displayName: Add Breakpoint
+  inputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser instance identifier
+      url:
+        type: string
+        description: Script URL to set breakpoint in
+      urlRegex:
+        type: string
+        description: Regex pattern to match script URLs
+      scriptId:
+        type: string
+        description: Script ID from list_scripts
+      lineNumber:
+        type: number
+        description: Line number to set breakpoint on (0-indexed)
+      columnNumber:
+        type: number
+        description: Column number for breakpoint (0-indexed)
+      condition:
+        type: string
+        description: JavaScript expression that must evaluate to true
+    required: [lineNumber]
+  outputSchema:
+    type: object
+    properties:
+      breakpointId:
+        type: string
+        description: Unique identifier for the breakpoint
+      url:
+        type: string
+        description: Script URL where breakpoint was set
+      lineNumber:
+        type: number
+        description: Actual line number of breakpoint
+      columnNumber:
+        type: number
+        description: Actual column number of breakpoint
+      condition:
+        type: string
+        description: Condition expression if set
+    required: [breakpointId, lineNumber]
+
+p1_browser-debugger_remove_breakpoint:
+  displayName: Remove Breakpoint
+  inputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser instance identifier
+      breakpointId:
+        type: string
+        description: ID of the breakpoint to remove
+    required: [breakpointId]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the breakpoint was removed
+      breakpointId:
+        type: string
+        description: ID of the removed breakpoint
+    required: [success]
+
+p1_browser-debugger_list_breakpoints:
+  displayName: List Breakpoints
+  inputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser instance identifier
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      breakpoints:
+        type: array
+        items:
+          type: object
+          properties:
+            breakpointId:
+              type: string
+            url:
+              type: string
+            lineNumber:
+              type: number
+            columnNumber:
+              type: number
+            condition:
+              type: string
+        description: List of active breakpoints
+      count:
+        type: integer
+        description: Number of breakpoints
+    required: [breakpoints]
+
+p1_browser-debugger_resume:
+  displayName: Resume Execution
+  inputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser instance identifier
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether execution resumed
+      state:
+        type: string
+        enum: [running, paused]
+        description: Current debugger state
+    required: [success]
+
+p1_browser-debugger_step_over:
+  displayName: Step Over
+  inputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser instance identifier
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether step completed
+      location:
+        type: object
+        properties:
+          scriptId:
+            type: string
+          lineNumber:
+            type: number
+          columnNumber:
+            type: number
+        description: New paused location
+    required: [success]
+
+p1_browser-debugger_step_into:
+  displayName: Step Into
+  inputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser instance identifier
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether step completed
+      location:
+        type: object
+        properties:
+          scriptId:
+            type: string
+          lineNumber:
+            type: number
+          columnNumber:
+            type: number
+        description: New paused location
+    required: [success]
+
+p1_browser-debugger_step_out:
+  displayName: Step Out
+  inputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser instance identifier
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether step completed
+      location:
+        type: object
+        properties:
+          scriptId:
+            type: string
+          lineNumber:
+            type: number
+          columnNumber:
+            type: number
+        description: New paused location
+    required: [success]
+
+p1_browser-debugger_get_call_stack:
+  displayName: Get Call Stack
+  inputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser instance identifier
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      callFrames:
+        type: array
+        items:
+          type: object
+          properties:
+            callFrameId:
+              type: string
+            functionName:
+              type: string
+            url:
+              type: string
+            lineNumber:
+              type: number
+            columnNumber:
+              type: number
+            scopeChain:
+              type: array
+        description: Call stack frames
+      reason:
+        type: string
+        description: Reason for pause (breakpoint, exception, etc.)
+    required: [callFrames]
+
+p1_browser-debugger_get_scope_variables:
+  displayName: Get Scope Variables
+  inputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser instance identifier
+      callFrameId:
+        type: string
+        description: Call frame ID from get_call_stack
+      scopeType:
+        type: string
+        enum: [local, closure, global]
+        description: Type of scope to inspect
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      variables:
+        type: array
+        items:
+          type: object
+          properties:
+            name:
+              type: string
+            value:
+              description: Variable value
+            type:
+              type: string
+        description: Variables in scope
+      scopeType:
+        type: string
+        description: Type of scope inspected
+    required: [variables]
+
+p1_browser-debugger_evaluate:
+  displayName: Evaluate Expression
+  inputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser instance identifier
+      expression:
+        type: string
+        description: JavaScript expression to evaluate
+      callFrameId:
+        type: string
+        description: Call frame context for evaluation
+      returnByValue:
+        type: boolean
+        description: Return result by value instead of reference
+    required: [expression]
+  outputSchema:
+    type: object
+    properties:
+      result:
+        description: Evaluation result
+      type:
+        type: string
+        description: Type of the result
+      objectId:
+        type: string
+        description: Object ID for further inspection
+      exceptionDetails:
+        type: object
+        description: Exception details if evaluation threw
+    required: [result]
+
+p1_browser-debugger_set_variable:
+  displayName: Set Variable Value
+  inputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser instance identifier
+      callFrameId:
+        type: string
+        description: Call frame containing the variable
+      scopeNumber:
+        type: number
+        description: Scope number in the scope chain
+      variableName:
+        type: string
+        description: Name of the variable to set
+      newValue:
+        type: string
+        description: New value as JavaScript expression
+    required: [variableName, newValue]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether variable was set
+      variableName:
+        type: string
+        description: Name of the modified variable
+    required: [success]
+
+p1_browser-debugger_list_scripts:
+  displayName: List Scripts
+  inputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser instance identifier
+      filter:
+        type: string
+        description: Filter scripts by URL pattern
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      scripts:
+        type: array
+        items:
+          type: object
+          properties:
+            scriptId:
+              type: string
+            url:
+              type: string
+            sourceMapURL:
+              type: string
+            startLine:
+              type: number
+            endLine:
+              type: number
+        description: List of loaded scripts
+      count:
+        type: integer
+        description: Number of scripts
+    required: [scripts]
+
+p1_browser-debugger_get_script_source:
+  displayName: Get Script Source
+  inputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser instance identifier
+      scriptId:
+        type: string
+        description: Script ID from list_scripts
+    required: [scriptId]
+  outputSchema:
+    type: object
+    properties:
+      scriptSource:
+        type: string
+        description: Script source code
+      scriptId:
+        type: string
+        description: Script ID
+      url:
+        type: string
+        description: Script URL
+    required: [scriptSource]
+
+p1_browser-debugger_pause_on_exceptions:
+  displayName: Pause on Exceptions
+  inputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser instance identifier
+      state:
+        type: string
+        enum: [none, uncaught, all]
+        description: Exception pause behavior
+    required: [state]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether setting was changed
+      state:
+        type: string
+        description: New exception pause state
+    required: [success, state]
+
+p1_browser-debugger_restart_frame:
+  displayName: Restart Frame
+  inputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser instance identifier
+      callFrameId:
+        type: string
+        description: Call frame ID to restart from
+    required: [callFrameId]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether frame was restarted
+      callFrames:
+        type: array
+        description: New call stack after restart
+    required: [success]

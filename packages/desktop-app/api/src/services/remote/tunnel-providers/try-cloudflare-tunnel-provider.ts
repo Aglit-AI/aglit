@@ -100,7 +100,8 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
 
     const child = spawn(binaryPath, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
-      detached: true,
+      // Don't detach - tunnels should die with the parent process on app restart
+      // to avoid orphaned cloudflared processes accumulating
     });
 
     // Pipe stderr/stdout for diagnostics so we can see CF errors (e.g., 1033/530)

@@ -11,6 +11,20 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
+/**
+ * Get user data path with tilde expansion support.
+ * Uses AGLIT_USER_DATA_PATH env var if set, otherwise defaults to ~/.aglit-ai
+ */
+function getUserDataPath() {
+  const override = process.env.AGLIT_USER_DATA_PATH;
+  if (override) {
+    return override.startsWith('~/')
+      ? path.join(os.homedir(), override.slice(2))
+      : override;
+  }
+  return path.join(os.homedir(), '.aglit-ai');
+}
+
 class NodeRuntimeInstaller {
   constructor(options = {}) {
     this.options = {
@@ -19,7 +33,7 @@ class NodeRuntimeInstaller {
     };
     this.logPrefix = this.options.logPrefix;
 
-    this.targetPath = path.join(os.homedir(), '.aglit-ai', 'runtime', 'node');
+    this.targetPath = path.join(getUserDataPath(), 'runtime', 'node');
   }
 
   log(message) {

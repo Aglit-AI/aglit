@@ -48,7 +48,6 @@ import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore'
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 
-const ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS = false;
 const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
 
 const isTerminalLiveStreamEvent = (event: LiveStream | null | undefined): boolean => {
@@ -69,12 +68,6 @@ const isTerminalLiveStreamEvent = (event: LiveStream | null | undefined): boolea
     return true;
   }
   return false;
-};
-
-const terminalControllerLog = (...args: unknown[]): void => {
-  if (ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS) {
-    console.log('[ChatDialogController]', ...args);
-  }
 };
 
 type StreamEvent = {
@@ -127,6 +120,8 @@ const toAgentSummary = (input: Agent | AgentConfig | null | undefined): ChatAgen
         desktopAppProfileId: inputSecurityConfig.desktopAppProfileId,
       }
     : undefined;
+  // Extract provider settings
+  const inputProviderSettings = (input as AgentConfig).providerSettings;
   return {
     id: input.id,
     name: input.name,
@@ -136,6 +131,7 @@ const toAgentSummary = (input: Agent | AgentConfig | null | undefined): ChatAgen
     examplePhrases: input.examplePhrases ?? [],
     version: typeof input.version === 'number' ? input.version : null,
     securityConfig,
+    providerSettings: inputProviderSettings,
   };
 };
 
@@ -1143,8 +1139,6 @@ export function useChatDialogController({
   isOpen,
   onClose,
   agentId,
-  provider,
-  defaultModel = null,
   initialMessage = '',
   autoLaunch = false,
   onAutoLaunchComplete,
@@ -1645,7 +1639,26 @@ export function useChatDialogController({
       };
       // Backend manages session state via SSE
       if (sessionIdRef.current === targetSessionId) {
-        setCurrentSession(conversation);
+        // Merge tool executions: preserve existing local tools that may not have been persisted yet
+        // This prevents tool pills from disappearing when session is stopped before tools are fully persisted
+        setCurrentSession(prev => {
+          if (!prev || prev.id !== targetSessionId) {
+            return conversation;
+          }
+          const existingTools = prev.toolExecutions ?? [];
+          const newTools = conversation.toolExecutions ?? [];
+          const newToolIds = new Set(newTools.map(t => t.id));
+          // Keep existing tools that are not in the new list (weren't persisted yet)
+          const preservedTools = existingTools.filter(t => t.id && !newToolIds.has(t.id));
+          if (preservedTools.length === 0) {
+            return conversation;
+          }
+          // Merge: new tools first (server truth), then preserved local tools
+          return {
+            ...conversation,
+            toolExecutions: [...newTools, ...preservedTools],
+          };
+        });
         // Don't restore pending approvals from saved state - they should only come from SSE events
         // Restoring them causes duplicate notifications when the conversation is rebuilt (e.g., after sending a follow-up message)
       }
@@ -1978,12 +1991,16 @@ export function useChatDialogController({
       if (!forceRefresh && hasHydratedOnce) {
         const storeStreams = useLiveStreamStore.getState().streams[targetSessionId];
         if (storeStreams && Object.keys(storeStreams).length > 0) {
-          if (ENABLE_SESSION_DEBUG_LOGS) {
-            console.log(
-              `⏭️ [ChatDialog] Skipping stream hydration for ${targetSessionId} (already hydrated)`
-            );
+          // Don't skip if any stream is still running - terminal events may still be arriving
+          const hasRunningStream = Object.values(storeStreams).some(s => s.status === 'running');
+          if (!hasRunningStream) {
+            if (ENABLE_SESSION_DEBUG_LOGS) {
+              console.log(
+                `⏭️ [ChatDialog] Skipping stream hydration for ${targetSessionId} (already hydrated, no running streams)`
+              );
+            }
+            return;
           }
-          return;
         }
       }
 
@@ -2417,11 +2434,19 @@ export function useChatDialogController({
     return prompt.trim();
   }, [resolvedAgentConfig]);
 
-  const agentModelOverride = useMemo<string | null>(() => {
+  const agentChatModel = useMemo<string | null>(() => {
     if (!resolvedAgentConfig) {
       return null;
     }
-    const value = (resolvedAgentConfig as { model?: unknown }).model;
+    // Only use agent's chat model if the agent also specifies its own provider (not 'system').
+    // If agent uses 'system' provider, the model should come from the system defaults for that provider.
+    // This prevents mismatches like using 'gemini-2.5-flash' when the system provider changed to Anthropic.
+    const agentChatProvider = resolvedAgentConfig.providerSettings?.chatProvider;
+    if (!agentChatProvider || (agentChatProvider as string) === 'system') {
+      return null;
+    }
+    // Use the proper providerSettings.chatModel field, not the legacy .model field
+    const value = resolvedAgentConfig.providerSettings?.chatModel;
     if (typeof value !== 'string') {
       return null;
     }
@@ -2430,12 +2455,8 @@ export function useChatDialogController({
   }, [resolvedAgentConfig]);
 
   const effectiveModel = useMemo<string | null>(() => {
-    const trimmedDefault =
-      typeof defaultModel === 'string' && defaultModel.trim().length > 0
-        ? defaultModel.trim()
-        : null;
-    return agentModelOverride ?? trimmedDefault ?? null;
-  }, [agentModelOverride, defaultModel]);
+    return agentChatModel ?? null;
+  }, [agentChatModel]);
 
   const normalizedExamplePhrases = useMemo<ExamplePhraseWithTags[]>(() => {
     return normalizeExamplePhraseList(resolvedAgent?.examplePhrases as any);
@@ -2960,9 +2981,31 @@ export function useChatDialogController({
             }
           });
         }
-        setStreamingOutput('');
 
-        setCurrentSession(prev => (prev ? { ...prev, lastActivity: new Date() } : prev));
+        // Save any partial streaming output as an assistant message before hydration
+        if (streamingOutput && streamingOutput.trim().length > 0) {
+          const partialAssistantMessage: SessionMessage = {
+            role: 'assistant',
+            content: streamingOutput.trim(),
+            timestamp: new Date(),
+            id: crypto.randomUUID(),
+            messageType: 'thought',
+          };
+
+          setCurrentSession(prev => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              messages: [...prev.messages, partialAssistantMessage],
+              lastActivity: new Date(),
+            };
+          });
+        } else {
+          setCurrentSession(prev => (prev ? { ...prev, lastActivity: new Date() } : prev));
+        }
+
+        // Clear streaming output after saving it as a message
+        setStreamingOutput('');
 
         // Hydrate session first, then streams after backend finalization completes
         void hydrateSession(trackedSessionId, { force: true }).then(() => {
@@ -3008,22 +3051,23 @@ export function useChatDialogController({
             ? envelope.agentId.trim()
             : agentId; // Fall back to current agent context
 
-        if (ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS && isTerminalLiveStreamEvent(liveEvent)) {
-          terminalControllerLog('Live terminal event received', {
+        if (isTerminalLiveStreamEvent(liveEvent)) {
+          console.log('[ChatDialogController] Live terminal event received', {
             sessionId: targetSessionId,
             streamId: liveEvent.streamId,
             eventType: liveEvent.type,
             frameLength: typeof liveEvent.frame === 'string' ? liveEvent.frame.length : 0,
+            framesCount: liveEvent.frames?.length ?? 0,
             status: liveEvent.status,
           });
         }
 
         useLiveStreamStore.getState().ingestEvent(targetSessionId, liveEvent, envelopeAgentId);
 
-        if (ENABLE_TERMINAL_STREAM_CONTROLLER_LOGS && isTerminalLiveStreamEvent(liveEvent)) {
+        if (isTerminalLiveStreamEvent(liveEvent)) {
           const sessionStreams = useLiveStreamStore.getState().streams[targetSessionId] ?? {};
           const storedEntry = liveEvent.streamId ? sessionStreams[liveEvent.streamId] : undefined;
-          terminalControllerLog('Live terminal event stored', {
+          console.log('[ChatDialogController] Live terminal event stored', {
             sessionId: targetSessionId,
             streamId: liveEvent.streamId,
             hasEntry: Boolean(storedEntry),
@@ -3324,10 +3368,16 @@ export function useChatDialogController({
         }
         shownApprovalNotificationsRef.current.add(approvalId);
 
-        const toolName = pausedAction.tool?.displayName || pausedAction.tool?.name || 'a tool';
-        const displayAgentName = resolvedAgent?.name || 'Agent';
-        const notificationTitle = 'Tool Approval Required';
-        const notificationBody = `${displayAgentName} needs your approval to use ${toolName}.`;
+        // NOTE: Using generic notification messages for e2e encryption.
+        // Sensitive details (agent name, tool name) are not included in notifications
+        // to ensure message content remains private. Users will see full details in-app.
+        // Original code:
+        // const toolName = pausedAction.tool?.displayName || pausedAction.tool?.name || 'a tool';
+        // const displayAgentName = resolvedAgent?.name || 'Agent';
+        // const notificationTitle = 'Tool Approval Required';
+        // const notificationBody = `${displayAgentName} needs your approval to use ${toolName}.`;
+        const notificationTitle = 'Aglit AI';
+        const notificationBody = 'An agent is asking for your approval';
 
         if (window.electronAPI?.showNotification) {
           // Electron desktop app
@@ -3661,7 +3711,11 @@ export function useChatDialogController({
       const normalizedSessionProvider = normalizeProviderInput(
         currentSession?.sessionContext?.providerSettings?.chatProvider ?? undefined
       );
-      const invocationProvider: Provider = normalizedSessionProvider ?? provider;
+      const invocationProvider: Provider = normalizedSessionProvider ?? 'claude';
+
+      // Get vision provider/model from agent config (don't default to chat provider)
+      const agentVisionProvider = resolvedAgentConfig?.providerSettings?.visionProvider;
+      const agentVisionModel = resolvedAgentConfig?.providerSettings?.visionModel;
 
       sessionEndedRef.current = false;
 
@@ -3699,8 +3753,7 @@ export function useChatDialogController({
             method: 'POST',
             path: initPath,
             body: {
-              provider: invocationProvider,
-              ...(effectiveModel ? { model: effectiveModel } : {}),
+              // Don't pass provider or model - let backend derive from agent/system settings
               ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
             },
           });
@@ -3710,6 +3763,7 @@ export function useChatDialogController({
           }
 
           resolvedSessionId = init.sessionId.trim();
+
           sourceSession = {
             id: resolvedSessionId,
             agentId,
@@ -3724,8 +3778,8 @@ export function useChatDialogController({
             providerSettings: {
               chatProvider: invocationProvider,
               chatModel: effectiveModel ?? undefined,
-              visionProvider: invocationProvider,
-              visionModel: undefined,
+              visionProvider: agentVisionProvider,
+              visionModel: agentVisionModel,
             },
           },
           pausedAction: null,
@@ -3748,8 +3802,8 @@ export function useChatDialogController({
                 providerSettings: {
                   chatProvider: invocationProvider,
                   chatModel: effectiveModel ?? undefined,
-                  visionProvider: invocationProvider,
-                  visionModel: undefined,
+                  visionProvider: agentVisionProvider,
+                  visionModel: agentVisionModel,
                 },
               },
             };
@@ -3833,8 +3887,8 @@ export function useChatDialogController({
             providerSettings: {
               chatProvider: invocationProvider,
               chatModel: effectiveModel ?? undefined,
-              visionProvider: invocationProvider,
-              visionModel: undefined,
+              visionProvider: agentVisionProvider,
+              visionModel: agentVisionModel,
             },
           },
         };
@@ -3905,7 +3959,7 @@ export function useChatDialogController({
         await streamProviderInvocation({
           agentId,
           body: {
-            provider: invocationProvider,
+            // Don't pass provider - let backend derive from agent/system settings
             query: messageWithSystemPrompt,
             ...(attachments && attachments.length > 0
               ? {
@@ -3918,7 +3972,7 @@ export function useChatDialogController({
                 }
               : {}),
             sessionId: resolvedSessionId ?? undefined,
-            ...(effectiveModel ? { model: effectiveModel } : {}),
+            // Don't pass model - let backend derive from agent/system settings
             suppressUserMessageLog,
             enableBrowserStream: streamPreferences.browser,
             enableDesktopStream: shouldEnableDesktopStream,
@@ -3986,7 +4040,6 @@ export function useChatDialogController({
       currentSession,
       hydrateSession,
       processStreamEvent,
-      provider,
       sessionId,
       forkedFromSessionId,
       showError,
@@ -4000,6 +4053,7 @@ export function useChatDialogController({
       agentSystemPrompt,
       initializeSessionFromConversation,
       effectiveModel,
+      resolvedAgentConfig,
     ]
   );
 

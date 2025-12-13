@@ -25,7 +25,6 @@ import * as path from 'path';
 import { promisify } from 'util';
 import { container, singleton } from 'tsyringe';
 import { PathManager } from '../../../utils/path-manager';
-import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 import type { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
 import type { StreamStateRepository } from '../../live-stream/stream-state-repository';
 import {
@@ -80,7 +79,6 @@ interface BrowserAppleScriptCommands {
   activate: () => string;
   isLoading: (windowId?: number) => string;
   closeWindow: (windowId: number) => string;
-  enableJsAccess?: () => string;
   getTabs?: (windowId?: number) => string;
   newTab?: (url?: string, windowId?: number) => string;
   closeTab?: (windowId?: number) => string;
@@ -136,14 +134,6 @@ const BROWSER_COMMANDS: Record<SupportedBrowserType, BrowserAppleScriptCommands>
       `tell application "Google Chrome"
         set theWindow to first window whose id is ${windowId}
         close theWindow
-      end tell`,
-    enableJsAccess: () =>
-      `tell application "System Events"
-        tell process "Google Chrome"
-          click menu item "Developer" of menu "View" of menu bar 1
-          delay 0.3
-          click menu item "Allow JavaScript from Apple Events" of menu "Developer" of menu item "Developer" of menu "View" of menu bar 1
-        end tell
       end tell`,
     getTabs: (windowId?: number) =>
       windowId
@@ -1108,7 +1098,7 @@ if result == .success {
       if (!entryWindowId || entryWindowId === captureTarget.windowId) {
         return false;
       }
-      return entryAppId === WELL_KNOWN_APP_IDS.BROWSER;
+      return Object.values(BROWSER_BUNDLE_IDS).includes(entryAppId);
     });
   }
 
@@ -1824,71 +1814,25 @@ for _ in 1...${clickCount} {
         }
       }
 
-      if (
-        errorMessage.includes('JavaScript through AppleScript is turned off') &&
-        retrySession &&
-        typeof retrySession.osaWindowId === 'number'
-      ) {
-        // Try to auto-enable and retry once
+      if (errorMessage.includes('JavaScript through AppleScript is turned off')) {
+        // Fall back to DevTools console approach
+        const browserType = retrySession?.browserType || 'chrome';
+        console.log(
+          `🍎 [DesktopAutomationBrowserProvider] ${browserType} JS access disabled, falling back to DevTools console...`
+        );
         try {
-          console.log(
-            '🍎 [DesktopAutomationBrowserProvider] Attempting to auto-enable Chrome JS access...'
-          );
-          const enabled = await this.enableChromeJavaScriptAccess();
-          if (enabled) {
-            // Retry the JS execution using the session's osaWindowId
-            const commands = BROWSER_COMMANDS.chrome;
-            const retryWrappedCode = `(function() {
-              try {
-                const __userResult = (function() { ${executableCode} })();
-                if (__userResult === undefined) return JSON.stringify({ __type: 'undefined' });
-                if (__userResult === null) return JSON.stringify({ __type: 'null' });
-                if (typeof __userResult === 'function') return JSON.stringify({ __type: 'function', value: __userResult.toString() });
-                return JSON.stringify(__userResult);
-              } catch (e) {
-                return JSON.stringify({ __type: 'error', message: e.message, stack: e.stack });
-              }
-            })()`;
-            const rawResult = await this.runAppleScript(
-              commands.executeJs(retryWrappedCode, retrySession.osaWindowId)
-            );
-            // Parse the result
-            let parsedResult: unknown = rawResult;
-            if (rawResult && rawResult !== 'missing value') {
-              try {
-                const parsed = JSON.parse(rawResult);
-                if (parsed && typeof parsed === 'object' && '__type' in parsed) {
-                  if (parsed.__type === 'undefined') parsedResult = undefined;
-                  else if (parsed.__type === 'null') parsedResult = null;
-                  else if (parsed.__type === 'error') {
-                    return {
-                      success: false,
-                      error: parsed.message || 'JavaScript execution error',
-                    };
-                  } else if (parsed.__type === 'function') parsedResult = parsed.value;
-                } else {
-                  parsedResult = parsed;
-                }
-              } catch {
-                parsedResult = rawResult;
-              }
-            }
-            return {
-              success: true,
-              returnValue: parsedResult,
-            };
-          }
-        } catch (enableError) {
+          return await this.executeJavaScriptViaDevTools(executableCode, browserType);
+        } catch (devToolsError) {
           console.error(
-            '❌ [DesktopAutomationBrowserProvider] Failed to auto-enable Chrome JS access:',
-            enableError
+            '❌ [DesktopAutomationBrowserProvider] DevTools fallback failed:',
+            devToolsError
           );
         }
 
         return {
           success: false,
           error:
-            'JavaScript from Apple Events is not enabled in Chrome. Go to View > Developer > Allow JavaScript from Apple Events to enable it.',
+            'JavaScript execution failed. Enable "Allow JavaScript from Apple Events" in Chrome (View > Developer) or ensure DevTools can be opened.',
         };
       }
 
@@ -1900,7 +1844,7 @@ for _ in 1...${clickCount} {
   }
 
   /**
-   * Ensure Chrome JavaScript access is enabled for a session
+   * Check if Chrome JavaScript access is enabled for a session
    */
   private async ensureChromeJavaScriptAccessForSession(
     session: DesktopAutomationBrowserSession
@@ -1916,18 +1860,10 @@ for _ in 1...${clickCount} {
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       if (errorMessage.includes('JavaScript through AppleScript is turned off')) {
+        // JS access is disabled - DevTools fallback will be used when executeJavaScript is called
         console.log(
-          '🍎 [DesktopAutomationBrowserProvider] Chrome JS access disabled, attempting to enable...'
+          '🍎 [DesktopAutomationBrowserProvider] Chrome JS access disabled, will use DevTools fallback'
         );
-        const enabled = await this.enableChromeJavaScriptAccess();
-        if (enabled) {
-          session.jsAccessVerified = true;
-          console.log(
-            '✅ [DesktopAutomationBrowserProvider] Chrome JS access enabled successfully'
-          );
-        } else {
-          console.warn('⚠️ [DesktopAutomationBrowserProvider] Failed to enable Chrome JS access');
-        }
       }
     }
   }
@@ -2361,24 +2297,333 @@ for _ in 1...${clickCount} {
   }
 
   /**
-   * Enable JavaScript from Apple Events in Chrome (useful helper)
+   * Browser-specific DevTools configuration
    */
-  async enableChromeJavaScriptAccess(): Promise<boolean> {
+  private readonly DEVTOOLS_CONFIG: Record<
+    SupportedBrowserType,
+    {
+      appName: string;
+      processName: string;
+      devToolsWindowPrefix: string;
+      openShortcut: string; // AppleScript keystroke command
+      hasCommandPalette: boolean;
+      clearConsoleShortcut: string;
+    }
+  > = {
+    chrome: {
+      appName: 'Google Chrome',
+      processName: 'Google Chrome',
+      devToolsWindowPrefix: 'DevTools',
+      openShortcut: 'keystroke "j" using {command down, option down}',
+      hasCommandPalette: true,
+      clearConsoleShortcut: 'keystroke "k" using {command down}',
+    },
+    safari: {
+      appName: 'Safari',
+      processName: 'Safari',
+      devToolsWindowPrefix: 'Web Inspector',
+      openShortcut: 'keystroke "c" using {command down, option down}', // Opens Elements, then we switch to Console
+      hasCommandPalette: false,
+      clearConsoleShortcut: 'keystroke "k" using {command down}',
+    },
+    firefox: {
+      appName: 'Firefox',
+      processName: 'firefox',
+      devToolsWindowPrefix: 'Developer Tools',
+      openShortcut: 'keystroke "k" using {command down, option down}', // Opens Web Console
+      hasCommandPalette: false,
+      clearConsoleShortcut: '', // Firefox doesn't have Cmd+K for clear
+    },
+    edge: {
+      appName: 'Microsoft Edge',
+      processName: 'Microsoft Edge',
+      devToolsWindowPrefix: 'DevTools',
+      openShortcut: 'keystroke "j" using {command down, option down}',
+      hasCommandPalette: true,
+      clearConsoleShortcut: 'keystroke "k" using {command down}',
+    },
+  };
+
+  /**
+   * Check if DevTools is currently open by looking for a DevTools window.
+   * This only works reliably when DevTools is undocked to a separate window.
+   */
+  private async isDevToolsOpen(browserType: SupportedBrowserType): Promise<boolean> {
+    const config = this.DEVTOOLS_CONFIG[browserType];
     try {
-      const commands = BROWSER_COMMANDS.chrome;
-      if (commands.enableJsAccess) {
-        await this.runAppleScript(commands.activate());
-        await new Promise(resolve => setTimeout(resolve, 500));
-        await this.runAppleScript(commands.enableJsAccess());
-        return true;
-      }
+      const result = await this.runAppleScript(`
+        tell application "${config.appName}"
+          set windowTitles to title of every window
+          repeat with t in windowTitles
+            if t starts with "${config.devToolsWindowPrefix}" then
+              return "true"
+            end if
+          end repeat
+          return "false"
+        end tell
+      `);
+      return result.trim().toLowerCase() === 'true';
+    } catch {
       return false;
+    }
+  }
+
+  /**
+   * Ensure DevTools console is open in an undocked window.
+   * Uses Command Palette (Chromium-based) or menu (Safari/Firefox) to undock.
+   */
+  private async ensureDevToolsConsoleOpen(browserType: SupportedBrowserType): Promise<void> {
+    const config = this.DEVTOOLS_CONFIG[browserType];
+
+    // Check if DevTools is already open (undocked)
+    const alreadyOpen = await this.isDevToolsOpen(browserType);
+
+    if (alreadyOpen) {
+      console.log(
+        `🍎 [DesktopAutomationBrowserProvider] ${browserType} DevTools already open, focusing...`
+      );
+      // Focus browser and DevTools window
+      await this.runAppleScript(`
+        tell application "${config.appName}" to activate
+        delay 0.1
+        tell application "System Events"
+          tell process "${config.processName}"
+            -- Focus the DevTools window
+            repeat with w in windows
+              if title of w starts with "${config.devToolsWindowPrefix}" then
+                perform action "AXRaise" of w
+                exit repeat
+              end if
+            end repeat
+            key code 53
+            delay 0.05
+          end tell
+        end tell
+      `);
+      return;
+    }
+
+    console.log(
+      `🍎 [DesktopAutomationBrowserProvider] Opening ${browserType} DevTools console (undocked)...`
+    );
+
+    // Open DevTools via keyboard shortcut
+    await this.runAppleScript(`
+      tell application "${config.appName}" to activate
+      delay 0.1
+      tell application "System Events"
+        tell process "${config.processName}"
+          ${config.openShortcut}
+        end tell
+      end tell
+    `);
+
+    // Wait for DevTools to open
+    await new Promise(resolve => setTimeout(resolve, 800));
+
+    // Browser-specific undocking
+    if (config.hasCommandPalette) {
+      // Chromium-based browsers: Use Command Palette
+      await this.runAppleScript(`
+        tell application "System Events"
+          tell process "${config.processName}"
+            -- Open Command Palette with Cmd+Shift+P
+            keystroke "p" using {command down, shift down}
+            delay 0.3
+
+            -- Type undock command
+            keystroke "undock into separate window"
+            delay 0.2
+
+            -- Execute
+            keystroke return
+          end tell
+        end tell
+      `);
+    } else if (browserType === 'safari') {
+      // Safari: Use menu to detach Web Inspector
+      // First switch to Console tab, then detach
+      await this.runAppleScript(`
+        tell application "System Events"
+          tell process "Safari"
+            -- Switch to Console tab in Web Inspector
+            keystroke "c" using {command down, option down}
+            delay 0.2
+          end tell
+        end tell
+      `);
+      // Safari Web Inspector can be detached via Develop menu or by dragging
+      // For now, we'll work with it docked since Safari's inspector is more limited
+    } else if (browserType === 'firefox') {
+      // Firefox: DevTools opens in a separate window by default or can be detached
+      // The Web Console (Cmd+Option+K) opens docked, but we can use the menu
+      await this.runAppleScript(`
+        tell application "System Events"
+          tell process "firefox"
+            -- Firefox DevTools has a menu button - try keyboard shortcut to detach
+            -- F1 opens settings where you can change dock position
+            delay 0.2
+          end tell
+        end tell
+      `);
+    }
+
+    // Wait for undock to complete
+    await new Promise(resolve => setTimeout(resolve, 600));
+
+    // Press Escape to dismiss any autocomplete
+    await this.runAppleScript(`
+      tell application "System Events"
+        tell process "${config.processName}"
+          key code 53
+          delay 0.05
+        end tell
+      end tell
+    `);
+  }
+
+  /**
+   * Execute JavaScript via DevTools console.
+   * Uses clipboard to transfer code and results.
+   */
+  private async executeJavaScriptViaDevTools(
+    code: string,
+    browserType: SupportedBrowserType = 'chrome'
+  ): Promise<BrowserProviderJavaScriptResult> {
+    const config = this.DEVTOOLS_CONFIG[browserType];
+
+    try {
+      // Ensure DevTools console is open (undocked for reliable detection)
+      await this.ensureDevToolsConsoleOpen(browserType);
+
+      // Generate a unique marker to identify our result
+      const marker = `__AGLIT_RESULT_${Date.now()}__`;
+
+      // Wrap the code to capture result and copy to clipboard
+      const wrappedCode = `(function(){try{const __r=(function(){${code}})();copy(JSON.stringify({m:'${marker}',s:true,v:__r===undefined?{__t:'undefined'}:__r===null?{__t:'null'}:typeof __r==='function'?{__t:'function',v:__r.toString()}:__r}))}catch(e){copy(JSON.stringify({m:'${marker}',s:false,e:e.message}))}})()`;
+
+      // Save original clipboard and set waiting marker
+      const { stdout: originalClipboard } = await execAsync('pbpaste 2>/dev/null || echo ""');
+      await execAsync('echo "__AGLIT_WAITING__" | pbcopy');
+
+      // Focus DevTools, clear console (if supported), and prepare for execution
+      const clearConsoleCmd = config.clearConsoleShortcut
+        ? `${config.clearConsoleShortcut}\n            delay 0.1`
+        : '';
+
+      await this.runAppleScript(`
+        tell application "System Events"
+          tell process "${config.processName}"
+            -- Focus DevTools window
+            repeat with w in windows
+              if title of w starts with "${config.devToolsWindowPrefix}" then
+                perform action "AXRaise" of w
+                exit repeat
+              end if
+            end repeat
+            delay 0.1
+            ${clearConsoleCmd}
+          end tell
+        end tell
+      `);
+
+      // Copy wrapped code to clipboard
+      await execAsync(`echo ${JSON.stringify(wrappedCode)} | pbcopy`);
+
+      // Paste and execute
+      await this.runAppleScript(`
+        tell application "System Events"
+          tell process "${config.processName}"
+            keystroke "v" using {command down}
+            delay 0.2
+            keystroke return
+          end tell
+        end tell
+      `);
+
+      // Poll for clipboard to change (up to 3 seconds)
+      let resultClipboard = '';
+      const startTime = Date.now();
+      const timeout = 3000;
+
+      while (Date.now() - startTime < timeout) {
+        await new Promise(resolve => setTimeout(resolve, 150));
+        const { stdout } = await execAsync('pbpaste');
+        resultClipboard = stdout;
+
+        // Check if clipboard has our result
+        if (resultClipboard.includes(marker)) {
+          break;
+        }
+
+        // If clipboard still has waiting marker, keep polling
+        if (
+          resultClipboard.includes('__AGLIT_WAITING__') ||
+          resultClipboard.includes('__AGLIT_RESULT_')
+        ) {
+          continue;
+        }
+      }
+
+      // Restore original clipboard
+      if (originalClipboard.trim()) {
+        await execAsync(`echo ${JSON.stringify(originalClipboard)} | pbcopy`);
+      } else {
+        await execAsync('echo "" | pbcopy');
+      }
+
+      // Parse the result
+      try {
+        const parsed = JSON.parse(resultClipboard.trim());
+        if (parsed.m !== marker) {
+          console.error(
+            `❌ [DesktopAutomationBrowserProvider] Marker mismatch in ${browserType} DevTools result`
+          );
+          return {
+            success: false,
+            error: `Failed to get result from ${browserType} DevTools console`,
+          };
+        }
+
+        if (!parsed.s) {
+          return {
+            success: false,
+            error: parsed.e || 'JavaScript execution error',
+          };
+        }
+
+        // Handle special types
+        let returnValue = parsed.v;
+        if (returnValue && typeof returnValue === 'object') {
+          if (returnValue.__t === 'undefined') returnValue = undefined;
+          else if (returnValue.__t === 'null') returnValue = null;
+          else if (returnValue.__t === 'function') returnValue = returnValue.v;
+        }
+
+        return {
+          success: true,
+          returnValue,
+        };
+      } catch (parseError) {
+        console.error(
+          `❌ [DesktopAutomationBrowserProvider] Failed to parse ${browserType} DevTools result:`,
+          resultClipboard.slice(0, 200)
+        );
+        return {
+          success: false,
+          error: `Failed to parse DevTools result: ${resultClipboard.slice(0, 100)}`,
+        };
+      }
     } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
       console.error(
-        '❌ [DesktopAutomationBrowserProvider] Failed to enable Chrome JS access:',
+        `❌ [DesktopAutomationBrowserProvider] ${browserType} DevTools execution failed:`,
         error
       );
-      return false;
+      return {
+        success: false,
+        error: `DevTools execution failed: ${errorMessage}`,
+      };
     }
   }
 }

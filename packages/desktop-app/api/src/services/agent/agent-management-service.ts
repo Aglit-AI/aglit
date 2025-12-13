@@ -2232,22 +2232,20 @@ export class AgentManagementService {
       const dynamicRequiresApproval = args.x_aglit_ai_requires_approval === true;
       const requiresApproval = staticRequiresApproval || dynamicRequiresApproval;
 
-      if (requestSessionId) {
-        const agentSessionsPath = path.join(
-          os.homedir(),
-          '.aglit-ai',
-          'agents',
-          agentId,
-          'sessions'
-        );
-        sessionPath = path.join(agentSessionsPath, requestSessionId);
-      } else {
-        const sessionPathFromMeta =
-          typeof _meta?.sessionPath === 'string' ? _meta.sessionPath.trim() : '';
+      // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)
+      // as it contains the correct path for dev/prod environments.
+      // Fall back to building from requestSessionId using storageManager.
+      const sessionPathFromMeta =
+        typeof _meta?.sessionPath === 'string' ? _meta.sessionPath.trim() : '';
 
-        if (sessionPathFromMeta) {
-          sessionPath = sessionPathFromMeta;
-        }
+      if (sessionPathFromMeta) {
+        sessionPath = sessionPathFromMeta;
+      } else if (requestSessionId) {
+        // Use storageManager to get correct base path (handles dev/prod environments)
+        sessionPath = this.storageManager.getFullFilePath(
+          ['agents', agentId, 'sessions', requestSessionId],
+          { ensureDirectory: false }
+        );
       }
 
       if (requestSessionId && sessionPath) {
@@ -2571,6 +2569,19 @@ export class AgentManagementService {
       };
       baseMetadataForNonStreaming = baseMetadata;
 
+      // Get LLM provider and model from session config for analytics
+      let llmProvider: string | undefined;
+      let llmModel: string | undefined;
+      if (sessionPath) {
+        try {
+          const sessionConfig = readSessionConfig(sessionPath);
+          llmProvider = sessionConfig?.provider;
+          llmModel = sessionConfig?.model;
+        } catch {
+          // Ignore errors reading session config
+        }
+      }
+
       if (requestToolContext && typeof requestToolContext === 'object') {
         (requestToolContext as any).id = toolExecutionId;
       }
@@ -2584,6 +2595,8 @@ export class AgentManagementService {
         }
         const emitted = emitEventToSession(requestSessionId, {
           type: eventType,
+          provider: llmProvider,
+          model: llmModel,
           data,
         });
         if (!emitted) {

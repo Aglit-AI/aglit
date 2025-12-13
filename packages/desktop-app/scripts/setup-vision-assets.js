@@ -5,6 +5,20 @@ const path = require('path');
 const https = require('https');
 const os = require('os');
 
+/**
+ * Get user data path with tilde expansion support.
+ * Uses AGLIT_USER_DATA_PATH env var if set, otherwise defaults to ~/.aglit-ai
+ */
+function getUserDataPath() {
+  const override = process.env.AGLIT_USER_DATA_PATH;
+  if (override) {
+    return override.startsWith('~/')
+      ? path.join(os.homedir(), override.slice(2))
+      : override;
+  }
+  return path.join(os.homedir(), '.aglit-ai');
+}
+
 const ROOT = path.resolve(__dirname, '..');
 
 function resolveVisionPaths() {
@@ -39,7 +53,7 @@ const defaultModelName = 'yolov8n.pt';
 const defaultModelUrl =
   process.env.AGLIT_VISION_MODEL_URL ||
   'https://github.com/ultralytics/assets/releases/download/v0.0.0/yolov8n.pt';
-const venvDir = path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'vision');
+const venvDir = path.join(getUserDataPath(), 'python-venvs', 'vision');
 const MAX_REDIRECTS = 5;
 
 function log(msg, prefix = '[setup-vision-assets]') {

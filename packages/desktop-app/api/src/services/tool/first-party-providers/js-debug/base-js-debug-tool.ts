@@ -35,7 +35,9 @@ export abstract class BaseJsDebugTool extends BaseTool {
       const terminalSource =
         (typeof args.windowId === 'string' && args.windowId.trim().length > 0
           ? args.windowId.trim()
-          : undefined) ??
+          : typeof args.windowId === 'number'
+            ? String(args.windowId)
+            : undefined) ??
         (typeof context?.windowId === 'string' && context.windowId.trim().length > 0
           ? context.windowId.trim()
           : undefined) ??

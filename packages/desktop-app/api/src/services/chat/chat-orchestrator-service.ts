@@ -1718,7 +1718,7 @@ export class ChatOrchestratorService {
       }
 
       rawSystemPrompt = buildSystemPromptWithAssets(agentConfig, memoryText);
-      rawSystemPrompt = appendToolCatalog(rawSystemPrompt, request.toolCatalogSection ?? null);
+      // rawSystemPrompt = appendToolCatalog(rawSystemPrompt, request.toolCatalogSection ?? null);
 
       const containsSelfAutomation = rawSystemPrompt?.includes('aglit-self') ?? false;
       const versionLabel = agentConfig.version ? `v${agentConfig.version}` : 'v?';

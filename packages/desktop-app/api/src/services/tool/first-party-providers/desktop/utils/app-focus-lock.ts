@@ -10,11 +10,12 @@ interface LockState {
 type Waiter = () => void;
 
 /**
- * Global lock to serialize desktop focus-sensitive operations (click/type) across providers.
- * Prevents competing tools from stealing focus mid-action while ensuring we recover after 3s.
+ * Global lock to serialize tool executions across concurrent agents.
+ * Prevents concurrent agents from interfering with each other during tool execution.
+ * Lock auto-releases after 5 seconds to prevent deadlocks.
  */
-export class AppFocusLock {
-  private static readonly LOCK_TIMEOUT_MS = 3000;
+export class GlobalToolLock {
+  private static readonly LOCK_TIMEOUT_MS = 5000;
   private static currentLock: LockState | null = null;
   private static waiters: Waiter[] = [];
 
@@ -39,7 +40,7 @@ export class AppFocusLock {
 
       if (now > this.currentLock.expiresAt) {
         console.warn(
-          `⚠️  [AppFocusLock] Forcing release of expired lock held by ${this.currentLock.requester}`
+          `⚠️  [GlobalToolLock] Forcing release of expired lock held by ${this.currentLock.requester}`
         );
         this.forceRelease('expired');
         continue;
@@ -59,7 +60,7 @@ export class AppFocusLock {
       expiresAt: Date.now() + this.LOCK_TIMEOUT_MS,
     };
 
-    console.log(`[AppFocusLock] ${requester} acquired focus lock`);
+    console.log(`[GlobalToolLock] ${requester} acquired tool lock`);
 
     let released = false;
     return () => {
@@ -78,7 +79,7 @@ export class AppFocusLock {
 
     clearTimeout(this.currentLock.timeoutHandle);
     this.currentLock = null;
-    console.log(`[AppFocusLock] ${requester} released focus lock`);
+    console.log(`[GlobalToolLock] ${requester} released tool lock`);
     this.wakeNext();
   }
 
@@ -93,7 +94,7 @@ export class AppFocusLock {
 
     clearTimeout(this.currentLock.timeoutHandle);
     console.warn(
-      `⚠️  [AppFocusLock] Force releasing lock held by ${this.currentLock.requester} (${reason})`
+      `⚠️  [GlobalToolLock] Force releasing lock held by ${this.currentLock.requester} (${reason})`
     );
     this.currentLock = null;
     this.wakeNext();
@@ -106,3 +107,6 @@ export class AppFocusLock {
     }
   }
 }
+
+// Backward-compatible alias
+export const AppFocusLock = GlobalToolLock;

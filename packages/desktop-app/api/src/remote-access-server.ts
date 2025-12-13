@@ -718,6 +718,24 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   });
 
+  // Import at top of file or inline - using dynamic import for simplicity
+  app.get('/api/users/me/provider-models', ensureAnywhereAccessEnabled, async (_req, res) => {
+    try {
+      const { PROVIDER_MODELS } = await import('@aglit-ai/types');
+      res.json({
+        success: true,
+        models: PROVIDER_MODELS,
+      });
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to get provider models:', error);
+      res.status(500).json({
+        success: false,
+        error: 'failed_to_get_models',
+        message: error instanceof Error ? error.message : 'Failed to get provider models',
+      });
+    }
+  });
+
   const distDir = resolveDesktopDistDir();
 
   // Serve built assets ahead of auth-protected routers so hashed bundles bypass authentication middleware

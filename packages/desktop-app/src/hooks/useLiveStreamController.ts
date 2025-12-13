@@ -168,13 +168,6 @@ export function isTerminalStream(event: LiveStream): boolean {
 }
 
 /**
- * Check if stream is a browser stream
- */
-export function isBrowserStream(event: LiveStream): boolean {
-  return event.appId === WELL_KNOWN_APP_IDS.BROWSER;
-}
-
-/**
  * Check if stream is a file stream
  */
 export function isFileStream(event: LiveStream): boolean {

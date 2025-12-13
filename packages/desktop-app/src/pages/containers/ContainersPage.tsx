@@ -324,8 +324,8 @@ export function ContainersPage() {
   const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
   const toast = useToast();
 const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
-const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
-const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
+const [_enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
+const [_enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
 const preferredProviderRef = useRef<SessionProvider>('claude');
 const preferredModelRef = useRef<string | undefined>(undefined);
   const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
@@ -2003,8 +2003,6 @@ const preferredModelRef = useRef<string | undefined>(undefined);
             isOpen={showEnhanceChatDialog}
             onClose={handleEnhanceSessionClose}
             agentId={ROOT_AGENT_ID}
-            provider={enhanceSessionProvider}
-            defaultModel={enhanceSessionModel}
             initialMessage={enhanceSessionInitialMessage}
             initialSession={enhanceSessionInitialSession}
             autoLaunch={enhanceSessionAutoLaunch}

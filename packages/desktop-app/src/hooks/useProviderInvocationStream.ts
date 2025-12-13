@@ -9,7 +9,6 @@ import {
 interface ProviderInvocationStreamOptions {
   agentId: string;
   body: {
-    provider: string;
     query: string;
     attachments?: Array<{
       name: string;
@@ -18,7 +17,6 @@ interface ProviderInvocationStreamOptions {
       base64: string;
     }>;
     sessionId?: string;
-    model?: string;
     suppressUserMessageLog?: boolean;
     enableBrowserStream?: boolean;
     enableDesktopStream?: boolean;

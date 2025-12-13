@@ -590,9 +590,9 @@ function ProviderStep({
       case 'claude':
         return [
           '',
-          'opus-4.5',
-          'sonnet-4.5',
-          'haiku-4.5',
+          'claude-opus-4-5',
+          'claude-sonnet-4-5',
+          'claude-haiku-4-5',
         ];
       case 'codex':
         return [

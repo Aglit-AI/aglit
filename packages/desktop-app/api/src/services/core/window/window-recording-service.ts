@@ -406,7 +406,7 @@ export class WindowRecordingService {
       target: session.targetType,
       width: Math.round(session.thumbnailSize?.width ?? DEFAULT_WINDOW_CAPTURE_WIDTH),
       height: Math.round(session.thumbnailSize?.height ?? DEFAULT_WINDOW_CAPTURE_HEIGHT),
-      timeoutMs: Math.max(4000, session.captureIntervalMs ?? 4000),
+      timeoutMs: 2000, // Fast timeout - stream should be warm after first frame
       sessionKey: session.sessionKey,
       keepAlive: true,
     };
@@ -1609,20 +1609,39 @@ export class WindowRecordingService {
 
     try {
       const sessionKey = `screenshot-window-${numericId}`;
+      const captureStart = Date.now();
       const result = await worker.capture({
         target: 'window',
         windowNumber: numericId,
         width,
         height,
-        timeoutMs: 6000,
+        timeoutMs: 2000, // Reduced from 6000ms - first frame should be fast with keepAlive
         keepAlive: true,
         sessionKey,
       });
+      const captureMs = Date.now() - captureStart;
+      if (captureMs > 1000) {
+        console.warn(`⚠️ [WindowRecordingService] Slow capture: ${captureMs}ms for window ${numericId}`);
+      }
+      const convertStart = Date.now();
       const buffer = await this.convertRawBufferToPreferredFormat(result.buffer, format, quality);
-      await fs.writeFile(outputPath, buffer);
+      const convertMs = Date.now() - convertStart;
+      if (convertMs > 500) {
+        console.warn(`⚠️ [WindowRecordingService] Slow conversion: ${convertMs}ms`);
+      }
+      // Use explicit open/write/sync/close to ensure data is flushed to disk
+      // before returning - prevents race conditions where UI requests frames
+      // before they're accessible
+      const fileHandle = await fs.open(outputPath, 'w');
+      try {
+        await fileHandle.writeFile(buffer);
+        await fileHandle.sync();
+      } finally {
+        await fileHandle.close();
+      }
       this.resetScreenshotSessionIdleTimer(sessionKey);
       verboseLog(
-        `✅ [WindowRecordingService] ScreenCaptureKit window screenshot saved: ${outputPath} (${buffer.length} bytes)`
+        `✅ [WindowRecordingService] ScreenCaptureKit window screenshot saved: ${outputPath} (${buffer.length} bytes, capture=${captureMs}ms, convert=${convertMs}ms)`
       );
     } catch (error) {
       console.error(`❌ [WindowRecordingService] Screenshot capture failed:`, error);
@@ -1672,17 +1691,35 @@ export class WindowRecordingService {
     }
 
     try {
+      const sessionKey = `screenshot-display-${normalizedDisplayId}`;
+      const captureStart = Date.now();
       const result = await worker.capture({
         target: 'display',
         displayId: normalizedDisplayId,
         width,
         height,
-        timeoutMs: 6000,
+        timeoutMs: 2000, // Reduced from 6000ms
+        keepAlive: true,
+        sessionKey,
       });
+      const captureMs = Date.now() - captureStart;
+      if (captureMs > 1000) {
+        console.warn(`⚠️ [WindowRecordingService] Slow display capture: ${captureMs}ms`);
+      }
       const buffer = await this.convertRawBufferToPreferredFormat(result.buffer, format, quality);
-      await fs.writeFile(outputPath, buffer);
+      // Use explicit open/write/sync/close to ensure data is flushed to disk
+      // before returning - prevents race conditions where UI requests frames
+      // before they're accessible
+      const fileHandle = await fs.open(outputPath, 'w');
+      try {
+        await fileHandle.writeFile(buffer);
+        await fileHandle.sync();
+      } finally {
+        await fileHandle.close();
+      }
+      this.resetScreenshotSessionIdleTimer(sessionKey);
       verboseLog(
-        `✅ [WindowRecordingService] ScreenCaptureKit display screenshot saved: ${outputPath} (${buffer.length} bytes)`
+        `✅ [WindowRecordingService] ScreenCaptureKit display screenshot saved: ${outputPath} (${buffer.length} bytes, capture=${captureMs}ms)`
       );
     } catch (error) {
       console.error(`❌ [WindowRecordingService] Screenshot capture failed:`, error);

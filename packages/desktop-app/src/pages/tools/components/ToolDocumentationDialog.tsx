@@ -1,10 +1,21 @@
 import { CopyableCodeSnippet } from '@/components/CopyableCodeSnippet';
 import { Dialog } from '@/components/Dialog';
 import api from '@/hooks/api';
+import {
+  SHELL_TOOL_OUTPUT_PATTERNS,
+  BROWSER_TOOL_OUTPUT_PATTERNS,
+  DESKTOP_APP_TOOL_OUTPUT_PATTERNS,
+  FILE_TOOL_OUTPUT_PATTERNS,
+  TERMINAL_TOOL_OUTPUT_PATTERNS,
+  APP_TOOL_OUTPUT_PATTERNS,
+  SYSTEM_TOOL_OUTPUT_PATTERNS,
+  CODE_DEBUGGER_TOOL_OUTPUT_PATTERNS,
+} from '@aglit-ai/types/generated/tool-builder-input';
+import { getToolSchema } from '@aglit-ai/types/generated/tool-schemas';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { ChevronDown, ChevronRight, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronRight, Play, Sparkles } from 'lucide-react';
 
 import { ToolListItem } from '../types';
 
@@ -171,9 +182,12 @@ function getToolCategory(tool: ToolListItem): ExtendedToolInfo['category'] {
   return 'other';
 }
 
-// Generate example curl for a tool
-function generateToolExample(tool: ToolListItem, baseUrl: string): string {
+// Generate example arguments for a tool
+function generateToolArgs(tool: ToolListItem): Record<string, any> {
   const args: Record<string, any> = {};
+
+  // Always include the tool reason param
+  args.x_aglit_ai_tool_reason = `Testing ${tool.name || tool.id}`;
 
   // Generate example arguments from input schema
   if (tool.inputSchema?.properties) {
@@ -181,8 +195,9 @@ function generateToolExample(tool: ToolListItem, baseUrl: string): string {
     const required = new Set(tool.inputSchema.required || []);
 
     for (const [key, schema] of Object.entries(props) as [string, any][]) {
-      // Skip internal/meta fields
-      if (key.startsWith('x_') || key.startsWith('_')) continue;
+      // Skip internal/meta fields (but we already added x_aglit_ai_tool_reason above)
+      if (key.startsWith('_')) continue;
+      if (key === 'x_aglit_ai_tool_reason') continue;
 
       // Use example if provided, otherwise generate based on type
       if (schema.example !== undefined) {
@@ -199,6 +214,10 @@ function generateToolExample(tool: ToolListItem, baseUrl: string): string {
               args[key] = '/path/to/file';
             } else if (key.toLowerCase().includes('selector')) {
               args[key] = 'button.submit';
+            } else if (key.toLowerCase().includes('code') || key.toLowerCase().includes('script')) {
+              args[key] = 'console.log("Hello, World!")';
+            } else if (key.toLowerCase().includes('text') || key.toLowerCase().includes('content')) {
+              args[key] = 'Example text content';
             } else {
               args[key] = `<${key}>`;
             }
@@ -220,6 +239,13 @@ function generateToolExample(tool: ToolListItem, baseUrl: string): string {
       }
     }
   }
+
+  return args;
+}
+
+// Generate example curl for a tool
+function generateToolExample(tool: ToolListItem, baseUrl: string): string {
+  const args = generateToolArgs(tool);
 
   const payload = {
     jsonrpc: '2.0',
@@ -250,10 +276,40 @@ function formatSchema(schema: any): string {
 // Tool card component with expandable details
 function ToolCard({ tool, baseUrl }: { tool: ToolListItem; baseUrl: string }) {
   const [expanded, setExpanded] = useState(false);
+  const [executing, setExecuting] = useState(false);
+  const [executeResult, setExecuteResult] = useState<{ success: boolean; data: any } | null>(null);
+
+  // Get schema from generated map if tool doesn't have one
+  const generatedSchema = useMemo(() => getToolSchema(tool.id), [tool.id]);
+  const effectiveInputSchema = tool.inputSchema || generatedSchema?.inputSchema;
+  const effectiveOutputSchema = tool.outputSchema || generatedSchema?.outputSchema;
+
+  // Get display name - prefer generated schema displayName, then tool.name, fallback to id
+  const displayName = generatedSchema?.displayName || tool.name || tool.id;
 
   const exampleCurl = useMemo(() => generateToolExample(tool, baseUrl), [tool, baseUrl]);
-  const inputSchemaStr = useMemo(() => formatSchema(tool.inputSchema), [tool.inputSchema]);
-  const outputSchemaStr = useMemo(() => formatSchema(tool.outputSchema), [tool.outputSchema]);
+  const inputSchemaStr = useMemo(() => formatSchema(effectiveInputSchema), [effectiveInputSchema]);
+  const outputSchemaStr = useMemo(() => formatSchema(effectiveOutputSchema), [effectiveOutputSchema]);
+
+  const handleExecute = useCallback(async () => {
+    setExecuting(true);
+    setExecuteResult(null);
+    try {
+      const args = generateToolArgs(tool);
+      const result = await api.executeAgentTool('root-agent', {
+        params: { name: tool.id, arguments: args },
+        reason: `Testing ${displayName} from docs`,
+      });
+      setExecuteResult({ success: true, data: result });
+    } catch (error: any) {
+      setExecuteResult({
+        success: false,
+        data: error?.message || error?.toString() || 'Unknown error',
+      });
+    } finally {
+      setExecuting(false);
+    }
+  }, [tool, displayName]);
 
   return (
     <div className="rounded-xl border border-slate-700/60 bg-slate-900/40 overflow-hidden">
@@ -268,10 +324,8 @@ function ToolCard({ tool, baseUrl }: { tool: ToolListItem; baseUrl: string }) {
           <ChevronRight size={16} className="text-slate-400 flex-shrink-0" />
         )}
         <div className="flex-1 min-w-0">
-          <div className="font-mono text-sm text-sky-200 truncate">{tool.id}</div>
-          <div className="text-xs text-slate-400 truncate">
-            {tool.description || tool.shortDescription || 'No description'}
-          </div>
+          <div className="text-sm text-sky-100 font-medium truncate">{displayName}</div>
+          <div className="font-mono text-xs text-slate-500 truncate">{tool.id}</div>
         </div>
       </button>
 
@@ -288,7 +342,7 @@ function ToolCard({ tool, baseUrl }: { tool: ToolListItem; baseUrl: string }) {
           )}
 
           {/* Input Schema */}
-          {tool.inputSchema && Object.keys(tool.inputSchema).length > 0 && (
+          {effectiveInputSchema && Object.keys(effectiveInputSchema).length > 0 && (
             <div>
               <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-2">
                 Input Schema
@@ -302,7 +356,7 @@ function ToolCard({ tool, baseUrl }: { tool: ToolListItem; baseUrl: string }) {
           )}
 
           {/* Output Schema */}
-          {tool.outputSchema && Object.keys(tool.outputSchema).length > 0 && (
+          {effectiveOutputSchema && Object.keys(effectiveOutputSchema).length > 0 && (
             <div>
               <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-2">
                 Output Schema
@@ -317,13 +371,93 @@ function ToolCard({ tool, baseUrl }: { tool: ToolListItem; baseUrl: string }) {
 
           {/* Example */}
           <div>
-            <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-2">
-              Example
-            </h4>
+            <div className="flex items-center justify-between mb-2">
+              <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wide">
+                Example
+              </h4>
+              <button
+                type="button"
+                onClick={handleExecute}
+                disabled={executing}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md bg-sky-600/80 text-white hover:bg-sky-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                {executing ? (
+                  <>
+                    <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    Running...
+                  </>
+                ) : (
+                  <>
+                    <Play size={12} />
+                    Execute
+                  </>
+                )}
+              </button>
+            </div>
             <CopyableCodeSnippet code={exampleCurl} language="bash" />
           </div>
+
+          {/* Execution Result */}
+          {executeResult && (
+            <div>
+              <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-2">
+                Result {executeResult.success ? '✓' : '✗'}
+              </h4>
+              <div
+                className={`rounded-lg p-3 overflow-x-auto ${
+                  executeResult.success ? 'bg-emerald-950/40 border border-emerald-700/40' : 'bg-red-950/40 border border-red-700/40'
+                }`}
+              >
+                <pre className="text-xs text-slate-300 font-mono whitespace-pre-wrap">
+                  {typeof executeResult.data === 'string'
+                    ? executeResult.data
+                    : JSON.stringify(executeResult.data, null, 2)}
+                </pre>
+              </div>
+            </div>
+          )}
         </div>
       )}
+    </div>
+  );
+}
+
+// Component to render output schema patterns for a category
+interface OutputPatternExample {
+  readonly name: string;
+  readonly schema: Record<string, unknown>;
+}
+
+interface OutputPattern {
+  readonly description?: string;
+  readonly examples?: readonly OutputPatternExample[];
+}
+
+function OutputSchemaPatterns({ patterns }: { patterns: OutputPattern }) {
+  if (!patterns?.examples || patterns.examples.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="mt-6 pt-4 border-t border-slate-700/40">
+      <h4 className="text-sm font-semibold text-sky-200 mb-3">Common Output Schema Patterns</h4>
+      {patterns.description && (
+        <p className="text-xs text-slate-400 mb-4">{patterns.description.trim()}</p>
+      )}
+      <div className="space-y-4">
+        {patterns.examples.map((example: any, idx: number) => (
+          <div key={idx} className="rounded-lg border border-slate-700/40 bg-slate-900/40 overflow-hidden">
+            <div className="px-3 py-2 bg-slate-800/40 border-b border-slate-700/40">
+              <span className="text-xs font-medium text-sky-100">{example.name}</span>
+            </div>
+            <div className="p-3">
+              <pre className="text-xs text-slate-300 font-mono whitespace-pre-wrap overflow-x-auto">
+                {JSON.stringify(example.schema, null, 2)}
+              </pre>
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -666,6 +800,7 @@ export function ToolDocumentationDialog({
                 capture. Click on a tool to see its schema and example.
               </p>
               {renderToolList(categorizedTools.browser, 'No browser tools available')}
+              <OutputSchemaPatterns patterns={BROWSER_TOOL_OUTPUT_PATTERNS} />
             </section>
           </>
         )}
@@ -692,6 +827,7 @@ export function ToolDocumentationDialog({
                 breakpoints, step through code, inspect call stacks, and evaluate expressions.
               </p>
               {renderToolList(categorizedTools.codeDebugger, 'No code debugger tools available')}
+              <OutputSchemaPatterns patterns={CODE_DEBUGGER_TOOL_OUTPUT_PATTERNS} />
             </section>
           </>
         )}
@@ -705,6 +841,8 @@ export function ToolDocumentationDialog({
                 isolation support. Click on a tool to see its schema and example.
               </p>
               {renderToolList(categorizedTools.terminal, 'No terminal tools available')}
+              <OutputSchemaPatterns patterns={TERMINAL_TOOL_OUTPUT_PATTERNS} />
+              <OutputSchemaPatterns patterns={SHELL_TOOL_OUTPUT_PATTERNS} />
             </section>
           </>
         )}
@@ -718,6 +856,7 @@ export function ToolDocumentationDialog({
                 interaction. Click on a tool to see its schema and example.
               </p>
               {renderToolList(categorizedTools.app, 'No app tools available')}
+              <OutputSchemaPatterns patterns={APP_TOOL_OUTPUT_PATTERNS} />
             </section>
           </>
         )}
@@ -731,6 +870,7 @@ export function ToolDocumentationDialog({
                 recording. Click on a tool to see its schema and example.
               </p>
               {renderToolList(categorizedTools.desktop, 'No desktop tools available')}
+              <OutputSchemaPatterns patterns={DESKTOP_APP_TOOL_OUTPUT_PATTERNS} />
             </section>
           </>
         )}
@@ -744,6 +884,7 @@ export function ToolDocumentationDialog({
                 a tool to see its schema and example.
               </p>
               {renderToolList(categorizedTools.file, 'No file tools available')}
+              <OutputSchemaPatterns patterns={FILE_TOOL_OUTPUT_PATTERNS} />
             </section>
           </>
         )}
@@ -758,6 +899,7 @@ export function ToolDocumentationDialog({
                 example.
               </p>
               {renderToolList(categorizedTools.system, 'No system tools available')}
+              <OutputSchemaPatterns patterns={SYSTEM_TOOL_OUTPUT_PATTERNS} />
             </section>
           </>
         )}

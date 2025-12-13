@@ -84,6 +84,10 @@ export abstract class BaseBrowserTool extends BaseTool {
     if (args && typeof args.windowId === 'string' && args.windowId.trim().length > 0) {
       return args.windowId.trim();
     }
+    // Coerce number to string
+    if (args && typeof args.windowId === 'number') {
+      return String(args.windowId);
+    }
     if (context && typeof context.windowId === 'string' && context.windowId.trim().length > 0) {
       return context.windowId.trim();
     }
@@ -433,7 +437,8 @@ export abstract class BaseBrowserTool extends BaseTool {
 
     // Extract agentId and windowId from args or result metadata
     const agentId = args?.agentId || (runResult.result._meta as any)?.agentId;
-    const windowId = args?.windowId || (runResult.result._meta as any)?.windowId;
+    const rawWindowId = args?.windowId ?? (runResult.result._meta as any)?.windowId;
+    const windowId = typeof rawWindowId === 'number' ? String(rawWindowId) : rawWindowId;
 
     for (let index = 0; index < sessionIds.length; index++) {
       const id = sessionIds[index];
@@ -613,9 +618,19 @@ export abstract class BaseBrowserTool extends BaseTool {
       // Get appId and windowId from result _meta only (not metadata)
       const meta = result._meta as Record<string, unknown> | undefined;
       let appId = meta && typeof meta.appId === 'string' ? meta.appId : undefined;
+      const rawMetaWindowId = meta?.windowId;
+      const rawArgsWindowId = args?.windowId;
       const windowId =
-        (meta && typeof meta.windowId === 'string' ? meta.windowId : undefined) ??
-        (typeof args?.windowId === 'string' ? args.windowId : undefined);
+        (typeof rawMetaWindowId === 'string'
+          ? rawMetaWindowId
+          : typeof rawMetaWindowId === 'number'
+            ? String(rawMetaWindowId)
+            : undefined) ??
+        (typeof rawArgsWindowId === 'string'
+          ? rawArgsWindowId
+          : typeof rawArgsWindowId === 'number'
+            ? String(rawArgsWindowId)
+            : undefined);
 
       if (!windowId) {
         console.log(`[BaseBrowserTool] Cannot start stream - missing windowId`);
@@ -716,9 +731,19 @@ export abstract class BaseBrowserTool extends BaseTool {
       // Get windowId from result _meta only (not metadata)
       // Don't fall back to context.windowId as that might be a different app's window
       const meta = result._meta as Record<string, unknown> | undefined;
+      const rawMetaWindowId = meta?.windowId;
+      const rawArgsWindowId = args?.windowId;
       const windowId =
-        (meta && typeof meta.windowId === 'string' ? meta.windowId : undefined) ??
-        (typeof args?.windowId === 'string' ? args.windowId : undefined);
+        (typeof rawMetaWindowId === 'string'
+          ? rawMetaWindowId
+          : typeof rawMetaWindowId === 'number'
+            ? String(rawMetaWindowId)
+            : undefined) ??
+        (typeof rawArgsWindowId === 'string'
+          ? rawArgsWindowId
+          : typeof rawArgsWindowId === 'number'
+            ? String(rawArgsWindowId)
+            : undefined);
 
       if (!windowId) {
         console.warn(

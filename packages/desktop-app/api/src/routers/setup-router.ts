@@ -508,7 +508,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         workingDirectory: path.dirname(scriptPath),
         environment: {
           PATH: [
-            path.join(os.homedir(), '.aglit-ai', 'bin'),
+            path.join(PathManager.getUserDataPath(), 'bin'),
             path.join(os.homedir(), '.local', 'bin'),
             '/usr/local/bin',
             process.env.PATH ?? '',
@@ -627,7 +627,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
                 env: {
                   ...process.env,
                   PATH: [
-                    path.join(os.homedir(), '.aglit-ai', 'bin'),
+                    path.join(PathManager.getUserDataPath(), 'bin'),
                     path.join(os.homedir(), '.local', 'bin'),
                     '/usr/local/bin',
                     '/opt/homebrew/bin',
@@ -933,7 +933,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
       const envPath = [
         nodeBinaryDir,
-        path.join(os.homedir(), '.aglit-ai', 'bin'),
+        path.join(PathManager.getUserDataPath(), 'bin'),
         path.join(os.homedir(), '.local', 'bin'),
         '/usr/local/bin',
         process.env.PATH ?? '',

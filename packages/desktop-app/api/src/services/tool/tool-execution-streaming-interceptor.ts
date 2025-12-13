@@ -53,6 +53,12 @@ export class ToolExecutionStreamingInterceptor {
    * These are used to show before/after comparisons in the UI.
    */
   private pendingBeforeFrames = new Map<string, BeforeFrameData>();
+  /**
+   * Track last capture time per stream to avoid duplicate captures.
+   * Key: streamId, Value: timestamp of last capture
+   */
+  private lastCaptureTime = new Map<string, number>();
+  private static readonly CAPTURE_DEDUP_MS = 500; // Skip capture if we captured within 500ms
 
   private get desktopService(): DesktopService {
     return container.resolve(DesktopService);
@@ -108,15 +114,19 @@ export class ToolExecutionStreamingInterceptor {
     // Start streaming before tool execution
     try {
       await this.ensureStreamingStarted(target, context);
-      await this.captureImmediateFrame(target, context);
-
-      // Capture the "before" frame for before/after comparison
-      if (context.id) {
-        const beforeFrame = this.captureCurrentFrame(target, context);
-        if (beforeFrame) {
-          this.pendingBeforeFrames.set(context.id, beforeFrame);
+      // Fire-and-forget the "before" frame capture - it's only for comparison UI
+      // The important capture happens in onToolExecutionComplete
+      void this.captureImmediateFrame(target, context).then(() => {
+        // Capture the "before" frame for before/after comparison after immediate frame is ready
+        if (context.id) {
+          const beforeFrame = this.captureCurrentFrame(target, context);
+          if (beforeFrame) {
+            this.pendingBeforeFrames.set(context.id, beforeFrame);
+          }
         }
-      }
+      }).catch(err => {
+        console.warn(`[ToolExecutionStreamingInterceptor] Before-frame capture failed:`, err);
+      });
     } catch (error) {
       console.warn(
         `[ToolExecutionStreamingInterceptor] Failed to pre-start streaming for ${target.appId}:`,
@@ -514,6 +524,15 @@ export class ToolExecutionStreamingInterceptor {
     }
 
     const streamId = String(target.windowId);
+
+    // Dedup: skip if we captured this stream very recently
+    const lastCapture = this.lastCaptureTime.get(streamId);
+    const now = Date.now();
+    if (lastCapture && now - lastCapture < ToolExecutionStreamingInterceptor.CAPTURE_DEDUP_MS) {
+      return;
+    }
+    this.lastCaptureTime.set(streamId, now);
+
     const captureTarget = this.desktopService.getCaptureTarget(agentId, sessionId, streamId);
     if (!captureTarget) {
       return;

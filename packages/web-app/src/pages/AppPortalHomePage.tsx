@@ -8,6 +8,7 @@ import {
   type CreateUserWithOAuthRequest,
   HOME_PAGE_COPY,
   type Provider,
+  type ProviderModelInfo,
   type RootAgentContextId,
   formatDesktopUnreachableError,
   providerDisplayLabel,
@@ -197,10 +198,18 @@ export function AppPortalHomePage() {
     return null;
   }, [user, hasRemoteAccess, activeSessions]);
 
-  // Provider API settings state
+  // Provider API settings state (chat and vision)
   const [selectedProvider, setSelectedProvider] = useState<Provider | null>(null);
   const [modelName, setModelName] = useState<string>('');
   const [showProviderDropdown, setShowProviderDropdown] = useState(false);
+  const [showModelDropdown, setShowModelDropdown] = useState(false);
+  const [visionProvider, setVisionProvider] = useState<Provider | null>(null);
+  const [visionModelName, setVisionModelName] = useState<string>('');
+  const [showVisionProviderDropdown, setShowVisionProviderDropdown] = useState(false);
+  const [showVisionModelDropdown, setShowVisionModelDropdown] = useState(false);
+  const [providerModels, setProviderModels] = useState<Record<Provider, ProviderModelInfo[]>>(
+    {} as Record<Provider, ProviderModelInfo[]>
+  );
   const [providerSettingsLoading, setProviderSettingsLoading] = useState(false);
   const [providerSettingsError, setProviderSettingsError] = useState<string | null>(null);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
@@ -948,11 +957,13 @@ export function AppPortalHomePage() {
     }
   }, [user, isDeletingAccount, signOut]);
 
-  // Load provider settings from desktop API
+  // Load provider settings and models from desktop API
   const loadProviderSettings = useCallback(async () => {
     if (!user) {
       setSelectedProvider(null);
       setModelName('');
+      setVisionProvider(null);
+      setVisionModelName('');
       return;
     }
 
@@ -960,25 +971,42 @@ export function AppPortalHomePage() {
     setProviderSettingsError(null);
 
     try {
-      const response = await fetch(`${API_BASE_URL}/users/me/provider-settings`, {
+      const fetchOptions = {
         method: 'GET',
         headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-      });
+        credentials: 'include' as RequestCredentials,
+      };
 
-      if (!response.ok) {
-        if (response.status === 404 || response.status >= 500) {
+      // Fetch settings and models in parallel
+      const [settingsResponse, modelsResponse] = await Promise.all([
+        fetch(`${API_BASE_URL}/users/me/provider-settings`, fetchOptions),
+        fetch(`${API_BASE_URL}/users/me/provider-models`, fetchOptions),
+      ]);
+
+      if (!settingsResponse.ok) {
+        if (settingsResponse.status === 404 || settingsResponse.status >= 500) {
           // Desktop unreachable - show message but don't block
           setProviderSettingsError('Desktop app not reachable. Settings will sync when connected.');
           return;
         }
-        throw new Error(`HTTP ${response.status}`);
+        throw new Error(`HTTP ${settingsResponse.status}`);
       }
 
-      const data = await response.json();
-      if (data.success) {
-        setSelectedProvider(data.provider || null);
-        setModelName(data.model || '');
+      const settingsData = await settingsResponse.json();
+      if (settingsData.success && settingsData.providerSettings) {
+        const ps = settingsData.providerSettings;
+        setSelectedProvider(ps.chatProvider || null);
+        setModelName(ps.chatModel || '');
+        setVisionProvider(ps.visionProvider || null);
+        setVisionModelName(ps.visionModel || '');
+      }
+
+      // Load models if available
+      if (modelsResponse.ok) {
+        const modelsData = await modelsResponse.json();
+        if (modelsData.success && modelsData.models) {
+          setProviderModels(modelsData.models);
+        }
       }
     } catch (error) {
       console.warn('Failed to load provider settings:', error);
@@ -989,46 +1017,92 @@ export function AppPortalHomePage() {
   }, [user]);
 
   // Save provider settings to desktop API
-  const saveProviderSettings = useCallback(async (provider: Provider | null, model: string) => {
-    try {
-      const response = await fetch(`${API_BASE_URL}/users/me/provider-settings`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ provider, model }),
-      });
+  const saveProviderSettings = useCallback(
+    async (settings: {
+      chatProvider?: Provider | null;
+      chatModel?: string;
+      visionProvider?: Provider | null;
+      visionModel?: string;
+    }) => {
+      try {
+        // Build providerSettings with current state merged with updates
+        const providerSettings = {
+          chatProvider:
+            settings.chatProvider !== undefined ? settings.chatProvider : selectedProvider,
+          chatModel: settings.chatModel !== undefined ? settings.chatModel : modelName,
+          visionProvider:
+            settings.visionProvider !== undefined ? settings.visionProvider : visionProvider,
+          visionModel:
+            settings.visionModel !== undefined ? settings.visionModel : visionModelName,
+        };
 
-      if (!response.ok) {
-        console.warn('Failed to save provider settings:', response.status);
+        const response = await fetch(`${API_BASE_URL}/users/me/provider-settings`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ providerSettings }),
+        });
+
+        if (!response.ok) {
+          console.warn('Failed to save provider settings:', response.status);
+          return false;
+        }
+
+        const data = await response.json();
+        return data.success === true;
+      } catch (error) {
+        console.warn('Failed to save provider settings:', error);
         return false;
       }
+    },
+    [selectedProvider, modelName, visionProvider, visionModelName]
+  );
 
-      const data = await response.json();
-      return data.success === true;
-    } catch (error) {
-      console.warn('Failed to save provider settings:', error);
-      return false;
-    }
-  }, []);
-
+  // Chat provider handlers
   const handleProviderSelect = useCallback(
     async (provider: Provider) => {
       setSelectedProvider(provider);
       setShowProviderDropdown(false);
-      await saveProviderSettings(provider, modelName);
+      setModelName(''); // Clear model when provider changes
+      await saveProviderSettings({ chatProvider: provider, chatModel: '' });
     },
-    [modelName, saveProviderSettings]
+    [saveProviderSettings]
   );
 
-  const handleModelNameChange = useCallback((value: string) => {
-    setModelName(value);
-    // Debounce the API call - for now just update local state
-    // The save will happen on blur or when provider changes
-  }, []);
+  const handleModelSelect = useCallback(
+    async (modelId: string) => {
+      setModelName(modelId);
+      setShowModelDropdown(false);
+      await saveProviderSettings({ chatModel: modelId });
+    },
+    [saveProviderSettings]
+  );
 
-  const handleModelNameBlur = useCallback(async () => {
-    await saveProviderSettings(selectedProvider, modelName);
-  }, [selectedProvider, modelName, saveProviderSettings]);
+  // Vision provider handlers
+  const handleVisionProviderSelect = useCallback(
+    async (provider: Provider) => {
+      setVisionProvider(provider);
+      setShowVisionProviderDropdown(false);
+      setVisionModelName(''); // Clear model when provider changes
+      await saveProviderSettings({ visionProvider: provider, visionModel: '' });
+    },
+    [saveProviderSettings]
+  );
+
+  const handleVisionModelSelect = useCallback(
+    async (modelId: string) => {
+      setVisionModelName(modelId);
+      setShowVisionModelDropdown(false);
+      await saveProviderSettings({ visionModel: modelId });
+    },
+    [saveProviderSettings]
+  );
+
+  // Get models for selected providers
+  const chatModels = selectedProvider ? providerModels[selectedProvider] || [] : [];
+  const visionModels = visionProvider
+    ? (providerModels[visionProvider] || []).filter(m => m.supportsVision)
+    : [];
 
   // Load provider settings when account drawer opens
   useEffect(() => {
@@ -1265,38 +1339,46 @@ export function AppPortalHomePage() {
           onClick={() => setShowAccountDrawer(false)}
         />
         <div className="fixed inset-y-0 right-0 z-[75] flex w-full max-w-md flex-col overflow-hidden border-l border-slate-700/40 bg-slate-950/95 shadow-[0_0_60px_rgba(15,23,42,0.65)]">
-          <div className="flex items-start justify-between border-b border-slate-800/60 px-6 pb-6 pt-8">
-            <div className="space-y-2">
+          <div className="flex items-start justify-between border-b border-slate-800/60 px-4 pb-4 pt-6">
+            <div className="min-w-0 flex-1 space-y-1">
               <p className="text-xs font-semibold uppercase tracking-[0.32em] text-slate-500">
                 Account
               </p>
-              <h2 className="text-2xl font-semibold text-slate-100">
+              <h2 className="truncate text-lg font-semibold text-slate-100">
                 {user?.email ? user.email : 'Not signed in'}
               </h2>
-              {user ? (
-                <p className="text-sm text-slate-400">
-                  Manage your session and check remote connectivity status.
-                </p>
-              ) : (
+              {!user && (
                 <p className="text-sm text-slate-400">
                   Sign in with Google to publish agents and chat anywhere.
                 </p>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => setShowAccountDrawer(false)}
-              className="rounded-xl border border-slate-700/60 bg-slate-900/80 p-2 text-slate-400 transition hover:border-slate-600 hover:text-slate-100"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-2">
+              {user && (
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="rounded-lg border border-red-500/30 bg-red-500/10 p-1.5 text-red-400 transition hover:border-red-400/50 hover:bg-red-500/20 hover:text-red-300"
+                  title="Sign out"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowAccountDrawer(false)}
+                className="rounded-lg border border-slate-700/60 bg-slate-900/80 p-1.5 text-slate-400 transition hover:border-slate-600 hover:text-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto px-6 pb-16 pt-6">
+          <div className="flex-1 overflow-y-auto px-4 pb-12 pt-4">
             {user ? (
-              <div className="space-y-6">
+              <div className="space-y-4">
                 {/* Provider API Settings */}
-                <div className="space-y-4 rounded-2xl border border-slate-700/60 bg-slate-900/70 p-5">
+                <div className="space-y-3 rounded-2xl border border-slate-700/60 bg-slate-900/70 p-4">
                   <div className="flex items-center gap-2">
                     <Settings className="h-4 w-4 text-sky-400" />
                     <h3 className="text-sm font-semibold text-slate-100">Provider API</h3>
@@ -1305,7 +1387,7 @@ export function AppPortalHomePage() {
                     )}
                   </div>
                   <p className="text-xs text-slate-400">
-                    Configure your preferred AI provider and model for remote sessions.
+                    Configure your preferred AI providers for chat and vision capabilities.
                   </p>
 
                   {/* Error message when desktop is unreachable */}
@@ -1313,7 +1395,12 @@ export function AppPortalHomePage() {
                     <p className="text-xs text-amber-400/80">{providerSettingsError}</p>
                   )}
 
-                  {/* Provider Dropdown */}
+                  {/* Chat AI Section */}
+                  <p className="mt-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    Chat AI
+                  </p>
+
+                  {/* Chat Provider Dropdown */}
                   <div className="space-y-2">
                     <label className="text-xs font-medium text-slate-300">Provider</label>
                     <div className="relative">
@@ -1366,23 +1453,146 @@ export function AppPortalHomePage() {
                     </div>
                   </div>
 
-                  {/* Model Name Input */}
+                  {/* Chat Model Dropdown */}
                   <div className="space-y-2">
-                    <label className="text-xs font-medium text-slate-300">Model Name</label>
-                    <input
-                      type="text"
-                      value={modelName}
-                      onChange={e => handleModelNameChange(e.target.value)}
-                      onBlur={handleModelNameBlur}
-                      disabled={providerSettingsLoading}
-                      placeholder="e.g., gpt-4, claude-3-opus"
-                      className="w-full rounded-xl border border-slate-600/60 bg-slate-800/60 px-4 py-2.5 text-sm text-slate-200 placeholder-slate-500 transition focus:border-sky-400/60 focus:outline-none disabled:opacity-50"
-                    />
+                    <label className="text-xs font-medium text-slate-300">Model</label>
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setShowModelDropdown(!showModelDropdown)}
+                        disabled={providerSettingsLoading || !selectedProvider}
+                        className="flex w-full items-center justify-between rounded-xl border border-slate-600/60 bg-slate-800/60 px-4 py-2.5 text-sm text-slate-200 transition hover:border-slate-500/60 disabled:opacity-50"
+                      >
+                        <span>
+                          {modelName
+                            ? chatModels.find(m => m.id === modelName)?.name || modelName
+                            : 'Select model'}
+                        </span>
+                        <ChevronDown
+                          className={`h-4 w-4 text-slate-400 transition ${showModelDropdown ? 'rotate-180' : ''}`}
+                        />
+                      </button>
+                      {showModelDropdown && chatModels.length > 0 && (
+                        <div className="absolute left-0 right-0 top-full z-10 mt-1 max-h-48 overflow-y-auto rounded-xl border border-slate-600/60 bg-slate-800 py-1 shadow-lg">
+                          {chatModels.map(model => (
+                            <button
+                              key={model.id}
+                              type="button"
+                              onClick={() => handleModelSelect(model.id)}
+                              className="flex w-full items-center justify-between px-4 py-2 text-sm text-slate-200 transition hover:bg-slate-700/60"
+                            >
+                              <span>{model.name}</span>
+                              {modelName === model.id && (
+                                <Check className="h-4 w-4 text-sky-400" />
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Vision AI Section */}
+                  <p className="mt-4 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    Vision AI
+                  </p>
+
+                  {/* Vision Provider Dropdown */}
+                  <div className="space-y-2">
+                    <label className="text-xs font-medium text-slate-300">Provider</label>
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setShowVisionProviderDropdown(!showVisionProviderDropdown)}
+                        disabled={providerSettingsLoading}
+                        className="flex w-full items-center justify-between rounded-xl border border-slate-600/60 bg-slate-800/60 px-4 py-2.5 text-sm text-slate-200 transition hover:border-slate-500/60 disabled:opacity-50"
+                      >
+                        <span className="flex items-center gap-2">
+                          {visionProvider && (
+                            <img
+                              src={PROVIDER_ICONS[visionProvider]}
+                              alt={providerDisplayLabel(visionProvider)}
+                              className="h-5 w-5 rounded"
+                            />
+                          )}
+                          {visionProvider
+                            ? providerDisplayLabel(visionProvider)
+                            : 'Select provider'}
+                        </span>
+                        <ChevronDown
+                          className={`h-4 w-4 text-slate-400 transition ${showVisionProviderDropdown ? 'rotate-180' : ''}`}
+                        />
+                      </button>
+                      {showVisionProviderDropdown && (
+                        <div className="absolute left-0 right-0 top-full z-10 mt-1 rounded-xl border border-slate-600/60 bg-slate-800 py-1 shadow-lg">
+                          {PROVIDER_OPTIONS.map(provider => (
+                            <button
+                              key={provider}
+                              type="button"
+                              onClick={() => handleVisionProviderSelect(provider)}
+                              className="flex w-full items-center justify-between px-4 py-2 text-sm text-slate-200 transition hover:bg-slate-700/60"
+                            >
+                              <span className="flex items-center gap-2">
+                                <img
+                                  src={PROVIDER_ICONS[provider]}
+                                  alt={providerDisplayLabel(provider)}
+                                  className="h-5 w-5 rounded"
+                                />
+                                {providerDisplayLabel(provider)}
+                              </span>
+                              {visionProvider === provider && (
+                                <Check className="h-4 w-4 text-sky-400" />
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Vision Model Dropdown */}
+                  <div className="space-y-2">
+                    <label className="text-xs font-medium text-slate-300">Model</label>
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setShowVisionModelDropdown(!showVisionModelDropdown)}
+                        disabled={providerSettingsLoading || !visionProvider}
+                        className="flex w-full items-center justify-between rounded-xl border border-slate-600/60 bg-slate-800/60 px-4 py-2.5 text-sm text-slate-200 transition hover:border-slate-500/60 disabled:opacity-50"
+                      >
+                        <span>
+                          {visionModelName
+                            ? visionModels.find(m => m.id === visionModelName)?.name ||
+                              visionModelName
+                            : 'Select model'}
+                        </span>
+                        <ChevronDown
+                          className={`h-4 w-4 text-slate-400 transition ${showVisionModelDropdown ? 'rotate-180' : ''}`}
+                        />
+                      </button>
+                      {showVisionModelDropdown && visionModels.length > 0 && (
+                        <div className="absolute left-0 right-0 top-full z-10 mt-1 max-h-48 overflow-y-auto rounded-xl border border-slate-600/60 bg-slate-800 py-1 shadow-lg">
+                          {visionModels.map(model => (
+                            <button
+                              key={model.id}
+                              type="button"
+                              onClick={() => handleVisionModelSelect(model.id)}
+                              className="flex w-full items-center justify-between px-4 py-2 text-sm text-slate-200 transition hover:bg-slate-700/60"
+                            >
+                              <span>{model.name}</span>
+                              {visionModelName === model.id && (
+                                <Check className="h-4 w-4 text-sky-400" />
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
 
                 {/* Data Section */}
-                <div className="space-y-3 rounded-2xl border border-slate-600/40 bg-slate-900/60 p-5">
+                <div className="space-y-3 rounded-2xl border border-slate-600/40 bg-slate-900/60 p-4">
                   <p className="text-sm font-semibold text-slate-100">Data</p>
                   <button
                     type="button"
@@ -1393,15 +1603,6 @@ export function AppPortalHomePage() {
                     {isDeletingAccount ? 'Deleting account…' : 'Delete Account'}
                   </button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-700/60 bg-slate-900/70 px-5 py-3 text-sm font-semibold text-slate-200 transition hover:border-red-400/40 hover:bg-red-500/15 hover:text-red-100"
-                >
-                  <LogOut className="h-4 w-4" />
-                  Sign out
-                </button>
               </div>
             ) : (
               <div className="space-y-3">
@@ -1492,16 +1693,27 @@ export function AppPortalHomePage() {
             <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 text-sky-100 sm:px-6">
               <div className="flex items-center gap-3 text-sm">
                 <Sparkles className="h-4 w-4 text-sky-300" />
-                <span>Install the Aglit AI Desktop app to get started with building agents</span>
+                <span>Install the desktop app to build agents and the mobile app to use anywhere</span>
               </div>
-              <button
-                type="button"
-                onClick={handleDesktopDownload}
-                className="inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
-              >
-                <Download className="h-4 w-4" />
-                Download desktop app
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDesktopDownload}
+                  className="inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
+                >
+                  <Download className="h-4 w-4" />
+                  Mac Download
+                </button>
+                <a
+                  href="https://apps.apple.com/us/app/aglit-ai/id6754395814"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
+                >
+                  <Download className="h-4 w-4" />
+                  iOS Download
+                </a>
+              </div>
             </div>
           </div>
 

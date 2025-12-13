@@ -1,0 +1,174 @@
+  /user/tools:
+    get:
+      operationId: listUserTools
+      summary: List all available tools
+      tags: [User Tools]
+      responses:
+        '200':
+          description: List of tools
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListToolsResponse'
+
+    post:
+      operationId: createTool
+      summary: Create a custom tool
+      tags: [User Tools]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateToolRequest'
+      responses:
+        '201':
+          description: Created tool
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tool'
+
+  /user/tools/metrics:
+    get:
+      operationId: getToolMetrics
+      summary: Get tool usage metrics
+      tags: [User Tools]
+      responses:
+        '200':
+          description: Tool metrics
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [metrics]
+                properties:
+                  metrics:
+                    type: object
+                    additionalProperties: true
+
+  /user/tools/{toolId}:
+    get:
+      operationId: getTool
+      summary: Get a specific tool
+      tags: [User Tools]
+      parameters:
+        - $ref: '#/components/parameters/ToolId'
+        - name: version
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Tool details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tool'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      operationId: updateTool
+      summary: Update a custom tool
+      tags: [User Tools]
+      parameters:
+        - $ref: '#/components/parameters/ToolId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateToolRequest'
+      responses:
+        '200':
+          description: Updated tool
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tool'
+
+    delete:
+      operationId: deleteTool
+      summary: Delete a custom tool
+      tags: [User Tools]
+      parameters:
+        - $ref: '#/components/parameters/ToolId'
+        - name: version
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Deletion result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /user/tools/{toolId}/versions:
+    get:
+      operationId: getToolVersions
+      summary: Get tool version history
+      tags: [User Tools]
+      parameters:
+        - $ref: '#/components/parameters/ToolId'
+      responses:
+        '200':
+          description: Version history
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [versions]
+                properties:
+                  versions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ToolVersion'
+
+  /user/tools/{toolId}/metadata:
+    get:
+      operationId: getToolMetadata
+      summary: Get tool metadata
+      tags: [User Tools]
+      parameters:
+        - $ref: '#/components/parameters/ToolId'
+      responses:
+        '200':
+          description: Tool metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToolMetadata'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /user/tools/{toolId}/rollback:
+    post:
+      operationId: rollbackTool
+      summary: Rollback tool to a previous version
+      tags: [User Tools]
+      parameters:
+        - $ref: '#/components/parameters/ToolId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version:
+                  type: integer
+      responses:
+        '200':
+          description: Rolled back tool
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tool'
+
+  # --------------------------------------------------------------------------
+  # BROWSER PROFILES
+  # --------------------------------------------------------------------------

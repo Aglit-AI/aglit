@@ -477,6 +477,14 @@ const sanitizeAssistantToolAssignments = (timelineItems: ChatTimelineItem[]): vo
     rawTools: ToolExecutionRecord[];
   };
 
+  // Collect all standalone tool items from the timeline (tools not yet assigned to messages)
+  const standaloneTools: ToolExecutionRecord[] = [];
+  timelineItems.forEach(item => {
+    if (item.type === 'tool' && item.data) {
+      standaloneTools.push(item.data as ToolExecutionRecord);
+    }
+  });
+
   const assistantEntries: AssistantEntry[] = [];
   timelineItems.forEach((item, timelineIndex) => {
     if (item.type !== 'message' || item.data?.role !== 'assistant') {
@@ -563,13 +571,19 @@ const sanitizeAssistantToolAssignments = (timelineItems: ChatTimelineItem[]): vo
       });
     });
 
+    // If no tools were found on messages, use standalone tools from the timeline
+    // This handles the case when the session is reloaded from disk and tools are separate items
+    const effectiveAggregatedTools =
+      aggregatedTools.length > 0 ? aggregatedTools : standaloneTools;
+
     groupEntries.forEach((entry, entryIndex) => {
       const nextEntry = assistantEntries[entry.assistantIndex + 1];
       // For the first entry in a group, use -Infinity as startTime to include tools that precede it
       const isFirstInGroup = entryIndex === 0;
       const startTime = isFirstInGroup ? Number.NEGATIVE_INFINITY : entry.timestamp;
       const endTime = nextEntry ? nextEntry.timestamp : Number.POSITIVE_INFINITY;
-      const sourceTools = entry.rawTools.length > 0 ? entry.rawTools : aggregatedTools;
+      const sourceTools =
+        entry.rawTools.length > 0 ? entry.rawTools : effectiveAggregatedTools;
 
       if (!sourceTools.length) {
         entry.message.tools = [];

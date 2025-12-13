@@ -7,7 +7,6 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { ClickActionType, DisplayInfo } from '../../desktop/types';
-import { AppFocusLock } from '../../desktop/utils/app-focus-lock';
 
 const CLICK_TYPE_VALUES: ClickActionType[] = ['left', 'right', 'double', 'touchpad_expand'];
 
@@ -376,9 +375,7 @@ export class DesktopClickTool extends BaseDesktopTool {
       if (isDesktopTarget) {
         await clickAction();
       } else {
-        await AppFocusLock.runWithLock('DesktopClickTool', async () => {
-          await this.executeWithFocusPreservation(clickAction);
-        });
+        await this.executeWithFocusPreservation(clickAction);
       }
 
       // Capture app frame after click

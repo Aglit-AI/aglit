@@ -84,10 +84,9 @@ export function LiveStreamWindow({
         />
       );
 
-    case WELL_KNOWN_APP_IDS.BROWSER:
     case WELL_KNOWN_APP_IDS.DESKTOP:
     default:
-      // browser, desktop, or any native app appId → visual stream
+      // desktop, or any app appId (including browsers) → visual stream
       return (
         <VisualLiveStreamWindow
           event={event}

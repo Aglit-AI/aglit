@@ -585,6 +585,48 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     this.desktopSessionsByWindowId.clear();
   }
 
+  /**
+   * Close a browser session by windowId only (simpler API for resource cleanup)
+   */
+  async closeByWindowId(windowId: string): Promise<boolean> {
+    // First check Playwright sessions
+    const playwrightSession = this.getSessionByWindowIdentifier(windowId);
+    if (playwrightSession) {
+      await this.closeSession(playwrightSession.sessionId, playwrightSession.agentId, playwrightSession.windowId);
+      return true;
+    }
+
+    // Check desktop automation sessions
+    const desktopSessionId = this.desktopSessionsByWindowId.get(windowId.trim());
+    if (desktopSessionId) {
+      await this.desktopProvider.closeSession(desktopSessionId);
+      this.untrackDesktopSession(desktopSessionId);
+      return true;
+    }
+
+    return false;
+  }
+
+  /**
+   * Get all active browser windows for a security profile (for close all)
+   */
+  getActiveWindowsForSecurityProfile(browserProfileId: string): Array<{ sessionId: string; agentId: string; windowId: string }> {
+    const sessions = this.listSessions();
+    return sessions
+      .filter(s => s.browserProfileId === browserProfileId)
+      .map(s => ({ sessionId: s.sessionId, agentId: s.agentId, windowId: s.windowId }));
+  }
+
+  /**
+   * Get all active browser windows for a chat session (for close resources)
+   */
+  getActiveWindowsForChatSession(chatSessionId: string): Array<{ sessionId: string; agentId: string; windowId: string }> {
+    const sessions = this.listSessions();
+    return sessions
+      .filter(s => s.sessionId === chatSessionId)
+      .map(s => ({ sessionId: s.sessionId, agentId: s.agentId, windowId: s.windowId }));
+  }
+
   hasSession(sessionId: string): boolean {
     return super.hasSession(sessionId) || this.desktopProvider.hasSession(sessionId);
   }

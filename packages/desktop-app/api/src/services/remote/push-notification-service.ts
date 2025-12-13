@@ -431,16 +431,19 @@ export class PushNotificationService {
     toolName: string,
     toolReason?: string
   ): Promise<PushNotificationDeliveryResult[]> {
-    // Format: "<agent name> wants to use: <tool name>. Reason: <tool reason>"
-    const lowerFirst = (str: string) => str.charAt(0).toLowerCase() + str.slice(1);
-    const body = toolReason
-      ? `${agentName} wants to ${toolName?.toLocaleLowerCase()} to ${lowerFirst(toolReason)}`
-      : `${agentName} wants to ${toolName?.toLocaleLowerCase()}`;
+    // NOTE: Using generic notification messages for e2e encryption.
+    // Sensitive details (agent name, tool name, reason) are not sent in push notifications
+    // to ensure message content remains private. Users will see full details in-app.
+    // Original code:
+    // const lowerFirst = (str: string) => str.charAt(0).toLowerCase() + str.slice(1);
+    // const body = toolReason
+    //   ? `${agentName} wants to ${toolName?.toLocaleLowerCase()} to ${lowerFirst(toolReason)}`
+    //   : `${agentName} wants to ${toolName?.toLocaleLowerCase()}`;
 
     const payload: PushNotificationPayload = {
       type: 'tool_approval_required',
-      title: 'Tool Approval Required',
-      body,
+      title: 'Aglit AI',
+      body: 'An agent is asking for your approval',
       data: {
         agentId,
         agentName,
@@ -458,8 +461,9 @@ export class PushNotificationService {
   /**
    * Send a session completed notification
    *
-   * Title: "Aglit Assistant responded to "<user message>""
-   * Body: The final answer from finalize_message
+   * NOTE: Using generic notification messages for e2e encryption.
+   * Original title format: "Aglit Assistant responded to "<user message>""
+   * Original body: The final answer from finalize_message
    */
   async sendSessionCompletedNotification(
     accessToken: string,
@@ -469,25 +473,26 @@ export class PushNotificationService {
     finalMessage: string,
     initialUserMessage: string
   ): Promise<PushNotificationDeliveryResult[]> {
-    // Truncate user message for title (keep it readable)
-    const MAX_TITLE_USER_MSG_LENGTH = 50;
-    const truncatedUserMsg =
-      initialUserMessage.length > MAX_TITLE_USER_MSG_LENGTH
-        ? `${initialUserMessage.slice(0, MAX_TITLE_USER_MSG_LENGTH)}…`
-        : initialUserMessage;
-    const title = `${agentName} responded to "${truncatedUserMsg}"`;
-
-    // Truncate finalMessage for notification body (iOS limits to ~178 chars visible)
-    const MAX_BODY_LENGTH = 150;
-    const body =
-      finalMessage.length > MAX_BODY_LENGTH
-        ? `${finalMessage.slice(0, MAX_BODY_LENGTH)}…`
-        : finalMessage;
+    // NOTE: Using generic notification messages for e2e encryption.
+    // Sensitive details (agent name, user message, final response) are not sent in push notifications
+    // to ensure message content remains private. Users will see full details in-app.
+    // Original code:
+    // const MAX_TITLE_USER_MSG_LENGTH = 50;
+    // const truncatedUserMsg =
+    //   initialUserMessage.length > MAX_TITLE_USER_MSG_LENGTH
+    //     ? `${initialUserMessage.slice(0, MAX_TITLE_USER_MSG_LENGTH)}…`
+    //     : initialUserMessage;
+    // const title = `${agentName} responded to "${truncatedUserMsg}"`;
+    // const MAX_BODY_LENGTH = 150;
+    // const body =
+    //   finalMessage.length > MAX_BODY_LENGTH
+    //     ? `${finalMessage.slice(0, MAX_BODY_LENGTH)}…`
+    //     : finalMessage;
 
     const payload: PushNotificationPayload = {
       type: 'session_completed',
-      title,
-      body,
+      title: 'Aglit AI',
+      body: 'An agent has finished your request',
       data: {
         agentId,
         agentName,

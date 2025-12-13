@@ -129,7 +129,7 @@ export class ScreenCaptureKitWorker {
         return;
       }
 
-      const timeoutMs = Math.max(2000, (request.timeoutMs ?? 8000) + 2000);
+      const timeoutMs = Math.max(2000, (request.timeoutMs ?? 2000) + 2000);
       const timer = setTimeout(() => {
         this.rejectPendingRequest(
           requestId,

@@ -1601,8 +1601,6 @@ export function Sidebar({
             })
           }
           agentId={chatDialogState.agentId}
-          provider={chatDialogState.provider}
-          defaultModel={chatDialogState.model}
           initialSession={chatDialogState.session}
         />
       )}

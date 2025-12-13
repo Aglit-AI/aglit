@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { PathManager } from '../../../utils/path-manager';
 
 const TOOL_INDEX_FILENAME = 'tool-index.json';
 
@@ -49,7 +50,7 @@ function deriveSessionId(relativePath: string): string {
 }
 
 export function getToolsRoot(): string {
-  const toolsRoot = path.join(os.homedir(), '.aglit-ai', 'tools');
+  const toolsRoot = path.join(PathManager.getUserDataPath(), 'tools');
   fs.mkdirSync(toolsRoot, { recursive: true });
   return toolsRoot;
 }

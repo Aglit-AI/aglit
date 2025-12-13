@@ -3,6 +3,7 @@ import type {
   AgentExamplePhrase,
   SessionConversation,
   Provider,
+  ProviderModelSettings,
 } from '@aglit-ai/types';
 
 export const ROOT_AGENT_ID = 'root-agent';
@@ -46,8 +47,6 @@ export type ChatDialogProps = {
   isOpen: boolean;
   onClose: () => void;
   agentId: string;
-  provider: Provider;
-  defaultModel?: string | null;
   initialMessage?: string;
   autoLaunch?: boolean;
   onAutoLaunchComplete?: () => void;
@@ -99,4 +98,6 @@ export type ChatAgentSummary = {
     terminalProfileId?: string;
     desktopAppProfileId?: string;
   };
+  /** Provider settings (chat/vision provider and model) */
+  providerSettings?: ProviderModelSettings;
 };

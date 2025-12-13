@@ -2,12 +2,12 @@
  * Desktop App security settings card component.
  * Displays and optionally allows editing of allowed app IDs.
  */
-import { useMemo } from 'react';
 import { Monitor, Shield } from 'lucide-react';
+import { useMemo } from 'react';
+import { sanitizeDisplayText } from '../../utils/sanitize';
+import { getAppDisplay } from '../../utils/tool-utils';
 import { SecuritySectionCard } from './SecuritySectionCard';
 import { StringListEditor } from './StringListEditor';
-import { getAppDisplay } from '../../utils/tool-utils';
-import { sanitizeDisplayText } from '../../utils/sanitize';
 
 /** Well-known app IDs with friendly labels and emojis */
 const WELL_KNOWN_APPS: Record<string, { label: string; emoji: string }> = {
@@ -81,9 +81,9 @@ export function DesktopAppSecurityCard({
   showProfileTypePrefix = true,
   errors,
   placeholder = 'com.apple.Safari',
-  addPlaceholder = 'browser, com.apple.Safari, * (for all)',
+  addPlaceholder = 'com.apple.Safari, * (for all)',
   addButtonLabel = 'Add app',
-  helpText = 'Use "browser" for Playwright, "desktop" for raw desktop access, "*" for all apps, or bundle IDs like "com.apple.Safari".',
+  helpText = 'Use "desktop" for raw desktop access, "*" for all apps, or bundle IDs like "com.apple.Safari".',
   className = '',
 }: DesktopAppSecurityCardProps) {
   const isReadOnly = !onAppIdsChange;

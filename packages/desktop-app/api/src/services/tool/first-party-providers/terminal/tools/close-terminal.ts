@@ -137,6 +137,9 @@ export class CloseTerminalTool {
       if (typeof args?.windowId === 'string' && args.windowId.trim().length > 0) {
         requestedTerminalId = args.windowId.trim();
         windowId = requestedTerminalId;
+      } else if (typeof args?.windowId === 'number') {
+        requestedTerminalId = String(args.windowId);
+        windowId = requestedTerminalId;
       }
 
       if (!windowId && context?.windowId) {

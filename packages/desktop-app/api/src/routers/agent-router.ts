@@ -30,6 +30,7 @@ import { WarmSessionManager } from '../services/core/warm-session-manager';
 import { AgentSyncService } from '../services/default/agent-sync-service';
 import type { RemoteAccessMapping } from '../services/remote/remote-access-service';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
+import { SystemSettingsService } from '../services/system-settings-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { PathManager } from '../utils/path-manager';
 
@@ -130,6 +131,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const warmSessionManager = container.resolve(WarmSessionManager);
   const evaluationStorageService = container.resolve(EvaluationStorageService);
   const agentSyncService = container.resolve(AgentSyncService);
+  const systemSettingsService = container.resolve(SystemSettingsService);
 
   const normalizeProvider = (provider: string | undefined): Provider | undefined => {
     if (!provider) return undefined;
@@ -1614,18 +1616,58 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
         sessionContext = trimmed.length > 0 ? trimmed : null;
       }
 
-      const normalizedProvider = (normalizeProvider(provider) || 'claude') as Provider;
-      const normalizedModel = typeof model === 'string' && model.trim() ? model.trim() : null;
+      // Load agent config to determine provider and model
+      let agentConfig: any = null;
       let agentVersion: string | number | null = null;
-
       try {
-        const agentConfig = await agentManagementService.getAgent(agentId);
+        agentConfig = await agentManagementService.getAgent(agentId);
         agentVersion = agentConfig?.version ?? null;
       } catch (versionError) {
         console.warn(
           `⚠️ [AgentRouter] Failed to resolve agent version for ${agentId}:`,
           versionError
         );
+      }
+
+      // Determine provider: agent config > system settings > error
+      let normalizedProvider: Provider;
+      if (provider) {
+        normalizedProvider = normalizeProvider(provider) as Provider;
+      } else if (agentConfig?.providerSettings?.chatProvider) {
+        normalizedProvider = normalizeProvider(agentConfig.providerSettings.chatProvider) as Provider;
+      } else {
+        // Try system settings
+        try {
+          const systemSettings = await systemSettingsService.getSettings();
+          const systemProvider = systemSettings.providerSettings?.chatProvider;
+          if (systemProvider) {
+            normalizedProvider = normalizeProvider(systemProvider) as Provider;
+          } else {
+            return res.status(400).json({
+              error: 'No provider configured. Please configure a provider in agent settings or system settings.'
+            });
+          }
+        } catch {
+          return res.status(400).json({
+            error: 'No provider configured. Please configure a provider in agent settings or system settings.'
+          });
+        }
+      }
+
+      // Determine model: agent config > system settings > null
+      let normalizedModel: string | null = null;
+      if (model && model.trim()) {
+        normalizedModel = model.trim();
+      } else if (agentConfig?.providerSettings?.chatModel) {
+        normalizedModel = agentConfig.providerSettings.chatModel;
+      } else {
+        // Try system settings
+        try {
+          const systemSettings = await systemSettingsService.getSettings();
+          normalizedModel = systemSettings.providerSettings?.chatModel ?? null;
+        } catch {
+          normalizedModel = null;
+        }
       }
 
       let warmRecord: any = null;
@@ -1670,8 +1712,12 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       const sessionConfigPath = path.join(sessionPath, 'session-config.json');
       const now = new Date().toISOString();
       const sessionConfig = {
-        provider: normalizedProvider,
-        model: normalizedModel,
+        providerSettings: {
+          chatProvider: normalizedProvider,
+          chatModel: normalizedModel,
+          visionProvider: normalizedProvider,
+          visionModel: normalizedModel,
+        },
         createdAt: now,
         updatedAt: now,
         context: sessionContext,

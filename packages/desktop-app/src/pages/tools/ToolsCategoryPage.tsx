@@ -1019,8 +1019,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     null
   );
   const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
-  const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
-const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
+  const [_enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
+const [_enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
   const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
   const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
     null
@@ -2620,10 +2620,10 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     <button
       type="button"
       onClick={handleOpenDocumentation}
-      className="inline-flex items-center gap-1 rounded-md border border-slate-600/50 px-2 py-1 text-xs font-medium text-slate-400 transition hover:text-slate-200 hover:bg-slate-800 hover:border-slate-500/60"
+      className="inline-flex items-center gap-1 rounded-md border border-slate-600/50 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:text-slate-100 hover:bg-slate-900 hover:border-slate-500/60"
       title="Documentation"
     >
-      <BookOpen size={12} /> Docs
+      <BookOpen size={14} /> Docs
     </button>
   );
   const titleActionsNode = (
@@ -2838,8 +2838,6 @@ const preferredModelRef = useRef<string | undefined>(undefined);
           isOpen={showEnhanceChatDialog}
           onClose={handleEnhanceSessionClose}
           agentId={ROOT_AGENT_ID}
-          provider={enhanceSessionProvider}
-          defaultModel={enhanceSessionModel}
           initialMessage={enhanceSessionInitialMessage}
           initialSession={enhanceSessionInitialSession}
           autoLaunch={enhanceSessionAutoLaunch}

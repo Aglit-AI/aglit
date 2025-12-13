@@ -32,6 +32,7 @@ import { OpenTabTool } from './tools/open-tab';
 import { CloseTabTool } from './tools/close-tab';
 import { SwitchTabTool } from './tools/switch-tab';
 import { ViewBrowserLogsTool } from './tools/view-logs';
+import { GlobalToolLock } from '../desktop/utils/app-focus-lock';
 // Note: Debugger tools moved to browser-debug-provider
 
 @singleton()
@@ -257,7 +258,9 @@ export class BrowserProvider {
       const trimmedInput =
         typeof toolArgs.windowId === 'string' && toolArgs.windowId.trim().length > 0
           ? toolArgs.windowId.trim()
-          : undefined;
+          : typeof toolArgs.windowId === 'number'
+            ? String(toolArgs.windowId)
+            : undefined;
       const suppliedBrowserId =
         trimmedInput && trimmedInput.toLowerCase() !== 'default' ? trimmedInput : undefined;
       const conversationKey = this.getConversationKey(context);
@@ -327,7 +330,9 @@ export class BrowserProvider {
         }
 
         const executeFunction = async () => {
-          return await (tool as any).execute(toolArgsWithContext, executionContext);
+          return await GlobalToolLock.runWithLock(`BrowserProvider:${toolName}`, async () => {
+            return await (tool as any).execute(toolArgsWithContext, executionContext);
+          });
         };
 
         const execution = await this.backgroundManager.startBackgroundExecution(
@@ -358,8 +363,10 @@ export class BrowserProvider {
         };
       }
 
-      // Synchronous execution
-      const result = await (tool as any).execute(toolArgsWithContext, executionContext);
+      // Synchronous execution with global lock to prevent concurrent agent interference
+      const result = await GlobalToolLock.runWithLock(`BrowserProvider:${toolName}`, async () => {
+        return await (tool as any).execute(toolArgsWithContext, executionContext);
+      });
 
       // Automatically trigger background capture after successful tool execution
       // This ensures screenshots and network dumps are captured for all browser interactions
@@ -374,16 +381,23 @@ export class BrowserProvider {
         }
 
         if (conversationKey) {
+          const metaWindowId = (result._meta as any)?.windowId;
+          const contextWindowId = executionContext.windowId;
+          const argsWindowId = toolArgsWithContext.windowId;
           const resolvedResultBrowserId =
-            (result._meta && typeof (result._meta as any).windowId === 'string'
-              ? ((result._meta as any).windowId as string)
+            (typeof metaWindowId === 'string'
+              ? metaWindowId
+              : typeof metaWindowId === 'number'
+                ? String(metaWindowId)
+                : undefined) ??
+            (typeof contextWindowId === 'string'
+              ? contextWindowId
               : undefined) ??
-            (typeof executionContext.windowId === 'string'
-              ? executionContext.windowId
-              : undefined) ??
-            (typeof toolArgsWithContext.windowId === 'string'
-              ? toolArgsWithContext.windowId
-              : undefined);
+            (typeof argsWindowId === 'string'
+              ? argsWindowId
+              : typeof argsWindowId === 'number'
+                ? String(argsWindowId)
+                : undefined);
           if (resolvedResultBrowserId && resolvedResultBrowserId.trim().length > 0) {
             this.defaultBrowserIds.set(conversationKey, resolvedResultBrowserId.trim());
           }

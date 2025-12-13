@@ -5,6 +5,7 @@
 
 import * as os from 'os';
 import * as path from 'path';
+import { PathManager } from '../utils/path-manager';
 
 interface SystemDependencyDefinition {
   id: string;
@@ -16,11 +17,27 @@ interface SystemDependencyDefinition {
   fallbackPaths?: string[];
 }
 
+/**
+ * Get shell-compatible user data path.
+ * Returns the path for use in shell scripts (uses $HOME for portability).
+ */
+function getShellUserDataPath(): string {
+  const override = process.env.AGLIT_USER_DATA_PATH;
+  if (override) {
+    // If override starts with ~/, convert to $HOME for shell compatibility
+    if (override.startsWith('~/')) {
+      return '$HOME/' + override.slice(2);
+    }
+    return override;
+  }
+  return '$HOME/.aglit-ai';
+}
+
 const DEFAULT_BIN_CANDIDATES = [
   '/usr/local/bin',
   '/opt/podman/bin',
   '/opt/homebrew/bin',
-  path.join(os.homedir(), '.aglit-ai', 'bin'),
+  path.join(PathManager.getUserDataPath(), 'bin'),
   path.join(os.homedir(), '.local', 'bin'),
 ];
 
@@ -91,11 +108,10 @@ export const SYSTEM_DEPENDENCY_DEFINITIONS: SystemDependencyDefinition[] = [
     name: 'OpenAI Whisper',
     description: 'Speech-to-text transcription',
     checkCommand: `[ -f "${path.join(
-      os.homedir(),
-      '.aglit-ai',
+      PathManager.getUserDataPath(),
       'status',
       'whisper-installed.json'
-    )}" ] || [ -x "${path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'whisper', 'bin', 'python3')}" ]`,
+    )}" ] || [ -x "${path.join(PathManager.getUserDataPath(), 'python-venvs', 'whisper', 'bin', 'python3')}" ]`,
     installerScript: 'install-whisper.js',
     required: true,
   },
@@ -103,7 +119,7 @@ export const SYSTEM_DEPENDENCY_DEFINITIONS: SystemDependencyDefinition[] = [
     id: 'piper',
     name: 'Piper TTS',
     description: 'Text-to-speech voices for Speak tool',
-    checkCommand: `[ -f "${path.join(os.homedir(), '.aglit-ai', 'status', 'piper-tts-installed.json')}" ]`,
+    checkCommand: `[ -f "${path.join(PathManager.getUserDataPath(), 'status', 'piper-tts-installed.json')}" ]`,
     installerScript: 'setup-python-deps.js',
     required: true,
   },
@@ -183,7 +199,7 @@ else
 fi`;
     case 'whisper':
       return `section "Ensuring OpenAI Whisper"
-WHISPER_BIN="$HOME/.aglit-ai/python-venvs/whisper/bin/python3"
+WHISPER_BIN="${getShellUserDataPath()}/python-venvs/whisper/bin/python3"
 WHISPER_ARGS=("--model" "base")
 
 verify_whisper() {
@@ -212,7 +228,7 @@ fi`;
       return `section "Ensuring Piper TTS"
 if [[ -n "$PIPER_INSTALLER" && -f "$PIPER_INSTALLER" && -n "$NODE_BIN" ]]; then
   run_command "Installing Piper TTS environment" "$NODE_BIN" "$PIPER_INSTALLER" "--env" "piper-tts"
-  if [[ -x "$HOME/.aglit-ai/python-venvs/piper-tts/bin/python3" ]]; then
+  if [[ -x "${getShellUserDataPath()}/python-venvs/piper-tts/bin/python3" ]]; then
     success "Piper TTS environment ready"
   else
     warn "Piper installation may have failed. Run Settings → Dependencies → Piper."
@@ -301,7 +317,7 @@ function ensure_path() {
   mkdir -p "$target"
 }
 
-ensure_path "$HOME/.aglit-ai/logs"
+ensure_path "${getShellUserDataPath()}/logs"
 
 echo
 
