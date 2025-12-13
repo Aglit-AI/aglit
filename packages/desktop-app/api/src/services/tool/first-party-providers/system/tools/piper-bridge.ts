@@ -4,9 +4,15 @@ import * as os from 'os';
 import * as path from 'path';
 import { PathManager } from '../../../../../utils/path-manager';
 
-const VENV_DIR = path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'piper-tts');
-const VENV_PYTHON = path.join(VENV_DIR, 'bin', 'python3');
-const MODEL_DIR = path.join(VENV_DIR, 'models');
+function getVenvDir(): string {
+  return path.join(PathManager.getUserDataPath(), 'python-venvs', 'piper-tts');
+}
+function getVenvPython(): string {
+  return path.join(getVenvDir(), 'bin', 'python3');
+}
+function getModelDir(): string {
+  return path.join(getVenvDir(), 'models');
+}
 
 // Voice models available: https://huggingface.co/rhasspy/piper-voices
 export const AVAILABLE_VOICES: Record<string, string> = {
@@ -136,8 +142,8 @@ async function ensurePiperEnvironment(): Promise<void> {
   }
 
   // Check if environment already exists and is ready
-  if (fs.existsSync(VENV_PYTHON)) {
-    const checkResult = await runCommand(VENV_PYTHON, ['-c', 'import piper']);
+  if (fs.existsSync(getVenvPython())) {
+    const checkResult = await runCommand(getVenvPython(), ['-c', 'import piper']);
     if (checkResult.success) {
       return; // Environment is ready
     }
@@ -159,13 +165,13 @@ async function ensurePiperEnvironment(): Promise<void> {
       }
 
       // Create venv directory
-      fs.mkdirSync(VENV_DIR, { recursive: true });
+      fs.mkdirSync(getVenvDir(), { recursive: true });
 
       // Create virtual environment
       console.log('📦 Creating virtual environment...');
       const venvResult = await runCommand(
         pythonCommand.executable,
-        [...pythonCommand.prefixArgs, '-m', 'venv', VENV_DIR],
+        [...pythonCommand.prefixArgs, '-m', 'venv', getVenvDir()],
         120000
       );
       if (!venvResult.success) {
@@ -175,7 +181,7 @@ async function ensurePiperEnvironment(): Promise<void> {
       // Install piper-tts
       console.log('📥 Installing piper-tts (this may take a minute)...');
       const installResult = await runCommand(
-        VENV_PYTHON,
+        getVenvPython(),
         ['-m', 'pip', 'install', '--quiet', 'piper-tts'],
         180000
       );
@@ -185,7 +191,7 @@ async function ensurePiperEnvironment(): Promise<void> {
       }
 
       // Verify installation
-      const verifyResult = await runCommand(VENV_PYTHON, ['-c', 'import piper']);
+      const verifyResult = await runCommand(getVenvPython(), ['-c', 'import piper']);
       if (!verifyResult.success) {
         throw new Error(`Failed to verify piper installation: ${verifyResult.stderr}`);
       }
@@ -205,10 +211,10 @@ async function ensurePiperEnvironment(): Promise<void> {
 }
 
 async function downloadVoiceModel(modelName: string): Promise<void> {
-  fs.mkdirSync(MODEL_DIR, { recursive: true });
+  fs.mkdirSync(getModelDir(), { recursive: true });
 
-  const modelPath = path.join(MODEL_DIR, `${modelName}.onnx`);
-  const configPath = path.join(MODEL_DIR, `${modelName}.onnx.json`);
+  const modelPath = path.join(getModelDir(), `${modelName}.onnx`);
+  const configPath = path.join(getModelDir(), `${modelName}.onnx.json`);
 
   // Skip if already downloaded
   if (fs.existsSync(modelPath) && fs.existsSync(configPath)) {
@@ -326,7 +332,7 @@ export async function speak(options: SpeakOptions): Promise<{ outputPath: string
     // Download model if not already present
     await downloadVoiceModel(modelName);
 
-    const modelPath = path.join(MODEL_DIR, `${modelName}.onnx`);
+    const modelPath = path.join(getModelDir(), `${modelName}.onnx`);
 
     if (!fs.existsSync(modelPath)) {
       return { outputPath: '', error: `Model ${modelName} not found` };
@@ -346,7 +352,7 @@ export async function speak(options: SpeakOptions): Promise<{ outputPath: string
       '--length_scale', String(1.0 / speed)
     ];
 
-    const proc = spawn(VENV_PYTHON, piperArgs, {
+    const proc = spawn(getVenvPython(), piperArgs, {
       stdio: ['pipe', 'pipe', 'pipe']
     });
 

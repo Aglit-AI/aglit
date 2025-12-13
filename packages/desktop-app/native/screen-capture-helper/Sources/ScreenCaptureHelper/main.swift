@@ -285,6 +285,31 @@ final class ScreenCaptureHelper {
     private let encoder = JSONEncoder()
     private var streamSessions: [String: StreamSession] = [:]
     private let streamSessionsQueue = DispatchQueue(label: "ai.aglit.screen-capture-helper.stream-sessions", attributes: .concurrent)
+    private var cachedContent: SCShareableContent?
+    private var contentCacheTime: Date?
+    private let contentCacheTTL: TimeInterval = 5.0 // Cache for 5 seconds
+
+    /// Get shareable content with caching to avoid repeated slow enumeration
+    private func getShareableContent() async throws -> SCShareableContent {
+        if let cached = cachedContent,
+           let cacheTime = contentCacheTime,
+           Date().timeIntervalSince(cacheTime) < contentCacheTTL {
+            return cached
+        }
+        let content = try await SCShareableContent.current
+        cachedContent = content
+        contentCacheTime = Date()
+        return content
+    }
+
+    /// Pre-warm the content cache at startup
+    func warmup() async {
+        do {
+            _ = try await getShareableContent()
+        } catch {
+            // Ignore warmup errors - will retry on first capture
+        }
+    }
 
     private func streamSession(for key: String) -> StreamSession? {
         streamSessionsQueue.sync {
@@ -366,14 +391,14 @@ final class ScreenCaptureHelper {
                 throw HelperError.invalidCommand("sessionKey is required when keepAlive is enabled")
             }
             let session = try await getOrCreateStreamSession(key: sessionKey, command: command)
-            let timeout = command.timeoutMs ?? 6000
+            let timeout = command.timeoutMs ?? 2000 // Reduced default from 6000ms
             return try await session.nextFrame(timeoutMs: timeout)
         }
         return try await singleFrameCapture(command: command)
     }
 
     private func singleFrameCapture(command: CaptureCommand) async throws -> CapturePayload {
-        let content = try await SCShareableContent.current
+        let content = try await getShareableContent()
         let configuration = SCStreamConfiguration()
         configuration.capturesAudio = false
         configuration.width = command.width ?? 1280
@@ -383,7 +408,7 @@ final class ScreenCaptureHelper {
 
         let filter = try buildContentFilter(command: command, content: content)
 
-        let timeoutMs = max(500, command.timeoutMs ?? 6000)
+        let timeoutMs = max(500, command.timeoutMs ?? 2000) // Reduced default from 6000ms
         let collector = FrameCollector(timeoutMs: timeoutMs)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: nil)
         try stream.addStreamOutput(collector, type: .screen, sampleHandlerQueue: DispatchQueue.global())
@@ -411,7 +436,7 @@ final class ScreenCaptureHelper {
     }
 
     private func createStreamSession(key: String, command: CaptureCommand) async throws -> StreamSession {
-        let content = try await SCShareableContent.current
+        let content = try await getShareableContent()
         let configuration = SCStreamConfiguration()
         configuration.capturesAudio = false
         configuration.width = command.width ?? 1280
@@ -490,6 +515,8 @@ struct ScreenCaptureHelperMain {
             _ = NSApplication.shared
             NSApp?.setActivationPolicy(.prohibited)
             let helper = ScreenCaptureHelper()
+            // Pre-warm content cache in background to speed up first capture
+            Task { await helper.warmup() }
             await helper.run()
         } else {
             let errorMessage = "ScreenCaptureKit requires macOS 13 or newer."

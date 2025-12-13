@@ -3406,6 +3406,9 @@ This README is generated once per session and provides guidance for analyzing te
     const agentId = session.agentId?.trim();
     const sessionId = session.sessionId?.trim();
     if (!agentId || !sessionId) {
+      console.warn(
+        `⚠️ [TerminalService] getTerminalStreamContext returning null - missing context: agentId=${agentId || 'MISSING'}, sessionId=${sessionId || 'MISSING'}, windowId=${session.windowId}`
+      );
       return null;
     }
 

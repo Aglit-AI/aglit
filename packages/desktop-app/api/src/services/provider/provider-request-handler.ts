@@ -124,6 +124,39 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     }
   };
 
+  const getSystemDefaultVisionProvider = async (): Promise<Provider | null> => {
+    if (!systemSettingsService) {
+      return null;
+    }
+    try {
+      const settings = await systemSettingsService.getSettings();
+      return normalizeProvider(settings.providerSettings?.visionProvider ?? undefined) ?? null;
+    } catch (error) {
+      console.warn(
+        '⚠️ [ProviderInvocationRouter] Failed to load system default vision provider:',
+        error instanceof Error ? error.message : error
+      );
+      return null;
+    }
+  };
+
+  const getSystemDefaultVisionModel = async (): Promise<string | null> => {
+    if (!systemSettingsService) {
+      return null;
+    }
+    try {
+      const settings = await systemSettingsService.getSettings();
+      const model = settings.providerSettings?.visionModel;
+      return typeof model === 'string' && model.length > 0 ? model : null;
+    } catch (error) {
+      console.warn(
+        '⚠️ [ProviderInvocationRouter] Failed to load system default vision model:',
+        error instanceof Error ? error.message : error
+      );
+      return null;
+    }
+  };
+
   const broadcastQueueState = async (agentId: string, sessionId: string) => {
     try {
       const items = await sessionTodoService.list(agentId, sessionId);
@@ -228,7 +261,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     try {
       const agentConfig = await agentManagementService.getAgent(agentId).catch(() => null);
 
-      // Provider precedence: agentConfig.provider > systemDefaultProvider > 'claude'
+      // Provider precedence: agentConfig.provider > systemDefaultProvider > error
       // We deliberately ignore session-config.json provider because it contains stale values
       // from when the session was initialized. The source of truth is always:
       // 1. Agent-level config (for agent-specific provider overrides)
@@ -237,6 +270,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       const providerFromConfig =
         normalizeProvider(agentConfig?.providerSettings?.chatProvider) ?? systemDefaultProvider;
+
+      if (!providerFromConfig) {
+        verboseLog(`❌ [ChatQueue] No provider configured for agent ${agentId}`);
+        await sessionTodoService.updateStatus(agentId, sessionId, claimed.id, 'cancelled');
+        queueProcessingSessions.delete(queueKey);
+        return;
+      }
 
       // Model precedence: agentConfig.model > systemDefaultModel
       // We deliberately ignore session-config.json model because it may contain stale values
@@ -325,6 +365,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         streamId,
         suppressUserMessageLog,
         reconnect,
+        isRecoverySession,
       } = req.body ?? {};
 
       const queuedMessageId =
@@ -365,14 +406,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (handled) {
           return;
         }
-      } else if (!provider || !query) {
-        verboseLog('❌ [ProviderInvocationRouter] Missing or invalid provider, or missing query');
-        verboseLog('   Raw provider:', rawProvider);
+      } else if (!query) {
+        verboseLog('❌ [ProviderInvocationRouter] Missing query');
         // Send error as SSE event
         res.write(
           `data: ${JSON.stringify({
             type: 'error',
-            error: 'Valid provider (claude/anthropic or codex/openai) and query are required',
+            error: 'Query is required',
           })}\n\n`
         );
         res.end();
@@ -441,31 +481,78 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
 
-      // Provider/Model Precedence:
+      // Provider/Model Precedence: agent config > system settings > error
       const agentProvider = agentConfig?.providerSettings?.chatProvider as Provider | undefined;
       const agentModel = agentConfig?.providerSettings?.chatModel;
       const systemDefaultModel = await getSystemDefaultModel();
+      const systemDefaultProvider = await getSystemDefaultProvider();
 
-      const effectiveProviderForAgent = (provider ||
-        agentConfig?.providerSettings?.chatProvider) as Provider | undefined;
-      const effectiveModelForAgent: string | null =
-        model || agentModel || systemDefaultModel || null;
-
-      if (!agentModel && !model && systemDefaultModel) {
+      let effectiveProviderForAgent: Provider;
+      if (rawProvider) {
+        effectiveProviderForAgent = rawProvider;
+        if (agentProvider && rawProvider !== agentProvider) {
+          verboseLog(
+            `🔄 [ProviderInvocationRouter] Using requested provider: ${rawProvider} (overrides agent config: ${agentProvider})`
+          );
+        }
+      } else if (agentProvider) {
+        effectiveProviderForAgent = normalizeProvider(agentProvider) as Provider;
+        verboseLog(`ℹ️ [ProviderInvocationRouter] Using agent provider: ${effectiveProviderForAgent}`);
+      } else if (systemDefaultProvider) {
+        effectiveProviderForAgent = systemDefaultProvider;
         verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Using system default model for agent ${agentId}: ${systemDefaultModel}`
+          `ℹ️ [ProviderInvocationRouter] Using system default provider: ${systemDefaultProvider}`
         );
+      } else {
+        const errorMsg = 'No provider configured. Please configure a provider in agent settings or system settings.';
+        verboseLog(`❌ [ProviderInvocationRouter] ${errorMsg}`);
+        res.write(`data: ${JSON.stringify({ type: 'error', error: errorMsg })}\n\n`);
+        res.end();
+        return;
       }
 
-      if (agentProvider && provider && agentProvider !== provider) {
-        verboseLog(
-          `🔄 [ProviderInvocationRouter] Agent ${agentId} configured to use provider: ${agentProvider}, but using requested provider: ${provider} (CLI/API takes precedence)`
-        );
+      let effectiveModelForAgent: string | null = null;
+      if (model) {
+        effectiveModelForAgent = model;
+        if (agentModel && model !== agentModel) {
+          verboseLog(
+            `🔄 [ProviderInvocationRouter] Using requested model: ${model} (overrides agent config: ${agentModel})`
+          );
+        }
+      } else if (agentModel) {
+        effectiveModelForAgent = agentModel;
+        verboseLog(`ℹ️ [ProviderInvocationRouter] Using agent model: ${agentModel}`);
+      } else if (systemDefaultModel) {
+        effectiveModelForAgent = systemDefaultModel;
+        verboseLog(`ℹ️ [ProviderInvocationRouter] Using system default model: ${systemDefaultModel}`);
       }
-      if (agentModel && model && agentModel !== model) {
-        verboseLog(
-          `🔄 [ProviderInvocationRouter] Agent ${agentId} configured to use model: ${agentModel}, but using requested model: ${model} (CLI/API takes precedence)`
-        );
+
+      // Vision Provider/Model Resolution (same precedence as chat)
+      const agentVisionProvider = agentConfig?.providerSettings?.visionProvider as Provider | undefined;
+      const agentVisionModel = agentConfig?.providerSettings?.visionModel;
+      const systemDefaultVisionModel = await getSystemDefaultVisionModel();
+      const systemDefaultVisionProvider = await getSystemDefaultVisionProvider();
+
+      let effectiveVisionProvider: Provider | null = null;
+      if (agentVisionProvider) {
+        effectiveVisionProvider = normalizeProvider(agentVisionProvider) as Provider;
+        verboseLog(`ℹ️ [ProviderInvocationRouter] Using agent vision provider: ${effectiveVisionProvider}`);
+      } else if (systemDefaultVisionProvider) {
+        effectiveVisionProvider = systemDefaultVisionProvider;
+        verboseLog(`ℹ️ [ProviderInvocationRouter] Using system default vision provider: ${systemDefaultVisionProvider}`);
+      } else {
+        // Fall back to chat provider if no vision provider configured
+        effectiveVisionProvider = effectiveProviderForAgent;
+        verboseLog(`ℹ️ [ProviderInvocationRouter] Using chat provider for vision: ${effectiveProviderForAgent}`);
+      }
+
+      let effectiveVisionModel: string | null = null;
+      if (agentVisionModel) {
+        effectiveVisionModel = agentVisionModel;
+        verboseLog(`ℹ️ [ProviderInvocationRouter] Using agent vision model: ${agentVisionModel}`);
+      } else if (systemDefaultVisionModel) {
+        effectiveVisionModel = systemDefaultVisionModel;
+        verboseLog(`ℹ️ [ProviderInvocationRouter] Using system default vision model: ${systemDefaultVisionModel}`);
       }
 
       const toolCatalogSection = await chatContextBuilder.buildToolCatalogSection(agentConfig);
@@ -533,6 +620,47 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
+      // Write or update session-config.json with the resolved provider settings
+      // This ensures the UI displays the correct provider that was actually used
+      try {
+        let existingConfig: Record<string, any> = {};
+        if (fs.existsSync(sessionConfigPath)) {
+          try {
+            const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
+            existingConfig = JSON.parse(rawConfig);
+          } catch (parseError) {
+            console.warn('⚠️ [ProviderInvocationRouter] Failed to parse existing session-config.json, will overwrite:', parseError);
+          }
+        }
+
+        const now = new Date().toISOString();
+        const updatedConfig: Record<string, any> = {
+          ...existingConfig,
+          providerSettings: {
+            chatProvider: effectiveProviderForAgent,
+            chatModel: effectiveModelForAgent,
+            visionProvider: effectiveVisionProvider,
+            visionModel: effectiveVisionModel,
+          },
+          updatedAt: now,
+          // Preserve createdAt if it exists, otherwise set it now
+          createdAt: existingConfig.createdAt || now,
+        };
+
+        // Preserve other fields like context, autoApproveTools, etc.
+        if (sessionContextValue !== undefined) {
+          updatedConfig.context = sessionContextValue;
+        }
+        if (sessionAutoApproveTools !== undefined) {
+          updatedConfig.autoApproveTools = sessionAutoApproveTools;
+        }
+
+        fs.writeFileSync(sessionConfigPath, JSON.stringify(updatedConfig, null, 2), 'utf-8');
+        console.log(`✅ [ProviderInvocationRouter] Updated session-config.json with chat=${effectiveProviderForAgent}/${effectiveModelForAgent ?? 'not recorded'}, vision=${effectiveVisionProvider}/${effectiveVisionModel ?? 'not recorded'}`);
+      } catch (writeError) {
+        console.warn('⚠️ [ProviderInvocationRouter] Failed to write session-config.json:', writeError);
+      }
+
       // Cache autoApproveTools status for fast lookups during tool approval checks
       if (sessionAutoApproveTools !== undefined) {
         setSessionAutoApproveTools(actualSessionId, sessionAutoApproveTools);
@@ -570,7 +698,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       // Clear finalized flag when processing a follow-up message
       // This allows the session to properly finalize the new response
-      if (hasConversationHistory) {
+      // IMPORTANT: Don't clear if this is a recovery session, as that would reset the restart counter
+      if (hasConversationHistory && !isRecoverySession) {
         clearFinalizedFlag(actualSessionId);
         verboseLog(
           `🔄 [ProviderInvocationRouter] Cleared finalized flag for follow-up on session ${actualSessionId}`
@@ -1152,7 +1281,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 });
               }
 
-              if (!success && !providerEventPayload) {
+              // Only show error if:
+              // 1. Process failed (!success)
+              // 2. No provider event payload (adapter didn't provide specific error)
+              // 3. NOT a user-initiated termination (exit code 143 = SIGTERM from stop button)
+              const isUserInitiatedStop = code === 143; // SIGTERM (128 + 15)
+              if (!success && !providerEventPayload && !isUserInitiatedStop) {
                 const providerLabel =
                   adapter.displayName || effectiveProviderForAgent?.toString() || 'Provider';
                 const fallbackMessage =
@@ -1173,6 +1307,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 const providerEvent = {
                   type: providerEventPayload.type,
                   provider: effectiveProviderForAgent,
+                  model: model ?? undefined,
                   message: providerEventPayload.message,
                   details: providerEventPayload.details,
                   sessionId: actualSessionId,

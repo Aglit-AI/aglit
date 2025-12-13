@@ -1,0 +1,428 @@
+# =============================================================================
+# SOURCE FILE - Edit this file directly
+# =============================================================================
+# Browser Tools - Input/Output Schemas
+# Provider: p1_browser
+#
+# This file defines input/output schemas for browser automation tools.
+# Changes here are used to generate: packages/types/src/generated/tool-schemas.ts
+#
+# To regenerate after editing: node scripts/sync-tool-interface.js
+# =============================================================================
+
+p1_browser_navigate:
+  displayName: Navigate Browser
+  inputSchema:
+    type: object
+    properties:
+      url:
+        type: string
+        description: The URL to navigate to
+      windowId:
+        type: string
+        description: Browser instance ID (creates new if omitted)
+      browserType:
+        type: string
+        enum: [chrome, safari, firefox, edge]
+        description: Browser to use (default chrome)
+      displayNumber:
+        type: number
+        description: Which display to open browser on (0 = primary)
+      initialCookies:
+        type: array
+        description: Cookies to pre-load before navigation
+    required: [url]
+  outputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser session ID for subsequent operations
+      url:
+        type: string
+        description: Current page URL
+      title:
+        type: string
+        description: Page title
+      capturePath:
+        type: string
+        description: Directory with capture files
+      screenshotPath:
+        type: string
+        description: Path to screenshot
+      traceZipPath:
+        type: string
+        description: Playwright trace ZIP (network, DOM, actions)
+      consoleLogsPath:
+        type: string
+        description: Browser console JSON
+    required: [windowId, url]
+
+p1_browser_navigate_with_network_logs:
+  displayName: Navigate with Network Logs
+  inputSchema:
+    type: object
+    properties:
+      url:
+        type: string
+        description: The URL to navigate to
+      windowId:
+        type: string
+        description: Browser instance ID
+    required: [url]
+  outputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser session ID
+      url:
+        type: string
+        description: Current page URL
+      networkLogsPath:
+        type: string
+        description: Path to network log file
+    required: [windowId, url]
+
+p1_browser_execute_javascript:
+  displayName: Execute JavaScript
+  inputSchema:
+    type: object
+    properties:
+      code:
+        type: string
+        description: JavaScript code to execute in the browser context
+      windowId:
+        type: string
+        description: Browser instance ID
+      reason:
+        type: string
+        description: Brief explanation of why you are executing this JavaScript
+      timeout:
+        type: number
+        description: Execution timeout in milliseconds (1000-60000)
+    required: [code, windowId]
+  outputSchema:
+    type: object
+    properties:
+      result:
+        description: Return value from script
+      consoleOutput:
+        type: array
+        items:
+          type: string
+        description: Console output during execution
+      error:
+        type: string
+        description: Error message if execution failed
+    required: [result]
+
+p1_browser_list_tabs:
+  displayName: List Tabs
+  inputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser instance ID
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      tabs:
+        type: array
+        items:
+          type: object
+          properties:
+            index:
+              type: integer
+            title:
+              type: string
+            url:
+              type: string
+            active:
+              type: boolean
+        description: List of open tabs
+      activeTabIndex:
+        type: integer
+        description: Index of the currently active tab
+    required: [tabs]
+
+p1_browser_open_tab:
+  displayName: Open Tab
+  inputSchema:
+    type: object
+    properties:
+      url:
+        type: string
+        description: URL to open in the new tab
+      windowId:
+        type: string
+        description: Browser instance ID
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser session ID
+      tabIndex:
+        type: integer
+        description: Index of the new tab
+      url:
+        type: string
+        description: URL of the new tab
+    required: [windowId, tabIndex]
+
+p1_browser_close_tab:
+  displayName: Close Tab
+  inputSchema:
+    type: object
+    properties:
+      tabIndex:
+        type: number
+        description: Tab index to close (0-based)
+      windowId:
+        type: string
+        description: Browser instance ID
+    required: [tabIndex]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the tab was closed successfully
+      remainingTabs:
+        type: integer
+        description: Number of remaining tabs
+    required: [success]
+
+p1_browser_switch_tab:
+  displayName: Switch Tab
+  inputSchema:
+    type: object
+    properties:
+      tabIndex:
+        type: number
+        description: Tab index to switch to (0-based)
+      windowId:
+        type: string
+        description: Browser instance ID
+    required: [tabIndex]
+  outputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser session ID
+      activeTabIndex:
+        type: integer
+        description: Index of the now-active tab
+      url:
+        type: string
+        description: URL of the active tab
+      title:
+        type: string
+        description: Title of the active tab
+    required: [windowId, activeTabIndex]
+
+p1_browser_list_browsers:
+  displayName: List Browsers
+  inputSchema:
+    type: object
+    properties: {}
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      browsers:
+        type: array
+        items:
+          type: object
+          properties:
+            windowId:
+              type: string
+            url:
+              type: string
+            title:
+              type: string
+            browserType:
+              type: string
+        description: List of open browser sessions
+      count:
+        type: integer
+        description: Number of open browsers
+    required: [browsers]
+
+p1_browser_view_logs:
+  displayName: View Logs
+  inputSchema:
+    type: object
+    properties:
+      sessionId:
+        type: string
+        description: Browser session to inspect
+      levels:
+        type: array
+        items:
+          type: string
+        description: Console levels to include (error, warn, info)
+      page:
+        type: number
+        description: Page number (1-indexed)
+      pageSize:
+        type: number
+        description: Number of log entries per page
+      search:
+        type: string
+        description: Case-insensitive search term
+      forceOpenConsole:
+        type: boolean
+        description: Toggle developer console before streaming
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      logs:
+        type: array
+        items:
+          type: object
+          properties:
+            level:
+              type: string
+            message:
+              type: string
+            timestamp:
+              type: string
+        description: Console log entries
+      totalCount:
+        type: integer
+        description: Total number of log entries
+      page:
+        type: integer
+        description: Current page number
+    required: [logs]
+
+p1_browser_open_electron:
+  displayName: Open Electron
+  inputSchema:
+    type: object
+    properties:
+      mainEntryPath:
+        type: string
+        description: Path to the Electron main bundle
+      windowId:
+        type: string
+        description: Session identifier
+      enableStream:
+        type: boolean
+        description: Start a live browser stream
+      showDebugger:
+        type: boolean
+        description: Open developer tools
+    required: [mainEntryPath]
+  outputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Electron session ID
+      streamId:
+        type: string
+        description: Live stream ID (if enabled)
+      pid:
+        type: integer
+        description: Electron process ID
+    required: [windowId]
+
+p1_browser_electron_logs:
+  displayName: Electron Logs
+  inputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Electron session ID
+      stream:
+        type: string
+        enum: [stdout, stderr, both]
+        description: Which log stream to include
+      limit:
+        type: number
+        description: Maximum log entries (1-500)
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      logs:
+        type: array
+        items:
+          type: object
+          properties:
+            stream:
+              type: string
+            message:
+              type: string
+            timestamp:
+              type: string
+        description: Electron main process logs
+      count:
+        type: integer
+        description: Number of log entries
+    required: [logs]
+
+p1_browser_download_file:
+  displayName: Download File
+  inputSchema:
+    type: object
+    properties:
+      url:
+        type: string
+        description: URL to download
+      windowId:
+        type: string
+        description: Browser window ID
+      file_name:
+        type: string
+        description: Optional filename hint
+      reason:
+        type: string
+        description: Reason for the download
+    required: [url, windowId]
+  outputSchema:
+    type: object
+    properties:
+      streamId:
+        type: string
+        description: Download stream ID for progress monitoring
+      filePath:
+        type: string
+        description: Path where file will be saved
+    required: [streamId]
+
+p1_browser_check_download_progress:
+  displayName: Check Download Progress
+  inputSchema:
+    type: object
+    properties:
+      streamId:
+        type: string
+        description: Download stream ID from download_file
+    required: [streamId]
+  outputSchema:
+    type: object
+    properties:
+      status:
+        type: string
+        enum: [pending, downloading, completed, failed]
+        description: Download status
+      progress:
+        type: number
+        description: Download progress (0-100)
+      filePath:
+        type: string
+        description: Final file path (when completed)
+      error:
+        type: string
+        description: Error message (if failed)
+    required: [status]

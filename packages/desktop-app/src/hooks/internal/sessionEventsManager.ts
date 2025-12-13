@@ -637,14 +637,111 @@ class SessionEventsManager {
 
     // Track tool execution results in Google Analytics
     if (normalizedType === 'tool_complete' || normalizedType === 'tool_error') {
+      const eventData = (event as Record<string, unknown>).data as Record<string, unknown> | undefined;
       const toolName =
         ((event as Record<string, unknown>).toolName as string | undefined) ||
-        (((event as Record<string, unknown>).data as Record<string, unknown> | undefined)
-          ?.toolName as string | undefined);
+        (eventData?.toolName as string | undefined);
       if (toolName) {
         const isError =
           normalizedType === 'tool_error' || (event as Record<string, unknown>).isError === true;
-        analyticsService.trackToolExecution(toolName, !isError);
+        const provider = (event as Record<string, unknown>).provider as string | undefined;
+        const model = (event as Record<string, unknown>).model as string | undefined;
+        const metadata = eventData?.metadata as Record<string, unknown> | undefined;
+        const durationMs = metadata?.durationMs as number | undefined;
+        const agentId = (metadata?.agentId as string | undefined) || store.agentId;
+        const errorMessage = (eventData?.error as string | undefined) ||
+          (eventData?.errorText as string | undefined);
+
+        analyticsService.trackToolExecution(toolName, !isError, {
+          provider,
+          model,
+          durationMs,
+          agentId,
+          isError,
+          errorMessage,
+        });
+      }
+    }
+
+    // Track provider errors in Google Analytics
+    if (normalizedType && PROVIDER_ERROR_EVENT_TYPES.has(normalizedType)) {
+      const provider = (event as Record<string, unknown>).provider as string | undefined;
+      const model = (event as Record<string, unknown>).model as string | undefined;
+      const agentId = (event as Record<string, unknown>).agentId as string | undefined;
+      const message = getEventErrorMessage(event);
+
+      // Calculate session duration and message count from stored events
+      const sessionStartTime = store.events.length > 0
+        ? (store.events[0] as Record<string, unknown>).timestamp as number | undefined
+        : undefined;
+      const sessionDurationMs = sessionStartTime ? Date.now() - sessionStartTime : undefined;
+      const messageCount = store.events.filter(
+        e => (e as Record<string, unknown>).type === 'message_added'
+      ).length;
+
+      if (provider) {
+        analyticsService.trackProviderError(provider, normalizedType, {
+          message: message ?? undefined,
+          model,
+          agentId,
+          sessionDurationMs,
+          messageCount,
+        });
+      }
+    }
+
+    // Track session lifecycle events
+    if (normalizedType === 'session_stop' || normalizedType === 'stopped' ||
+        normalizedType === 'session_end' || normalizedType === 'ended') {
+      const provider = (event as Record<string, unknown>).provider as string | undefined;
+      const model = (event as Record<string, unknown>).model as string | undefined;
+      const sessionStartTime = store.events.length > 0
+        ? (store.events[0] as Record<string, unknown>).timestamp as number | undefined
+        : undefined;
+      const durationMs = sessionStartTime ? Date.now() - sessionStartTime : undefined;
+      const messageCount = store.events.filter(
+        e => (e as Record<string, unknown>).type === 'message_added'
+      ).length;
+      const toolCount = store.events.filter(
+        e => {
+          const type = (e as Record<string, unknown>).type;
+          return type === 'tool_complete' || type === 'tool_error';
+        }
+      ).length;
+
+      // Determine if session ended successfully (no fatal errors)
+      const hasError = store.events.some(e => PROVIDER_ERROR_EVENT_TYPES.has(
+        ((e as Record<string, unknown>).type as string) ?? ''
+      ));
+
+      analyticsService.trackSession('session_end', {
+        provider,
+        model,
+        agentId: store.agentId,
+        sessionId,
+        durationMs,
+        messageCount,
+        toolCount,
+        success: !hasError,
+      });
+    }
+
+    // Track messages
+    if (normalizedType === 'message_added') {
+      const message = (event as Record<string, unknown>).message as Record<string, unknown> | undefined;
+      const role = message?.role as 'user' | 'assistant' | undefined;
+      const content = message?.content as string | undefined;
+      const provider = (event as Record<string, unknown>).provider as string | undefined;
+      const model = (event as Record<string, unknown>).model as string | undefined;
+
+      if (role) {
+        analyticsService.trackMessage({
+          role,
+          provider,
+          model,
+          agentId: store.agentId,
+          messageLength: content?.length,
+        });
       }
     }
 

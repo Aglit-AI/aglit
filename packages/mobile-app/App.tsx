@@ -40,6 +40,7 @@ import {
   type CreateUserWithOAuthRequest,
   HOME_PAGE_COPY,
   type Provider,
+  type ProviderModelInfo,
   type RootAgentContextId,
   buildRootAgentSession,
   formatDesktopUnreachableError,
@@ -832,10 +833,16 @@ export default function App(): JSX.Element {
   const [agentsPage, setAgentsPage] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Provider API settings state
+  // Provider API settings state (chat and vision)
   const [selectedProvider, setSelectedProvider] = useState<Provider | null>(null);
   const [modelName, setModelName] = useState<string>('');
   const [showProviderDropdown, setShowProviderDropdown] = useState(false);
+  const [showModelDropdown, setShowModelDropdown] = useState(false);
+  const [visionProvider, setVisionProvider] = useState<Provider | null>(null);
+  const [visionModelName, setVisionModelName] = useState<string>('');
+  const [showVisionProviderDropdown, setShowVisionProviderDropdown] = useState(false);
+  const [showVisionModelDropdown, setShowVisionModelDropdown] = useState(false);
+  const [providerModels, setProviderModels] = useState<Record<Provider, ProviderModelInfo[]>>({} as Record<Provider, ProviderModelInfo[]>);
   const [providerSettingsLoading, setProviderSettingsLoading] = useState(false);
   const [providerSettingsError, setProviderSettingsError] = useState<string | null>(null);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
@@ -921,11 +928,13 @@ export default function App(): JSX.Element {
     );
   }, [loaderGridPatternId, windowHeight, windowWidth, loaderProgress]);
 
-  // Load provider settings from desktop API
+  // Load provider settings and models from desktop API
   const loadProviderSettings = useCallback(async () => {
     if (!hasSession) {
       setSelectedProvider(null);
       setModelName('');
+      setVisionProvider(null);
+      setVisionModelName('');
       return;
     }
 
@@ -939,26 +948,40 @@ export default function App(): JSX.Element {
         return;
       }
 
-      const response = await fetch(`${API_BASE_URL}/users/me/provider-settings`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-      });
+      const headers = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      };
 
-      if (!response.ok) {
-        if (response.status === 404 || response.status >= 500) {
+      // Fetch settings and models in parallel
+      const [settingsResponse, modelsResponse] = await Promise.all([
+        fetch(`${API_BASE_URL}/users/me/provider-settings`, { method: 'GET', headers }),
+        fetch(`${API_BASE_URL}/users/me/provider-models`, { method: 'GET', headers }),
+      ]);
+
+      if (!settingsResponse.ok) {
+        if (settingsResponse.status === 404 || settingsResponse.status >= 500) {
           setProviderSettingsError('Desktop app not reachable');
           return;
         }
-        throw new Error(`HTTP ${response.status}`);
+        throw new Error(`HTTP ${settingsResponse.status}`);
       }
 
-      const data = await response.json();
-      if (data.success) {
-        setSelectedProvider(data.provider || null);
-        setModelName(data.model || '');
+      const settingsData = await settingsResponse.json();
+      if (settingsData.success && settingsData.providerSettings) {
+        const ps = settingsData.providerSettings;
+        setSelectedProvider(ps.chatProvider || null);
+        setModelName(ps.chatModel || '');
+        setVisionProvider(ps.visionProvider || null);
+        setVisionModelName(ps.visionModel || '');
+      }
+
+      // Load models if available
+      if (modelsResponse.ok) {
+        const modelsData = await modelsResponse.json();
+        if (modelsData.success && modelsData.models) {
+          setProviderModels(modelsData.models);
+        }
       }
     } catch (error) {
       console.warn('Failed to load provider settings:', error);
@@ -969,34 +992,51 @@ export default function App(): JSX.Element {
   }, [hasSession]);
 
   // Save provider settings to desktop API
-  const saveProviderSettings = useCallback(async (provider: Provider | null, model: string) => {
-    try {
-      const token = accessTokenRef.current;
-      if (!token) {
+  const saveProviderSettings = useCallback(
+    async (settings: {
+      chatProvider?: Provider | null;
+      chatModel?: string;
+      visionProvider?: Provider | null;
+      visionModel?: string;
+    }) => {
+      try {
+        const token = accessTokenRef.current;
+        if (!token) {
+          return false;
+        }
+
+        // Build providerSettings with current state merged with updates
+        const providerSettings = {
+          chatProvider: settings.chatProvider !== undefined ? settings.chatProvider : selectedProvider,
+          chatModel: settings.chatModel !== undefined ? settings.chatModel : modelName,
+          visionProvider:
+            settings.visionProvider !== undefined ? settings.visionProvider : visionProvider,
+          visionModel: settings.visionModel !== undefined ? settings.visionModel : visionModelName,
+        };
+
+        const response = await fetch(`${API_BASE_URL}/users/me/provider-settings`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ providerSettings }),
+        });
+
+        if (!response.ok) {
+          console.warn('Failed to save provider settings:', response.status);
+          return false;
+        }
+
+        const data = await response.json();
+        return data.success === true;
+      } catch (error) {
+        console.warn('Failed to save provider settings:', error);
         return false;
       }
-
-      const response = await fetch(`${API_BASE_URL}/users/me/provider-settings`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ provider, model }),
-      });
-
-      if (!response.ok) {
-        console.warn('Failed to save provider settings:', response.status);
-        return false;
-      }
-
-      const data = await response.json();
-      return data.success === true;
-    } catch (error) {
-      console.warn('Failed to save provider settings:', error);
-      return false;
-    }
-  }, []);
+    },
+    [selectedProvider, modelName, visionProvider, visionModelName]
+  );
 
   // Load provider settings when account drawer opens
   useEffect(() => {
@@ -1214,23 +1254,51 @@ export default function App(): JSX.Element {
     };
   }, [handleDeepLink]);
 
+  // Chat provider handlers
   const handleProviderSelect = useCallback(
     async (provider: Provider) => {
       setSelectedProvider(provider);
       setShowProviderDropdown(false);
-      await saveProviderSettings(provider, modelName);
+      setModelName(''); // Clear model when provider changes
+      await saveProviderSettings({ chatProvider: provider, chatModel: '' });
     },
-    [modelName, saveProviderSettings]
+    [saveProviderSettings]
   );
 
-  const handleModelNameChange = useCallback((value: string) => {
-    setModelName(value);
-    // Save will happen on blur
-  }, []);
+  const handleModelSelect = useCallback(
+    async (modelId: string) => {
+      setModelName(modelId);
+      setShowModelDropdown(false);
+      await saveProviderSettings({ chatModel: modelId });
+    },
+    [saveProviderSettings]
+  );
 
-  const handleModelNameBlur = useCallback(async () => {
-    await saveProviderSettings(selectedProvider, modelName);
-  }, [selectedProvider, modelName, saveProviderSettings]);
+  // Vision provider handlers
+  const handleVisionProviderSelect = useCallback(
+    async (provider: Provider) => {
+      setVisionProvider(provider);
+      setShowVisionProviderDropdown(false);
+      setVisionModelName(''); // Clear model when provider changes
+      await saveProviderSettings({ visionProvider: provider, visionModel: '' });
+    },
+    [saveProviderSettings]
+  );
+
+  const handleVisionModelSelect = useCallback(
+    async (modelId: string) => {
+      setVisionModelName(modelId);
+      setShowVisionModelDropdown(false);
+      await saveProviderSettings({ visionModel: modelId });
+    },
+    [saveProviderSettings]
+  );
+
+  // Get models for selected providers
+  const chatModels = selectedProvider ? providerModels[selectedProvider] || [] : [];
+  const visionModels = visionProvider
+    ? (providerModels[visionProvider] || []).filter(m => m.supportsVision)
+    : [];
 
   const renderAccountDrawer = () => {
     const isTabletDevice = isTablet();
@@ -1254,13 +1322,24 @@ export default function App(): JSX.Element {
               <X size={22} color="#94a3b8" strokeWidth={2.2} />
             </TouchableOpacity>
           </View>
-          <View style={styles.accountDrawerContent}>
+          <ScrollView
+            style={styles.accountDrawerScrollView}
+            contentContainerStyle={styles.accountDrawerScrollContent}
+            showsVerticalScrollIndicator={false}
+          >
             <View style={styles.drawerAccountCard}>
-              <View style={styles.userBadge}>
-                <UserCircle2 size={32} color="#38bdf8" strokeWidth={2.2} />
-                <View style={styles.userBadgeText}>
-                  <Text style={styles.userBadgeLabel}>{userEmail || 'Signed in with Google'}</Text>
+              <View style={styles.userBadgeRow}>
+                <View style={styles.userBadge}>
+                  <UserCircle2 size={28} color="#38bdf8" strokeWidth={2.2} />
+                  <View style={styles.userBadgeText}>
+                    <Text style={styles.userBadgeLabel} numberOfLines={1}>
+                      {userEmail || 'Signed in with Google'}
+                    </Text>
+                  </View>
                 </View>
+                <TouchableOpacity style={styles.signOutButtonCompact} onPress={handleAccountSignOut}>
+                  <LogOut size={16} color="#f87171" strokeWidth={2.2} />
+                </TouchableOpacity>
               </View>
 
               {/* Provider API Settings */}
@@ -1273,7 +1352,7 @@ export default function App(): JSX.Element {
                   )}
                 </View>
                 <Text style={styles.providerSettingsDescription}>
-                  Configure your preferred AI provider and model for remote sessions.
+                  Configure your preferred AI providers for chat and vision capabilities.
                 </Text>
 
                 {/* Error message when desktop is unreachable */}
@@ -1281,7 +1360,10 @@ export default function App(): JSX.Element {
                   <Text style={styles.providerErrorText}>{providerSettingsError}</Text>
                 ) : null}
 
-                {/* Provider Dropdown */}
+                {/* Chat AI Section */}
+                <Text style={styles.providerSectionLabel}>Chat AI</Text>
+
+                {/* Chat Provider Dropdown */}
                 <View style={styles.providerFieldContainer}>
                   <Text style={styles.providerFieldLabel}>Provider</Text>
                   <TouchableOpacity
@@ -1336,21 +1418,153 @@ export default function App(): JSX.Element {
                   )}
                 </View>
 
-                {/* Model Name Input */}
+                {/* Chat Model Dropdown */}
                 <View style={styles.providerFieldContainer}>
-                  <Text style={styles.providerFieldLabel}>Model Name</Text>
-                  <TextInput
+                  <Text style={styles.providerFieldLabel}>Model</Text>
+                  <TouchableOpacity
                     style={[
-                      styles.providerTextInput,
+                      styles.providerDropdownButton,
+                      (providerSettingsLoading || !selectedProvider) && styles.providerDisabled,
+                    ]}
+                    onPress={() =>
+                      !providerSettingsLoading && selectedProvider && setShowModelDropdown(!showModelDropdown)
+                    }
+                    disabled={providerSettingsLoading || !selectedProvider}
+                  >
+                    <Text style={styles.providerDropdownText}>
+                      {modelName
+                        ? chatModels.find(m => m.id === modelName)?.name || modelName
+                        : 'Select model'}
+                    </Text>
+                    <ChevronDown
+                      size={16}
+                      color="#94a3b8"
+                      style={{ transform: [{ rotate: showModelDropdown ? '180deg' : '0deg' }] }}
+                    />
+                  </TouchableOpacity>
+                  {showModelDropdown && chatModels.length > 0 && (
+                    <View style={styles.providerDropdownMenu}>
+                      {chatModels.map(model => (
+                        <TouchableOpacity
+                          key={model.id}
+                          style={styles.providerDropdownItem}
+                          onPress={() => handleModelSelect(model.id)}
+                        >
+                          <Text style={styles.providerDropdownItemText}>{model.name}</Text>
+                          {modelName === model.id && (
+                            <Check size={16} color="#38bdf8" strokeWidth={2.2} />
+                          )}
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
+                </View>
+
+                {/* Vision AI Section */}
+                <Text style={styles.providerSectionLabel}>Vision AI</Text>
+
+                {/* Vision Provider Dropdown */}
+                <View style={styles.providerFieldContainer}>
+                  <Text style={styles.providerFieldLabel}>Provider</Text>
+                  <TouchableOpacity
+                    style={[
+                      styles.providerDropdownButton,
                       providerSettingsLoading && styles.providerDisabled,
                     ]}
-                    value={modelName}
-                    onChangeText={handleModelNameChange}
-                    onBlur={handleModelNameBlur}
-                    editable={!providerSettingsLoading}
-                    placeholder="e.g., gpt-4, claude-3-opus"
-                    placeholderTextColor="#64748b"
-                  />
+                    onPress={() =>
+                      !providerSettingsLoading &&
+                      setShowVisionProviderDropdown(!showVisionProviderDropdown)
+                    }
+                    disabled={providerSettingsLoading}
+                  >
+                    <View style={styles.providerDropdownContent}>
+                      {visionProvider && (
+                        <Image
+                          source={PROVIDER_ICONS[visionProvider]}
+                          style={styles.providerIcon}
+                        />
+                      )}
+                      <Text style={styles.providerDropdownText}>
+                        {visionProvider
+                          ? providerDisplayLabel(visionProvider)
+                          : 'Select provider'}
+                      </Text>
+                    </View>
+                    <ChevronDown
+                      size={16}
+                      color="#94a3b8"
+                      style={{
+                        transform: [{ rotate: showVisionProviderDropdown ? '180deg' : '0deg' }],
+                      }}
+                    />
+                  </TouchableOpacity>
+                  {showVisionProviderDropdown && (
+                    <View style={styles.providerDropdownMenu}>
+                      {PROVIDER_OPTIONS.map(provider => (
+                        <TouchableOpacity
+                          key={provider}
+                          style={styles.providerDropdownItem}
+                          onPress={() => handleVisionProviderSelect(provider)}
+                        >
+                          <View style={styles.providerDropdownContent}>
+                            <Image source={PROVIDER_ICONS[provider]} style={styles.providerIcon} />
+                            <Text style={styles.providerDropdownItemText}>
+                              {providerDisplayLabel(provider)}
+                            </Text>
+                          </View>
+                          {visionProvider === provider && (
+                            <Check size={16} color="#38bdf8" strokeWidth={2.2} />
+                          )}
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
+                </View>
+
+                {/* Vision Model Dropdown */}
+                <View style={styles.providerFieldContainer}>
+                  <Text style={styles.providerFieldLabel}>Model</Text>
+                  <TouchableOpacity
+                    style={[
+                      styles.providerDropdownButton,
+                      (providerSettingsLoading || !visionProvider) && styles.providerDisabled,
+                    ]}
+                    onPress={() =>
+                      !providerSettingsLoading &&
+                      visionProvider &&
+                      setShowVisionModelDropdown(!showVisionModelDropdown)
+                    }
+                    disabled={providerSettingsLoading || !visionProvider}
+                  >
+                    <Text style={styles.providerDropdownText}>
+                      {visionModelName
+                        ? visionModels.find(m => m.id === visionModelName)?.name || visionModelName
+                        : 'Select model'}
+                    </Text>
+                    <ChevronDown
+                      size={16}
+                      color="#94a3b8"
+                      style={{
+                        transform: [{ rotate: showVisionModelDropdown ? '180deg' : '0deg' }],
+                      }}
+                    />
+                  </TouchableOpacity>
+                  {showVisionModelDropdown && visionModels.length > 0 && (
+                    <View style={styles.providerDropdownMenu}>
+                      {visionModels.map(model => (
+                        <TouchableOpacity
+                          key={model.id}
+                          style={styles.providerDropdownItem}
+                          onPress={() => handleVisionModelSelect(model.id)}
+                        >
+                          <Text style={styles.providerDropdownItemText}>{model.name}</Text>
+                          {visionModelName === model.id && (
+                            <Check size={16} color="#38bdf8" strokeWidth={2.2} />
+                          )}
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
                 </View>
               </View>
 
@@ -1374,13 +1588,8 @@ export default function App(): JSX.Element {
                   )}
                 </TouchableOpacity>
               </View>
-
-              <TouchableOpacity style={styles.signOutButton} onPress={handleAccountSignOut}>
-                <LogOut size={18} color="#f87171" strokeWidth={2.2} />
-                <Text style={styles.signOutLabel}>Sign out</Text>
-              </TouchableOpacity>
             </View>
-          </View>
+          </ScrollView>
         </View>
       </SlideOver>
     );
@@ -4970,9 +5179,10 @@ const styles = StyleSheet.create({
     marginTop: 18,
     gap: 14,
   },
-  userBadge: {
+  userBadgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 12,
     padding: 14,
     borderRadius: 18,
@@ -4980,18 +5190,36 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(56,189,248,0.2)',
     backgroundColor: 'rgba(15,23,42,0.6)',
   },
+  userBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
+  },
   userBadgeText: {
     flex: 1,
+    minWidth: 0,
   },
   userBadgeLabel: {
     color: '#e2e8f0',
     fontWeight: '600',
-    fontSize: 15,
+    fontSize: 14,
   },
   userBadgeCaption: {
     marginTop: 2,
     color: '#94a3b8',
     fontSize: 12,
+  },
+  signOutButtonCompact: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(248,113,113,0.3)',
+    backgroundColor: 'rgba(248,113,113,0.1)',
   },
   signOutButton: {
     alignSelf: 'flex-start',
@@ -5072,6 +5300,15 @@ const styles = StyleSheet.create({
   },
   providerFieldContainer: {
     gap: 6,
+  },
+  providerSectionLabel: {
+    color: '#94a3b8',
+    fontSize: 11,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginTop: 12,
+    marginBottom: 4,
   },
   providerFieldLabel: {
     color: '#cbd5e1',
@@ -5594,16 +5831,16 @@ const styles = StyleSheet.create({
     maxWidth: 340,
     height: '100%',
     backgroundColor: 'rgba(4,11,23,0.97)',
-    paddingHorizontal: 20,
-    paddingTop: 64,
-    paddingBottom: 28,
+    paddingHorizontal: 14,
+    paddingTop: 48,
+    paddingBottom: 16,
   },
   accountDrawerHeader: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    marginBottom: 22,
-    gap: 16,
+    marginBottom: 12,
+    gap: 12,
   },
   accountDrawerTitle: {
     color: '#f8fafc',
@@ -5614,8 +5851,15 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingTop: 8,
   },
+  accountDrawerScrollView: {
+    flex: 1,
+  },
+  accountDrawerScrollContent: {
+    paddingTop: 4,
+    paddingBottom: 24,
+  },
   drawerAccountCard: {
-    gap: 20,
+    gap: 14,
   },
   agentsScroller: {
     paddingVertical: 4,

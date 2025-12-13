@@ -29,8 +29,10 @@ export type {
 // Agent types
 export * from './agent-types';
 export * from './generated/agent-interface';
+export * from './generated/api-types';
 export * from './generated/tool-builder-input';
 export * from './generated/tool-ids';
+export * from './generated/tool-schemas';
 
 // Task types
 export * from './task-types';

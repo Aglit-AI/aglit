@@ -152,7 +152,9 @@ export class ViewTerminalTool {
       const requestedTerminalId =
         typeof args.windowId === 'string' && args.windowId.trim().length > 0
           ? args.windowId.trim()
-          : undefined;
+          : typeof args.windowId === 'number'
+            ? String(args.windowId)
+            : undefined;
       let windowId = requestedTerminalId;
 
       if (!windowId && context?.windowId) {

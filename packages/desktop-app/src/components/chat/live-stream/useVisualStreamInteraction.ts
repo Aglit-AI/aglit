@@ -94,12 +94,10 @@ export interface UseVisualStreamInteractionResult {
 
 export function getVisualStreamType(appId: string): VisualStreamType {
   switch (appId) {
-    case WELL_KNOWN_APP_IDS.BROWSER:
-      return 'browser';
     case WELL_KNOWN_APP_IDS.DESKTOP:
       return 'desktop';
     default:
-      // Any bundle ID is an app
+      // Any bundle ID (including browsers like com.google.Chrome) is an app
       return 'app';
   }
 }

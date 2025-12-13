@@ -1,0 +1,37 @@
+openapi: 3.1.0
+info:
+  title: Aglit AI Desktop API
+  version: 1.0.0
+  description: |
+    Comprehensive API for the Aglit AI desktop application.
+    Covers agents, chats, tools, profiles, and system operations.
+  contact:
+    name: Aglit Support
+    url: https://aglit.ai
+  license:
+    name: Proprietary
+    url: https://aglit.ai/terms
+
+servers:
+  - url: http://127.0.0.1:{port}
+    description: Local desktop app server
+    variables:
+      port:
+        default: '49117'
+        description: Express server port
+
+tags:
+  - name: Agents
+    description: Agent lifecycle and configuration
+  - name: Chats
+    description: Chat sessions and messaging
+  - name: User Tools
+    description: Custom tool management
+  - name: Browser Profiles
+    description: Browser automation profiles
+  - name: Terminal Profiles
+    description: Terminal security profiles
+  - name: Desktop App Profiles
+    description: Desktop automation profiles
+  - name: System
+    description: System configuration and utilities

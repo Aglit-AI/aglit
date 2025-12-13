@@ -4,8 +4,22 @@
   "description": "Shared TypeScript types for Aglit AI",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.js"
+    },
+    "./generated/*": {
+      "types": "./dist/generated/*.d.ts",
+      "import": "./dist/generated/*.js",
+      "require": "./dist/generated/*.js"
+    },
+    "./schema/*": "./schema/*"
+  },
   "scripts": {
-    "generate:interfaces": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-tool-interface.js && node ../../scripts/sync-task-interface.js",
+    "generate:api-types": "node ../../scripts/sync-api-types.js",
+    "generate:interfaces": "pnpm run generate:api-types && node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-tool-interface.js && node ../../scripts/sync-task-interface.js",
     "prebuild": "pnpm run generate:interfaces",
     "build": "tsc",
     "dev": "tsc",
@@ -26,6 +40,7 @@
   ],
   "author": "Aglit AI",
   "devDependencies": {
+    "openapi-typescript": "^7.6.1",
     "prettier": "^3.6.2",
     "typescript": "^5.3.3"
   },

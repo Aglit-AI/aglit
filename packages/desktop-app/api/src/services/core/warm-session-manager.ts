@@ -1100,8 +1100,12 @@ export class WarmSessionManager {
 
     const finalizedConfig: Record<string, unknown> = {
       ...existingConfig,
-      provider: lastProvider ?? null,
-      model: normalizedModel,
+      providerSettings: {
+        chatProvider: lastProvider ?? null,
+        chatModel: normalizedModel,
+        visionProvider: lastProvider ?? null,
+        visionModel: normalizedModel,
+      },
       createdAt: createdAtIso,
       updatedAt: updatedAtIso,
       prewarmed: false,
@@ -1154,21 +1158,28 @@ export class WarmSessionManager {
       updatedAt: nowIso,
     };
 
+    // Build providerSettings object
+    let chatProvider: string | null | undefined;
+    let chatModel: string | null | undefined;
+
     if (overrides.provider !== undefined) {
-      config.provider = overrides.provider;
-    } else if (!('provider' in config)) {
-      config.provider = record.lastProvider ?? existing.provider ?? null;
-    } else if (config.provider === undefined) {
-      config.provider = record.lastProvider ?? null;
+      chatProvider = overrides.provider;
+    } else {
+      chatProvider = record.lastProvider ?? existing.provider ?? null;
     }
 
     if (overrides.model !== undefined) {
-      config.model = overrides.model;
-    } else if (!('model' in config)) {
-      config.model = record.lastModel ?? existing.model ?? null;
-    } else if (config.model === undefined) {
-      config.model = record.lastModel ?? null;
+      chatModel = overrides.model;
+    } else {
+      chatModel = record.lastModel ?? existing.model ?? null;
     }
+
+    config.providerSettings = {
+      chatProvider,
+      chatModel,
+      visionProvider: chatProvider,
+      visionModel: chatModel,
+    };
 
     if (overrides.prewarmed !== undefined) {
       config.prewarmed = overrides.prewarmed;

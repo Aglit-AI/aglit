@@ -59,28 +59,14 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
           description:
             'Bundle ID of the application (e.g., "com.apple.reminders", "com.apple.mail"). Preferred method as it\'s more reliable.',
         },
-        appName: {
-          type: 'string',
-          description:
-            'Name of the application (e.g., "Reminders", "Mail"). Used as fallback if appId is not provided.',
-        },
-        waitForLaunch: {
-          type: 'boolean',
-          description: 'Wait for app to fully launch before returning (default: true)',
-          default: true,
-        },
-        activateApp: {
-          type: 'boolean',
-          description: 'Bring app to foreground after launching (default: false)',
-          default: false,
-        },
       },
+      required: ['appId']
     };
   }
 
   validateArgs(args: any): void {
-    if (!args.appId && !args.appName) {
-      throw new Error('Either appId or appName must be provided');
+    if (!args.appId) {
+      throw new Error('appId must be provided');
     }
   }
 
@@ -90,18 +76,18 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       properties: {
         success: { type: 'boolean', description: 'Whether app was opened successfully' },
         appId: { type: 'string', description: 'Bundle ID of the opened app' },
-        appName: { type: 'string', description: 'Name of the opened app' },
+        windowIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'List of window IDs for the opened app',
+        },
+        windowId: { type: 'string', description: 'Window ID of the top/frontmost window' },
         message: { type: 'string', description: 'Status message' },
-        desktopAppleBundleId: { type: 'string', description: 'Bundle ID for desktop streaming' },
       },
-      required: ['success', 'message'],
+      required: ['success', 'appId'],
     };
   }
 
-  get desktopAppleBundleId(): string | undefined {
-    // This will be set dynamically based on the tool execution
-    return undefined;
-  }
 
   async execute(
     rawArgs: Record<string, any>,
@@ -307,12 +293,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       toolReason: `Open ${openAppName}`,
     };
     if (resolvedBundleId) {
-      enrichedMeta.desktopAppleBundleId = resolvedBundleId;
       enrichedMeta.appId = resolvedBundleId;
-      enrichedMeta.appId = resolvedBundleId;
-    }
-    if (resolvedAppName) {
-      enrichedMeta.appName = resolvedAppName;
     }
     result._meta = enrichedMeta;
 
@@ -513,15 +494,38 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       });
     }
 
+    // Get window IDs for the output
+    let windowIds: string[] = [];
+    let topWindowId: string | undefined;
+
+    if (options.cachedWindows && options.cachedWindows.length > 0) {
+      windowIds = options.cachedWindows
+        .map(w => w.id)
+        .filter((id): id is number => id != null)
+        .map(id => String(id));
+      topWindowId = windowIds[0];
+    } else if (appId) {
+      try {
+        const windows = await this.desktopService.getWindows(appId);
+        windowIds = windows
+          .map(w => w.id)
+          .filter((id): id is number => id != null)
+          .map(id => String(id));
+        topWindowId = windowIds[0];
+      } catch {
+        // Ignore errors - window IDs are optional
+      }
+    }
+
     return {
       content,
       isError: false,
       _meta: {
         success: true,
         appId: appId || undefined,
-        appName: appName || undefined,
+        windowIds,
+        windowId: topWindowId,
         message: message ?? undefined,
-        desktopAppleBundleId: appId || undefined,
         frontmost,
         launchConfirmed,
         screenshotPath: screenshotCapture?.screenshotPath,

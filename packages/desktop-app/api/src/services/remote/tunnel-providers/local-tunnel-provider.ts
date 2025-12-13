@@ -108,7 +108,8 @@ export class LocalTunnelProvider implements TunnelProvider {
 
     const child = spawn(nodeExecutable, ['-e', script], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      detached: true,
+      // Don't detach - local dev tunnels should die with the parent process
+      // to avoid orphaned processes accumulating during development
     });
 
     // Note: We intentionally do NOT add stdout/stderr listeners here.

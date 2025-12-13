@@ -139,9 +139,11 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
     const windowId =
       typeof args?.windowId === 'string' && args.windowId.trim().length > 0
         ? args.windowId.trim()
-        : context?.windowId && context.windowId.trim().length > 0
-          ? context.windowId.trim()
-          : undefined;
+        : typeof args?.windowId === 'number'
+          ? String(args.windowId)
+          : context?.windowId && context.windowId.trim().length > 0
+            ? context.windowId.trim()
+            : undefined;
     const contextSessionId = context?.sessionId;
     let sessionId = this.browserService.resolveSessionIdForAgent(
       agentId,

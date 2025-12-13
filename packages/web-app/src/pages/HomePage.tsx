@@ -887,7 +887,10 @@ function MarketingHomePage() {
                           <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent animate-pulse"></div>
                         </div>
                         <Sparkles className="relative h-4 w-4 transition-all duration-1000 group-hover:scale-125 group-hover:rotate-[360deg]" />
-                        <span className="relative">Download for Mac (M)</span>
+                        <span className="relative flex flex-col items-center leading-tight">
+                          <span>Download for Mac</span>
+                          <span className="text-[10px] font-normal opacity-80 sm:text-xs">(Apple Silicon)</span>
+                        </span>
                         <ArrowRight className="relative h-4 w-4 transition-all duration-700 group-hover:translate-x-2 group-hover:scale-125" />
                       </button>
                       <button
@@ -912,15 +915,15 @@ function MarketingHomePage() {
                         className="text-cyan-300 underline transition-colors duration-300 hover:text-cyan-200"
                       >
                         Terms of Service
-                      </a>{' '}
-                      and{' '}
+                      </a>
+                      ,{' '}
                       <a
                         href="https://aglit.ai/privacy"
                         className="text-cyan-300 underline transition-colors duration-300 hover:text-cyan-200"
                       >
                         Privacy Policy
                       </a>
-                      .
+                      , and consent to analytics tracking.
                     </p>
                   </>
                 )}

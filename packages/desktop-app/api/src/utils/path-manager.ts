@@ -119,11 +119,24 @@ export class PathManager {
   /**
    * Get the user's data directory (~/.aglit-ai by default).
    * No longer used for staging providers / MCP server; only for logs/config/state.
+   *
+   * Override via AGLIT_USER_DATA_PATH env var (supports ~ expansion).
+   * In development, set AGLIT_USER_DATA_PATH=~/.aglit-ai-dev to avoid
+   * conflicts with production data.
    */
   static getUserDataPath(): string {
     const override = process.env.AGLIT_USER_DATA_PATH;
-    const homeDir = override ? '' : os.homedir();
-    const basePath = override ? override : path.join(homeDir, '.aglit-ai');
+    let basePath: string;
+    if (override) {
+      // Expand ~ to home directory
+      basePath = override.startsWith('~/')
+        ? path.join(os.homedir(), override.slice(2))
+        : override.startsWith('~')
+          ? path.join(os.homedir(), override.slice(1))
+          : override;
+    } else {
+      basePath = path.join(os.homedir(), '.aglit-ai');
+    }
 
     try {
       if (!fs.existsSync(basePath)) {
@@ -346,10 +359,10 @@ export class PathManager {
       ])
     );
 
-    // User-installed Node runtime at ~/.aglit-ai/runtime/node
+    // User-installed Node runtime at user data path/runtime/node
     // This handles macOS app translocation and cases where the bundled runtime
     // isn't accessible from the current app location
-    const userRuntimePath = path.join(os.homedir(), '.aglit-ai', 'runtime', executableName);
+    const userRuntimePath = path.join(this.getUserDataPath(), 'runtime', executableName);
     candidates.push(userRuntimePath);
 
     // As a last resort, you *could* use execPath (Electron) if you want:

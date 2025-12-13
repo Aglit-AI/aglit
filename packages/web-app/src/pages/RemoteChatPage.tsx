@@ -299,7 +299,15 @@ const RemoteChatPage = () => {
       ) : null}
       {isIOS ? (
         <div className="border-b border-blue-500/10 bg-blue-500/5 px-4 py-2 text-center text-[11px] text-blue-200/80">
-          Install the Aglit mobile app for a better Anywhere Access experience on iOS.
+          <a
+            href="https://apps.apple.com/us/app/aglit-ai/id6754395814"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-blue-300 hover:text-blue-200 underline"
+          >
+            Download our iOS app
+          </a>
+          {' '}for a better Anywhere Access experience.
         </div>
       ) : null}
       <header className="hidden flex-wrap items-center justify-between gap-3 border-b border-blue-500/20 bg-slate-950/85 px-4 py-4 backdrop-blur md:flex md:px-6">

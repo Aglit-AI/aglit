@@ -1,15 +1,11 @@
-import { CallToolResult, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import { container } from 'tsyringe';
+import { CallToolResult } from '@aglit-ai/types';
 
-import { BrowserService } from '../../../../core/browser/browser-automation-service';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool, extractReasonFromArgs } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../../desktop/constants';
 
 export class DesktopCloseTool extends BaseDesktopTool {
-  private browserService: BrowserService | null = null;
-
   constructor(desktopService: DesktopService) {
     super(desktopService);
   }
@@ -27,7 +23,7 @@ export class DesktopCloseTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Close a macOS application and ensure any active streams (videos/screenshots) are finalized and saved. When appId is "browser", this will close Playwright-driven browser sessions.';
+    return 'Close a macOS application and ensure any active streams (videos/screenshots) are finalized and saved.';
   }
 
   get shortDescription(): string {
@@ -53,29 +49,12 @@ export class DesktopCloseTool extends BaseDesktopTool {
         appId: {
           type: 'string',
           description:
-            'Bundle ID of the application to close (e.g., "com.apple.reminders"). Use "browser" to close Playwright browser sessions.',
+            'Bundle ID of the application to close (e.g., "com.apple.reminders").',
         },
         windowId: {
           type: 'string',
           description:
-            'Specific window ID to close. If provided, only the window with this ID will be closed instead of the entire application. For browser sessions (appId = "browser"), this is the browser session identifier.',
-        },
-        sessionId: {
-          type: 'string',
-          description:
-            'When appId = "browser", optionally scope closing to a specific session ID.',
-        },
-        closeAll: {
-          type: 'boolean',
-          description:
-            'When appId = "browser", close all browser sessions instead of a single one.',
-          default: false,
-        },
-        saveFinalCapture: {
-          type: 'boolean',
-          description:
-            'Reserved for backwards compatibility. Browser sessions automatically capture their last frame before closing.',
-          default: true,
+            'Specific window ID to close. If provided, only the window with this ID will be closed instead of the entire application.',
         },
       },
       required: ['appId'],
@@ -93,7 +72,6 @@ export class DesktopCloseTool extends BaseDesktopTool {
     this.validateArgs(args);
 
     const appId: string = args.appId.trim();
-    const normalizedBundle = appId.toLowerCase();
     const windowId: string | undefined =
       typeof args.windowId === 'string' && args.windowId.trim().length > 0
         ? args.windowId.trim()
@@ -101,10 +79,7 @@ export class DesktopCloseTool extends BaseDesktopTool {
           ? String(args.windowId)
           : undefined;
 
-    if (normalizedBundle === WELL_KNOWN_APP_IDS.BROWSER) {
-      return this.closeBrowserSessions(args, context);
-    }
-
+    // Browsers are apps - they use bundle IDs (e.g., com.google.Chrome) and are closed like any other app
     const appName = await this.getAppNameFromBundleId(appId);
     const windows = await this.desktopService.getWindows(appId);
     if (windows.length === 0) {
@@ -168,126 +143,5 @@ export class DesktopCloseTool extends BaseDesktopTool {
         closedAt: new Date().toISOString(),
       }
     );
-  }
-
-  private resolveBrowserService(): BrowserService | null {
-    if (this.browserService) {
-      return this.browserService;
-    }
-    try {
-      this.browserService = container.resolve<BrowserService>('BrowserService');
-      return this.browserService;
-    } catch (error) {
-      console.warn('⚠️ [DesktopClose] BrowserService unavailable:', error);
-      return null;
-    }
-  }
-
-  private async closeBrowserSessions(
-    args: any,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    const browserService = this.resolveBrowserService();
-    if (!browserService) {
-      return this.formatErrorResult(
-        'Browser automation service is unavailable, so browser sessions cannot be closed from this platform.',
-        { appId: 'browser' }
-      );
-    }
-
-    const closeAll = args?.closeAll === true;
-    const reason = extractReasonFromArgs(args, 'Close browser session');
-
-    if (closeAll) {
-      const activeSessions = browserService.listSessions().filter(session => {
-        if (!args?.sessionId || typeof args.sessionId !== 'string') {
-          return true;
-        }
-        const trimmed = args.sessionId.trim();
-        return !trimmed || session.sessionId === trimmed;
-      });
-
-      await browserService.closeAllSessions();
-
-      const lines = [
-        `Closed ${activeSessions.length} browser session${activeSessions.length === 1 ? '' : 's'}.`,
-      ];
-      if (activeSessions.length > 0) {
-        lines.push(
-          '',
-          ...activeSessions.map((session, index) => {
-            const url = session.currentUrl ?? 'about:blank';
-            return `${index + 1}. Session \`${session.sessionId}\` (windowId: ${session.windowId}) — ${url}`;
-          })
-        );
-      }
-
-      return this.formatSuccessResult(lines.join('\n'), undefined, {
-        action: 'close_browser',
-        reason,
-        closedSessions: activeSessions.length,
-        sessionIds: activeSessions.map(session => session.sessionId),
-      });
-    }
-
-    const agentId =
-      (typeof args?.agentId === 'string' && args.agentId.trim().length > 0
-        ? args.agentId.trim()
-        : undefined) ?? context?.agentId;
-    if (!agentId) {
-      return this.formatErrorResult('agentId is required to close a specific browser session.', {});
-    }
-
-    const requestedSessionId =
-      typeof args?.sessionId === 'string' && args.sessionId.trim().length > 0
-        ? args.sessionId.trim()
-        : context?.sessionId;
-    const requestedBrowserId =
-      typeof args?.windowId === 'string' && args.windowId.trim().length > 0
-        ? args.windowId.trim()
-        : context?.windowId;
-
-    const resolvedSessionId =
-      requestedSessionId ??
-      browserService.resolveSessionIdForAgent(agentId, undefined, requestedBrowserId);
-    if (!resolvedSessionId) {
-      return this.formatErrorResult(
-        'No active browser session is available to close. Start a session with the navigate tool first.',
-        {
-          agentId,
-          windowId: requestedBrowserId,
-        }
-      );
-    }
-
-    const sessionInfo = browserService.getSessionInfo(resolvedSessionId);
-    const windowId = requestedBrowserId ?? sessionInfo?.windowId ?? 'default';
-    const sessionStats = browserService.getSessionStats(resolvedSessionId);
-
-    const closeResult = await browserService.closeSession(resolvedSessionId, agentId, windowId);
-    const result = this.formatSuccessResult(
-      `Closed browser session ${resolvedSessionId} (${windowId}).\n\n` +
-        `• URL: ${sessionStats?.currentUrl ?? 'about:blank'}\n` +
-        `• Agent: ${sessionStats?.agentId ?? agentId}\n` +
-        `• Total Requests: ${sessionStats?.networkRequests ?? 0}\n` +
-        `• Total Console Logs: ${sessionStats?.consoleLogs ?? 0}`,
-      undefined,
-      {
-        action: 'close_browser',
-        reason,
-        sessionId: resolvedSessionId,
-        windowId,
-        sessionStats,
-      }
-    );
-
-    if (closeResult.recordingPath) {
-      result._meta = { ...(result._meta ?? {}), recordingPath: closeResult.recordingPath };
-    }
-    if (closeResult.thumbnailPath) {
-      result._meta = { ...(result._meta ?? {}), thumbnailPath: closeResult.thumbnailPath };
-    }
-
-    return result;
   }
 }

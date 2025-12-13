@@ -9,6 +9,18 @@ import { Dialog } from '../../Dialog';
 
 type DebuggerTab = 'overview' | 'tools' | 'frames' | 'settings';
 
+/** Browser bundle IDs - browsers are apps with these specific bundle IDs */
+const BROWSER_BUNDLE_IDS = new Set([
+  'com.google.Chrome',
+  'com.apple.Safari',
+  'org.mozilla.firefox',
+  'com.microsoft.edgemac',
+]);
+
+/** Check if an appId is a browser bundle ID */
+const isBrowserAppId = (appId: string | undefined): boolean =>
+  Boolean(appId && BROWSER_BUNDLE_IDS.has(appId));
+
 interface LiveStreamDebuggerProps {
   stream: LiveStream;
   browserProfileId?: string;
@@ -284,7 +296,7 @@ const FramesTab = memo(function FramesTab({ stream }: { stream: LiveStream }) {
       }
     }
     // For browser streams, check windowName which may contain the URL or page title
-    if (stream.appId === 'browser' && stream.windowName) {
+    if (isBrowserAppId(stream.appId) && stream.windowName) {
       // If windowName looks like a URL, use it
       if (stream.windowName.startsWith('http')) {
         return stream.windowName;
@@ -519,7 +531,7 @@ export const LiveStreamDebugger = memo(function LiveStreamDebugger({
 
   const framesCount = stream.frames?.length ?? 0;
   const annotationsCount = stream.annotations?.length ?? 0;
-  const isBrowserStream = stream.appId === 'browser';
+  const isBrowserStream = isBrowserAppId(stream.appId);
 
   useEffect(() => {
     if (!isBrowserStream && activeTab === 'settings') {

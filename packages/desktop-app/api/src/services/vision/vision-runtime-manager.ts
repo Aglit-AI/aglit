@@ -15,7 +15,7 @@ let runtimeReady = false;
 
 function getVenvPythonPath(): string {
   const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
-  return path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'vision', binDir, 'python');
+  return path.join(PathManager.getUserDataPath(), 'python-venvs', 'vision', binDir, 'python');
 }
 
 function isUsableModel(modelPath: string): boolean {
@@ -28,7 +28,7 @@ function isUsableModel(modelPath: string): boolean {
 }
 
 function hasModel(): boolean {
-  const modelsDir = path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'vision', 'models');
+  const modelsDir = path.join(PathManager.getUserDataPath(), 'python-venvs', 'vision', 'models');
   return MODEL_CANDIDATES.some(fileName => isUsableModel(path.join(modelsDir, fileName)));
 }
 

@@ -407,7 +407,13 @@ export class DesktopService {
     const labelChanged = wasActive && previousLabel !== params.label;
     this.desktopStreamLabels.set(key, params.label);
 
+    // Debug logging to track stream creation vs reuse
+    console.log(
+      `[DesktopService] ensureDesktopStreamStarted: streamId=${params.streamId}, wasActive=${wasActive}, key=${key}`
+    );
+
     if (!wasActive) {
+      console.log(`[DesktopService] Starting NEW stream: ${params.streamId} for ${params.label}`);
       this.activeDesktopStreams.add(key);
 
       if (params.captureTarget?.type === 'app') {
@@ -1447,9 +1453,13 @@ export class DesktopService {
   }): void {
     const key = this.getDesktopStreamKey(params.agentId, params.sessionId, params.streamId);
     if (this.desktopStreamCaptureLoopHandles.has(key)) {
+      console.log(
+        `[DesktopService] Capture loop already exists for ${params.streamId}, skipping start`
+      );
       return;
     }
 
+    console.log(`[DesktopService] Starting capture loop for ${params.streamId} (${params.label})`);
     this.desktopStreamCaptureLoopHandles.set(key, null);
     void this.runDesktopStreamCaptureLoop(params).catch(error => {
       console.warn('⚠️  [DesktopService] Desktop stream capture loop failed:', error);

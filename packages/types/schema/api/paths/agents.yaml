@@ -1,0 +1,556 @@
+  /agents:
+    get:
+      operationId: listAgents
+      summary: List all agents
+      tags: [Agents]
+      responses:
+        '200':
+          description: List of agents
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [agents]
+                properties:
+                  agents:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Agent'
+
+    post:
+      operationId: createAgent
+      summary: Create a new agent
+      tags: [Agents]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAgentRequest'
+      responses:
+        '200':
+          description: Created agent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agent'
+
+  /agents/statuses:
+    get:
+      operationId: getAllAgentStatuses
+      summary: Get statuses for all agents
+      tags: [Agents]
+      responses:
+        '200':
+          description: Agent statuses
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  $ref: '#/components/schemas/AgentStatus'
+
+  /agents/{agentId}:
+    get:
+      operationId: getAgent
+      summary: Get a specific agent
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '200':
+          description: Agent details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agent'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      operationId: updateAgent
+      summary: Update an agent
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAgentRequest'
+      responses:
+        '200':
+          description: Updated agent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agent'
+
+    delete:
+      operationId: deleteAgent
+      summary: Delete an agent
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '200':
+          description: Deletion result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /agents/{agentId}/status:
+    get:
+      operationId: getAgentStatus
+      summary: Get agent status
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '200':
+          description: Agent status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentStatus'
+
+  /agents/{agentId}/sessions/init:
+    post:
+      operationId: initializeSession
+      summary: Initialize a new session for an agent
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InitSessionRequest'
+      responses:
+        '200':
+          description: Session initialized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InitSessionResponse'
+
+  /agents/{agentId}/memories:
+    get:
+      operationId: getAgentMemories
+      summary: Get agent memories
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '200':
+          description: Agent memories
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentMemoriesResponse'
+
+    put:
+      operationId: updateAgentMemories
+      summary: Update agent memories
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text:
+                  type: string
+      responses:
+        '200':
+          description: Updated memories
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentMemoriesResponse'
+
+    delete:
+      operationId: deleteAgentMemories
+      summary: Clear agent memories
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '200':
+          description: Memories cleared
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentMemoriesResponse'
+
+  /agents/{agentId}/api-keys:
+    get:
+      operationId: listAgentApiKeys
+      summary: List API keys for an agent
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '200':
+          description: List of API keys
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [keys]
+                properties:
+                  keys:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TruncatedApiKey'
+
+    post:
+      operationId: createAgentApiKey
+      summary: Create a new API key for an agent
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+      responses:
+        '201':
+          description: Created API key (full key shown only once)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKey'
+
+  /agents/{agentId}/api-keys/{keyId}:
+    put:
+      operationId: updateAgentApiKey
+      summary: Update an API key
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+        - name: keyId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+      responses:
+        '200':
+          description: Updated API key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TruncatedApiKey'
+
+    delete:
+      operationId: deleteAgentApiKey
+      summary: Delete an API key
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+        - name: keyId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deletion result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  # --------------------------------------------------------------------------
+  # CHATS
+  # --------------------------------------------------------------------------
+  /chats:
+    get:
+      operationId: listChats
+      summary: List chat sessions
+      tags: [Chats]
+      parameters:
+        - name: agentId
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+      responses:
+        '200':
+          description: List of chat summaries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, summaries, totalCount]
+                properties:
+                  success:
+                    type: boolean
+                  summaries:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ConversationSummary'
+                  totalCount:
+                    type: integer
+
+  /chats/search:
+    get:
+      operationId: searchChats
+      summary: Search chat sessions
+      tags: [Chats]
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Search results
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, results, query, count]
+                properties:
+                  success:
+                    type: boolean
+                  results:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ConversationSummary'
+                  query:
+                    type: string
+                  count:
+                    type: integer
+
+  /chats/active/stream:
+    get:
+      operationId: streamActiveSessions
+      summary: Subscribe to active sessions updates (SSE)
+      tags: [Chats]
+      responses:
+        '200':
+          description: SSE event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+      x-aglit-streaming: true
+
+  /chats/all:
+    delete:
+      operationId: deleteAllChats
+      summary: Delete all chat sessions
+      tags: [Chats]
+      responses:
+        '200':
+          description: Deletion result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, deletedCount]
+                properties:
+                  success:
+                    type: boolean
+                  deletedCount:
+                    type: integer
+                  message:
+                    type: string
+
+  /chats/{sessionId}:
+    get:
+      operationId: getChat
+      summary: Get a specific chat session
+      tags: [Chats]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: agentId
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Chat conversation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, conversation]
+                properties:
+                  success:
+                    type: boolean
+                  conversation:
+                    $ref: '#/components/schemas/Conversation'
+
+    delete:
+      operationId: deleteChat
+      summary: Delete a chat session
+      tags: [Chats]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: agentId
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deletion result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, deleted]
+                properties:
+                  success:
+                    type: boolean
+                  deleted:
+                    type: boolean
+
+  /chats/{sessionId}/stop:
+    post:
+      operationId: stopChat
+      summary: Stop a running chat session
+      tags: [Chats]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: agentId
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Stop result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, wasRunning]
+                properties:
+                  success:
+                    type: boolean
+                  wasRunning:
+                    type: boolean
+                  agentId:
+                    type: string
+
+  /chats/{sessionId}/title:
+    patch:
+      operationId: updateChatTitle
+      summary: Update chat title
+      tags: [Chats]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: agentId
+          in: query
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                agentId:
+                  type: string
+                title:
+                  type: string
+      responses:
+        '200':
+          description: Updated title
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, title]
+                properties:
+                  success:
+                    type: boolean
+                  title:
+                    type: string
+
+  /chats/{sessionId}/events/stream:
+    get:
+      operationId: streamSessionEvents
+      summary: Subscribe to session events (SSE)
+      tags: [Chats]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: SSE event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+      x-aglit-streaming: true
+
+  /chats/{sessionId}/todos:
+    get:
+      operationId: getSessionTodos
+      summary: Get todos for a session
+      tags: [Chats]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: agentId
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Session todos
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, todos]
+                properties:
+                  success:
+                    type: boolean
+                  todos:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Todo'
+                  summary:
+                    type: object
+
+  # --------------------------------------------------------------------------
+  # USER TOOLS
+  # --------------------------------------------------------------------------

@@ -81,18 +81,141 @@ export function PrivacyPolicyPage(): React.JSX.Element {
           </section>
 
           <section className="space-y-4">
-            <h2 className="text-2xl font-semibold text-white">4. Your Choices &amp; Rights</h2>
-            <p className="text-blue-200/80">Depending on your jurisdiction, you may be able to:</p>
+            <h2 className="text-2xl font-semibold text-white">4. Analytics &amp; Cookies</h2>
+            <p className="text-blue-200/80">
+              We use the following analytics services to understand how visitors interact with our
+              website:
+            </p>
+
+            <div className="mt-4 space-y-4">
+              <div>
+                <h3 className="text-lg font-medium text-white">Google Analytics</h3>
+                <p className="mt-1 text-blue-200/80">
+                  Google Analytics collects information such as pages visited, time on page,
+                  geographic location (country/city level), device type, browser, operating system,
+                  and referring websites. Google Analytics may set cookies to distinguish unique
+                  users and sessions.
+                </p>
+                <p className="mt-2 text-blue-200/80">
+                  For more information, visit{' '}
+                  <a
+                    href="https://policies.google.com/privacy"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold text-cyan-300 hover:text-cyan-200"
+                  >
+                    Google&apos;s Privacy Policy
+                  </a>
+                  . You can opt out using the{' '}
+                  <a
+                    href="https://tools.google.com/dlpage/gaoptout"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold text-cyan-300 hover:text-cyan-200"
+                  >
+                    Google Analytics Opt-out Browser Add-on
+                  </a>
+                  .
+                </p>
+              </div>
+
+              <div>
+                <h3 className="text-lg font-medium text-white">Cloudflare Web Analytics</h3>
+                <p className="mt-1 text-blue-200/80">
+                  Cloudflare Web Analytics is a privacy-focused analytics service that collects
+                  aggregate data about page views, performance metrics, and visitor patterns.
+                  Cloudflare does not use cookies or track users across websites. IP addresses are
+                  anonymized.
+                </p>
+                <p className="mt-2 text-blue-200/80">
+                  For more information, visit{' '}
+                  <a
+                    href="https://www.cloudflare.com/privacypolicy/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold text-cyan-300 hover:text-cyan-200"
+                  >
+                    Cloudflare&apos;s Privacy Policy
+                  </a>
+                  .
+                </p>
+              </div>
+            </div>
+
+            <p className="mt-4 text-blue-200/80">
+              <strong className="text-white">Your Consent:</strong>
+            </p>
             <ul className="ml-4 list-disc space-y-2 text-blue-100/80">
-              <li>Access or export personal data associated with your account</li>
-              <li>Request deletion of stored data</li>
-              <li>Opt out of data being used to train AI models</li>
-              <li>Object to automated decision-making</li>
+              <li>
+                <strong className="text-white">Website:</strong> Analytics is disabled by default
+                on our website. We only enable tracking after you explicitly opt in via our cookie
+                consent dialog in compliance with GDPR.
+              </li>
+              <li>
+                <strong className="text-white">Desktop App:</strong> By downloading and installing
+                the Aglit AI desktop application, you consent to analytics tracking as stated in
+                the download notice. The desktop app collects usage analytics to help us improve
+                the product.
+              </li>
             </ul>
+            <p className="mt-2 text-blue-200/80">
+              You can change your website preference at any time by clearing your browser&apos;s
+              local storage. For the desktop app, you can disable analytics in the application
+              settings or contact us.
+            </p>
           </section>
 
           <section className="space-y-4">
-            <h2 className="text-2xl font-semibold text-white">5. Data Security</h2>
+            <h2 className="text-2xl font-semibold text-white">5. Your Choices &amp; Rights</h2>
+            <p className="text-blue-200/80">
+              Under GDPR and similar privacy regulations, you have specific rights regarding your
+              personal data:
+            </p>
+            <ul className="ml-4 list-disc space-y-2 text-blue-100/80">
+              <li>
+                <strong className="text-white">Right to Access:</strong> Request a copy of the
+                personal data we hold about you
+              </li>
+              <li>
+                <strong className="text-white">Right to Rectification:</strong> Request correction
+                of inaccurate personal data
+              </li>
+              <li>
+                <strong className="text-white">Right to Erasure:</strong> Request deletion of your
+                personal data ("right to be forgotten")
+              </li>
+              <li>
+                <strong className="text-white">Right to Restrict Processing:</strong> Request
+                limitation of how we use your data
+              </li>
+              <li>
+                <strong className="text-white">Right to Data Portability:</strong> Receive your
+                data in a structured, machine-readable format
+              </li>
+              <li>
+                <strong className="text-white">Right to Object:</strong> Object to processing of
+                your data for certain purposes, including AI model training
+              </li>
+              <li>
+                <strong className="text-white">Right to Withdraw Consent:</strong> Withdraw your
+                consent for analytics tracking at any time by clearing your browser&apos;s local
+                storage
+              </li>
+            </ul>
+            <p className="mt-4 text-blue-200/80">
+              To exercise any of these rights, contact us at{' '}
+              <a
+                href="mailto:legal@aglit.ai"
+                className="font-semibold text-cyan-300 hover:text-cyan-200"
+              >
+                legal@aglit.ai
+              </a>
+              . We will respond to your request within 30 days.
+            </p>
+          </section>
+
+          <section className="space-y-4">
+            <h2 className="text-2xl font-semibold text-white">6. Data Security</h2>
             <p className="text-blue-200/80">
               We employ industry-standard security controls, encryption, and monitoring. No system
               is infallible, and we encourage you to keep your devices secure and credentials
@@ -101,7 +224,7 @@ export function PrivacyPolicyPage(): React.JSX.Element {
           </section>
 
           <section className="space-y-4">
-            <h2 className="text-2xl font-semibold text-white">6. Data Retention</h2>
+            <h2 className="text-2xl font-semibold text-white">7. Data Retention</h2>
             <p className="text-blue-200/80">
               We retain data only for as long as necessary to provide the service, comply with legal
               obligations, or resolve disputes. You can request deletion of your account data at any
@@ -110,7 +233,7 @@ export function PrivacyPolicyPage(): React.JSX.Element {
           </section>
 
           <section className="space-y-4">
-            <h2 className="text-2xl font-semibold text-white">7. Changes to this Policy</h2>
+            <h2 className="text-2xl font-semibold text-white">8. Changes to this Policy</h2>
             <p className="text-blue-200/80">
               We may update this policy to reflect product changes or regulatory requirements. We
               will post updates on this page and revise the “Last Updated” date above.
@@ -118,7 +241,7 @@ export function PrivacyPolicyPage(): React.JSX.Element {
           </section>
 
           <section className="space-y-4">
-            <h2 className="text-2xl font-semibold text-white">8. Contact Us</h2>
+            <h2 className="text-2xl font-semibold text-white">9. Contact Us</h2>
             <p className="text-blue-200/80">
               Have questions or requests? Reach our team at{' '}
               <a

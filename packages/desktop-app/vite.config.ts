@@ -192,7 +192,7 @@ export default defineConfig(async ({ mode }) => {
         'react-dom': reactDomPath,
         // Workspace packages - resolve to source for HMR
         '@aglit-ai/shared-ui': path.resolve(__dirname, '../shared-ui/src/index.ts'),
-        '@aglit-ai/types': path.resolve(__dirname, '../types/src/index.ts'),
+        '@aglit-ai/types': path.resolve(__dirname, '../types/src'),
         // Local aliases
         '@/shared': path.resolve(__dirname, 'shared'),
         '@/components': path.resolve(__dirname, 'src/components'),

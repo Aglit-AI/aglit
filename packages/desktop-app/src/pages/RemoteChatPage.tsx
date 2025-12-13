@@ -1,7 +1,13 @@
 import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
-import { AgentConfig, Provider, REMOTE_ACCESS_ROUTES, SessionConversation } from '@aglit-ai/types';
+import {
+  AgentConfig,
+  Provider,
+  REMOTE_ACCESS_ERRORS,
+  REMOTE_ACCESS_ROUTES,
+  SessionConversation,
+} from '@aglit-ai/types';
 import { Loader2, ShieldCheck } from 'lucide-react';
 
 import analyticsService from '../analytics';
@@ -543,6 +549,27 @@ export function RemoteChatPage() {
           payload = null;
         }
 
+        // Check for desktop unavailable / tunnel not registered errors
+        // These should show a clear error instead of the 2FA verification screen
+        const isDesktopUnavailable =
+          response.status === 404 ||
+          response.status >= 500 ||
+          (payload?.error === 'Not Found' &&
+            typeof payload?.message === 'string' &&
+            payload.message.toLowerCase().includes('tunnel'));
+
+        if (isDesktopUnavailable) {
+          const errorInfo =
+            response.status >= 500
+              ? REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE
+              : REMOTE_ACCESS_ERRORS.TUNNEL_UNREACHABLE;
+          setError(`${errorInfo.title} ${errorInfo.message}`);
+          setRequiresTwoFactor(false);
+          setIsAuthenticated(false);
+          setShowLoginDialog(false);
+          return;
+        }
+
         if (payload?.authenticated) {
           if (typeof payload.sessionToken === 'string' && payload.sessionToken.trim().length > 0) {
             setRemoteSessionToken(payload.sessionToken.trim());
@@ -935,38 +962,6 @@ export function RemoteChatPage() {
       twoFactorDeviceLabel,
     ]
   );
-
-  const normalizeProvider = useCallback((provider?: string | null): Provider => {
-    if (!provider) {
-      return 'claude';
-    }
-    const normalized = provider.toLowerCase();
-    if (normalized === 'codex' || normalized === 'openai' || normalized === 'chatgpt') {
-      return 'codex';
-    }
-    if (normalized === 'claude' || normalized === 'anthropic') {
-      return 'claude';
-    }
-    if (normalized === 'gemini') {
-      return 'gemini';
-    }
-    return 'claude';
-  }, []);
-
-  const resolvedProvider = useMemo(
-    () => normalizeProvider(agent?.providerSettings?.chatProvider),
-    [agent?.providerSettings?.chatProvider, normalizeProvider]
-  );
-
-  const resolvedModel = useMemo(() => {
-    if (
-      typeof agent?.providerSettings?.chatModel === 'string' &&
-      agent.providerSettings.chatModel.trim().length > 0
-    ) {
-      return agent.providerSettings.chatModel.trim();
-    }
-    return null;
-  }, [agent?.providerSettings?.chatModel]);
 
   useActiveSessionsStream(isAuthenticated);
 
@@ -1600,8 +1595,6 @@ export function RemoteChatPage() {
               // Remote chat is a dedicated page; closing is a no-op.
             }}
             agentId={agentId}
-            provider={resolvedProvider}
-            defaultModel={resolvedModel}
             initialMessage=""
             autoLaunch={false}
             onAutoLaunchComplete={() => {}}

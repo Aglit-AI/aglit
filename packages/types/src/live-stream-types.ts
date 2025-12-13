@@ -10,7 +10,6 @@ import type { CallToolResult } from './api';
  * - windowName: human-readable window name/title
  *
  * Well-known appIds:
- * - "browser": web browser (windowId = windowId, windowName = page title)
  * - "terminal": terminal/shell (windowId = terminalSessionId, windowName = shell/cwd)
  * - "file": file editor (windowId = filePath, windowName = filename)
  * - "desktop": full screen capture (windowId = displayId, windowName = "Display #N")
@@ -23,9 +22,12 @@ import type { CallToolResult } from './api';
 // Well-Known App IDs
 // ============================================================================
 
-/** Well-known app IDs for system-level streams */
+/**
+ * Well-known app IDs for system-level streams.
+ * Note: Browsers are NOT special - they use their actual bundle IDs
+ * (e.g., com.google.Chrome) and are treated as regular apps.
+ */
 export const WELL_KNOWN_APP_IDS = {
-  BROWSER: 'browser',
   TERMINAL: 'terminal',
   FILE: 'file',
   DESKTOP: 'desktop',
@@ -46,12 +48,12 @@ export interface WindowIdentity {
   /**
    * Unique app identifier.
    * - For native macOS apps: bundle ID (e.g., "com.apple.finder")
-   * - Well-known IDs: "browser", "terminal", "file", "desktop"
+   * - Well-known IDs: "terminal", "file", "desktop"
    */
   appId: string;
 
   /**
-   * Human-readable app name (e.g., "Browser", "Terminal", "Finder", "Blender")
+   * Human-readable app name (e.g.,  "Terminal", "Finder", "Blender")
    */
   appName: string;
 
@@ -136,12 +138,11 @@ export type LiveStreamType =
   | 'video';
 
 /**
- * Derive legacy stream type from appId for backwards compatibility
+ * Derive legacy stream type from appId for backwards compatibility.
+ * Note: Browsers are apps - they use bundle IDs and return 'app' type.
  */
 export const getStreamTypeFromAppId = (appId: string): LiveStreamType => {
   switch (appId) {
-    case WELL_KNOWN_APP_IDS.BROWSER:
-      return 'browser';
     case WELL_KNOWN_APP_IDS.TERMINAL:
       return 'terminal';
     case WELL_KNOWN_APP_IDS.FILE:
@@ -149,7 +150,7 @@ export const getStreamTypeFromAppId = (appId: string): LiveStreamType => {
     case WELL_KNOWN_APP_IDS.DESKTOP:
       return 'desktop';
     default:
-      return 'app'; // Any appId is an app
+      return 'app'; // Any bundle ID (including browsers) is an app
   }
 };
 
@@ -188,12 +189,11 @@ export const deriveStreamTitle = (appName?: string | null, windowName?: string |
 };
 
 /**
- * Get default app name for well-known app IDs
+ * Get default app name for well-known app IDs.
+ * For bundle IDs (including browsers), extracts name from the ID.
  */
 export const getDefaultAppName = (appId: string): string => {
   switch (appId) {
-    case WELL_KNOWN_APP_IDS.BROWSER:
-      return 'Browser';
     case WELL_KNOWN_APP_IDS.TERMINAL:
       return 'Terminal';
     case WELL_KNOWN_APP_IDS.FILE:
@@ -201,8 +201,8 @@ export const getDefaultAppName = (appId: string): string => {
     case WELL_KNOWN_APP_IDS.DESKTOP:
       return 'Desktop';
     default:
-      // For bundle IDs, extract app name from the ID if possible
-      // e.g., "com.apple.finder" -> "finder" -> "Finder"
+      // For bundle IDs, extract app name from the ID
+      // e.g., "com.google.Chrome" -> "Chrome", "com.apple.Safari" -> "Safari"
       const parts = appId.split('.');
       const lastPart = parts[parts.length - 1];
       return lastPart ? lastPart.charAt(0).toUpperCase() + lastPart.slice(1) : 'App';
@@ -883,7 +883,7 @@ export interface LiveStream {
   /**
    * Unique app identifier.
    * - For native macOS apps: bundle ID (e.g., "com.apple.finder")
-   * - Well-known IDs: "browser", "terminal", "file", "desktop"
+   * - Well-known IDs: "terminal", "file", "desktop"
    */
   appId: string;
 

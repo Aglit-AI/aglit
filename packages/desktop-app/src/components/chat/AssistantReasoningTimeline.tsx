@@ -10,7 +10,7 @@ import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
 import MarkdownRenderer from '../MarkdownRenderer';
 import { LiveStreamWindow } from './live-stream/LiveStreamWindow';
-import { Wrench } from 'lucide-react';
+import { AlertCircle, Clock, Wrench } from 'lucide-react';
 import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
 import { stripPastedTags } from './PastedContentInput';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from './toolIdentifiers';
@@ -170,6 +170,8 @@ type ToolSegment = {
   streamLabel: string | null;
   streamIcon: string | null;
   annotation: ToolAnnotation | null;
+  isError: boolean;
+  timedOut: boolean;
 };
 
 type TimelineRow = MessageSegment | ToolSegment;
@@ -422,6 +424,11 @@ export const AssistantReasoningTimeline = memo(
             derivedFrameTimestamp ?? timestamp.getTime()
           );
 
+          // Detect error and timeout states from tool metadata
+          const toolMeta = tool.metadata as Record<string, unknown> | undefined;
+          const isError = tool.isError === true || toolMeta?.isError === true;
+          const timedOut = toolMeta?.timedOut === true;
+
           flattened.push({
             key: reasonKey,
             timestamp,
@@ -442,6 +449,8 @@ export const AssistantReasoningTimeline = memo(
               null,
             streamIcon: preview.streamIcon ?? candidateStream?.appIcon ?? null,
             annotation: matchedAnnotation,
+            isError,
+            timedOut,
           });
         });
       });
@@ -514,12 +523,32 @@ export const AssistantReasoningTimeline = memo(
                 : toolRow.toolDisplayName;
             const toolIcon =
               resolveToolAppIcon(toolRow.tool) || toolRow.streamIcon || toolRow.stream?.appIcon || null;
+
+            // Determine pill styling based on error/timeout state
+            const getPillStyleClass = (): string => {
+              if (toolRow.isError) {
+                return 'border-red-500/60 bg-red-500/10 text-red-200';
+              }
+              if (toolRow.timedOut) {
+                return 'border-amber-500/60 bg-amber-500/10 text-amber-200';
+              }
+              if (interactive) {
+                return 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:border-sky-500/60 hover:bg-slate-700/60 hover:text-sky-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900';
+              }
+              return 'border-slate-700/60 bg-slate-900/50 text-slate-300';
+            };
             const pillClass = [
               'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors shrink-0',
-              interactive
-                ? 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:border-sky-500/60 hover:bg-slate-700/60 hover:text-sky-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900'
-                : 'border-slate-700/60 bg-slate-900/50 text-slate-300',
+              getPillStyleClass(),
             ].join(' ');
+
+            // Status icon for error/timeout states
+            const statusIcon = toolRow.isError ? (
+              <AlertCircle size={12} className="text-red-300" aria-hidden="true" />
+            ) : toolRow.timedOut ? (
+              <Clock size={12} className="text-amber-300" aria-hidden="true" />
+            ) : null;
+
             const pillContent = (
               <>
                 {toolIcon ? (
@@ -533,6 +562,7 @@ export const AssistantReasoningTimeline = memo(
                   <Wrench size={12} className="text-slate-400" aria-hidden="true" />
                 )}
                 <span className="font-medium">{truncatedDisplayName}</span>
+                {statusIcon}
               </>
             );
             const handleToolClick = () => {
@@ -605,10 +635,17 @@ export const AssistantReasoningTimeline = memo(
                 </LazyPreviewComponent>
               ) : null;
 
+            // Timeline dot color based on tool state
+            const dotColorClass = toolRow.isError
+              ? 'border-red-400 bg-red-400/20'
+              : toolRow.timedOut
+                ? 'border-amber-400 bg-amber-400/20'
+                : 'border-sky-400 bg-slate-900';
+
             return (
               <div key={row.key} className="relative pb-6 last:pb-2 pl-1 sm:pl-1.5">
                 <span className="pointer-events-none absolute left-0 top-3 -translate-y-1/2 inline-flex h-4 w-4 items-center justify-center">
-                  <span className="h-2.5 w-2.5 rounded-full border-2 border-sky-400 bg-slate-900" />
+                  <span className={`h-2.5 w-2.5 rounded-full border-2 ${dotColorClass}`} />
                 </span>
                 <div className="ml-6 flex flex-col gap-3 text-sm text-slate-300">
                   <div className="flex items-start gap-3">

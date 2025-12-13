@@ -117,8 +117,8 @@ export function AppAccessSettingsTab({
         onAppIdsChange={setEditingAppIds}
         disabled={disabled}
         placeholder="com.apple.Safari"
-        addPlaceholder="browser, com.apple.Safari, * (for all)"
-        helpText='Use "browser" for Playwright, "desktop" for raw desktop access, "*" for all apps, or bundle IDs like "com.apple.Safari".'
+        addPlaceholder="com.apple.Safari, * (for all)"
+        helpText='Use "desktop" for raw desktop access, "*" for all apps, or bundle IDs like "com.apple.Safari".'
         addButtonLabel="Add app"
         variant="settings"
       />

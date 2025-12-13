@@ -703,21 +703,16 @@ export class ClaudeAdapter implements ProviderAdapter {
     // This is critical because the server may run on different ports in dev vs production.
     const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
 
-    // Set MCP timeouts to effectively infinite (~100 years in milliseconds)
-    // This prevents Claude CLI from timing out on long-running MCP tool calls.
-    // Similar to how Codex uses tool_timeout_sec = 100 years.
-    // MCP_TIMEOUT = server startup timeout, MCP_TOOL_TIMEOUT = tool execution timeout
-    const mcpTimeoutMs = String(100 * 365 * 24 * 60 * 60 * 1000); // ~100 years
-
     const env: Record<string, string> = {
       CLAUDE_SESSION_PATH: context.sessionPath,
       CLAUDE_SESSION_ID: context.sessionId,
       CLAUDE_CODE_DEBUG_LOGS_DIR: debugLogPath,
       // Pass the server port so MCP stdio server connects to the right backend
       SERVER_PORT: serverPort,
-      // Set MCP timeouts to effectively infinite to allow long-running operations
-      MCP_TIMEOUT: mcpTimeoutMs,
-      MCP_TOOL_TIMEOUT: mcpTimeoutMs,
+      // Note: We intentionally do NOT set MCP_TIMEOUT or MCP_TOOL_TIMEOUT here.
+      // Very large timeout values (e.g., 100 years in ms) can cause integer overflow
+      // issues in Claude Code's timeout handling, leading to immediate timeouts.
+      // Let Claude Code use its default timeout values instead.
     };
 
     if (context.terminalProfileSummary) {
@@ -1013,7 +1008,15 @@ export class ClaudeAdapter implements ProviderAdapter {
     return null;
   }
 
-  handleProcessExit(_context: AdapterInvocationContext): ProcessExitResult | void {
-    // Nothing specific for Claude; stream sessions already cleaned up via handleStreamEvent.
+  handleProcessExit(context: AdapterInvocationContext): ProcessExitResult | void {
+    // Ensure any accumulated streaming text is logged before exit
+    const state = this.streamSessions.get(context.sessionId);
+    if (state && state.text && state.text.trim() && !state.logged) {
+      const trimmed = state.text.trim();
+      context.logAssistantMessage(trimmed);
+      context.appendAssistantOutput(trimmed.endsWith('\n') ? trimmed : `${trimmed}\n`);
+      state.logged = true;
+    }
+    this.streamSessions.delete(context.sessionId);
   }
 }

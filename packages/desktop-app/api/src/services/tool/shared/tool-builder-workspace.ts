@@ -1,8 +1,11 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { PathManager } from '../../../utils/path-manager';
 
-const WORKSPACE_BASE = path.join(os.homedir(), '.aglit-ai', 'tools');
+function getWorkspaceBase(): string {
+  return path.join(PathManager.getUserDataPath(), 'tools');
+}
 
 export function sanitizeToolBuilderSessionId(sessionId?: string): string {
   if (!sessionId) {
@@ -14,7 +17,7 @@ export function sanitizeToolBuilderSessionId(sessionId?: string): string {
 
 export function getToolBuilderWorkspaceRoot(sessionId?: string): string {
   const safeId = sanitizeToolBuilderSessionId(sessionId);
-  return path.join(WORKSPACE_BASE, safeId);
+  return path.join(getWorkspaceBase(), safeId);
 }
 
 export function ensureToolBuilderWorkspace(sessionId?: string): string {

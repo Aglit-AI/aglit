@@ -245,8 +245,10 @@ type AgentDetailsFormData = {
   startDirectory: string;
   examplePhrases: AgentExamplePhrase[];
   assets: AgentAsset[];
-  provider: Provider | 'system';
-  model: string;
+  chatProvider: Provider | 'system';
+  chatModel: string;
+  visionProvider: Provider | 'system';
+  visionModel: string;
 };
 
 type AgentDetailsFormField = keyof AgentDetailsFormData;
@@ -264,7 +266,8 @@ interface DetailsTabContentProps {
   onRevert: () => void;
   saveStatus: 'idle' | 'saving' | 'saved';
   onSystemPromptChange: (systemPrompt: string) => void;
-  systemProvider: Provider;
+  systemChatProvider: Provider;
+  systemVisionProvider: Provider;
 }
 
 const DetailsTabContent = ({
@@ -275,7 +278,8 @@ const DetailsTabContent = ({
   onRevert,
   saveStatus,
   onSystemPromptChange,
-  systemProvider,
+  systemChatProvider,
+  systemVisionProvider,
 }: DetailsTabContentProps) => (
   <DetailsTab
     item={item}
@@ -287,7 +291,8 @@ const DetailsTabContent = ({
     onRevert={onRevert}
     saveStatus={saveStatus}
     onSystemPromptChange={onSystemPromptChange}
-    systemProvider={systemProvider}
+    systemChatProvider={systemChatProvider}
+    systemVisionProvider={systemVisionProvider}
   />
 );
 
@@ -1082,8 +1087,10 @@ export function AgentsPage() {
     startDirectory: '',
     examplePhrases: [] as AgentExamplePhrase[],
     assets: [] as AgentAsset[],
-    provider: 'system',
-    model: '',
+    chatProvider: 'system',
+    chatModel: '',
+    visionProvider: 'system',
+    visionModel: '',
   });
 
   const resolvedExamplePhrases = useMemo(() => {
@@ -1130,7 +1137,18 @@ export function AgentsPage() {
       startDirectory: (detailsFormData.startDirectory || '').trim(),
       examplePhrases: sanitizedCurrentExamplePhrases,
       assets: sanitizedCurrentAssets,
+      chatProvider: detailsFormData.chatProvider || 'system',
+      chatModel: (detailsFormData.chatModel || '').trim(),
+      visionProvider: detailsFormData.visionProvider || 'system',
+      visionModel: (detailsFormData.visionModel || '').trim(),
     };
+
+    const savedChatProvider = normalizeProviderInput(
+      detailsComparisonSource.providerSettings?.chatProvider
+    );
+    const savedVisionProvider = normalizeProviderInput(
+      detailsComparisonSource.providerSettings?.visionProvider
+    );
 
     const savedSnapshot = {
       name: detailsComparisonSource.name || '',
@@ -1143,6 +1161,10 @@ export function AgentsPage() {
         : '',
       examplePhrases: sanitizedSavedExamplePhrases,
       assets: sanitizedSavedAssets,
+      chatProvider: savedChatProvider || 'system',
+      chatModel: (detailsComparisonSource.providerSettings?.chatModel || '').trim(),
+      visionProvider: savedVisionProvider || 'system',
+      visionModel: (detailsComparisonSource.providerSettings?.visionModel || '').trim(),
     };
 
     const usesDefaultExamplePhraseFallback =
@@ -1627,8 +1649,8 @@ export function AgentsPage() {
 
   // Enhance session state
 const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
-const [enhanceProvider, setEnhanceProvider] = useState<Provider>('claude');
-const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
+const [_enhanceProvider, setEnhanceProvider] = useState<Provider>('claude');
+const [_enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
 const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
 const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
   null
@@ -1642,8 +1664,8 @@ const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
 
 const [showLaunchChatDialog, setShowLaunchChatDialog] = useState(false);
 const [launchSessionAgentId, setLaunchSessionAgentId] = useState<string | null>(null);
-const [launchProvider, setLaunchProvider] = useState<Provider>('claude');
-const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>(undefined);
+const [_launchProvider, setLaunchProvider] = useState<Provider>('claude');
+const [_launchSessionModel, setLaunchSessionModel] = useState<string | undefined>(undefined);
   const [launchSessionInitialMessage, setLaunchSessionInitialMessage] = useState('');
   const [launchSessionAutoLaunch, setLaunchSessionAutoLaunch] = useState(false);
   const [launchChatDialogKey, setLaunchChatDialogKey] = useState(0);
@@ -1651,6 +1673,7 @@ const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const [systemDefaultProvider, setSystemDefaultProvider] = useState<Provider>('claude');
+  const [systemDefaultVisionProvider, setSystemDefaultVisionProvider] = useState<Provider>('gemini');
 
   // Memoized callbacks for ChatDialog to prevent unnecessary re-renders
   const handleEnhanceSessionClose = useCallback(() => {
@@ -1682,7 +1705,7 @@ const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>
     model?: string;
   }> => {
     try {
-      const { chatProvider: provider, chatModel: model } = await fetchProviderSettings();
+      const { chatProvider: provider, chatModel: model, visionProvider } = await fetchProviderSettings();
       const safeModel = model ?? undefined;
 
       if (preferredProviderRef.current !== provider) {
@@ -1696,6 +1719,7 @@ const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>
       }
 
       setSystemDefaultProvider(provider);
+      setSystemDefaultVisionProvider(visionProvider);
 
       return { provider, model: safeModel };
     } catch (error) {
@@ -1734,18 +1758,18 @@ const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>
 
   const handleDetailsFormChange = useCallback<AgentDetailsChangeHandler>((field, value) => {
     setDetailsFormData(prev => {
-      if (field === 'provider') {
+      if (field === 'chatProvider' || field === 'visionProvider') {
         const selection = (value as string) ?? 'system';
         if (selection === 'system') {
           return {
             ...prev,
-            provider: 'system',
+            [field]: 'system',
           };
         }
-        const normalized = normalizeProviderInput(selection) ?? prev.provider;
+        const normalized = normalizeProviderInput(selection) ?? prev[field];
         return {
           ...prev,
-          provider: normalized,
+          [field]: normalized,
         };
       }
       return {
@@ -1829,12 +1853,19 @@ const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>
   React.useEffect(() => {
     const source = agentConfig ?? current;
     if (source) {
-      const normalized = normalizeProviderInput(
+      const chatProviderNormalized = normalizeProviderInput(
         typeof source.providerSettings?.chatProvider === 'string'
           ? source.providerSettings.chatProvider
           : undefined
       );
-      const providerSelection: Provider | 'system' = normalized ?? 'system';
+      const chatProviderSelection: Provider | 'system' = chatProviderNormalized ?? 'system';
+
+      const visionProviderNormalized = normalizeProviderInput(
+        typeof source.providerSettings?.visionProvider === 'string'
+          ? source.providerSettings.visionProvider
+          : undefined
+      );
+      const visionProviderSelection: Provider | 'system' = visionProviderNormalized ?? 'system';
 
       setDetailsFormData({
         name: source.name || '',
@@ -1845,10 +1876,15 @@ const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>
         startDirectory: source.startDirectory || '',
         examplePhrases: resolvedExamplePhrases,
         assets: sanitizeAgentAssets(source.assets),
-        provider: providerSelection,
-        model:
+        chatProvider: chatProviderSelection,
+        chatModel:
           typeof source.providerSettings?.chatModel === 'string'
             ? source.providerSettings.chatModel
+            : '',
+        visionProvider: visionProviderSelection,
+        visionModel:
+          typeof source.providerSettings?.visionModel === 'string'
+            ? source.providerSettings.visionModel
             : '',
       });
       const nextTimeout =
@@ -1861,7 +1897,8 @@ const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>
     } else {
       setDetailsFormData(prev => ({
         ...prev,
-        provider: 'system',
+        chatProvider: 'system',
+        visionProvider: 'system',
       }));
     }
   }, [
@@ -2207,15 +2244,25 @@ const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>
       startDirectory: agentConfig.startDirectory || '',
       examplePhrases: resolvedExamplePhrases,
       assets: sanitizeAgentAssets(agentConfig.assets),
-      provider:
+      chatProvider:
         normalizeProviderInput(
           typeof agentConfig.providerSettings?.chatProvider === 'string'
             ? agentConfig.providerSettings.chatProvider
             : undefined
         ) ?? 'system',
-      model:
+      chatModel:
         typeof agentConfig.providerSettings?.chatModel === 'string'
           ? agentConfig.providerSettings.chatModel
+          : '',
+      visionProvider:
+        normalizeProviderInput(
+          typeof agentConfig.providerSettings?.visionProvider === 'string'
+            ? agentConfig.providerSettings.visionProvider
+            : undefined
+        ) ?? 'system',
+      visionModel:
+        typeof agentConfig.providerSettings?.visionModel === 'string'
+          ? agentConfig.providerSettings.visionModel
           : '',
     });
 
@@ -2465,15 +2512,25 @@ const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>
           startDirectory: current.startDirectory || '',
           examplePhrases: current.examplePhrases || [],
           assets: sanitizeAgentAssets(current.assets),
-          provider:
+          chatProvider:
             normalizeProviderInput(
               typeof current.providerSettings?.chatProvider === 'string'
                 ? current.providerSettings.chatProvider
                 : undefined
             ) ?? 'system',
-          model:
+          chatModel:
             typeof current.providerSettings?.chatModel === 'string'
               ? current.providerSettings.chatModel
+              : '',
+          visionProvider:
+            normalizeProviderInput(
+              typeof current.providerSettings?.visionProvider === 'string'
+                ? current.providerSettings.visionProvider
+                : undefined
+            ) ?? 'system',
+          visionModel:
+            typeof current.providerSettings?.visionModel === 'string'
+              ? current.providerSettings.visionModel
               : '',
         });
       }
@@ -2496,9 +2553,12 @@ const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>
 
     try {
       const trimmedStartDirectory = detailsFormData.startDirectory.trim();
-      const providerSelection =
-        detailsFormData.provider === 'system' ? undefined : detailsFormData.provider;
-      const trimmedModel = detailsFormData.model.trim();
+      const chatProviderSelection =
+        detailsFormData.chatProvider === 'system' ? undefined : detailsFormData.chatProvider;
+      const visionProviderSelection =
+        detailsFormData.visionProvider === 'system' ? undefined : detailsFormData.visionProvider;
+      const trimmedChatModel = detailsFormData.chatModel.trim();
+      const trimmedVisionModel = detailsFormData.visionModel.trim();
       const sanitizedExamplePhrases = sanitizeExamplePhrases(detailsFormData.examplePhrases);
       const sanitizedAssets = sanitizeAgentAssets(detailsFormData.assets);
       const updates = {
@@ -2510,8 +2570,12 @@ const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>
         startDirectory: trimmedStartDirectory || undefined,
         examplePhrases: sanitizedExamplePhrases,
         assets: sanitizedAssets,
-        provider: providerSelection,
-        model: trimmedModel || undefined,
+        providerSettings: {
+          chatProvider: chatProviderSelection,
+          chatModel: trimmedChatModel || undefined,
+          visionProvider: visionProviderSelection,
+          visionModel: trimmedVisionModel || undefined,
+        },
       };
 
       const updatedAgent = await updateAgentMutation.mutateAsync({
@@ -2536,9 +2600,15 @@ const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>
       setAgentStartDirectory(current.id, updatedAgent.startDirectory ?? updates.startDirectory);
       setAgentAssets(current.id, persistedAssets);
 
-      const updatedProviderNormalized = normalizeProviderInput(
+      const updatedChatProviderNormalized = normalizeProviderInput(
         typeof updatedAgent.providerSettings?.chatProvider === 'string'
           ? updatedAgent.providerSettings.chatProvider
+          : undefined
+      );
+
+      const updatedVisionProviderNormalized = normalizeProviderInput(
+        typeof updatedAgent.providerSettings?.visionProvider === 'string'
+          ? updatedAgent.providerSettings.visionProvider
           : undefined
       );
 
@@ -2551,11 +2621,16 @@ const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>
         startDirectory: updatedAgent.startDirectory ?? updates.startDirectory ?? '',
         examplePhrases: persistedExamplePhrases,
         assets: persistedAssets,
-        provider: updatedProviderNormalized ?? 'system',
-        model:
+        chatProvider: updatedChatProviderNormalized ?? 'system',
+        chatModel:
           typeof updatedAgent.providerSettings?.chatModel === 'string'
             ? updatedAgent.providerSettings.chatModel
-            : trimmedModel || '',
+            : trimmedChatModel || '',
+        visionProvider: updatedVisionProviderNormalized ?? 'system',
+        visionModel:
+          typeof updatedAgent.providerSettings?.visionModel === 'string'
+            ? updatedAgent.providerSettings.visionModel
+            : '',
       });
 
       // Refresh cached agent data to keep derived state in sync
@@ -2593,15 +2668,25 @@ const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>
       startDirectory: agentConfig.startDirectory || '',
       examplePhrases: resolvedExamplePhrases,
       assets: sanitizeAgentAssets(agentConfig.assets),
-      provider:
+      chatProvider:
         normalizeProviderInput(
           typeof agentConfig.providerSettings?.chatProvider === 'string'
             ? agentConfig.providerSettings.chatProvider
             : undefined
         ) ?? 'system',
-      model:
+      chatModel:
         typeof agentConfig.providerSettings?.chatModel === 'string'
           ? agentConfig.providerSettings.chatModel
+          : '',
+      visionProvider:
+        normalizeProviderInput(
+          typeof agentConfig.providerSettings?.visionProvider === 'string'
+            ? agentConfig.providerSettings.visionProvider
+            : undefined
+        ) ?? 'system',
+      visionModel:
+        typeof agentConfig.providerSettings?.visionModel === 'string'
+          ? agentConfig.providerSettings.visionModel
           : '',
     });
     setDetailsSaveStatus('idle');
@@ -2944,7 +3029,8 @@ const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>
           onRevert: handleDetailsRevert,
           saveStatus: detailsSaveStatus,
           onSystemPromptChange: handleDetailsSystemPromptChange,
-          systemProvider: systemDefaultProvider,
+          systemChatProvider: systemDefaultProvider,
+          systemVisionProvider: systemDefaultVisionProvider,
         },
       },
       {
@@ -3237,8 +3323,6 @@ const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>
           isOpen={showLaunchChatDialog}
           onClose={handleLaunchSessionClose}
           agentId={launchSessionAgentId}
-          provider={launchProvider}
-          defaultModel={launchSessionModel}
           initialMessage={launchSessionInitialMessage}
           autoLaunch={launchSessionAutoLaunch}
           onAutoLaunchComplete={handleLaunchAutoLaunchComplete}
@@ -3251,8 +3335,6 @@ const [launchSessionModel, setLaunchSessionModel] = useState<string | undefined>
           isOpen={showEnhanceChatDialog}
           onClose={handleEnhanceSessionClose}
           agentId={ROOT_AGENT_ID}
-          provider={enhanceProvider}
-          defaultModel={enhanceSessionModel}
           initialMessage={enhanceSessionInitialMessage}
           autoLaunch={enhanceSessionAutoLaunch}
           onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}

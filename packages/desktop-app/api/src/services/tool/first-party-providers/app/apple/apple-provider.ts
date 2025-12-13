@@ -68,6 +68,7 @@ import { SearchMessagesTool } from './tools/mail/search-messages';
 import { SendEmailTool } from './tools/mail/send-email';
 
 import { REQUIRED_PERMISSIONS } from './constants';
+import { GlobalToolLock } from '../../desktop/utils/app-focus-lock';
 
 const APPLE_BUNDLE_ALIAS_MAP: Record<string, string> = {
   notes: 'com.apple.Notes',
@@ -230,8 +231,10 @@ export class AppleProvider {
         await tool.ensureAppIsRunning(tool.requiredAppleBundleId);
       }
 
-      // Execute the tool
-      const result = await tool.execute(args);
+      // Execute the tool with global lock to prevent concurrent agent interference
+      const result = await GlobalToolLock.runWithLock(`AppleProvider:${toolName}`, async () => {
+        return await tool.execute(args);
+      });
 
       // Add desktopAppleBundleId to result metadata if the tool defines it
       let finalResult = result;

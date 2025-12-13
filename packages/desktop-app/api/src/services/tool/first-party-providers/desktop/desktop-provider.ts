@@ -14,6 +14,7 @@ import {
 } from '../../tool-provider-types';
 import { buildDefaultToolReason } from '../../tool-reason';
 import { DesktopTool } from './types';
+import { GlobalToolLock } from './utils/app-focus-lock';
 // Import desktop-level tools (not app-specific)
 import { DragTool } from './tools/drag';
 import { GetCursorPositionTool } from './tools/get-cursor-position';
@@ -320,8 +321,10 @@ export class DesktopProvider {
         );
       }
 
-      // Execute the tool
-      const result = await tool.execute(args, context);
+      // Execute the tool with global lock to prevent concurrent agent interference
+      const result = await GlobalToolLock.runWithLock(`DesktopProvider:${toolName}`, async () => {
+        return await tool.execute(args, context);
+      });
 
       await this.annotateDesktopAction(toolName, result, args, context);
 

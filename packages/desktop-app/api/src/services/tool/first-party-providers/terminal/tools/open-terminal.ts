@@ -65,6 +65,35 @@ export class OpenTerminalTool {
     };
   }
 
+  get outputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        windowId: {
+          type: 'string',
+          description: 'Terminal session ID for subsequent operations',
+        },
+        sessionId: {
+          type: 'string',
+          description: 'Session identifier for log grouping',
+        },
+        shell: {
+          type: 'string',
+          description: 'Shell type (bash, zsh, etc.)',
+        },
+        workingDirectory: {
+          type: 'string',
+          description: 'Current working directory',
+        },
+        executionMode: {
+          type: 'string',
+          description: 'Execution mode (native, container)',
+        },
+      },
+      required: ['windowId', 'sessionId'],
+    };
+  }
+
   validateArgs(args: any): void {
     if (!args || typeof args !== 'object') {
       throw new Error('Arguments must be an object.');
@@ -224,6 +253,12 @@ export class OpenTerminalTool {
           ? securityOptions.windowId.trim()
           : terminalService.generateTerminalId();
       securityOptions.windowId = windowId;
+
+      if (!context?.agentId) {
+        console.warn(
+          `⚠️ [OpenTerminalTool] Missing agentId in context - terminal frames may not be broadcast. sessionId=${sessionId}`
+        );
+      }
 
       const session = await terminalService.getOrCreateSession(
         sessionId,

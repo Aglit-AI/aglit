@@ -1,0 +1,304 @@
+  /terminals/profiles:
+    get:
+      operationId: listTerminalProfiles
+      summary: List all terminal profiles
+      tags: [Terminal Profiles]
+      responses:
+        '200':
+          description: List of terminal profiles
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [profiles]
+                properties:
+                  profiles:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TerminalProfile'
+
+    post:
+      operationId: createTerminalProfile
+      summary: Create a new terminal profile
+      tags: [Terminal Profiles]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                settings:
+                  type: object
+                  additionalProperties: true
+                defaultWorkingDirectory:
+                  type: string
+      responses:
+        '201':
+          description: Created terminal profile
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [profile]
+                properties:
+                  profile:
+                    $ref: '#/components/schemas/TerminalProfile'
+
+  /terminals/profiles/stream:
+    get:
+      operationId: streamTerminalProfiles
+      summary: Stream terminal profile updates via SSE
+      tags: [Terminal Profiles]
+      responses:
+        '200':
+          description: SSE stream of profile updates
+          content:
+            text/event-stream:
+              schema:
+                type: object
+
+  /terminals/profiles/{profileId}:
+    get:
+      operationId: getTerminalProfile
+      summary: Get a specific terminal profile
+      tags: [Terminal Profiles]
+      parameters:
+        - $ref: '#/components/parameters/ProfileId'
+      responses:
+        '200':
+          description: Terminal profile details
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [profile]
+                properties:
+                  profile:
+                    $ref: '#/components/schemas/TerminalProfile'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      operationId: updateTerminalProfile
+      summary: Update an existing terminal profile
+      tags: [Terminal Profiles]
+      parameters:
+        - $ref: '#/components/parameters/ProfileId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                settings:
+                  type: object
+                  additionalProperties: true
+                defaultWorkingDirectory:
+                  type: string
+      responses:
+        '200':
+          description: Updated terminal profile
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [profile]
+                properties:
+                  profile:
+                    $ref: '#/components/schemas/TerminalProfile'
+
+    delete:
+      operationId: deleteTerminalProfile
+      summary: Delete a terminal profile
+      tags: [Terminal Profiles]
+      parameters:
+        - $ref: '#/components/parameters/ProfileId'
+      responses:
+        '200':
+          description: Profile deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /terminals/profiles/{profileId}/sessions:
+    get:
+      operationId: getTerminalProfileSessions
+      summary: Get sessions for a terminal profile
+      tags: [Terminal Profiles]
+      parameters:
+        - $ref: '#/components/parameters/ProfileId'
+      responses:
+        '200':
+          description: Profile sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions]
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+
+  /terminals/profiles/{profileId}/launch:
+    post:
+      operationId: launchTerminalProfile
+      summary: Launch terminal with specific profile
+      tags: [Terminal Profiles]
+      parameters:
+        - $ref: '#/components/parameters/ProfileId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agentId]
+              properties:
+                workingDirectory:
+                  type: string
+                executionMode:
+                  type: string
+                  enum: [container, unrestricted]
+                autoRunCommand:
+                  type: string
+                agentId:
+                  type: string
+                containerRuntime:
+                  type: string
+                  enum: [docker, podman]
+                command:
+                  type: string
+                  deprecated: true
+                  description: Use autoRunCommand instead
+      responses:
+        '200':
+          description: Launch result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /terminals/profiles/{profileId}/resources:
+    get:
+      operationId: getTerminalProfileResources
+      summary: Get active resources for a terminal profile
+      tags: [Terminal Profiles]
+      parameters:
+        - $ref: '#/components/parameters/ProfileId'
+      responses:
+        '200':
+          description: Active resources
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [resources]
+                properties:
+                  resources:
+                    type: array
+                    items:
+                      type: object
+
+    delete:
+      operationId: closeTerminalProfileResources
+      summary: Close all resources for a terminal profile
+      tags: [Terminal Profiles]
+      parameters:
+        - $ref: '#/components/parameters/ProfileId'
+      responses:
+        '200':
+          description: Close result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, closedCount]
+                properties:
+                  success:
+                    type: boolean
+                  closedCount:
+                    type: integer
+                  closedResources:
+                    type: array
+                    items:
+                      type: string
+                  failedResources:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        resourceId:
+                          type: string
+                        error:
+                          type: string
+
+  /terminals/profiles/sessions/{sessionId}/resources:
+    get:
+      operationId: getTerminalSessionResources
+      summary: Get resources for a specific session
+      tags: [Terminal Profiles]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Session resources
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [resources]
+                properties:
+                  resources:
+                    type: array
+                    items:
+                      type: object
+
+    delete:
+      operationId: closeTerminalSessionResources
+      summary: Close resources for a specific session
+      tags: [Terminal Profiles]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Close result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, closedCount]
+                properties:
+                  success:
+                    type: boolean
+                  closedCount:
+                    type: integer
+                  closedResources:
+                    type: array
+                    items:
+                      type: string
+                  failedResources:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        resourceId:
+                          type: string
+                        error:
+                          type: string
+

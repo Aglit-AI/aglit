@@ -262,8 +262,8 @@ export function BrowserPage() {
   const pendingProfileNavigation = useProfileNavigationStore(state => state.pendingRequest);
   const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
   const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
-  const [enhanceProvider, setEnhanceProvider] = useState<Provider>('claude');
-  const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
+  const [_enhanceProvider, setEnhanceProvider] = useState<Provider>('claude');
+  const [_enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
   const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
     useState<SessionConversation | null>(null);
@@ -1642,8 +1642,6 @@ export function BrowserPage() {
           isOpen={showEnhanceChatDialog}
           onClose={handleEnhanceSessionClose}
           agentId={ROOT_AGENT_ID}
-          provider={enhanceProvider}
-          defaultModel={enhanceSessionModel}
           initialMessage={enhanceSessionInitialMessage}
           initialSession={enhanceSessionInitialSession}
           autoLaunch={enhanceSessionAutoLaunch}

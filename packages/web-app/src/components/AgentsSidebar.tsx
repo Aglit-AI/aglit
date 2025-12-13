@@ -153,6 +153,17 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
               <p className="text-sm text-gray-500">
                 Enable Anywhere Access for an agent in the desktop app to see it here.
               </p>
+              <p className="text-sm text-gray-500 mt-2">
+                <a
+                  href="https://apps.apple.com/us/app/aglit-ai/id6754395814"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-blue-400 hover:text-blue-300 underline"
+                >
+                  Download our iOS app
+                </a>
+                {' '}for the best mobile experience.
+              </p>
             </div>
           ) : (
             <div className="space-y-3">

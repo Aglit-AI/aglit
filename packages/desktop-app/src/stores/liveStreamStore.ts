@@ -635,13 +635,6 @@ export function isTerminalStream(event: LiveStream): boolean {
 }
 
 /**
- * Check if stream is a browser stream
- */
-export function isBrowserStream(event: LiveStream): boolean {
-  return event.appId === WELL_KNOWN_APP_IDS.BROWSER;
-}
-
-/**
  * Check if stream is a file stream
  */
 export function isFileStream(event: LiveStream): boolean {
@@ -882,23 +875,11 @@ export const findStreamForToolPreview = (
     }
   }
 
+  // Match any app by bundle ID (including browsers like com.google.Chrome)
   if (normalizedAppId && normalizedAppId !== WELL_KNOWN_APP_IDS.DESKTOP) {
     const appStream = matchAppStream(streams, normalizedAppId, windowId, windowName);
     if (appStream) {
       return appStream;
-    }
-  }
-
-  const isBrowserTool = normalizedToolId.startsWith('p1_browser_');
-  if (isBrowserTool || normalizedAppId === WELL_KNOWN_APP_IDS.BROWSER) {
-    const matchedBrowser = matchAppStream(
-      streams,
-      WELL_KNOWN_APP_IDS.BROWSER,
-      windowId ?? windowId,
-      windowName
-    );
-    if (matchedBrowser) {
-      return matchedBrowser;
     }
   }
 

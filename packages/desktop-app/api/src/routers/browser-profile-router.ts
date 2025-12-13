@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { BrowserService } from '../services/core/browser/browser-automation-service';
 import { BrowserProfileService } from '../services/profile/browser-profile-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { createTypedHandler } from '../utils/typed-handler';
 
 export interface BrowserProfileRouterDependencies {
   browserProfileService: BrowserProfileService;
@@ -18,7 +19,7 @@ export function createBrowserProfileRouter(
   });
 
   // List all browser profiles
-  const listProfilesHandler = async (_req: Request, res: Response) => {
+  const listProfilesHandler = createTypedHandler<'/browser-profiles', 'get'>(async (_req, res) => {
     try {
       const profiles = await deps.browserProfileService.listProfiles();
       res.json({ profiles });
@@ -26,10 +27,10 @@ export function createBrowserProfileRouter(
       console.error('List profiles error:', error);
       res.status(500).json({ error: 'Failed to list browser profiles' });
     }
-  };
+  });
 
   // Get a specific browser profile
-  const getProfileHandler = async (req: Request, res: Response) => {
+  const getProfileHandler = createTypedHandler<'/browser-profiles/{profileId}', 'get'>(async (req, res) => {
     try {
       const { profileId } = req.params;
       const profile = await deps.browserProfileService.getProfile(profileId);
@@ -43,10 +44,10 @@ export function createBrowserProfileRouter(
       console.error('Get profile error:', error);
       res.status(500).json({ error: 'Failed to get browser profile' });
     }
-  };
+  });
 
   // Create a new browser profile
-  const createProfileHandler = async (req: Request, res: Response) => {
+  const createProfileHandler = createTypedHandler<'/browser-profiles', 'post'>(async (req, res) => {
     try {
       const { name, description, settings } = req.body;
 
@@ -65,10 +66,10 @@ export function createBrowserProfileRouter(
       console.error('Create profile error:', error);
       res.status(500).json({ error: 'Failed to create browser profile' });
     }
-  };
+  });
 
   // Update an existing browser profile
-  const updateProfileHandler = async (req: Request, res: Response) => {
+  const updateProfileHandler = createTypedHandler<'/browser-profiles/{profileId}', 'put'>(async (req, res) => {
     try {
       const { profileId } = req.params;
       const { name, description, settings } = req.body;
@@ -89,10 +90,10 @@ export function createBrowserProfileRouter(
         res.status(500).json({ error: 'Failed to update browser profile' });
       }
     }
-  };
+  });
 
   // Delete a browser profile
-  const deleteProfileHandler = async (req: Request, res: Response) => {
+  const deleteProfileHandler = createTypedHandler<'/browser-profiles/{profileId}', 'delete'>(async (req, res) => {
     try {
       const { profileId } = req.params;
       await deps.browserProfileService.deleteProfile(profileId);
@@ -106,10 +107,10 @@ export function createBrowserProfileRouter(
         res.status(500).json({ error: 'Failed to delete browser profile' });
       }
     }
-  };
+  });
 
   // Launch browser with specific profile
-  const launchProfileHandler = async (req: Request, res: Response) => {
+  const launchProfileHandler = createTypedHandler<'/browser-profiles/{profileId}/launch', 'post'>(async (req, res) => {
     try {
       const { profileId } = req.params;
       const { headless = false, url, forkProfile } = req.body;
@@ -204,10 +205,10 @@ export function createBrowserProfileRouter(
         details: errorMessage,
       });
     }
-  };
+  });
 
   // Get browser sessions for a specific profile
-  const getProfileSessionsHandler = async (req: Request, res: Response) => {
+  const getProfileSessionsHandler = createTypedHandler<'/browser-profiles/{profileId}/sessions', 'get'>(async (req, res) => {
     try {
       const { profileId } = req.params;
 
@@ -225,7 +226,7 @@ export function createBrowserProfileRouter(
       console.error('Get profile sessions error:', error);
       res.status(500).json({ error: 'Failed to get profile sessions' });
     }
-  };
+  });
 
   // Stream browser profile updates (similar to chat updates)
   const streamProfilesHandler = async (req: Request, res: Response) => {
@@ -316,7 +317,7 @@ export function createBrowserProfileRouter(
   ]);
 
   // Get active resources for a profile
-  const getProfileResourcesHandler = async (req: Request, res: Response) => {
+  const getProfileResourcesHandler = createTypedHandler<'/browser-profiles/{profileId}/resources', 'get'>(async (req, res) => {
     try {
       const { profileId } = req.params;
       const resources = deps.browserProfileService.getActiveResources(profileId);
@@ -325,10 +326,10 @@ export function createBrowserProfileRouter(
       console.error('Get profile resources error:', error);
       res.status(500).json({ error: 'Failed to get profile resources' });
     }
-  };
+  });
 
   // Get resources for a specific session
-  const getSessionResourcesHandler = async (req: Request, res: Response) => {
+  const getSessionResourcesHandler = createTypedHandler<'/browser-profiles/sessions/{sessionId}/resources', 'get'>(async (req, res) => {
     try {
       const { sessionId } = req.params;
       const resources = deps.browserProfileService.getResourcesForSession(sessionId);
@@ -337,10 +338,10 @@ export function createBrowserProfileRouter(
       console.error('Get session resources error:', error);
       res.status(500).json({ error: 'Failed to get session resources' });
     }
-  };
+  });
 
   // Close all resources for a profile
-  const closeProfileResourcesHandler = async (req: Request, res: Response) => {
+  const closeProfileResourcesHandler = createTypedHandler<'/browser-profiles/{profileId}/resources', 'delete'>(async (req, res) => {
     try {
       const { profileId } = req.params;
       const resources = deps.browserProfileService.getActiveResources(profileId);
@@ -372,10 +373,10 @@ export function createBrowserProfileRouter(
       console.error('Close profile resources error:', error);
       res.status(500).json({ error: 'Failed to close profile resources' });
     }
-  };
+  });
 
   // Close resources for a specific session
-  const closeSessionResourcesHandler = async (req: Request, res: Response) => {
+  const closeSessionResourcesHandler = createTypedHandler<'/browser-profiles/sessions/{sessionId}/resources', 'delete'>(async (req, res) => {
     try {
       const { sessionId } = req.params;
       const resources = deps.browserProfileService.getResourcesForSession(sessionId);
@@ -410,7 +411,7 @@ export function createBrowserProfileRouter(
       console.error('Close session resources error:', error);
       res.status(500).json({ error: 'Failed to close session resources' });
     }
-  };
+  });
 
   // Register resource management routes
   baseRouter.registerRoutes([

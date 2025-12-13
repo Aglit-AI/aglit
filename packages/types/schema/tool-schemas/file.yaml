@@ -1,0 +1,226 @@
+# =============================================================================
+# SOURCE FILE - Edit this file directly
+# =============================================================================
+# File Tools - Input/Output Schemas
+# Provider: p1_file
+#
+# This file defines input/output schemas for file operation tools.
+# Changes here are used to generate: packages/types/src/generated/tool-schemas.ts
+#
+# To regenerate after editing: node scripts/sync-tool-interface.js
+# =============================================================================
+
+p1_file_view:
+  displayName: View File
+  inputSchema:
+    type: object
+    properties:
+      file_path:
+        type: string
+        description: Absolute or relative path to the file
+      line_range_start:
+        type: number
+        description: Starting line number (0-indexed)
+      line_range_end:
+        type: number
+        description: Ending line number (0-indexed)
+      windowId:
+        type: string
+        description: Terminal session for path resolution
+    required: [file_path]
+  outputSchema:
+    type: object
+    properties:
+      content:
+        type: string
+        description: File contents (may be truncated)
+      isTruncated:
+        type: boolean
+        description: True if content was truncated
+      totalLines:
+        type: integer
+        description: Total line count
+      filePath:
+        type: string
+        description: Absolute path to file
+      mimeType:
+        type: string
+        description: Detected MIME type
+    required: [content, filePath]
+
+p1_file_write:
+  displayName: Write File
+  inputSchema:
+    type: object
+    properties:
+      file_path:
+        type: string
+        description: Absolute or relative path to the file
+      content:
+        type: string
+        description: Complete file contents to write
+      windowId:
+        type: string
+        description: Terminal session for path resolution
+    required: [file_path, content]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether write was successful
+      filePath:
+        type: string
+        description: Absolute path to file
+      bytesWritten:
+        type: integer
+        description: Number of bytes written
+    required: [success, filePath]
+
+p1_file_update:
+  displayName: Update File
+  inputSchema:
+    type: object
+    properties:
+      file_path:
+        type: string
+        description: Absolute or relative path to the file
+      content:
+        type: string
+        description: Text to apply to the selected range
+      start_line:
+        type: number
+        description: 1-indexed start line
+      end_line:
+        type: number
+        description: 1-indexed end line
+      line_numbers:
+        type: array
+        items:
+          type: number
+        description: Two-element array [startLine, endLine]
+      mode:
+        type: string
+        enum: [replace, delete, insert_after]
+        description: How to apply content
+      windowId:
+        type: string
+        description: Terminal session for path resolution
+    required: [file_path]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether update was successful
+      filePath:
+        type: string
+        description: Absolute path to file
+      diff:
+        type: string
+        description: Unified diff of changes
+      linesModified:
+        type: integer
+        description: Number of lines modified
+    required: [success, filePath]
+
+p1_file_delete:
+  displayName: Delete File
+  inputSchema:
+    type: object
+    properties:
+      file_path:
+        type: string
+        description: Absolute or relative path to the file
+      windowId:
+        type: string
+        description: Terminal session for path resolution
+    required: [file_path]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether deletion was successful
+      filePath:
+        type: string
+        description: Path to deleted file
+    required: [success, filePath]
+
+p1_file_image_analyze:
+  displayName: Analyze Image
+  inputSchema:
+    type: object
+    properties:
+      file_path:
+        type: string
+        description: Path to the image file
+      query:
+        type: string
+        description: Question or instructions for analysis
+      provider:
+        type: string
+        enum: [default, claude, gemini, qwen, codex]
+        description: LLM provider for analysis
+      model:
+        type: string
+        description: Model to use for analysis
+      windowId:
+        type: string
+        description: Terminal session for path resolution
+    required: [file_path, query]
+  outputSchema:
+    type: object
+    properties:
+      analysis:
+        type: string
+        description: AI-generated analysis
+      boundingBoxes:
+        type: array
+        items:
+          type: object
+          properties:
+            label:
+              type: string
+            coordinates:
+              type: object
+        description: Detected regions
+      filePath:
+        type: string
+        description: Path to analyzed image
+    required: [analysis]
+
+p1_file_annotate:
+  displayName: Annotate File
+  inputSchema:
+    type: object
+    properties:
+      assetPath:
+        type: string
+        description: Session asset path
+      label:
+        type: string
+        description: Caption for the annotation
+      boundingBox:
+        type: object
+        description: Bounding box polygon coordinates
+      imageAnnotations:
+        type: array
+        description: List of image regions to highlight
+      textSpans:
+        type: array
+        description: Text file line ranges to highlight
+    required: [assetPath]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether annotation was successful
+      annotatedAssetPath:
+        type: string
+        description: Path to annotated asset
+      annotationCount:
+        type: integer
+        description: Number of annotations applied
+    required: [success]

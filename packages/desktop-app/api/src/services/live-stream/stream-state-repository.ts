@@ -127,7 +127,9 @@ export class StreamStateRepository {
       const hasFrames = Array.isArray(entry.frames) && entry.frames.length > 0;
 
       // For visual streams without frames, try to find frame files on disk
-      if (!hasFrames && (appId === 'desktop' || appId === 'browser' || appId === 'app')) {
+      // Visual streams are desktop or any app (including browsers with bundle IDs like com.google.Chrome)
+      const isTerminalOrFile = appId === 'terminal' || appId === 'file';
+      if (!hasFrames && !isTerminalOrFile && appId) {
         const lastFramePath = this.findLastFramePath(agent, session, streamId, appId);
         if (lastFramePath) {
           augmentedState[streamId] = {

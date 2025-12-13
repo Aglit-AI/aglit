@@ -3,6 +3,7 @@ import { Request, Response } from 'express';
 import { DesktopAppProfileService } from '../services/profile/desktop-app-profile-service';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { createTypedHandler } from '../utils/typed-handler';
 
 export interface DesktopAppProfileRouterDependencies {
   desktopAppProfileService: DesktopAppProfileService;
@@ -158,16 +159,24 @@ export function createDesktopAppProfileRouter(
       const { profileId } = req.params;
       const resources = deps.desktopAppProfileService.getActiveResources(profileId);
 
+      console.log(`🔧 [DesktopAppProfileRouter] Closing ${resources.length} resources for profile ${profileId}`);
+
       const closedResources: string[] = [];
       const failedResources: Array<{ resourceId: string; error: string }> = [];
 
       for (const resource of resources) {
         try {
-          // Close app via desktop service
-          await deps.desktopService.closeApplication(resource.appId);
+          // Close by windowId if available, otherwise close entire app
+          if (resource.windowId !== undefined) {
+            await deps.desktopService.closeWindow(resource.appId, resource.windowId);
+          } else {
+            await deps.desktopService.closeApplication(resource.appId);
+          }
           deps.desktopAppProfileService.unregisterResource(profileId, resource.resourceId);
           closedResources.push(resource.resourceId);
+          console.log(`✅ [DesktopAppProfileRouter] Closed resource: ${resource.resourceId}`);
         } catch (error) {
+          console.warn(`⚠️ [DesktopAppProfileRouter] Failed to close resource ${resource.resourceId}:`, error);
           failedResources.push({
             resourceId: resource.resourceId,
             error: error instanceof Error ? error.message : 'Unknown error',
@@ -187,25 +196,34 @@ export function createDesktopAppProfileRouter(
     }
   };
 
-  // Close resources for a specific session
+  // Close resources for a specific chat session
   const closeSessionResourcesHandler = async (req: Request, res: Response) => {
     try {
       const { sessionId } = req.params;
       const resources = deps.desktopAppProfileService.getResourcesForSession(sessionId);
+
+      console.log(`🔧 [DesktopAppProfileRouter] Closing ${resources.length} resources for session ${sessionId}`);
 
       const closedResources: string[] = [];
       const failedResources: Array<{ resourceId: string; error: string }> = [];
 
       for (const resource of resources) {
         try {
-          await deps.desktopService.closeApplication(resource.appId);
+          // Close by windowId if available, otherwise close entire app
+          if (resource.windowId !== undefined) {
+            await deps.desktopService.closeWindow(resource.appId, resource.windowId);
+          } else {
+            await deps.desktopService.closeApplication(resource.appId);
+          }
           // Find profileId to unregister
           const allProfiles = await deps.desktopAppProfileService.listProfiles();
           for (const profile of allProfiles) {
             deps.desktopAppProfileService.unregisterResource(profile.id, resource.resourceId);
           }
           closedResources.push(resource.resourceId);
+          console.log(`✅ [DesktopAppProfileRouter] Closed resource: ${resource.resourceId}`);
         } catch (error) {
+          console.warn(`⚠️ [DesktopAppProfileRouter] Failed to close resource ${resource.resourceId}:`, error);
           failedResources.push({
             resourceId: resource.resourceId,
             error: error instanceof Error ? error.message : 'Unknown error',

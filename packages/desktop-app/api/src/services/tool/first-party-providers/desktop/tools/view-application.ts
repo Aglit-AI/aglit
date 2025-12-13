@@ -139,8 +139,12 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
     if (!args.appId || typeof args.appId !== 'string') {
       throw new Error('appId is required and must be a string');
     }
+    // Coerce number windowId to string
+    if (args.windowId !== undefined && typeof args.windowId === 'number') {
+      args.windowId = String(args.windowId);
+    }
     if (args.windowId !== undefined && typeof args.windowId !== 'string') {
-      throw new Error('windowId must be a string');
+      throw new Error('windowId must be a string or number');
     }
     if (args.format && !['webp', 'png', 'jpg'].includes(args.format)) {
       throw new Error('format must be one of: webp, png, jpg');
@@ -1123,82 +1127,11 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
       );
     }
 
-    await this.alignWindowForCapture(appId, window);
+    // Note: We intentionally do NOT resize/reposition windows here.
+    // View Application should capture windows as-is without modifying their state.
 
-    // Allow the OS a brief moment to settle after focus/resize before capture
-    await new Promise(resolve => setTimeout(resolve, 120));
-  }
-
-  private resolveCaptureDisplay(displays: DisplayInfo[]): DisplayInfo | null {
-    if (!Array.isArray(displays) || displays.length === 0) {
-      return null;
-    }
-    const primary = displays.find(display => display.primary);
-    if (primary) {
-      return primary;
-    }
-    return displays.reduce<DisplayInfo>((current, candidate) => {
-      const currentX = current.bounds?.x ?? Number.MAX_SAFE_INTEGER;
-      const candidateX = candidate.bounds?.x ?? Number.MAX_SAFE_INTEGER;
-      return candidateX < currentX ? candidate : current;
-    }, displays[0]);
-  }
-
-  private async alignWindowForCapture(
-    appId: string,
-    window: { id: number; bounds?: { x: number; y: number; width: number; height: number } }
-  ): Promise<void> {
-    if (process.env.AGLIT_DISABLE_VIEW_TOOL_ALIGNMENT === 'true') {
-      return;
-    }
-
-    const bounds = window.bounds;
-    if (
-      !bounds ||
-      typeof bounds.x !== 'number' ||
-      typeof bounds.y !== 'number' ||
-      typeof bounds.width !== 'number' ||
-      typeof bounds.height !== 'number'
-    ) {
-      return;
-    }
-
-    try {
-      const displays = await this.desktopService.getDisplays();
-      if (!Array.isArray(displays) || displays.length === 0) {
-        return;
-      }
-      const anchorDisplay = this.resolveCaptureDisplay(displays);
-      if (!anchorDisplay || !anchorDisplay.bounds) {
-        return;
-      }
-      const marginX = 24;
-      const marginY = 60;
-      const maxWidth = Math.max(320, anchorDisplay.bounds.width - marginX * 2);
-      const maxHeight = Math.max(240, anchorDisplay.bounds.height - marginY - 40);
-      const desiredBounds = {
-        x: anchorDisplay.bounds.x + marginX,
-        y: anchorDisplay.bounds.y + marginY,
-        width: Math.min(bounds.width, maxWidth),
-        height: Math.min(bounds.height, maxHeight),
-      };
-      const deltaX = Math.abs(bounds.x - desiredBounds.x);
-      const deltaY = Math.abs(bounds.y - desiredBounds.y);
-      if (deltaX < 6 && deltaY < 6) {
-        return;
-      }
-
-      await this.desktopService.setWindowBounds(window.id, appId, desiredBounds, true);
-      window.bounds = {
-        ...window.bounds,
-        ...desiredBounds,
-      };
-    } catch (error: any) {
-      console.warn(
-        `⚠️ [DesktopView] Could not align window ${window.id} for capture:`,
-        error?.message || error
-      );
-    }
+    // Allow the OS a brief moment to settle after focus before capture
+    await new Promise(resolve => setTimeout(resolve, 80));
   }
 
   private async annotateLiveStreams(

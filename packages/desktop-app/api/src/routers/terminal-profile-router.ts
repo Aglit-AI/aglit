@@ -8,6 +8,7 @@ import {
 } from '../services/core/terminal/terminal-automation-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import type { TerminalProfileLaunchResponse } from '@aglit-ai/types';
+import { createTypedHandler } from '../utils/typed-handler';
 
 export interface TerminalProfileRouterDependencies {
   terminalProfileService: TerminalProfileService;
@@ -25,7 +26,7 @@ export function createTerminalProfileRouter(
   });
 
   // List all terminal profiles
-  const listProfilesHandler = async (_req: Request, res: Response) => {
+  const listProfilesHandler = createTypedHandler<'/terminals/profiles', 'get'>(async (_req, res) => {
     try {
       const profiles = await deps.terminalProfileService.listProfiles();
       res.json({ profiles });
@@ -33,10 +34,10 @@ export function createTerminalProfileRouter(
       console.error('List terminal profiles error:', error);
       res.status(500).json({ error: 'Failed to list terminal profiles' });
     }
-  };
+  });
 
   // Get a specific terminal profile
-  const getProfileHandler = async (req: Request, res: Response) => {
+  const getProfileHandler = createTypedHandler<'/terminals/profiles/{profileId}', 'get'>(async (req, res) => {
     try {
       const { profileId } = req.params;
       const profile = await deps.terminalProfileService.getProfile(profileId);
@@ -50,10 +51,10 @@ export function createTerminalProfileRouter(
       console.error('Get terminal profile error:', error);
       res.status(500).json({ error: 'Failed to get terminal profile' });
     }
-  };
+  });
 
   // Create a new terminal profile
-  const createProfileHandler = async (req: Request, res: Response) => {
+  const createProfileHandler = createTypedHandler<'/terminals/profiles', 'post'>(async (req, res) => {
     try {
       const { name, description, settings, defaultWorkingDirectory } = req.body;
 
@@ -81,10 +82,10 @@ export function createTerminalProfileRouter(
       console.error('Create terminal profile error:', error);
       res.status(500).json({ error: 'Failed to create terminal profile' });
     }
-  };
+  });
 
   // Update an existing terminal profile
-  const updateProfileHandler = async (req: Request, res: Response) => {
+  const updateProfileHandler = createTypedHandler<'/terminals/profiles/{profileId}', 'put'>(async (req, res) => {
     try {
       const { profileId } = req.params;
       const { name, description, settings, defaultWorkingDirectory } = req.body;
@@ -124,10 +125,10 @@ export function createTerminalProfileRouter(
         res.status(500).json({ error: 'Failed to update terminal profile' });
       }
     }
-  };
+  });
 
   // Delete a terminal profile
-  const deleteProfileHandler = async (req: Request, res: Response) => {
+  const deleteProfileHandler = createTypedHandler<'/terminals/profiles/{profileId}', 'delete'>(async (req, res) => {
     try {
       const { profileId } = req.params;
       await deps.terminalProfileService.deleteProfile(profileId);
@@ -141,7 +142,7 @@ export function createTerminalProfileRouter(
         res.status(500).json({ error: 'Failed to delete terminal profile' });
       }
     }
-  };
+  });
 
   // Stream terminal profile updates
   const streamProfilesHandler = async (req: Request, res: Response) => {
@@ -183,7 +184,7 @@ export function createTerminalProfileRouter(
   };
 
   // Get sessions for a specific terminal profile
-  const getProfileSessionsHandler = async (req: Request, res: Response) => {
+  const getProfileSessionsHandler = createTypedHandler<'/terminals/profiles/{profileId}/sessions', 'get'>(async (req, res) => {
     try {
       const { profileId } = req.params;
 
@@ -225,10 +226,10 @@ export function createTerminalProfileRouter(
       console.error('Get profile sessions error:', error);
       res.status(500).json({ error: 'Failed to get profile sessions' });
     }
-  };
+  });
 
   // Launch terminal with specific profile
-  const launchProfileHandler = async (req: Request, res: Response) => {
+  const launchProfileHandler = createTypedHandler<'/terminals/profiles/{profileId}/launch', 'post'>(async (req, res) => {
     try {
       const { profileId } = req.params;
       const { workingDirectory, executionMode, autoRunCommand, agentId, containerRuntime } =
@@ -590,10 +591,10 @@ export function createTerminalProfileRouter(
       });
       console.log('⏱️ [TerminalProfileRouter] handler failed');
     }
-  };
+  });
 
   // Get active resources for a profile
-  const getProfileResourcesHandler = async (req: Request, res: Response) => {
+  const getProfileResourcesHandler = createTypedHandler<'/terminals/profiles/{profileId}/resources', 'get'>(async (req, res) => {
     try {
       const { profileId } = req.params;
       const resources = deps.terminalProfileService.getActiveResources(profileId);
@@ -602,10 +603,10 @@ export function createTerminalProfileRouter(
       console.error('Get terminal profile resources error:', error);
       res.status(500).json({ error: 'Failed to get profile resources' });
     }
-  };
+  });
 
   // Get resources for a specific session
-  const getSessionResourcesHandler = async (req: Request, res: Response) => {
+  const getSessionResourcesHandler = createTypedHandler<'/terminals/profiles/sessions/{sessionId}/resources', 'get'>(async (req, res) => {
     try {
       const { sessionId } = req.params;
       const resources = deps.terminalProfileService.getResourcesForSession(sessionId);
@@ -614,10 +615,10 @@ export function createTerminalProfileRouter(
       console.error('Get session resources error:', error);
       res.status(500).json({ error: 'Failed to get session resources' });
     }
-  };
+  });
 
   // Close all resources for a profile
-  const closeProfileResourcesHandler = async (req: Request, res: Response) => {
+  const closeProfileResourcesHandler = createTypedHandler<'/terminals/profiles/{profileId}/resources', 'delete'>(async (req, res) => {
     try {
       const { profileId } = req.params;
       const resources = deps.terminalProfileService.getActiveResources(profileId);
@@ -649,10 +650,10 @@ export function createTerminalProfileRouter(
       console.error('Close terminal profile resources error:', error);
       res.status(500).json({ error: 'Failed to close profile resources' });
     }
-  };
+  });
 
   // Close resources for a specific session
-  const closeSessionResourcesHandler = async (req: Request, res: Response) => {
+  const closeSessionResourcesHandler = createTypedHandler<'/terminals/profiles/sessions/{sessionId}/resources', 'delete'>(async (req, res) => {
     try {
       const { sessionId } = req.params;
       const resources = deps.terminalProfileService.getResourcesForSession(sessionId);
@@ -687,7 +688,7 @@ export function createTerminalProfileRouter(
       console.error('Close session resources error:', error);
       res.status(500).json({ error: 'Failed to close session resources' });
     }
-  };
+  });
 
   // Register routes
   baseRouter.registerRoutes([

@@ -9,8 +9,22 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const VENV_BASE = path.join(os.homedir(), '.aglit-ai', 'python-venvs');
-const STATUS_DIR = path.join(os.homedir(), '.aglit-ai', 'status');
+/**
+ * Get user data path with tilde expansion support.
+ * Uses AGLIT_USER_DATA_PATH env var if set, otherwise defaults to ~/.aglit-ai
+ */
+function getUserDataPath() {
+  const override = process.env.AGLIT_USER_DATA_PATH;
+  if (override) {
+    return override.startsWith('~/')
+      ? path.join(os.homedir(), override.slice(2))
+      : override;
+  }
+  return path.join(os.homedir(), '.aglit-ai');
+}
+
+const VENV_BASE = path.join(getUserDataPath(), 'python-venvs');
+const STATUS_DIR = path.join(getUserDataPath(), 'status');
 
 function writeStatusMarker(name) {
   try {

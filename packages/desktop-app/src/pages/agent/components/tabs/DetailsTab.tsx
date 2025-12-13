@@ -1,7 +1,7 @@
 import React from 'react';
 
 import type { AgentAsset, AgentExamplePhrase, ImportSource, Provider } from '@aglit-ai/types';
-import { providerDisplayLabel } from '@aglit-ai/types';
+import { providerDisplayLabel, getProviderModels, getVisionModels } from '@aglit-ai/types';
 import { ChevronDown, ExternalLink, Plus, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
@@ -9,6 +9,7 @@ import { Agent } from '../../../../stores/agentStore';
 import { AgentVersions } from '../shared/AgentVersions';
 import { useSettingsStore } from '../../../../stores/settingsStore';
 import { getAssetPath } from '../../../../utils/assets';
+import { getDefaultModelForProvider, getDefaultVisionModelForProvider } from '../../../../utils/providerSettings';
 
 /** Dialog showing import source details */
 function ImportSourceDialog({
@@ -118,8 +119,10 @@ interface AgentDetailsFormData {
   startDirectory: string;
   examplePhrases: AgentExamplePhrase[];
   assets: AgentAsset[];
-  provider: 'system' | Provider;
-  model: string;
+  chatProvider: 'system' | Provider;
+  chatModel: string;
+  visionProvider: 'system' | Provider;
+  visionModel: string;
 }
 
 interface DetailsTabProps {
@@ -133,7 +136,8 @@ interface DetailsTabProps {
   onRevert: () => void;
   saveStatus: 'idle' | 'saving' | 'saved';
   onSystemPromptChange: (systemPrompt: string) => void;
-  systemProvider: Provider;
+  systemChatProvider: Provider;
+  systemVisionProvider: Provider;
 }
 
 export function DetailsTab({
@@ -144,17 +148,84 @@ export function DetailsTab({
   onRevert: _onRevert,
   saveStatus: _saveStatus,
   onSystemPromptChange: _onSystemPromptChange,
-  systemProvider,
+  systemChatProvider,
+  systemVisionProvider,
 }: DetailsTabProps) {
   const isSystemAgent = item?.categories?.includes('System') ?? false;
   const [providerMenuOpen, setProviderMenuOpen] = React.useState(false);
+  const [visionProviderMenuOpen, setVisionProviderMenuOpen] = React.useState(false);
+  const [chatModelMenuOpen, setChatModelMenuOpen] = React.useState(false);
+  const [visionModelMenuOpen, setVisionModelMenuOpen] = React.useState(false);
   const [showImportSourceDialog, setShowImportSourceDialog] = React.useState(false);
   const { openSettings } = useSettingsStore();
 
-  // System agents always use system default; other agents use system default if provider is 'system'
-  const isUsingSystemDefault = isSystemAgent || formData.provider === 'system';
+  // Ensure we have valid system providers with fallbacks
+  const effectiveSystemChatProvider: Provider = systemChatProvider || 'claude';
+  const effectiveSystemVisionProvider: Provider = systemVisionProvider || 'gemini';
+
   const [examplePhrasesPage, setExamplePhrasesPage] = React.useState(1);
   const EXAMPLE_PHRASES_PER_PAGE = 5;
+
+  // Get effective providers for models
+  const effectiveChatProvider = formData.chatProvider === 'system' || !formData.chatProvider
+    ? effectiveSystemChatProvider
+    : formData.chatProvider;
+  const effectiveVisionProvider = formData.visionProvider === 'system' || !formData.visionProvider
+    ? effectiveSystemVisionProvider
+    : formData.visionProvider;
+
+  // Get default models
+  const defaultChatModel = getDefaultModelForProvider(effectiveChatProvider);
+  const defaultVisionModel = getDefaultVisionModelForProvider(effectiveVisionProvider);
+
+  // Display values for model dropdowns
+  const chatModelDisplayValue = formData.chatModel || defaultChatModel || 'System Default';
+  const visionModelDisplayValue = formData.visionModel || defaultVisionModel || 'System Default';
+
+  const getProviderIcon = (provider: Provider): string => {
+    const iconMap: Record<Provider, string> = {
+      claude: 'anthropic.png',
+      codex: 'chat-gpt.png',
+      gemini: 'google.png',
+      qwen: 'qwen.png',
+      mock: 'chat-gpt.png',
+    };
+    return getAssetPath(iconMap[provider] || 'chat-gpt.png');
+  };
+
+  const getProviderLabel = (provider: 'system' | Provider | undefined, useVision = false): string => {
+    if (!provider || provider === 'system') {
+      const labelMap: Record<Provider, string> = {
+        claude: 'Anthropic',
+        codex: 'OpenAI',
+        gemini: 'Google',
+        qwen: 'Qwen',
+        mock: 'Mock',
+      };
+      const systemProv = useVision ? effectiveSystemVisionProvider : effectiveSystemChatProvider;
+      return labelMap[systemProv] || providerDisplayLabel(systemProv);
+    }
+    const labelMap: Record<Provider, string> = {
+      claude: 'Anthropic',
+      codex: 'OpenAI',
+      gemini: 'Google',
+      qwen: 'Qwen',
+      mock: 'Mock',
+    };
+    return labelMap[provider] || providerDisplayLabel(provider);
+  };
+
+  const getAvailableModels = (provider: Provider | 'system', useVision = false): string[] => {
+    const effectiveProvider = provider === 'system'
+      ? (useVision ? effectiveSystemVisionProvider : effectiveSystemChatProvider)
+      : provider;
+
+    const models = useVision
+      ? getVisionModels(effectiveProvider)
+      : getProviderModels(effectiveProvider);
+
+    return models.map(m => m.id);
+  };
 
   const createBlankAsset = (): AgentAsset => {
     const generateId = () => {
@@ -300,7 +371,7 @@ export function DetailsTab({
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                Provider
+                Chat Provider
               </label>
               <div className="relative mt-1">
                 <button
@@ -312,94 +383,56 @@ export function DetailsTab({
                   <span className="flex items-center gap-2">
                     <img
                       src={
-                        formData.provider === 'system'
-                          ? getAssetPath(
-                              systemProvider === 'claude'
-                                ? 'anthropic.png'
-                                : systemProvider === 'gemini'
-                                  ? 'google.png'
-                                  : 'chat-gpt.png'
-                            )
-                          : getAssetPath(
-                              formData.provider === 'claude'
-                                ? 'anthropic.png'
-                                : formData.provider === 'gemini'
-                                  ? 'google.png'
-                                  : 'chat-gpt.png'
-                            )
+                        formData.chatProvider === 'system'
+                          ? getProviderIcon(effectiveSystemChatProvider)
+                          : getProviderIcon(formData.chatProvider)
                       }
                       alt="Provider"
                       className="h-4 w-4 object-contain"
                     />
-                    {formData.provider === 'system'
-                      ? `System Default (${providerDisplayLabel(systemProvider)})`
-                      : formData.provider === 'claude'
-                        ? 'Anthropic'
-                        : formData.provider === 'gemini'
-                          ? 'Google'
-                          : formData.provider === 'qwen'
-                            ? 'Qwen'
-                            : 'OpenAI'}
+                    {getProviderLabel(formData.chatProvider, false)}
                   </span>
                   <ChevronDown size={14} className="text-slate-400" />
                 </button>
                 {providerMenuOpen && !isSystemAgent && (
                   <div className="absolute z-20 mt-1 w-full overflow-hidden rounded-xl border border-slate-700/60 bg-slate-950/80 shadow-xl">
-                    {[
-                      {
-                        value: 'system',
-                        label: `System Default (${providerDisplayLabel(systemProvider)})`,
-                        image: getAssetPath(
-                          systemProvider === 'claude'
-                            ? 'anthropic.png'
-                            : systemProvider === 'gemini'
-                              ? 'google.png'
-                              : 'chat-gpt.png'
-                        ),
-                      },
-                      {
-                        value: 'claude',
-                        label: 'Anthropic',
-                        image: getAssetPath('anthropic.png'),
-                      },
-                      {
-                        value: 'codex',
-                        label: 'OpenAI',
-                        image: getAssetPath('chat-gpt.png'),
-                      },
-                      {
-                        value: 'gemini',
-                        label: 'Google',
-                        image: getAssetPath('google.png'),
-                      },
-                      {
-                        value: 'qwen',
-                        label: 'Qwen',
-                        image: getAssetPath('qwen.png'),
-                      },
-                    ].map(option => (
+                    {([
+                      { value: 'system' as const },
+                      { value: 'claude' as const },
+                      { value: 'codex' as const },
+                      { value: 'gemini' as const },
+                      { value: 'qwen' as const },
+                    ] as const).map(option => (
                       <button
                         type="button"
                         key={option.value}
                         onClick={() => {
-                          onFormChange('provider', option.value);
+                          onFormChange('chatProvider', option.value);
                           setProviderMenuOpen(false);
                         }}
                         className={`flex w-full items-center gap-2 px-3 py-2 text-sm ${
-                          formData.provider === option.value
+                          formData.chatProvider === option.value
                             ? 'bg-sky-500/10 text-sky-200'
                             : 'text-slate-200 hover:bg-slate-900/40'
                         }`}
                       >
-                        <img src={option.image} alt="" className="h-4 w-4 object-contain" />
-                        <span>{option.label}</span>
+                        <img
+                          src={
+                            option.value === 'system'
+                              ? getProviderIcon(effectiveSystemChatProvider)
+                              : getProviderIcon(option.value)
+                          }
+                          alt=""
+                          className="h-4 w-4 object-contain"
+                        />
+                        <span>{getProviderLabel(option.value, false)}</span>
                       </button>
                     ))}
                   </div>
                 )}
               </div>
               <p className="mt-2 text-xs text-slate-400">
-                {isUsingSystemDefault ? (
+                {formData.chatProvider === 'system' || isSystemAgent ? (
                   <>
                     Uses{' '}
                     <button
@@ -409,7 +442,7 @@ export function DetailsTab({
                     >
                       system default
                     </button>{' '}
-                    ({providerDisplayLabel(systemProvider)}).
+                    ({providerDisplayLabel(effectiveSystemChatProvider)}).
                   </>
                 ) : (
                   <>
@@ -421,7 +454,7 @@ export function DetailsTab({
                     >
                       system default
                     </button>{' '}
-                    ({providerDisplayLabel(systemProvider)}).
+                    ({providerDisplayLabel(effectiveSystemChatProvider)}).
                   </>
                 )}
               </p>
@@ -429,18 +462,216 @@ export function DetailsTab({
 
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                Model
+                Chat Model
               </label>
-              <input
-                type="text"
-                className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
-                value={formData.model}
-                onChange={e => onFormChange('model', e.target.value)}
-                placeholder="e.g. gemini-pro"
-                disabled={isSystemAgent}
-              />
+              <div className="relative mt-1">
+                <button
+                  type="button"
+                  onClick={() => !isSystemAgent && setChatModelMenuOpen(open => !open)}
+                  disabled={isSystemAgent}
+                  className="flex w-full items-center justify-between rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <span className="truncate">
+                    {chatModelDisplayValue}
+                  </span>
+                  <ChevronDown size={14} className="text-slate-400 flex-shrink-0 ml-2" />
+                </button>
+                {chatModelMenuOpen && !isSystemAgent && (
+                  <div className="absolute z-20 mt-1 w-full overflow-hidden rounded-xl border border-slate-700/60 bg-slate-950/80 shadow-xl max-h-60 overflow-y-auto">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onFormChange('chatModel', '');
+                        setChatModelMenuOpen(false);
+                      }}
+                      className={`flex w-full items-center px-3 py-2 text-sm ${
+                        !formData.chatModel
+                          ? 'bg-sky-500/10 text-sky-200'
+                          : 'text-slate-200 hover:bg-slate-900/40'
+                      }`}
+                    >
+                      <span>System Default{defaultChatModel ? ` (${defaultChatModel})` : ''}</span>
+                    </button>
+                    {getAvailableModels(formData.chatProvider || 'system', false).map(model => (
+                      <button
+                        type="button"
+                        key={model}
+                        onClick={() => {
+                          onFormChange('chatModel', model);
+                          setChatModelMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center px-3 py-2 text-sm ${
+                          formData.chatModel === model
+                            ? 'bg-sky-500/10 text-sky-200'
+                            : 'text-slate-200 hover:bg-slate-900/40'
+                        }`}
+                      >
+                        <span>{model}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
               <p className="mt-2 text-xs text-slate-400">
-                Leave blank to let the provider choose its standard model.
+                {!formData.chatModel || formData.chatModel.trim() === '' ? (
+                  'Uses system default.'
+                ) : (
+                  'Overrides system default.'
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                Vision Provider
+              </label>
+              <div className="relative mt-1">
+                <button
+                  type="button"
+                  onClick={() => !isSystemAgent && setVisionProviderMenuOpen(open => !open)}
+                  disabled={isSystemAgent}
+                  className="flex w-full items-center justify-between rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <span className="flex items-center gap-2">
+                    <img
+                      src={
+                        formData.visionProvider === 'system'
+                          ? getProviderIcon(effectiveSystemVisionProvider)
+                          : getProviderIcon(formData.visionProvider)
+                      }
+                      alt="Vision Provider"
+                      className="h-4 w-4 object-contain"
+                    />
+                    {getProviderLabel(formData.visionProvider, true)}
+                  </span>
+                  <ChevronDown size={14} className="text-slate-400" />
+                </button>
+                {visionProviderMenuOpen && !isSystemAgent && (
+                  <div className="absolute z-20 mt-1 w-full overflow-hidden rounded-xl border border-slate-700/60 bg-slate-950/80 shadow-xl">
+                    {([
+                      { value: 'system' as const },
+                      { value: 'claude' as const },
+                      { value: 'codex' as const },
+                      { value: 'gemini' as const },
+                      { value: 'qwen' as const },
+                    ] as const).map(option => (
+                      <button
+                        type="button"
+                        key={option.value}
+                        onClick={() => {
+                          onFormChange('visionProvider', option.value);
+                          setVisionProviderMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center gap-2 px-3 py-2 text-sm ${
+                          formData.visionProvider === option.value
+                            ? 'bg-sky-500/10 text-sky-200'
+                            : 'text-slate-200 hover:bg-slate-900/40'
+                        }`}
+                      >
+                        <img
+                          src={
+                            option.value === 'system'
+                              ? getProviderIcon(effectiveSystemVisionProvider)
+                              : getProviderIcon(option.value)
+                          }
+                          alt=""
+                          className="h-4 w-4 object-contain"
+                        />
+                        <span>{getProviderLabel(option.value, true)}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <p className="mt-2 text-xs text-slate-400">
+                {formData.visionProvider === 'system' || isSystemAgent ? (
+                  <>
+                    Uses{' '}
+                    <button
+                      type="button"
+                      onClick={() => openSettings('system')}
+                      className="text-sky-400 hover:text-sky-300 hover:underline"
+                    >
+                      system default
+                    </button>{' '}
+                    ({providerDisplayLabel(effectiveSystemVisionProvider)}).
+                  </>
+                ) : (
+                  <>
+                    Overrides{' '}
+                    <button
+                      type="button"
+                      onClick={() => openSettings('system')}
+                      className="text-sky-400 hover:text-sky-300 hover:underline"
+                    >
+                      system default
+                    </button>{' '}
+                    ({providerDisplayLabel(effectiveSystemVisionProvider)}).
+                  </>
+                )}
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                Vision Model
+              </label>
+              <div className="relative mt-1">
+                <button
+                  type="button"
+                  onClick={() => !isSystemAgent && setVisionModelMenuOpen(open => !open)}
+                  disabled={isSystemAgent}
+                  className="flex w-full items-center justify-between rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <span className="truncate">
+                    {visionModelDisplayValue}
+                  </span>
+                  <ChevronDown size={14} className="text-slate-400 flex-shrink-0 ml-2" />
+                </button>
+                {visionModelMenuOpen && !isSystemAgent && (
+                  <div className="absolute z-20 mt-1 w-full overflow-hidden rounded-xl border border-slate-700/60 bg-slate-950/80 shadow-xl max-h-60 overflow-y-auto">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onFormChange('visionModel', '');
+                        setVisionModelMenuOpen(false);
+                      }}
+                      className={`flex w-full items-center px-3 py-2 text-sm ${
+                        !formData.visionModel
+                          ? 'bg-sky-500/10 text-sky-200'
+                          : 'text-slate-200 hover:bg-slate-900/40'
+                      }`}
+                    >
+                      <span>System Default{defaultVisionModel ? ` (${defaultVisionModel})` : ''}</span>
+                    </button>
+                    {getAvailableModels(formData.visionProvider || 'system', true).map(model => (
+                      <button
+                        type="button"
+                        key={model}
+                        onClick={() => {
+                          onFormChange('visionModel', model);
+                          setVisionModelMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center px-3 py-2 text-sm ${
+                          formData.visionModel === model
+                            ? 'bg-sky-500/10 text-sky-200'
+                            : 'text-slate-200 hover:bg-slate-900/40'
+                        }`}
+                      >
+                        <span>{model}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <p className="mt-2 text-xs text-slate-400">
+                {!formData.visionModel || formData.visionModel.trim() === '' ? (
+                  'Uses system default.'
+                ) : (
+                  'Overrides system default.'
+                )}
               </p>
             </div>
           </div>

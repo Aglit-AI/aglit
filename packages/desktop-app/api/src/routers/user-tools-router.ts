@@ -7,6 +7,12 @@ import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { OAuthManager } from '../services/tool/auth/oauth-manager';
 import { ToolMetricsService } from '../services/tool/tool-metrics-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import {
+  createTypedHandler,
+  sendNotFound,
+  sendBadRequest,
+  sendServerError,
+} from '../utils/typed-handler';
 
 export interface UserToolsRouterDependencies {
   oauthManager: OAuthManager;
@@ -23,178 +29,201 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
   const toolMetricsService =
     deps.toolMetricsService || container.resolve<ToolMetricsService>(ToolMetricsService);
 
-  // Get all available tools
-  const getUserToolsHandler = async (_req: any, res: any) => {
-    try {
-      // Note: For OAuth-required tools, we still check userId for OAuth connections
-      const userId = 'default-user'; // Used only for OAuth connection lookups
+  // Get all available tools - using typed handler
+  const getUserToolsHandler = createTypedHandler<'/user/tools', 'get'>(
+    async (_req, res) => {
+      try {
+        // Note: For OAuth-required tools, we still check userId for OAuth connections
+        const userId = 'default-user'; // Used only for OAuth connection lookups
 
-      const allTools = await toolsProviderService.getAllProviderTools();
+        const allTools = await toolsProviderService.getAllProviderTools();
 
-      const availableTools: any[] = [];
-      const unavailableTools: Array<any & { reason: string }> = [];
+        const availableTools: any[] = [];
+        const unavailableTools: Array<any & { reason: string }> = [];
 
-      for (const tool of allTools) {
-        const toolProviderId = (tool.providerId || '').toLowerCase();
-        const toolId = typeof tool.id === 'string' ? tool.id : '';
-        const isLocalCustomTool =
-          toolProviderId === LOCAL_TOOLS_PROVIDER_ID ||
-          tool.providerType === 'local' ||
-          toolId.startsWith('local_');
+        for (const tool of allTools) {
+          const toolProviderId = (tool.providerId || '').toLowerCase();
+          const toolId = typeof tool.id === 'string' ? tool.id : '';
+          const isLocalCustomTool =
+            toolProviderId === LOCAL_TOOLS_PROVIDER_ID ||
+            tool.providerType === 'local' ||
+            toolId.startsWith('local_');
 
-        if (isLocalCustomTool) {
-          continue; // Skip local tools here – they are returned separately via customTools
-        }
-
-        if (tool.requiresAuth) {
-          const oauthProviderId = await toolsProviderService.getOAuthProviderIdForTool(tool.name);
-          const connection = oauthProviderId
-            ? deps.oauthManager.getConnection(userId, oauthProviderId)
-            : null;
-
-          if (connection) {
-            availableTools.push(tool);
-          } else {
-            unavailableTools.push({ ...tool, reason: 'Authentication required' });
+          if (isLocalCustomTool) {
+            continue; // Skip local tools here – they are returned separately via customTools
           }
-        } else {
-          availableTools.push(tool);
+
+          if (tool.requiresAuth) {
+            const oauthProviderId = await toolsProviderService.getOAuthProviderIdForTool(tool.name);
+            const connection = oauthProviderId
+              ? deps.oauthManager.getConnection(userId, oauthProviderId)
+              : null;
+
+            if (connection) {
+              availableTools.push(tool);
+            } else {
+              unavailableTools.push({ ...tool, reason: 'Authentication required' });
+            }
+          } else {
+            availableTools.push(tool);
+          }
         }
+
+        // Also include custom tools in the main response
+        const customTools = await userToolsService.getCustomTools();
+
+        // Response type is checked against OpenAPI schema
+        res.json({
+          tools: availableTools,
+          unavailableTools,
+          customTools,
+          total: availableTools.length + unavailableTools.length,
+          available: availableTools.length,
+          unavailable: unavailableTools.length,
+        });
+      } catch (error) {
+        console.error('Get user tools error:', error);
+        sendServerError(res, 'Failed to get user tools');
       }
-
-      const result = {
-        tools: availableTools,
-        unavailableTools,
-        total: availableTools.length + unavailableTools.length,
-        available: availableTools.length,
-        unavailable: unavailableTools.length,
-      };
-
-      // Also include custom tools in the main response
-      const customTools = await userToolsService.getCustomTools();
-
-      res.json({
-        ...result,
-        customTools,
-      });
-    } catch (error) {
-      console.error('Get user tools error:', error);
-      res.status(500).json({ error: 'Failed to get user tools' });
     }
-  };
+  );
 
-  // Create tool
-  const createToolHandler = async (req: any, res: any) => {
-    try {
-      const tool = await userToolsService.saveCustomTool(req.body);
-      res.status(201).json(tool);
-    } catch (error) {
-      console.error('Create tool error:', error);
-      res.status(500).json({ error: 'Failed to create tool' });
-    }
-  };
-
-  // Update tool
-  const updateToolHandler = async (req: any, res: any) => {
-    try {
-      const { toolId } = req.params;
-      const tool = await userToolsService.updateCustomTool(toolId, req.body);
-      res.json(tool);
-    } catch (error) {
-      console.error('Update tool error:', error);
-      res.status(500).json({ error: 'Failed to update tool' });
-    }
-  };
-
-  // Delete tool
-  const deleteToolHandler = async (req: any, res: any) => {
-    try {
-      const { toolId } = req.params;
-      const { version } = req.query;
-      const versionNumber = version ? parseInt(version, 10) : undefined;
-
-      const deleted = await userToolsService.deleteCustomTool(toolId, versionNumber);
-      if (!deleted) {
-        return res.status(404).json({ error: 'Tool not found' });
+  // Create tool - using typed handler
+  const createToolHandler = createTypedHandler<'/user/tools', 'post'>(
+    async (req, res) => {
+      try {
+        // req.body is typed as CreateToolRequest from OpenAPI schema
+        const tool = await userToolsService.saveCustomTool(req.body);
+        res.status(201).json(tool as any); // Cast needed for 201 response
+      } catch (error) {
+        console.error('Create tool error:', error);
+        sendServerError(res, 'Failed to create tool');
       }
-      res.json({ success: true, message: 'Tool deleted successfully' });
-    } catch (error) {
-      console.error('Delete tool error:', error);
-      res.status(500).json({ error: 'Failed to delete tool' });
     }
-  };
+  );
 
-  // Get tool versions
-  const getToolVersionsHandler = async (req: any, res: any) => {
-    try {
-      const { toolId } = req.params;
-      const versions = await userToolsService.getCustomToolVersions(toolId);
-      res.json({ versions });
-    } catch (error) {
-      console.error('Get tool versions error:', error);
-      res.status(500).json({ error: 'Failed to get tool versions' });
-    }
-  };
-
-  // Get tool metadata
-  const getToolMetadataHandler = async (req: any, res: any) => {
-    try {
-      const { toolId } = req.params;
-      const metadata = await userToolsService.getCustomToolMetadata(toolId);
-      if (!metadata) {
-        return res.status(404).json({ error: 'Tool not found' });
+  // Update tool - using typed handler
+  const updateToolHandler = createTypedHandler<'/user/tools/{toolId}', 'put'>(
+    async (req, res) => {
+      try {
+        const { toolId } = req.params;
+        const tool = await userToolsService.updateCustomTool(toolId, req.body);
+        res.json(tool as any);
+      } catch (error) {
+        console.error('Update tool error:', error);
+        sendServerError(res, 'Failed to update tool');
       }
-      res.json(metadata);
-    } catch (error) {
-      console.error('Get tool metadata error:', error);
-      res.status(500).json({ error: 'Failed to get tool metadata' });
     }
-  };
+  );
 
-  // Rollback to version
-  const rollbackToVersionHandler = async (req: any, res: any) => {
-    try {
-      const { toolId } = req.params;
-      const { version } = req.body;
-      if (typeof version !== 'number') {
-        return res.status(400).json({ error: 'Version number is required' });
+  // Delete tool - using typed handler with path and query params
+  const deleteToolHandler = createTypedHandler<'/user/tools/{toolId}', 'delete'>(
+    async (req, res) => {
+      try {
+        // req.params.toolId is typed from OpenAPI schema
+        const { toolId } = req.params;
+        // req.query.version is typed from OpenAPI schema
+        const version = req.query.version;
+        const versionNumber = version ? parseInt(String(version), 10) : undefined;
+
+        const deleted = await userToolsService.deleteCustomTool(toolId, versionNumber);
+        if (!deleted) {
+          sendNotFound(res, 'Tool');
+          return;
+        }
+        res.json({ success: true, message: 'Tool deleted successfully' });
+      } catch (error) {
+        console.error('Delete tool error:', error);
+        sendServerError(res, 'Failed to delete tool');
       }
-
-      const tool = await userToolsService.rollbackToVersion(toolId, version);
-      res.json(tool);
-    } catch (error) {
-      console.error('Rollback tool error:', error);
-      res.status(500).json({ error: 'Failed to rollback tool' });
     }
-  };
+  );
 
-  // Get specific tool version
-  const getToolVersionHandler = async (req: any, res: any) => {
-    try {
-      const { toolId } = req.params;
-      const { version } = req.query;
-      const versionNumber = version ? parseInt(version, 10) : undefined;
-
-      const tool = await userToolsService.getCustomTool(toolId, versionNumber);
-      if (!tool) {
-        return res.status(404).json({ error: 'Tool or version not found' });
+  // Get tool versions - using typed handler
+  const getToolVersionsHandler = createTypedHandler<'/user/tools/{toolId}/versions', 'get'>(
+    async (req, res) => {
+      try {
+        const { toolId } = req.params;
+        const versions = await userToolsService.getCustomToolVersions(toolId);
+        res.json({ versions } as any);
+      } catch (error) {
+        console.error('Get tool versions error:', error);
+        sendServerError(res, 'Failed to get tool versions');
       }
-      res.json(tool);
-    } catch (error) {
-      console.error('Get tool version error:', error);
-      res.status(500).json({ error: 'Failed to get tool version' });
     }
-  };
+  );
 
-  const getToolMetricsHandler = async (_req: any, res: any) => {
-    try {
-      const metrics = await toolMetricsService.getAllMetrics();
-      res.json({ metrics });
-    } catch (error) {
-      console.error('Get tool metrics error:', error);
-      res.status(500).json({ error: 'Failed to load tool metrics' });
+  // Get tool metadata - using typed handler
+  const getToolMetadataHandler = createTypedHandler<'/user/tools/{toolId}/metadata', 'get'>(
+    async (req, res) => {
+      try {
+        const { toolId } = req.params;
+        const metadata = await userToolsService.getCustomToolMetadata(toolId);
+        if (!metadata) {
+          sendNotFound(res, 'Tool');
+          return;
+        }
+        res.json(metadata as any);
+      } catch (error) {
+        console.error('Get tool metadata error:', error);
+        sendServerError(res, 'Failed to get tool metadata');
+      }
     }
-  };
+  );
+
+  // Rollback to version - using typed handler
+  const rollbackToVersionHandler = createTypedHandler<'/user/tools/{toolId}/rollback', 'post'>(
+    async (req, res) => {
+      try {
+        const { toolId } = req.params;
+        const { version } = req.body;
+        if (typeof version !== 'number') {
+          sendBadRequest(res, 'Version number is required');
+          return;
+        }
+
+        const tool = await userToolsService.rollbackToVersion(toolId, version);
+        res.json(tool as any);
+      } catch (error) {
+        console.error('Rollback tool error:', error);
+        sendServerError(res, 'Failed to rollback tool');
+      }
+    }
+  );
+
+  // Get specific tool version - using typed handler
+  const getToolVersionHandler = createTypedHandler<'/user/tools/{toolId}', 'get'>(
+    async (req, res) => {
+      try {
+        const { toolId } = req.params;
+        const version = req.query.version;
+        const versionNumber = version ? parseInt(String(version), 10) : undefined;
+
+        const tool = await userToolsService.getCustomTool(toolId, versionNumber);
+        if (!tool) {
+          sendNotFound(res, 'Tool or version');
+          return;
+        }
+        res.json(tool as any);
+      } catch (error) {
+        console.error('Get tool version error:', error);
+        sendServerError(res, 'Failed to get tool version');
+      }
+    }
+  );
+
+  // Get tool metrics - using typed handler
+  const getToolMetricsHandler = createTypedHandler<'/user/tools/metrics', 'get'>(
+    async (_req, res) => {
+      try {
+        const metrics = await toolMetricsService.getAllMetrics();
+        res.json({ metrics } as any);
+      } catch (error) {
+        console.error('Get tool metrics error:', error);
+        sendServerError(res, 'Failed to load tool metrics');
+      }
+    }
+  );
 
   // Register unified routes that work for both REST and IPC
   baseRouter.registerRoutes([

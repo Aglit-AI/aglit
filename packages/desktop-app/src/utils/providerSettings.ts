@@ -10,7 +10,7 @@ type ProviderSettings = ProviderModelSettings & {
 
 const DEFAULT_PROVIDER: Provider = 'gemini';
 const DEFAULT_MODEL_BY_PROVIDER: Record<Provider, string> = {
-  claude: 'sonnet-4.5',
+  claude: 'claude-sonnet-4-5',
   codex: 'gpt-5.1-codex-mini',
   gemini: 'gemini-2.5-flash',
   qwen: 'coder-model',
@@ -23,7 +23,7 @@ export function getDefaultModelForProvider(provider?: Provider | null): string |
 }
 
 const DEFAULT_VISION_MODEL_BY_PROVIDER: Partial<Record<Provider, string | null>> = {
-  claude: 'sonnet-4.5',
+  claude: 'claude-sonnet-4-5',
   gemini: 'gemini-2.5-flash',
   qwen: 'vision-model',
   codex: null,

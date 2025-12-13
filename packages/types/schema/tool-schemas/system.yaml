@@ -1,0 +1,427 @@
+# =============================================================================
+# SOURCE FILE - Edit this file directly
+# =============================================================================
+# System Tools - Input/Output Schemas
+# Provider: p1_system
+#
+# This file defines input/output schemas for system-level tools.
+# Changes here are used to generate: packages/types/src/generated/tool-schemas.ts
+#
+# To regenerate after editing: node scripts/sync-tool-interface.js
+# =============================================================================
+
+p1_system_add_todos:
+  displayName: Add Todos
+  inputSchema:
+    type: object
+    properties:
+      items:
+        type: array
+        items:
+          type: string
+        description: Array of todo items to add
+        minItems: 1
+    required: [items]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether todos were added
+      addedCount:
+        type: integer
+        description: Number of todos added
+      todos:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            content:
+              type: string
+            status:
+              type: string
+        description: Current todo list
+    required: [success, addedCount]
+
+p1_system_mark_todo_done:
+  displayName: Mark Todo Done
+  inputSchema:
+    type: object
+    properties:
+      todoId:
+        type: string
+        description: ID of the todo to mark done
+      proofViaTool:
+        type: object
+        description: Reference to tool execution as proof
+      cancelledType:
+        type: string
+        enum: [not_possible, no_longer_needed, blocked, error, other]
+        description: Type of cancellation if cancelled
+      cancelledReason:
+        type: string
+        description: Reason for cancellation
+      notes:
+        type: string
+        description: Additional notes about completion
+      windowId:
+        type: string
+        description: Window ID from tool execution proof
+    required: [todoId]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether todo was marked done
+      todoId:
+        type: string
+        description: ID of the updated todo
+      newStatus:
+        type: string
+        description: New status of the todo
+    required: [success, todoId]
+
+p1_system_view_todos:
+  displayName: View Todos
+  inputSchema:
+    type: object
+    properties:
+      statusFilter:
+        type: string
+        enum: [pending, in_progress, completed, not_possible, unresolved, resolved]
+        description: Filter todos by status
+      includeProofs:
+        type: boolean
+        description: Include proof details
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      todos:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            content:
+              type: string
+            status:
+              type: string
+            proof:
+              type: object
+        description: List of todos
+      pending:
+        type: integer
+        description: Count of pending todos
+      completed:
+        type: integer
+        description: Count of completed todos
+    required: [todos]
+
+p1_system_finalize_message:
+  displayName: Finalize Message
+  inputSchema:
+    type: object
+    properties:
+      finalMessage:
+        type: string
+        description: Final message to display
+      summary:
+        type: string
+        description: Brief summary of what was accomplished
+      feedback:
+        type: string
+        description: Detailed notes about what worked
+      overallScore:
+        type: number
+        description: Score between 0-100
+      followUpSuggestions:
+        type: array
+        items:
+          type: string
+        description: List of follow-up questions
+      bugs:
+        type: array
+        description: Bug reports array
+      memories:
+        type: string
+        description: Memory summary for future sessions
+      subscores:
+        type: object
+        description: Optional subscores
+    required: [finalMessage, summary, feedback, overallScore, followUpSuggestions, bugs]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether finalization was successful
+      sessionId:
+        type: string
+        description: Finalized session ID
+    required: [success]
+
+p1_system_speak:
+  displayName: Text to Speech
+  inputSchema:
+    type: object
+    properties:
+      text:
+        type: string
+        description: Text to convert to speech
+      language:
+        type: string
+        enum: [en, es, fr, de]
+        description: Language code
+      gender:
+        type: string
+        enum: [male, female]
+        description: Voice gender
+      accent:
+        type: string
+        enum: [US, GB, ES, FR, DE]
+        description: Regional accent
+      voice:
+        type: string
+        description: Direct voice selection (e.g., en-US-male)
+      speed:
+        type: number
+        description: Speech speed multiplier (0.25-4)
+      save_to_file:
+        type: boolean
+        description: Save audio to file instead of playing
+      output_path:
+        type: string
+        description: Path to save audio file
+    required: [text]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether speech was played
+      duration:
+        type: number
+        description: Audio duration in seconds
+      audioPath:
+        type: string
+        description: Path to audio file (if saved)
+    required: [success]
+
+p1_system_wait:
+  displayName: Wait
+  inputSchema:
+    type: object
+    properties:
+      seconds:
+        type: number
+        description: Number of seconds to wait (1-30)
+        minimum: 1
+        maximum: 30
+      reason:
+        type: string
+        description: Reason for waiting
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether wait completed
+      waited:
+        type: number
+        description: Actual seconds waited
+    required: [success, waited]
+
+p1_system_execute_tool:
+  displayName: Execute Tool
+  inputSchema:
+    type: object
+    properties:
+      toolName:
+        type: string
+        description: Name of the tool to execute
+      parameters:
+        type: object
+        description: Parameters to pass to the tool
+      testContext:
+        type: object
+        description: Optional test context and metadata
+    required: [toolName, parameters]
+  outputSchema:
+    type: object
+    properties:
+      result:
+        description: Tool execution result
+      toolName:
+        type: string
+        description: Name of executed tool
+      executionTime:
+        type: number
+        description: Execution time in ms
+    required: [result, toolName]
+
+p1_system_execute_tools:
+  displayName: Execute Tools (Parallel)
+  inputSchema:
+    type: object
+    properties:
+      tools:
+        type: array
+        items:
+          type: object
+          properties:
+            toolName:
+              type: string
+            parameters:
+              type: object
+        description: Array of tools to execute in parallel
+    required: [tools]
+  outputSchema:
+    type: object
+    properties:
+      results:
+        type: array
+        items:
+          type: object
+          properties:
+            toolName:
+              type: string
+            result:
+              description: Tool execution result
+            error:
+              type: string
+        description: Results from all tool executions
+      successCount:
+        type: integer
+        description: Number of successful executions
+      failureCount:
+        type: integer
+        description: Number of failed executions
+    required: [results]
+
+p1_system_list_tools:
+  displayName: List Tools
+  inputSchema:
+    type: object
+    properties:
+      provider:
+        type: string
+        description: Filter by provider
+      category:
+        type: string
+        description: Filter by category
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      tools:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            description:
+              type: string
+            category:
+              type: string
+        description: List of available tools
+      count:
+        type: integer
+        description: Total tool count
+    required: [tools]
+
+p1_system_list_tool_names:
+  displayName: List Tool Names
+  inputSchema:
+    type: object
+    properties: {}
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      tools:
+        type: array
+        items:
+          type: string
+        description: List of tool names
+      count:
+        type: integer
+        description: Number of tools
+    required: [tools]
+
+p1_system_list_agents:
+  displayName: List Agents
+  inputSchema:
+    type: object
+    properties: {}
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      agents:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            description:
+              type: string
+        description: List of agents
+      count:
+        type: integer
+        description: Number of agents
+    required: [agents]
+
+p1_system_get_agent:
+  displayName: Get Agent
+  inputSchema:
+    type: object
+    properties:
+      agentId:
+        type: string
+        description: Agent ID to retrieve
+    required: [agentId]
+  outputSchema:
+    type: object
+    properties:
+      agent:
+        type: object
+        description: Agent configuration
+      found:
+        type: boolean
+        description: Whether agent was found
+    required: [found]
+
+p1_system_create_or_update_agent:
+  displayName: Create/Update Agent
+  inputSchema:
+    type: object
+    properties:
+      agent:
+        type: object
+        description: Agent configuration
+    required: [agent]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether operation succeeded
+      agentId:
+        type: string
+        description: Agent ID
+      created:
+        type: boolean
+        description: True if created, false if updated
+    required: [success, agentId]

@@ -1,0 +1,653 @@
+# =============================================================================
+# SOURCE FILE - Edit this file directly
+# =============================================================================
+# Desktop Tools - Input/Output Schemas
+# Provider: p1_desktop
+#
+# This file defines input/output schemas for desktop automation tools.
+# Changes here are used to generate: packages/types/src/generated/tool-schemas.ts
+#
+# To regenerate after editing: node scripts/sync-tool-interface.js
+# =============================================================================
+
+p1_desktop_view:
+  displayName: View Application
+  inputSchema:
+    type: object
+    properties:
+      appId:
+        type: string
+        description: Bundle ID of the application (e.g., com.apple.reminders)
+      windowId:
+        type: string
+        description: Optional window ID for specific window
+      format:
+        type: string
+        enum: [webp, png, jpg]
+        description: Screenshot format
+    required: [appId]
+  outputSchema:
+    type: object
+    properties:
+      appName:
+        type: string
+        description: Application name
+      appId:
+        type: string
+        description: Bundle ID
+      windows:
+        type: array
+        items:
+          type: object
+          properties:
+            windowId:
+              type: string
+            title:
+              type: string
+            bounds:
+              type: object
+              properties:
+                x:
+                  type: number
+                y:
+                  type: number
+                width:
+                  type: number
+                height:
+                  type: number
+            screenshotPath:
+              type: string
+        description: List of windows with screenshots
+      accessibilityTree:
+        type: object
+        description: UI element hierarchy
+      scriptingInfo:
+        type: object
+        description: Available scripting languages
+    required: [appName, appId, windows]
+
+p1_desktop_click:
+  displayName: Click
+  inputSchema:
+    type: object
+    properties:
+      appId:
+        type: string
+        description: Bundle ID (or "desktop" for screen clicks)
+      x:
+        type: number
+        description: X coordinate
+      y:
+        type: number
+        description: Y coordinate
+      windowId:
+        type: number
+        description: Window ID to scope the click
+      clickType:
+        type: string
+        enum: [left, right, double, touchpad_expand]
+        description: Type of click (default left)
+    required: [appId, x, y]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether click was successful
+      x:
+        type: number
+        description: X coordinate clicked
+      y:
+        type: number
+        description: Y coordinate clicked
+      screenshotPath:
+        type: string
+        description: Screenshot after click
+    required: [success]
+
+p1_desktop_type:
+  displayName: Type Text
+  inputSchema:
+    type: object
+    properties:
+      appId:
+        type: string
+        description: Bundle ID of the application
+      text:
+        type: string
+        description: Text to type
+      windowId:
+        type: number
+        description: Window ID to target
+      submit_command:
+        type: boolean
+        description: Press Enter after typing
+      delay:
+        type: number
+        description: Delay between characters (ms)
+      dismissAutocomplete:
+        type: boolean
+        description: Press Escape to dismiss autocomplete
+    required: [appId, text, windowId]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether typing was successful
+      typed:
+        type: string
+        description: Text that was typed
+    required: [success]
+
+p1_desktop_scroll:
+  displayName: Scroll
+  inputSchema:
+    type: object
+    properties:
+      appId:
+        type: string
+        description: Bundle ID of the application
+      direction:
+        type: string
+        enum: [up, down, left, right]
+        description: Scroll direction
+      amount:
+        type: number
+        description: Amount to scroll in pixels (1-1000)
+      windowId:
+        type: number
+        description: Window ID to target
+      x:
+        type: number
+        description: X coordinate for scroll
+      y:
+        type: number
+        description: Y coordinate for scroll
+    required: [direction, appId]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether scroll was successful
+      direction:
+        type: string
+        description: Direction scrolled
+      amount:
+        type: number
+        description: Amount scrolled
+    required: [success]
+
+p1_desktop_open:
+  displayName: Open Application
+  inputSchema:
+    type: object
+    properties:
+      appId:
+        type: string
+        description: Bundle ID of the application
+    required: [appId]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether app was opened
+      appId:
+        type: string
+        description: Bundle ID
+      appName:
+        type: string
+        description: Application name
+      pid:
+        type: integer
+        description: Process ID
+    required: [success, appId]
+
+p1_desktop_close:
+  displayName: Close Application
+  inputSchema:
+    type: object
+    properties:
+      appId:
+        type: string
+        description: Bundle ID of the application
+      windowId:
+        type: string
+        description: Specific window ID to close
+    required: [appId]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether app/window was closed
+      appId:
+        type: string
+        description: Bundle ID
+    required: [success]
+
+p1_desktop_screenshot:
+  displayName: Take Screenshot
+  inputSchema:
+    type: object
+    properties:
+      appId:
+        type: string
+        description: Bundle ID of the application
+      windowId:
+        type: number
+        description: Window ID to capture
+      format:
+        type: string
+        enum: [png, jpg]
+        description: Image format
+      filename:
+        type: string
+        description: Custom filename
+    required: [appId, windowId]
+  outputSchema:
+    type: object
+    properties:
+      screenshotPath:
+        type: string
+        description: Path to the screenshot file
+      width:
+        type: integer
+        description: Image width
+      height:
+        type: integer
+        description: Image height
+    required: [screenshotPath]
+
+p1_desktop_drag:
+  displayName: Drag
+  inputSchema:
+    type: object
+    properties:
+      startX:
+        type: number
+        description: Starting X coordinate
+      startY:
+        type: number
+        description: Starting Y coordinate
+      endX:
+        type: number
+        description: Ending X coordinate
+      endY:
+        type: number
+        description: Ending Y coordinate
+      duration:
+        type: number
+        description: Duration in milliseconds (100-2000)
+    required: [startX, startY, endX, endY]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether drag was successful
+      startX:
+        type: number
+      startY:
+        type: number
+      endX:
+        type: number
+      endY:
+        type: number
+    required: [success]
+
+p1_desktop_focus_window:
+  displayName: Focus Window
+  inputSchema:
+    type: object
+    properties:
+      appId:
+        type: string
+        description: Bundle ID of the application
+      appName:
+        type: string
+        description: Application name (if bundle ID unknown)
+      windowId:
+        type: number
+        description: Specific window ID to focus
+      windowTitle:
+        type: string
+        description: Window title to match
+      reason:
+        type: string
+        description: Context for why focus is required
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether focus was successful
+      windowId:
+        type: number
+        description: Focused window ID
+      appId:
+        type: string
+        description: Focused application bundle ID
+    required: [success]
+
+p1_desktop_get_cursor_position:
+  displayName: Get Cursor Position
+  inputSchema:
+    type: object
+    properties: {}
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      x:
+        type: number
+        description: Current X coordinate
+      y:
+        type: number
+        description: Current Y coordinate
+    required: [x, y]
+
+p1_desktop_move_cursor:
+  displayName: Move Cursor
+  inputSchema:
+    type: object
+    properties:
+      x:
+        type: number
+        description: Target X coordinate
+      y:
+        type: number
+        description: Target Y coordinate
+    required: [x, y]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether cursor was moved
+      x:
+        type: number
+        description: New X coordinate
+      y:
+        type: number
+        description: New Y coordinate
+    required: [success, x, y]
+
+p1_desktop_get_displays:
+  displayName: Get Displays
+  inputSchema:
+    type: object
+    properties: {}
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      displays:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: integer
+            primary:
+              type: boolean
+            bounds:
+              type: object
+              properties:
+                x:
+                  type: number
+                y:
+                  type: number
+                width:
+                  type: number
+                height:
+                  type: number
+        description: List of connected displays
+      primaryDisplay:
+        type: integer
+        description: Index of primary display
+    required: [displays]
+
+p1_desktop_list_open_applications:
+  displayName: List Open Applications
+  inputSchema:
+    type: object
+    properties: {}
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      applications:
+        type: array
+        items:
+          type: object
+          properties:
+            appId:
+              type: string
+            appName:
+              type: string
+            pid:
+              type: integer
+            windows:
+              type: array
+              items:
+                type: object
+                properties:
+                  windowId:
+                    type: string
+                  title:
+                    type: string
+        description: List of open applications with windows
+      count:
+        type: integer
+        description: Number of open applications
+    required: [applications]
+
+p1_desktop_menu_structure:
+  displayName: Get Menu Structure
+  inputSchema:
+    type: object
+    properties:
+      appId:
+        type: string
+        description: Bundle ID of the target application
+      processName:
+        type: string
+        description: Process name (if appId unknown)
+      menuBar:
+        type: string
+        description: Menu bar to inspect (app, system, or index)
+      maxDepth:
+        type: number
+        description: Maximum traversal depth (1-6)
+      timeoutMs:
+        type: number
+        description: Timeout in milliseconds
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      menus:
+        type: array
+        items:
+          type: object
+          properties:
+            title:
+              type: string
+            items:
+              type: array
+        description: Menu structure tree
+      appId:
+        type: string
+        description: Application bundle ID
+    required: [menus]
+
+p1_desktop_select_menu:
+  displayName: Select Menu Item
+  inputSchema:
+    type: object
+    properties:
+      appId:
+        type: string
+        description: Bundle ID of the target application
+      menuPath:
+        type: array
+        items:
+          type: string
+        description: Ordered list of menu titles (e.g., ["File", "New"])
+      processName:
+        type: string
+        description: Process name (if appId unknown)
+      exactMatch:
+        type: boolean
+        description: Require exact title matches
+      windowId:
+        type: number
+        description: Window ID to focus before selecting
+    required: [menuPath]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether menu item was selected
+      menuPath:
+        type: array
+        items:
+          type: string
+        description: Path that was selected
+    required: [success]
+
+p1_desktop_select_file:
+  displayName: Select File in Picker
+  inputSchema:
+    type: object
+    properties:
+      filePath:
+        type: string
+        description: Absolute path to the file
+      folderPath:
+        type: string
+        description: Folder containing the file
+      fileName:
+        type: string
+        description: Name of the file
+      applicationBundleId:
+        type: string
+        description: Bundle ID of app that spawned the dialog
+      confirmSelection:
+        type: boolean
+        description: Press Return after typing filename
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether file was selected
+      filePath:
+        type: string
+        description: Selected file path
+    required: [success]
+
+p1_desktop_set_bounds:
+  displayName: Set Window Bounds
+  inputSchema:
+    type: object
+    properties:
+      appId:
+        type: string
+        description: Bundle ID of the target application
+      windowId:
+        type: number
+        description: Window ID to move/resize
+      x:
+        type: number
+        description: New X position
+      y:
+        type: number
+        description: New Y position
+      width:
+        type: number
+        description: New width (min 100)
+      height:
+        type: number
+        description: New height (min 100)
+      ensureVisible:
+        type: boolean
+        description: Ensure window is visible on screen
+    required: [appId, windowId]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether bounds were set
+      bounds:
+        type: object
+        properties:
+          x:
+            type: number
+          y:
+            type: number
+          width:
+            type: number
+          height:
+            type: number
+        description: New window bounds
+    required: [success]
+
+p1_desktop_start_recording:
+  displayName: Start Screen Recording
+  inputSchema:
+    type: object
+    properties:
+      display:
+        type: number
+        description: Display to record (1 = primary)
+      filename:
+        type: string
+        description: Custom filename
+      sessionId:
+        type: string
+        description: Session ID to associate recording
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether recording started
+      recordingId:
+        type: string
+        description: Recording ID for stop_recording
+      filePath:
+        type: string
+        description: Path where video will be saved
+    required: [success, recordingId]
+
+p1_desktop_stop_recording:
+  displayName: Stop Screen Recording
+  inputSchema:
+    type: object
+    properties:
+      sessionId:
+        type: string
+        description: Session ID of recording to stop
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether recording stopped
+      filePath:
+        type: string
+        description: Path to saved video file
+      duration:
+        type: number
+        description: Recording duration in seconds
+    required: [success, filePath]

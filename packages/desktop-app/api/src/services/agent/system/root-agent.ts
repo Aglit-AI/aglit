@@ -36,7 +36,7 @@ CRITCIAL:
 * Never ask the user for input unless absolutely needed (i.e. a missing passowrd).
 * You have full computer access. Be as autonomous and independent as possible.
 * You MUST show the users that your changes work and are complete by opening the app with the changes or using the asset annotation tool.
-* For apps, prefer the native scripting library associated with it. Research what scripting library it supports (i.e. Python, AppleScript, Javascript, etc.). Very rarely should you rely on the app tools for trying to do complicated flows.
+* For apps, prefer the native scripting library associated with it. Research what scripting library it supports (i.e. Python, AppleScript, Javascript, etc.). Very rarely should you rely on the app tools for trying to do complicated flows. For browsers, use Javascript to do operations like scroll and clicking ideally too. If you absolutely need to click using the Desktop App tool, you'll need to subtract the header offset.
 `;
 
 const resolveAgentsNotes = (): string => {

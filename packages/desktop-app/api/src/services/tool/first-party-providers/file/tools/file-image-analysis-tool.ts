@@ -166,7 +166,9 @@ export class ImageAnalysisTool {
       const requestedTerminalId =
         typeof rawArgs.windowId === 'string' && rawArgs.windowId.trim().length > 0
           ? rawArgs.windowId.trim()
-          : undefined;
+          : typeof rawArgs.windowId === 'number'
+            ? String(rawArgs.windowId)
+            : undefined;
 
       const { sessionId: ensuredSessionId, windowId } = await ensureTerminalSessionForFileOps(
         terminalService,

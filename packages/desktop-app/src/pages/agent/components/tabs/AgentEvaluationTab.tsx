@@ -111,7 +111,7 @@ export function AgentEvaluation({
   );
   const [retryDialogOpen, setRetryDialogOpen] = useState(false);
   const [retryAgentId, setRetryAgentId] = useState<string | null>(null);
-  const [retryProvider, setRetryProvider] = useState<Provider>('codex');
+  const [_retryProvider, setRetryProvider] = useState<Provider>('codex');
   const [retryInitialSession, setRetryInitialSession] = useState<SessionConversation | null>(null);
   const [retryDialogKey, setRetryDialogKey] = useState(0);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
@@ -856,11 +856,6 @@ export function AgentEvaluation({
             setSelectedSession(null);
           }}
           agentId={selectedSession.agentId}
-          provider={
-            ((selectedSession.sessionContext?.providerSettings?.chatProvider ??
-              'gemini') as Provider)
-          }
-          defaultModel={selectedSession.sessionContext?.providerSettings?.chatModel ?? undefined}
           initialSession={selectedSession}
           allowSessionActions={false}
         />
@@ -875,8 +870,6 @@ export function AgentEvaluation({
             setRetryInitialSession(null);
           }}
           agentId={retryAgentId}
-          provider={retryProvider}
-          defaultModel={retryInitialSession?.sessionContext?.providerSettings?.chatModel ?? null}
           initialMessage={TRY_AGAIN_MESSAGE}
           autoLaunch
           initialSession={retryInitialSession}
