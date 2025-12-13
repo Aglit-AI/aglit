@@ -129,16 +129,18 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       this.downloadManager.updateExpectedSize(streamId, probedSize, 'head');
     }
 
-    // Prefer Playwright sessions; otherwise fall back to a direct HTTP download.
+    const isOSASession = this.browserService.isOSASession(sessionId, agentId, windowId);
     const page = session?.page;
 
     try {
-      const savedFile = page
+      const savedFile = isOSASession
+        ? await this.downloadViaBrowserFetch(windowId, streamId, args.url, expectedFileName)
+        : page
         ? await this.processPlaywrightDownload(page, args.url, streamId, expectedFileName)
-        : await this.downloadViaHttp(args.url, streamId, expectedFileName);
+        : null;
 
       if (!savedFile) {
-        throw new Error('Browser did not produce a downloadable file.');
+        throw new Error('Browser did not produce a downloadable file. No eligible browser context available.');
       }
 
       this.downloadManager.finalizeSessionDownload(
@@ -193,6 +195,95 @@ export class BrowserDownloadTool extends BaseBrowserTool {
         skipAutomaticCapture: true,
       };
     }
+  }
+
+  /**
+   * For OSA (native) sessions, run a fetch inside the browser so headers/cookies match the real page,
+   * then write the file into the session downloads folder.
+   */
+  private async downloadViaBrowserFetch(
+    windowId: string,
+    streamId: string,
+    url: string,
+    expectedFileName: string
+  ): Promise<{ filePath: string; fileName: string; size: number } | null> {
+    const script = `
+      (async () => {
+        try {
+          const response = await fetch(${JSON.stringify(url)}, { credentials: 'include' });
+          const buffer = await response.arrayBuffer();
+          const headers = {};
+          for (const [key, value] of response.headers.entries()) {
+            headers[key.toLowerCase()] = value;
+          }
+          const bytes = new Uint8Array(buffer);
+          const chunkSize = 0x8000;
+          let binary = '';
+          for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+            const chunk = bytes.subarray(offset, offset + chunkSize);
+            binary += String.fromCharCode.apply(null, chunk);
+          }
+          const base64 = btoa(binary);
+          return {
+            ok: response.ok,
+            base64,
+            headers,
+            status: response.status,
+            statusText: response.statusText,
+            finalUrl: response.url,
+            size: buffer.byteLength
+          };
+        } catch (error) {
+          return {
+            ok: false,
+            error: error?.message || 'BROWSER_FETCH_FAILED'
+          };
+        }
+      })();
+    `;
+
+    const jsResult = await this.browserService.executeJavaScript(windowId, script);
+    if (!jsResult.success || !jsResult.returnValue) {
+      return null;
+    }
+
+    const payload = jsResult.returnValue as {
+      ok?: boolean;
+      base64?: string;
+      headers?: Record<string, string>;
+      error?: string;
+      status?: number;
+      statusText?: string;
+      finalUrl?: string;
+      size?: number;
+    };
+
+    if (!payload.ok || !payload.base64) {
+      if (payload?.error) {
+        console.warn(
+          '⚠️ [BrowserDownloadTool] Browser fetch payload error:',
+          payload.error,
+          payload.status,
+          payload.statusText
+        );
+      }
+      return null;
+    }
+
+    const resolvedFileName =
+      this.deriveFileNameFromHeadersAndUrl(payload.headers ?? {}, payload.finalUrl ?? url, expectedFileName) ||
+      expectedFileName;
+
+    const sessionPath = this.downloadManager.prepareSessionFilePath(streamId, resolvedFileName);
+    const buffer = Buffer.from(payload.base64, 'base64');
+    await fs.promises.mkdir(path.dirname(sessionPath), { recursive: true });
+    await fs.promises.writeFile(sessionPath, buffer);
+
+    return {
+      filePath: sessionPath,
+      fileName: path.basename(sessionPath),
+      size: buffer.length,
+    };
   }
   private async processPlaywrightDownload(
     page: Page,
@@ -267,82 +358,6 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       fileName: path.basename(sessionPath),
       size: buffer.length,
     };
-  }
-
-  private async downloadViaHttp(
-    url: string,
-    streamId: string,
-    expectedFileName: string,
-    redirectDepth = 0
-  ): Promise<{ filePath: string; fileName: string; size: number }> {
-    if (redirectDepth > 3) {
-      throw new Error('Too many redirects while downloading file.');
-    }
-
-    const client = url.startsWith('https') ? https : http;
-
-    return await new Promise((resolve, reject) => {
-      const request = client.get(url, response => {
-        // Handle redirects
-        if (
-          response.statusCode &&
-          response.statusCode >= 300 &&
-          response.statusCode < 400 &&
-          response.headers.location
-        ) {
-          const redirectUrl = new URL(response.headers.location, url).toString();
-          response.resume(); // discard body
-          this.downloadViaHttp(redirectUrl, streamId, expectedFileName, redirectDepth + 1)
-            .then(resolve)
-            .catch(reject);
-          return;
-        }
-
-        if (!response.statusCode || response.statusCode >= 400) {
-          reject(new Error(`HTTP ${response.statusCode ?? 'ERR'} while downloading file.`));
-          return;
-        }
-
-        const resolvedFileName = this.deriveFileNameFromHeadersAndUrl(
-          response.headers as Record<string, string>,
-          url,
-          expectedFileName
-        );
-        const sessionPath = this.downloadManager.prepareSessionFilePath(streamId, resolvedFileName);
-
-        fs.promises
-          .mkdir(path.dirname(sessionPath), { recursive: true })
-          .then(() => {
-            const writeStream = fs.createWriteStream(sessionPath);
-            let bytesWritten = 0;
-
-            response.on('data', chunk => {
-              bytesWritten += chunk.length;
-            });
-
-            response.pipe(writeStream);
-
-            writeStream.on('finish', () => {
-              resolve({
-                filePath: sessionPath,
-                fileName: path.basename(sessionPath),
-                size: bytesWritten,
-              });
-            });
-
-            writeStream.on('error', error => {
-              reject(error);
-            });
-
-            response.on('error', error => {
-              reject(error);
-            });
-          })
-          .catch(reject);
-      });
-
-      request.on('error', reject);
-    });
   }
 
   private deriveFileNameFromResponse(response: APIResponse, fallback: string): string {

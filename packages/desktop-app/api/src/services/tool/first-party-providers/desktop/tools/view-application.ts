@@ -174,7 +174,6 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
       const targetWindowId: number | undefined = targetWindowIdStr
         ? parseInt(targetWindowIdStr, 10)
         : undefined;
-
       const windows = await this.desktopService.getWindows(appId);
 
       if (windows.length === 0) {

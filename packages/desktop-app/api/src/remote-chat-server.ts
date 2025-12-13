@@ -14,7 +14,23 @@ import { createSubdomainResolver } from './middleware/subdomain-resolver-middlew
 import { createRemoteAccessPublicChatRouters } from './routers/remote-access-public-chat-router.js';
 import { createRemoteAccessUserChatRouters } from './routers/remote-access-user-chat-router.js';
 import { AgentManagementService } from './services/agent/agent-management-service.js';
+import { FileStorageManager } from './services/core/file-storage-manager.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
+
+/**
+ * Ensure core DI dependencies are registered before creating routers.
+ * This is needed when the remote chat server starts before the main Electron
+ * app has fully initialized all DI registrations.
+ */
+function ensureCoreDependencies(): void {
+  // Register StorageManager if not already registered
+  if (!container.isRegistered('StorageManager')) {
+    const storageManager = new FileStorageManager();
+    container.registerInstance('StorageManager', storageManager);
+    container.registerInstance('StorageInterface', storageManager);
+    container.registerInstance('FileStorageManager', storageManager);
+  }
+}
 
 export interface RemoteChatServerConfig {
   port?: number;
@@ -100,6 +116,9 @@ async function fetchAgentFromMainServer(agentId: string): Promise<any | null> {
 }
 
 export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Application {
+  // Ensure core DI dependencies are available before creating routers
+  ensureCoreDependencies();
+
   const app = express();
 
   app.use(express.json({ limit: '50mb' }));

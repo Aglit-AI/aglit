@@ -2998,6 +2998,26 @@ export class AgentManagementService {
     agentConfig: AgentConfig
   ): Promise<void> {
     try {
+      let systemVisionProvider: string | undefined;
+      let systemVisionModel: string | null | undefined;
+      if (this.systemSettingsService) {
+        try {
+          const settings = await this.systemSettingsService.getSettings();
+          systemVisionProvider =
+            typeof settings.providerSettings?.visionProvider === 'string'
+              ? settings.providerSettings.visionProvider
+              : undefined;
+          systemVisionModel =
+            typeof settings.providerSettings?.visionModel === 'string' ||
+            settings.providerSettings?.visionModel === null
+              ? (settings.providerSettings?.visionModel as string | null | undefined)
+              : undefined;
+        } catch {
+          systemVisionProvider = undefined;
+          systemVisionModel = undefined;
+        }
+      }
+
       const configPath = path.join(sessionPath, 'session-config.json');
       let existing: Record<string, unknown> | null = null;
       if (fs.existsSync(configPath)) {
@@ -3035,10 +3055,12 @@ export class AgentManagementService {
           visionProvider:
             (existingProviderSettings.visionProvider as string | undefined) ??
             agentConfig.providerSettings?.visionProvider ??
+            systemVisionProvider ??
             null,
           visionModel:
             (existingProviderSettings.visionModel as string | undefined) ??
             agentConfig.providerSettings?.visionModel ??
+            systemVisionModel ??
             null,
         },
         // Legacy fields are intentionally omitted to avoid flattening

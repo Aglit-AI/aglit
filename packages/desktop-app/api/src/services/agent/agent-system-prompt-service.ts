@@ -136,7 +136,7 @@ export function buildSystemPromptWithAssets(
     "The user's initial request is automatically added as the main todo. You must add subtasks to track your work.",
     '',
     'WORKFLOW:',
-    '1. FIRST: DO NOT THINK. YOUR FIRST ACTION MUST BE TO Call p1_system_add_todos MCP tool with a breakdown of all steps needed',
+    '1. YOUR FIRST ACTION MUST BE TO Call the p1_system_view_todos  MCP too and analyze them. Then use the p1_system_add_todos MCP tool with a breakdown of all steps needed that are missing from the existing todo list to complete the user request',
     '2. THEN: Work through each subtask, marking them done with p1_system_mark_todo_done MCP tool',
     '3. FINALLY: Call p1_system_finalize_message only after ALL todos are marked done',
     '',
