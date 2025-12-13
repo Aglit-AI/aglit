@@ -16,7 +16,7 @@ import { PathManager } from '../../../../utils/path-manager';
 import { formatFileSize, inferMimeTypeFromPath } from '../file/file-tool-service';
 import { SystemSettingsService } from '../../../system-settings-service';
 
-export const TARGET_IMAGE_BYTES = 30 * 1024; // Keep attachments ≤30KB to protect context windows
+export const TARGET_IMAGE_BYTES = 300 * 1024; // Keep attachments ≤300KB for vision providers
 
 export interface PreparedImageAttachment {
   base64: string;
@@ -72,11 +72,17 @@ export async function resolveModelForSession(
 
 export async function prepareImageAttachment(
   imagePath: string,
-  _options: PrepareOptions = {}
+  options: PrepareOptions = {}
 ): Promise<PreparedImageAttachment> {
+  const targetBytes = options.targetBytes ?? TARGET_IMAGE_BYTES;
   let workingBuffer = Buffer.from(await fs.readFile(imagePath));
   let originalWidth: number | undefined;
   let originalHeight: number | undefined;
+
+  if (workingBuffer.length === 0) {
+    throw new Error('Screenshot file is empty.');
+  }
+
   try {
     const meta = await sharp(workingBuffer).metadata();
     if (meta.width && meta.height) {
@@ -87,16 +93,48 @@ export async function prepareImageAttachment(
     // best effort; continue
   }
 
-  if (workingBuffer.length === 0) {
-    throw new Error('Screenshot file is empty.');
+  // If already under target, return as-is
+  if (workingBuffer.length <= targetBytes) {
+    const mimeType = inferMimeTypeFromPath(imagePath) ?? 'image/png';
+    return {
+      base64: workingBuffer.toString('base64'),
+      sizeBytes: workingBuffer.length,
+      sizeLabel: formatFileSize(workingBuffer.length),
+      mimeType,
+      originalWidth,
+      originalHeight,
+    };
   }
 
-  const mimeType = inferMimeTypeFromPath(imagePath) ?? 'image/png';
+  // Resize if needed
+  try {
+    const resized = await resizeBufferIfNeeded(workingBuffer, targetBytes);
+    if (resized !== workingBuffer) {
+      workingBuffer = Buffer.from(resized);
+    }
+  } catch (error) {
+    console.warn('[CaptureAnalysisHelper] Failed to resize image before compression:', error);
+  }
+
+  // Compress to target size
+  const prepared = await compressToLimit(workingBuffer, {
+    initialQuality: options.initialQuality ?? 80,
+    minQuality: options.minQuality ?? 40,
+    qualityStep: options.qualityStep ?? 10,
+    targetBytes,
+  });
+
+  if (!prepared.metTarget) {
+    console.warn(
+      `⚠️ [CaptureAnalysisHelper] Image still ${formatFileSize(prepared.buffer.length)} after compression (target ${formatFileSize(targetBytes)}). Returning best effort.`
+    );
+  }
+
   return {
-    base64: workingBuffer.toString('base64'),
-    sizeBytes: workingBuffer.length,
-    sizeLabel: formatFileSize(workingBuffer.length),
-    mimeType,
+    base64: prepared.buffer.toString('base64'),
+    sizeBytes: prepared.buffer.length,
+    sizeLabel: formatFileSize(prepared.buffer.length),
+    mimeType: prepared.mimeType,
     originalWidth,
     originalHeight,
   };
@@ -344,3 +382,63 @@ function extractAssistantLine(line: string): { content: string; isDelta: boolean
 }
 
 export { TARGET_IMAGE_BYTES as MAX_IMAGE_EMBED_BYTES };
+
+const MAX_ANALYSIS_DIMENSION = 1280;
+const MIN_ANALYSIS_DIMENSION = 256;
+
+async function resizeBufferIfNeeded(buffer: Buffer, targetBytes: number): Promise<Buffer> {
+  try {
+    const metadata = await sharp(buffer).metadata();
+    if (!metadata.width || !metadata.height) {
+      return buffer;
+    }
+
+    const needsDownscale =
+      metadata.width > MAX_ANALYSIS_DIMENSION || metadata.height > MAX_ANALYSIS_DIMENSION;
+    const bytesTooLarge = buffer.length > targetBytes * 2;
+
+    if (!needsDownscale && !bytesTooLarge) {
+      return buffer;
+    }
+
+    const scale = Math.min(
+      MAX_ANALYSIS_DIMENSION / metadata.width,
+      MAX_ANALYSIS_DIMENSION / metadata.height,
+      1
+    );
+    const width = Math.max(MIN_ANALYSIS_DIMENSION, Math.floor(metadata.width * scale));
+    const height = Math.max(MIN_ANALYSIS_DIMENSION, Math.floor(metadata.height * scale));
+
+    return await sharp(buffer)
+      .resize({ width, height, fit: 'inside', withoutEnlargement: true })
+      .toBuffer();
+  } catch (error) {
+    console.warn('[CaptureAnalysisHelper] Unable to downscale image:', error);
+    return buffer;
+  }
+}
+
+async function compressToLimit(
+  buffer: Buffer,
+  options: { targetBytes: number; initialQuality: number; minQuality: number; qualityStep: number }
+): Promise<{ buffer: Buffer; mimeType: string; metTarget: boolean }> {
+  let quality = options.initialQuality;
+  let lastBuffer: Buffer = buffer;
+
+  while (quality >= options.minQuality) {
+    const candidate = await sharp(buffer).jpeg({ quality, mozjpeg: true }).toBuffer();
+
+    lastBuffer = candidate;
+    if (candidate.length <= options.targetBytes) {
+      return { buffer: candidate, mimeType: 'image/jpeg', metTarget: true };
+    }
+    quality -= options.qualityStep;
+    buffer = candidate;
+  }
+
+  return {
+    buffer: Buffer.from(lastBuffer),
+    mimeType: 'image/jpeg',
+    metTarget: lastBuffer.length <= options.targetBytes,
+  };
+}

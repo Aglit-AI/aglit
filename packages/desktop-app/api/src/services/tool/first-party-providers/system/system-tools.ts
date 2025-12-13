@@ -649,14 +649,14 @@ export class SystemToolsProvider {
     try {
       if (context?.sessionId && wasSessionFinalized(context.sessionId)) {
         console.log(
-          `⚠️ [SystemTools] finalize_task ignored for already finalized session ${context.sessionId}`
+          `⚠️ [SystemTools] finalize_message ignored for already finalized message in session ${context.sessionId}`
         );
         killProcessBySessionId(context.sessionId, 'SIGTERM', { markUserCancelled: false });
         return {
           content: [
             {
               type: 'text',
-              text: 'Session already finalized. No additional finalization is necessary.',
+              text: 'Previous message already finalized. Do not call finalize_message again for the same turn. If the user sends a new follow-up message, respond to it normally and then call finalize_message once when done.',
             },
           ],
           isError: false,

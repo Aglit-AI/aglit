@@ -326,7 +326,7 @@ export class PathManager {
   }
 
   // ───────────────────────────────────────────────────────────────
-  // Node runtime (bundled or override; no ~/.aglit-ai copy)
+  // Node runtime (bundled, user-installed, or override)
   // ───────────────────────────────────────────────────────────────
 
   static getNodeExecutablePath(): string {
@@ -345,6 +345,12 @@ export class PathManager {
         ['runtime', executableName],
       ])
     );
+
+    // User-installed Node runtime at ~/.aglit-ai/runtime/node
+    // This handles macOS app translocation and cases where the bundled runtime
+    // isn't accessible from the current app location
+    const userRuntimePath = path.join(os.homedir(), '.aglit-ai', 'runtime', executableName);
+    candidates.push(userRuntimePath);
 
     // As a last resort, you *could* use execPath (Electron) if you want:
     candidates.push(execPath);

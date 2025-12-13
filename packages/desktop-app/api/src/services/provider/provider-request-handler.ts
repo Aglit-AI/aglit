@@ -21,6 +21,7 @@ import { appendSessionContext } from '../chat/chat-history-service';
 import type { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
 import {
   broadcastToSubscribers,
+  clearFinalizedFlag,
   emitEventToSession,
   getActiveProviderInvocations,
   ProviderInvocationHandle,
@@ -565,6 +566,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             conversationStatError
           );
         }
+      }
+
+      // Clear finalized flag when processing a follow-up message
+      // This allows the session to properly finalize the new response
+      if (hasConversationHistory) {
+        clearFinalizedFlag(actualSessionId);
+        verboseLog(
+          `🔄 [ProviderInvocationRouter] Cleared finalized flag for follow-up on session ${actualSessionId}`
+        );
       }
 
       // Build conversation history prefill
