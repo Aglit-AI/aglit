@@ -4,8 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { app, dialog, shell, BrowserWindow, session } from 'electron';
 import { EventEmitter } from 'events';
+import { execSync } from 'node:child_process';
 
 const VERSION_FILE = 'last-version.txt';
+const UPDATE_READY_DELAY_MS = 5000; // 5 seconds delay to allow file system to sync
+const MAX_SIGNATURE_WAIT_MS = 30000; // 30 seconds max wait for signature verification
+const SIGNATURE_CHECK_INTERVAL_MS = 1000; // Check every second
 
 export interface UpdateInfo {
   version: string;
@@ -188,19 +192,99 @@ export class AutoUpdaterService extends EventEmitter {
       });
 
       if (this.autoInstallAfterDownload) {
-        console.log('⚡ Auto-install enabled; installing update automatically in 2 seconds...');
-        setTimeout(() => {
+        console.log(
+          `⚡ Auto-install enabled; waiting ${UPDATE_READY_DELAY_MS}ms for file system sync...`
+        );
+        setTimeout(async () => {
           try {
-            console.log('🚀 Auto-install: calling installUpdate()...');
-            this.installUpdate();
+            // Wait for the extracted update to be properly signed before installing
+            // This helps mitigate race conditions with Squirrel.Mac's ShipIt
+            const updateReady = await this.waitForUpdateSignature();
+            if (updateReady) {
+              console.log('🚀 Auto-install: calling installUpdate()...');
+              this.installUpdate();
+            } else {
+              console.warn('⚠️ Update signature not verified, proceeding anyway...');
+              this.installUpdate();
+            }
           } catch (error) {
             console.error('❌ Auto-install after download failed:', error);
+            // Still try to install even if verification failed
+            this.installUpdate();
           }
-        }, 2000); // Increased delay to ensure UI stability
+        }, UPDATE_READY_DELAY_MS);
       } else {
         console.log('⏸️ Auto-install disabled; waiting for user to click Restart & Install');
       }
     });
+  }
+
+  /**
+   * Waits for the extracted update bundle to be ready and properly signed.
+   * This helps mitigate the race condition where ShipIt tries to verify signatures
+   * before extraction is complete, causing -67068 (errSecCSBadResource) or
+   * -67062 (errSecCSSignatureInvalid) errors.
+   */
+  private async waitForUpdateSignature(): Promise<boolean> {
+    if (process.platform !== 'darwin') {
+      return true; // Only relevant for macOS
+    }
+
+    const bundleId = app.isPackaged ? 'ai.aglit.desktop' : 'ai.aglit.desktop';
+    const shipItCacheDir = path.join(
+      os.homedir(),
+      'Library',
+      'Caches',
+      `${bundleId}.ShipIt`
+    );
+
+    console.log(`🔍 Checking ShipIt cache at: ${shipItCacheDir}`);
+
+    // Find update directories (they have random suffixes like update.schrJnU)
+    if (!fs.existsSync(shipItCacheDir)) {
+      console.log('⏭️ ShipIt cache directory not found, skipping signature check');
+      return true;
+    }
+
+    const startTime = Date.now();
+
+    while (Date.now() - startTime < MAX_SIGNATURE_WAIT_MS) {
+      try {
+        const entries = fs.readdirSync(shipItCacheDir);
+        const updateDirs = entries.filter(
+          e => e.startsWith('update.') && fs.statSync(path.join(shipItCacheDir, e)).isDirectory()
+        );
+
+        for (const updateDir of updateDirs) {
+          const appBundlePath = path.join(shipItCacheDir, updateDir, 'Aglit AI.app');
+
+          if (fs.existsSync(appBundlePath)) {
+            // Try to verify the code signature
+            try {
+              execSync(`codesign --verify --deep --strict "${appBundlePath}"`, {
+                encoding: 'utf8',
+                stdio: 'pipe',
+              });
+              console.log(`✅ Update bundle signature verified: ${appBundlePath}`);
+              return true;
+            } catch (signError) {
+              // Signature check failed, wait and retry
+              console.log(
+                `⏳ Waiting for signature to be valid (${Math.round((Date.now() - startTime) / 1000)}s)...`
+              );
+            }
+          }
+        }
+      } catch (error) {
+        console.warn('⚠️ Error checking update directory:', error);
+      }
+
+      // Wait before next check
+      await new Promise(resolve => setTimeout(resolve, SIGNATURE_CHECK_INTERVAL_MS));
+    }
+
+    console.warn(`⚠️ Signature verification timed out after ${MAX_SIGNATURE_WAIT_MS}ms`);
+    return false;
   }
 
   public async checkForUpdates(): Promise<void> {
@@ -249,11 +333,19 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     console.log('🚀 Installing update and restarting...');
-    const runningInDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
 
-    // Don't clear cache synchronously before quit - it can block the quit process
-    // especially session.defaultSession.clearCache() which is async.
-    // The cache will be cleared on next startup via checkAndClearCacheOnVersionChange()
+    // Force file system sync on macOS before installing
+    // This helps prevent the race condition where ShipIt tries to verify
+    // the extracted app before file system operations are complete
+    if (process.platform === 'darwin') {
+      try {
+        console.log('🔄 Syncing file system before update install...');
+        execSync('sync', { encoding: 'utf8', stdio: 'pipe' });
+        console.log('✅ File system sync complete');
+      } catch (error) {
+        console.warn('⚠️ File system sync failed, continuing anyway:', error);
+      }
+    }
 
     // Use setImmediate to allow IPC response to complete before quitting
     // IMPORTANT: On macOS (especially Apple Silicon), we must properly close all windows
@@ -278,6 +370,15 @@ export class AutoUpdaterService extends EventEmitter {
           console.log('📦 Calling autoUpdater.quitAndInstall...');
           // isSilent=false shows installer UI, isForceRunAfter=true restarts app after install
           autoUpdater.quitAndInstall(false, true);
+
+          // On macOS, quitAndInstall may not actually quit the app.
+          // Squirrel.Mac's ShipIt helper will fail if the app is still running.
+          // We MUST force exit the app so ShipIt can replace the bundle.
+          // Using app.exit() instead of app.quit() to force immediate termination.
+          setTimeout(() => {
+            console.log('🔄 Force exiting app to let Squirrel complete installation...');
+            app.exit(0);
+          }, 500);
         }, 500);
       } catch (error) {
         console.error('❌ Error during quitAndInstall preparation:', error);
@@ -286,21 +387,10 @@ export class AutoUpdaterService extends EventEmitter {
       }
     });
 
-    // Fallback: if quitAndInstall doesn't exit the app after 8 seconds, force quit.
-    // This handles edge cases on macOS where quitAndInstall may silently fail.
-    // Increased timeout to account for the additional window closing delay.
-    setTimeout(() => {
-      console.warn('⚠️ quitAndInstall did not exit app after 8s, forcing quit...');
-      if (runningInDev) {
-        try {
-          console.log('🔁 [AutoUpdater] Relaunching dev build after forced quit');
-          app.relaunch();
-        } catch (error) {
-          console.warn('⚠️ [AutoUpdater] Failed to relaunch dev build:', error);
-        }
-      }
-      app.exit(0);
-    }, 8000);
+    // Note: We intentionally do NOT have a fallback force-quit here.
+    // On macOS, Squirrel.Mac needs time to extract and install the update.
+    // A forced quit would interrupt this process and leave the app un-updated.
+    // If quitAndInstall truly fails, the user can manually quit and reopen.
   }
 
   /**

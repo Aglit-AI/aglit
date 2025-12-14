@@ -163,8 +163,6 @@ export function McpConfigManager({
     }));
   }, [backups]);
 
-  return null;
-
   return (
     <div
       className={`p-4 rounded-lg border border-blue-400/30 bg-slate-900/30 space-y-4 ${className}`}

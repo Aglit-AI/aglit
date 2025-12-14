@@ -455,12 +455,13 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     if (terminalRef.current) {
       try {
         terminalRef.current.options.disableStdin = !interactive;
-      } catch (error) {
+      } catch {
         // Ignore if option not available
       }
     }
   }, [interactive]);
 
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- used in requestAnimationFrame callback
   const flushQueue = () => {
     rafHandleRef.current = null;
     const terminal = terminalRef.current;

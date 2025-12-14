@@ -137,7 +137,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
             setSessions(sessionEntries);
             return;
           }
-        } catch (error) {
+        } catch {
           console.log('Container session endpoint not available, using fallback data');
         }
 

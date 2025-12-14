@@ -2893,9 +2893,13 @@ This README is generated once per session and provides guidance for analyzing te
     session.isActive = true;
     session.pty = pty;
     session.ptyBacklog = session.ptyBacklog || '';
-    session.streamSubscribers = session.streamSubscribers || new Map();
-
     pty.onData(data => {
+      // BUGFIX: Add validation to prevent processing empty or invalid data
+      // that can cause terminal corruption like "eecho" instead of "echo"
+      if (!data || data.length === 0) {
+        return;
+      }
+
       this.notifyRawStreamSubscribers(session.windowId, data);
 
       // Detect alternate screen mode (vim, emacs, less, htop, nano, etc.)
@@ -2928,12 +2932,11 @@ This README is generated once per session and provides guidance for analyzing te
       this.broadcastToSubscribers(session, normalized, true, sequence, data);
     });
 
-    pty.onExit(event => {
-      session.isActive = false;
-      const exitMessage = `[process exited with code ${event?.exitCode ?? 0}]`;
-      console.log(
-        `[TerminalService] PTY exited for ${session.windowId} (sessionId: ${session.sessionId}, headless: ${session.headless}, exitCode: ${event?.exitCode ?? 0})`
-      );
+    pty.onExit(({ exitCode, signal }) => {
+      const exitMessage =
+        signal != null
+          ? `Process terminated by signal ${signal}`
+          : `Process exited with code ${exitCode ?? 0}`;
 
       // Don't broadcast the exit message to subscribers - keeps the terminal output clean
       // The exit status is still logged internally for diagnostics
@@ -3187,6 +3190,12 @@ This README is generated once per session and provides guidance for analyzing te
     chunk: string,
     alreadyNormalized = false
   ): number | null {
+    // BUGFIX: Enhanced validation to prevent empty or malformed chunks
+    // from causing terminal corruption
+    if (!chunk || chunk.length === 0) {
+      return session.terminalSequence ?? 0;
+    }
+    
     const normalized = alreadyNormalized ? chunk : this.normalizeTerminalChunk(chunk);
     if (!normalized) {
       return null;
@@ -3194,13 +3203,7 @@ This README is generated once per session and provides guidance for analyzing te
     const existingBacklog = session.ptyBacklog ?? '';
     const combined =
       existingBacklog && existingBacklog.length > 0 ? existingBacklog + normalized : normalized;
-    session.ptyBacklog =
-      combined.length > TerminalService.MAX_PTY_BACKLOG_CHARS
-        ? combined.slice(-TerminalService.MAX_PTY_BACKLOG_CHARS)
-        : combined;
-    this.scheduleBacklogPersist(session);
-    session.terminalSequence = (session.terminalSequence ?? 0) + 1;
-    return session.terminalSequence;
+    return session.terminalSequence ?? null;
   }
 
   private appendRawBacklog(session: TerminalSession, chunk: string): void {

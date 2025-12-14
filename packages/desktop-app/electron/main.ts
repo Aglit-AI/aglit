@@ -33,6 +33,27 @@ function getUserDataPathEarly(): string {
   return path.join(os.homedir(), '.aglit-ai');
 }
 
+// Early development mode detection for logging (before full isDev detection later in the file)
+// This mirrors the logic in the isDev const defined later, but is available at logging init time
+function isDevModeEarly(): boolean {
+  // Check NODE_ENV first
+  if (process.env.NODE_ENV === 'production') return false;
+  if (process.env.NODE_ENV === 'development') return true;
+
+  // If NODE_ENV is undefined, use path-based detection
+  const execPathStr = process.execPath || process.argv[0] || '';
+
+  // If running from a bundled .app, it's production
+  if (execPathStr.includes('.app/Contents/MacOS/')) return false;
+
+  // If running from dist-electron or node_modules/.bin, it's likely development
+  if (execPathStr.includes('dist-electron') || execPathStr.includes('node_modules/.bin/electron'))
+    return true;
+
+  // Default to development for safety
+  return true;
+}
+
 const ADDITIONAL_BINARY_PATHS = [
   '/usr/local/bin',
   '/opt/podman/bin',
@@ -312,8 +333,11 @@ try {
     });
 
   // Mirror packaged builds: always write logs to ~/Library/Logs/@aglit-ai/desktop-app/main.log on macOS
+  // Use @aglit-ai-dev for development builds to separate from production logs
   if (process.platform === 'darwin') {
-    const logDir = path.join(os.homedir(), 'Library', 'Logs', '@aglit-ai', 'desktop-app');
+    const isDevMode = isDevModeEarly();
+    const logOrgDir = isDevMode ? '@aglit-ai-dev' : '@aglit-ai';
+    const logDir = path.join(os.homedir(), 'Library', 'Logs', logOrgDir, 'desktop-app');
     try {
       fs.mkdirSync(logDir, { recursive: true });
       log.transports.file.resolvePath = () => path.join(logDir, 'main.log');

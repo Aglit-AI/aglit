@@ -1,5 +1,5 @@
 // Type declarations for Electron API exposed via preload script
-import { Message } from '@aglit-ai/types';
+import type { Message as _Message } from '@aglit-ai/types';
 
 interface ElectronAPI {
   invoke?: (channel: string, ...args: any[]) => Promise<any>;

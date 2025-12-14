@@ -941,11 +941,13 @@ const snapshotToLiveStreamEvent = (
   };
 };
 
+/* eslint-disable no-control-regex */
 const sanitizeOutputText = (value: string): string =>
   value
     .replace(/[^\x09\x0a\x0d\x20-\x7e]/g, '')
     .replace(/\u001b\[[0-9;]*[JKmsu]/g, '')
     .trimEnd();
+/* eslint-enable no-control-regex */
 
 const LIVE_STREAM_UPDATE_THROTTLE_MS = 90;
 

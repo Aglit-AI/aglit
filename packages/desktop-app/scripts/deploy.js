@@ -197,6 +197,52 @@ function bumpVersion(type = 'patch') {
   return newVersion;
 }
 
+function runChecks() {
+  log('Running pre-build checks...');
+
+  // 0. Check for uncommitted changes that could cause staged/working mismatch
+  log('Checking for clean working directory...');
+  try {
+    const status = runGit('git status --porcelain');
+    if (status.trim().length > 0) {
+      const lines = status.trim().split('\n');
+      const modifiedFiles = lines.filter(l => !l.startsWith('??')); // Ignore untracked
+      if (modifiedFiles.length > 0) {
+        log('⚠️  Warning: You have uncommitted changes:');
+        modifiedFiles.slice(0, 5).forEach(l => console.log(`    ${l}`));
+        if (modifiedFiles.length > 5) {
+          console.log(`    ... and ${modifiedFiles.length - 5} more`);
+        }
+        log('Consider committing or stashing changes before deploying.');
+      }
+    }
+  } catch {
+    // Ignore git errors - non-fatal check
+  }
+
+  // 1. Run ESLint on frontend
+  log('Running ESLint on frontend...');
+  run('pnpm exec eslint src --ext .ts,.tsx,.js,.jsx --quiet');
+  success('Frontend ESLint passed');
+
+  // 2. Run ESLint on API (uses api/eslint.config.js with api/tsconfig.json)
+  log('Running ESLint on API...');
+  run('pnpm exec eslint src --ext .ts --quiet', { cwd: path.join(__dirname, '..', 'api') });
+  success('API ESLint passed');
+
+  // 3. Run TypeScript check on frontend
+  log('Running TypeScript check on frontend...');
+  run('pnpm exec tsc --noEmit');
+  success('Frontend TypeScript check passed');
+
+  // 4. Run TypeScript check on electron/API
+  log('Running TypeScript check on electron/API...');
+  run('pnpm exec tsc -p tsconfig.electron.json --noEmit');
+  success('Electron/API TypeScript check passed');
+
+  success('All pre-build checks passed');
+}
+
 function buildApp() {
   log('Building application...');
 
@@ -453,9 +499,9 @@ Examples:
   pnpm run deploy minor --dry-run    # Test minor bump
 
 This command will:
-1. Bump the version in package.json
-2. Build the application
-3. Package installers for Mac only (Windows and Linux temporarily disabled)
+1. Run lint and type checks (ESLint + TypeScript for frontend and API)
+2. Bump the version in package.json
+3. Build and package installers for Mac only (Windows and Linux temporarily disabled)
 4. Create a GitHub release in Aglit-AI/desktop-app-release
 5. Upload the installers as release assets
 6. Commit and push the version bump
@@ -520,6 +566,11 @@ function main() {
       // Dry run - just show what would happen
       const currentVersion = getCurrentVersion();
       const newVersion = bumpVersion(versionType);
+      log('Would run pre-build checks:');
+      log('  - ESLint on frontend (src/)');
+      log('  - ESLint on API (api/src/)');
+      log('  - TypeScript check on frontend');
+      log('  - TypeScript check on electron/API');
       log(`Would bump version: ${currentVersion} → ${newVersion}`);
       log('Would build application');
       log(`Would package installers for Mac only${noSign ? ' (signing skipped)' : ''}`);
@@ -535,10 +586,13 @@ function main() {
       return;
     }
 
-    // 1. Bump version
+    // 1. Run lint and type checks first (fail fast before packaging)
+    runChecks();
+
+    // 2. Bump version
     const newVersion = bumpVersion(versionType);
 
-    // 2. Package installers (this also builds the app via pnpm run package)
+    // 3. Package installers (this also builds the app via pnpm run package)
     packageInstallers({ noSign });
 
     const { notesPath } = generateReleaseNotes(newVersion);
@@ -563,6 +617,7 @@ if (require.main === module) {
 
 module.exports = {
   main,
+  runChecks,
   bumpVersion,
   buildApp,
   packageInstallers,

@@ -1522,7 +1522,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               allowedOrigins: profile.settings?.securitySettings?.allowedOrigins,
             };
           }
-        } catch (err) {
+        } catch {
           // Ignore fetch errors - will fall back to managed profile lookup
         }
       }
@@ -1546,7 +1546,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               allowedWriteDirectories: profile.settings?.securitySettings?.allowedWriteDirectories,
             };
           }
-        } catch (err) {
+        } catch {
           // Ignore fetch errors - will fall back to managed profile lookup
         }
       }
@@ -1568,7 +1568,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               allowedAppIds: profile.settings?.securitySettings?.allowedAppIds,
             };
           }
-        } catch (err) {
+        } catch {
           // Ignore fetch errors - will fall back to managed profile lookup
         }
       }

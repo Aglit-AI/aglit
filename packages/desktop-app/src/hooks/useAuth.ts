@@ -54,7 +54,7 @@ export function useAuth(): UseAuthResult {
       } else {
         setUser(null);
       }
-    } catch (error) {
+    } catch {
       // User not authenticated, stay as null
       setUser(null);
     } finally {

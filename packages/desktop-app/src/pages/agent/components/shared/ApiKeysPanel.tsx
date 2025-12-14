@@ -67,7 +67,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
           path: `/agents/${agent.id}/api-keys`,
         });
         setConfig(response);
-      } catch (err) {
+      } catch {
         console.warn('API keys config not found, using defaults');
       } finally {
         setLoading(false);

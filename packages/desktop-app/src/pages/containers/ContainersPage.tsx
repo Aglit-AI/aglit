@@ -1593,7 +1593,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       const cloneName = generateContainerCloneName(selectedProfile.name || 'Container Profile');
       const clonedSettings = JSON.parse(JSON.stringify(selectedProfile.settings ?? {}));
       if (clonedSettings?.metadata) {
-        const { managed, slug, ...restMetadata } = clonedSettings.metadata;
+        const { managed: _managed, slug: _slug, ...restMetadata } = clonedSettings.metadata;
         clonedSettings.metadata = restMetadata;
       }
 

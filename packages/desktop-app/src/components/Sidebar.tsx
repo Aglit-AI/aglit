@@ -808,7 +808,7 @@ export function Sidebar({
         if (response.user) {
           setUser(response.user);
         }
-      } catch (error) {
+      } catch {
         // User not authenticated, stay as guest
         console.log('🔐 No existing user session found');
       }
