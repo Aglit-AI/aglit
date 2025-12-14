@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.417",
+  "version": "0.4.420",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -117,7 +117,6 @@
     "electron-log": "^5.4.3",
     "electron-updater": "^6.3.4",
     "express": "^5.1.0",
-    "googleapis": "^159.0.0",
     "helmet": "^8.1.0",
     "highlight.js": "^11.10.0",
     "isomorphic-git": "^1.34.0",
@@ -217,7 +216,7 @@
     "artifactName": "Aglit.AI-${version}-${os}-${arch}.${ext}",
     "icon": "../../assets/icons/icon.png",
     "electronVersion": "30.0.9",
-    "compression": "maximum",
+    "compression": "normal",
     "asar": true,
     "npmRebuild": false,
     "asarUnpack": [
@@ -259,11 +258,17 @@
       "package.json",
       "node_modules/**",
       "node_modules/.pnpm/**",
+      "!node_modules/.ignored/**",
+      "!node_modules/.vite/**",
+      "!node_modules/.cache/**",
       "!node_modules/**/vendor/*-win32-*/**",
-      "!node_modules/**/vendor/x86_64-pc-windows-msvc/**",
-      "!node_modules/**/vendor/aarch64-pc-windows-msvc/**",
+      "!node_modules/**/vendor/*-pc-windows-*/**",
+      "!node_modules/**/vendor/*-unknown-linux-*/**",
       "!node_modules/**/vendor/ripgrep/*-win32/**",
-      "!node_modules/**/vendor/claude-code-jetbrains-plugin/**"
+      "!node_modules/**/vendor/ripgrep/*-linux/**",
+      "!node_modules/**/vendor/claude-code-jetbrains-plugin/**",
+      "!node_modules/**/prebuilds/win32-*/**",
+      "!node_modules/**/prebuilds/linux-*/**"
     ],
     "publish": [
       {
@@ -356,7 +361,7 @@
       "icon": "../../assets/icons/linux-icon.png",
       "target": "AppImage",
       "category": "Development",
-      "compression": "maximum"
+      "compression": "normal"
     },
     "nsis": {
       "oneClick": false,
