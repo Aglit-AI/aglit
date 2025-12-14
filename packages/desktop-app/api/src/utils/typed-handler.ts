@@ -113,18 +113,50 @@ export type TypedRequest<P extends ApiPaths, M extends keyof paths[P]> = Request
   body: ExtractRequestBody<P, M>;
 };
 
+/**
+ * Strips index signatures from a type, keeping only known property keys.
+ * This allows service types to satisfy OpenAPI types that have additionalProperties: true.
+ *
+ * How it works: Index signatures have `string` or `number` as their key type.
+ * We filter those out using a conditional in the mapped type's `as` clause.
+ */
+type KnownKeys<T> = {
+  [K in keyof T as string extends K ? never : number extends K ? never : K]: T[K];
+};
+
+/**
+ * Makes a type accept any object with matching known properties.
+ * Recursively applies to nested objects and arrays.
+ * - Ignores index signatures from OpenAPI's additionalProperties: true
+ * - Allows Date where string is expected (res.json() serializes Date to ISO string)
+ */
+type StructuralMatch<T> = T extends Array<infer U>
+  ? Array<StructuralMatch<U>>
+  : T extends string
+    ? string | Date  // Allow Date for string fields (JSON serialization)
+    : T extends object
+      ? { [K in keyof KnownKeys<T>]: StructuralMatch<T[K]> }
+      : T;
+
+/**
+ * Typed Express Response where res.json() accepts structurally compatible objects.
+ * Includes error response shape to allow res.status(4xx).json({ error: '...' })
+ */
+export type TypedResponse<P extends ApiPaths, M extends keyof paths[P]> = Response<
+  StructuralMatch<ExtractResponseBody<P, M>> | { error: string; details?: string; message?: string }
+>;
+
 // ============================================================================
 // Handler Factory
 // ============================================================================
 
 /**
  * Type for the handler function.
- * Only enforces request types (params, query, body).
- * Response is untyped to allow error responses and service type flexibility.
+ * Enforces both request types (params, query, body) and response type via res.json().
  */
 export type TypedHandlerFn<P extends ApiPaths, M extends keyof paths[P]> = (
   req: TypedRequest<P, M>,
-  res: Response
+  res: TypedResponse<P, M>
 ) => Promise<void | Response>;
 
 /**

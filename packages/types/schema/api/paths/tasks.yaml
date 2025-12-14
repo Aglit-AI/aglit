@@ -1,0 +1,215 @@
+  # --------------------------------------------------------------------------
+  # TASKS
+  # --------------------------------------------------------------------------
+  /tasks:
+    get:
+      operationId: listTasks
+      summary: List all tasks
+      tags: [Tasks]
+      responses:
+        '200':
+          description: List of tasks
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, tasks]
+                properties:
+                  success:
+                    type: boolean
+                  tasks:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Task'
+
+    post:
+      operationId: createTask
+      summary: Create a new task
+      tags: [Tasks]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTaskRequest'
+      responses:
+        '201':
+          description: Created task
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, task]
+                properties:
+                  success:
+                    type: boolean
+                  task:
+                    $ref: '#/components/schemas/Task'
+
+  /tasks/{taskId}:
+    get:
+      operationId: getTask
+      summary: Get a specific task
+      tags: [Tasks]
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Task details
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, task]
+                properties:
+                  success:
+                    type: boolean
+                  task:
+                    $ref: '#/components/schemas/Task'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      operationId: updateTask
+      summary: Update a task
+      tags: [Tasks]
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTaskRequest'
+      responses:
+        '200':
+          description: Updated task
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, task]
+                properties:
+                  success:
+                    type: boolean
+                  task:
+                    $ref: '#/components/schemas/Task'
+
+    delete:
+      operationId: deleteTask
+      summary: Delete a task
+      tags: [Tasks]
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Task deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /tasks/{taskId}/runs:
+    get:
+      operationId: listTaskRuns
+      summary: List runs for a task
+      tags: [Tasks]
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Task runs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, taskId, runs]
+                properties:
+                  success:
+                    type: boolean
+                  taskId:
+                    type: string
+                  runs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TaskRun'
+
+    post:
+      operationId: recordTaskRun
+      summary: Record a task run
+      tags: [Tasks]
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordTaskRunRequest'
+      responses:
+        '201':
+          description: Recorded task run
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, run]
+                properties:
+                  success:
+                    type: boolean
+                  run:
+                    $ref: '#/components/schemas/TaskRunDetail'
+
+  /tasks/{taskId}/runs/{runId}:
+    get:
+      operationId: getTaskRun
+      summary: Get a specific task run
+      tags: [Tasks]
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: runId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Task run details
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, taskId, run]
+                properties:
+                  success:
+                    type: boolean
+                  taskId:
+                    type: string
+                  run:
+                    $ref: '#/components/schemas/TaskRunDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'

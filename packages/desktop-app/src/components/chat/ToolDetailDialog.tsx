@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
 import { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
-import { Clock, Code, FileText, Timer } from 'lucide-react';
+import { Clock, FileText, Terminal, Timer, Tv } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
 import { FormattedToolRequestAndResponse, hasFormattedView } from './FormattedToolRequestAndResponse';
@@ -41,11 +41,34 @@ interface ToolDetailDialogProps {
   liveStreams?: LiveStream[];
   /** Lookup helper for on-demand stream resolution */
   resolveStreamById?: (streamId: string) => LiveStream | null;
+  /** Callback when "View live stream" is clicked - receives streamId and optional frameTimestamp */
+  onViewStream?: (streamId: string, frameTimestamp?: number | null) => void;
 }
 
-type TabType = 'request' | 'response' | 'before' | 'after' | 'stream';
+type TabType = 'request' | 'response';
 
 const EMPTY_STREAMS: LiveStream[] = [];
+
+/**
+ * Generate a curl command that represents the tool invocation
+ */
+function generateCurlCommand(toolName: string, args: Record<string, any>): string {
+  const jsonBody = JSON.stringify(
+    {
+      toolName,
+      parameters: args,
+    },
+    null,
+    2
+  );
+
+  // Escape single quotes in the JSON for shell safety
+  const escapedJson = jsonBody.replace(/'/g, "'\\''");
+
+  return `curl -X POST 'http://localhost:49117/api/mcp/tools/execute' \\
+  -H 'Content-Type: application/json' \\
+  -d '${escapedJson}'`;
+}
 
 /**
  * Unified dialog for displaying tool execution details and handling tool approvals.
@@ -68,7 +91,7 @@ function ToolDetailDialogComponent({
   resolveStreamById,
 }: ToolDetailDialogProps): React.ReactElement | null {
   const [activeTab, setActiveTab] = useState<TabType>('request');
-  const [showJson, setShowJson] = useState(false);
+  const [viewMode, setViewMode] = useState<'formatted' | 'curl' | 'stream'>('formatted');
   const [showSettings, setShowSettings] = useState(false);
   const [formattedTabsReady, setFormattedTabsReady] = useState<{ request: boolean; response: boolean }>({
     request: false,
@@ -122,39 +145,71 @@ function ToolDetailDialogComponent({
   const toolDisplayName = execution?.displayName || pendingApproval?.tool?.displayName || toolName;
   const headerTitle = toolReason || (isApprovalMode ? 'Tool Approval Required' : toolDisplayName);
 
-  // Extract before/after frames from execution result _meta
-  const { beforeFrame, afterFrame } = useMemo(() => {
-    const meta = execution?.result?._meta as Record<string, any> | undefined;
-    return {
-      beforeFrame: meta?.beforeFrame ?? null,
-      afterFrame: meta?.afterFrame ?? meta?.latestFrame ?? null,
-    };
-  }, [execution?.result]);
+  // Extract frame from execution metadata (fallback when no live stream preview)
+  // Check multiple locations: result._meta, execution._meta, pendingApproval metadata, and direct path keys
+  const executionFrame = useMemo(() => {
+    // Check result._meta first
+    const resultMeta = execution?.result?._meta as Record<string, any> | undefined;
+    // Also check execution-level _meta
+    const execMeta = (execution as Record<string, any> | undefined)?._meta as Record<string, any> | undefined;
+    // Check execution.metadata as well
+    const execMetadata = execution?.metadata as Record<string, any> | undefined;
+    // Check pendingApproval tool metadata
+    const approvalTool = pendingApproval?.tool as Record<string, any> | undefined;
+    const approvalMeta = approvalTool?._meta as Record<string, any> | undefined;
+    const approvalMetadata = approvalTool?.metadata as Record<string, any> | undefined;
+    // Check pendingApproval-level metadata
+    const pendingMeta = (pendingApproval as Record<string, any> | undefined)?._meta as Record<string, any> | undefined;
+    const pendingMetadata = (pendingApproval as Record<string, any> | undefined)?.metadata as Record<string, any> | undefined;
 
-  const hasBeforeFrame = Boolean(beforeFrame?.path);
-  const hasAfterFrame = Boolean(afterFrame?.path);
+    // Frame object keys to check
+    const frameKeys = ['latestFrame', 'afterFrame', 'frame', 'visualFrame', 'beforeFrame', 'windowFrame'] as const;
+    // Path keys to check
+    const pathKeys = ['latestFramePath', 'framePath', 'screenshotPath', 'thumbnailPath', 'sessionAssetUri', 'snapshotPath'] as const;
 
-  // Default to "after" tab when afterFrame is available (e.g., when viewing proof)
-  useEffect(() => {
-    if (hasAfterFrame && activeTab === 'request') {
-      setActiveTab('after');
+    // Check all metadata sources (including pending approval sources)
+    for (const meta of [resultMeta, execMeta, execMetadata, approvalMeta, approvalMetadata, pendingMeta, pendingMetadata]) {
+      if (!meta) continue;
+
+      // Check frame object keys
+      for (const key of frameKeys) {
+        const frame = meta[key];
+        if (frame?.path) return frame;
+      }
+
+      // Check path keys
+      for (const key of pathKeys) {
+        const path = meta[key];
+        if (typeof path === 'string' && path.trim()) {
+          return { path: path.trim(), timestamp: meta.timestamp ?? Date.now() };
+        }
+      }
     }
-  }, [hasAfterFrame, activeTab]);
 
-  // Check if stream preview is available (only show Stream tab if no before/after frames)
-  const hasStreamPreview = Boolean(
-    streamPreview?.frameSrc || streamPreview?.streamLabel
-  );
+    return null;
+  }, [execution, pendingApproval]);
+
+  // Check if stream preview is available (either from live stream or execution frame)
+  const hasStreamPreview = Boolean(streamPreview?.frameSrc || executionFrame?.path);
+
+  // Get the effective frame source for stream view (resolve asset URL for execution frames)
+  const effectiveFrameSrc = useMemo(() => {
+    if (streamPreview?.frameSrc) return streamPreview.frameSrc;
+    if (executionFrame?.path) {
+      return resolveAssetUrl ? resolveAssetUrl(executionFrame.path) : executionFrame.path;
+    }
+    return null;
+  }, [streamPreview?.frameSrc, executionFrame?.path, resolveAssetUrl]);
 
   // Determine if we have a formatted view available
   const showFormattedRequest = execution ? hasFormattedView(execution) : false;
 
-  // Extract arguments for JSON view
+  // Extract arguments for curl view
   const toolArguments = execution?.arguments || pendingApproval?.tool?.arguments || {};
   const hasArguments = Object.keys(toolArguments).length > 0;
-  const memoizedArgumentsJson = useMemo(
-    () => (hasArguments ? JSON.stringify(toolArguments, null, 2) : '{}'),
-    [toolArguments, hasArguments]
+  const memoizedCurlCommand = useMemo(
+    () => generateCurlCommand(toolName, toolArguments),
+    [toolName, toolArguments]
   );
 
   // Extract result for JSON view
@@ -193,25 +248,25 @@ function ToolDetailDialogComponent({
     if (
       !formattedTabsReady.request &&
       activeTab === 'request' &&
-      !showJson &&
+      viewMode === 'formatted' &&
       showFormattedRequest &&
       execution
     ) {
       setFormattedTabsReady(prev => ({ ...prev, request: true }));
     }
-  }, [formattedTabsReady.request, activeTab, showJson, showFormattedRequest, execution]);
+  }, [formattedTabsReady.request, activeTab, viewMode, showFormattedRequest, execution]);
 
   useEffect(() => {
     if (
       !formattedTabsReady.response &&
       activeTab === 'response' &&
-      !showJson &&
+      viewMode === 'formatted' &&
       showFormattedRequest &&
       execution
     ) {
       setFormattedTabsReady(prev => ({ ...prev, response: true }));
     }
-  }, [formattedTabsReady.response, activeTab, showJson, showFormattedRequest, execution]);
+  }, [formattedTabsReady.response, activeTab, viewMode, showFormattedRequest, execution]);
 
   // Tab button component
   const TabButton = ({ tab, label }: { tab: TabType; label: string }) => (
@@ -230,9 +285,9 @@ function ToolDetailDialogComponent({
 
   const dialogHeader = (
     <div className="px-4 sm:px-8 py-4 sm:py-5 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
-      {/* Title row with Agent Mode button */}
-      <div className="flex items-start gap-3">
-        <div className="flex-1 overflow-hidden relative">
+      {/* Title row */}
+      <div className="w-full">
+        <div className="overflow-hidden relative">
           <button
             ref={settingsButtonRef}
             type="button"
@@ -249,41 +304,7 @@ function ToolDetailDialogComponent({
             ref={settingsPopoverRef}
             className="absolute top-full left-0 mt-2 z-50 min-w-[240px] rounded-lg border border-slate-700/60 bg-slate-900/95 backdrop-blur-xl shadow-xl"
           >
-            <div className="p-3 space-y-3">
-              {/* View Mode Toggle */}
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-slate-400">View Mode</span>
-                <div className="flex items-center gap-1 bg-slate-800/60 rounded-lg p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowJson(false)}
-                    className={`flex items-center gap-1.5 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
-                      !showJson
-                        ? 'bg-sky-500/20 text-sky-300'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    <FileText size={12} />
-                    Formatted
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowJson(true)}
-                    className={`flex items-center gap-1.5 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
-                      showJson
-                        ? 'bg-sky-500/20 text-sky-300'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    <Code size={12} />
-                    JSON
-                  </button>
-                </div>
-              </div>
-              {/* Divider - only show if we have timestamp/duration */}
-              {(execution?.timestamp || (execution?.duration !== undefined && execution.duration > 0)) && (
-                <div className="border-t border-slate-700/40" />
-              )}
+            <div className="p-3 space-y-2">
               {/* Timestamp */}
               {execution?.timestamp && (
                 <div className="flex items-center gap-2 text-xs">
@@ -308,41 +329,59 @@ function ToolDetailDialogComponent({
           </div>
         )}
         </div>
-        {/* Agent Mode Button */}
+      </div>
+    </div>
+  );
+
+  // Tabs row (Request | Response)
+  const tabsRow = (
+    <div className="flex gap-1 mb-2 pb-2 border-b border-slate-700/40">
+      <TabButton tab="request" label="Request" />
+      {hasResult && <TabButton tab="response" label="Response" />}
+    </div>
+  );
+
+  // View mode pills (Formatted | cURL | Live Stream)
+  const viewModePills = (
+    <div className="flex items-center gap-1 bg-slate-800/60 rounded-lg p-0.5 mb-3 w-fit">
+      <button
+        type="button"
+        onClick={() => setViewMode('formatted')}
+        className={`flex items-center gap-1.5 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
+          viewMode === 'formatted'
+            ? 'bg-sky-500/20 text-sky-300'
+            : 'text-slate-400 hover:text-slate-200'
+        }`}
+      >
+        <FileText size={12} />
+        Formatted
+      </button>
+      <button
+        type="button"
+        onClick={() => setViewMode('curl')}
+        className={`flex items-center gap-1.5 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
+          viewMode === 'curl'
+            ? 'bg-sky-500/20 text-sky-300'
+            : 'text-slate-400 hover:text-slate-200'
+        }`}
+      >
+        <Terminal size={12} />
+        cURL
+      </button>
+      {hasStreamPreview && (
         <button
           type="button"
-          className={`shrink-0 group inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
-            isAgentModeEnabled
-              ? 'border-amber-500/50 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
-              : 'border-slate-600/70 bg-slate-900/30 text-slate-100 hover:bg-slate-800/70'
+          onClick={() => setViewMode('stream')}
+          className={`flex items-center gap-1.5 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
+            viewMode === 'stream'
+              ? 'bg-sky-500/20 text-sky-300'
+              : 'text-slate-400 hover:text-slate-200'
           }`}
-          onClick={onToggleAgentMode}
-          disabled={!onToggleAgentMode}
         >
-          <span className={`text-[11px] font-semibold leading-none whitespace-nowrap ${!isAgentModeEnabled ? 'assistant-text-glow' : ''}`}>
-            {isAgentModeEnabled ? 'Agent Mode On' : 'Agent Mode'}
-          </span>
-          <svg
-            className="h-3.5 w-3.5 text-slate-200 transition-transform group-hover:translate-x-0.5"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            strokeWidth={1.6}
-          >
-            <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-          </svg>
+          <Tv size={12} />
+          Live Stream
         </button>
-      </div>
-      {/* Tabs row */}
-      <div className="flex gap-1 mt-3 -mb-[21px]">
-        <TabButton tab="request" label="Request" />
-        {hasResult && <TabButton tab="response" label="Response" />}
-        {hasBeforeFrame && <TabButton tab="before" label="Before" />}
-        {hasAfterFrame && <TabButton tab="after" label="After" />}
-        {hasStreamPreview && !hasBeforeFrame && !hasAfterFrame && (
-          <TabButton tab="stream" label="Stream" />
-        )}
-      </div>
+      )}
     </div>
   );
 
@@ -355,14 +394,27 @@ function ToolDetailDialogComponent({
       headerContent={dialogHeader}
     >
       <div className="flex flex-col max-h-[70vh]">
+        {/* Tabs row */}
+        {tabsRow}
+        {/* View mode pills */}
+        {viewModePills}
         {/* Content */}
         <div className="flex-1 min-h-0 overflow-y-auto">
           {/* Request Tab */}
           {activeTab === 'request' && (
             <div>
-              {showJson ? (
+              {viewMode === 'stream' && hasStreamPreview && effectiveFrameSrc ? (
+                <ToolLiveStreamPreview
+                  frameSrc={effectiveFrameSrc}
+                  overlay={streamPreview?.overlay ?? null}
+                  streamLabel={streamPreview?.streamLabel ?? undefined}
+                  streamIcon={streamPreview?.streamIcon ?? undefined}
+                  emptyLabel={null}
+                  hideHeader
+                />
+              ) : viewMode === 'curl' ? (
                 <pre className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 max-h-[50vh] overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
-                  {memoizedArgumentsJson}
+                  {memoizedCurlCommand}
                 </pre>
               ) : showFormattedRequest && execution && formattedTabsReady.request ? (
                 <FormattedToolRequestAndResponse
@@ -370,6 +422,7 @@ function ToolDetailDialogComponent({
                   showResponse={false}
                   liveStreams={liveStreams}
                   resolveStreamById={resolveStreamById}
+                  hideStreamPreview
                 />
               ) : showFormattedRequest && execution ? (
                 <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 text-sm text-slate-400">
@@ -377,7 +430,7 @@ function ToolDetailDialogComponent({
                 </div>
               ) : hasArguments ? (
                 <pre className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 max-h-80 overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
-                  {memoizedArgumentsJson}
+                  {memoizedCurlCommand}
                 </pre>
               ) : (
                 <p className="text-sm text-slate-500 italic">No arguments</p>
@@ -392,7 +445,16 @@ function ToolDetailDialogComponent({
                 ? 'border-red-500/40 bg-red-500/15'
                 : 'border-slate-700/60 bg-slate-900/60'
             } p-3`}>
-              {showJson ? (
+              {viewMode === 'stream' && hasStreamPreview && effectiveFrameSrc ? (
+                <ToolLiveStreamPreview
+                  frameSrc={effectiveFrameSrc}
+                  overlay={streamPreview?.overlay ?? null}
+                  streamLabel={streamPreview?.streamLabel ?? undefined}
+                  streamIcon={streamPreview?.streamIcon ?? undefined}
+                  emptyLabel={null}
+                  hideHeader
+                />
+              ) : viewMode === 'curl' ? (
                 <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
                   {memoizedResultJson ?? '{}'}
                 </pre>
@@ -402,6 +464,7 @@ function ToolDetailDialogComponent({
                   showResponse={true}
                   liveStreams={liveStreams}
                   resolveStreamById={resolveStreamById}
+                  hideStreamPreview
                 />
               ) : showFormattedRequest && execution ? (
                 <div className="text-sm text-slate-400">Preparing preview…</div>
@@ -414,82 +477,15 @@ function ToolDetailDialogComponent({
             </div>
           )}
 
-          {/* Before Tab */}
-          {activeTab === 'before' && hasBeforeFrame && beforeFrame && (
-            <ToolLiveStreamPreview
-              frameSrc={resolveAssetUrl ? resolveAssetUrl(beforeFrame.path) : beforeFrame.path}
-              overlay={null}
-              streamLabel="Before"
-              emptyLabel="No before snapshot available"
-            />
-          )}
-
-          {/* After Tab */}
-          {activeTab === 'after' && hasAfterFrame && afterFrame && (
-            <ToolLiveStreamPreview
-              frameSrc={resolveAssetUrl ? resolveAssetUrl(afterFrame.path) : afterFrame.path}
-              overlay={streamPreview?.overlay ?? null}
-              streamLabel="After"
-              emptyLabel="No after snapshot available"
-            />
-          )}
-
-          {/* Stream Tab */}
-          {activeTab === 'stream' && hasStreamPreview && streamPreview && (
-            <ToolLiveStreamPreview
-              frameSrc={streamPreview.frameSrc}
-              overlay={streamPreview.overlay}
-              streamLabel={streamPreview.streamLabel ?? undefined}
-              streamIcon={streamPreview.streamIcon ?? undefined}
-              emptyLabel="Waiting for live stream frame…"
-            />
-          )}
-        </div>
-
-        {/* Footer with view toggle - always shown */}
-        <div className="mt-4 flex items-center justify-between gap-4">
-          {isApprovalMode ? (
-            <p className="text-xs text-slate-400">
-              Enable Agent Mode to auto approve all tools.
-            </p>
-          ) : (
-            <div className="flex-1" />
-          )}
-          <div className="flex items-center gap-1 bg-slate-800/60 rounded-lg p-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setShowJson(false)}
-              className={`flex items-center gap-1.5 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
-                !showJson
-                  ? 'bg-sky-500/20 text-sky-300'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <FileText size={12} />
-              Formatted
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowJson(true)}
-              className={`flex items-center gap-1.5 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
-                showJson
-                  ? 'bg-sky-500/20 text-sky-300'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Code size={12} />
-              JSON
-            </button>
-          </div>
         </div>
 
         {/* Approval buttons - only shown in approval mode */}
         {isApprovalMode && onApprove && onReject && (
           <div className="flex-shrink-0 pt-4 border-t border-slate-700/40 mt-4">
-            <div className="flex w-full items-center gap-3">
+            <div className="flex w-full items-stretch gap-2">
               <button
                 type="button"
-                className="flex-1 rounded-lg border border-slate-600/60 px-4 py-2 text-center text-sm text-slate-200 hover:bg-slate-800/60 disabled:opacity-60"
+                className="flex-1 flex items-center justify-center rounded-lg border border-slate-600/60 px-3 text-sm text-slate-200 hover:bg-slate-800/60 disabled:opacity-60 min-h-[44px]"
                 onClick={handleRejectClick}
                 disabled={isApproving || isRejecting}
               >
@@ -497,11 +493,34 @@ function ToolDetailDialogComponent({
               </button>
               <button
                 type="button"
-                className="flex-1 rounded-lg border border-emerald-500/50 bg-emerald-500/20 px-4 py-2 text-center text-sm font-semibold text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-60"
+                className="flex-1 flex items-center justify-center rounded-lg border border-emerald-500/50 bg-emerald-500/20 px-3 text-sm font-semibold text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-60 min-h-[44px]"
                 onClick={handleApproveClick}
                 disabled={isApproving || isRejecting}
               >
                 {isApproving ? 'Approving…' : 'Approve'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleAgentMode?.();
+                  if (!isAgentModeEnabled) {
+                    onClose();
+                    onApprove?.();
+                  }
+                }}
+                disabled={!onToggleAgentMode}
+                className={`flex-1 flex flex-col items-center justify-center rounded-lg px-3 transition disabled:opacity-60 min-h-[44px] ${
+                  isAgentModeEnabled
+                    ? 'border border-amber-500/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                    : 'border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 text-white hover:border-blue-300/60'
+                }`}
+              >
+                <span className="text-sm font-semibold leading-tight">
+                  {isAgentModeEnabled ? 'Agent Mode On' : 'Approve All'}
+                </span>
+                <span className="text-[10px] opacity-70 leading-tight">
+                  {isAgentModeEnabled ? 'Click to disable' : '(Agent Mode)'}
+                </span>
               </button>
             </div>
           </div>

@@ -9,9 +9,8 @@ import type {
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
 import MarkdownRenderer from '../MarkdownRenderer';
-import { LiveStreamWindow } from './live-stream/LiveStreamWindow';
-import { AlertCircle, Clock, Wrench } from 'lucide-react';
-import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
+import { AlertCircle, Clock, ExternalLink, Wrench } from 'lucide-react';
+import { FormattedToolRequestAndResponse, hasFormattedView } from './FormattedToolRequestAndResponse';
 import { stripPastedTags } from './PastedContentInput';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from './toolIdentifiers';
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
@@ -67,41 +66,6 @@ const LazyPreview = ({
 const LazyPreviewComponent = LazyPreview;
 const TERMINAL_APP_ID = WELL_KNOWN_APP_IDS.TERMINAL;
 const MAX_ANNOTATION_OFFSET_MS = 5000;
-
-const sanitizeAnnotationText = (value: unknown): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-};
-
-const isRecordObject = (candidate: unknown): candidate is Record<string, unknown> => {
-  return typeof candidate === 'object' && candidate !== null;
-};
-
-const getAnnotationString = (annotation: ToolAnnotation, key: string): string | null => {
-  const candidate: unknown = annotation;
-  if (!isRecordObject(candidate)) {
-    return null;
-  }
-  const value = candidate[key];
-  return typeof value === 'string' ? value : null;
-};
-
-const formatAnnotationFooter = (annotation?: ToolAnnotation | null): string | null => {
-  if (!annotation) {
-    return null;
-  }
-  const reason = sanitizeAnnotationText(annotation.toolReason) ?? sanitizeAnnotationText(annotation.action);
-  if (!reason) {
-    return null;
-  }
-  const displayName =
-    sanitizeAnnotationText(getAnnotationString(annotation, 'displayName')) ??
-    sanitizeAnnotationText(getAnnotationString(annotation, 'toolDisplayName'));
-  return displayName ? `${displayName}: ${reason}` : reason;
-};
 
 const findAnnotationForTimestamp = (
   stream: LiveStream | null,
@@ -570,70 +534,59 @@ export const AssistantReasoningTimeline = memo(
                 onToolClick?.(toolRow.tool);
               }
             };
-            const previewAnnotation = toolRow.annotation ?? null;
-            const previewFooterText = formatAnnotationFooter(previewAnnotation);
-            const previewStream =
-              toolRow.stream != null
-                ? {
-                    ...toolRow.stream,
-                    annotations: previewAnnotation ? [previewAnnotation] : [],
-                  }
-                : null;
-            const previewContent = previewStream ? (
-              <LiveStreamWindow
-                event={previewStream}
-                variant="preview"
-                placement="side"
-                showControls={false}
-                startFrame={toolRow.frameTimestamp ?? undefined}
-                className="rounded-xl border border-slate-700/60 bg-slate-950/60"
-              />
-            ) : toolRow.frameSrc ? (
-              <ToolLiveStreamPreview
-                title="Tool preview"
-                frameSrc={toolRow.frameSrc ?? undefined}
-                overlay={toolRow.overlay ?? null}
-                streamLabel={toolRow.streamLabel ?? undefined}
-                streamIcon={toolRow.streamIcon ?? undefined}
-                emptyLabel={null}
-                hideHeader
-                footer={previewFooterText ?? undefined}
-                className="w-full border-slate-700/60 bg-slate-950/60"
-              />
-            ) : null;
             const canOpenStream = Boolean(toolRow.streamId && onStreamPreviewClick);
+            const hasFormatted = hasFormattedView(toolRow.tool);
             const previewMinHeight = toolRow.stream?.appId === TERMINAL_APP_ID ? 240 : 200;
-            const previewNode =
-              previewContent !== null ? (
-                <LazyPreviewComponent minHeight={previewMinHeight}>
-                  <div
-                    className={`w-full ${canOpenStream ? 'cursor-pointer' : ''}`}
-                    role={canOpenStream ? 'button' : undefined}
-                    tabIndex={canOpenStream ? 0 : undefined}
-                    onClick={
-                      canOpenStream
-                        ? event => {
-                            event.stopPropagation();
-                            onStreamPreviewClick?.(toolRow.streamId!, toolRow.frameTimestamp);
-                          }
-                        : undefined
-                    }
-                    onKeyDown={
-                      canOpenStream
-                        ? event => {
-                            if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              onStreamPreviewClick?.(toolRow.streamId!, toolRow.frameTimestamp);
-                            }
-                          }
-                        : undefined
-                    }
-                  >
-                    {previewContent}
+
+            // Show FormattedToolRequestAndResponse for the tool's response
+            const previewNode = hasFormatted ? (
+              <LazyPreviewComponent minHeight={previewMinHeight}>
+                <div className="w-full rounded-xl border border-slate-700/60 bg-slate-950/60 p-3">
+                  <FormattedToolRequestAndResponse
+                    execution={toolRow.tool}
+                    showResponse={true}
+                    liveStreams={liveStreams}
+                    resolveStreamById={resolveStreamById}
+                  />
+                  {canOpenStream && (
+                    <div className="mt-2 pt-2 border-t border-slate-700/40">
+                      <button
+                        type="button"
+                        onClick={e => {
+                          e.stopPropagation();
+                          onStreamPreviewClick?.(toolRow.streamId!, toolRow.frameTimestamp);
+                        }}
+                        className="flex items-center gap-1.5 text-xs text-sky-400 hover:text-sky-300 transition-colors"
+                      >
+                        <ExternalLink size={12} />
+                        View live stream
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </LazyPreviewComponent>
+            ) : canOpenStream ? (
+              <LazyPreviewComponent minHeight={previewMinHeight}>
+                <div className="w-full rounded-xl border border-slate-700/60 bg-slate-950/60 p-3">
+                  <div className="text-xs text-slate-400 text-center py-2">
+                    {toolRow.toolDisplayName}
                   </div>
-                </LazyPreviewComponent>
-              ) : null;
+                  <div className="mt-2 pt-2 border-t border-slate-700/40">
+                    <button
+                      type="button"
+                      onClick={e => {
+                        e.stopPropagation();
+                        onStreamPreviewClick?.(toolRow.streamId!, toolRow.frameTimestamp);
+                      }}
+                      className="flex items-center gap-1.5 text-xs text-sky-400 hover:text-sky-300 transition-colors"
+                    >
+                      <ExternalLink size={12} />
+                      View live stream
+                    </button>
+                  </div>
+                </div>
+              </LazyPreviewComponent>
+            ) : null;
 
             // Timeline dot color based on tool state
             const dotColorClass = toolRow.isError

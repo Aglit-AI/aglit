@@ -8,6 +8,9 @@ radius = 229
 padding = 0
 icon_size = 1024
 
+# Get the directory where this script is located
+script_dir = os.path.dirname(os.path.abspath(__file__))
+
 # Create white rounded rectangle background
 bg = Image.new('RGBA', (size, size), (255, 255, 255, 255))
 mask = Image.new('L', (size, size), 0)
@@ -17,7 +20,8 @@ bg.putalpha(mask)
 
 # Load and resize the star icon
 try:
-    icon = Image.open('/Users/allen/Projects/aglit-ai/assets/icons/icon.png').convert('RGBA')
+    icon_path = os.path.join(script_dir, 'icon.png')
+    icon = Image.open(icon_path).convert('RGBA')
     icon = icon.resize((icon_size, icon_size), Image.LANCZOS)
 
     # Calculate position to center the icon
@@ -26,7 +30,8 @@ try:
 
     # Composite the icon onto the background
     bg.paste(icon, (x, y), icon)
-    bg.save('/Users/allen/Projects/aglit-ai/assets/icons/icon-1024x1024.png')
+    output_path = os.path.join(script_dir, 'icon-1024x1024.png')
+    bg.save(output_path)
     print("Success")
 except Exception as e:
     print(f"Error: {e}")

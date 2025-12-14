@@ -729,7 +729,7 @@ components:
 
     DesktopAppProfile:
       type: object
-      required: [id, name, allowedAppIds, createdAt, updatedAt, isActive]
+      required: [id, name, createdAt, updatedAt, isActive, settings]
       additionalProperties: true
       properties:
         id:
@@ -738,11 +738,6 @@ components:
           type: string
         description:
           type: string
-        allowedAppIds:
-          type: array
-          items:
-            type: string
-          description: List of allowed bundle IDs or "*" wildcard
         createdAt:
           type: string
           format: date-time
@@ -758,6 +753,25 @@ components:
           type: boolean
         version:
           type: integer
+        settings:
+          $ref: '#/components/schemas/DesktopAppProfileSettings'
+
+    DesktopAppProfileSettings:
+      type: object
+      additionalProperties: true
+      properties:
+        securitySettings:
+          $ref: '#/components/schemas/DesktopAppSecuritySettings'
+
+    DesktopAppSecuritySettings:
+      type: object
+      additionalProperties: true
+      properties:
+        allowedAppIds:
+          type: array
+          items:
+            type: string
+          description: List of allowed bundle IDs or "*" wildcard
 
     CreateBrowserProfileRequest:
       type: object
@@ -840,3 +854,165 @@ components:
           type: object
         stats:
           type: object
+
+    # Task schemas
+    Task:
+      type: object
+      additionalProperties: true
+      required: [id, name, status, trigger, sequence, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        categories:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+          enum: [active, paused, completed, failed]
+        trigger:
+          type: object
+          additionalProperties: true
+        sequence:
+          type: object
+          additionalProperties: true
+        nextRunAt:
+          type: string
+          format: date-time
+        lastRunAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    TaskRun:
+      type: object
+      additionalProperties: true
+      required: [id, taskId, status, startedAt]
+      properties:
+        id:
+          type: string
+        taskId:
+          type: string
+        status:
+          type: string
+          enum: [running, success, failure, cancelled]
+        startedAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+        durationMs:
+          type: integer
+        summary:
+          type: string
+        errorDetails:
+          type: string
+
+    TaskRunDetail:
+      allOf:
+        - $ref: '#/components/schemas/TaskRun'
+        - type: object
+          properties:
+            logs:
+              type: array
+              items:
+                $ref: '#/components/schemas/TaskRunLogEntry'
+
+    TaskRunLogEntry:
+      type: object
+      required: [timestamp, level, message]
+      properties:
+        timestamp:
+          type: string
+        level:
+          type: string
+          enum: [info, warn, error]
+        message:
+          type: string
+        metadata:
+          type: object
+          additionalProperties: true
+
+    CreateTaskRequest:
+      type: object
+      additionalProperties: true
+      required: [name, trigger, sequence]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        categories:
+          type: array
+          items:
+            type: string
+        trigger:
+          type: object
+          additionalProperties: true
+        sequence:
+          type: object
+          additionalProperties: true
+        status:
+          type: string
+          enum: [active, paused, completed, failed]
+
+    UpdateTaskRequest:
+      type: object
+      additionalProperties: true
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        categories:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+          enum: [active, paused, completed, failed]
+        trigger:
+          type: object
+          additionalProperties: true
+        sequence:
+          type: object
+          additionalProperties: true
+        nextRunAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    RecordTaskRunRequest:
+      type: object
+      additionalProperties: true
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [running, success, failure, cancelled]
+        startedAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+        durationMs:
+          type: integer
+        summary:
+          type: string
+        errorDetails:
+          type: string
+        logs:
+          type: array
+          items:
+            $ref: '#/components/schemas/TaskRunLogEntry'

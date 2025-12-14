@@ -43,6 +43,8 @@ interface FormattedToolRequestAndResponseProps {
   showResponse?: boolean;
   liveStreams?: LiveStream[];
   resolveStreamById?: (streamId: string) => LiveStream | null;
+  /** When true, hides live stream previews in tool-specific components (for use in dialogs with separate stream view) */
+  hideStreamPreview?: boolean;
 }
 
 const EMPTY_STREAMS: LiveStream[] = [];
@@ -201,6 +203,7 @@ function FormattedToolRequestAndResponseComponent({
   showResponse = true,
   liveStreams = EMPTY_STREAMS,
   resolveStreamById,
+  hideStreamPreview = false,
 }: FormattedToolRequestAndResponseProps): React.ReactElement | null {
   const toolId = execution.toolName as ToolId;
   const args = execution.arguments || {};
@@ -234,12 +237,13 @@ function FormattedToolRequestAndResponseComponent({
       resolveStreamById,
     });
   }, [normalizedToolId, argsRecord, previewMeta, liveStreams, resolveStreamById]);
-  const previewFrame = previewResolution?.frame ?? null;
-  const previewStream = previewResolution?.stream ?? null;
-  const previewStreamLabel = previewStream
+  // When hideStreamPreview is true, don't resolve stream frames (for dialogs with separate stream view)
+  const previewFrame = hideStreamPreview ? null : (previewResolution?.frame ?? null);
+  const previewStream = hideStreamPreview ? null : (previewResolution?.stream ?? null);
+  const previewStreamLabel = hideStreamPreview ? null : (previewStream
     ? deriveStreamTitle(previewStream.appName, previewStream.windowName)
-    : previewResolution?.metadataLabel ?? null;
-  const previewStreamIcon = previewResolution?.streamIcon ?? null;
+    : previewResolution?.metadataLabel ?? null);
+  const previewStreamIcon = hideStreamPreview ? null : (previewResolution?.streamIcon ?? null);
 
   // Standard field names - all tools should use these
   const filePath = args.file_path as string | undefined;
