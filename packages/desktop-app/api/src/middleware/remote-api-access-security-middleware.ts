@@ -349,47 +349,61 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         }
 
         // Prefer bearer/OAuth token if present; otherwise require a valid remote session token
+        // Fall back to remote session token if OAuth token is expired
         const token = extractRemoteUserToken(req);
         const remoteSessionToken =
           (req.headers?.['x-aglit-remote-session'] as string | undefined)?.trim() ||
           ((req as any)?.cookies?.['aglit_remote_session'] as string | undefined)?.trim();
 
+        let authenticatedViaOAuth = false;
+
         if (token) {
           const verifiedUser = await verifyGoogleAccessToken(token);
           if (!verifiedUser) {
-            console.warn(
-              `🚫 [RemoteAccessSec] [${requestId}] Invalid Google OAuth token for remote user request on agent: ${agentId}`
-            );
-            return res.status(401).json({
-              error: 'Unauthorized',
-              message: 'Invalid or expired Google OAuth token',
-              code: 'REMOTE_USER_TOKEN_INVALID',
-            });
+            // OAuth token is invalid/expired - fall back to remote session token if available
+            if (remoteSessionToken) {
+              console.log(
+                `🔄 [RemoteAccessSec] [${requestId}] OAuth token expired, falling back to remote session token for agent: ${agentId}`
+              );
+              // Fall through to remote session token validation
+            } else {
+              console.warn(
+                `🚫 [RemoteAccessSec] [${requestId}] Invalid Google OAuth token and no remote session for agent: ${agentId}`
+              );
+              return res.status(401).json({
+                error: 'Unauthorized',
+                message: 'Invalid or expired Google OAuth token',
+                code: 'REMOTE_USER_TOKEN_INVALID',
+              });
+            }
+          } else {
+            if (verifiedUser.email !== remoteUserEmail) {
+              console.warn(
+                `🚫 [RemoteAccessSec] [${requestId}] Token/email mismatch for remote user request. Token email: ${verifiedUser.email}, header email: ${remoteUserEmail}`
+              );
+              return res.status(403).json({
+                error: 'Forbidden',
+                message: 'Authenticated token does not match requested user',
+                code: 'REMOTE_USER_EMAIL_MISMATCH',
+              });
+            }
+
+            req.remoteUser = {
+              email: verifiedUser.email,
+              id: verifiedUser.id,
+            };
+            authenticatedViaOAuth = true;
+
+            // Remove sensitive token header before downstream handlers
+            const mutableHeaders = req.headers as Record<string, unknown>;
+            delete mutableHeaders['x-aglit-user-token'];
           }
+        }
 
-          if (verifiedUser.email !== remoteUserEmail) {
-            console.warn(
-              `🚫 [RemoteAccessSec] [${requestId}] Token/email mismatch for remote user request. Token email: ${verifiedUser.email}, header email: ${remoteUserEmail}`
-            );
-            return res.status(403).json({
-              error: 'Forbidden',
-              message: 'Authenticated token does not match requested user',
-              code: 'REMOTE_USER_EMAIL_MISMATCH',
-            });
-          }
-
-          req.remoteUser = {
-            email: verifiedUser.email,
-            id: verifiedUser.id,
-          };
-
-          // Remove sensitive token header before downstream handlers
-          const mutableHeaders = req.headers as Record<string, unknown>;
-          delete mutableHeaders['x-aglit-user-token'];
-        } else if (remoteSessionToken) {
+        if (!authenticatedViaOAuth && remoteSessionToken) {
           // Allow established remote session (issued by desktop) without Google verification
           req.remoteUser = { email: remoteUserEmail };
-        } else {
+        } else if (!authenticatedViaOAuth && !remoteSessionToken) {
           console.warn(
             `🚫 [RemoteAccessSec] [${requestId}] Missing remote session or OAuth token for remote user request on agent: ${agentId}`
           );

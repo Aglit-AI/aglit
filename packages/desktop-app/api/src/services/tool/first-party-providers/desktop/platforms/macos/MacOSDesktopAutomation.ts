@@ -202,10 +202,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
           };
         });
     } catch (error) {
-      console.error(
-        `❌ [MacOSDesktopAutomation] Failed to get windows for appId ${appId}:`,
-        error
-      );
+      console.error(`❌ [MacOSDesktopAutomation] Failed to get windows for appId ${appId}:`, error);
       return [];
     }
   }
@@ -1234,12 +1231,40 @@ JSON.stringify(result);
           resolve(stdout.trim());
         } else {
           const message = stderr.trim() || `AppleScript exited with code ${code}`;
-          reject(new Error(`AppleScript error: ${message}`));
+
+          // Check if this is an accessibility permission error
+          if (this.isAccessibilityError(message)) {
+            // Reset cached status since permissions were revoked
+            this.accessibilityGranted = null;
+            // Attempt to open settings
+            void this.requestAccessibilityPermissions().catch(console.error);
+            reject(
+              new Error(
+                'Accessibility permission required. Please grant Aglit AI access in System Settings > Privacy & Security > Accessibility, then try again.'
+              )
+            );
+          } else {
+            reject(new Error(`AppleScript error: ${message}`));
+          }
         }
       });
 
       child.stdin.end(script);
     });
+  }
+
+  /**
+   * Check if an error message indicates an accessibility permission issue.
+   */
+  private isAccessibilityError(errorMessage: string): boolean {
+    if (!errorMessage) return false;
+    const lowerMessage = errorMessage.toLowerCase();
+    return (
+      lowerMessage.includes('assistive access') ||
+      lowerMessage.includes('-25211') ||
+      lowerMessage.includes('not allowed to send keystrokes') ||
+      (lowerMessage.includes('system events') && lowerMessage.includes('not allowed'))
+    );
   }
 
   /**
@@ -1300,7 +1325,21 @@ JSON.stringify(result);
           resolve(stdout.trim());
         } else {
           const message = stderr.trim() || `JXA exited with code ${code}`;
-          reject(new Error(`JXA error: ${message}`));
+
+          // Check if this is an accessibility permission error
+          if (this.isAccessibilityError(message)) {
+            // Reset cached status since permissions were revoked
+            this.accessibilityGranted = null;
+            // Attempt to open settings
+            void this.requestAccessibilityPermissions().catch(console.error);
+            reject(
+              new Error(
+                'Accessibility permission required. Please grant Aglit AI access in System Settings > Privacy & Security > Accessibility, then try again.'
+              )
+            );
+          } else {
+            reject(new Error(`JXA error: ${message}`));
+          }
         }
       });
 
@@ -1409,7 +1448,9 @@ JSON.stringify(result);
     `;
 
     try {
-      const { stdout } = await execAsync(`osascript -l JavaScript -e '${script}'`, { timeout: 5000 });
+      const { stdout } = await execAsync(`osascript -l JavaScript -e '${script}'`, {
+        timeout: 5000,
+      });
       const pid = parseInt(stdout.trim(), 10);
       return pid > 0 ? pid : null;
     } catch (error) {

@@ -387,7 +387,10 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       // This ensures both read (GET) and write (POST/PUT/DELETE) operations are protected
       const isAuthValidationRequest = req.path === AUTH_ROUTE && req.method === 'GET';
 
-      if ((await remoteSessionService.sessionHasSigningKey(session.sessionId)) && !isAuthValidationRequest) {
+      if (
+        (await remoteSessionService.sessionHasSigningKey(session.sessionId)) &&
+        !isAuthValidationRequest
+      ) {
         const sigInfo = getSignatureInfo(remoteReq);
 
         if (!sigInfo.nonce || !sigInfo.signature || !sigInfo.source) {
@@ -431,10 +434,18 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
           console.warn(
             `⚠️ [UserChat] Invalid signature for request (session=${session.sessionId}, method=${req.method}, path=${logPath}, source=${sigInfo.source}, reason=${verificationResult.reason})`
           );
+
+          // For nonce replay or signature issues, don't require full 2FA - just ask client to retry
+          // Only require 2FA for session-level issues (invalid_session, no_signing_key)
+          const requiresFullReauth =
+            verificationResult.reason === 'invalid_session' ||
+            verificationResult.reason === 'no_signing_key';
+
           return response.status(401).json({
-            authenticated: false,
-            requiresTwoFactor: true,
+            authenticated: !requiresFullReauth, // Session is still valid if it's just a nonce/signature issue
+            requiresTwoFactor: requiresFullReauth,
             reason: verificationResult.reason ?? 'invalid_signature',
+            retryable: !requiresFullReauth, // Tell client to retry with fresh nonce
           });
         }
       }
@@ -1189,7 +1200,10 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
                       serialized += `data: ${JSON.stringify(encryptedPayload)}\n`;
                       wroteEncrypted = true;
                     } catch (error) {
-                      console.warn('⚠️ [UserChat] Failed to encrypt SSE payload, forwarding raw:', error);
+                      console.warn(
+                        '⚠️ [UserChat] Failed to encrypt SSE payload, forwarding raw:',
+                        error
+                      );
                       serialized += `${line}\n`;
                     }
                   } else {
@@ -1472,7 +1486,10 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     safeWrite(`data: ${JSON.stringify(initialPayload)}\n\n`);
 
     const subscriber = (sessions: ActiveSessionSnapshot[], reason: ActiveSessionsChangeReason) => {
-      const sessionsPayload = serializeEvent({ type: 'sessions', sessions: formatSessions(sessions) });
+      const sessionsPayload = serializeEvent({
+        type: 'sessions',
+        sessions: formatSessions(sessions),
+      });
       if (!safeWrite(`data: ${JSON.stringify(sessionsPayload)}\n\n`)) {
         return;
       }

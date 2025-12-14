@@ -1,0 +1,606 @@
+  # --------------------------------------------------------------------------
+  # SYSTEM - Health & Status
+  # --------------------------------------------------------------------------
+  /system/health:
+    get:
+      operationId: getSystemHealth
+      summary: Get system health status
+      tags: [System]
+      responses:
+        '200':
+          description: System health status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, message, timestamp]
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  timestamp:
+                    type: string
+
+  /system/cli-auth-status:
+    get:
+      operationId: getCliAuthStatus
+      summary: Get CLI authentication status for all providers
+      tags: [System]
+      responses:
+        '200':
+          description: CLI authentication status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  codexLoggedIn:
+                    type: boolean
+                  claudeCodeLoggedIn:
+                    type: boolean
+                  geminiCodeLoggedIn:
+                    type: boolean
+                  qwenLoggedIn:
+                    type: boolean
+                  codexEvidencePaths:
+                    type: array
+                    items:
+                      type: string
+                  claudeCodeEvidencePaths:
+                    type: array
+                    items:
+                      type: string
+                  geminiCodeEvidencePaths:
+                    type: array
+                    items:
+                      type: string
+                  qwenEvidencePaths:
+                    type: array
+                    items:
+                      type: string
+
+  # --------------------------------------------------------------------------
+  # SYSTEM - Settings
+  # --------------------------------------------------------------------------
+  /system/settings:
+    get:
+      operationId: getSystemSettings
+      summary: Get system settings
+      tags: [System]
+      responses:
+        '200':
+          description: System settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemSettings'
+
+  /system/settings/llm-provider:
+    put:
+      operationId: updateLlmProvider
+      summary: Update LLM provider settings
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider]
+              properties:
+                provider:
+                  type: string
+                  enum: [anthropic, openai, google]
+      responses:
+        '200':
+          description: Updated settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /system/settings/anywhere-access:
+    put:
+      operationId: updateAnywhereAccess
+      summary: Update anywhere access settings
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: Updated settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /system/user-settings:
+    get:
+      operationId: getUserSettings
+      summary: Get user settings
+      tags: [System]
+      responses:
+        '200':
+          description: User settings
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+    put:
+      operationId: updateUserSettings
+      summary: Update user settings
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserSettingsRequest'
+      responses:
+        '200':
+          description: Updated settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /system/user-settings/setup-status:
+    get:
+      operationId: getSetupStatus
+      summary: Check if user has completed setup
+      tags: [System]
+      responses:
+        '200':
+          description: Setup status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, hasCompletedSetup]
+                properties:
+                  success:
+                    type: boolean
+                  hasCompletedSetup:
+                    type: boolean
+
+  # --------------------------------------------------------------------------
+  # SYSTEM - Security / Remote Sessions
+  # --------------------------------------------------------------------------
+  /system/security/remote-sessions:
+    get:
+      operationId: getRemoteSessions
+      summary: Get all remote sessions
+      tags: [System]
+      responses:
+        '200':
+          description: Remote sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, sessions]
+                properties:
+                  success:
+                    type: boolean
+                  sessions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RemoteSession'
+
+    delete:
+      operationId: revokeAllRemoteSessions
+      summary: Revoke all remote sessions
+      tags: [System]
+      responses:
+        '200':
+          description: Revocation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /system/security/remote-sessions/{sessionId}:
+    delete:
+      operationId: revokeRemoteSession
+      summary: Revoke a specific remote session
+      tags: [System]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Revocation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /system/security/remote-sessions/stream:
+    get:
+      operationId: streamRemoteSessions
+      summary: Subscribe to remote session updates (SSE)
+      tags: [System]
+      responses:
+        '200':
+          description: SSE event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+      x-aglit-streaming: true
+
+  /system/security/remote-challenges/{challengeId}:
+    delete:
+      operationId: cancelRemoteChallenge
+      summary: Cancel a remote 2FA challenge
+      tags: [System]
+      parameters:
+        - name: challengeId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Cancellation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  # --------------------------------------------------------------------------
+  # SYSTEM - Remote Access Control
+  # --------------------------------------------------------------------------
+  /system/remote-user-access:
+    get:
+      operationId: getRemoteUserAccess
+      summary: Get remote user access status
+      tags: [System]
+      responses:
+        '200':
+          description: Remote access status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                additionalProperties: true
+
+  /system/enable-remote-mcp:
+    post:
+      operationId: enableRemoteMcp
+      summary: Enable remote MCP access
+      tags: [System]
+      responses:
+        '200':
+          description: Enable result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, timestamp]
+                properties:
+                  success:
+                    type: boolean
+                  timestamp:
+                    type: string
+
+  /system/disable-remote-mcp:
+    post:
+      operationId: disableRemoteMcp
+      summary: Disable remote MCP access
+      tags: [System]
+      responses:
+        '200':
+          description: Disable result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, timestamp]
+                properties:
+                  success:
+                    type: boolean
+                  timestamp:
+                    type: string
+
+  /system/emergency-kill-remote-mcp:
+    post:
+      operationId: emergencyKillRemoteMcp
+      summary: Emergency kill all remote MCP connections
+      tags: [System]
+      responses:
+        '200':
+          description: Emergency kill result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, timestamp]
+                properties:
+                  success:
+                    type: boolean
+                  timestamp:
+                    type: string
+
+  /system/remote-mcp-status:
+    get:
+      operationId: getRemoteMcpStatus
+      summary: Get remote MCP connection status
+      tags: [System]
+      responses:
+        '200':
+          description: Remote MCP status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, timestamp]
+                additionalProperties: true
+
+  # --------------------------------------------------------------------------
+  # SYSTEM - Agent Remote Configuration
+  # --------------------------------------------------------------------------
+  /system/configure-agent-remote:
+    post:
+      operationId: configureAgentRemote
+      summary: Configure agent for remote access
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agentId]
+              properties:
+                agentId:
+                  type: string
+                enableRemoteMcp:
+                  type: boolean
+                enablePublicChat:
+                  type: boolean
+      responses:
+        '200':
+          description: Configuration result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /system/unpublish-agent:
+    post:
+      operationId: unpublishAgent
+      summary: Unpublish an agent from remote access
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agentId]
+              properties:
+                agentId:
+                  type: string
+      responses:
+        '200':
+          description: Unpublish result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  # --------------------------------------------------------------------------
+  # SYSTEM - General Operations
+  # --------------------------------------------------------------------------
+  /system/cleanup:
+    post:
+      operationId: systemCleanup
+      summary: Trigger system cleanup
+      tags: [System]
+      responses:
+        '200':
+          description: Cleanup result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, message, timestamp]
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  timestamp:
+                    type: string
+
+  /system/installation-info:
+    get:
+      operationId: getInstallationInfo
+      summary: Get installation information
+      tags: [System]
+      responses:
+        '200':
+          description: Installation info
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                additionalProperties: true
+
+  /system/open-external:
+    post:
+      operationId: openExternal
+      summary: Open external URL or path
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url:
+                  type: string
+      responses:
+        '200':
+          description: Open result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /system/open-tool-directory:
+    post:
+      operationId: openToolDirectory
+      summary: Open tool directory in file manager
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [toolId]
+              properties:
+                toolId:
+                  type: string
+      responses:
+        '200':
+          description: Open result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  # --------------------------------------------------------------------------
+  # SYSTEM - Backups
+  # --------------------------------------------------------------------------
+  /system/backups/{provider}:
+    get:
+      operationId: getProviderBackups
+      summary: Get backup list for a provider
+      tags: [System]
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Provider backups
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, backups]
+                properties:
+                  success:
+                    type: boolean
+                  backups:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+
+  /system/backups/{provider}/restore:
+    post:
+      operationId: restoreProviderBackup
+      summary: Restore a provider backup
+      tags: [System]
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [backupName]
+              properties:
+                backupName:
+                  type: string
+      responses:
+        '200':
+          description: Restore result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  # --------------------------------------------------------------------------
+  # SYSTEM - Setup
+  # --------------------------------------------------------------------------
+  /system/setup/providers/gemini/credentials:
+    get:
+      operationId: checkGeminiCredentials
+      summary: Check if Gemini credentials exist
+      tags: [System]
+      responses:
+        '200':
+          description: Credentials status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required: [exists]
+                    properties:
+                      exists:
+                        type: boolean
+
+  /system/setup-claude-cli:
+    post:
+      operationId: setupClaudeCli
+      summary: Open terminal for Claude CLI setup
+      tags: [System]
+      responses:
+        '200':
+          description: Setup initiated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /system/setup-codex-cli:
+    post:
+      operationId: setupCodexCli
+      summary: Open terminal for Codex CLI setup
+      tags: [System]
+      responses:
+        '200':
+          description: Setup initiated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'

@@ -26,9 +26,7 @@ const DEFAULT_LOG_RETENTION_DAYS = 7;
 function getUserDataPathEarly(): string {
   const override = process.env.AGLIT_USER_DATA_PATH;
   if (override) {
-    return override.startsWith('~/')
-      ? path.join(os.homedir(), override.slice(2))
-      : override;
+    return override.startsWith('~/') ? path.join(os.homedir(), override.slice(2)) : override;
   }
   return path.join(os.homedir(), '.aglit-ai');
 }
@@ -4161,6 +4159,26 @@ if (isElectronContext) {
           }
         } catch (error) {
           console.warn('⚠️ [Permissions] Failed to check screen-recording access:', error);
+        }
+
+        // Check Accessibility permissions for System Events / AppleScript automation
+        try {
+          console.log('🔍 [Permissions] Checking accessibility permission status...');
+          const accessibilityStatus = await PermissionManager.checkAccessibilityStatus();
+          console.log(`🔍 [Permissions] Accessibility status: "${accessibilityStatus}"`);
+
+          if (accessibilityStatus !== 'granted') {
+            console.log(
+              '🖥️ [Permissions] Requesting macOS accessibility access for desktop automation'
+            );
+            const { shell } = require('electron');
+            await PermissionManager.openAccessibilitySettings(shell);
+            console.log(
+              'ℹ️ [Permissions] Opened System Settings > Accessibility. Enable "Aglit AI" to allow desktop automation tools.'
+            );
+          }
+        } catch (error) {
+          console.warn('⚠️ [Permissions] Failed to check accessibility access:', error);
         }
       }
       await initializeServices();

@@ -50,6 +50,25 @@ import { ensureAskPrefix } from '../../../utils/messagePrefix';
 
 const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
 
+// Debug logging utility - sends logs to main.log via API endpoint
+const debugLogToMain = (
+  message: string,
+  data?: unknown,
+  level: 'info' | 'warn' | 'error' = 'info'
+): void => {
+  try {
+    void fetch('/debug/log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, data, level }),
+    }).catch(() => {
+      // Silently ignore - this is debug logging
+    });
+  } catch {
+    // Silently ignore
+  }
+};
+
 const isTerminalLiveStreamEvent = (event: LiveStream | null | undefined): boolean => {
   if (!event) {
     return false;
@@ -3087,15 +3106,37 @@ export function useChatDialogController({
           agentId?: string | null;
         };
         const snapshotPayload = envelope?.snapshots;
+        debugLogToMain('live_stream_snapshot received', {
+          sessionId: trackedSessionId,
+          hasSnapshots: !!snapshotPayload,
+          snapshotCount: snapshotPayload
+            ? Array.isArray(snapshotPayload)
+              ? snapshotPayload.length
+              : Object.keys(snapshotPayload).length
+            : 0,
+          snapshotKeys:
+            snapshotPayload && !Array.isArray(snapshotPayload)
+              ? Object.keys(snapshotPayload)
+              : null,
+        });
         if (snapshotPayload) {
           const snapshotAgentId =
             typeof envelope?.agentId === 'string' && envelope.agentId.trim().length > 0
               ? envelope.agentId.trim()
-              : agentId ?? resolvedAgent?.id ?? null;
+              : (agentId ?? resolvedAgent?.id ?? null);
 
           const snapshotList = Array.isArray(snapshotPayload)
             ? snapshotPayload
             : Object.values(snapshotPayload);
+          debugLogToMain('Processing snapshots', {
+            snapshotListLength: snapshotList.length,
+            snapshots: snapshotList.map(s => ({
+              streamId: s?.streamId,
+              appId: s?.appId,
+              appName: s?.appName,
+              status: s?.status,
+            })),
+          });
           const normalizedSnapshots = snapshotList
             .map(snapshot =>
               snapshotToLiveStreamEvent(
@@ -3105,10 +3146,22 @@ export function useChatDialogController({
               )
             )
             .filter((entry): entry is LiveStream => Boolean(entry));
+          debugLogToMain('Normalized snapshots', {
+            normalizedCount: normalizedSnapshots.length,
+            normalized: normalizedSnapshots.map(s => ({
+              streamId: s.streamId,
+              appId: s.appId,
+              status: s.status,
+            })),
+          });
           if (normalizedSnapshots.length > 0) {
             useLiveStreamStore
               .getState()
               .hydrateStreams(trackedSessionId, normalizedSnapshots, snapshotAgentId ?? undefined);
+            debugLogToMain('hydrateStreams called', {
+              sessionId: trackedSessionId,
+              streamCount: normalizedSnapshots.length,
+            });
           }
         }
         return;
@@ -3774,17 +3827,17 @@ export function useChatDialogController({
             startTime: new Date(),
             lastActivity: new Date(),
             title: '',
-          messages: [],
-          toolExecutions: [],
-          sessionContext: {
-            providerSettings: {
-              chatProvider: invocationProvider,
-              chatModel: effectiveModel ?? undefined,
-              visionProvider: agentVisionProvider,
-              visionModel: agentVisionModel,
+            messages: [],
+            toolExecutions: [],
+            sessionContext: {
+              providerSettings: {
+                chatProvider: invocationProvider,
+                chatModel: effectiveModel ?? undefined,
+                visionProvider: agentVisionProvider,
+                visionModel: agentVisionModel,
+              },
             },
-          },
-          pausedAction: null,
+            pausedAction: null,
           };
           sessionIdRef.current = resolvedSessionId;
           setSessionId(resolvedSessionId);
@@ -3885,15 +3938,15 @@ export function useChatDialogController({
             messages: nextMessages,
             toolExecutions: [],
             pausedAction: null,
-          sessionContext: {
-            providerSettings: {
-              chatProvider: invocationProvider,
-              chatModel: effectiveModel ?? undefined,
-              visionProvider: agentVisionProvider,
-              visionModel: agentVisionModel,
+            sessionContext: {
+              providerSettings: {
+                chatProvider: invocationProvider,
+                chatModel: effectiveModel ?? undefined,
+                visionProvider: agentVisionProvider,
+                visionModel: agentVisionModel,
+              },
             },
-          },
-        };
+          };
 
       if (userMessageRecord) {
         const existingPending = pendingClientMessagesRef.current[resolvedSessionId] ?? [];

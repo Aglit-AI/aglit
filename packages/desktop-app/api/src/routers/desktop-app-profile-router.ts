@@ -1,5 +1,3 @@
-import { Request, Response } from 'express';
-
 import { DesktopAppProfileService } from '../services/profile/desktop-app-profile-service';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
@@ -19,118 +17,129 @@ export function createDesktopAppProfileRouter(
     prefix: 'desktop-app-profiles',
   });
 
-  const listProfilesHandler = createTypedHandler<'/desktop-app-profiles', 'get'>(async (_req, res) => {
-    try {
-      const profiles = await deps.desktopAppProfileService.listProfiles();
-      res.json({ profiles });
-    } catch (error) {
-      console.error('List desktop app profiles error:', error);
-      res.status(500).json({ error: 'Failed to list desktop app profiles' });
-    }
-  });
-
-  const getProfileHandler = createTypedHandler<'/desktop-app-profiles/{profileId}', 'get'>(async (req, res) => {
-    try {
-      const { profileId } = req.params;
-      const profile = await deps.desktopAppProfileService.getProfile(profileId);
-      if (!profile) {
-        return res.status(404).json({ error: 'Desktop app profile not found' });
+  const listProfilesHandler = createTypedHandler<'/desktop-app-profiles', 'get'>(
+    async (_req, res) => {
+      try {
+        const profiles = await deps.desktopAppProfileService.listProfiles();
+        res.json({ profiles });
+      } catch (error) {
+        console.error('List desktop app profiles error:', error);
+        res.status(500).json({ error: 'Failed to list desktop app profiles' });
       }
-      res.json({ profile });
-    } catch (error) {
-      console.error('Get desktop app profile error:', error);
-      res.status(500).json({ error: 'Failed to get desktop app profile' });
     }
-  });
+  );
 
-  const createProfileHandler = createTypedHandler<'/desktop-app-profiles', 'post'>(async (req, res) => {
-    try {
-      const { name, description, allowedAppIds } = req.body || {};
-      if (!name || typeof name !== 'string' || !name.trim()) {
-        return res.status(400).json({ error: 'Profile name is required' });
-      }
-      if (!Array.isArray(allowedAppIds) || allowedAppIds.length === 0) {
-        return res
-          .status(400)
-          .json({ error: 'Provide at least one bundle ID or "*" wildcard' });
-      }
-
-      const profile = await deps.desktopAppProfileService.createProfile({
-        name,
-        description,
-        allowedAppIds,
-      });
-      res.status(201).json({ profile });
-    } catch (error: any) {
-      console.error('Create desktop app profile error:', error);
-      res.status(500).json({ error: error?.message || 'Failed to create desktop app profile' });
-    }
-  });
-
-  const updateProfileHandler = createTypedHandler<'/desktop-app-profiles/{profileId}', 'put'>(async (req, res) => {
-    try {
-      const { profileId } = req.params;
-      const { name, description, allowedAppIds } = req.body || {};
-
-      const payload: Record<string, unknown> = {};
-      if (name !== undefined) {
-        if (typeof name !== 'string') {
-          return res.status(400).json({ error: 'name must be a string' });
+  const getProfileHandler = createTypedHandler<'/desktop-app-profiles/{profileId}', 'get'>(
+    async (req, res) => {
+      try {
+        const { profileId } = req.params;
+        const profile = await deps.desktopAppProfileService.getProfile(profileId);
+        if (!profile) {
+          return res.status(404).json({ error: 'Desktop app profile not found' });
         }
-        payload.name = name;
-      }
-
-      if (description !== undefined) {
-        if (typeof description !== 'string') {
-          return res.status(400).json({ error: 'description must be a string' });
-        }
-        payload.description = description;
-      }
-
-      if (allowedAppIds !== undefined) {
-        if (!Array.isArray(allowedAppIds)) {
-          return res.status(400).json({ error: 'allowedAppIds must be an array of strings' });
-        }
-        payload.allowedAppIds = allowedAppIds;
-      }
-
-      if (Object.keys(payload).length === 0) {
-        return res.status(400).json({ error: 'Provide at least one field to update' });
-      }
-
-      const profile = await deps.desktopAppProfileService.updateProfile(profileId, payload);
-      res.json({ profile });
-    } catch (error: any) {
-      console.error('Update desktop app profile error:', error);
-      const message = error?.message || 'Failed to update desktop app profile';
-      if (message.includes('not found')) {
-        res.status(404).json({ error: message });
-      } else {
-        res.status(500).json({ error: message });
+        res.json({ profile });
+      } catch (error) {
+        console.error('Get desktop app profile error:', error);
+        res.status(500).json({ error: 'Failed to get desktop app profile' });
       }
     }
-  });
+  );
 
-  const deleteProfileHandler = createTypedHandler<'/desktop-app-profiles/{profileId}', 'delete'>(async (req, res) => {
-    try {
-      const { profileId } = req.params;
-      await deps.desktopAppProfileService.deleteProfile(profileId);
-      res.json({ success: true });
-    } catch (error: any) {
-      console.error('Delete desktop app profile error:', error);
-      const message = error?.message || 'Failed to delete desktop app profile';
-      if (message.includes('not found')) {
-        res.status(404).json({ error: message });
-      } else if (message.includes('Managed profiles')) {
-        res.status(400).json({ error: message });
-      } else {
-        res.status(500).json({ error: message });
+  const createProfileHandler = createTypedHandler<'/desktop-app-profiles', 'post'>(
+    async (req, res) => {
+      try {
+        const { name, description, allowedAppIds } = req.body || {};
+        if (!name || typeof name !== 'string' || !name.trim()) {
+          return res.status(400).json({ error: 'Profile name is required' });
+        }
+        if (!Array.isArray(allowedAppIds) || allowedAppIds.length === 0) {
+          return res.status(400).json({ error: 'Provide at least one bundle ID or "*" wildcard' });
+        }
+
+        const profile = await deps.desktopAppProfileService.createProfile({
+          name,
+          description,
+          allowedAppIds,
+        });
+        res.status(201).json({ profile });
+      } catch (error: any) {
+        console.error('Create desktop app profile error:', error);
+        res.status(500).json({ error: error?.message || 'Failed to create desktop app profile' });
       }
     }
-  });
+  );
+
+  const updateProfileHandler = createTypedHandler<'/desktop-app-profiles/{profileId}', 'put'>(
+    async (req, res) => {
+      try {
+        const { profileId } = req.params;
+        const { name, description, allowedAppIds } = req.body || {};
+
+        const payload: Record<string, unknown> = {};
+        if (name !== undefined) {
+          if (typeof name !== 'string') {
+            return res.status(400).json({ error: 'name must be a string' });
+          }
+          payload.name = name;
+        }
+
+        if (description !== undefined) {
+          if (typeof description !== 'string') {
+            return res.status(400).json({ error: 'description must be a string' });
+          }
+          payload.description = description;
+        }
+
+        if (allowedAppIds !== undefined) {
+          if (!Array.isArray(allowedAppIds)) {
+            return res.status(400).json({ error: 'allowedAppIds must be an array of strings' });
+          }
+          payload.allowedAppIds = allowedAppIds;
+        }
+
+        if (Object.keys(payload).length === 0) {
+          return res.status(400).json({ error: 'Provide at least one field to update' });
+        }
+
+        const profile = await deps.desktopAppProfileService.updateProfile(profileId, payload);
+        res.json({ profile });
+      } catch (error: any) {
+        console.error('Update desktop app profile error:', error);
+        const message = error?.message || 'Failed to update desktop app profile';
+        if (message.includes('not found')) {
+          res.status(404).json({ error: message });
+        } else {
+          res.status(500).json({ error: message });
+        }
+      }
+    }
+  );
+
+  const deleteProfileHandler = createTypedHandler<'/desktop-app-profiles/{profileId}', 'delete'>(
+    async (req, res) => {
+      try {
+        const { profileId } = req.params;
+        await deps.desktopAppProfileService.deleteProfile(profileId);
+        res.json({ success: true });
+      } catch (error: any) {
+        console.error('Delete desktop app profile error:', error);
+        const message = error?.message || 'Failed to delete desktop app profile';
+        if (message.includes('not found')) {
+          res.status(404).json({ error: message });
+        } else if (message.includes('Managed profiles')) {
+          res.status(400).json({ error: message });
+        } else {
+          res.status(500).json({ error: message });
+        }
+      }
+    }
+  );
 
   // Get active resources for a profile
-  const getProfileResourcesHandler = createTypedHandler<'/desktop-app-profiles/{profileId}/resources', 'get'>(async (req, res) => {
+  const getProfileResourcesHandler = createTypedHandler<
+    '/desktop-app-profiles/{profileId}/resources',
+    'get'
+  >(async (req, res) => {
     try {
       const { profileId } = req.params;
       const resources = deps.desktopAppProfileService.getActiveResources(profileId);
@@ -142,7 +151,10 @@ export function createDesktopAppProfileRouter(
   });
 
   // Get resources for a specific session
-  const getSessionResourcesHandler = createTypedHandler<'/desktop-app-profiles/sessions/{sessionId}/resources', 'get'>(async (req, res) => {
+  const getSessionResourcesHandler = createTypedHandler<
+    '/desktop-app-profiles/sessions/{sessionId}/resources',
+    'get'
+  >(async (req, res) => {
     try {
       const { sessionId } = req.params;
       const resources = deps.desktopAppProfileService.getResourcesForSession(sessionId);
@@ -154,12 +166,17 @@ export function createDesktopAppProfileRouter(
   });
 
   // Close all resources for a profile
-  const closeProfileResourcesHandler = createTypedHandler<'/desktop-app-profiles/{profileId}/resources', 'delete'>(async (req, res) => {
+  const closeProfileResourcesHandler = createTypedHandler<
+    '/desktop-app-profiles/{profileId}/resources',
+    'delete'
+  >(async (req, res) => {
     try {
       const { profileId } = req.params;
       const resources = deps.desktopAppProfileService.getActiveResources(profileId);
 
-      console.log(`🔧 [DesktopAppProfileRouter] Closing ${resources.length} resources for profile ${profileId}`);
+      console.log(
+        `🔧 [DesktopAppProfileRouter] Closing ${resources.length} resources for profile ${profileId}`
+      );
 
       const closedResources: string[] = [];
       const failedResources: Array<{ resourceId: string; error: string }> = [];
@@ -176,7 +193,10 @@ export function createDesktopAppProfileRouter(
           closedResources.push(resource.resourceId);
           console.log(`✅ [DesktopAppProfileRouter] Closed resource: ${resource.resourceId}`);
         } catch (error) {
-          console.warn(`⚠️ [DesktopAppProfileRouter] Failed to close resource ${resource.resourceId}:`, error);
+          console.warn(
+            `⚠️ [DesktopAppProfileRouter] Failed to close resource ${resource.resourceId}:`,
+            error
+          );
           failedResources.push({
             resourceId: resource.resourceId,
             error: error instanceof Error ? error.message : 'Unknown error',
@@ -197,12 +217,17 @@ export function createDesktopAppProfileRouter(
   });
 
   // Close resources for a specific chat session
-  const closeSessionResourcesHandler = createTypedHandler<'/desktop-app-profiles/sessions/{sessionId}/resources', 'delete'>(async (req, res) => {
+  const closeSessionResourcesHandler = createTypedHandler<
+    '/desktop-app-profiles/sessions/{sessionId}/resources',
+    'delete'
+  >(async (req, res) => {
     try {
       const { sessionId } = req.params;
       const resources = deps.desktopAppProfileService.getResourcesForSession(sessionId);
 
-      console.log(`🔧 [DesktopAppProfileRouter] Closing ${resources.length} resources for session ${sessionId}`);
+      console.log(
+        `🔧 [DesktopAppProfileRouter] Closing ${resources.length} resources for session ${sessionId}`
+      );
 
       const closedResources: string[] = [];
       const failedResources: Array<{ resourceId: string; error: string }> = [];
@@ -223,7 +248,10 @@ export function createDesktopAppProfileRouter(
           closedResources.push(resource.resourceId);
           console.log(`✅ [DesktopAppProfileRouter] Closed resource: ${resource.resourceId}`);
         } catch (error) {
-          console.warn(`⚠️ [DesktopAppProfileRouter] Failed to close resource ${resource.resourceId}:`, error);
+          console.warn(
+            `⚠️ [DesktopAppProfileRouter] Failed to close resource ${resource.resourceId}:`,
+            error
+          );
           failedResources.push({
             resourceId: resource.resourceId,
             error: error instanceof Error ? error.message : 'Unknown error',
