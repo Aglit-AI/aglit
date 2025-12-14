@@ -98,18 +98,21 @@ export const useAutoUpdater = () => {
 
   const installUpdate = useCallback(async () => {
     console.log('[useAutoUpdater] installUpdate called, isElectron:', isElectron);
-    if (!isElectron) {
-      console.warn('Auto-updater only available in Electron context');
-      return { success: false, error: 'Not available in web context' };
+
+    // Double-check electronAPI availability at call time
+    const electronAPI = typeof window !== 'undefined' ? window.electronAPI : null;
+    if (!electronAPI || !electronAPI.updater) {
+      console.error('[useAutoUpdater] electronAPI or updater not available at call time');
+      return { success: false, error: 'Electron API not available' };
     }
 
     try {
       console.log('[useAutoUpdater] Calling window.electronAPI.updater.installUpdate()...');
-      const result = await window.electronAPI.updater.installUpdate();
+      const result = await electronAPI.updater.installUpdate();
       console.log('[useAutoUpdater] installUpdate result:', result);
       return result;
     } catch (error) {
-      console.error('Failed to install update:', error);
+      console.error('[useAutoUpdater] Failed to install update:', error);
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Unknown error',

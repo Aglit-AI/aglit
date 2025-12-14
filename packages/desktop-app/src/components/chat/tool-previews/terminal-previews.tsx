@@ -45,6 +45,18 @@ export const TerminalCommandPreview = memo(
       [output]
     );
 
+    // Combine input and output into a single code block
+    const combinedContent = useMemo(() => {
+      const parts: string[] = [];
+      if (normalizedCommand) {
+        parts.push(`$ ${normalizedCommand}`);
+      }
+      if (normalizedOutput) {
+        parts.push(normalizedOutput);
+      }
+      return parts.join('\n');
+    }, [normalizedCommand, normalizedOutput]);
+
     return (
       <div className="space-y-3">
         {windowId && (
@@ -57,26 +69,13 @@ export const TerminalCommandPreview = memo(
             </div>
           </div>
         )}
-        {normalizedCommand && (
+        {combinedContent && (
           <CodePreview
-            value={normalizedCommand}
+            value={combinedContent}
             language="bash"
             textSize="sm"
-            className="max-h-[300px]"
+            className="max-h-[400px]"
           />
-        )}
-        {normalizedOutput && (
-          <div className="rounded-lg border border-slate-700/60 overflow-hidden">
-            <div className="px-3 py-2 bg-slate-900/80 border-b border-slate-700/60">
-              <span className="text-xs text-slate-400 uppercase tracking-wide">Output</span>
-            </div>
-            <CodePreview
-              value={normalizedOutput}
-              language="bash"
-              textSize="xs"
-              className="max-h-[300px]"
-            />
-          </div>
         )}
       </div>
     );

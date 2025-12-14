@@ -81,6 +81,7 @@ function mergeSpecFiles() {
     'browser-profiles.yaml',
     'terminal-profiles.yaml',
     'desktop-app-profiles.yaml',
+    'tasks.yaml',
   ];
 
   for (const fileName of pathOrder) {

@@ -23,6 +23,7 @@ import {
   CheckCircle2,
   Circle,
   CircleDot,
+  ExternalLink,
   ListChecks,
   Loader2,
   Mic,
@@ -38,8 +39,8 @@ import {
 
 import { useLiveStreamStore } from '../../stores/liveStreamStore';
 import { Dialog } from '../Dialog';
+import { FormattedToolRequestAndResponse, hasFormattedView } from './FormattedToolRequestAndResponse';
 import { PastedContentInput } from './PastedContentInput';
-import { LiveStreamWindow } from './live-stream/LiveStreamWindow';
 
 interface ProviderOption {
   value: Provider;
@@ -102,19 +103,26 @@ interface TodoItemProps {
   item: SessionTodoItem;
   proofStream: LiveStream | null;
   proofTimestamp: number | undefined;
+  proofExecution: ToolExecutionRecord | null;
   onViewProof?: (proof: SessionTodoProof) => void;
   onViewToolExecution?: (executionId: string) => void;
   onCancelTodo?: (todoId: string) => void | Promise<void>;
+  onViewStream?: (streamId: string, frameTimestamp?: number | null) => void;
 }
 
 const TodoItemCard = memo(function TodoItemCard({
   item,
   proofStream,
   proofTimestamp,
+  proofExecution,
   onViewProof,
   onViewToolExecution,
   onCancelTodo,
+  onViewStream,
 }: TodoItemProps) {
+  const hasFormattedProof = proofExecution ? hasFormattedView(proofExecution) : false;
+  const streamId = proofStream?.streamId ?? null;
+
   return (
     <div
       className={`rounded-lg border transition-colors ${
@@ -197,27 +205,46 @@ const TodoItemCard = memo(function TodoItemCard({
             </button>
           )}
         </div>
-        {item.status === 'completed' && item.proof && proofStream && (
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => onViewProof?.(item.proof!)}
-            onKeyDown={e => {
-              if (e.key === 'Enter' || e.key === ' ') onViewProof?.(item.proof!);
-            }}
-            className="w-full md:flex-1 md:min-w-[280px] border-t md:border-t-0 md:border-l border-slate-700/40 cursor-pointer overflow-hidden"
-          >
-            <LiveStreamWindow
-              event={proofStream}
-              variant="preview"
-              placement="side"
-              showControls={false}
-              startFrame={proofTimestamp}
-              zIndex={100001}
-            />
+        {item.status === 'completed' && item.proof && proofExecution && (
+          <div className="w-full md:flex-1 md:min-w-[280px] border-t md:border-t-0 md:border-l border-slate-700/40 overflow-hidden">
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => onViewProof?.(item.proof!)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ' ') onViewProof?.(item.proof!);
+              }}
+              className="cursor-pointer p-3"
+            >
+              {hasFormattedProof ? (
+                <FormattedToolRequestAndResponse
+                  execution={proofExecution}
+                  showResponse={true}
+                />
+              ) : (
+                <div className="text-xs text-slate-400 text-center py-2">
+                  {item.proof.displayName || item.proof.toolName}
+                </div>
+              )}
+            </div>
+            {streamId && onViewStream && (
+              <div className="px-3 pb-2">
+                <button
+                  type="button"
+                  onClick={e => {
+                    e.stopPropagation();
+                    onViewStream(streamId, proofTimestamp);
+                  }}
+                  className="flex items-center gap-1.5 text-xs text-sky-400 hover:text-sky-300 transition-colors"
+                >
+                  <ExternalLink size={12} />
+                  View live stream
+                </button>
+              </div>
+            )}
           </div>
         )}
-        {item.status === 'completed' && item.proof && !proofStream && (
+        {item.status === 'completed' && item.proof && !proofExecution && (
           <div
             role="button"
             tabIndex={0}
@@ -294,6 +321,8 @@ interface ChatFollowUpPanelProps {
   sessionId?: string | null;
   /** External trigger to force open the todo dialog */
   queueDialogSignal?: number;
+  /** Callback when "View live stream" is clicked - receives streamId and optional frameTimestamp */
+  onViewStream?: (streamId: string, frameTimestamp?: number | null) => void;
 }
 
 export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
@@ -336,6 +365,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   resolveStreamById,
   sessionId,
   queueDialogSignal,
+  onViewStream,
 }: ChatFollowUpPanelProps) {
   // Subscribe to live stream store for real-time updates during active sessions
   const storeStreams = useLiveStreamStore(state => (sessionId ? state.streams[sessionId] : null));
@@ -604,6 +634,18 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
     }
     return map;
   }, [visibleTodos, getProofStream]);
+
+  // Pre-compute proof executions for visible todos
+  const proofExecutionsMap = useMemo(() => {
+    const map = new Map<string, ToolExecutionRecord | null>();
+    for (const item of visibleTodos) {
+      if (item.proof) {
+        const execution = toolExecutions.find(e => e.id === item.proof!.id) ?? null;
+        map.set(item.id, execution);
+      }
+    }
+    return map;
+  }, [visibleTodos, toolExecutions]);
 
   // Memoize summary statistics
   const todoSummary = useMemo(() => {
@@ -890,9 +932,11 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                     item={item}
                     proofStream={proofStreamsMap.get(item.id) ?? null}
                     proofTimestamp={item.proof ? getProofTimestamp(item.proof) : undefined}
+                    proofExecution={proofExecutionsMap.get(item.id) ?? null}
                     onViewProof={onViewProof}
                     onViewToolExecution={onViewToolExecution}
                     onCancelTodo={onCancelTodo}
+                    onViewStream={onViewStream}
                   />
                 ))}
               </div>

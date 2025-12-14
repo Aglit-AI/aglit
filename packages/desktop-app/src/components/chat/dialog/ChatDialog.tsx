@@ -1424,7 +1424,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [autoApproveTools, setAutoApproveTools] = useState(false);
   const [shareUserActionsWithAgent, setShareUserActionsWithAgent] = useState(true);
   const [showHiddenMessages, setShowHiddenMessages] = useState(false);
-  const [showApproveAllWarning, setShowApproveAllWarning] = useState(false);
   const [showRejectReasonDialog, setShowRejectReasonDialog] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   const [systemDefaults, setSystemDefaults] = useState<{
@@ -3363,11 +3362,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 }
                 isAgentModeEnabled={autoApproveTools}
                 onToggleAgentMode={() => {
-                  if (autoApproveTools) {
-                    void handleAutoApproveChange(false);
-                  } else {
-                    setShowApproveAllWarning(true);
-                  }
+                  void handleAutoApproveChange(!autoApproveTools);
                 }}
                 userMessageSentCounter={userMessageSentCounter}
                 showHiddenMessages={showHiddenMessages}
@@ -4000,13 +3995,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         isRejecting={approvalLoadingState.isRejecting}
         isAgentModeEnabled={autoApproveTools}
         onToggleAgentMode={() => {
-          if (autoApproveTools) {
-            // Disable agent mode directly (no warning needed)
-            void handleAutoApproveChange(false);
-          } else {
-            // Show warning dialog before enabling agent mode
-            setShowApproveAllWarning(true);
-          }
+          void handleAutoApproveChange(!autoApproveTools);
         }}
         resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
       />
@@ -4014,55 +4003,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Approval reminder removed - now displayed inline in the ChatTimeline as pending approval banner
   const approvalDialogReminder = null;
-
-  const approveAllWarningDialog = showApproveAllWarning ? (
-    <Dialog
-      isOpen
-      onClose={() => setShowApproveAllWarning(false)}
-      title="Agent Mode?"
-      maxWidth="md"
-      zIndex={100010}
-    >
-      <div className="space-y-4 text-sm text-blue-50/90">
-        <div className="rounded-lg border border-sky-500/35 bg-sky-500/10 p-3">
-          <p className="assistant-text-glow text-sm font-semibold mb-2">
-            Agent Mode hands full control to your assistant
-          </p>
-          <p className="text-sky-50/80 text-xs">
-            Every tool request will execute instantly—including terminal commands, file edits,
-            browser automation, and downloads. Only enable this when you trust the workflow.
-          </p>
-        </div>
-        <p className="text-slate-300 text-xs">
-          Turn it off anytime in Session Settings if you want to review tool approvals manually
-          again.
-        </p>
-        <div className="flex justify-end gap-3 pt-2">
-          <button
-            type="button"
-            className="rounded-lg border border-slate-600/60 px-4 py-2 text-sm text-slate-200 hover:bg-slate-800/60"
-            onClick={() => setShowApproveAllWarning(false)}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="rounded-lg border border-sky-500/60 bg-gradient-to-r from-sky-500/20 to-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-50 shadow-[0_0_18px_rgba(56,189,248,0.35)] transition hover:shadow-[0_0_28px_rgba(56,189,248,0.55)]"
-            onClick={() => {
-              void handleAutoApproveChange(true);
-              setShowApproveAllWarning(false);
-            }}
-            style={{
-              backgroundSize: '200% 200%',
-              animation: 'assistant-shimmer 3s linear infinite',
-            }}
-          >
-            <span className="assistant-text-glow">Enable Agent Mode</span>
-          </button>
-        </div>
-      </div>
-    </Dialog>
-  ) : null;
 
   const rejectReasonDialog =
     showRejectReasonDialog && effectivePendingApproval ? (
@@ -4179,7 +4119,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             resolveStreamById={timelineStreamResolver ?? undefined}
           />
         )}
-        {approveAllWarningDialog}
         {rejectReasonDialog}
         {activeStreamEntry && !isToolDialogOpen ? (
           <Dialog
@@ -4288,7 +4227,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           resolveStreamById={timelineStreamResolver ?? undefined}
         />
       )}
-      {approveAllWarningDialog}
       {rejectReasonDialog}
       {activeStreamEntry && !isToolDialogOpen ? (
         <Dialog

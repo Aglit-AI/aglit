@@ -10,6 +10,7 @@ import {
 
 import { TaskService } from '../services/task/task-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { createTypedHandler } from '../utils/typed-handler';
 
 export interface TaskRouterDependencies {
   taskService?: TaskService;
@@ -34,132 +35,148 @@ export function createTaskRouter(
     ...config
   });
 
+  const listTasksHandler = createTypedHandler<'/tasks', 'get'>(async (_req, res) => {
+    try {
+      const tasks = await taskService.listTasks();
+      res.json({ success: true, tasks });
+    } catch (error) {
+      handleError(res, error, 'Failed to list tasks');
+    }
+  });
+
   baseRouter.registerRoute({
     method: 'GET',
     path: '/',
-    handler: async (_req: Request, res: Response) => {
-      try {
-        const tasks = await taskService.listTasks();
-        res.json({ success: true, tasks });
-      } catch (error) {
-        handleError(res, error, 'Failed to list tasks');
-      }
+    handler: listTasksHandler
+  });
+
+  const createTaskHandler = createTypedHandler<'/tasks', 'post'>(async (req, res) => {
+    try {
+      const payload = (req.body || {}) as CreateTaskRequest;
+      const task = await taskService.createTask(payload);
+      res.status(201).json({ success: true, task });
+    } catch (error) {
+      handleError(res, error, 'Failed to create task');
     }
   });
 
   baseRouter.registerRoute({
     method: 'POST',
     path: '/',
-    handler: async (req: Request, res: Response) => {
-      try {
-        const payload = (req.body || {}) as CreateTaskRequest;
-        const task = await taskService.createTask(payload);
-        res.status(201).json({ success: true, task });
-      } catch (error) {
-        handleError(res, error, 'Failed to create task');
+    handler: createTaskHandler
+  });
+
+  const getTaskHandler = createTypedHandler<'/tasks/{taskId}', 'get'>(async (req, res) => {
+    try {
+      const { taskId } = req.params;
+      const task = await taskService.getTask(taskId);
+
+      if (!task) {
+        res.status(404).json({ success: false, error: 'Task not found' });
+        return;
       }
+
+      res.json({ success: true, task });
+    } catch (error) {
+      handleError(res, error, 'Failed to fetch task');
     }
   });
 
   baseRouter.registerRoute({
     method: 'GET',
     path: '/:taskId',
-    handler: async (req: Request, res: Response) => {
-      try {
-        const { taskId } = req.params;
-        const task = await taskService.getTask(taskId);
+    handler: getTaskHandler
+  });
 
-        if (!task) {
-          res.status(404).json({ success: false, error: 'Task not found' });
-          return;
-        }
-
-        res.json({ success: true, task });
-      } catch (error) {
-        handleError(res, error, 'Failed to fetch task');
+  const updateTaskHandler = createTypedHandler<'/tasks/{taskId}', 'put'>(async (req, res) => {
+    try {
+      const { taskId } = req.params;
+      const updates = (req.body || {}) as UpdateTaskRequest;
+      const task = await taskService.updateTask(taskId, updates);
+      res.json({ success: true, task });
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('Task not found')) {
+        res.status(404).json({ success: false, error: error.message });
+        return;
       }
+      handleError(res, error, 'Failed to update task');
     }
   });
 
   baseRouter.registerRoute({
     method: 'PUT',
     path: '/:taskId',
-    handler: async (req: Request, res: Response) => {
-      try {
-        const { taskId } = req.params;
-        const updates = (req.body || {}) as UpdateTaskRequest;
-        const task = await taskService.updateTask(taskId, updates);
-        res.json({ success: true, task });
-      } catch (error) {
-        if (error instanceof Error && error.message.includes('Task not found')) {
-          res.status(404).json({ success: false, error: error.message });
-          return;
-        }
-        handleError(res, error, 'Failed to update task');
-      }
+    handler: updateTaskHandler
+  });
+
+  const deleteTaskHandler = createTypedHandler<'/tasks/{taskId}', 'delete'>(async (req, res) => {
+    try {
+      const { taskId } = req.params;
+      await taskService.deleteTask(taskId);
+      res.json({ success: true });
+    } catch (error) {
+      handleError(res, error, 'Failed to delete task');
     }
   });
 
   baseRouter.registerRoute({
     method: 'DELETE',
     path: '/:taskId',
-    handler: async (req: Request, res: Response) => {
-      try {
-        const { taskId } = req.params;
-        await taskService.deleteTask(taskId);
-        res.json({ success: true });
-      } catch (error) {
-        handleError(res, error, 'Failed to delete task');
-      }
+    handler: deleteTaskHandler
+  });
+
+  const listTaskRunsHandler = createTypedHandler<'/tasks/{taskId}/runs', 'get'>(async (req, res) => {
+    try {
+      const { taskId } = req.params;
+      const runs: TaskRunListResponse = await taskService.getTaskRunList(taskId);
+      res.json({ success: true, ...runs });
+    } catch (error) {
+      handleError(res, error, 'Failed to list task runs');
     }
   });
 
   baseRouter.registerRoute({
     method: 'GET',
     path: '/:taskId/runs',
-    handler: async (req: Request, res: Response) => {
-      try {
-        const { taskId } = req.params;
-        const runs: TaskRunListResponse = await taskService.getTaskRunList(taskId);
-        res.json({ success: true, ...runs });
-      } catch (error) {
-        handleError(res, error, 'Failed to list task runs');
-      }
+    handler: listTaskRunsHandler
+  });
+
+  const recordTaskRunHandler = createTypedHandler<'/tasks/{taskId}/runs', 'post'>(async (req, res) => {
+    try {
+      const { taskId } = req.params;
+      const payload = (req.body || {}) as Partial<TaskRunDetail> & { status: TaskRunDetail['status'] };
+      const run = await taskService.recordTaskRun(taskId, payload);
+      res.status(201).json({ success: true, run });
+    } catch (error) {
+      handleError(res, error, 'Failed to record task run');
     }
   });
 
   baseRouter.registerRoute({
     method: 'POST',
     path: '/:taskId/runs',
-    handler: async (req: Request, res: Response) => {
-      try {
-        const { taskId } = req.params;
-        const payload = (req.body || {}) as Partial<TaskRunDetail> & { status: TaskRunDetail['status'] };
-        const run = await taskService.recordTaskRun(taskId, payload);
-        res.status(201).json({ success: true, run });
-      } catch (error) {
-        handleError(res, error, 'Failed to record task run');
+    handler: recordTaskRunHandler
+  });
+
+  const getTaskRunHandler = createTypedHandler<'/tasks/{taskId}/runs/{runId}', 'get'>(async (req, res) => {
+    try {
+      const { taskId, runId } = req.params;
+      const result = await taskService.getTaskRunDetail(taskId, runId);
+      if (!result) {
+        res.status(404).json({ success: false, error: 'Task run not found' });
+        return;
       }
+
+      res.json({ success: true, ...result });
+    } catch (error) {
+      handleError(res, error, 'Failed to fetch task run');
     }
   });
 
   baseRouter.registerRoute({
     method: 'GET',
     path: '/:taskId/runs/:runId',
-    handler: async (req: Request, res: Response) => {
-      try {
-        const { taskId, runId } = req.params;
-        const result = await taskService.getTaskRunDetail(taskId, runId);
-        if (!result) {
-          res.status(404).json({ success: false, error: 'Task run not found' });
-          return;
-        }
-
-        res.json({ success: true, ...result });
-      } catch (error) {
-        handleError(res, error, 'Failed to fetch task run');
-      }
-    }
+    handler: getTaskRunHandler
   });
 
   return baseRouter.getRouter();

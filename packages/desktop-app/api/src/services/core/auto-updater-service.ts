@@ -47,6 +47,7 @@ export class AutoUpdaterService extends EventEmitter {
 
     const runningInDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
     this.autoInstallAfterDownload = this.shouldAutoInstallAfterDownload(runningInDev);
+    console.log(`📋 [AutoUpdater] Auto-install after download: ${this.autoInstallAfterDownload} (runningInDev: ${runningInDev})`);
     const customFeedUrl =
       process.env.AGLIT_UPDATE_FEED_URL ||
       process.env.AGLIT_DEV_UPDATE_FEED_URL ||
@@ -178,6 +179,7 @@ export class AutoUpdaterService extends EventEmitter {
 
     autoUpdater.on('update-downloaded', info => {
       console.log('✅ Update downloaded, ready to install:', info.version);
+      console.log(`📋 Auto-install setting: ${this.autoInstallAfterDownload}`);
       this.updateDownloaded = true;
       this.emit('update-downloaded', info);
       this.sendToRenderer('update-downloaded', {
@@ -186,14 +188,17 @@ export class AutoUpdaterService extends EventEmitter {
       });
 
       if (this.autoInstallAfterDownload) {
-        console.log('⚡ Auto-install flag enabled; installing update automatically...');
+        console.log('⚡ Auto-install enabled; installing update automatically in 2 seconds...');
         setTimeout(() => {
           try {
+            console.log('🚀 Auto-install: calling installUpdate()...');
             this.installUpdate();
           } catch (error) {
             console.error('❌ Auto-install after download failed:', error);
           }
-        }, 1500);
+        }, 2000); // Increased delay to ensure UI stability
+      } else {
+        console.log('⏸️ Auto-install disabled; waiting for user to click Restart & Install');
       }
     });
   }
@@ -251,15 +256,41 @@ export class AutoUpdaterService extends EventEmitter {
     // The cache will be cleared on next startup via checkAndClearCacheOnVersionChange()
 
     // Use setImmediate to allow IPC response to complete before quitting
+    // IMPORTANT: On macOS (especially Apple Silicon), we must properly close all windows
+    // and remove the window-all-closed listener before calling quitAndInstall.
+    // See: https://github.com/electron/electron/issues/41888
+    // See: https://github.com/electron-userland/electron-builder/issues/1604
     setImmediate(() => {
-      // isSilent=false shows installer UI, isForceRunAfter=true restarts app after install
-      autoUpdater.quitAndInstall(false, true);
+      try {
+        // Remove window-all-closed listener to prevent it from blocking quit
+        app.removeAllListeners('window-all-closed');
+
+        // Close all browser windows properly
+        const browserWindows = BrowserWindow.getAllWindows();
+        console.log(`🪟 Closing ${browserWindows.length} browser window(s) before update install...`);
+        for (const browserWindow of browserWindows) {
+          browserWindow.removeAllListeners('close');
+          browserWindow.close();
+        }
+
+        // Small delay to ensure windows are closed before calling quitAndInstall
+        setTimeout(() => {
+          console.log('📦 Calling autoUpdater.quitAndInstall...');
+          // isSilent=false shows installer UI, isForceRunAfter=true restarts app after install
+          autoUpdater.quitAndInstall(false, true);
+        }, 500);
+      } catch (error) {
+        console.error('❌ Error during quitAndInstall preparation:', error);
+        // Fallback: try quitAndInstall anyway
+        autoUpdater.quitAndInstall(false, true);
+      }
     });
 
-    // Fallback: if quitAndInstall doesn't exit the app after 5 seconds, force quit.
+    // Fallback: if quitAndInstall doesn't exit the app after 8 seconds, force quit.
     // This handles edge cases on macOS where quitAndInstall may silently fail.
+    // Increased timeout to account for the additional window closing delay.
     setTimeout(() => {
-      console.warn('⚠️ quitAndInstall did not exit app after 5s, forcing quit...');
+      console.warn('⚠️ quitAndInstall did not exit app after 8s, forcing quit...');
       if (runningInDev) {
         try {
           console.log('🔁 [AutoUpdater] Relaunching dev build after forced quit');
@@ -269,7 +300,7 @@ export class AutoUpdaterService extends EventEmitter {
         }
       }
       app.exit(0);
-    }, 5000);
+    }, 8000);
   }
 
   /**
@@ -463,6 +494,11 @@ export class AutoUpdaterService extends EventEmitter {
     if (raw === '0' || raw === 'false' || raw === 'no') {
       return false;
     }
-    return runningInDev && Boolean(process.env.AGLIT_DEV_UPDATE_FEED_URL);
+    // Default to auto-install in production (packaged builds)
+    // In dev, only auto-install if using the dev update feed
+    if (!runningInDev) {
+      return true; // Auto-install by default in production
+    }
+    return Boolean(process.env.AGLIT_DEV_UPDATE_FEED_URL);
   }
 }

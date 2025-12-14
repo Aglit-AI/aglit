@@ -19,7 +19,7 @@ export function createDesktopAppProfileRouter(
     prefix: 'desktop-app-profiles',
   });
 
-  const listProfilesHandler = async (_req: Request, res: Response) => {
+  const listProfilesHandler = createTypedHandler<'/desktop-app-profiles', 'get'>(async (_req, res) => {
     try {
       const profiles = await deps.desktopAppProfileService.listProfiles();
       res.json({ profiles });
@@ -27,9 +27,9 @@ export function createDesktopAppProfileRouter(
       console.error('List desktop app profiles error:', error);
       res.status(500).json({ error: 'Failed to list desktop app profiles' });
     }
-  };
+  });
 
-  const getProfileHandler = async (req: Request, res: Response) => {
+  const getProfileHandler = createTypedHandler<'/desktop-app-profiles/{profileId}', 'get'>(async (req, res) => {
     try {
       const { profileId } = req.params;
       const profile = await deps.desktopAppProfileService.getProfile(profileId);
@@ -41,9 +41,9 @@ export function createDesktopAppProfileRouter(
       console.error('Get desktop app profile error:', error);
       res.status(500).json({ error: 'Failed to get desktop app profile' });
     }
-  };
+  });
 
-  const createProfileHandler = async (req: Request, res: Response) => {
+  const createProfileHandler = createTypedHandler<'/desktop-app-profiles', 'post'>(async (req, res) => {
     try {
       const { name, description, allowedAppIds } = req.body || {};
       if (!name || typeof name !== 'string' || !name.trim()) {
@@ -65,9 +65,9 @@ export function createDesktopAppProfileRouter(
       console.error('Create desktop app profile error:', error);
       res.status(500).json({ error: error?.message || 'Failed to create desktop app profile' });
     }
-  };
+  });
 
-  const updateProfileHandler = async (req: Request, res: Response) => {
+  const updateProfileHandler = createTypedHandler<'/desktop-app-profiles/{profileId}', 'put'>(async (req, res) => {
     try {
       const { profileId } = req.params;
       const { name, description, allowedAppIds } = req.body || {};
@@ -109,9 +109,9 @@ export function createDesktopAppProfileRouter(
         res.status(500).json({ error: message });
       }
     }
-  };
+  });
 
-  const deleteProfileHandler = async (req: Request, res: Response) => {
+  const deleteProfileHandler = createTypedHandler<'/desktop-app-profiles/{profileId}', 'delete'>(async (req, res) => {
     try {
       const { profileId } = req.params;
       await deps.desktopAppProfileService.deleteProfile(profileId);
@@ -127,10 +127,10 @@ export function createDesktopAppProfileRouter(
         res.status(500).json({ error: message });
       }
     }
-  };
+  });
 
   // Get active resources for a profile
-  const getProfileResourcesHandler = async (req: Request, res: Response) => {
+  const getProfileResourcesHandler = createTypedHandler<'/desktop-app-profiles/{profileId}/resources', 'get'>(async (req, res) => {
     try {
       const { profileId } = req.params;
       const resources = deps.desktopAppProfileService.getActiveResources(profileId);
@@ -139,10 +139,10 @@ export function createDesktopAppProfileRouter(
       console.error('Get desktop app profile resources error:', error);
       res.status(500).json({ error: 'Failed to get profile resources' });
     }
-  };
+  });
 
   // Get resources for a specific session
-  const getSessionResourcesHandler = async (req: Request, res: Response) => {
+  const getSessionResourcesHandler = createTypedHandler<'/desktop-app-profiles/sessions/{sessionId}/resources', 'get'>(async (req, res) => {
     try {
       const { sessionId } = req.params;
       const resources = deps.desktopAppProfileService.getResourcesForSession(sessionId);
@@ -151,10 +151,10 @@ export function createDesktopAppProfileRouter(
       console.error('Get session resources error:', error);
       res.status(500).json({ error: 'Failed to get session resources' });
     }
-  };
+  });
 
   // Close all resources for a profile
-  const closeProfileResourcesHandler = async (req: Request, res: Response) => {
+  const closeProfileResourcesHandler = createTypedHandler<'/desktop-app-profiles/{profileId}/resources', 'delete'>(async (req, res) => {
     try {
       const { profileId } = req.params;
       const resources = deps.desktopAppProfileService.getActiveResources(profileId);
@@ -194,10 +194,10 @@ export function createDesktopAppProfileRouter(
       console.error('Close desktop app profile resources error:', error);
       res.status(500).json({ error: 'Failed to close profile resources' });
     }
-  };
+  });
 
   // Close resources for a specific chat session
-  const closeSessionResourcesHandler = async (req: Request, res: Response) => {
+  const closeSessionResourcesHandler = createTypedHandler<'/desktop-app-profiles/sessions/{sessionId}/resources', 'delete'>(async (req, res) => {
     try {
       const { sessionId } = req.params;
       const resources = deps.desktopAppProfileService.getResourcesForSession(sessionId);
@@ -241,7 +241,7 @@ export function createDesktopAppProfileRouter(
       console.error('Close session resources error:', error);
       res.status(500).json({ error: 'Failed to close session resources' });
     }
-  };
+  });
 
   // Register routes using registerRoutes() so they're available via both REST and IPC
   baseRouter.registerRoutes([
