@@ -421,6 +421,9 @@ export class PushNotificationService {
 
   /**
    * Send a tool approval notification
+   *
+   * @param actionable - When true, sends rich notification with full details and action buttons.
+   *                     WARNING: Rich notifications are NOT end-to-end encrypted.
    */
   async sendToolApprovalNotification(
     accessToken: string,
@@ -429,21 +432,30 @@ export class PushNotificationService {
     sessionId: string,
     id: string,
     toolName: string,
-    toolReason?: string
+    toolReason?: string,
+    toolArgs?: string,
+    actionable: boolean = false
   ): Promise<PushNotificationDeliveryResult[]> {
-    // NOTE: Using generic notification messages for e2e encryption.
-    // Sensitive details (agent name, tool name, reason) are not sent in push notifications
-    // to ensure message content remains private. Users will see full details in-app.
-    // Original code:
-    // const lowerFirst = (str: string) => str.charAt(0).toLowerCase() + str.slice(1);
-    // const body = toolReason
-    //   ? `${agentName} wants to ${toolName?.toLocaleLowerCase()} to ${lowerFirst(toolReason)}`
-    //   : `${agentName} wants to ${toolName?.toLocaleLowerCase()}`;
+    let title: string;
+    let body: string;
+
+    if (actionable) {
+      // Actionable mode: Include full details (NOT E2E encrypted)
+      const lowerFirst = (str: string) => str.charAt(0).toLowerCase() + str.slice(1);
+      title = `${agentName} needs approval`;
+      body = toolReason ? `${toolName}: ${lowerFirst(toolReason)}` : `Wants to use ${toolName}`;
+    } else {
+      // Privacy mode: Generic messages only (E2E encrypted content stays in-app)
+      title = 'Aglit AI';
+      body = 'An agent is asking for your approval';
+    }
 
     const payload: PushNotificationPayload = {
       type: 'tool_approval_required',
-      title: 'Aglit AI',
-      body: 'An agent is asking for your approval',
+      title,
+      body,
+      actionable,
+      category: actionable ? 'tool_approval' : undefined,
       data: {
         agentId,
         agentName,
@@ -451,6 +463,7 @@ export class PushNotificationService {
         id,
         toolName,
         toolReason,
+        toolArgs: actionable ? toolArgs : undefined,
         deepLink: `aglit-ai://session/${agentId}/${sessionId}`,
       },
     };
@@ -461,9 +474,8 @@ export class PushNotificationService {
   /**
    * Send a session completed notification
    *
-   * NOTE: Using generic notification messages for e2e encryption.
-   * Original title format: "Aglit Assistant responded to "<user message>""
-   * Original body: The final answer from finalize_message
+   * @param actionable - When true, sends rich notification with full details and reply capability.
+   *                     WARNING: Rich notifications are NOT end-to-end encrypted.
    */
   async sendSessionCompletedNotification(
     accessToken: string,
@@ -471,32 +483,44 @@ export class PushNotificationService {
     agentName: string,
     sessionId: string,
     finalMessage: string,
-    initialUserMessage: string
+    initialUserMessage: string,
+    actionable: boolean = false
   ): Promise<PushNotificationDeliveryResult[]> {
-    // NOTE: Using generic notification messages for e2e encryption.
-    // Sensitive details (agent name, user message, final response) are not sent in push notifications
-    // to ensure message content remains private. Users will see full details in-app.
-    // Original code:
-    // const MAX_TITLE_USER_MSG_LENGTH = 50;
-    // const truncatedUserMsg =
-    //   initialUserMessage.length > MAX_TITLE_USER_MSG_LENGTH
-    //     ? `${initialUserMessage.slice(0, MAX_TITLE_USER_MSG_LENGTH)}…`
-    //     : initialUserMessage;
-    // const title = `${agentName} responded to "${truncatedUserMsg}"`;
-    // const MAX_BODY_LENGTH = 150;
-    // const body =
-    //   finalMessage.length > MAX_BODY_LENGTH
-    //     ? `${finalMessage.slice(0, MAX_BODY_LENGTH)}…`
-    //     : finalMessage;
+    let title: string;
+    let body: string;
+
+    if (actionable) {
+      // Actionable mode: Include full details (NOT E2E encrypted)
+      const MAX_TITLE_USER_MSG_LENGTH = 50;
+      const truncatedUserMsg =
+        initialUserMessage.length > MAX_TITLE_USER_MSG_LENGTH
+          ? `${initialUserMessage.slice(0, MAX_TITLE_USER_MSG_LENGTH)}…`
+          : initialUserMessage;
+      title = `${agentName} responded to "${truncatedUserMsg}"`;
+      // For actionable, show more content - iOS can expand notifications
+      const MAX_BODY_LENGTH = 500;
+      body =
+        finalMessage.length > MAX_BODY_LENGTH
+          ? `${finalMessage.slice(0, MAX_BODY_LENGTH)}…`
+          : finalMessage;
+    } else {
+      // Privacy mode: Generic messages only (E2E encrypted content stays in-app)
+      title = 'Aglit AI';
+      body = 'An agent has finished your request';
+    }
 
     const payload: PushNotificationPayload = {
       type: 'session_completed',
-      title: 'Aglit AI',
-      body: 'An agent has finished your request',
+      title,
+      body,
+      actionable,
+      category: actionable ? 'session_reply' : undefined,
       data: {
         agentId,
         agentName,
         sessionId,
+        finalMessage: actionable ? finalMessage : undefined,
+        userMessage: actionable ? initialUserMessage : undefined,
         deepLink: `aglit-ai://session/${agentId}/${sessionId}`,
       },
     };

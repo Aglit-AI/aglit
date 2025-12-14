@@ -172,10 +172,44 @@ export type PushNotificationType =
   | 'session_error'
   | 'session_paused';
 
+/**
+ * Action button for actionable notifications
+ */
+export interface PushNotificationAction {
+  /** Unique identifier for this action */
+  id: string;
+  /** Button label shown to user */
+  title: string;
+  /** Options for this action */
+  options?: {
+    /** Whether this is a destructive action (shown in red on iOS) */
+    destructive?: boolean;
+    /** Whether authentication is required to perform this action */
+    authenticationRequired?: boolean;
+    /** Whether this action opens the app in foreground */
+    foreground?: boolean;
+  };
+}
+
+/**
+ * Categories define which action buttons appear for notification types
+ */
+export type PushNotificationCategory = 'tool_approval' | 'session_reply';
+
 export interface PushNotificationPayload {
   type: PushNotificationType;
   title: string;
   body: string;
+  /**
+   * When true, this is an actionable notification with full details and action buttons.
+   *
+   * ⚠️ PRIVACY WARNING: Actionable notification content is NOT encrypted.
+   * The title, body, and data pass through Apple (APNs) or Google (FCM) servers
+   * in plain text - Apple/Google can read this content.
+   */
+  actionable?: boolean;
+  /** Category identifier for action buttons (e.g., 'tool_approval', 'session_reply') */
+  category?: PushNotificationCategory;
   data?: {
     agentId?: string;
     agentName?: string;
@@ -183,6 +217,12 @@ export interface PushNotificationPayload {
     id?: string;
     toolName?: string;
     toolReason?: string;
+    /** Tool arguments for display (only sent when actionable is true) */
+    toolArgs?: string;
+    /** Full final message content (only sent when actionable is true) */
+    finalMessage?: string;
+    /** Original user message that started the session */
+    userMessage?: string;
     deepLink?: string;
   };
 }
@@ -193,7 +233,10 @@ export interface PushNotificationDeliveryResult {
   error?: string;
   timestamp: string;
 }
-export { REMOTE_ACCESS_CORS_ALLOWED_HEADERS, REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE } from './security/cors';
+export {
+  REMOTE_ACCESS_CORS_ALLOWED_HEADERS,
+  REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
+} from './security/cors';
 
 export interface DeviceRegistrationRequest {
   pushToken: string;

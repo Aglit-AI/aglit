@@ -360,6 +360,9 @@ paths:
                       $ref: '#/components/schemas/ConversationSummary'
                   totalCount:
                     type: integer
+                  lastScanTime:
+                    type: string
+                    format: date-time
 
   /chats/search:
     get:
@@ -391,7 +394,7 @@ paths:
                   results:
                     type: array
                     items:
-                      $ref: '#/components/schemas/ConversationSummary'
+                      $ref: '#/components/schemas/SearchResult'
                   query:
                     type: string
                   count:
@@ -1871,7 +1874,20 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SystemSettings'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  settings:
+                    type: object
+                    properties:
+                      providerSettings:
+                        type: object
+                      enableAnywhereAccess:
+                        type: boolean
+                      requireTwoFactor:
+                        type: boolean
 
   /system/settings/llm-provider:
     put:
@@ -1895,7 +1911,15 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  providerSettings:
+                    type: object
 
   /system/settings/anywhere-access:
     put:
@@ -1918,7 +1942,19 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  enableAnywhereAccess:
+                    type: boolean
+                  publicUrl:
+                    type: string
+                  requireTwoFactor:
+                    type: boolean
 
   /system/user-settings:
     get:
@@ -1950,7 +1986,24 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  settings:
+                    type: object
+                    properties:
+                      userId:
+                        type: string
+                      providerSettings:
+                        type: object
+                      enableAnywhereAccess:
+                        type: boolean
+                      updatedAt:
+                        type: string
+                      publicUrl:
+                        type: string
 
   /system/user-settings/setup-status:
     get:
@@ -1986,14 +2039,14 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [success, sessions]
+                required: [success]
                 properties:
                   success:
                     type: boolean
-                  sessions:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/RemoteSession'
+                  twoFactorRequired:
+                    type: boolean
+                  summary:
+                    type: object
 
     delete:
       operationId: revokeAllRemoteSessions
@@ -2005,7 +2058,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  summary:
+                    type: object
 
   /system/security/remote-sessions/{sessionId}:
     delete:
@@ -2024,7 +2083,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  summary:
+                    type: object
 
   /system/security/remote-sessions/stream:
     get:
@@ -2057,7 +2122,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  summary:
+                    type: object
 
   # --------------------------------------------------------------------------
   # SYSTEM - Remote Access Control
@@ -2133,6 +2204,8 @@ paths:
                     type: boolean
                   timestamp:
                     type: string
+                  emergency:
+                    type: boolean
 
   /system/remote-mcp-status:
     get:
@@ -2177,7 +2250,29 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  subdomain:
+                    type: string
+                  publicKey:
+                    type: string
+                  domain:
+                    type: string
+                  message:
+                    type: string
+                  error:
+                    type: string
+                  retryAfter:
+                    type: number
+                  isTemporary:
+                    type: boolean
+                  agentId:
+                    type: string
+                  userMessage:
+                    type: string
 
   /system/unpublish-agent:
     post:
@@ -2200,7 +2295,15 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  agentId:
+                    type: string
+                  message:
+                    type: string
 
   # --------------------------------------------------------------------------
   # SYSTEM - General Operations
@@ -2262,7 +2365,15 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  url:
+                    type: string
 
   /system/open-tool-directory:
     post:
@@ -2285,7 +2396,15 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  path:
+                    type: string
 
   # --------------------------------------------------------------------------
   # SYSTEM - Backups
@@ -2345,7 +2464,15 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  configPath:
+                    type: string
 
   # --------------------------------------------------------------------------
   # SYSTEM - Setup
@@ -2384,7 +2511,15 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  command:
+                    type: string
 
   /system/setup-codex-cli:
     post:
@@ -2397,7 +2532,15 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  command:
+                    type: string
 
 
 components:
@@ -2787,29 +2930,75 @@ components:
     # Chat schemas
     ConversationSummary:
       type: object
-      required: [sessionId, agentId]
+      required: [id, agentId]
       properties:
+        id:
+          type: string
+        sessionId:
+          type: string
+          description: Alias for id
+        agentId:
+          type: string
+        agentName:
+          type: string
+        title:
+          type: string
+        lastActivity:
+          type: string
+          format: date-time
+        messageCount:
+          type: integer
+        toolExecutionCount:
+          type: integer
+        hasErrors:
+          type: boolean
+        hasPendingApproval:
+          type: boolean
+        pausedAction:
+          type: object
+          nullable: true
+        preview:
+          type: string
+        status:
+          type: string
+          enum: [active, paused, completed]
+        sessionContext:
+          type: object
+
+    SearchResult:
+      type: object
+      required: [id, sessionId, agentId, title, snippet, lastActivity, score]
+      properties:
+        id:
+          type: string
         sessionId:
           type: string
         agentId:
           type: string
         title:
           type: string
-        lastMessageAt:
+        snippet:
+          type: string
+        lastActivity:
           type: string
           format: date-time
-        messageCount:
-          type: integer
-        preview:
-          type: string
+        score:
+          type: number
 
     Conversation:
       type: object
-      required: [sessionId, agentId, messages]
+      required: [id, agentId, messages]
       properties:
+        id:
+          type: string
         sessionId:
           type: string
+          description: Alias for id
         agentId:
+          type: string
+        agentName:
+          type: string
+        sessionPath:
           type: string
         title:
           type: string
@@ -2817,12 +3006,37 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Message'
+        toolExecutions:
+          type: array
+          items:
+            type: object
+        startTime:
+          type: string
+          format: date-time
+        lastActivity:
+          type: string
+          format: date-time
         createdAt:
           type: string
           format: date-time
         updatedAt:
           type: string
           format: date-time
+        pausedAction:
+          type: object
+          nullable: true
+        sessionContext:
+          type: object
+        liveStreamSnapshots:
+          type: object
+        followUpSuggestions:
+          type: array
+          items:
+            type: string
+        bugs:
+          type: array
+          items:
+            type: object
 
     Message:
       type: object

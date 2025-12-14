@@ -1127,6 +1127,8 @@ export function createSystemRouter(
       const systemSettings = await systemSettingsService.getSettings();
 
       const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
+      const actionableNotifications =
+        await systemSettingsService.isActionableNotificationsEnabled();
 
       res.json({
         success: true,
@@ -1134,6 +1136,7 @@ export function createSystemRouter(
           providerSettings: systemSettings.providerSettings ?? {},
           enableAnywhereAccess: systemSettings.enableAnywhereAccess ?? false,
           requireTwoFactor: twoFactorRequired,
+          enableActionableNotifications: actionableNotifications,
         },
       });
     } catch (error: any) {
@@ -1205,10 +1208,12 @@ export function createSystemRouter(
   const updateAnywhereAccessHandler = createTypedHandler<'/system/settings/anywhere-access', 'put'>(
     async (req, res) => {
       try {
-        const { enableAnywhereAccess, requireTwoFactor } = req.body as {
-          enableAnywhereAccess: boolean;
-          requireTwoFactor?: boolean;
-        };
+        const { enableAnywhereAccess, requireTwoFactor, enableActionableNotifications } =
+          req.body as {
+            enableAnywhereAccess: boolean;
+            requireTwoFactor?: boolean;
+            enableActionableNotifications?: boolean;
+          };
 
         if (typeof enableAnywhereAccess !== 'boolean') {
           return res.status(400).json({
@@ -1221,6 +1226,16 @@ export function createSystemRouter(
           return res.status(400).json({
             success: false,
             error: 'Invalid requireTwoFactor. Must be a boolean when provided',
+          });
+        }
+
+        if (
+          enableActionableNotifications !== undefined &&
+          typeof enableActionableNotifications !== 'boolean'
+        ) {
+          return res.status(400).json({
+            success: false,
+            error: 'Invalid enableActionableNotifications. Must be a boolean when provided',
           });
         }
 
@@ -1263,6 +1278,7 @@ export function createSystemRouter(
           ...(requireTwoFactor !== undefined
             ? { requireAnywhereAccessTwoFactor: requireTwoFactor }
             : {}),
+          ...(enableActionableNotifications !== undefined ? { enableActionableNotifications } : {}),
         });
 
         const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
@@ -1278,6 +1294,8 @@ export function createSystemRouter(
         );
 
         const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
+        const actionableNotificationsEnabled =
+          await systemSettingsService.isActionableNotificationsEnabled();
         try {
           const remoteSessionService = container.resolve(RemoteSessionService);
           remoteSessionService.publishSummaryUpdate();
@@ -1294,6 +1312,7 @@ export function createSystemRouter(
           enableAnywhereAccess,
           publicUrl: result.publicUrl,
           requireTwoFactor: twoFactorRequired,
+          enableActionableNotifications: actionableNotificationsEnabled,
         });
       } catch (error: any) {
         console.error('❌ [SystemSettings] Failed to update anywhere access:', error);
@@ -2843,7 +2862,7 @@ export function createSystemRouter(
   });
 
   // Debug logging endpoint - allows renderer process to log to main.log
-  const debugLogHandler = (req: Request, res: Response): void => {
+  const debugLogHandler = async (req: Request, res: Response): Promise<void> => {
     const {
       message,
       data,

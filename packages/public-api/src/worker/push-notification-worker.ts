@@ -218,6 +218,9 @@ app.post('/relay', async c => {
       badge: request.badge,
       sound: request.sound || 'default',
       'mutable-content': 1,
+      // Category for actionable notifications (enables action buttons)
+      // Only set if category is provided in the request data
+      ...(request.data?.category ? { category: request.data.category } : {}),
     },
     // Custom data for the app
     ...request.data,

@@ -620,7 +620,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
     try {
       const query: SessionHistoryQuery = {
         agentId: req.query.agentId as string | undefined,
-        limit: req.query.limit ? parseInt(req.query.limit as string, 10) : 50,
+        limit: req.query.limit ?? 50,
         sortBy: 'lastActivity',
         sortOrder: 'desc',
         includeMessages: false, // Don't include full messages for summaries
@@ -872,7 +872,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
 
         res.json({
           success: true,
-          results,
+          results: results.map(r => ({
+            ...r,
+            id: r.sessionId,
+            lastActivity: r.lastActivity.toISOString(),
+          })),
           query,
           count: results.length,
         });
@@ -1348,7 +1352,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
         }
       })();
 
-      res.json({ success: true, wasRunning: killed, agentId: resolvedAgentId ?? null });
+      res.json({ success: true, wasRunning: killed, agentId: resolvedAgentId ?? undefined });
 
       setImmediate(async () => {
         await waitForExitPromise;

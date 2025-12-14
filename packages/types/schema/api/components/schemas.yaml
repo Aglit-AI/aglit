@@ -385,29 +385,75 @@ components:
     # Chat schemas
     ConversationSummary:
       type: object
-      required: [sessionId, agentId]
+      required: [id, agentId]
       properties:
+        id:
+          type: string
+        sessionId:
+          type: string
+          description: Alias for id
+        agentId:
+          type: string
+        agentName:
+          type: string
+        title:
+          type: string
+        lastActivity:
+          type: string
+          format: date-time
+        messageCount:
+          type: integer
+        toolExecutionCount:
+          type: integer
+        hasErrors:
+          type: boolean
+        hasPendingApproval:
+          type: boolean
+        pausedAction:
+          type: object
+          nullable: true
+        preview:
+          type: string
+        status:
+          type: string
+          enum: [active, paused, completed]
+        sessionContext:
+          type: object
+
+    SearchResult:
+      type: object
+      required: [id, sessionId, agentId, title, snippet, lastActivity, score]
+      properties:
+        id:
+          type: string
         sessionId:
           type: string
         agentId:
           type: string
         title:
           type: string
-        lastMessageAt:
+        snippet:
+          type: string
+        lastActivity:
           type: string
           format: date-time
-        messageCount:
-          type: integer
-        preview:
-          type: string
+        score:
+          type: number
 
     Conversation:
       type: object
-      required: [sessionId, agentId, messages]
+      required: [id, agentId, messages]
       properties:
+        id:
+          type: string
         sessionId:
           type: string
+          description: Alias for id
         agentId:
+          type: string
+        agentName:
+          type: string
+        sessionPath:
           type: string
         title:
           type: string
@@ -415,12 +461,37 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Message'
+        toolExecutions:
+          type: array
+          items:
+            type: object
+        startTime:
+          type: string
+          format: date-time
+        lastActivity:
+          type: string
+          format: date-time
         createdAt:
           type: string
           format: date-time
         updatedAt:
           type: string
           format: date-time
+        pausedAction:
+          type: object
+          nullable: true
+        sessionContext:
+          type: object
+        liveStreamSnapshots:
+          type: object
+        followUpSuggestions:
+          type: array
+          items:
+            type: string
+        bugs:
+          type: array
+          items:
+            type: object
 
     Message:
       type: object

@@ -83,6 +83,54 @@ if (Platform.OS !== 'web') {
       shouldSetBadge: false,
     }),
   });
+
+  // Set up notification categories for actionable notifications
+  // These enable action buttons on notifications when actionable mode is enabled in desktop settings
+  void Notifications.setNotificationCategoryAsync('tool_approval', [
+    {
+      identifier: 'approve',
+      buttonTitle: 'Approve',
+      options: {
+        opensAppToForeground: false,
+      },
+    },
+    {
+      identifier: 'approve_all',
+      buttonTitle: 'Approve All',
+      options: {
+        opensAppToForeground: false,
+      },
+    },
+    {
+      identifier: 'reject',
+      buttonTitle: 'Reject',
+      options: {
+        isDestructive: true,
+        opensAppToForeground: false,
+      },
+    },
+  ]);
+
+  void Notifications.setNotificationCategoryAsync('session_reply', [
+    {
+      identifier: 'reply',
+      buttonTitle: 'Reply',
+      options: {
+        opensAppToForeground: true,
+      },
+      textInput: {
+        submitButtonTitle: 'Send',
+        placeholder: 'Type your reply...',
+      },
+    },
+    {
+      identifier: 'view',
+      buttonTitle: 'View',
+      options: {
+        opensAppToForeground: true,
+      },
+    },
+  ]);
 }
 
 // API Configuration - loaded from environment variables with production defaults
@@ -842,7 +890,9 @@ export default function App(): JSX.Element {
   const [visionModelName, setVisionModelName] = useState<string>('');
   const [showVisionProviderDropdown, setShowVisionProviderDropdown] = useState(false);
   const [showVisionModelDropdown, setShowVisionModelDropdown] = useState(false);
-  const [providerModels, setProviderModels] = useState<Record<Provider, ProviderModelInfo[]>>({} as Record<Provider, ProviderModelInfo[]>);
+  const [providerModels, setProviderModels] = useState<Record<Provider, ProviderModelInfo[]>>(
+    {} as Record<Provider, ProviderModelInfo[]>
+  );
   const [providerSettingsLoading, setProviderSettingsLoading] = useState(false);
   const [providerSettingsError, setProviderSettingsError] = useState<string | null>(null);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
@@ -1007,7 +1057,8 @@ export default function App(): JSX.Element {
 
         // Build providerSettings with current state merged with updates
         const providerSettings = {
-          chatProvider: settings.chatProvider !== undefined ? settings.chatProvider : selectedProvider,
+          chatProvider:
+            settings.chatProvider !== undefined ? settings.chatProvider : selectedProvider,
           chatModel: settings.chatModel !== undefined ? settings.chatModel : modelName,
           visionProvider:
             settings.visionProvider !== undefined ? settings.visionProvider : visionProvider,
@@ -1181,18 +1232,126 @@ export default function App(): JSX.Element {
   useEffect(() => {
     if (Platform.OS === 'web') return;
 
-    // Handle notification tap (when app is in background/killed)
+    // Handle notification tap or action button press
     notificationResponseListenerRef.current = Notifications.addNotificationResponseReceivedListener(
-      response => {
+      async response => {
         console.log('[Notifications] Response received:', JSON.stringify(response, null, 2));
+
         // On iOS, custom APNs data is in trigger.payload, not content.data
         const trigger = response.notification.request.trigger as
-          | { payload?: { deepLink?: string } }
+          | {
+              payload?: {
+                deepLink?: string;
+                id?: string;
+                agentId?: string;
+                sessionId?: string;
+                type?: string;
+              };
+            }
           | undefined;
         const contentData = response.notification.request.content.data as
-          | { deepLink?: string }
+          | {
+              deepLink?: string;
+              id?: string;
+              agentId?: string;
+              sessionId?: string;
+              type?: string;
+            }
           | undefined;
-        const deepLink = trigger?.payload?.deepLink || contentData?.deepLink;
+
+        // Extract notification data
+        const notificationData = {
+          ...contentData,
+          ...trigger?.payload,
+        };
+        const deepLink = notificationData.deepLink;
+        const toolExecutionId = notificationData.id;
+        const agentId = notificationData.agentId;
+        const sessionId = notificationData.sessionId;
+        const notificationType = notificationData.type;
+
+        // Check if this was an action button press (vs just tapping notification)
+        const actionIdentifier = response.actionIdentifier;
+        const userText = (response as any).userText; // Text input from reply action
+
+        console.log('[Notifications] Action:', actionIdentifier, 'Text:', userText);
+
+        // Handle actionable notification button presses
+        if (
+          actionIdentifier &&
+          actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER &&
+          toolExecutionId &&
+          agentId
+        ) {
+          console.log(
+            `[Notifications] Actionable notification: ${actionIdentifier} for tool ${toolExecutionId}`
+          );
+
+          // Handle tool approval actions
+          if (
+            notificationType === 'tool_approval_required' &&
+            (actionIdentifier === 'approve' ||
+              actionIdentifier === 'approve_all' ||
+              actionIdentifier === 'reject')
+          ) {
+            try {
+              // Get the access token for authentication
+              const token = await SecureStore.getItemAsync('accessToken');
+              if (!token) {
+                console.warn('[Notifications] No access token for notification action');
+                return;
+              }
+
+              const action = actionIdentifier === 'reject' ? 'reject' : 'approve';
+              const approvalUrl = `${REMOTE_ACCESS_API_URL}/agents/${encodeURIComponent(agentId)}/tools/approval/${encodeURIComponent(toolExecutionId)}/${action}`;
+
+              console.log(`[Notifications] Calling approval API: ${approvalUrl}`);
+
+              const apiResponse = await fetch(approvalUrl, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({
+                  // For approve_all, we'll set a flag to auto-approve subsequent tools
+                  enableAutoApprove: actionIdentifier === 'approve_all',
+                }),
+              });
+
+              if (apiResponse.ok) {
+                console.log(`[Notifications] Tool ${action} successful for ${toolExecutionId}`);
+              } else {
+                const errorText = await apiResponse.text();
+                console.warn(
+                  `[Notifications] Tool ${action} failed: ${apiResponse.status} - ${errorText}`
+                );
+              }
+            } catch (error) {
+              console.warn('[Notifications] Failed to handle approval action:', error);
+            }
+            return; // Don't navigate for background actions
+          }
+
+          // Handle session reply action - navigate to the session with the reply text
+          // The reply text will be passed to the chat interface to continue the conversation
+          if (
+            notificationType === 'session_completed' &&
+            (actionIdentifier === 'reply' || actionIdentifier === 'view') &&
+            deepLink
+          ) {
+            console.log(
+              `[Notifications] Session action: ${actionIdentifier}, navigating to session`,
+              userText ? `with reply: "${userText}"` : ''
+            );
+            // For reply action, we could pass the text as a query param to pre-fill the input
+            // For now, just navigate to the session - the user can continue the conversation there
+            handleDeepLink(deepLink);
+            return;
+          }
+        }
+
+        // Default behavior: navigate to the session via deep link
         console.log('[Notifications] Extracted deepLink:', deepLink);
         if (deepLink) {
           console.log('[Notifications] Found deepLink, navigating:', deepLink);
@@ -1337,7 +1496,10 @@ export default function App(): JSX.Element {
                     </Text>
                   </View>
                 </View>
-                <TouchableOpacity style={styles.signOutButtonCompact} onPress={handleAccountSignOut}>
+                <TouchableOpacity
+                  style={styles.signOutButtonCompact}
+                  onPress={handleAccountSignOut}
+                >
                   <LogOut size={16} color="#f87171" strokeWidth={2.2} />
                 </TouchableOpacity>
               </View>
@@ -1427,7 +1589,9 @@ export default function App(): JSX.Element {
                       (providerSettingsLoading || !selectedProvider) && styles.providerDisabled,
                     ]}
                     onPress={() =>
-                      !providerSettingsLoading && selectedProvider && setShowModelDropdown(!showModelDropdown)
+                      !providerSettingsLoading &&
+                      selectedProvider &&
+                      setShowModelDropdown(!showModelDropdown)
                     }
                     disabled={providerSettingsLoading || !selectedProvider}
                   >
@@ -1485,9 +1649,7 @@ export default function App(): JSX.Element {
                         />
                       )}
                       <Text style={styles.providerDropdownText}>
-                        {visionProvider
-                          ? providerDisplayLabel(visionProvider)
-                          : 'Select provider'}
+                        {visionProvider ? providerDisplayLabel(visionProvider) : 'Select provider'}
                       </Text>
                     </View>
                     <ChevronDown
