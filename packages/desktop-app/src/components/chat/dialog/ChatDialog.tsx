@@ -3968,6 +3968,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 overlay: approvalPreview.overlay,
                 streamLabel: approvalPreview.streamLabel,
                 streamIcon: approvalPreview.streamIcon,
+                streamId: approvalPreview.streamId,
               }
             : null
         }
@@ -4117,6 +4118,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             }}
             liveStreams={liveStreams}
             resolveStreamById={timelineStreamResolver ?? undefined}
+            resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
           />
         )}
         {rejectReasonDialog}
@@ -4225,6 +4227,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }}
           liveStreams={liveStreams}
           resolveStreamById={timelineStreamResolver ?? undefined}
+          resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
         />
       )}
       {rejectReasonDialog}

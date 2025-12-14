@@ -22,6 +22,8 @@ interface ToolDetailDialogProps {
     overlay: { xPercent: number; yPercent: number } | null;
     streamLabel: string | null;
     streamIcon: string | null;
+    /** Stream ID - allows resolving frames from the stream when frameSrc is not available */
+    streamId?: string | null;
   } | null;
   /** Approval handlers */
   onApprove?: () => void;
@@ -145,10 +147,11 @@ function ToolDetailDialogComponent({
   const toolDisplayName = execution?.displayName || pendingApproval?.tool?.displayName || toolName;
   const headerTitle = toolReason || (isApprovalMode ? 'Tool Approval Required' : toolDisplayName);
 
-  // Extract frame from execution metadata (fallback when no live stream preview)
-  // Check multiple locations: result._meta, execution._meta, pendingApproval metadata, and direct path keys
-  const executionFrame = useMemo(() => {
-    // Check result._meta first
+  // Extract before/after frames from execution metadata
+  // beforeFrame: state before tool executed (for Request tab)
+  // afterFrame: state after tool executed (for Response tab)
+  const { beforeFrame, afterFrame } = useMemo(() => {
+    // Check result._meta first (where tool execution interceptor stores frames)
     const resultMeta = execution?.result?._meta as Record<string, any> | undefined;
     // Also check execution-level _meta
     const execMeta = (execution as Record<string, any> | undefined)?._meta as Record<string, any> | undefined;
@@ -162,44 +165,72 @@ function ToolDetailDialogComponent({
     const pendingMeta = (pendingApproval as Record<string, any> | undefined)?._meta as Record<string, any> | undefined;
     const pendingMetadata = (pendingApproval as Record<string, any> | undefined)?.metadata as Record<string, any> | undefined;
 
-    // Frame object keys to check
-    const frameKeys = ['latestFrame', 'afterFrame', 'frame', 'visualFrame', 'beforeFrame', 'windowFrame'] as const;
-    // Path keys to check
-    const pathKeys = ['latestFramePath', 'framePath', 'screenshotPath', 'thumbnailPath', 'sessionAssetUri', 'snapshotPath'] as const;
+    let before: { path: string; timestamp?: number } | null = null;
+    let after: { path: string; timestamp?: number } | null = null;
 
-    // Check all metadata sources (including pending approval sources)
+    // Check all metadata sources for before/after frames
     for (const meta of [resultMeta, execMeta, execMetadata, approvalMeta, approvalMetadata, pendingMeta, pendingMetadata]) {
       if (!meta) continue;
 
-      // Check frame object keys
-      for (const key of frameKeys) {
-        const frame = meta[key];
-        if (frame?.path) return frame;
+      // Look for explicit beforeFrame
+      if (!before && meta.beforeFrame?.path) {
+        before = meta.beforeFrame;
       }
 
-      // Check path keys
-      for (const key of pathKeys) {
-        const path = meta[key];
-        if (typeof path === 'string' && path.trim()) {
-          return { path: path.trim(), timestamp: meta.timestamp ?? Date.now() };
+      // Look for explicit afterFrame or latestFrame (which is the after frame)
+      if (!after) {
+        if (meta.afterFrame?.path) {
+          after = meta.afterFrame;
+        } else if (meta.latestFrame?.path) {
+          after = meta.latestFrame;
+        } else if (meta.frame?.path) {
+          after = meta.frame;
+        } else if (meta.visualFrame?.path) {
+          after = meta.visualFrame;
+        }
+      }
+
+      // Check path keys as fallback for after frame
+      if (!after) {
+        const pathKeys = ['latestFramePath', 'framePath', 'screenshotPath', 'thumbnailPath', 'sessionAssetUri', 'snapshotPath'] as const;
+        for (const key of pathKeys) {
+          const path = meta[key];
+          if (typeof path === 'string' && path.trim()) {
+            after = { path: path.trim(), timestamp: meta.timestamp ?? Date.now() };
+            break;
+          }
         }
       }
     }
 
-    return null;
+    return { beforeFrame: before, afterFrame: after };
   }, [execution, pendingApproval]);
 
-  // Check if stream preview is available (either from live stream or execution frame)
-  const hasStreamPreview = Boolean(streamPreview?.frameSrc || executionFrame?.path);
+  // Check if stream preview is available
+  const hasStreamPreview = Boolean(
+    streamPreview?.frameSrc ||
+    streamPreview?.streamId ||
+    beforeFrame?.path ||
+    afterFrame?.path
+  );
 
-  // Get the effective frame source for stream view (resolve asset URL for execution frames)
-  const effectiveFrameSrc = useMemo(() => {
+  // Get frame source for Request tab (before frame) - fallback to stream preview
+  const beforeFrameSrc = useMemo(() => {
+    if (beforeFrame?.path) {
+      return resolveAssetUrl ? resolveAssetUrl(beforeFrame.path) : beforeFrame.path;
+    }
+    // For pending approvals, the stream preview shows current state (effectively "before")
     if (streamPreview?.frameSrc) return streamPreview.frameSrc;
-    if (executionFrame?.path) {
-      return resolveAssetUrl ? resolveAssetUrl(executionFrame.path) : executionFrame.path;
+    return null;
+  }, [beforeFrame?.path, streamPreview?.frameSrc, resolveAssetUrl]);
+
+  // Get frame source for Response tab (after frame)
+  const afterFrameSrc = useMemo(() => {
+    if (afterFrame?.path) {
+      return resolveAssetUrl ? resolveAssetUrl(afterFrame.path) : afterFrame.path;
     }
     return null;
-  }, [streamPreview?.frameSrc, executionFrame?.path, resolveAssetUrl]);
+  }, [afterFrame?.path, resolveAssetUrl]);
 
   // Determine if we have a formatted view available
   const showFormattedRequest = execution ? hasFormattedView(execution) : false;
@@ -403,13 +434,16 @@ function ToolDetailDialogComponent({
           {/* Request Tab */}
           {activeTab === 'request' && (
             <div>
-              {viewMode === 'stream' && hasStreamPreview && effectiveFrameSrc ? (
+              {viewMode === 'stream' && hasStreamPreview ? (
                 <ToolLiveStreamPreview
-                  frameSrc={effectiveFrameSrc}
+                  frameSrc={beforeFrameSrc}
                   overlay={streamPreview?.overlay ?? null}
-                  streamLabel={streamPreview?.streamLabel ?? undefined}
+                  streamLabel={streamPreview?.streamLabel ? `${streamPreview.streamLabel} (Before)` : 'Before'}
                   streamIcon={streamPreview?.streamIcon ?? undefined}
-                  emptyLabel={null}
+                  streamId={streamPreview?.streamId}
+                  resolveStreamById={resolveStreamById}
+                  resolveAssetUrl={resolveAssetUrl}
+                  emptyLabel="Before frame will appear after tool executes"
                   hideHeader
                 />
               ) : viewMode === 'curl' ? (
@@ -445,13 +479,16 @@ function ToolDetailDialogComponent({
                 ? 'border-red-500/40 bg-red-500/15'
                 : 'border-slate-700/60 bg-slate-900/60'
             } p-3`}>
-              {viewMode === 'stream' && hasStreamPreview && effectiveFrameSrc ? (
+              {viewMode === 'stream' && hasStreamPreview ? (
                 <ToolLiveStreamPreview
-                  frameSrc={effectiveFrameSrc}
+                  frameSrc={afterFrameSrc}
                   overlay={streamPreview?.overlay ?? null}
-                  streamLabel={streamPreview?.streamLabel ?? undefined}
+                  streamLabel={streamPreview?.streamLabel ? `${streamPreview.streamLabel} (After)` : 'After'}
                   streamIcon={streamPreview?.streamIcon ?? undefined}
-                  emptyLabel={null}
+                  streamId={streamPreview?.streamId}
+                  resolveStreamById={resolveStreamById}
+                  resolveAssetUrl={resolveAssetUrl}
+                  emptyLabel="After frame not available"
                   hideHeader
                 />
               ) : viewMode === 'curl' ? (

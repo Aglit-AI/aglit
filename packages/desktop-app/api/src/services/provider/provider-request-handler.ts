@@ -13,7 +13,8 @@ import { stripAnsi } from './support/ansi-service';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
-import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-service';
+import { buildSystemPromptWithAssets, type OpenAppInfo } from '../agent/agent-system-prompt-service';
+import type { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import type { ToolApprovalService } from '../agent/tool-approval-service';
 import type { ApiKeyService } from '../auth/api-key-service';
 import { ChatContextBuilder } from '../chat/chat-context-builder';
@@ -71,6 +72,7 @@ export interface ProviderRequestHandlerDependencies {
   liveStreamEventStore: LiveStreamEventStore;
   sessionTodoService: SessionTodoService;
   systemSettingsService?: SystemSettingsService;
+  desktopAppProfileService?: DesktopAppProfileService;
 }
 
 export const createProviderRequestHandler = (deps: ProviderRequestHandlerDependencies) => {
@@ -85,7 +87,67 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     sessionTodoService,
     systemSettingsService,
     toolsProviderService,
+    desktopService,
+    desktopAppProfileService,
   } = deps;
+
+  /**
+   * Get open applications filtered by the agent's security profile.
+   * Only returns apps that the agent is allowed to access.
+   */
+  const getFilteredOpenApps = async (agentId: string): Promise<OpenAppInfo[]> => {
+    if (!desktopService || !desktopAppProfileService) {
+      return [];
+    }
+
+    try {
+      // Get the agent's security profile to determine allowed apps
+      const agent = await agentManagementService.getAgent(agentId).catch(() => null);
+      const profileId = agent?.securityConfig?.desktopAppProfileId;
+      const allowedAppIds = await desktopAppProfileService.getAllowedAppIds(profileId);
+
+      // If no allowed apps or empty list, return empty
+      if (!allowedAppIds || allowedAppIds.length === 0) {
+        return [];
+      }
+
+      // Check if wildcard access is granted
+      const hasWildcard = allowedAppIds.some(id => id === '*');
+
+      // Get all open windows
+      const windows = await desktopService.getWindows();
+      if (!windows || windows.length === 0) {
+        return [];
+      }
+
+      // Filter windows by allowed app IDs
+      const filteredApps: OpenAppInfo[] = [];
+      for (const win of windows) {
+        const appId = win.appId;
+        if (!appId) continue;
+
+        // Check if this app is allowed
+        const normalizedAppId = appId.toLowerCase();
+        const isAllowed = hasWildcard || allowedAppIds.some(
+          allowed => allowed.toLowerCase() === normalizedAppId
+        );
+
+        if (isAllowed) {
+          filteredApps.push({
+            appId,
+            appName: win.ownerName || appId,
+            windowId: win.id,
+            windowTitle: win.title,
+          });
+        }
+      }
+
+      return filteredApps;
+    } catch (error) {
+      console.warn('⚠️ [ProviderRequestHandler] Failed to get filtered open apps:', error);
+      return [];
+    }
+  };
 
   const chatContextBuilder = new ChatContextBuilder(toolsProviderService);
 
@@ -569,8 +631,25 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
+      // Fetch current todos for the session (only todo-type items, not queued messages)
+      let currentTodos: Awaited<ReturnType<typeof sessionTodoService.list>> | null = null;
+      try {
+        const allItems = await sessionTodoService.list(agentId, actualSessionId);
+        // Filter to only include todo-type items (not queued messages)
+        currentTodos = allItems.filter(item => item.type === 'todo');
+      } catch (error) {
+        verboseLog('⚠️ [ProviderRequestHandler] Failed to fetch current todos:', error);
+      }
+
+      // Fetch open applications filtered by security profile
+      const openApps = await getFilteredOpenApps(agentId);
+
       let systemPromptForSession = agentConfig
-        ? buildSystemPromptWithAssets(agentConfig, memoryText)
+        ? buildSystemPromptWithAssets(agentConfig, {
+            memories: memoryText,
+            currentTodos,
+            openApps: openApps.length > 0 ? openApps : null,
+          })
         : undefined;
       // systemPromptForSession = chatContextBuilder.appendToolCatalog(
       //   systemPromptForSession,
