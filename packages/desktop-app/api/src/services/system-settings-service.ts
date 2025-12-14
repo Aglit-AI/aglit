@@ -18,6 +18,18 @@ export interface SystemSettings {
   providerSettings?: ProviderModelSettings;
   enableAnywhereAccess?: boolean;
   requireAnywhereAccessTwoFactor?: boolean;
+  /**
+   * When enabled, push notifications include full details (tool names, reasons, session content)
+   * and action buttons (Approve/Reject).
+   *
+   * ⚠️ PRIVACY WARNING: Actionable notifications are NOT end-to-end encrypted.
+   * Content passes through Apple (APNs) or Google (FCM) servers unencrypted,
+   * meaning Apple/Google can read the notification content.
+   *
+   * Default: false (for maximum privacy - notifications only show generic messages like
+   * "An agent needs your attention" without revealing what the agent is doing)
+   */
+  enableActionableNotifications?: boolean;
   runInVirtualMachine?: boolean;
   vmExecutionConfig?: VmExecutionConfig | null;
   updatedAt?: string;
@@ -43,7 +55,8 @@ export class SystemSettingsService {
       return;
     }
 
-    this.settings = (await this.storageManager.get<SystemSettings>('systemSettings', 'settings')) || {};
+    this.settings =
+      (await this.storageManager.get<SystemSettings>('systemSettings', 'settings')) || {};
 
     this.initialized = true;
   }
@@ -133,6 +146,15 @@ export class SystemSettingsService {
     return setting !== false;
   }
 
+  /**
+   * Check if actionable notifications are enabled (with full details and action buttons).
+   * Default: false (for privacy - notifications only show generic messages)
+   */
+  async isActionableNotificationsEnabled(): Promise<boolean> {
+    const setting = await this.getSetting<boolean>('enableActionableNotifications');
+    return setting === true;
+  }
+
   private sanitizeUpdates(updates: Partial<SystemSettings>): Partial<SystemSettings> {
     const result: Partial<SystemSettings> = { ...updates };
 
@@ -170,6 +192,14 @@ export class SystemSettingsService {
         result.requireAnywhereAccessTwoFactor = result.requireAnywhereAccessTwoFactor !== false;
       } else {
         result.requireAnywhereAccessTwoFactor = undefined;
+      }
+    }
+
+    if ('enableActionableNotifications' in result) {
+      if (typeof result.enableActionableNotifications === 'boolean') {
+        result.enableActionableNotifications = result.enableActionableNotifications === true;
+      } else {
+        result.enableActionableNotifications = undefined;
       }
     }
 

@@ -30,6 +30,9 @@
                       $ref: '#/components/schemas/ConversationSummary'
                   totalCount:
                     type: integer
+                  lastScanTime:
+                    type: string
+                    format: date-time
 
   /chats/search:
     get:
@@ -61,7 +64,7 @@
                   results:
                     type: array
                     items:
-                      $ref: '#/components/schemas/ConversationSummary'
+                      $ref: '#/components/schemas/SearchResult'
                   query:
                     type: string
                   count:

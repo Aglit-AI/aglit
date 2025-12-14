@@ -1458,7 +1458,8 @@ export class AgentManagementService {
     }
 
     const providerValue =
-      typeof agent.providerSettings?.chatProvider === 'string' && agent.providerSettings.chatProvider.length > 0
+      typeof agent.providerSettings?.chatProvider === 'string' &&
+      agent.providerSettings.chatProvider.length > 0
         ? agent.providerSettings.chatProvider
         : undefined;
 
@@ -2153,14 +2154,11 @@ export class AgentManagementService {
       tool = await toolsProviderService.findTool(toolName);
 
       if (!tool) {
-        console.warn(
-          `[AgentManagementService] Tool not found: ${toolName} (agent=${agentId})`,
-          {
-            args: safeStringifyForToolLog(args),
-            meta: safeStringifyForToolLog(_meta),
-            params: safeStringifyForToolLog(req.body?.params),
-          }
-        );
+        console.warn(`[AgentManagementService] Tool not found: ${toolName} (agent=${agentId})`, {
+          args: safeStringifyForToolLog(args),
+          meta: safeStringifyForToolLog(_meta),
+          params: safeStringifyForToolLog(req.body?.params),
+        });
         const errorResponse = {
           jsonrpc: '2.0',
           id: req.body.id || null,
@@ -2249,7 +2247,12 @@ export class AgentManagementService {
       }
 
       if (requestSessionId && sessionPath) {
-        await this.ensureSessionArtifactsForTool(agentConfig, agentId, requestSessionId, sessionPath);
+        await this.ensureSessionArtifactsForTool(
+          agentConfig,
+          agentId,
+          requestSessionId,
+          sessionPath
+        );
       }
 
       const effectiveContext =
@@ -2675,7 +2678,7 @@ export class AgentManagementService {
             systemVisionModel =
               typeof settings.providerSettings?.visionModel === 'string' ||
               settings.providerSettings?.visionModel === null
-                ? settings.providerSettings?.visionModel ?? undefined
+                ? (settings.providerSettings?.visionModel ?? undefined)
                 : undefined;
           } catch {
             systemVisionProvider = undefined;
@@ -2973,9 +2976,7 @@ export class AgentManagementService {
         try {
           const manager =
             this.sessionManager ??
-            (container.isRegistered(SessionManager)
-              ? container.resolve(SessionManager)
-              : null);
+            (container.isRegistered(SessionManager) ? container.resolve(SessionManager) : null);
           if (manager) {
             ensuredPath = await manager.initializeSession({
               agentId,
@@ -3885,6 +3886,19 @@ export class AgentManagementService {
       return;
     }
 
+    // Check if actionable notifications are enabled
+    let actionable = false;
+    if (this.systemSettingsService) {
+      try {
+        actionable = await this.systemSettingsService.isActionableNotificationsEnabled();
+      } catch (error) {
+        console.warn(
+          '⚠️ [AgentManagementService] Failed to check actionable notifications setting:',
+          error
+        );
+      }
+    }
+
     try {
       const results = await this.pushNotificationService.sendSessionCompletedNotification(
         accessToken,
@@ -3892,14 +3906,15 @@ export class AgentManagementService {
         agentName,
         sessionId,
         finalMessage,
-        initialUserMessage
+        initialUserMessage,
+        actionable
       );
 
       console.log(`🔔 [AgentManagementService] Push notification results:`, results);
       const successCount = results.filter(r => r.success).length;
       if (successCount > 0) {
         console.log(
-          `🔔 [AgentManagementService] Sent session completed push notification to ${successCount} device(s)`
+          `🔔 [AgentManagementService] Sent session completed push notification to ${successCount} device(s) (actionable=${actionable})`
         );
       } else if (results.length === 0) {
         console.log('🔔 [AgentManagementService] No devices registered for push notifications');
@@ -3918,7 +3933,8 @@ export class AgentManagementService {
     sessionId: string,
     toolExecutionId: string,
     toolName: string,
-    toolReason?: string
+    toolReason?: string,
+    toolArgs?: string
   ): Promise<void> {
     if (!this.pushNotificationService) {
       verboseLog('🔔 [AgentManagementService] Push notification service not available');
@@ -3932,6 +3948,19 @@ export class AgentManagementService {
       return;
     }
 
+    // Check if actionable notifications are enabled
+    let actionable = false;
+    if (this.systemSettingsService) {
+      try {
+        actionable = await this.systemSettingsService.isActionableNotificationsEnabled();
+      } catch (error) {
+        console.warn(
+          '⚠️ [AgentManagementService] Failed to check actionable notifications setting:',
+          error
+        );
+      }
+    }
+
     try {
       const results = await this.pushNotificationService.sendToolApprovalNotification(
         accessToken,
@@ -3940,13 +3969,15 @@ export class AgentManagementService {
         sessionId,
         toolExecutionId,
         toolName,
-        toolReason
+        toolReason,
+        toolArgs,
+        actionable
       );
 
       const successCount = results.filter(r => r.success).length;
       if (successCount > 0) {
         console.log(
-          `🔔 [AgentManagementService] Sent tool approval push notification to ${successCount} device(s)`
+          `🔔 [AgentManagementService] Sent tool approval push notification to ${successCount} device(s) (actionable=${actionable})`
         );
       } else if (results.length === 0) {
         verboseLog('🔔 [AgentManagementService] No devices registered for push notifications');

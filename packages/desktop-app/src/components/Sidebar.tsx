@@ -54,8 +54,8 @@ import { useWhyDidYouUpdate } from '../utils/useWhyDidYouUpdate';
 import { Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
-import { ChatDialog } from './chat/dialog/ChatDialog';
 import { stripPastedTags } from './chat/PastedContentInput';
+import { ChatDialog } from './chat/dialog/ChatDialog';
 import { SidebarCollapsibleSection } from './sidebar/SidebarCollapsibleSection';
 import { type SidebarIcon, SidebarNavButton } from './sidebar/SidebarNavButton';
 
@@ -135,9 +135,7 @@ export function Sidebar({
       }
     } catch (error: any) {
       const message =
-        typeof error?.message === 'string'
-          ? error.message
-          : 'Failed to load bug reports';
+        typeof error?.message === 'string' ? error.message : 'Failed to load bug reports';
       setSystemBugError(message);
     } finally {
       setSystemBugLoading(false);
@@ -169,6 +167,7 @@ export function Sidebar({
   const [savedModel, setSavedModel] = React.useState<string | null>(null);
   const [builderAccessEnabled, setBuilderAccessEnabled] = React.useState(false);
   const [builderAccessTwoFactorEnabled, setBuilderAccessTwoFactorEnabled] = React.useState(true);
+  const [actionableNotificationsEnabled, setActionableNotificationsEnabled] = React.useState(false);
   const [isSavingBuilderAccess, setIsSavingBuilderAccess] = React.useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = React.useState(false);
   const formatBugTimestamp = (value?: string | null): string => {
@@ -563,6 +562,7 @@ export function Sidebar({
             chatModel?: string | null;
             enableAnywhereAccess?: boolean;
             requireTwoFactor?: boolean;
+            enableActionableNotifications?: boolean;
           };
         }>({
           method: 'GET',
@@ -593,6 +593,10 @@ export function Sidebar({
             setBuilderAccessTwoFactorEnabled(response.settings.requireTwoFactor);
           } else {
             setBuilderAccessTwoFactorEnabled(true);
+          }
+
+          if (typeof response.settings.enableActionableNotifications === 'boolean') {
+            setActionableNotificationsEnabled(response.settings.enableActionableNotifications);
           }
         }
       } catch (error) {
@@ -707,6 +711,40 @@ export function Sidebar({
     } catch (error: any) {
       console.error('❌ Failed to update anywhere access 2FA:', error);
       alert(error.message || 'Failed to update two-factor requirement');
+    } finally {
+      setIsSavingBuilderAccess(false);
+    }
+  };
+
+  const handleActionableNotificationsToggle = async (enabled: boolean) => {
+    if (!builderAccessEnabled) {
+      setActionableNotificationsEnabled(enabled);
+      return;
+    }
+
+    setIsSavingBuilderAccess(true);
+    try {
+      const response = await api.call<{
+        success: boolean;
+        enableActionableNotifications?: boolean;
+      }>({
+        method: 'PUT',
+        path: '/system/settings/anywhere-access',
+        body: {
+          enableAnywhereAccess: builderAccessEnabled,
+          requireTwoFactor: builderAccessTwoFactorEnabled,
+          enableActionableNotifications: enabled,
+        },
+      });
+
+      if (typeof response?.enableActionableNotifications === 'boolean') {
+        setActionableNotificationsEnabled(response.enableActionableNotifications);
+      } else {
+        setActionableNotificationsEnabled(enabled);
+      }
+    } catch (error: any) {
+      console.error('❌ Failed to update actionable notifications:', error);
+      alert(error.message || 'Failed to update actionable notifications');
     } finally {
       setIsSavingBuilderAccess(false);
     }
@@ -1224,13 +1262,19 @@ export function Sidebar({
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium text-slate-100">Anywhere Access</p>
-                        <p className="text-[11px] text-slate-400 ">Web & mobile access to control and manage your agents with 2FA support and end to end encryption.</p>
+                        <p className="text-[11px] text-slate-400 ">
+                          Web & mobile access to control and manage your agents with 2FA support and
+                          end to end encryption.
+                        </p>
                       </div>
                     </div>
                     {user ? (
                       <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs text-slate-400">Enabled</span>
+                        <div
+                          className="flex items-center justify-between"
+                          title="Enable remote access to your desktop app from web and mobile devices. All communication is encrypted end-to-end."
+                        >
+                          <span className="text-xs text-slate-400 cursor-help">Enabled</span>
                           <button
                             type="button"
                             onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
@@ -1245,28 +1289,50 @@ export function Sidebar({
                             />
                           </button>
                         </div>
-                        {(
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs text-slate-400">2FA Required</span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleAnywhereTwoFactorToggle(!builderAccessTwoFactorEnabled)
-                              }
-                              disabled={isSavingBuilderAccess}
-                              className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
-                                ${builderAccessTwoFactorEnabled ? 'bg-sky-500' : 'bg-slate-600/50'} disabled:cursor-not-allowed disabled:opacity-60`}
-                            >
-                              <span
-                                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                                  builderAccessTwoFactorEnabled
-                                    ? 'translate-x-4'
-                                    : 'translate-x-0.5'
-                                }`}
-                              />
-                            </button>
-                          </div>
-                        )}
+                        <div
+                          className="flex items-center justify-between"
+                          title="Require two-factor authentication (2FA) for each new remote session. A 6-digit code will be shown on your desktop that must be entered on the mobile/web app."
+                        >
+                          <span className="text-xs text-slate-400 cursor-help">2FA Required</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleAnywhereTwoFactorToggle(!builderAccessTwoFactorEnabled)
+                            }
+                            disabled={isSavingBuilderAccess}
+                            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
+                              ${builderAccessTwoFactorEnabled ? 'bg-sky-500' : 'bg-slate-600/50'} disabled:cursor-not-allowed disabled:opacity-60`}
+                          >
+                            <span
+                              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                                builderAccessTwoFactorEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                              }`}
+                            />
+                          </button>
+                        </div>
+                        <div
+                          className="flex items-center justify-between"
+                          title="⚠️ PRIVACY WARNING: When enabled, notifications include full details (tool names, reasons, session content) and action buttons. This content passes through Apple (APNs) or Google (FCM) servers UNENCRYPTED - meaning Apple/Google CAN READ your notification content. Disable for maximum privacy (notifications will only say 'An agent needs your attention')."
+                        >
+                          <span className="text-xs text-slate-400 cursor-help">
+                            Actionable Notifications
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleActionableNotificationsToggle(!actionableNotificationsEnabled)
+                            }
+                            disabled={isSavingBuilderAccess}
+                            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
+                              ${actionableNotificationsEnabled ? 'bg-sky-500' : 'bg-slate-600/50'} disabled:cursor-not-allowed disabled:opacity-60`}
+                          >
+                            <span
+                              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                                actionableNotificationsEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                              }`}
+                            />
+                          </button>
+                        </div>
                       </div>
                     ) : (
                       <p className="text-[11px] text-slate-500">Sign in required</p>
@@ -1435,9 +1501,7 @@ export function Sidebar({
                       <div className="w-8 h-8 rounded-lg bg-white/90 p-1 flex items-center justify-center">
                         {chatProvider ? (
                           <img
-                            src={getAssetPath(
-                              getProviderLogoFile(chatProvider as Provider)
-                            )}
+                            src={getAssetPath(getProviderLogoFile(chatProvider as Provider))}
                             alt={chatProvider}
                             className="w-full h-full object-contain"
                           />
@@ -1469,9 +1533,7 @@ export function Sidebar({
                       <div className="w-8 h-8 rounded-lg bg-white/90 p-1 flex items-center justify-center">
                         {providerSetupStatus?.visionProviderConfigured && visionProvider ? (
                           <img
-                            src={getAssetPath(
-                              getProviderLogoFile(visionProvider as Provider)
-                            )}
+                            src={getAssetPath(getProviderLogoFile(visionProvider as Provider))}
                             alt={visionProvider}
                             className="w-full h-full object-contain"
                           />
@@ -1542,7 +1604,9 @@ export function Sidebar({
                               : handleCheckForUpdates
                           }
                           disabled={
-                            isCheckingUpdates || updateStatus.isChecking || updateStatus.isDownloading
+                            isCheckingUpdates ||
+                            updateStatus.isChecking ||
+                            updateStatus.isDownloading
                           }
                           className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-50"
                         >
@@ -1622,9 +1686,7 @@ export function Sidebar({
                 Stacktraces sourced from ~/Library/Logs/@aglit-ai/desktop-app/main.log and
                 mcp-stdio.log.
               </p>
-              {apiHint && (
-                <p className="mt-2 text-xs text-emerald-300">{apiHint}</p>
-              )}
+              {apiHint && <p className="mt-2 text-xs text-emerald-300">{apiHint}</p>}
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -1701,7 +1763,9 @@ export function Sidebar({
                                 : 'bg-sky-500/15 text-sky-200'
                             }`}
                           >
-                            {report.source === 'user-submitted' ? 'User submitted' : 'Agent finalize'}
+                            {report.source === 'user-submitted'
+                              ? 'User submitted'
+                              : 'Agent finalize'}
                           </span>
                         </div>
                         <p className="text-xs text-slate-400 whitespace-pre-wrap">

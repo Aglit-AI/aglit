@@ -323,6 +323,11 @@ const validateSessionForRequest = async (
   const clientIp = getClientIpAddress(req as Request);
 
   if (!remoteUserEmail || !token) {
+    console.log(`🔐 [2FA] validateSessionForRequest: missing credentials`, {
+      hasEmail: !!remoteUserEmail,
+      hasToken: !!token,
+      tokenSource: source,
+    });
     return {
       session: null,
       reason: token ? 'invalid_session' : 'missing_session',
@@ -337,6 +342,14 @@ const validateSessionForRequest = async (
     userAgent: req.get('user-agent') ?? undefined,
     ipAddress: clientIp,
   });
+
+  if (!session) {
+    console.log(`🔐 [2FA] validateSessionForRequest: session validation failed`, {
+      reason,
+      tokenSource: source,
+      tokenPrefix: token.slice(0, 8),
+    });
+  }
 
   return {
     session,
@@ -362,6 +375,7 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
     }
 
     if (!remoteReq.remoteUser?.email) {
+      console.log(`🔐 [2FA] Rejecting request - no remoteUser email (path=${req.path})`);
       return response.status(401).json({
         authenticated: false,
         requiresTwoFactor: true,
@@ -374,6 +388,14 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       remoteReq,
       remoteSessionService
     );
+
+    console.log(`🔐 [2FA] Session validation result (path=${req.path}, method=${req.method}):`, {
+      hasSession: !!session,
+      sessionId: session?.sessionId?.slice(0, 8) ?? null,
+      reason,
+      tokenSource: source,
+      hasToken: !!token,
+    });
 
     if (session) {
       remoteReq.remoteSession = session;
@@ -869,6 +891,15 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           remoteSessionService
         );
 
+        console.log(`🔐 [2FA] GET /chats/auth validation:`, {
+          hasSession: !!session,
+          sessionId: session?.sessionId?.slice(0, 8) ?? null,
+          reason,
+          tokenSource: source,
+          hasToken: !!token,
+          userEmail: remoteReq.remoteUser.email,
+        });
+
         if (session) {
           remoteReq.remoteSession = session;
           const serverPublicKey = await remoteSessionService.getServerEncryptionPublicKey(
@@ -885,6 +916,9 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             RemoteAccessChatPageService.setRemoteSessionCookie(response, token, host);
           }
 
+          console.log(
+            `🔐 [2FA] GET /chats/auth: authenticated=true, sessionId=${session.sessionId.slice(0, 8)}`
+          );
           return response.json({
             authenticated: true,
             requiresTwoFactor: false,
@@ -903,6 +937,9 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         );
         const clientIp = getClientIpAddress(req as Request);
 
+        console.log(
+          `🔐 [2FA] GET /chats/auth: creating challenge (reason=${reason}, forceReset=${forceChallengeReset})`
+        );
         const pendingChallenge = await remoteSessionService.ensurePendingChallenge(
           {
             userEmail: remoteReq.remoteUser.email,

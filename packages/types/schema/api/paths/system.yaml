@@ -77,7 +77,20 @@
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SystemSettings'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  settings:
+                    type: object
+                    properties:
+                      providerSettings:
+                        type: object
+                      enableAnywhereAccess:
+                        type: boolean
+                      requireTwoFactor:
+                        type: boolean
 
   /system/settings/llm-provider:
     put:
@@ -101,7 +114,15 @@
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  providerSettings:
+                    type: object
 
   /system/settings/anywhere-access:
     put:
@@ -124,7 +145,19 @@
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  enableAnywhereAccess:
+                    type: boolean
+                  publicUrl:
+                    type: string
+                  requireTwoFactor:
+                    type: boolean
 
   /system/user-settings:
     get:
@@ -156,7 +189,24 @@
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  settings:
+                    type: object
+                    properties:
+                      userId:
+                        type: string
+                      providerSettings:
+                        type: object
+                      enableAnywhereAccess:
+                        type: boolean
+                      updatedAt:
+                        type: string
+                      publicUrl:
+                        type: string
 
   /system/user-settings/setup-status:
     get:
@@ -192,14 +242,14 @@
             application/json:
               schema:
                 type: object
-                required: [success, sessions]
+                required: [success]
                 properties:
                   success:
                     type: boolean
-                  sessions:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/RemoteSession'
+                  twoFactorRequired:
+                    type: boolean
+                  summary:
+                    type: object
 
     delete:
       operationId: revokeAllRemoteSessions
@@ -211,7 +261,13 @@
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  summary:
+                    type: object
 
   /system/security/remote-sessions/{sessionId}:
     delete:
@@ -230,7 +286,13 @@
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  summary:
+                    type: object
 
   /system/security/remote-sessions/stream:
     get:
@@ -263,7 +325,13 @@
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  summary:
+                    type: object
 
   # --------------------------------------------------------------------------
   # SYSTEM - Remote Access Control
@@ -339,6 +407,8 @@
                     type: boolean
                   timestamp:
                     type: string
+                  emergency:
+                    type: boolean
 
   /system/remote-mcp-status:
     get:
@@ -383,7 +453,29 @@
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  subdomain:
+                    type: string
+                  publicKey:
+                    type: string
+                  domain:
+                    type: string
+                  message:
+                    type: string
+                  error:
+                    type: string
+                  retryAfter:
+                    type: number
+                  isTemporary:
+                    type: boolean
+                  agentId:
+                    type: string
+                  userMessage:
+                    type: string
 
   /system/unpublish-agent:
     post:
@@ -406,7 +498,15 @@
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  agentId:
+                    type: string
+                  message:
+                    type: string
 
   # --------------------------------------------------------------------------
   # SYSTEM - General Operations
@@ -468,7 +568,15 @@
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  url:
+                    type: string
 
   /system/open-tool-directory:
     post:
@@ -491,7 +599,15 @@
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  path:
+                    type: string
 
   # --------------------------------------------------------------------------
   # SYSTEM - Backups
@@ -551,7 +667,15 @@
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  configPath:
+                    type: string
 
   # --------------------------------------------------------------------------
   # SYSTEM - Setup
@@ -590,7 +714,15 @@
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  command:
+                    type: string
 
   /system/setup-codex-cli:
     post:
@@ -603,4 +735,12 @@
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  command:
+                    type: string
