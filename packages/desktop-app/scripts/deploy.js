@@ -197,7 +197,32 @@ function bumpVersion(type = 'patch') {
   return newVersion;
 }
 
-function runChecks() {
+async function runCheckAsync(name, command, options = {}) {
+  return new Promise((resolve, reject) => {
+    const startTime = Date.now();
+    const child = require('child_process').spawn('sh', ['-c', command], {
+      cwd: options.cwd || process.cwd(),
+      env: process.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stderr = '';
+    child.stderr.on('data', data => {
+      stderr += data.toString();
+    });
+
+    child.on('close', code => {
+      const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+      if (code === 0) {
+        resolve({ name, elapsed });
+      } else {
+        reject(new Error(`${name} failed (${elapsed}s):\n${stderr}`));
+      }
+    });
+  });
+}
+
+async function runChecks() {
   log('Running pre-build checks...');
 
   // 0. Check for uncommitted changes that could cause staged/working mismatch
@@ -220,27 +245,27 @@ function runChecks() {
     // Ignore git errors - non-fatal check
   }
 
-  // 1. Run ESLint on frontend
-  log('Running ESLint on frontend...');
-  run('pnpm exec eslint src --ext .ts,.tsx,.js,.jsx --quiet');
-  success('Frontend ESLint passed');
+  // Run all checks in parallel for faster execution
+  log('Running lint and type checks in parallel...');
+  const checks = [
+    runCheckAsync('ESLint (frontend)', 'pnpm exec eslint src --ext .ts,.tsx,.js,.jsx --quiet'),
+    runCheckAsync('ESLint (API)', 'pnpm exec eslint src --ext .ts --quiet', {
+      cwd: path.join(__dirname, '..', 'api'),
+    }),
+    runCheckAsync('TypeScript (frontend)', 'pnpm exec tsc --noEmit'),
+    runCheckAsync('TypeScript (electron/API)', 'pnpm exec tsc -p tsconfig.electron.json --noEmit'),
+  ];
 
-  // 2. Run ESLint on API (uses api/eslint.config.js with api/tsconfig.json)
-  log('Running ESLint on API...');
-  run('pnpm exec eslint src --ext .ts --quiet', { cwd: path.join(__dirname, '..', 'api') });
-  success('API ESLint passed');
-
-  // 3. Run TypeScript check on frontend
-  log('Running TypeScript check on frontend...');
-  run('pnpm exec tsc --noEmit');
-  success('Frontend TypeScript check passed');
-
-  // 4. Run TypeScript check on electron/API
-  log('Running TypeScript check on electron/API...');
-  run('pnpm exec tsc -p tsconfig.electron.json --noEmit');
-  success('Electron/API TypeScript check passed');
-
-  success('All pre-build checks passed');
+  try {
+    const results = await Promise.all(checks);
+    results.forEach(({ name, elapsed }) => {
+      success(`${name} passed (${elapsed}s)`);
+    });
+    success('All pre-build checks passed');
+  } catch (err) {
+    error(err.message);
+    process.exit(1);
+  }
 }
 
 function buildApp() {
@@ -512,7 +537,7 @@ Requirements:
 `);
 }
 
-function main() {
+async function main() {
   const args = process.argv.slice(2);
 
   if (args.includes('--help') || args.includes('-h')) {
@@ -587,7 +612,7 @@ function main() {
     }
 
     // 1. Run lint and type checks first (fail fast before packaging)
-    runChecks();
+    await runChecks();
 
     // 2. Bump version
     const newVersion = bumpVersion(versionType);

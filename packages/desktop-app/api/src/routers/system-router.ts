@@ -20,7 +20,10 @@ import { PathManager } from '../utils/path-manager';
 import { normalizeProviderInput } from '@aglit-ai/types';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
-import { TerminalSecurityOptions, TerminalService } from '../services/core/terminal/terminal-automation-service';
+import {
+  TerminalSecurityOptions,
+  TerminalService,
+} from '../services/core/terminal/terminal-automation-service';
 import {
   RateLimitError,
   RegistrationError,
@@ -33,6 +36,7 @@ import { resolveToolDirectory, touchToolIndexEntry } from '../services/tool/shar
 import { UserInformationService } from '../services/user/user-information-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { RouteRegistry } from '../utils/route-registry';
+import { createTypedHandler } from '../utils/typed-handler';
 
 export interface SystemRouterDependencies {
   storageManager: FileStorageManager;
@@ -487,13 +491,13 @@ export function createSystemRouter(
   });
 
   // Health check endpoint for system router - converted to BaseRouter
-  const healthHandler = async (_req: Request, res: Response) => {
+  const healthHandler = createTypedHandler<'/system/health', 'get'>(async (_req, res) => {
     res.json({
       success: true,
       message: 'System router is healthy',
       timestamp: new Date().toISOString(),
     });
-  };
+  });
 
   baseRouter.registerRoute({
     path: '/health',
@@ -501,29 +505,31 @@ export function createSystemRouter(
     handler: healthHandler,
   });
 
-  const getCliAuthStatusHandler = async (_req: Request, res: Response) => {
-    try {
-      const snapshot = getCachedCliStatuses();
+  const getCliAuthStatusHandler = createTypedHandler<'/system/cli-auth-status', 'get'>(
+    async (_req, res) => {
+      try {
+        const snapshot = getCachedCliStatuses();
 
-      res.json({
-        success: true,
-        codexLoggedIn: snapshot.codex.loggedIn,
-        claudeCodeLoggedIn: snapshot.claude.loggedIn,
-        geminiCodeLoggedIn: snapshot.gemini.loggedIn,
-        qwenLoggedIn: snapshot.qwen.loggedIn,
-        codexEvidencePaths: snapshot.codex.evidencePaths,
-        claudeCodeEvidencePaths: snapshot.claude.evidencePaths,
-        geminiCodeEvidencePaths: snapshot.gemini.evidencePaths,
-        qwenEvidencePaths: snapshot.qwen.evidencePaths,
-      });
-    } catch (error) {
-      console.error('❌ [System] Failed to gather CLI authentication status:', error);
-      res.status(500).json({
-        success: false,
-        error: 'Failed to determine CLI authentication status',
-      });
+        res.json({
+          success: true,
+          codexLoggedIn: snapshot.codex.loggedIn,
+          claudeCodeLoggedIn: snapshot.claude.loggedIn,
+          geminiCodeLoggedIn: snapshot.gemini.loggedIn,
+          qwenLoggedIn: snapshot.qwen.loggedIn,
+          codexEvidencePaths: snapshot.codex.evidencePaths,
+          claudeCodeEvidencePaths: snapshot.claude.evidencePaths,
+          geminiCodeEvidencePaths: snapshot.gemini.evidencePaths,
+          qwenEvidencePaths: snapshot.qwen.evidencePaths,
+        });
+      } catch (error) {
+        console.error('❌ [System] Failed to gather CLI authentication status:', error);
+        res.status(500).json({
+          success: false,
+          error: 'Failed to determine CLI authentication status',
+        });
+      }
     }
-  };
+  );
 
   baseRouter.registerRoute({
     path: '/cli-auth-status',
@@ -531,11 +537,13 @@ export function createSystemRouter(
     handler: getCliAuthStatusHandler,
   });
 
-  const checkGeminiCredentialsHandler = async (_req: Request, res: Response) => {
+  const checkGeminiCredentialsHandler = createTypedHandler<
+    '/system/setup/providers/gemini/credentials',
+    'get'
+  >(async (_req, res) => {
     try {
       const geminiConfigDir = process.env.GEMINI_CONFIG_DIR || path.join(os.homedir(), '.gemini');
-      const exists =
-        fs.existsSync(geminiConfigDir) && fs.statSync(geminiConfigDir).isDirectory();
+      const exists = fs.existsSync(geminiConfigDir) && fs.statSync(geminiConfigDir).isDirectory();
 
       res.json({
         success: true,
@@ -549,7 +557,7 @@ export function createSystemRouter(
         error: 'Failed to check Gemini credentials',
       });
     }
-  };
+  });
 
   baseRouter.registerRoute({
     path: '/setup/providers/gemini/credentials',
@@ -557,38 +565,40 @@ export function createSystemRouter(
     handler: checkGeminiCredentialsHandler,
   });
 
-  const setupClaudeCliHandler = async (_req: Request, res: Response) => {
-    try {
-      console.log(`🖥️ [System] Opening terminal for Claude CLI setup`);
-
-      let fullCommand: string;
+  const setupClaudeCliHandler = createTypedHandler<'/system/setup-claude-cli', 'post'>(
+    async (_req, res) => {
       try {
-        const claudeCliPath = PathManager.getClaudeCliPath();
-        const nodeExecutable = PathManager.getNodeExecutablePath();
-        console.log(`🔍 [System] Node executable path: ${nodeExecutable}`);
-        console.log(`🔍 [System] Claude CLI path: ${claudeCliPath}`);
-        fullCommand = `"${nodeExecutable}" "${claudeCliPath}"`;
-        console.log(`✅ [System] Full command: ${fullCommand}`);
+        console.log(`🖥️ [System] Opening terminal for Claude CLI setup`);
+
+        let fullCommand: string;
+        try {
+          const claudeCliPath = PathManager.getClaudeCliPath();
+          const nodeExecutable = PathManager.getNodeExecutablePath();
+          console.log(`🔍 [System] Node executable path: ${nodeExecutable}`);
+          console.log(`🔍 [System] Claude CLI path: ${claudeCliPath}`);
+          fullCommand = `"${nodeExecutable}" "${claudeCliPath}"`;
+          console.log(`✅ [System] Full command: ${fullCommand}`);
+        } catch (error) {
+          console.warn(`⚠️ [System] Failed to get bundled Claude CLI path, using global:`, error);
+          fullCommand = 'claude';
+        }
+
+        await openNativeTerminalWindow(os.homedir(), fullCommand);
+
+        res.json({
+          success: true,
+          message: 'Terminal opened for Claude CLI setup',
+          command: fullCommand,
+        });
       } catch (error) {
-        console.warn(`⚠️ [System] Failed to get bundled Claude CLI path, using global:`, error);
-        fullCommand = 'claude';
+        console.error('❌ [System] Failed to open Claude CLI terminal:', error);
+        res.status(500).json({
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to open terminal',
+        });
       }
-
-      await openNativeTerminalWindow(os.homedir(), fullCommand);
-
-      res.json({
-        success: true,
-        message: 'Terminal opened for Claude CLI setup',
-        command: fullCommand,
-      });
-    } catch (error) {
-      console.error('❌ [System] Failed to open Claude CLI terminal:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to open terminal',
-      });
     }
-  };
+  );
 
   baseRouter.registerRoute({
     path: '/setup-claude-cli',
@@ -596,42 +606,44 @@ export function createSystemRouter(
     handler: setupClaudeCliHandler,
   });
 
-  const setupCodexCliHandler = async (_req: Request, res: Response) => {
-    try {
-      console.log(`🖥️ [System] Opening terminal for Codex CLI setup`);
-
-      const { openNativeTerminalWindow: dynamicOpenNativeTerminalWindow } = await import(
-        '../utils/open-native-terminal'
-      );
-
-      let fullCommand: string;
+  const setupCodexCliHandler = createTypedHandler<'/system/setup-codex-cli', 'post'>(
+    async (_req, res) => {
       try {
-        const codexCliPath = PathManager.getCodexCliPath();
-        const nodeExecutable = PathManager.getNodeExecutablePath();
-        console.log(`🔍 [System] Node executable path: ${nodeExecutable}`);
-        console.log(`🔍 [System] Codex CLI path: ${codexCliPath}`);
-        fullCommand = `"${nodeExecutable}" "${codexCliPath}"`;
-        console.log(`✅ [System] Full command: ${fullCommand}`);
+        console.log(`🖥️ [System] Opening terminal for Codex CLI setup`);
+
+        const { openNativeTerminalWindow: dynamicOpenNativeTerminalWindow } = await import(
+          '../utils/open-native-terminal'
+        );
+
+        let fullCommand: string;
+        try {
+          const codexCliPath = PathManager.getCodexCliPath();
+          const nodeExecutable = PathManager.getNodeExecutablePath();
+          console.log(`🔍 [System] Node executable path: ${nodeExecutable}`);
+          console.log(`🔍 [System] Codex CLI path: ${codexCliPath}`);
+          fullCommand = `"${nodeExecutable}" "${codexCliPath}"`;
+          console.log(`✅ [System] Full command: ${fullCommand}`);
+        } catch (error) {
+          console.warn(`⚠️ [System] Failed to get bundled Codex CLI path, using global:`, error);
+          fullCommand = 'codex';
+        }
+
+        await dynamicOpenNativeTerminalWindow(os.homedir(), fullCommand);
+
+        res.json({
+          success: true,
+          message: 'Terminal opened for Codex CLI setup',
+          command: fullCommand,
+        });
       } catch (error) {
-        console.warn(`⚠️ [System] Failed to get bundled Codex CLI path, using global:`, error);
-        fullCommand = 'codex';
+        console.error('❌ [System] Failed to open Codex CLI terminal:', error);
+        res.status(500).json({
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to open terminal',
+        });
       }
-
-      await dynamicOpenNativeTerminalWindow(os.homedir(), fullCommand);
-
-      res.json({
-        success: true,
-        message: 'Terminal opened for Codex CLI setup',
-        command: fullCommand,
-      });
-    } catch (error) {
-      console.error('❌ [System] Failed to open Codex CLI terminal:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to open terminal',
-      });
     }
-  };
+  );
 
   baseRouter.registerRoute({
     path: '/setup-codex-cli',
@@ -842,223 +854,234 @@ export function createSystemRouter(
   });
 
   // User settings endpoints
-  const getUserSettingsHandler = async (_req: Request, res: Response) => {
-    try {
-      const userInformationService = container.resolve(UserInformationService);
-      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-      const systemSettingsService = container.resolve(SystemSettingsService);
-      const storageManager =
-        deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
-
-      let userId = 'default-user';
-
+  const getUserSettingsHandler = createTypedHandler<'/system/user-settings', 'get'>(
+    async (_req, res) => {
       try {
-        const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
-          OAuthStorageHelper.STORAGE_KEY,
-          'sessions'
-        );
+        const userInformationService = container.resolve(UserInformationService);
+        const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+        const systemSettingsService = container.resolve(SystemSettingsService);
+        const storageManager =
+          deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
 
-        if (
-          unifiedStorage &&
-          unifiedStorage.userSessions &&
-          Object.keys(unifiedStorage.userSessions).length > 0
-        ) {
-          const mostRecentSession = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
-          if (mostRecentSession?.user?.id) {
-            userId = mostRecentSession.user.id;
-            logResolvedOAuthUser(userId, mostRecentSession.user.email);
+        let userId = 'default-user';
+
+        try {
+          const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
+            OAuthStorageHelper.STORAGE_KEY,
+            'sessions'
+          );
+
+          if (
+            unifiedStorage &&
+            unifiedStorage.userSessions &&
+            Object.keys(unifiedStorage.userSessions).length > 0
+          ) {
+            const mostRecentSession = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
+            if (mostRecentSession?.user?.id) {
+              userId = mostRecentSession.user.id;
+              logResolvedOAuthUser(userId, mostRecentSession.user.email);
+            }
           }
+        } catch (resolveError) {
+          console.warn(
+            '⚠️ [SystemSettings] Failed to resolve OAuth session for anywhere access lookup:',
+            resolveError instanceof Error ? resolveError.message : resolveError
+          );
         }
-      } catch (resolveError) {
-        console.warn(
-          '⚠️ [SystemSettings] Failed to resolve OAuth session for anywhere access lookup:',
-          resolveError instanceof Error ? resolveError.message : resolveError
-        );
+
+        const systemSettings = await systemSettingsService.getSettings();
+        const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
+        const providerSettings = systemSettings.providerSettings ?? {};
+
+        // Get user and return their LLM provider setting and remote access setting
+        try {
+          const userResponse = await userInformationService.getUser(userId).catch(() => null);
+          let user = userResponse?.user ?? null;
+          let enableAnywhereAccess = await remoteAccessService.getUserRemoteAccessSetting(userId);
+
+          if ((!user || !enableAnywhereAccess) && userId !== 'default-user') {
+            const fallbackUserResponse = await userInformationService
+              .getUser('default-user')
+              .catch(() => null);
+            if (!user && fallbackUserResponse?.user) {
+              user = fallbackUserResponse.user;
+            }
+            if (!enableAnywhereAccess) {
+              const defaultUserSetting =
+                await remoteAccessService.getUserRemoteAccessSetting('default-user');
+              enableAnywhereAccess = defaultUserSetting;
+            }
+          }
+
+          if (!user) {
+            throw new Error(`User ${userId} not found`);
+          }
+
+          res.json({
+            success: true,
+            settings: {
+              userId: user.id,
+              providerSettings,
+              enableAnywhereAccess,
+              requireTwoFactor: twoFactorRequired,
+              createdAt: user.createdAt,
+              updatedAt: user.updatedAt,
+            },
+          });
+        } catch (error) {
+          // User doesn't exist yet, return empty settings
+          res.json({
+            success: true,
+            settings: {
+              requireTwoFactor: twoFactorRequired,
+            },
+          });
+        }
+      } catch (error) {
+        console.error('Get user settings error:', error);
+        res.status(500).json({
+          success: false,
+          error: 'Failed to get user settings',
+        });
       }
+    }
+  );
 
-      const systemSettings = await systemSettingsService.getSettings();
-      const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
-      const providerSettings = systemSettings.providerSettings ?? {};
-
-      // Get user and return their LLM provider setting and remote access setting
+  const updateUserSettingsHandler = createTypedHandler<'/system/user-settings', 'put'>(
+    async (req, res) => {
       try {
-        const userResponse = await userInformationService.getUser(userId).catch(() => null);
-        let user = userResponse?.user ?? null;
-        let enableAnywhereAccess = await remoteAccessService.getUserRemoteAccessSetting(userId);
+        const { enableAnywhereAccess, providerSettings } = req.body as UpdateUserSettingsRequest;
 
-        if ((!user || !enableAnywhereAccess) && userId !== 'default-user') {
-          const fallbackUserResponse = await userInformationService
-            .getUser('default-user')
-            .catch(() => null);
-          if (!user && fallbackUserResponse?.user) {
-            user = fallbackUserResponse.user;
-          }
-          if (!enableAnywhereAccess) {
-            const defaultUserSetting =
-              await remoteAccessService.getUserRemoteAccessSetting('default-user');
-            enableAnywhereAccess = defaultUserSetting;
-          }
+        if (enableAnywhereAccess !== undefined && typeof enableAnywhereAccess !== 'boolean') {
+          return res.status(400).json({
+            success: false,
+            error: 'enableAnywhereAccess must be a boolean value',
+          });
         }
+
+        const normalizeProvider = (val?: string | null) =>
+          val === undefined || val === null
+            ? undefined
+            : (normalizeProviderInput(val) ?? undefined);
+
+        const normalizedProviderSettings =
+          providerSettings && typeof providerSettings === 'object'
+            ? {
+                chatProvider: normalizeProvider(providerSettings.chatProvider),
+                chatModel:
+                  typeof providerSettings.chatModel === 'string'
+                    ? providerSettings.chatModel
+                    : undefined,
+                visionProvider: normalizeProvider(providerSettings.visionProvider),
+                visionModel:
+                  typeof providerSettings.visionModel === 'string'
+                    ? providerSettings.visionModel
+                    : undefined,
+              }
+            : undefined;
+
+        const systemSettingsService = container.resolve(SystemSettingsService);
+
+        // Use default local user ID for desktop app (no OAuth required)
+        const userId = 'default-user';
+        console.log(`✅ [System] Using local user ID: ${userId}`);
+
+        const storage = container.resolve<StorageInterface>('StorageInterface');
+        const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+
+        // Get or create user in storage
+        let user = await storage.get<any>('users', userId);
 
         if (!user) {
-          throw new Error(`User ${userId} not found`);
+          // Create default local user
+          const now = new Date().toISOString();
+          user = {
+            id: userId,
+            email: 'local@aglit.ai',
+            firstName: '',
+            lastName: '',
+            createdAt: now,
+            updatedAt: now,
+            plan: 'Pro',
+            isAutomaticRenewalDisabled: false,
+          };
+          await storage.put('users', userId, user);
+          await storage.put('user-emails', user.email, userId);
+          console.log(`✅ [System] Created default local user: ${userId}`);
         }
+
+        if (normalizedProviderSettings) {
+          await systemSettingsService.updateSettings({
+            providerSettings: normalizedProviderSettings,
+          });
+        }
+
+        // Update enableAnywhereAccess via RemoteAccessService if provided
+        let publicUrl: string | undefined;
+        if (enableAnywhereAccess !== undefined) {
+          const result = await remoteAccessService.updateUserRemoteAccessSetting(
+            userId,
+            enableAnywhereAccess
+          );
+          user = result.user;
+          publicUrl = result.publicUrl;
+          console.log(`✅ [System] Updated anywhere access for ${userId}: ${enableAnywhereAccess}`);
+          if (publicUrl) {
+            console.log(`✅ [System] Public URL for remote access: ${publicUrl}`);
+          }
+        }
+
+        const finalRemoteAccessSetting =
+          await remoteAccessService.getUserRemoteAccessSetting(userId);
+        const systemSettings = await systemSettingsService.getSettings();
+        console.info('[SystemRouter] /user-settings updated settings:', systemSettings);
 
         res.json({
           success: true,
           settings: {
-            userId: user.id,
-            providerSettings,
-            enableAnywhereAccess,
-            requireTwoFactor: twoFactorRequired,
-            createdAt: user.createdAt,
+            userId,
+            providerSettings: systemSettings.providerSettings ?? {},
+            enableAnywhereAccess: finalRemoteAccessSetting,
             updatedAt: user.updatedAt,
+            publicUrl,
           },
         });
       } catch (error) {
-        // User doesn't exist yet, return empty settings
+        console.error('❌ [System] Update user settings error:', error);
+        res.status(500).json({
+          success: false,
+          error: 'Failed to update user settings',
+        });
+      }
+    }
+  );
+
+  const hasCompletedSetupHandler = createTypedHandler<'/system/user-settings/setup-status', 'get'>(
+    async (_req, res) => {
+      try {
+        const systemSettingsService = container.resolve(SystemSettingsService);
+        const settings = await systemSettingsService.getSettings();
+        const providerSettings = settings.providerSettings ?? {};
+        let hasCompleted = typeof providerSettings.chatProvider === 'string';
+
+        if (!hasCompleted) {
+          const userInformationService = container.resolve(UserInformationService);
+          hasCompleted = await userInformationService.hasCompletedSetup();
+        }
+
         res.json({
           success: true,
-          settings: {
-            requireTwoFactor: twoFactorRequired,
-          },
+          hasCompletedSetup: hasCompleted,
         });
-      }
-    } catch (error) {
-      console.error('Get user settings error:', error);
-      res.status(500).json({
-        success: false,
-        error: 'Failed to get user settings',
-      });
-    }
-  };
-
-  const updateUserSettingsHandler = async (req: Request, res: Response) => {
-    try {
-      const { enableAnywhereAccess, providerSettings } = req.body as UpdateUserSettingsRequest;
-
-      if (enableAnywhereAccess !== undefined && typeof enableAnywhereAccess !== 'boolean') {
-        return res.status(400).json({
+      } catch (error) {
+        console.error('Check setup status error:', error);
+        res.status(500).json({
           success: false,
-          error: 'enableAnywhereAccess must be a boolean value',
+          error: 'Failed to check setup status',
         });
       }
-
-      const normalizeProvider = (val?: string | null) =>
-        val === undefined || val === null ? undefined : normalizeProviderInput(val) ?? undefined;
-
-      const normalizedProviderSettings =
-        providerSettings && typeof providerSettings === 'object'
-          ? {
-              chatProvider: normalizeProvider(providerSettings.chatProvider),
-              chatModel:
-                typeof providerSettings.chatModel === 'string' ? providerSettings.chatModel : undefined,
-              visionProvider: normalizeProvider(providerSettings.visionProvider),
-              visionModel:
-                typeof providerSettings.visionModel === 'string'
-                  ? providerSettings.visionModel
-                  : undefined,
-            }
-          : undefined;
-
-      const systemSettingsService = container.resolve(SystemSettingsService);
-
-      // Use default local user ID for desktop app (no OAuth required)
-      const userId = 'default-user';
-      console.log(`✅ [System] Using local user ID: ${userId}`);
-
-      const storage = container.resolve<StorageInterface>('StorageInterface');
-      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-
-      // Get or create user in storage
-      let user = await storage.get<any>('users', userId);
-
-      if (!user) {
-        // Create default local user
-        const now = new Date().toISOString();
-        user = {
-          id: userId,
-          email: 'local@aglit.ai',
-          firstName: '',
-          lastName: '',
-          createdAt: now,
-          updatedAt: now,
-          plan: 'Pro',
-          isAutomaticRenewalDisabled: false,
-        };
-        await storage.put('users', userId, user);
-        await storage.put('user-emails', user.email, userId);
-        console.log(`✅ [System] Created default local user: ${userId}`);
-      }
-
-      if (normalizedProviderSettings) {
-        await systemSettingsService.updateSettings({
-          providerSettings: normalizedProviderSettings,
-        });
-      }
-
-      // Update enableAnywhereAccess via RemoteAccessService if provided
-      let publicUrl: string | undefined;
-      if (enableAnywhereAccess !== undefined) {
-        const result = await remoteAccessService.updateUserRemoteAccessSetting(
-          userId,
-          enableAnywhereAccess
-        );
-        user = result.user;
-        publicUrl = result.publicUrl;
-        console.log(`✅ [System] Updated anywhere access for ${userId}: ${enableAnywhereAccess}`);
-        if (publicUrl) {
-          console.log(`✅ [System] Public URL for remote access: ${publicUrl}`);
-        }
-      }
-
-      const finalRemoteAccessSetting = await remoteAccessService.getUserRemoteAccessSetting(userId);
-      const systemSettings = await systemSettingsService.getSettings();
-      console.info('[SystemRouter] /user-settings updated settings:', systemSettings);
-
-      res.json({
-        success: true,
-        settings: {
-          userId,
-          providerSettings: systemSettings.providerSettings ?? {},
-          enableAnywhereAccess: finalRemoteAccessSetting,
-          updatedAt: user.updatedAt,
-          publicUrl,
-        },
-      });
-    } catch (error) {
-      console.error('❌ [System] Update user settings error:', error);
-      res.status(500).json({
-        success: false,
-        error: 'Failed to update user settings',
-      });
     }
-  };
-
-  const hasCompletedSetupHandler = async (_req: Request, res: Response) => {
-    try {
-      const systemSettingsService = container.resolve(SystemSettingsService);
-      const settings = await systemSettingsService.getSettings();
-      const providerSettings = settings.providerSettings ?? {};
-      let hasCompleted = typeof providerSettings.chatProvider === 'string';
-
-      if (!hasCompleted) {
-        const userInformationService = container.resolve(UserInformationService);
-        hasCompleted = await userInformationService.hasCompletedSetup();
-      }
-
-      res.json({
-        success: true,
-        hasCompletedSetup: hasCompleted,
-      });
-    } catch (error) {
-      console.error('Check setup status error:', error);
-      res.status(500).json({
-        success: false,
-        error: 'Failed to check setup status',
-      });
-    }
-  };
+  );
 
   baseRouter.registerRoute({
     path: '/user-settings',
@@ -1095,7 +1118,7 @@ export function createSystemRouter(
   });
 
   // Settings endpoints (for local desktop access without OAuth)
-  const getSettingsHandler = async (_req: Request, res: Response) => {
+  const getSettingsHandler = createTypedHandler<'/system/settings', 'get'>(async (_req, res) => {
     try {
       const systemSettingsService = container.resolve(SystemSettingsService);
       const userInformationService = container.resolve(UserInformationService);
@@ -1120,160 +1143,172 @@ export function createSystemRouter(
         error: error.message || 'Failed to retrieve settings',
       });
     }
-  };
+  });
 
-  const updateLLMProviderHandler = async (req: Request, res: Response) => {
-    try {
-      const { provider: providerInput, model: rawModel } = req.body as {
-        provider?: string;
-        model?: string | null;
-      };
-
-      const normalizedProvider =
-        providerInput !== undefined && providerInput.trim() === ''
-          ? undefined
-          : providerInput !== undefined
-          ? normalizeProviderInput(providerInput) ?? undefined
-          : undefined;
-
-      if (providerInput !== undefined && normalizedProvider === undefined && providerInput.trim() !== '') {
-        return res.status(400).json({
-          success: false,
-          error: 'Invalid provider. Must be "claude", "codex", "anthropic", "openai", or "gemini"',
-        });
-      }
-
-      const sanitizedModel = typeof rawModel === 'string' ? rawModel : undefined;
-
-      const systemSettingsService = container.resolve(SystemSettingsService);
-
-      await systemSettingsService.updateSettings({
-        providerSettings: {
-          ...(normalizedProvider !== undefined ? { chatProvider: normalizedProvider } : {}),
-          ...(rawModel !== undefined ? { chatModel: sanitizedModel } : {}),
-        },
-      });
-
-      const settings = await systemSettingsService.getSettings();
-
-      console.log(`✅ [SystemSettings] Provider settings updated`);
-
-      res.json({
-        success: true,
-        message: 'Provider settings updated successfully',
-        providerSettings: settings.providerSettings ?? {},
-      });
-    } catch (error: any) {
-      console.error('❌ [SystemSettings] Failed to update provider settings:', error);
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to update provider settings',
-      });
-    }
-  };
-
-  const updateAnywhereAccessHandler = async (req: Request, res: Response) => {
-    try {
-      const { enableAnywhereAccess, requireTwoFactor } = req.body as {
-        enableAnywhereAccess: boolean;
-        requireTwoFactor?: boolean;
-      };
-
-      if (typeof enableAnywhereAccess !== 'boolean') {
-        return res.status(400).json({
-          success: false,
-          error: 'Invalid enableAnywhereAccess. Must be a boolean',
-        });
-      }
-
-      if (requireTwoFactor !== undefined && typeof requireTwoFactor !== 'boolean') {
-        return res.status(400).json({
-          success: false,
-          error: 'Invalid requireTwoFactor. Must be a boolean when provided',
-        });
-      }
-
-      // Get OAuth user ID from current session
-      const storageManager =
-        deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
-      const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
-        OAuthStorageHelper.STORAGE_KEY,
-        'sessions'
-      );
-
-      if (
-        !unifiedStorage ||
-        !unifiedStorage.userSessions ||
-        Object.keys(unifiedStorage.userSessions).length === 0
-      ) {
-        return res.status(401).json({
-          success: false,
-          error: 'Not authenticated. Please sign in first.',
-        });
-      }
-
-      const mostRecentSession = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
-      if (!mostRecentSession || !mostRecentSession.user?.id) {
-        return res.status(401).json({
-          success: false,
-          error: 'No active OAuth session found. Please sign in first.',
-        });
-      }
-
-      const userId = mostRecentSession.user.id;
-      console.log(
-        `🔐 [SystemSettings] Using OAuth user ID: ${userId} (${mostRecentSession.user.email})`
-      );
-
-      // Store setting in system settings (user-agnostic)
-      const systemSettingsService = container.resolve(SystemSettingsService);
-      await systemSettingsService.updateSettings({
-        enableAnywhereAccess,
-        ...(requireTwoFactor !== undefined
-          ? { requireAnywhereAccessTwoFactor: requireTwoFactor }
-          : {}),
-      });
-
-      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-
-      // Register/deregister tunnel with Cloudflare Worker using OAuth user ID
-      const result = await remoteAccessService.updateUserRemoteAccessSetting(
-        userId,
-        enableAnywhereAccess
-      );
-
-      console.log(
-        `✅ [SystemSettings] Anywhere access ${enableAnywhereAccess ? 'enabled' : 'disabled'} for ${userId}`
-      );
-
-      const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
+  const updateLLMProviderHandler = createTypedHandler<'/system/settings/llm-provider', 'put'>(
+    async (req, res) => {
       try {
-        const remoteSessionService = container.resolve(RemoteSessionService);
-        remoteSessionService.publishSummaryUpdate();
-      } catch (notifyError) {
-        console.warn(
-          '⚠️ [SystemSettings] Unable to publish remote session update:',
-          notifyError instanceof Error ? notifyError.message : notifyError
-        );
+        const { provider: providerInput, model: rawModel } = req.body as {
+          provider?: string;
+          model?: string | null;
+        };
+
+        const normalizedProvider =
+          providerInput !== undefined && providerInput.trim() === ''
+            ? undefined
+            : providerInput !== undefined
+              ? (normalizeProviderInput(providerInput) ?? undefined)
+              : undefined;
+
+        if (
+          providerInput !== undefined &&
+          normalizedProvider === undefined &&
+          providerInput.trim() !== ''
+        ) {
+          return res.status(400).json({
+            success: false,
+            error:
+              'Invalid provider. Must be "claude", "codex", "anthropic", "openai", or "gemini"',
+          });
+        }
+
+        const sanitizedModel = typeof rawModel === 'string' ? rawModel : undefined;
+
+        const systemSettingsService = container.resolve(SystemSettingsService);
+
+        await systemSettingsService.updateSettings({
+          providerSettings: {
+            ...(normalizedProvider !== undefined ? { chatProvider: normalizedProvider } : {}),
+            ...(rawModel !== undefined ? { chatModel: sanitizedModel } : {}),
+          },
+        });
+
+        const settings = await systemSettingsService.getSettings();
+
+        console.log(`✅ [SystemSettings] Provider settings updated`);
+
+        res.json({
+          success: true,
+          message: 'Provider settings updated successfully',
+          providerSettings: settings.providerSettings ?? {},
+        });
+      } catch (error: any) {
+        console.error('❌ [SystemSettings] Failed to update provider settings:', error);
+        res.status(500).json({
+          success: false,
+          error: error.message || 'Failed to update provider settings',
+        });
       }
-
-      res.json({
-        success: true,
-        message: 'Anywhere access setting updated successfully',
-        enableAnywhereAccess,
-        publicUrl: result.publicUrl,
-        requireTwoFactor: twoFactorRequired,
-      });
-    } catch (error: any) {
-      console.error('❌ [SystemSettings] Failed to update anywhere access:', error);
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to update anywhere access',
-      });
     }
-  };
+  );
 
-  const getRemoteSecuritySessionsHandler = async (_req: Request, res: Response) => {
+  const updateAnywhereAccessHandler = createTypedHandler<'/system/settings/anywhere-access', 'put'>(
+    async (req, res) => {
+      try {
+        const { enableAnywhereAccess, requireTwoFactor } = req.body as {
+          enableAnywhereAccess: boolean;
+          requireTwoFactor?: boolean;
+        };
+
+        if (typeof enableAnywhereAccess !== 'boolean') {
+          return res.status(400).json({
+            success: false,
+            error: 'Invalid enableAnywhereAccess. Must be a boolean',
+          });
+        }
+
+        if (requireTwoFactor !== undefined && typeof requireTwoFactor !== 'boolean') {
+          return res.status(400).json({
+            success: false,
+            error: 'Invalid requireTwoFactor. Must be a boolean when provided',
+          });
+        }
+
+        // Get OAuth user ID from current session
+        const storageManager =
+          deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
+        const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
+          OAuthStorageHelper.STORAGE_KEY,
+          'sessions'
+        );
+
+        if (
+          !unifiedStorage ||
+          !unifiedStorage.userSessions ||
+          Object.keys(unifiedStorage.userSessions).length === 0
+        ) {
+          return res.status(401).json({
+            success: false,
+            error: 'Not authenticated. Please sign in first.',
+          });
+        }
+
+        const mostRecentSession = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
+        if (!mostRecentSession || !mostRecentSession.user?.id) {
+          return res.status(401).json({
+            success: false,
+            error: 'No active OAuth session found. Please sign in first.',
+          });
+        }
+
+        const userId = mostRecentSession.user.id;
+        console.log(
+          `🔐 [SystemSettings] Using OAuth user ID: ${userId} (${mostRecentSession.user.email})`
+        );
+
+        // Store setting in system settings (user-agnostic)
+        const systemSettingsService = container.resolve(SystemSettingsService);
+        await systemSettingsService.updateSettings({
+          enableAnywhereAccess,
+          ...(requireTwoFactor !== undefined
+            ? { requireAnywhereAccessTwoFactor: requireTwoFactor }
+            : {}),
+        });
+
+        const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+
+        // Register/deregister tunnel with Cloudflare Worker using OAuth user ID
+        const result = await remoteAccessService.updateUserRemoteAccessSetting(
+          userId,
+          enableAnywhereAccess
+        );
+
+        console.log(
+          `✅ [SystemSettings] Anywhere access ${enableAnywhereAccess ? 'enabled' : 'disabled'} for ${userId}`
+        );
+
+        const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
+        try {
+          const remoteSessionService = container.resolve(RemoteSessionService);
+          remoteSessionService.publishSummaryUpdate();
+        } catch (notifyError) {
+          console.warn(
+            '⚠️ [SystemSettings] Unable to publish remote session update:',
+            notifyError instanceof Error ? notifyError.message : notifyError
+          );
+        }
+
+        res.json({
+          success: true,
+          message: 'Anywhere access setting updated successfully',
+          enableAnywhereAccess,
+          publicUrl: result.publicUrl,
+          requireTwoFactor: twoFactorRequired,
+        });
+      } catch (error: any) {
+        console.error('❌ [SystemSettings] Failed to update anywhere access:', error);
+        res.status(500).json({
+          success: false,
+          error: error.message || 'Failed to update anywhere access',
+        });
+      }
+    }
+  );
+
+  const getRemoteSecuritySessionsHandler = createTypedHandler<
+    '/system/security/remote-sessions',
+    'get'
+  >(async (_req, res) => {
     try {
       const remoteSessionService = container.resolve(RemoteSessionService);
       const systemSettingsService = container.resolve(SystemSettingsService);
@@ -1295,9 +1330,12 @@ export function createSystemRouter(
         error: 'Failed to load remote sessions',
       });
     }
-  };
+  });
 
-  const revokeRemoteSecuritySessionHandler = async (req: Request, res: Response) => {
+  const revokeRemoteSecuritySessionHandler = createTypedHandler<
+    '/system/security/remote-sessions/{sessionId}',
+    'delete'
+  >(async (req, res) => {
     try {
       const { sessionId } = req.params ?? {};
       if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
@@ -1334,9 +1372,12 @@ export function createSystemRouter(
         error: 'Failed to revoke remote session',
       });
     }
-  };
+  });
 
-  const revokeAllRemoteSecuritySessionsHandler = async (_req: Request, res: Response) => {
+  const revokeAllRemoteSecuritySessionsHandler = createTypedHandler<
+    '/system/security/remote-sessions',
+    'delete'
+  >(async (_req, res) => {
     try {
       const remoteSessionService = container.resolve(RemoteSessionService);
       const summary = await remoteSessionService.revokeAllSessions();
@@ -1352,9 +1393,12 @@ export function createSystemRouter(
         error: 'Failed to revoke all remote sessions',
       });
     }
-  };
+  });
 
-  const cancelRemoteSecurityChallengeHandler = async (req: Request, res: Response) => {
+  const cancelRemoteSecurityChallengeHandler = createTypedHandler<
+    '/system/security/remote-challenges/{challengeId}',
+    'delete'
+  >(async (req, res) => {
     try {
       const { challengeId } = req.params ?? {};
       if (typeof challengeId !== 'string' || challengeId.trim().length === 0) {
@@ -1391,9 +1435,12 @@ export function createSystemRouter(
         error: 'Failed to cancel challenge',
       });
     }
-  };
+  });
 
-  const streamRemoteSecuritySessionsHandler = async (req: Request, res: Response) => {
+  const streamRemoteSecuritySessionsHandler = createTypedHandler<
+    '/system/security/remote-sessions/stream',
+    'get'
+  >(async (req, res) => {
     try {
       const remoteSessionService = container.resolve(RemoteSessionService);
       const systemSettingsService = container.resolve(SystemSettingsService);
@@ -1446,7 +1493,7 @@ export function createSystemRouter(
         });
       }
     }
-  };
+  });
 
   baseRouter.registerRoute({
     path: '/settings',
@@ -1533,23 +1580,25 @@ export function createSystemRouter(
     vmProxy: false,
   });
 
-  const getRemoteUserAccessStatusHandler = async (_req: Request, res: Response) => {
-    try {
-      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-      const status = await remoteAccessService.getUserRemoteAccessInfo();
+  const getRemoteUserAccessStatusHandler = createTypedHandler<'/system/remote-user-access', 'get'>(
+    async (_req, res) => {
+      try {
+        const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+        const status = await remoteAccessService.getUserRemoteAccessInfo();
 
-      res.json({
-        success: true,
-        status,
-      });
-    } catch (error) {
-      console.error('❌ [System] Failed to get remote user access status:', error);
-      res.status(500).json({
-        success: false,
-        error: 'Failed to get remote user access status',
-      });
+        res.json({
+          success: true,
+          status,
+        });
+      } catch (error) {
+        console.error('❌ [System] Failed to get remote user access status:', error);
+        res.status(500).json({
+          success: false,
+          error: 'Failed to get remote user access status',
+        });
+      }
     }
-  };
+  );
 
   baseRouter.registerRoute({
     path: '/remote-user-access',
@@ -1564,7 +1613,7 @@ export function createSystemRouter(
   });
 
   // Global cleanup endpoint (currently a no-op; cleanup disabled to preserve reusable streams)
-  const cleanupHandler = async (_req: Request, res: Response) => {
+  const cleanupHandler = createTypedHandler<'/system/cleanup', 'post'>(async (_req, res) => {
     try {
       console.log('🧹 [System] Cleanup endpoint invoked (noop to preserve reusable streams)');
 
@@ -1581,7 +1630,7 @@ export function createSystemRouter(
         timestamp: new Date().toISOString(),
       });
     }
-  };
+  });
 
   baseRouter.registerRoute({
     path: '/cleanup',
@@ -1604,35 +1653,37 @@ export function createSystemRouter(
   };
 
   // Enable remote MCP access (SECURITY SENSITIVE) - converted to BaseRouter
-  const enableRemoteMcpHandler = async (_req: Request, res: Response) => {
-    try {
-      console.log('🔐 [System] Remote MCP enable requested');
+  const enableRemoteMcpHandler = createTypedHandler<'/system/enable-remote-mcp', 'post'>(
+    async (_req, res) => {
+      try {
+        console.log('🔐 [System] Remote MCP enable requested');
 
-      if (!remoteMCPControlCallbacks.enable) {
-        return res.status(503).json({
+        if (!remoteMCPControlCallbacks.enable) {
+          return res.status(503).json({
+            success: false,
+            error: 'Remote MCP control not available',
+            timestamp: new Date().toISOString(),
+          });
+        }
+
+        const result = await remoteMCPControlCallbacks.enable();
+
+        console.log('🔐 [System] Remote MCP enable result:', result.success ? 'SUCCESS' : 'FAILED');
+
+        res.json({
+          ...result,
+          timestamp: new Date().toISOString(),
+        });
+      } catch (error) {
+        console.error('❌ [System] Remote MCP enable failed:', error);
+        res.status(500).json({
           success: false,
-          error: 'Remote MCP control not available',
+          error: error instanceof Error ? error.message : 'Failed to enable remote MCP',
           timestamp: new Date().toISOString(),
         });
       }
-
-      const result = await remoteMCPControlCallbacks.enable();
-
-      console.log('🔐 [System] Remote MCP enable result:', result.success ? 'SUCCESS' : 'FAILED');
-
-      res.json({
-        ...result,
-        timestamp: new Date().toISOString(),
-      });
-    } catch (error) {
-      console.error('❌ [System] Remote MCP enable failed:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to enable remote MCP',
-        timestamp: new Date().toISOString(),
-      });
     }
-  };
+  );
 
   baseRouter.registerRoute({
     path: '/enable-remote-mcp',
@@ -1641,35 +1692,40 @@ export function createSystemRouter(
   });
 
   // Disable remote MCP access (SECURITY CRITICAL) - converted to BaseRouter
-  const disableRemoteMcpHandler = async (_req: Request, res: Response) => {
-    try {
-      console.log('🛑 [System] Remote MCP disable requested');
+  const disableRemoteMcpHandler = createTypedHandler<'/system/disable-remote-mcp', 'post'>(
+    async (_req, res) => {
+      try {
+        console.log('🛑 [System] Remote MCP disable requested');
 
-      if (!remoteMCPControlCallbacks.disable) {
-        return res.status(503).json({
+        if (!remoteMCPControlCallbacks.disable) {
+          return res.status(503).json({
+            success: false,
+            error: 'Remote MCP control not available',
+            timestamp: new Date().toISOString(),
+          });
+        }
+
+        const result = await remoteMCPControlCallbacks.disable();
+
+        console.log(
+          '🛑 [System] Remote MCP disable result:',
+          result.success ? 'SUCCESS' : 'FAILED'
+        );
+
+        res.json({
+          ...result,
+          timestamp: new Date().toISOString(),
+        });
+      } catch (error) {
+        console.error('❌ [System] Remote MCP disable failed:', error);
+        res.status(500).json({
           success: false,
-          error: 'Remote MCP control not available',
+          error: error instanceof Error ? error.message : 'Failed to disable remote MCP',
           timestamp: new Date().toISOString(),
         });
       }
-
-      const result = await remoteMCPControlCallbacks.disable();
-
-      console.log('🛑 [System] Remote MCP disable result:', result.success ? 'SUCCESS' : 'FAILED');
-
-      res.json({
-        ...result,
-        timestamp: new Date().toISOString(),
-      });
-    } catch (error) {
-      console.error('❌ [System] Remote MCP disable failed:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to disable remote MCP',
-        timestamp: new Date().toISOString(),
-      });
     }
-  };
+  );
 
   baseRouter.registerRoute({
     path: '/disable-remote-mcp',
@@ -1678,7 +1734,10 @@ export function createSystemRouter(
   });
 
   // Emergency kill remote MCP (NUCLEAR OPTION) - converted to BaseRouter
-  const emergencyKillRemoteMcpHandler = async (_req: Request, res: Response) => {
+  const emergencyKillRemoteMcpHandler = createTypedHandler<
+    '/system/emergency-kill-remote-mcp',
+    'post'
+  >(async (_req, res) => {
     try {
       console.log('🚨 [System] EMERGENCY: Remote MCP kill requested');
 
@@ -1711,7 +1770,7 @@ export function createSystemRouter(
         timestamp: new Date().toISOString(),
       });
     }
-  };
+  });
 
   baseRouter.registerRoute({
     path: '/emergency-kill-remote-mcp',
@@ -1720,28 +1779,30 @@ export function createSystemRouter(
   });
 
   // Get remote MCP status - converted to BaseRouter
-  const remoteMcpStatusHandler = async (_req: Request, res: Response) => {
-    try {
-      const status = remoteMCPControlCallbacks.status
-        ? remoteMCPControlCallbacks.status()
-        : {
-            enabled: false,
-            available: false,
-          };
+  const remoteMcpStatusHandler = createTypedHandler<'/system/remote-mcp-status', 'get'>(
+    async (_req, res) => {
+      try {
+        const status = remoteMCPControlCallbacks.status
+          ? remoteMCPControlCallbacks.status()
+          : {
+              enabled: false,
+              available: false,
+            };
 
-      res.json({
-        ...status,
-        timestamp: new Date().toISOString(),
-      });
-    } catch (error) {
-      console.error('❌ [System] Remote MCP status check failed:', error);
-      res.status(500).json({
-        success: false,
-        error: 'Failed to get remote MCP status',
-        timestamp: new Date().toISOString(),
-      });
+        res.json({
+          ...status,
+          timestamp: new Date().toISOString(),
+        });
+      } catch (error) {
+        console.error('❌ [System] Remote MCP status check failed:', error);
+        res.status(500).json({
+          success: false,
+          error: 'Failed to get remote MCP status',
+          timestamp: new Date().toISOString(),
+        });
+      }
     }
-  };
+  );
 
   baseRouter.registerRoute({
     path: '/remote-mcp-status',
@@ -1750,93 +1811,98 @@ export function createSystemRouter(
   });
 
   // Configure agent for remote access (unified endpoint) - converted to BaseRouter
-  const configureAgentRemoteHandler = async (req: Request, res: Response) => {
-    try {
-      const { agentId, accessToken } = req.body as {
-        agentId: string;
-        userId?: string;
-        accessToken?: string;
-      };
+  const configureAgentRemoteHandler = createTypedHandler<'/system/configure-agent-remote', 'post'>(
+    async (req, res) => {
+      try {
+        const { agentId, accessToken } = req.body as {
+          agentId: string;
+          userId?: string;
+          accessToken?: string;
+        };
 
-      if (!agentId) {
-        return res.status(400).json({
-          success: false,
-          error: 'agentId is required',
+        if (!agentId) {
+          return res.status(400).json({
+            success: false,
+            error: 'agentId is required',
+          });
+        }
+
+        console.log(`🔐 [System] Configure agent remote access requested for: ${agentId}`);
+
+        // First enable Remote MCP if not already enabled
+        if (!remoteMCPControlCallbacks.enable) {
+          return res.status(500).json({
+            success: false,
+            error: 'Remote MCP control not available',
+          });
+        }
+
+        // Enable Remote MCP Router if not already enabled
+        await remoteMCPControlCallbacks.enable();
+
+        // Get RemoteAccessService and enable remote access
+        // This handles everything: keypair generation, domain registration, tunnel setup
+        const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+        const remoteAccessConfig = await remoteAccessService.enableRemoteAccess(
+          agentId,
+          accessToken
+        );
+
+        console.log(`✅ [System] Remote access configured for agent: ${agentId}`);
+        console.log(`🔗 [System] Subdomain verified: ${remoteAccessConfig.domain}`);
+        console.log(`🔄 [System] Tunnel health monitoring will verify tunnel status automatically`);
+
+        const appPublicKey = await remoteAccessService.getAppPublicKey();
+
+        res.json({
+          success: true,
+          subdomain: remoteAccessConfig.subdomainHash,
+          publicKey: appPublicKey,
+          domain: remoteAccessConfig.domain,
+          message: 'Agent published successfully. Tunnel health monitoring active.',
         });
-      }
+      } catch (error) {
+        console.error('❌ [System] Configure agent remote failed:', error);
 
-      console.log(`🔐 [System] Configure agent remote access requested for: ${agentId}`);
-
-      // First enable Remote MCP if not already enabled
-      if (!remoteMCPControlCallbacks.enable) {
-        return res.status(500).json({
-          success: false,
-          error: 'Remote MCP control not available',
-        });
-      }
-
-      // Enable Remote MCP Router if not already enabled
-      await remoteMCPControlCallbacks.enable();
-
-      // Get RemoteAccessService and enable remote access
-      // This handles everything: keypair generation, domain registration, tunnel setup
-      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-      const remoteAccessConfig = await remoteAccessService.enableRemoteAccess(agentId, accessToken);
-
-      console.log(`✅ [System] Remote access configured for agent: ${agentId}`);
-      console.log(`🔗 [System] Subdomain verified: ${remoteAccessConfig.domain}`);
-      console.log(`🔄 [System] Tunnel health monitoring will verify tunnel status automatically`);
-
-      const appPublicKey = await remoteAccessService.getAppPublicKey();
-
-      res.json({
-        success: true,
-        subdomain: remoteAccessConfig.subdomainHash,
-        publicKey: appPublicKey,
-        domain: remoteAccessConfig.domain,
-        message: 'Agent published successfully. Tunnel health monitoring active.',
-      });
-    } catch (error) {
-      console.error('❌ [System] Configure agent remote failed:', error);
-
-      // Provide specific error handling for different failure types
-      if (error instanceof RateLimitError) {
-        res.status(429).json({
-          success: false,
-          error: 'rate_limit',
-          message: error.message,
-          retryAfter: error.retryAfter,
-          userMessage: 'Too many requests. Please wait before trying again.',
-        });
-      } else if (error instanceof RegistrationError) {
-        res.status(error.isTemporary ? 503 : 400).json({
-          success: false,
-          error: 'registration_failed',
-          message: error.message,
-          isTemporary: error.isTemporary,
-          userMessage: error.isTemporary
-            ? 'Service temporarily unavailable. Please try again later.'
-            : 'Registration failed. Please check your configuration.',
-        });
-      } else if (error instanceof TunnelError) {
-        res.status(500).json({
-          success: false,
-          error: 'tunnel_failed',
-          message: error.message,
-          agentId: error.agentId,
-          userMessage:
-            'Tunnel setup failed. The agent may still be published but not accessible externally.',
-        });
-      } else {
-        res.status(500).json({
-          success: false,
-          error: 'unknown',
-          message: error instanceof Error ? error.message : 'Failed to configure remote access',
-          userMessage: 'An unexpected error occurred. Please try again.',
-        });
+        // Provide specific error handling for different failure types
+        if (error instanceof RateLimitError) {
+          res.status(429).json({
+            success: false,
+            error: 'rate_limit',
+            message: error.message,
+            retryAfter: error.retryAfter,
+            userMessage: 'Too many requests. Please wait before trying again.',
+          });
+        } else if (error instanceof RegistrationError) {
+          res.status(error.isTemporary ? 503 : 400).json({
+            success: false,
+            error: 'registration_failed',
+            message: error.message,
+            isTemporary: error.isTemporary,
+            userMessage: error.isTemporary
+              ? 'Service temporarily unavailable. Please try again later.'
+              : 'Registration failed. Please check your configuration.',
+          });
+        } else if (error instanceof TunnelError) {
+          res.status(500).json({
+            success: false,
+            error: 'tunnel_failed',
+            message: error.message,
+            agentId: error.agentId,
+            userMessage:
+              'Tunnel setup failed. The agent may still be published but not accessible externally.',
+          });
+        } else {
+          res.status(500).json({
+            success: false,
+            error: 'unknown',
+            message: error instanceof Error ? error.message : 'Failed to configure remote access',
+            userMessage: 'An unexpected error occurred. Please try again.',
+          });
+        }
       }
     }
-  };
+  );
 
   baseRouter.registerRoute({
     path: '/configure-agent-remote',
@@ -1845,100 +1911,102 @@ export function createSystemRouter(
   });
 
   // Unpublish agent and clean up tunnel - converted to BaseRouter
-  const unpublishAgentHandler = async (req: Request, res: Response) => {
-    try {
-      const { agentId, accessToken } = req.body as {
-        agentId: string;
-        userId?: string;
-        accessToken?: string;
-      };
+  const unpublishAgentHandler = createTypedHandler<'/system/unpublish-agent', 'post'>(
+    async (req, res) => {
+      try {
+        const { agentId, accessToken } = req.body as {
+          agentId: string;
+          userId?: string;
+          accessToken?: string;
+        };
 
-      if (!agentId) {
-        return res.status(400).json({
+        if (!agentId) {
+          return res.status(400).json({
+            success: false,
+            error: 'agentId is required',
+          });
+        }
+
+        console.log(`🔒 [System] Unpublish agent requested for: ${agentId}`);
+
+        const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+
+        // Step 1: Get current subdomain hash for the agent
+        const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
+        const subdomainHash = remoteAccessMapping?.subdomainHash;
+
+        // Step 2: Disable remote access using the dedicated service (preserve mapping for republish)
+        await remoteAccessService.disableRemoteAccess(agentId, false, accessToken);
+        console.log(`✅ [System] Agent ${agentId} remote access disabled and mapping preserved`);
+
+        // Step 3: Revoke subdomain from production API
+        if (subdomainHash) {
+          try {
+            const managementServiceUrl =
+              process.env.AGLIT_DOMAIN_URL || 'https://subdomain-manager.aglit-ai.workers.dev';
+            const revokeUrl = `${managementServiceUrl}/api/subdomains/revoke`;
+
+            console.log(`🔄 [System] Attempting to revoke subdomain hash: ${subdomainHash}`);
+
+            const response = await fetch(revokeUrl, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                subdomainHash: subdomainHash,
+              }),
+            });
+
+            if (response.ok) {
+              const responseData = await response.json();
+              console.log(
+                `✅ [System] Subdomain ${subdomainHash} successfully revoked from Cloudflare`
+              );
+              console.log(`📊 [System] Revocation response:`, responseData);
+
+              // Domain fields already cleared by disableRemoteAccess() call above
+              console.log(`🧹 [System] Subdomain successfully revoked and mapping updated`);
+            } else {
+              const errorText = await response.text();
+              console.error(
+                `❌ [System] Subdomain revocation failed: ${response.status} ${response.statusText}`
+              );
+              console.error(`❌ [System] Error details: ${errorText}`);
+
+              // Don't fail the entire unpublish process, but log the issue
+              console.warn(`⚠️ [System] Continuing with unpublish despite revocation failure`);
+            }
+          } catch (revokeError) {
+            console.error(`❌ [System] Subdomain revocation network error:`, revokeError);
+            console.warn(`⚠️ [System] Continuing with unpublish despite revocation error`);
+          }
+
+          // Step 5: Local subdomain mapping preserved for republish
+          try {
+            // Mapping is disabled but preserved by remoteAccessService.disableRemoteAccess() call above
+            console.log(`✅ [System] Local subdomain mapping preserved for republish: ${agentId}`);
+          } catch (mappingError) {
+            console.warn(`⚠️ [System] Mapping cleanup failed:`, mappingError);
+          }
+        }
+
+        console.log(`✅ [System] Agent ${agentId} unpublished successfully`);
+
+        res.json({
+          success: true,
+          agentId: agentId,
+          message: 'Agent unpublished successfully. All tunnels and mappings cleaned up.',
+        });
+      } catch (error) {
+        console.error('❌ [System] Unpublish agent failed:', error);
+        res.status(500).json({
           success: false,
-          error: 'agentId is required',
+          error: error instanceof Error ? error.message : 'Failed to unpublish agent',
         });
       }
-
-      console.log(`🔒 [System] Unpublish agent requested for: ${agentId}`);
-
-      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-
-      // Step 1: Get current subdomain hash for the agent
-      const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
-      const subdomainHash = remoteAccessMapping?.subdomainHash;
-
-      // Step 2: Disable remote access using the dedicated service (preserve mapping for republish)
-      await remoteAccessService.disableRemoteAccess(agentId, false, accessToken);
-      console.log(`✅ [System] Agent ${agentId} remote access disabled and mapping preserved`);
-
-      // Step 3: Revoke subdomain from production API
-      if (subdomainHash) {
-        try {
-          const managementServiceUrl =
-            process.env.AGLIT_DOMAIN_URL || 'https://subdomain-manager.aglit-ai.workers.dev';
-          const revokeUrl = `${managementServiceUrl}/api/subdomains/revoke`;
-
-          console.log(`🔄 [System] Attempting to revoke subdomain hash: ${subdomainHash}`);
-
-          const response = await fetch(revokeUrl, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              subdomainHash: subdomainHash,
-            }),
-          });
-
-          if (response.ok) {
-            const responseData = await response.json();
-            console.log(
-              `✅ [System] Subdomain ${subdomainHash} successfully revoked from Cloudflare`
-            );
-            console.log(`📊 [System] Revocation response:`, responseData);
-
-            // Domain fields already cleared by disableRemoteAccess() call above
-            console.log(`🧹 [System] Subdomain successfully revoked and mapping updated`);
-          } else {
-            const errorText = await response.text();
-            console.error(
-              `❌ [System] Subdomain revocation failed: ${response.status} ${response.statusText}`
-            );
-            console.error(`❌ [System] Error details: ${errorText}`);
-
-            // Don't fail the entire unpublish process, but log the issue
-            console.warn(`⚠️ [System] Continuing with unpublish despite revocation failure`);
-          }
-        } catch (revokeError) {
-          console.error(`❌ [System] Subdomain revocation network error:`, revokeError);
-          console.warn(`⚠️ [System] Continuing with unpublish despite revocation error`);
-        }
-
-        // Step 5: Local subdomain mapping preserved for republish
-        try {
-          // Mapping is disabled but preserved by remoteAccessService.disableRemoteAccess() call above
-          console.log(`✅ [System] Local subdomain mapping preserved for republish: ${agentId}`);
-        } catch (mappingError) {
-          console.warn(`⚠️ [System] Mapping cleanup failed:`, mappingError);
-        }
-      }
-
-      console.log(`✅ [System] Agent ${agentId} unpublished successfully`);
-
-      res.json({
-        success: true,
-        agentId: agentId,
-        message: 'Agent unpublished successfully. All tunnels and mappings cleaned up.',
-      });
-    } catch (error) {
-      console.error('❌ [System] Unpublish agent failed:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to unpublish agent',
-      });
     }
-  };
+  );
 
   baseRouter.registerRoute({
     path: '/unpublish-agent',
@@ -1947,78 +2015,80 @@ export function createSystemRouter(
   });
 
   // Convert /installation-info to BaseRouter
-  const installationInfoHandler = async (_req: Request, res: Response) => {
-    try {
-      const installationInfo: {
-        appInstallationPath?: string | null;
-        mcpStandalonePath?: string | null;
-        mcpStandaloneRelativePath?: string | null;
-        nodeExecutablePath?: string | null;
-        claudeCliPath?: string | null;
-        codexCliPath?: string | null;
-        geminiCliPath?: string | null;
-        qwenCliPath?: string | null;
-        environment?: Record<string, string | null>;
-      } = {
-        appInstallationPath: PathManager.getAppInstallationPath(),
-        mcpStandalonePath: PathManager.getMCPStandalonePath(),
-        mcpStandaloneRelativePath: PathManager.getMCPStandaloneRelativePath(),
-        environment: {
-          AGLIT_AI_PATH: process.env.AGLIT_AI_PATH || null,
-          NODE_ENV: process.env.NODE_ENV || 'production',
-        },
-      };
-
+  const installationInfoHandler = createTypedHandler<'/system/installation-info', 'get'>(
+    async (_req, res) => {
       try {
-        installationInfo.nodeExecutablePath = PathManager.getNodeExecutablePath();
-      } catch (nodeError) {
-        console.warn(
-          '⚠️ [System] Unable to resolve packaged node executable path:',
-          nodeError instanceof Error ? nodeError.message : nodeError
-        );
-        installationInfo.nodeExecutablePath = null;
+        const installationInfo: {
+          appInstallationPath?: string | null;
+          mcpStandalonePath?: string | null;
+          mcpStandaloneRelativePath?: string | null;
+          nodeExecutablePath?: string | null;
+          claudeCliPath?: string | null;
+          codexCliPath?: string | null;
+          geminiCliPath?: string | null;
+          qwenCliPath?: string | null;
+          environment?: Record<string, string | null>;
+        } = {
+          appInstallationPath: PathManager.getAppInstallationPath(),
+          mcpStandalonePath: PathManager.getMCPStandalonePath(),
+          mcpStandaloneRelativePath: PathManager.getMCPStandaloneRelativePath(),
+          environment: {
+            AGLIT_AI_PATH: process.env.AGLIT_AI_PATH || null,
+            NODE_ENV: process.env.NODE_ENV || 'production',
+          },
+        };
+
+        try {
+          installationInfo.nodeExecutablePath = PathManager.getNodeExecutablePath();
+        } catch (nodeError) {
+          console.warn(
+            '⚠️ [System] Unable to resolve packaged node executable path:',
+            nodeError instanceof Error ? nodeError.message : nodeError
+          );
+          installationInfo.nodeExecutablePath = null;
+        }
+
+        try {
+          installationInfo.claudeCliPath = PathManager.getClaudeCliPath();
+        } catch (claudeCliError) {
+          installationInfo.claudeCliPath = null;
+        }
+
+        try {
+          installationInfo.codexCliPath = PathManager.getCodexCliPath();
+        } catch (codexCliError) {
+          installationInfo.codexCliPath = null;
+        }
+
+        try {
+          installationInfo.geminiCliPath = PathManager.getGeminiCliPath();
+        } catch (geminiCliError) {
+          installationInfo.geminiCliPath = null;
+        }
+
+        try {
+          installationInfo.qwenCliPath = PathManager.getQwenCliPath();
+        } catch (qwenCliError) {
+          installationInfo.qwenCliPath = null;
+        }
+
+        console.log('📍 [System] Installation info requested:', installationInfo);
+
+        res.json({
+          success: true,
+          installation: installationInfo,
+          timestamp: new Date().toISOString(),
+        });
+      } catch (error) {
+        console.error('❌ [System] Failed to get installation info:', error);
+        res.status(500).json({
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to get installation info',
+          timestamp: new Date().toISOString(),
+        });
       }
-
-      try {
-        installationInfo.claudeCliPath = PathManager.getClaudeCliPath();
-      } catch (claudeCliError) {
-        installationInfo.claudeCliPath = null;
-      }
-
-      try {
-        installationInfo.codexCliPath = PathManager.getCodexCliPath();
-      } catch (codexCliError) {
-        installationInfo.codexCliPath = null;
-      }
-
-      try {
-        installationInfo.geminiCliPath = PathManager.getGeminiCliPath();
-      } catch (geminiCliError) {
-        installationInfo.geminiCliPath = null;
-      }
-
-      try {
-        installationInfo.qwenCliPath = PathManager.getQwenCliPath();
-      } catch (qwenCliError) {
-        installationInfo.qwenCliPath = null;
-      }
-
-      console.log('📍 [System] Installation info requested:', installationInfo);
-
-      res.json({
-        success: true,
-        installation: installationInfo,
-        timestamp: new Date().toISOString(),
-      });
-    } catch (error) {
-      console.error('❌ [System] Failed to get installation info:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get installation info',
-        timestamp: new Date().toISOString(),
-      });
     }
-  };
+  );
 
   baseRouter.registerRoute({
     path: '/installation-info',
@@ -2027,45 +2097,47 @@ export function createSystemRouter(
   });
 
   // Open external URL handler - for OAuth and other external links
-  const openExternalHandler = async (req: Request, res: Response) => {
-    try {
-      const { url } = req.body;
-
-      if (!url || typeof url !== 'string') {
-        return res.status(400).json({
-          success: false,
-          error: 'URL is required and must be a string',
-        });
-      }
-
-      // Validate URL format
+  const openExternalHandler = createTypedHandler<'/system/open-external', 'post'>(
+    async (req, res) => {
       try {
-        new URL(url);
+        const { url } = req.body;
+
+        if (!url || typeof url !== 'string') {
+          return res.status(400).json({
+            success: false,
+            error: 'URL is required and must be a string',
+          });
+        }
+
+        // Validate URL format
+        try {
+          new URL(url);
+        } catch (error) {
+          return res.status(400).json({
+            success: false,
+            error: 'Invalid URL format',
+          });
+        }
+
+        console.log('🌐 [System] Opening external URL:', url);
+
+        // Use Electron shell to open URL in default browser
+        await shell.openExternal(url);
+
+        res.json({
+          success: true,
+          message: 'URL opened in default browser',
+          url: url,
+        });
       } catch (error) {
-        return res.status(400).json({
+        console.error('❌ [System] Failed to open external URL:', error);
+        res.status(500).json({
           success: false,
-          error: 'Invalid URL format',
+          error: error instanceof Error ? error.message : 'Failed to open external URL',
         });
       }
-
-      console.log('🌐 [System] Opening external URL:', url);
-
-      // Use Electron shell to open URL in default browser
-      await shell.openExternal(url);
-
-      res.json({
-        success: true,
-        message: 'URL opened in default browser',
-        url: url,
-      });
-    } catch (error) {
-      console.error('❌ [System] Failed to open external URL:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to open external URL',
-      });
     }
-  };
+  );
 
   baseRouter.registerRoute({
     path: '/open-external',
@@ -2074,52 +2146,54 @@ export function createSystemRouter(
   });
 
   // Open tool directory in Finder
-  const openToolDirectoryHandler = async (req: Request, res: Response) => {
-    try {
-      const { toolId } = req.body;
+  const openToolDirectoryHandler = createTypedHandler<'/system/open-tool-directory', 'post'>(
+    async (req, res) => {
+      try {
+        const { toolId } = req.body;
 
-      if (!toolId || typeof toolId !== 'string') {
-        return res.status(400).json({
+        if (!toolId || typeof toolId !== 'string') {
+          return res.status(400).json({
+            success: false,
+            error: 'toolId is required and must be a string',
+          });
+        }
+
+        const toolDir = resolveToolDirectory(toolId);
+
+        if (!toolDir) {
+          return res.status(404).json({
+            success: false,
+            error: `Tool directory not found for ${toolId}`,
+          });
+        }
+
+        console.log('📂 [System] Opening tool directory in Finder:', toolDir);
+
+        // Use Electron shell to open directory in Finder
+        const result = await shell.openPath(toolDir);
+
+        if (result) {
+          // openPath returns an error string if it fails
+          return res.status(500).json({
+            success: false,
+            error: `Failed to open directory: ${result}`,
+          });
+        }
+
+        res.json({
+          success: true,
+          message: 'Tool directory opened in Finder',
+          path: toolDir,
+        });
+      } catch (error) {
+        console.error('❌ [System] Failed to open tool directory:', error);
+        res.status(500).json({
           success: false,
-          error: 'toolId is required and must be a string',
+          error: error instanceof Error ? error.message : 'Failed to open tool directory',
         });
       }
-
-      const toolDir = resolveToolDirectory(toolId);
-
-      if (!toolDir) {
-        return res.status(404).json({
-          success: false,
-          error: `Tool directory not found for ${toolId}`,
-        });
-      }
-
-      console.log('📂 [System] Opening tool directory in Finder:', toolDir);
-
-      // Use Electron shell to open directory in Finder
-      const result = await shell.openPath(toolDir);
-
-      if (result) {
-        // openPath returns an error string if it fails
-        return res.status(500).json({
-          success: false,
-          error: `Failed to open directory: ${result}`,
-        });
-      }
-
-      res.json({
-        success: true,
-        message: 'Tool directory opened in Finder',
-        path: toolDir,
-      });
-    } catch (error) {
-      console.error('❌ [System] Failed to open tool directory:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to open tool directory',
-      });
     }
-  };
+  );
 
   baseRouter.registerRoute({
     path: '/open-tool-directory',
@@ -2278,60 +2352,62 @@ export function createSystemRouter(
   });
 
   // List backups for a provider
-  const listBackupsHandler = async (req: Request, res: Response) => {
-    try {
-      const { provider } = req.params;
+  const listBackupsHandler = createTypedHandler<'/system/backups/{provider}', 'get'>(
+    async (req, res) => {
+      try {
+        const { provider } = req.params;
 
-      if (!['claude-desktop', 'claude-cli', 'codex-cli'].includes(provider)) {
-        return res.status(400).json({
-          success: false,
-          error: 'Invalid provider. Must be "claude-desktop", "claude-cli", or "codex-cli"',
-        });
-      }
+        if (!['claude-desktop', 'claude-cli', 'codex-cli'].includes(provider)) {
+          return res.status(400).json({
+            success: false,
+            error: 'Invalid provider. Must be "claude-desktop", "claude-cli", or "codex-cli"',
+          });
+        }
 
-      const fs = require('fs');
-      const path = require('path');
-      const os = require('os');
+        const fs = require('fs');
+        const path = require('path');
+        const os = require('os');
 
-      const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', provider);
+        const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', provider);
 
-      // Check if backup directory exists
-      if (!fs.existsSync(backupDir)) {
-        return res.json({
+        // Check if backup directory exists
+        if (!fs.existsSync(backupDir)) {
+          return res.json({
+            success: true,
+            backups: [],
+          });
+        }
+
+        // Read backup files
+        const files = fs
+          .readdirSync(backupDir)
+          .filter((file: string) => file.endsWith('.json'))
+          .map((file: string) => {
+            const filePath = path.join(backupDir, file);
+            const stats = fs.statSync(filePath);
+            return {
+              filename: file,
+              timestamp: stats.mtime.toISOString(),
+              size: stats.size,
+            };
+          })
+          .sort(
+            (a: any, b: any) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+          );
+
+        res.json({
           success: true,
-          backups: [],
+          backups: files,
+        });
+      } catch (error) {
+        console.error('❌ [System] Failed to list backups:', error);
+        res.status(500).json({
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to list backups',
         });
       }
-
-      // Read backup files
-      const files = fs
-        .readdirSync(backupDir)
-        .filter((file: string) => file.endsWith('.json'))
-        .map((file: string) => {
-          const filePath = path.join(backupDir, file);
-          const stats = fs.statSync(filePath);
-          return {
-            filename: file,
-            timestamp: stats.mtime.toISOString(),
-            size: stats.size,
-          };
-        })
-        .sort(
-          (a: any, b: any) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
-        );
-
-      res.json({
-        success: true,
-        backups: files,
-      });
-    } catch (error) {
-      console.error('❌ [System] Failed to list backups:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to list backups',
-      });
     }
-  };
+  );
 
   baseRouter.registerRoute({
     path: '/backups/:provider',
@@ -2340,90 +2416,92 @@ export function createSystemRouter(
   });
 
   // Restore a backup for a provider
-  const restoreBackupHandler = async (req: Request, res: Response) => {
-    try {
-      const { provider } = req.params;
-      const { backupFilename } = req.body;
+  const restoreBackupHandler = createTypedHandler<'/system/backups/{provider}/restore', 'post'>(
+    async (req, res) => {
+      try {
+        const { provider } = req.params;
+        const { backupFilename } = req.body;
 
-      if (!['claude-desktop', 'claude-cli', 'codex-cli'].includes(provider)) {
-        return res.status(400).json({
+        if (!['claude-desktop', 'claude-cli', 'codex-cli'].includes(provider)) {
+          return res.status(400).json({
+            success: false,
+            error: 'Invalid provider. Must be "claude-desktop", "claude-cli", or "codex-cli"',
+          });
+        }
+
+        if (!backupFilename || typeof backupFilename !== 'string') {
+          return res.status(400).json({
+            success: false,
+            error: 'backupFilename is required',
+          });
+        }
+
+        const fs = require('fs');
+        const path = require('path');
+        const os = require('os');
+
+        const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', provider);
+        const backupPath = path.join(backupDir, backupFilename);
+
+        // Security check: ensure filename doesn't contain path traversal
+        if (backupFilename.includes('..') || backupFilename.includes('/')) {
+          return res.status(400).json({
+            success: false,
+            error: 'Invalid backup filename',
+          });
+        }
+
+        // Check if backup file exists
+        if (!fs.existsSync(backupPath)) {
+          return res.status(404).json({
+            success: false,
+            error: 'Backup file not found',
+          });
+        }
+
+        // Determine target config path based on provider
+        let configPath: string;
+        if (provider === 'claude-desktop') {
+          configPath = path.join(
+            os.homedir(),
+            'Library',
+            'Application Support',
+            'Claude',
+            'claude_desktop_config.json'
+          );
+        } else if (provider === 'claude-cli') {
+          configPath = path.join(os.homedir(), '.claude.json');
+        } else {
+          configPath = path.join(os.homedir(), '.config', 'codex', 'config.json');
+        }
+
+        // Create backup of current config before restoring
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const preRestoreBackupPath = path.join(backupDir, `pre-restore-${timestamp}.json`);
+
+        if (fs.existsSync(configPath)) {
+          fs.copyFileSync(configPath, preRestoreBackupPath);
+          console.log(`📦 [System] Created pre-restore backup at: ${preRestoreBackupPath}`);
+        }
+
+        // Restore the backup
+        fs.copyFileSync(backupPath, configPath);
+        console.log(`✅ [System] Restored backup ${backupFilename} to ${configPath}`);
+
+        res.json({
+          success: true,
+          message: `Backup restored successfully from ${backupFilename}`,
+          configPath,
+        });
+      } catch (error) {
+        console.error('❌ [System] Failed to restore backup:', error);
+        res.status(500).json({
           success: false,
-          error: 'Invalid provider. Must be "claude-desktop", "claude-cli", or "codex-cli"',
+          error: error instanceof Error ? error.message : 'Failed to restore backup',
         });
       }
-
-      if (!backupFilename || typeof backupFilename !== 'string') {
-        return res.status(400).json({
-          success: false,
-          error: 'backupFilename is required',
-        });
-      }
-
-      const fs = require('fs');
-      const path = require('path');
-      const os = require('os');
-
-      const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', provider);
-      const backupPath = path.join(backupDir, backupFilename);
-
-      // Security check: ensure filename doesn't contain path traversal
-      if (backupFilename.includes('..') || backupFilename.includes('/')) {
-        return res.status(400).json({
-          success: false,
-          error: 'Invalid backup filename',
-        });
-      }
-
-      // Check if backup file exists
-      if (!fs.existsSync(backupPath)) {
-        return res.status(404).json({
-          success: false,
-          error: 'Backup file not found',
-        });
-      }
-
-      // Determine target config path based on provider
-      let configPath: string;
-      if (provider === 'claude-desktop') {
-        configPath = path.join(
-          os.homedir(),
-          'Library',
-          'Application Support',
-          'Claude',
-          'claude_desktop_config.json'
-        );
-      } else if (provider === 'claude-cli') {
-        configPath = path.join(os.homedir(), '.claude.json');
-      } else {
-        configPath = path.join(os.homedir(), '.config', 'codex', 'config.json');
-      }
-
-      // Create backup of current config before restoring
-      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const preRestoreBackupPath = path.join(backupDir, `pre-restore-${timestamp}.json`);
-
-      if (fs.existsSync(configPath)) {
-        fs.copyFileSync(configPath, preRestoreBackupPath);
-        console.log(`📦 [System] Created pre-restore backup at: ${preRestoreBackupPath}`);
-      }
-
-      // Restore the backup
-      fs.copyFileSync(backupPath, configPath);
-      console.log(`✅ [System] Restored backup ${backupFilename} to ${configPath}`);
-
-      res.json({
-        success: true,
-        message: `Backup restored successfully from ${backupFilename}`,
-        configPath,
-      });
-    } catch (error) {
-      console.error('❌ [System] Failed to restore backup:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to restore backup',
-      });
     }
-  };
+  );
 
   baseRouter.registerRoute({
     path: '/backups/:provider/restore',
@@ -2762,6 +2840,35 @@ export function createSystemRouter(
     path: '/mcp/:provider/aglit',
     method: 'DELETE',
     handler: removeAglitServersHandler,
+  });
+
+  // Debug logging endpoint - allows renderer process to log to main.log
+  const debugLogHandler = (req: Request, res: Response): void => {
+    const {
+      message,
+      data,
+      level = 'info',
+    } = req.body as {
+      message?: string;
+      data?: unknown;
+      level?: 'info' | 'warn' | 'error';
+    };
+    const prefix = '🔍 [RendererDebug]';
+    const logMessage = message ?? 'Debug log';
+    if (level === 'error') {
+      console.error(prefix, logMessage, data !== undefined ? JSON.stringify(data) : '');
+    } else if (level === 'warn') {
+      console.warn(prefix, logMessage, data !== undefined ? JSON.stringify(data) : '');
+    } else {
+      console.log(prefix, logMessage, data !== undefined ? JSON.stringify(data) : '');
+    }
+    res.json({ ok: true });
+  };
+
+  baseRouter.registerRoute({
+    path: '/debug/log',
+    method: 'POST',
+    handler: debugLogHandler,
   });
 
   // Mount BaseRouter routes on the main router

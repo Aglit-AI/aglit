@@ -830,14 +830,21 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
   }
 
   /**
-   * Execute an AppleScript command
+   * Execute an AppleScript command.
+   * Automatically detects accessibility permission errors and requests permissions.
    */
-  private async runAppleScript(script: string, timeoutMs: number = 10000): Promise<string> {
+  private async runAppleScript(
+    script: string,
+    timeoutMs: number = 10000,
+    options?: { retryOnPermissionError?: boolean }
+  ): Promise<string> {
     if (process.platform !== 'darwin') {
       throw new Error('OSA browser is only available on macOS');
     }
 
-    try {
+    const retryOnPermissionError = options?.retryOnPermissionError ?? true;
+
+    const executeScript = async (): Promise<string> => {
       const { stdout, stderr } = await execAsync(
         `osascript -e '${script.replace(/'/g, "'\"'\"'")}'`,
         { timeout: timeoutMs }
@@ -846,6 +853,10 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
         console.warn(`⚠️ [DesktopAutomationBrowserProvider] AppleScript stderr: ${stderr}`);
       }
       return stdout.trim();
+    };
+
+    try {
+      return await executeScript();
     } catch (error: any) {
       // execAsync errors include stdout/stderr as properties
       const stderr = error.stderr?.trim() || '';
@@ -853,7 +864,49 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
       const code = error.code;
       const baseMessage = error.message || String(error);
 
-      // Build detailed error message
+      // Check if this is an accessibility permission error
+      const { PermissionManager } = await import('../../../utils/permission-manager');
+      const fullErrorText = `${baseMessage} ${stderr} ${stdout}`;
+
+      if (PermissionManager.isAccessibilityError(fullErrorText)) {
+        console.warn(
+          '⚠️ [DesktopAutomationBrowserProvider] Accessibility permission denied, requesting permissions...'
+        );
+
+        // Open accessibility settings
+        await PermissionManager.openAccessibilitySettings();
+
+        if (retryOnPermissionError) {
+          // Wait briefly for user to potentially grant permission, then retry once
+          console.log(
+            '⏳ [DesktopAutomationBrowserProvider] Waiting for accessibility permissions...'
+          );
+          await new Promise(resolve => setTimeout(resolve, 3000));
+
+          // Check if permission was granted
+          const status = await PermissionManager.checkAccessibilityStatus();
+          if (status === 'granted') {
+            console.log(
+              '✅ [DesktopAutomationBrowserProvider] Accessibility granted, retrying operation...'
+            );
+            try {
+              return await executeScript();
+            } catch (retryError: any) {
+              // Don't throw accessibility error on retry - give a clearer message
+              throw new Error(
+                'Operation failed after permission grant. Please try again or check System Settings > Privacy & Security > Accessibility.'
+              );
+            }
+          }
+        }
+
+        // Permission not granted - provide helpful error message
+        throw new Error(
+          'Accessibility permission required. Please grant Aglit AI access in System Settings > Privacy & Security > Accessibility, then try again.'
+        );
+      }
+
+      // Build detailed error message for non-permission errors
       const details: string[] = [];
       if (stderr) details.push(`stderr: ${stderr}`);
       if (stdout) details.push(`stdout: ${stdout}`);
@@ -1765,9 +1818,7 @@ for _ in 1...${clickCount} {
         }
       })()`;
 
-      const rawResult = await this.runAppleScript(
-        commands.executeJs(wrappedCode, osaWindowId)
-      );
+      const rawResult = await this.runAppleScript(commands.executeJs(wrappedCode, osaWindowId));
 
       // Try to parse the JSON result
       let parsedResult: unknown = rawResult;

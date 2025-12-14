@@ -77,11 +77,13 @@ function mergeSpecFiles() {
   // 3. Add each path file (order matters for readability)
   const pathOrder = [
     'agents.yaml',
+    'chats.yaml',
     'user-tools.yaml',
     'browser-profiles.yaml',
     'terminal-profiles.yaml',
     'desktop-app-profiles.yaml',
     'tasks.yaml',
+    'system.yaml',
   ];
 
   for (const fileName of pathOrder) {

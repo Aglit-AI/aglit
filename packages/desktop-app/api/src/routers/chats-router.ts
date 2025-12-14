@@ -40,6 +40,7 @@ import { createProviderRequestHandler } from '../services/provider/provider-requ
 import { SystemSettingsService } from '../services/system-settings-service';
 import { transcribeAudio } from '../services/whisper-bridge';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { createTypedHandler } from '../utils/typed-handler';
 import { createLiveStreamInteractionRouter } from './live-stream-interaction-router';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -137,8 +138,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
         return null;
       }
     })();
-  const bugReportService =
-    deps.bugReportService || container.resolve(BugReportService);
+  const bugReportService = deps.bugReportService || container.resolve(BugReportService);
 
   let browserService = deps.browserService;
   if (!browserService) {
@@ -314,41 +314,43 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
    * GET /chats/:sessionId
    * Get full conversation details for a specific session
    */
-  const getSessionConversationHandler = async (req: Request, res: Response) => {
-    try {
-      const { sessionId } = req.params;
-      const agentId = req.query.agentId as string;
+  const getSessionConversationHandler = createTypedHandler<'/chats/{sessionId}', 'get'>(
+    async (req, res) => {
+      try {
+        const { sessionId } = req.params;
+        const agentId = req.query.agentId;
 
-      if (!agentId) {
-        res.status(400).json({
-          success: false,
-          error: 'agentId query parameter is required',
+        if (!agentId) {
+          res.status(400).json({
+            success: false,
+            error: 'agentId query parameter is required',
+          });
+          return;
+        }
+
+        const conversation = await sessionHistoryService.getConversationById(sessionId, agentId);
+
+        if (!conversation) {
+          res.status(404).json({
+            success: false,
+            error: `Session not found: ${sessionId} for agent: ${agentId}`,
+          });
+          return;
+        }
+
+        res.json({
+          success: true,
+          conversation,
         });
-        return;
-      }
-
-      const conversation = await sessionHistoryService.getConversationById(sessionId, agentId);
-
-      if (!conversation) {
-        res.status(404).json({
+      } catch (error: any) {
+        console.error(`❌ [ChatsRouter] Failed to get session ${req.params.sessionId}:`, error);
+        res.status(500).json({
           success: false,
-          error: `Session not found: ${sessionId} for agent: ${agentId}`,
+          error: error.message || 'Failed to get session conversation',
         });
-        return;
       }
-
-      res.json({
-        success: true,
-        conversation,
-      });
-    } catch (error: any) {
-      console.error(`❌ [ChatsRouter] Failed to get session ${req.params.sessionId}:`, error);
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to get session conversation',
-      });
     }
-  };
+  );
 
   /**
    * POST /chats/refresh
@@ -386,46 +388,48 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
    * PATCH /chats/:sessionId/title
    * Update the display title for a specific session
    */
-  const updateSessionTitleHandler = async (req: Request, res: Response) => {
-    const { sessionId } = req.params;
-    const agentId = (req.query.agentId as string) || (req.body?.agentId as string);
-    const title = req.body?.title as string;
+  const updateSessionTitleHandler = createTypedHandler<'/chats/{sessionId}/title', 'patch'>(
+    async (req, res) => {
+      const { sessionId } = req.params;
+      const agentId = req.query.agentId || req.body?.agentId;
+      const title = req.body?.title;
 
-    if (!agentId) {
-      res.status(400).json({
-        success: false,
-        error: 'agentId parameter is required',
-      });
-      return;
-    }
+      if (!agentId) {
+        res.status(400).json({
+          success: false,
+          error: 'agentId parameter is required',
+        });
+        return;
+      }
 
-    const trimmedTitle = typeof title === 'string' ? title.trim() : '';
-    if (!trimmedTitle) {
-      res.status(400).json({
-        success: false,
-        error: 'title is required',
-      });
-      return;
-    }
+      const trimmedTitle = typeof title === 'string' ? title.trim() : '';
+      if (!trimmedTitle) {
+        res.status(400).json({
+          success: false,
+          error: 'title is required',
+        });
+        return;
+      }
 
-    try {
-      const updatedTitle = await sessionHistoryService.updateSessionTitle(
-        agentId,
-        sessionId,
-        trimmedTitle
-      );
-      res.json({
-        success: true,
-        title: updatedTitle,
-      });
-    } catch (error: any) {
-      console.error(`❌ [ChatsRouter] Failed to update title for session ${sessionId}:`, error);
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to update session title',
-      });
+      try {
+        const updatedTitle = await sessionHistoryService.updateSessionTitle(
+          agentId,
+          sessionId,
+          trimmedTitle
+        );
+        res.json({
+          success: true,
+          title: updatedTitle,
+        });
+      } catch (error: any) {
+        console.error(`❌ [ChatsRouter] Failed to update title for session ${sessionId}:`, error);
+        res.status(500).json({
+          success: false,
+          error: error.message || 'Failed to update session title',
+        });
+      }
     }
-  };
+  );
 
   /**
    * PATCH /chats/:sessionId/agent-mode
@@ -491,49 +495,51 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
    * DELETE /chats/:sessionId
    * Delete a specific session and its resources from disk
    */
-  const deleteSessionHandler = async (req: Request, res: Response) => {
-    const { sessionId } = req.params;
-    const agentId = (req.query.agentId as string) || (req.body?.agentId as string);
+  const deleteSessionHandler = createTypedHandler<'/chats/{sessionId}', 'delete'>(
+    async (req, res) => {
+      const { sessionId } = req.params;
+      const agentId = req.query.agentId || (req.body?.agentId as string);
 
-    if (!agentId) {
-      res.status(400).json({
-        success: false,
-        error: 'agentId parameter is required',
-      });
-      return;
-    }
-
-    try {
-      const { deleted } = await sessionHistoryService.deleteSession(agentId, sessionId);
-      if (!deleted) {
-        res.status(404).json({
+      if (!agentId) {
+        res.status(400).json({
           success: false,
-          error: `Session not found: ${sessionId} for agent: ${agentId}`,
+          error: 'agentId parameter is required',
         });
         return;
       }
 
-      res.json({
-        success: true,
-        deleted: true,
-      });
-    } catch (error: any) {
-      console.error(
-        `❌ [ChatsRouter] Failed to delete session ${sessionId} for agent ${agentId}:`,
-        error
-      );
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to delete session',
-      });
+      try {
+        const { deleted } = await sessionHistoryService.deleteSession(agentId, sessionId);
+        if (!deleted) {
+          res.status(404).json({
+            success: false,
+            error: `Session not found: ${sessionId} for agent: ${agentId}`,
+          });
+          return;
+        }
+
+        res.json({
+          success: true,
+          deleted: true,
+        });
+      } catch (error: any) {
+        console.error(
+          `❌ [ChatsRouter] Failed to delete session ${sessionId} for agent ${agentId}:`,
+          error
+        );
+        res.status(500).json({
+          success: false,
+          error: error.message || 'Failed to delete session',
+        });
+      }
     }
-  };
+  );
 
   /**
    * DELETE /chats/all
    * Delete all agent session data from filesystem
    */
-  const deleteAllSessionsHandler = async (_req: Request, res: Response) => {
+  const deleteAllSessionsHandler = createTypedHandler<'/chats/all', 'delete'>(async (_req, res) => {
     try {
       const deletedCount = await sessionHistoryService.deleteAllSessions();
 
@@ -549,7 +555,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
         error: error.message || 'Failed to delete all sessions',
       });
     }
-  };
+  });
 
   /**
    * GET /chats/:sessionId/errors
@@ -610,7 +616,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
    * GET /chats
    * Get conversation summaries (lightweight version for sidebar)
    */
-  const getConversationSummariesHandler = async (req: Request, res: Response) => {
+  const getConversationSummariesHandler = createTypedHandler<'/chats', 'get'>(async (req, res) => {
     try {
       const query: SessionHistoryQuery = {
         agentId: req.query.agentId as string | undefined,
@@ -685,7 +691,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
         error: error.message || 'Failed to get conversation summaries',
       });
     }
-  };
+  });
 
   /**
    * GET /chats/bug-reports
@@ -848,35 +854,37 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
    * GET /chats/search
    * Search conversations using full-text search
    */
-  const searchConversationsHandler = async (req: Request, res: Response) => {
-    try {
-      const query = req.query.q as string;
-      const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
+  const searchConversationsHandler = createTypedHandler<'/chats/search', 'get'>(
+    async (req, res) => {
+      try {
+        const query = req.query.q;
+        const limit = req.query.limit ? parseInt(String(req.query.limit), 10) : 20;
 
-      if (!query || query.trim().length === 0) {
-        res.status(400).json({
-          success: false,
-          error: 'Search query (q) is required',
+        if (!query || query.trim().length === 0) {
+          res.status(400).json({
+            success: false,
+            error: 'Search query (q) is required',
+          });
+          return;
+        }
+
+        const results = await conversationSearchService.search(query, limit);
+
+        res.json({
+          success: true,
+          results,
+          query,
+          count: results.length,
         });
-        return;
+      } catch (error: any) {
+        console.error('❌ [ChatsRouter] Search failed:', error);
+        res.status(500).json({
+          success: false,
+          error: error.message || 'Search failed',
+        });
       }
-
-      const results = await conversationSearchService.search(query, limit);
-
-      res.json({
-        success: true,
-        results,
-        query,
-        count: results.length,
-      });
-    } catch (error: any) {
-      console.error('❌ [ChatsRouter] Search failed:', error);
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Search failed',
-      });
     }
-  };
+  );
 
   // ===========================================
   // Provider Invocation Handlers (Active Sessions, Streaming, Cancellation)
@@ -969,393 +977,405 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
    * GET /chats/:sessionId/todos
    * Get session todo list with proof of completion
    */
-  const getTodosHandler = async (req: Request, res: Response) => {
-    const { sessionId } = req.params ?? {};
-    const agentIdParam = typeof req.query?.agentId === 'string' ? req.query.agentId : undefined;
-    const agentId = agentIdParam?.trim();
+  const getTodosHandler = createTypedHandler<'/chats/{sessionId}/todos', 'get'>(
+    async (req, res) => {
+      const { sessionId } = req.params ?? {};
+      const agentIdParam = typeof req.query?.agentId === 'string' ? req.query.agentId : undefined;
+      const agentId = agentIdParam?.trim();
 
-    if (!sessionId || !agentId) {
-      res.status(400).json({ success: false, error: 'sessionId and agentId are required' });
-      return;
-    }
+      if (!sessionId || !agentId) {
+        res.status(400).json({ success: false, error: 'sessionId and agentId are required' });
+        return;
+      }
 
-    try {
-      const items = await sessionTodoService.list(agentId, sessionId);
-      const summary = await sessionTodoService.getSummary(agentId, sessionId);
-      res.json({
-        success: true,
-        todos: items,
-        summary,
-      });
-    } catch (error: any) {
-      console.error('❌ [ChatsRouter] Failed to retrieve todos:', error);
-      res.status(500).json({ success: false, error: error?.message || 'Failed to load todos' });
+      try {
+        const items = await sessionTodoService.list(agentId, sessionId);
+        const summary = await sessionTodoService.getSummary(agentId, sessionId);
+        res.json({
+          success: true,
+          todos: items,
+          summary,
+        });
+      } catch (error: any) {
+        console.error('❌ [ChatsRouter] Failed to retrieve todos:', error);
+        res.status(500).json({ success: false, error: error?.message || 'Failed to load todos' });
+      }
     }
-  };
+  );
 
   /**
    * GET /chats/active/stream
    * SSE stream for active session updates
    */
-  const activeSessionsStreamHandler = async (req: Request, res: Response) => {
-    // BaseRouter already applies and flushes SSE headers, so simply start streaming payloads.
-    verboseLog('✅ [ActiveSessionsStream] Client connected');
+  const activeSessionsStreamHandler = createTypedHandler<'/chats/active/stream', 'get'>(
+    async (req, res) => {
+      // BaseRouter already applies and flushes SSE headers, so simply start streaming payloads.
+      verboseLog('✅ [ActiveSessionsStream] Client connected');
 
-    // Get agent ID from header for remote chat mode filtering
-    const filterAgentId = req.headers['x-aglit-agent-id'] as string | undefined;
-    if (filterAgentId) {
-      verboseLog(`🔍 [ActiveSessionsStream] Filtering sessions for agent: ${filterAgentId}`);
-    }
-
-    // Helper to safely write to the response with error handling and backpressure support
-    const safeWrite = (data: string): boolean => {
-      if (res.writableEnded) {
-        return false;
+      // Get agent ID from header for remote chat mode filtering
+      const filterAgentId = req.headers['x-aglit-agent-id'] as string | undefined;
+      if (filterAgentId) {
+        verboseLog(`🔍 [ActiveSessionsStream] Filtering sessions for agent: ${filterAgentId}`);
       }
-      try {
-        const ok = res.write(data);
-        if (!ok && req.socket) {
-          req.socket.once('drain', () =>
-            verboseLog('💧 [ActiveSessionsStream] Backpressure drained for client')
+
+      // Helper to safely write to the response with error handling and backpressure support
+      const safeWrite = (data: string): boolean => {
+        if (res.writableEnded) {
+          return false;
+        }
+        try {
+          const ok = res.write(data);
+          if (!ok && req.socket) {
+            req.socket.once('drain', () =>
+              verboseLog('💧 [ActiveSessionsStream] Backpressure drained for client')
+            );
+          }
+          return true;
+        } catch (error) {
+          console.error('❌ [ActiveSessionsStream] Write failed:', error);
+          return false;
+        }
+      };
+
+      // Send initial list of active sessions (filtered by agent if provided)
+      let initialSessions = getActiveProviderInvocations();
+      if (filterAgentId) {
+        initialSessions = initialSessions.filter(s => s.agentId === filterAgentId);
+      }
+      safeWrite(`data: ${JSON.stringify({ type: 'sessions', sessions: initialSessions })}\n\n`);
+
+      // Create subscriber for updates (also filtered)
+      const subscriber = (sessions: any[], changeReason: ActiveSessionsChangeReason) => {
+        if (res.writableEnded) {
+          return;
+        }
+        const filteredSessions = filterAgentId
+          ? sessions.filter(s => s.agentId === filterAgentId)
+          : sessions;
+        safeWrite(`data: ${JSON.stringify({ type: 'sessions', sessions: filteredSessions })}\n\n`);
+        if (changeReason !== 'session-refresh') {
+          safeWrite(
+            `data: ${JSON.stringify({
+              type: 'history_refresh',
+              reason: changeReason,
+            })}\n\n`
           );
         }
-        return true;
-      } catch (error) {
-        console.error('❌ [ActiveSessionsStream] Write failed:', error);
-        return false;
-      }
-    };
+      };
 
-    // Send initial list of active sessions (filtered by agent if provided)
-    let initialSessions = getActiveProviderInvocations();
-    if (filterAgentId) {
-      initialSessions = initialSessions.filter(s => s.agentId === filterAgentId);
-    }
-    safeWrite(`data: ${JSON.stringify({ type: 'sessions', sessions: initialSessions })}\n\n`);
+      activeSessionsStreamSubscribers.add(subscriber);
 
-    // Create subscriber for updates (also filtered)
-    const subscriber = (sessions: any[], changeReason: ActiveSessionsChangeReason) => {
-      if (res.writableEnded) {
-        return;
-      }
-      const filteredSessions = filterAgentId
-        ? sessions.filter(s => s.agentId === filterAgentId)
-        : sessions;
-      safeWrite(`data: ${JSON.stringify({ type: 'sessions', sessions: filteredSessions })}\n\n`);
-      if (changeReason !== 'session-refresh') {
-        safeWrite(
-          `data: ${JSON.stringify({
-            type: 'history_refresh',
-            reason: changeReason,
-          })}\n\n`
-        );
-      }
-    };
-
-    activeSessionsStreamSubscribers.add(subscriber);
-
-    // Keep-alive mechanism to prevent Cloudflare 100-second timeout
-    // Send SSE comment every 30 seconds to keep connection alive
-    const keepAliveInterval = setInterval(() => {
-      if (!res.writableEnded) {
-        if (!safeWrite(': keep-alive\n\n')) {
-          console.error('❌ [ActiveSessionsStream] Keep-alive write failed, disconnecting');
+      // Keep-alive mechanism to prevent Cloudflare 100-second timeout
+      // Send SSE comment every 30 seconds to keep connection alive
+      const keepAliveInterval = setInterval(() => {
+        if (!res.writableEnded) {
+          if (!safeWrite(': keep-alive\n\n')) {
+            console.error('❌ [ActiveSessionsStream] Keep-alive write failed, disconnecting');
+            clearInterval(keepAliveInterval);
+            activeSessionsStreamSubscribers.delete(subscriber);
+          } else {
+            verboseLog('💓 [ActiveSessionsStream] Sent keep-alive');
+          }
+        } else {
           clearInterval(keepAliveInterval);
           activeSessionsStreamSubscribers.delete(subscriber);
-        } else {
-          verboseLog('💓 [ActiveSessionsStream] Sent keep-alive');
         }
-      } else {
+      }, 30000); // 30 seconds
+
+      // Handle client disconnect
+      req.on('close', () => {
+        verboseLog('🔌 [ActiveSessionsStream] Client disconnected');
         clearInterval(keepAliveInterval);
         activeSessionsStreamSubscribers.delete(subscriber);
-      }
-    }, 30000); // 30 seconds
-
-    // Handle client disconnect
-    req.on('close', () => {
-      verboseLog('🔌 [ActiveSessionsStream] Client disconnected');
-      clearInterval(keepAliveInterval);
-      activeSessionsStreamSubscribers.delete(subscriber);
-    });
-  };
+      });
+    }
+  );
 
   /**
    * GET /chats/:sessionId/events/stream
    * SSE stream for session-specific events
    */
-  const sessionEventsStreamHandler = async (req: Request, res: Response) => {
-    const { sessionId } = req.params;
+  const sessionEventsStreamHandler = createTypedHandler<'/chats/{sessionId}/events/stream', 'get'>(
+    async (req, res) => {
+      const { sessionId } = req.params;
 
-    // Helper to safely write to the response with error handling and backpressure support
-    const safeWrite = (data: string): boolean => {
-      if (res.writableEnded) {
-        return false;
-      }
-      try {
-        const ok = res.write(data);
-        if (!ok && req.socket) {
-          req.socket.once('drain', () =>
-            verboseLog(`💧 [SessionEventsStream] Backpressure drained for ${sessionId}`)
-          );
+      // Helper to safely write to the response with error handling and backpressure support
+      const safeWrite = (data: string): boolean => {
+        if (res.writableEnded) {
+          return false;
         }
-        return true;
-      } catch (error) {
-        console.error(`❌ [SessionEventsStream] Write failed for session ${sessionId}:`, error);
-        return false;
-      }
-    };
-
-    if (!sessionId) {
-      // SSE headers are already set by BaseRouter, so use SSE format for errors
-      safeWrite(`data: ${JSON.stringify({ type: 'error', error: 'Session ID is required' })}\n\n`);
-      res.end();
-      return;
-    }
-
-    // Find the active session
-    const findActiveSession = () =>
-      getActiveProviderInvocations().find(s => s.sessionId === sessionId) ?? null;
-
-    let session = findActiveSession();
-    if (!session) {
-      const waitForActivation = async (): Promise<typeof session> => {
-        const WAIT_TIMEOUT_MS = 5000;
-        const POLL_INTERVAL_MS = 200;
-        const deadline = Date.now() + WAIT_TIMEOUT_MS;
-        while (Date.now() < deadline) {
-          const candidate = findActiveSession();
-          if (candidate) {
-            return candidate;
+        try {
+          const ok = res.write(data);
+          if (!ok && req.socket) {
+            req.socket.once('drain', () =>
+              verboseLog(`💧 [SessionEventsStream] Backpressure drained for ${sessionId}`)
+            );
           }
-          await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
+          return true;
+        } catch (error) {
+          console.error(`❌ [SessionEventsStream] Write failed for session ${sessionId}:`, error);
+          return false;
         }
-        return null;
       };
 
-      session = await waitForActivation();
-    }
-
-    if (!session) {
-      console.log(
-        `⚠️ [SessionEventsStream] Session not active after wait, sending session_stop: ${sessionId}`
-      );
-      safeWrite(
-        `data: ${JSON.stringify({
-          type: 'session_stop',
-          sessionId,
-          reason: 'completed',
-          message: 'Session has completed',
-          timestamp: new Date().toISOString(),
-        })}\n\n`
-      );
-      res.end();
-      return;
-    }
-
-    // Note: BaseRouter already sets SSE headers for streaming: true endpoints
-    const targetStreamId = session.streamId;
-
-    console.log(
-      `✅ [SessionEventsStream] Client connected to session: ${sessionId}, streamId: ${targetStreamId}`
-    );
-    verboseLog(`✅ [SessionEventsStream] Client connected to session: ${sessionId}`);
-
-    // Track consecutive write failures
-    let consecutiveWriteFailures = 0;
-    const MAX_CONSECUTIVE_FAILURES = 3;
-
-    const sessionEventSubscriber = (event: Record<string, unknown>) => {
-      if (res.writableEnded) {
+      if (!sessionId) {
+        // SSE headers are already set by BaseRouter, so use SSE format for errors
+        safeWrite(
+          `data: ${JSON.stringify({ type: 'error', error: 'Session ID is required' })}\n\n`
+        );
+        res.end();
         return;
       }
-      try {
-        const payload = `data: ${JSON.stringify(event)}\n\n`;
-        const ok = res.write(payload);
-        if (!ok && req.socket) {
-          req.socket.once('drain', () =>
-            verboseLog(`💧 [SessionEventsStream] Backpressure drained for ${sessionId}`)
-          );
-        }
-        consecutiveWriteFailures = 0;
-      } catch (error) {
-        consecutiveWriteFailures++;
-        console.error(
-          `❌ [SessionEventsStream] Write failed (${consecutiveWriteFailures}/${MAX_CONSECUTIVE_FAILURES}) for session ${sessionId}:`,
-          error
-        );
-        if (consecutiveWriteFailures >= MAX_CONSECUTIVE_FAILURES) {
-          console.error(
-            `❌ [SessionEventsStream] Too many write failures, disconnecting session ${sessionId}`
-          );
-          handleDisconnect();
-        }
+
+      // Find the active session
+      const findActiveSession = () =>
+        getActiveProviderInvocations().find(s => s.sessionId === sessionId) ?? null;
+
+      let session = findActiveSession();
+      if (!session) {
+        const waitForActivation = async (): Promise<typeof session> => {
+          const WAIT_TIMEOUT_MS = 5000;
+          const POLL_INTERVAL_MS = 200;
+          const deadline = Date.now() + WAIT_TIMEOUT_MS;
+          while (Date.now() < deadline) {
+            const candidate = findActiveSession();
+            if (candidate) {
+              return candidate;
+            }
+            await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
+          }
+          return null;
+        };
+
+        session = await waitForActivation();
       }
-    };
 
-    // Subscribe to the session's stream
-    const subscribed = addSubscriber(targetStreamId, sessionEventSubscriber);
-    if (!subscribed) {
-      verboseLog(`⚠️ [SessionEventsStream] Failed to subscribe to stream: ${targetStreamId}`);
-      safeWrite(
-        `data: ${JSON.stringify({ type: 'error', error: 'Failed to subscribe to session events' })}\n\n`
-      );
-      res.end();
-      return;
-    }
-
-    console.log(
-      `✅ [SessionEventsStream] Subscribed to stream: ${targetStreamId} for session: ${sessionId}`
-    );
-    verboseLog(
-      `✅ [SessionEventsStream] Subscribed to stream: ${targetStreamId} for session: ${sessionId}`
-    );
-
-    // Send acknowledgment
-    sessionEventSubscriber({ type: 'connected', sessionId, streamId: targetStreamId });
-
-    // Send initial live stream snapshot so UI can hydrate immediately without polling.
-    const resolvedAgentId =
-      (typeof session.agentId === 'string' && session.agentId.trim().length > 0
-        ? session.agentId.trim()
-        : resolveAgentIdForSession(sessionId, undefined, storageManager)) || undefined;
-    if (resolvedAgentId && liveStreamStateService) {
-      try {
-        const snapshots = liveStreamStateService.loadStateWithFrames(resolvedAgentId, sessionId);
-        if (snapshots && Object.keys(snapshots).length > 0) {
-          console.log(
-            `🖼️ [SessionEventsStream] Sending live stream snapshot for ${sessionId} (${Object.keys(snapshots).length} streams)`
-          );
-          sessionEventSubscriber({
-            type: 'live_stream_snapshot',
+      if (!session) {
+        console.log(
+          `⚠️ [SessionEventsStream] Session not active after wait, sending session_stop: ${sessionId}`
+        );
+        safeWrite(
+          `data: ${JSON.stringify({
+            type: 'session_stop',
             sessionId,
-            agentId: resolvedAgentId,
-            snapshots,
-          });
-        }
-      } catch (snapshotError) {
-        console.warn(
-          `⚠️ [SessionEventsStream] Failed to load initial live stream snapshot for ${sessionId}:`,
-          snapshotError
+            reason: 'completed',
+            message: 'Session has completed',
+            timestamp: new Date().toISOString(),
+          })}\n\n`
         );
+        res.end();
+        return;
       }
-    }
 
-    // Handle client disconnect
-    let clientDisconnected = false;
-    function handleDisconnect() {
-      if (clientDisconnected) return;
-      clientDisconnected = true;
-      verboseLog(`🔌 [SessionEventsStream] Client disconnected from session: ${sessionId}`);
-      removeSubscriber(targetStreamId, sessionEventSubscriber);
-    }
+      // Note: BaseRouter already sets SSE headers for streaming: true endpoints
+      const targetStreamId = session.streamId;
 
-    req.on('close', handleDisconnect);
-    req.on('aborted', handleDisconnect);
-    res.on('close', handleDisconnect);
-  };
+      console.log(
+        `✅ [SessionEventsStream] Client connected to session: ${sessionId}, streamId: ${targetStreamId}`
+      );
+      verboseLog(`✅ [SessionEventsStream] Client connected to session: ${sessionId}`);
+
+      // Track consecutive write failures
+      let consecutiveWriteFailures = 0;
+      const MAX_CONSECUTIVE_FAILURES = 3;
+
+      const sessionEventSubscriber = (event: Record<string, unknown>) => {
+        if (res.writableEnded) {
+          return;
+        }
+        try {
+          const payload = `data: ${JSON.stringify(event)}\n\n`;
+          const ok = res.write(payload);
+          if (!ok && req.socket) {
+            req.socket.once('drain', () =>
+              verboseLog(`💧 [SessionEventsStream] Backpressure drained for ${sessionId}`)
+            );
+          }
+          consecutiveWriteFailures = 0;
+        } catch (error) {
+          consecutiveWriteFailures++;
+          console.error(
+            `❌ [SessionEventsStream] Write failed (${consecutiveWriteFailures}/${MAX_CONSECUTIVE_FAILURES}) for session ${sessionId}:`,
+            error
+          );
+          if (consecutiveWriteFailures >= MAX_CONSECUTIVE_FAILURES) {
+            console.error(
+              `❌ [SessionEventsStream] Too many write failures, disconnecting session ${sessionId}`
+            );
+            handleDisconnect();
+          }
+        }
+      };
+
+      // Subscribe to the session's stream
+      const subscribed = addSubscriber(targetStreamId, sessionEventSubscriber);
+      if (!subscribed) {
+        verboseLog(`⚠️ [SessionEventsStream] Failed to subscribe to stream: ${targetStreamId}`);
+        safeWrite(
+          `data: ${JSON.stringify({ type: 'error', error: 'Failed to subscribe to session events' })}\n\n`
+        );
+        res.end();
+        return;
+      }
+
+      console.log(
+        `✅ [SessionEventsStream] Subscribed to stream: ${targetStreamId} for session: ${sessionId}`
+      );
+      verboseLog(
+        `✅ [SessionEventsStream] Subscribed to stream: ${targetStreamId} for session: ${sessionId}`
+      );
+
+      // Send acknowledgment
+      sessionEventSubscriber({ type: 'connected', sessionId, streamId: targetStreamId });
+
+      // Send initial live stream snapshot so UI can hydrate immediately without polling.
+      const resolvedAgentId =
+        (typeof session.agentId === 'string' && session.agentId.trim().length > 0
+          ? session.agentId.trim()
+          : resolveAgentIdForSession(sessionId, undefined, storageManager)) || undefined;
+      if (resolvedAgentId && liveStreamStateService) {
+        try {
+          const snapshots = liveStreamStateService.loadStateWithFrames(resolvedAgentId, sessionId);
+          if (snapshots && Object.keys(snapshots).length > 0) {
+            const streamDetails = Object.values(snapshots).map(s => ({
+              streamId: s.streamId,
+              appId: s.appId,
+              status: s.status,
+              framesCount: s.frames?.length ?? 0,
+            }));
+            console.log(
+              `🖼️ [SessionEventsStream] Sending live stream snapshot for ${sessionId}:`,
+              JSON.stringify(streamDetails)
+            );
+            sessionEventSubscriber({
+              type: 'live_stream_snapshot',
+              sessionId,
+              agentId: resolvedAgentId,
+              snapshots,
+            });
+          }
+        } catch (snapshotError) {
+          console.warn(
+            `⚠️ [SessionEventsStream] Failed to load initial live stream snapshot for ${sessionId}:`,
+            snapshotError
+          );
+        }
+      }
+
+      // Handle client disconnect
+      let clientDisconnected = false;
+      function handleDisconnect() {
+        if (clientDisconnected) return;
+        clientDisconnected = true;
+        verboseLog(`🔌 [SessionEventsStream] Client disconnected from session: ${sessionId}`);
+        removeSubscriber(targetStreamId, sessionEventSubscriber);
+      }
+
+      req.on('close', handleDisconnect);
+      req.on('aborted', handleDisconnect);
+      res.on('close', handleDisconnect);
+    }
+  );
 
   /**
    * POST /chats/:sessionId/stop
    * Stop a session
    */
-  const stopSessionHandler = async (req: Request, res: Response) => {
-    const { sessionId } = req.params ?? {};
-    if (!sessionId) {
-      res.status(400).json({ success: false, error: 'Session ID is required' });
-      return;
-    }
+  const stopSessionHandler = createTypedHandler<'/chats/{sessionId}/stop', 'post'>(
+    async (req, res) => {
+      const { sessionId } = req.params;
 
-    const agentIdParam =
-      typeof req.query?.agentId === 'string' ? (req.query.agentId as string).trim() : undefined;
+      const agentIdParam = req.query.agentId?.trim();
 
-    const resolvedAgentId = resolveAgentIdForSession(sessionId, agentIdParam, storageManager);
+      const resolvedAgentId = resolveAgentIdForSession(sessionId, agentIdParam, storageManager);
 
-    // Finalize BEFORE killing to ensure backlog/frames are captured while sessions are still active
-    try {
-      await liveStreamControllerService.finalizeSessionBeforeCancel({
-        sessionId,
-        agentId: resolvedAgentId ?? undefined,
-        desktopService,
-        desktopCapturerService,
-        terminalService,
-        jsDebugService,
-        storageManager,
-      });
-    } catch (error) {
-      console.warn(
-        `⚠️ [ChatsRouter] Failed to finalize session ${sessionId} before cancel:`,
-        error
-      );
-    }
-
-    const killed = killProcessBySessionId(sessionId, 'SIGTERM');
-    const cancelledTools = agentManagementService.cancelActiveToolExecutions(
-      sessionId,
-      'Tool execution cancelled due to session stop'
-    );
-    if (cancelledTools > 0) {
-      console.log(
-        `🛑 [ChatsRouter] Cancelled ${cancelledTools} active tool execution(s) for session ${sessionId}`
-      );
-    }
-
-    try {
-      await agentManagementService.rejectPendingApprovalsForSession(
-        sessionId,
-        'Session stopped before pending tool approvals were resolved.'
-      );
-    } catch (error) {
-      console.warn(
-        `⚠️ [ChatsRouter] Failed to reject pending approvals for session ${sessionId}:`,
-        error
-      );
-    }
-
-    const waitForExitPromise = (async () => {
+      // Finalize BEFORE killing to ensure backlog/frames are captured while sessions are still active
       try {
-        const finished = await waitForSessionCompletion(sessionId, 10000);
-        if (!finished) {
+        await liveStreamControllerService.finalizeSessionBeforeCancel({
+          sessionId,
+          agentId: resolvedAgentId ?? undefined,
+          desktopService,
+          desktopCapturerService,
+          terminalService,
+          jsDebugService,
+          storageManager,
+        });
+      } catch (error) {
+        console.warn(
+          `⚠️ [ChatsRouter] Failed to finalize session ${sessionId} before cancel:`,
+          error
+        );
+      }
+
+      const killed = killProcessBySessionId(sessionId, 'SIGTERM');
+      const cancelledTools = agentManagementService.cancelActiveToolExecutions(
+        sessionId,
+        'Tool execution cancelled due to session stop'
+      );
+      if (cancelledTools > 0) {
+        console.log(
+          `🛑 [ChatsRouter] Cancelled ${cancelledTools} active tool execution(s) for session ${sessionId}`
+        );
+      }
+
+      try {
+        await agentManagementService.rejectPendingApprovalsForSession(
+          sessionId,
+          'Session stopped before pending tool approvals were resolved.'
+        );
+      } catch (error) {
+        console.warn(
+          `⚠️ [ChatsRouter] Failed to reject pending approvals for session ${sessionId}:`,
+          error
+        );
+      }
+
+      const waitForExitPromise = (async () => {
+        try {
+          const finished = await waitForSessionCompletion(sessionId, 10000);
+          if (!finished) {
+            console.warn(
+              `⚠️ [ChatsRouter] Session ${sessionId} still active after SIGTERM; forcing SIGKILL`
+            );
+            killProcessBySessionId(sessionId, 'SIGKILL');
+            await waitForSessionCompletion(sessionId, 2000);
+          }
+        } catch (waitError) {
           console.warn(
-            `⚠️ [ChatsRouter] Session ${sessionId} still active after SIGTERM; forcing SIGKILL`
+            `⚠️ [ChatsRouter] Failed while waiting for session ${sessionId} to exit:`,
+            waitError
           );
-          killProcessBySessionId(sessionId, 'SIGKILL');
-          await waitForSessionCompletion(sessionId, 2000);
         }
-      } catch (waitError) {
-        console.warn(
-          `⚠️ [ChatsRouter] Failed while waiting for session ${sessionId} to exit:`,
-          waitError
-        );
-      }
-    })();
+      })();
 
-    res.json({ success: true, wasRunning: killed, agentId: resolvedAgentId ?? null });
+      res.json({ success: true, wasRunning: killed, agentId: resolvedAgentId ?? null });
 
-    setImmediate(async () => {
-      await waitForExitPromise;
-      const stopTimestamp = Date.now();
-      const resolvedStopAgentId = resolvedAgentId ?? agentIdParam ?? undefined;
+      setImmediate(async () => {
+        await waitForExitPromise;
+        const stopTimestamp = Date.now();
+        const resolvedStopAgentId = resolvedAgentId ?? agentIdParam ?? undefined;
 
-      emitEventToSession(sessionId, {
-        type: 'session_stop',
-        status: killed ? 'stopped' : 'not_running',
-        reason: killed ? 'cancelled' : 'not_running',
-        timestamp: new Date(stopTimestamp).toISOString(),
-        agentId: resolvedStopAgentId ?? null,
-        sessionId,
+        emitEventToSession(sessionId, {
+          type: 'session_stop',
+          status: killed ? 'stopped' : 'not_running',
+          reason: killed ? 'cancelled' : 'not_running',
+          timestamp: new Date(stopTimestamp).toISOString(),
+          agentId: resolvedStopAgentId ?? null,
+          sessionId,
+        });
+
+        try {
+          removePersistedInvocationsForSession(sessionId);
+          console.log(`✅ [ChatsRouter] Session ${sessionId} stopped and finalized for replay`);
+        } catch (cleanupError) {
+          console.warn(
+            `⚠️ [ChatsRouter] Failed to remove invocation state for ${sessionId}:`,
+            cleanupError
+          );
+        }
       });
-
-      try {
-        removePersistedInvocationsForSession(sessionId);
-        console.log(`✅ [ChatsRouter] Session ${sessionId} stopped and finalized for replay`);
-      } catch (cleanupError) {
-        console.warn(
-          `⚠️ [ChatsRouter] Failed to remove invocation state for ${sessionId}:`,
-          cleanupError
-        );
-      }
-    });
-  };
+    }
+  );
 
   // Mount live-stream interaction routes at /chats/:sessionId/live-streams/*
   // Use getRawRouter() to avoid adding 404 handler before all routes are registered

@@ -2073,18 +2073,37 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         return fetchOptions ? await fetch(request, fetchOptions) : await fetch(request);
       };
 
+      // Don't retry requests with nonces - they'll fail due to replay detection.
+      // The frontend should handle retries with fresh nonces instead.
+      const hasSignedNonce = !!c.req.header('x-aglit-request-nonce');
+
       let response: Response;
       try {
         response = await executeFetch();
       } catch (error) {
+        if (hasSignedNonce) {
+          console.warn(
+            '[RemoteChatProxy] Upstream fetch failed for signed request, not retrying',
+            error
+          );
+          throw error;
+        }
         console.warn('[RemoteChatProxy] Upstream fetch failed, retrying once...', error);
         response = await executeFetch();
       }
 
       if (response.status === 502 || response.status === 503 || response.status === 504) {
-        console.warn('[RemoteChatProxy] Upstream returned', response.status, 'retrying once');
-        await response.body?.cancel();
-        response = await executeFetch();
+        if (hasSignedNonce) {
+          console.warn(
+            '[RemoteChatProxy] Upstream returned',
+            response.status,
+            'for signed request, not retrying'
+          );
+        } else {
+          console.warn('[RemoteChatProxy] Upstream returned', response.status, 'retrying once');
+          await response.body?.cancel();
+          response = await executeFetch();
+        }
       }
       // Handle 304 Not Modified - pass through directly without body
       // HTTP 304 responses must not have a body per the spec

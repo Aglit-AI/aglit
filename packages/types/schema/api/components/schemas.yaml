@@ -1048,3 +1048,58 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/TaskRunLogEntry'
+
+    # --------------------------------------------------------------------------
+    # SYSTEM SCHEMAS
+    # --------------------------------------------------------------------------
+    SystemSettings:
+      type: object
+      additionalProperties: true
+      properties:
+        llmProvider:
+          type: string
+          enum: [anthropic, openai, google]
+        anywhereAccessEnabled:
+          type: boolean
+        defaultModel:
+          type: string
+        theme:
+          type: string
+
+    RemoteSession:
+      type: object
+      additionalProperties: true
+      required: [sessionId, deviceName, lastActiveAt]
+      properties:
+        sessionId:
+          type: string
+        deviceName:
+          type: string
+        deviceType:
+          type: string
+        ipAddress:
+          type: string
+        location:
+          type: string
+        lastActiveAt:
+          type: string
+        createdAt:
+          type: string
+        isCurrentSession:
+          type: boolean
+
+    UpdateUserSettingsRequest:
+      type: object
+      additionalProperties: true
+      properties:
+        theme:
+          type: string
+        defaultModel:
+          type: string
+        llmProvider:
+          type: string
+        anywhereAccessEnabled:
+          type: boolean
+        notifications:
+          type: object
+          additionalProperties: true

@@ -1,6 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { exec } from 'child_process';
+import { promisify } from 'util';
 import { PathManager } from './path-manager';
+
+const execAsync = promisify(exec);
 
 export interface PermissionState {
   lastPromptedVersion?: string;
@@ -244,5 +248,172 @@ export class PermissionManager {
       console.warn('⚠️ [PermissionManager] Failed to open settings:', error);
       return false;
     }
+  }
+
+  // =========================================================================
+  // Accessibility Permission Methods
+  // =========================================================================
+
+  /**
+   * Check if accessibility permissions are granted by testing System Events access.
+   * @returns 'granted', 'denied', or 'unknown'
+   */
+  static async checkAccessibilityStatus(): Promise<'granted' | 'denied' | 'unknown'> {
+    if (process.platform !== 'darwin') {
+      return 'unknown';
+    }
+
+    try {
+      // Method 1: Try to access System Events - this is the most reliable test
+      const testScript = `tell application "System Events" to return "ok"`;
+      const { stdout } = await execAsync(`osascript -e '${testScript}'`, { timeout: 5000 });
+
+      if (stdout.trim() === 'ok') {
+        console.log('✅ [PermissionManager] Accessibility check passed');
+        return 'granted';
+      }
+
+      return 'denied';
+    } catch (error: any) {
+      const errorMessage = error?.stderr || error?.message || String(error);
+
+      // Check for specific assistive access error
+      if (
+        errorMessage.includes('assistive access') ||
+        errorMessage.includes('-25211') ||
+        errorMessage.includes('not allowed')
+      ) {
+        console.log('❌ [PermissionManager] Accessibility denied - assistive access error');
+        return 'denied';
+      }
+
+      console.warn('⚠️ [PermissionManager] Failed to check accessibility status:', errorMessage);
+      return 'unknown';
+    }
+  }
+
+  /**
+   * Check if an error message indicates an accessibility permission issue.
+   * @param errorMessage - The error message or stderr output
+   * @returns true if this is an accessibility permission error
+   */
+  static isAccessibilityError(errorMessage: string): boolean {
+    if (!errorMessage) return false;
+    const lowerMessage = errorMessage.toLowerCase();
+    return (
+      lowerMessage.includes('assistive access') ||
+      lowerMessage.includes('-25211') ||
+      lowerMessage.includes('not allowed to send keystrokes') ||
+      (lowerMessage.includes('system events') && lowerMessage.includes('not allowed'))
+    );
+  }
+
+  /**
+   * Open System Settings to Accessibility preferences.
+   * Uses AppleScript as primary method, falls back to shell.openExternal if provided.
+   * @param shell - Optional Electron shell object for fallback
+   */
+  static async openAccessibilitySettings(shell?: any): Promise<boolean> {
+    if (process.platform !== 'darwin') {
+      console.warn('⚠️ [PermissionManager] Accessibility settings only available on macOS');
+      return false;
+    }
+
+    try {
+      // Primary method: Use AppleScript to open System Settings directly
+      const script = `
+        tell application "System Settings"
+          activate
+          delay 0.5
+        end tell
+        do shell script "open 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'"
+      `;
+      await execAsync(`osascript -e '${script.replace(/'/g, "'\"'\"'")}'`, { timeout: 10000 });
+      console.log('✅ [PermissionManager] Opened Accessibility settings via AppleScript');
+      return true;
+    } catch (primaryError) {
+      console.warn(
+        '⚠️ [PermissionManager] AppleScript method failed, trying fallback:',
+        primaryError
+      );
+
+      // Fallback 1: Direct URL
+      try {
+        const settingsUrl =
+          'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
+        if (shell?.openExternal) {
+          await shell.openExternal(settingsUrl);
+          console.log('✅ [PermissionManager] Opened Accessibility settings via shell');
+          return true;
+        } else {
+          // Try using open command directly
+          await execAsync(`open "${settingsUrl}"`, { timeout: 5000 });
+          console.log('✅ [PermissionManager] Opened Accessibility settings via open command');
+          return true;
+        }
+      } catch (fallbackError) {
+        console.warn('⚠️ [PermissionManager] Fallback also failed:', fallbackError);
+      }
+
+      // Final fallback: Just open System Settings
+      try {
+        await execAsync('open -a "System Settings"', { timeout: 5000 });
+        console.log(
+          '✅ [PermissionManager] Opened System Settings (user needs to navigate to Accessibility)'
+        );
+        return true;
+      } catch (finalError) {
+        console.error('❌ [PermissionManager] Failed to open any settings:', finalError);
+        return false;
+      }
+    }
+  }
+
+  /**
+   * Request accessibility permissions by opening System Settings and polling for grant.
+   * @param options - Configuration options
+   * @returns true if permissions were granted, false otherwise
+   */
+  static async requestAccessibilityPermissions(options?: {
+    timeoutMs?: number;
+    pollIntervalMs?: number;
+    shell?: any;
+  }): Promise<boolean> {
+    if (process.platform !== 'darwin') {
+      return false;
+    }
+
+    const timeoutMs = options?.timeoutMs ?? 60000; // Default 60 seconds
+    const pollIntervalMs = options?.pollIntervalMs ?? 2000; // Poll every 2 seconds
+    const startTime = Date.now();
+
+    // Check if already granted
+    const initialStatus = await this.checkAccessibilityStatus();
+    if (initialStatus === 'granted') {
+      return true;
+    }
+
+    // Open settings
+    console.log('📝 [PermissionManager] Requesting Accessibility permissions...');
+    await this.openAccessibilitySettings(options?.shell);
+
+    // Poll until granted or timeout
+    while (Date.now() - startTime < timeoutMs) {
+      await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
+
+      const status = await this.checkAccessibilityStatus();
+      if (status === 'granted') {
+        console.log('✅ [PermissionManager] Accessibility permissions granted!');
+        return true;
+      }
+
+      console.log(
+        `⏳ [PermissionManager] Waiting for accessibility permissions... ` +
+          `(${Math.round((Date.now() - startTime) / 1000)}s / ${timeoutMs / 1000}s)`
+      );
+    }
+
+    console.warn('⚠️ [PermissionManager] Timed out waiting for accessibility permissions');
+    return false;
   }
 }
