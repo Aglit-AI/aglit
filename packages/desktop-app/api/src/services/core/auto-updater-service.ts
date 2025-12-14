@@ -486,7 +486,7 @@ export class AutoUpdaterService extends EventEmitter {
     }
   }
 
-  private shouldAutoInstallAfterDownload(runningInDev: boolean): boolean {
+  private shouldAutoInstallAfterDownload(_runningInDev: boolean): boolean {
     const raw = (process.env.AGLIT_AUTO_INSTALL_UPDATES || '').trim().toLowerCase();
     if (raw === '1' || raw === 'true' || raw === 'yes') {
       return true;
@@ -494,11 +494,9 @@ export class AutoUpdaterService extends EventEmitter {
     if (raw === '0' || raw === 'false' || raw === 'no') {
       return false;
     }
-    // Default to auto-install in production (packaged builds)
-    // In dev, only auto-install if using the dev update feed
-    if (!runningInDev) {
-      return true; // Auto-install by default in production
-    }
-    return Boolean(process.env.AGLIT_DEV_UPDATE_FEED_URL);
+    // Default: always auto-install after download
+    // This ensures consistent behavior between dev (with spoofed updates) and production
+    // Users can disable via AGLIT_AUTO_INSTALL_UPDATES=0 if needed
+    return true;
   }
 }

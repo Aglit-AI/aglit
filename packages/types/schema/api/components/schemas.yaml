@@ -86,7 +86,8 @@ components:
     # Agent schemas
     Agent:
       type: object
-      required: [id, name]
+      additionalProperties: true
+      required: [id]
       properties:
         id:
           type: string
@@ -148,11 +149,14 @@ components:
 
     AgentExamplePhrase:
       type: object
+      additionalProperties: true
       properties:
-        text:
+        phrase:
           type: string
-        category:
-          type: string
+        tags:
+          type: array
+          items:
+            type: string
 
     CreateAgentRequest:
       type: object
@@ -263,17 +267,33 @@ components:
 
     AgentStatus:
       type: object
+      additionalProperties: true
       properties:
-        hasRemoteAccess:
+        isOnline:
           type: boolean
-        remoteUrl:
+        lastHeartbeat:
           type: string
+          nullable: true
+        remoteMcpEnabled:
+          type: boolean
+        remotePublicChatEnabled:
+          type: boolean
+        remotePublicChatDomain:
+          type: string
+          nullable: true
+        remotePublicChatUrl:
+          type: string
+          nullable: true
         tunnelStatus:
           type: string
-        hasApiKeys:
+          nullable: true
+        isActive:
           type: boolean
-        apiKeyCount:
-          type: integer
+        tunnelUrl:
+          type: string
+          nullable: true
+        remoteAccessEnabled:
+          type: boolean
 
     AgentMemoriesResponse:
       type: object
@@ -293,7 +313,8 @@ components:
 
     ApiKey:
       type: object
-      required: [id, key, name, agentId, createdAt]
+      additionalProperties: true
+      required: [id, key, name, createdAt]
       properties:
         id:
           type: string
@@ -301,25 +322,29 @@ components:
           type: string
         name:
           type: string
-        agentId:
-          type: string
         createdAt:
+          type: string
+          format: date-time
+        lastUsed:
           type: string
           format: date-time
 
     TruncatedApiKey:
       type: object
-      required: [id, truncatedKey, name, agentId, createdAt]
+      additionalProperties: true
+      required: [id, key, name, createdAt]
       properties:
         id:
           type: string
-        truncatedKey:
+        key:
           type: string
+          description: Truncated API key for display
         name:
           type: string
-        agentId:
-          type: string
         createdAt:
+          type: string
+          format: date-time
+        lastUsed:
           type: string
           format: date-time
 
@@ -339,16 +364,23 @@ components:
 
     InitSessionResponse:
       type: object
+      additionalProperties: true
       required: [sessionId]
       properties:
+        success:
+          type: boolean
         sessionId:
           type: string
         agentId:
           type: string
         provider:
-          $ref: '#/components/schemas/Provider'
+          type: string
         model:
           type: string
+          nullable: true
+        agentVersion:
+          type: number
+          nullable: true
 
     # Chat schemas
     ConversationSummary:

@@ -32,6 +32,7 @@ import type { RemoteAccessMapping } from '../services/remote/remote-access-servi
 import { RemoteAccessService } from '../services/remote/remote-access-service';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { createTypedHandler } from '../utils/typed-handler';
 import { PathManager } from '../utils/path-manager';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -156,7 +157,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   });
 
   // Get all agent statuses in batch (lightweight endpoint for performance)
-  const getAllAgentStatusesHandler = async (_req: any, res: any) => {
+  const getAllAgentStatusesHandler = createTypedHandler<'/agents/statuses', 'get'>(async (_req, res) => {
     try {
       const agents = await agentManagementService.getAllAgents(true); // Include hidden agents like root-agent
 
@@ -225,10 +226,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       console.error('❌ [AgentRouter] Failed to get agent statuses:', error);
       res.status(500).json({ error: error.message || 'Internal server error' });
     }
-  };
+  });
 
   // Get all agents handler
-  const getAllAgentsHandler = async (_req: any, res: any) => {
+  const getAllAgentsHandler = createTypedHandler<'/agents', 'get'>(async (_req, res) => {
     try {
       const agents = await agentManagementService.getAllAgents(true); // Include hidden agents like root-agent
       if (process.env.AGLIT_AGENT_DEBUG === '1') {
@@ -272,10 +273,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       console.error('Get all agents error:', error);
       res.status(500).json({ error: 'Failed to get agents' });
     }
-  };
+  });
 
   // Get agent data with complete tool information
-  const getAgentHandler = async (req: any, res: any) => {
+  const getAgentHandler = createTypedHandler<'/agents/{agentId}', 'get'>(async (req, res) => {
     try {
       const { agentId } = req.params;
 
@@ -324,10 +325,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       console.error('Get agent error:', error);
       res.status(500).json({ error: 'Failed to get agent' });
     }
-  };
+  });
 
-  const getAgentMemoriesHandler = async (req: Request, res: Response) => {
-    const { agentId } = req.params as { agentId: string };
+  const getAgentMemoriesHandler = createTypedHandler<'/agents/{agentId}/memories', 'get'>(async (req, res) => {
+    const { agentId } = req.params;
     try {
       const agent = await agentManagementService.getAgent(agentId);
       if (!agent) {
@@ -339,11 +340,11 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       console.error(`❌ [AgentRouter] Failed to load memories for ${agentId}:`, error);
       return res.status(500).json({ error: 'Failed to load memories' });
     }
-  };
+  });
 
-  const updateAgentMemoriesHandler = async (req: Request, res: Response) => {
-    const { agentId } = req.params as { agentId: string };
-    const { text } = (req.body ?? {}) as { text?: string };
+  const updateAgentMemoriesHandler = createTypedHandler<'/agents/{agentId}/memories', 'put'>(async (req, res) => {
+    const { agentId } = req.params;
+    const { text } = req.body ?? {};
     if (typeof text !== 'string') {
       return res.status(400).json({ error: 'Memories text must be a string' });
     }
@@ -366,10 +367,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       console.error(`❌ [AgentRouter] Failed to update memories for ${agentId}:`, error);
       return res.status(500).json({ error: 'Failed to update memories' });
     }
-  };
+  });
 
-  const deleteAgentMemoriesHandler = async (req: Request, res: Response) => {
-    const { agentId } = req.params as { agentId: string };
+  const deleteAgentMemoriesHandler = createTypedHandler<'/agents/{agentId}/memories', 'delete'>(async (req, res) => {
+    const { agentId } = req.params;
     try {
       const agent = await agentManagementService.getAgent(agentId);
       if (!agent) {
@@ -381,10 +382,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       console.error(`❌ [AgentRouter] Failed to clear memories for ${agentId}:`, error);
       return res.status(500).json({ error: 'Failed to clear memories' });
     }
-  };
+  });
 
   // Delete an agent (user-created only)
-  const deleteAgentHandler = async (req: any, res: any) => {
+  const deleteAgentHandler = createTypedHandler<'/agents/{agentId}', 'delete'>(async (req, res) => {
     try {
       const { agentId } = req.params;
 
@@ -439,10 +440,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       console.error('❌ [DELETE-AGENT] Delete agent error:', message);
       return res.status(400).json({ success: false, error: message });
     }
-  };
+  });
 
   // Update agent data
-  const updateAgentHandler = async (req: any, res: any) => {
+  const updateAgentHandler = createTypedHandler<'/agents/{agentId}', 'put'>(async (req, res) => {
     try {
       const { agentId } = req.params;
       const updateData = req.body;
@@ -483,10 +484,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
       res.status(500).json({ error: 'Failed to update agent', details: errorMessage });
     }
-  };
+  });
 
   // Create a new agent
-  const createAgentHandler = async (req: any, res: any) => {
+  const createAgentHandler = createTypedHandler<'/agents', 'post'>(async (req, res) => {
     try {
       const agentData = req.body;
 
@@ -501,7 +502,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       console.error('Create agent error:', error);
       res.status(500).json({ error: 'Failed to create agent' });
     }
-  };
+  });
 
   // MCP-compliant tools execution endpoint with optional streaming
   const executeToolHandler = (req: any, res: any) => {
@@ -1344,7 +1345,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
   };
 
   // API Keys management endpoints
-  const getApiKeysHandler = async (req: any, res: any) => {
+  const getApiKeysHandler = createTypedHandler<'/agents/{agentId}/api-keys', 'get'>(async (req, res) => {
     try {
       const { agentId } = req.params;
       verboseLog(`🔑 [API Keys] Getting API keys for agent: ${agentId}`);
@@ -1377,9 +1378,9 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       console.error('❌ [API Keys] Get API keys error:', error);
       res.status(500).json({ error: 'Failed to get API keys' });
     }
-  };
+  });
 
-  const createApiKeyHandler = async (req: any, res: any) => {
+  const createApiKeyHandler = createTypedHandler<'/agents/{agentId}/api-keys', 'post'>(async (req, res) => {
     try {
       const { agentId } = req.params;
       const { name } = req.body;
@@ -1407,12 +1408,12 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       console.error('❌ [API Keys] Create API key error:', error);
       res.status(500).json({ error: 'Failed to create API key' });
     }
-  };
+  });
 
-  const renameApiKeyHandler = async (req: any, res: any) => {
+  const renameApiKeyHandler = createTypedHandler<'/agents/{agentId}/api-keys/{keyId}', 'put'>(async (req, res) => {
     try {
       const { agentId, keyId } = req.params;
-      const { name } = req.body as { name?: string };
+      const { name } = req.body;
 
       if (!name || typeof name !== 'string' || !name.trim()) {
         return res.status(400).json({ error: 'API key name is required' });
@@ -1438,9 +1439,9 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
         error: error instanceof Error ? error.message : 'Failed to rename API key',
       });
     }
-  };
+  });
 
-  const deleteApiKeyHandler = async (req: any, res: any) => {
+  const deleteApiKeyHandler = createTypedHandler<'/agents/{agentId}/api-keys/{keyId}', 'delete'>(async (req, res) => {
     try {
       const { agentId, keyId } = req.params;
 
@@ -1465,7 +1466,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       console.error('Delete API key error:', error);
       res.status(500).json({ error: 'Failed to delete API key' });
     }
-  };
+  });
 
   // Agent initialization is now handled via DEFAULT_AGENTS configuration
   // Version management endpoints
@@ -1531,7 +1532,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
   };
 
   // Agent status handlers
-  const getAgentStatusHandler = async (req: Request, res: Response) => {
+  const getAgentStatusHandler = createTypedHandler<'/agents/{agentId}/status', 'get'>(async (req, res) => {
     try {
       const { agentId } = req.params;
 
@@ -1553,8 +1554,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       const status = {
         isOnline: agentStatus?.isOnline ?? false,
         lastHeartbeat: agentStatus?.lastHeartbeat ? agentStatus.lastHeartbeat.toISOString() : null,
-        remoteMcpEnabled: hasRemoteAccess && (agent?.remoteMcpEnabled ?? false),
-        remotePublicChatEnabled: hasRemoteAccess && (agent?.remotePublicChatEnabled ?? false),
+        remoteMcpEnabled: !!(hasRemoteAccess && (agent?.remoteMcpEnabled ?? false)),
+        remotePublicChatEnabled: !!(hasRemoteAccess && (agent?.remotePublicChatEnabled ?? false)),
         remotePublicChatDomain: remoteAccessMapping?.domain || null,
         remotePublicChatUrl:
           remoteAccessMapping?.publicChatUrl || agent?.remotePublicChatUrl || null,
@@ -1569,7 +1570,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       console.error('Failed to get agent status:', error);
       res.status(500).json({ error: 'Failed to get agent status' });
     }
-  };
+  });
 
   // Agent evaluation handlers
   const getAgentEvaluationsHandler = async (req: Request, res: Response) => {
@@ -1598,14 +1599,10 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
   };
 
   // Execute one-shot command handler with streaming
-  const initializeSessionHandler = async (req: Request, res: Response) => {
+  const initializeSessionHandler = createTypedHandler<'/agents/{agentId}/sessions/init', 'post'>(async (req, res) => {
     try {
       const { agentId } = req.params;
-      const { provider, model, context } = (req.body ?? {}) as {
-        provider?: Provider;
-        model?: string;
-        context?: unknown;
-      };
+      const { provider, model, context } = req.body ?? {};
 
       let sessionContext: string | null = null;
       if (context !== undefined && context !== null) {
@@ -1618,7 +1615,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
 
       // Load agent config to determine provider and model
       let agentConfig: any = null;
-      let agentVersion: string | number | null = null;
+      let agentVersion: number | null = null;
       try {
         agentConfig = await agentManagementService.getAgent(agentId);
         agentVersion = agentConfig?.version ?? null;
@@ -1738,7 +1735,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
         error: error instanceof Error ? error.message : 'Failed to initialize session',
       });
     }
-  };
+  });
 
   const publishLocalAgentHandler = async (req: Request, res: Response) => {
     const { agentId } = req.params;

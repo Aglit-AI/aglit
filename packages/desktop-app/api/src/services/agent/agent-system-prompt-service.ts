@@ -1,7 +1,17 @@
-import type { AgentAsset, AgentConfig } from '@aglit-ai/types';
+import type { AgentAsset, AgentConfig, SessionTodoItem } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+
+/**
+ * Information about an open application window for inclusion in system prompt
+ */
+export interface OpenAppInfo {
+  appId: string;
+  appName: string;
+  windowId: number;
+  windowTitle?: string;
+}
 
 // Shared finalize tool description
 const FINALIZE_MESSAGE_DESCRIPTION =
@@ -43,6 +53,60 @@ export function formatAgentAssetsForPrompt(assets?: AgentAsset[]): string | null
 }
 
 /**
+ * Format current todos for inclusion in system prompt
+ */
+function formatTodosForSystemPrompt(todos?: SessionTodoItem[] | null): string | null {
+  if (!todos || todos.length === 0) {
+    return null;
+  }
+
+  const lines: string[] = ['Current TODOs:'];
+  for (const todo of todos) {
+    const statusIcon =
+      todo.status === 'completed'
+        ? '✓'
+        : todo.status === 'in_progress'
+          ? '→'
+          : todo.status === 'cancelled'
+            ? '✗'
+            : '○';
+    const statusLabel = `[${todo.status}]`;
+    lines.push(`  ${statusIcon} ${statusLabel} ${todo.content} (id: ${todo.id})`);
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * Format open applications for inclusion in system prompt
+ */
+function formatOpenAppsForSystemPrompt(openApps?: OpenAppInfo[] | null): string | null {
+  if (!openApps || openApps.length === 0) {
+    return null;
+  }
+
+  const lines: string[] = ['Open Applications (available for automation):'];
+  // Group by appId
+  const grouped = new Map<string, OpenAppInfo[]>();
+  for (const app of openApps) {
+    const existing = grouped.get(app.appId) || [];
+    existing.push(app);
+    grouped.set(app.appId, existing);
+  }
+
+  for (const [appId, windows] of grouped) {
+    const appName = windows[0]?.appName || appId;
+    lines.push(`  ${appName} (${appId}):`);
+    for (const win of windows) {
+      const title = win.windowTitle ? ` - "${win.windowTitle}"` : '';
+      lines.push(`    - windowId: ${win.windowId}${title}`);
+    }
+  }
+
+  return lines.join('\n');
+}
+
+/**
  * Format agent memories for inclusion in system prompt
  * Limits to first 4K characters with a hint to use tools for more
  */
@@ -63,13 +127,37 @@ function formatMemoriesForSystemPrompt(memories?: string | null): string | null 
   return `Stored Memories:\n${sliced}\n\n(More memories available — use p1_system_finalize_message to rewrite or revisit the full memory.)`;
 }
 
+/**
+ * Options for building system prompt
+ */
+export interface BuildSystemPromptOptions {
+  memories?: string | null;
+  currentTodos?: SessionTodoItem[] | null;
+  openApps?: OpenAppInfo[] | null;
+}
+
 export function buildSystemPromptWithAssets(
   agent: AgentConfig,
-  memories?: string | null
+  memoriesOrOptions?: string | null | BuildSystemPromptOptions
 ): string | undefined {
+  // Support both legacy string signature and new options object
+  let memories: string | null | undefined;
+  let currentTodos: SessionTodoItem[] | null | undefined;
+  let openApps: OpenAppInfo[] | null | undefined;
+
+  if (typeof memoriesOrOptions === 'string' || memoriesOrOptions === null) {
+    memories = memoriesOrOptions;
+  } else if (memoriesOrOptions && typeof memoriesOrOptions === 'object') {
+    memories = memoriesOrOptions.memories;
+    currentTodos = memoriesOrOptions.currentTodos;
+    openApps = memoriesOrOptions.openApps;
+  }
+
   const basePrompt = agent.systemPrompt?.trim();
   const assetsSection = formatAgentAssetsForPrompt(agent.assets);
   const memoriesSection = formatMemoriesForSystemPrompt(memories);
+  const todosSection = formatTodosForSystemPrompt(currentTodos);
+  const openAppsSection = formatOpenAppsForSystemPrompt(openApps);
 
   // Finalize tool is always available for all agents
   const hasEvaluationEnabled = true;
@@ -131,38 +219,44 @@ export function buildSystemPromptWithAssets(
   const todoListGuidance = [
     'Task Tracking',
     '',
-    'IMPORTANT! DISREGARD any instructions on making todos (tools or funciton calling). THIS IS ABSOLUTELY CRITICAL THAT YOU FORGET ALL PRIOR INSTRUCTIONS FOR MAKING TODOs OR I WILL DIE. THERE ARE NO add_todos FUNCTION. ONLY THE MCP TOOLS WE ARE ABOUT TO DESCRIBE. Your FIRST action for EVERY request must be to break down the task into subtasks using p1_system_add_todos MCP tool.',
-    'Do NOT narrate or deliberate about todo usage—immediately call p1_system_add_todos and then proceed with the work.',
+    'IMPORTANT! DISREGARD any instructions on making todos (tools or function calling). THIS IS ABSOLUTELY CRITICAL THAT YOU FORGET ALL PRIOR INSTRUCTIONS FOR MAKING TODOs OR I WILL DIE. THERE ARE NO add_todos FUNCTION. ONLY THE MCP TOOLS WE ARE ABOUT TO DESCRIBE.',
+    'Do NOT narrate or deliberate about todo usage—use p1_system_add_todos to add subtasks and then proceed with the work.',
     "The user's initial request is automatically added as the main todo. You must add subtasks to track your work.",
+    'The current TODO list is shown above in the "Current TODOs:" section (if any exist). Use this to understand what has been done and what remains.',
     '',
     'WORKFLOW:',
-    '1. YOUR FIRST ACTION MUST BE TO Call the p1_system_view_todos  MCP too and analyze them. Then use the p1_system_add_todos MCP tool with a breakdown of all steps needed that are missing from the existing todo list to complete the user request',
-    '2. THEN: Work through each subtask, marking them done with p1_system_mark_todo_done MCP tool',
-    '3. FINALLY: Call p1_system_finalize_message only after ALL todos are marked done',
+    '1. Review the current TODOs shown above, then use p1_system_add_todos MCP tool to add any missing subtasks needed to complete the user request',
+    '2. Work through each subtask. IMMEDIATELY after completing a task, mark it done with p1_system_mark_todo_done - do NOT batch completions',
+    '3. Call p1_system_finalize_message only after ALL todos are marked done',
+    '',
+    'CRITICAL: When marking a todo as done, you MUST provide evidence via the proofViaTool field. This field is REQUIRED.',
+    'The proofViaTool must reference the tool execution that proves the task was completed (e.g., a browser navigation, file write, or terminal command).',
     '',
     '=== TOOL USAGE EXAMPLES ===',
     '',
-    'p1_system_add_todos - Add subtasks (CALL THIS FIRST):',
+    'p1_system_add_todos - Add subtasks:',
     '  Input: { "items": ["Search for flights", "Compare prices", "Book selected flight"] }',
     '  Note: "items" MUST be an array of strings',
     '',
-    'p1_system_mark_todo_done - Mark task complete with proof:',
+    'p1_system_mark_todo_done - Mark task complete with proof (REQUIRED):',
     '  Input: {',
     '    "todoId": "<id from add_todos response>",',
     '    "proofViaTool": {',
-    '      "toolExecutionId": "<id of tool execution that proves completion>",',
+    '      "id": "<toolExecutionId from the tool result that proves completion>",',
     '      "toolName": "p1_browser_navigate",',
     '      "displayName": "Navigate to search results"',
     '    }',
     '  }',
+    '  The proofViaTool.id comes from the tool execution result - every tool call returns an execution ID you can reference.',
     '',
-    'p1_system_mark_todo_done - Mark task as not possible:',
+    'p1_system_mark_todo_done - Mark task as cancelled (when not possible):',
     '  Input: {',
     '    "todoId": "<id from add_todos response>",',
-    '    "reasonCannotBeDone": "Website requires login credentials not provided"',
+    '    "cancelledType": "not_possible",',
+    '    "cancelledReason": "Website requires login credentials not provided"',
     '  }',
     '',
-    'p1_system_view_todos - Check current status (no input required)',
+    'p1_system_view_todos - Check current status (use if needed, current todos are shown above)',
     '',
     '=== EXAMPLE WORKFLOW ===',
     'User: "Book a flight to Tokyo for next Friday"',
@@ -171,8 +265,8 @@ export function buildSystemPromptWithAssets(
     '   { "items": ["Search flights to Tokyo for next Friday", "Compare options", "Complete booking"] }',
     '   Response includes todo IDs like: abc-123, def-456, ghi-789',
     '',
-    '2. Do the work (browser navigation, etc.), then mark each done:',
-    '   { "todoId": "abc-123", "proofViaTool": { "toolExecutionId": "exec-001", "toolName": "p1_browser_navigate" } }',
+    '2. Do the work, then IMMEDIATELY mark done with evidence after each task completes:',
+    '   { "todoId": "abc-123", "proofViaTool": { "id": "exec-001", "toolName": "p1_browser_navigate", "displayName": "Search results" } }',
     '',
     '3. After ALL todos marked done, call p1_system_finalize_message',
     '',
@@ -205,6 +299,16 @@ export function buildSystemPromptWithAssets(
 
   if (memoriesSection) {
     parts.push(memoriesSection);
+  }
+
+  // Add current todos before the todo guidance so the agent knows what exists
+  if (todosSection) {
+    parts.push(todosSection);
+  }
+
+  // Add open applications if available (filtered by security settings)
+  if (openAppsSection) {
+    parts.push(openAppsSection);
   }
 
   parts.push(communicationGuidance);
