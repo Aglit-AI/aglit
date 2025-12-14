@@ -98,7 +98,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         typeof response.settings.chatModel === 'string' && response.settings.chatModel.trim().length > 0
           ? response.settings.chatModel.trim()
           : null;
-      let visionProvider =
+      const visionProvider =
         typeof response.settings.visionProvider === 'string'
           ? normalizeProviderInput(response.settings.visionProvider)
           : null;

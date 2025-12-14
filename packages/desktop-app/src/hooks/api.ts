@@ -206,7 +206,7 @@ class UnifiedAPIService {
         remoteSessionId &&
         !request.isFormData &&
         (request.body === undefined || request.body === null);
-      let canonicalBody: unknown = shouldDefaultEmptyBody ? {} : request.body;
+      const canonicalBody: unknown = shouldDefaultEmptyBody ? {} : request.body;
       let payloadToSend: unknown = canonicalBody;
 
       if (remoteSessionId && !request.isFormData && payloadToSend !== undefined) {

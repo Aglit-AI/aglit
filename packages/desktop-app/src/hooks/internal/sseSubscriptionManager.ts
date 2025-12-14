@@ -100,6 +100,9 @@ class SSESubscriptionManager {
   private localStoppedSessions: Set<string> = new Set();
   private visibilityHandler: (() => void) | null = null;
   private lastVisibilityChange: number = 0;
+  private lastEventTime: number = 0;
+  private inactivityWatchdogTimer: number | null = null;
+  private readonly INACTIVITY_TIMEOUT_MS = 30000; // 30 seconds
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
@@ -132,6 +135,40 @@ class SSESubscriptionManager {
         }
       };
       document.addEventListener('visibilitychange', this.visibilityHandler);
+    }
+  }
+
+  /**
+   * Start the inactivity watchdog timer (for remote chat only).
+   * If no events are received within INACTIVITY_TIMEOUT_MS, force a reconnect.
+   */
+  private startInactivityWatchdog(): void {
+    // Only enable for remote/browser mode, not Electron
+    if (this.isElectron) {
+      return;
+    }
+
+    this.stopInactivityWatchdog();
+    this.lastEventTime = Date.now();
+
+    this.inactivityWatchdogTimer = window.setInterval(() => {
+      const timeSinceLastEvent = Date.now() - this.lastEventTime;
+      if (timeSinceLastEvent >= this.INACTIVITY_TIMEOUT_MS) {
+        debugLog(
+          `⏰ [SSEManager] No events received in ${Math.round(timeSinceLastEvent / 1000)}s, forcing reconnect...`
+        );
+        this.forceReconnect();
+      }
+    }, 10000); // Check every 10 seconds
+  }
+
+  /**
+   * Stop the inactivity watchdog timer.
+   */
+  private stopInactivityWatchdog(): void {
+    if (this.inactivityWatchdogTimer !== null) {
+      clearInterval(this.inactivityWatchdogTimer);
+      this.inactivityWatchdogTimer = null;
     }
   }
 
@@ -451,6 +488,7 @@ class SSESubscriptionManager {
         this.isConnecting = false;
         this.updateConnectionState('connected');
         this.resetRetryState();
+        this.startInactivityWatchdog();
 
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
@@ -487,6 +525,8 @@ class SSESubscriptionManager {
                   event as EncryptedPayloadEnvelope
                 );
               }
+              // Update last event time for inactivity watchdog
+              this.lastEventTime = Date.now();
               if (event.type === 'sessions' && Array.isArray(event.sessions)) {
                 this.updateSessions(event.sessions);
               } else if (event.type === 'history_refresh') {
@@ -787,6 +827,8 @@ class SSESubscriptionManager {
    */
   private disconnect(): void {
     debugLog('🔌 [SSEManager] Disconnecting...');
+
+    this.stopInactivityWatchdog();
 
     if (this.retryTimer !== null) {
       clearTimeout(this.retryTimer);

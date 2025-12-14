@@ -62,7 +62,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
         }
 
         // Version selection is now handled by separate useEffect
-      } catch (e: any) {
+      } catch {
         // Silently handle errors - empty state will be shown
       } finally {
         if (!aborted) setVersionsLoading(false);
@@ -89,7 +89,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
         });
         if (aborted) return;
         setDelta(data?.delta || null);
-      } catch (e: any) {
+      } catch {
         // Silently handle errors - empty state will be shown
       } finally {
         if (!aborted) setDeltaLoading(false);

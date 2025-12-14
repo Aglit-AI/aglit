@@ -156,19 +156,45 @@ export class PathManager {
   // Logs / self-automation config
   // ───────────────────────────────────────────────────────────────
 
+  /**
+   * Detect development mode for logging purposes.
+   * Uses NODE_ENV and path-based detection to separate dev and production logs.
+   */
+  private static isDevMode(): boolean {
+    if (process.env.NODE_ENV === 'production') return false;
+    if (process.env.NODE_ENV === 'development') return true;
+
+    const execPathStr = execPath || process.argv[0] || '';
+
+    // If running from a bundled .app, it's production
+    if (execPathStr.includes('.app/Contents/MacOS/')) return false;
+
+    // If running from dist-electron or node_modules/.bin, it's likely development
+    if (execPathStr.includes('dist-electron') || execPathStr.includes('node_modules/.bin/electron'))
+      return true;
+
+    // Default to development for safety
+    return true;
+  }
+
   static getDesktopLogDirectory(): string {
     const override = process.env.AGLIT_DESKTOP_LOG_DIR;
     if (override && override.trim().length > 0) {
       return path.resolve(override);
     }
 
+    // Use @aglit-ai-dev for development builds to separate from production logs
+    const isDevMode = this.isDevMode();
+
     if (process.platform === 'darwin') {
-      return path.join(os.homedir(), 'Library', 'Logs', '@aglit-ai', 'desktop-app');
+      const logOrgDir = isDevMode ? '@aglit-ai-dev' : '@aglit-ai';
+      return path.join(os.homedir(), 'Library', 'Logs', logOrgDir, 'desktop-app');
     }
 
     if (process.platform === 'win32') {
       const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-      return path.join(localAppData, '@aglit-ai', 'desktop-app', 'logs');
+      const logOrgDir = isDevMode ? '@aglit-ai-dev' : '@aglit-ai';
+      return path.join(localAppData, logOrgDir, 'desktop-app', 'logs');
     }
 
     return path.join(this.getUserDataPath(), 'logs');

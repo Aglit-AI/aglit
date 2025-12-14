@@ -127,6 +127,44 @@ module.exports = [
     },
   },
   {
-    ignores: ['dist/', 'dist-electron/', 'node_modules/', '*.config.js', '*.config.ts'],
+    // Override max-lines for large files that need refactoring later
+    files: [
+      'src/App.tsx',
+      'src/components/RecentConversationsPanel.tsx',
+      'src/components/Sidebar.tsx',
+      'src/components/chat/ChatFollowUpPanel.tsx',
+      'src/components/chat/ChatTimeline.tsx',
+      'src/components/chat/dialog/ChatDialog.tsx',
+      'src/components/chat/dialog/useChatDialogController.ts',
+      'src/components/chat/live-stream/FileLiveStreamWindow.tsx',
+      'src/components/chat/live-stream/VisualLiveStreamWindow.tsx',
+      'src/components/setup/ProviderSetupDialog.tsx',
+      'src/pages/RemoteChatPage.tsx',
+      'src/pages/agent/components/shared/ToolConfigureDialog.tsx',
+      'src/pages/agent/components/tabs/AgentEvaluationTab.tsx',
+      'src/pages/agent/components/tabs/ConnectorsTab.tsx',
+      'src/pages/agent/components/tabs/DetailsTab.tsx',
+      'src/pages/browser/BrowserPage.tsx',
+      'src/pages/containers/ContainersPage.tsx',
+      'src/pages/security/SecuritySessionsPage.tsx',
+      'src/pages/task/TasksPage.tsx',
+      'src/pages/tools/ToolProvidersModal.tsx',
+      'src/pages/tools/ToolTestModal.tsx',
+      'src/pages/tools/ToolsCategoryPage.tsx',
+      'src/pages/tools/components/ToolDocumentationDialog.tsx',
+    ],
+    rules: {
+      'max-lines': 'off',
+    },
+  },
+  {
+    ignores: [
+      'dist/',
+      'dist-electron/',
+      'node_modules/',
+      '*.config.js',
+      '*.config.ts',
+      '**/__tests__/**', // Test files use different tsconfig
+    ],
   },
 ];

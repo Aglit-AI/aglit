@@ -275,7 +275,7 @@ export function AppSessionHistory({
         streamSnapshotsCacheRef.current.set(sessionId, response.snapshots);
         setSnapshotVersion(v => v + 1);
       }
-    } catch (error) {
+    } catch {
       // Silently ignore - session may have ended
     }
   }, [sessions, agentId, sessionId, appId]);

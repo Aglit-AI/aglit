@@ -117,13 +117,13 @@ export function EvaluationTrendCard({
                   if (active && payload && payload.length) {
                     const data = payload[0].payload as Record<string, any>;
                     const activeProviderModel = uniqueProviderModels.find(
-                      pm => data[`score_${pm.replace(/[.\/]/g, '_')}`] !== undefined
+                      pm => data[`score_${pm.replace(/[./]/g, '_')}`] !== undefined
                     );
 
                     if (!activeProviderModel) return null;
 
-                    const score = data[`score_${activeProviderModel.replace(/[.\/]/g, '_')}`];
-                    const actualScore = data[`actualScore_${activeProviderModel.replace(/[.\/]/g, '_')}`];
+                    const score = data[`score_${activeProviderModel.replace(/[./]/g, '_')}`];
+                    const actualScore = data[`actualScore_${activeProviderModel.replace(/[./]/g, '_')}`];
                     const providers = data.providers as string[] | undefined;
                     const models = data.models as string[] | undefined;
 
@@ -187,7 +187,7 @@ export function EvaluationTrendCard({
                 />
               ))}
               {uniqueProviderModels.map(pm => {
-                const dataKey = `score_${pm.replace(/[.\/]/g, '_')}`;
+                const dataKey = `score_${pm.replace(/[./]/g, '_')}`;
                 const color = providerModelColors[pm] || '#22c55e';
 
                 return (

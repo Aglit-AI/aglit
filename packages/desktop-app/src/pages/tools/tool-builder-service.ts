@@ -355,7 +355,7 @@ const validateFormState = (form: ToolFormState): ValidationResult => {
   if (form.inputSchemaText.trim()) {
     try {
       inputSchema = JSON.parse(form.inputSchemaText);
-    } catch (error) {
+    } catch {
       errors.inputSchemaText = 'Input schema must be valid JSON';
     }
   }
@@ -364,7 +364,7 @@ const validateFormState = (form: ToolFormState): ValidationResult => {
   if (form.outputSchemaText.trim()) {
     try {
       outputSchema = JSON.parse(form.outputSchemaText);
-    } catch (error) {
+    } catch {
       errors.outputSchemaText = 'Output schema must be valid JSON';
     }
   }
@@ -378,7 +378,7 @@ const validateFormState = (form: ToolFormState): ValidationResult => {
       } else {
         testCases = parsed;
       }
-    } catch (error) {
+    } catch {
       errors.testCasesText = 'Test cases must be valid JSON';
     }
   }
@@ -396,7 +396,7 @@ const extractTestPayload = (form: ToolFormState) => {
         return firstCase.input;
       }
     }
-  } catch (error) {
+  } catch {
     // ignore; validation handles this case
   }
   return {};

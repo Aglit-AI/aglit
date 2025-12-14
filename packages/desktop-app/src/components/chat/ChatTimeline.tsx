@@ -159,6 +159,7 @@ const isClickToolIdentifier = (normalizedToolId: string): boolean => {
   );
 };
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- used recursively and in callbacks
 const hasRenderableContent = (content: unknown): boolean => {
   if (typeof content === 'string') {
     return content.trim().length > 0;

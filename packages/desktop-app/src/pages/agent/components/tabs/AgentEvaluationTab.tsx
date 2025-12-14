@@ -756,8 +756,8 @@ export function AgentEvaluation({
       // Add provider+model-specific score fields
       uniqueProviderModels.forEach(pm => {
         if (point.providerModel === pm) {
-          base[`score_${pm.replace(/[.\/]/g, '_')}`] = point.score;
-          base[`actualScore_${pm.replace(/[.\/]/g, '_')}`] = point.actualScore;
+          base[`score_${pm.replace(/[./]/g, '_')}`] = point.score;
+          base[`actualScore_${pm.replace(/[./]/g, '_')}`] = point.actualScore;
         }
       });
 

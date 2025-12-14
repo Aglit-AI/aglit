@@ -288,7 +288,7 @@ export function SecuritySettingsTab({
       initialRuntimeRef.current = containerRuntime;
       initialPortMappingsRef.current = portMappingsInput;
       initialNetworkAccessRef.current = networkAccess;
-    } catch (error) {
+    } catch {
       setErrorMessage('Failed to update security settings. Please try again.');
     } finally {
       setSaving(false);
