@@ -36,10 +36,7 @@ export class ContainerBuilderProvider {
   constructor(
     @inject('TerminalProfileService') private containerProfileService?: TerminalProfileService
   ) {
-    this.registerTools([
-      GetContainerProfileTool,
-      CreateOrUpdateContainerProfileTool,
-    ]);
+    this.registerTools([GetContainerProfileTool, CreateOrUpdateContainerProfileTool]);
   }
 
   private registerTools(toolClasses: Array<new () => BaseContainerBuilderTool>): void {
