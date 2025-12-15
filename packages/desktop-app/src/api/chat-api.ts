@@ -694,7 +694,8 @@ export class ChatAPI {
    * Check authentication status.
    */
   async checkAuth(): Promise<AuthCheckResponse> {
-    const path = this.getRoutePath(ChatEndpoint.CHECK_AUTH);
+    const basePath = this.getRoutePath(ChatEndpoint.CHECK_AUTH);
+    const path = this.appendAgentIdParam(basePath);
     try {
       return await makeRequest<AuthCheckResponse>(this.context, 'GET', path);
     } catch (err: any) {
@@ -713,7 +714,8 @@ export class ChatAPI {
       throw new Error('API key authentication is only available in public chat mode');
     }
 
-    const path = this.getRoutePath(ChatEndpoint.AUTH_WITH_API_KEY);
+    const basePath = this.getRoutePath(ChatEndpoint.AUTH_WITH_API_KEY);
+    const path = this.appendAgentIdParam(basePath);
     return makeRequest<AuthCheckResponse>(this.context, 'POST', path, { apiKey });
   }
 
