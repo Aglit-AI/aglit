@@ -4,7 +4,7 @@ import type { FileFrame, LiveStream, ToolAnnotation, VisualFrame } from '@aglit-
 import { deriveStreamTitle } from '@aglit-ai/types';
 import { File, FileText, Save } from 'lucide-react';
 
-import api from '../../../hooks/api';
+import { fileTools } from '../../../generated/tool-client';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureImage, SecureVideo } from '../../shared/SecureMedia';
 import { CodePreview } from './CodePreview';
@@ -795,29 +795,21 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
 
     setIsSaving(true);
     try {
-      await api.call({
-        method: 'POST',
-        path: '/agents/:agentId/tools/execute',
-        params: { agentId },
-        body: {
-          jsonrpc: '2.0',
-          id: `file_update-${Date.now()}`,
-          params: {
-            name: 'p1_file_update',
-            arguments: {
-              file_path: filePath,
-              content: editedContent,
-              // No line_numbers = replace entire file
-              x_aglit_ai_tool_reason: 'User edited file in live stream',
-            },
-          },
-          _meta: {
-            sessionId,
-            source: 'user',
-            hiddenFromConversation: hideUserActionsFromAgent === true,
-          },
+      await fileTools.update(
+        {
+          file_path: filePath,
+          content: editedContent,
+          // No line_numbers = replace entire file
         },
-      });
+        'User edited file in live stream',
+        {
+          agentId,
+          sessionId,
+          source: 'user',
+          hiddenFromConversation: hideUserActionsFromAgent === true,
+          userInitiated: true,
+        }
+      );
       // Reset edited content after successful save
       setEditedContent(null);
     } catch (error) {

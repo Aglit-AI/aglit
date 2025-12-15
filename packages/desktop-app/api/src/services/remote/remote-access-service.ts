@@ -634,6 +634,16 @@ export class RemoteAccessService extends EventEmitter {
       return;
     }
 
+    // Local tunnel provider requires agentId for each tunnel, so shared user tunnels
+    // are not supported. Skip user tunnel creation but allow agent tunnel provisioning.
+    if (this.tunnelProvider?.id === 'local') {
+      verboseLog(
+        `ℹ️ [RemoteAccess] Local tunnel provider does not support shared user tunnels; agents will get dedicated tunnels`
+      );
+      this.agentTunnelProvisioningAllowed = true;
+      return;
+    }
+
     try {
       const userId = this.userRemoteAccessUserId ?? (await this.getPrimaryUserId());
       if (!userId) {
@@ -1748,7 +1758,8 @@ export class RemoteAccessService extends EventEmitter {
   async enableRemoteAccess(
     agentId: string,
     accessToken?: string,
-    requiresDedicatedTunnel = false
+    requiresDedicatedTunnel = false,
+    options?: { publicChatEnabled?: boolean; remoteMcpEnabled?: boolean }
   ): Promise<RemoteAccessMapping> {
     if (!this.remoteInfraConfig.features.remoteAccessEnabled) {
       throw new Error('Remote access features are disabled by configuration');
@@ -1855,8 +1866,12 @@ export class RemoteAccessService extends EventEmitter {
           typeof existingMapping?.publicRequireApiKey === 'boolean'
             ? existingMapping.publicRequireApiKey
             : true,
-        remoteMcpEnabled: existingMapping?.remoteMcpEnabled ?? false,
-        tunnelUrl: `https://${domain}`, // <--- ALWAYS set tunnelUrl to stable subdomain
+        remoteMcpEnabled: options?.remoteMcpEnabled ?? existingMapping?.remoteMcpEnabled ?? false,
+        publicChatEnabled:
+          options?.publicChatEnabled ?? existingMapping?.publicChatEnabled ?? false,
+        publicChatUrl: existingMapping?.publicChatUrl ?? null,
+        // Let the tunnel provider determine the appropriate URL format
+        tunnelUrl: this.tunnelProvider?.buildTunnelUrl(domain) ?? `https://${domain}`,
       };
 
       // Step 4: Dedicated agent heartbeats are disabled; no per-agent tracking required.
@@ -1980,17 +1995,39 @@ export class RemoteAccessService extends EventEmitter {
     try {
       verboseLog(`🔌 [RemoteAccess] Enabling remote MCP for agent: ${agentId}`);
 
-      // Pre-set remoteMcpEnabled so enableRemoteAccess knows to create dedicated tunnel
-      const existingMapping = await this.getRemoteAccessMapping(agentId);
-      if (existingMapping) {
-        existingMapping.remoteMcpEnabled = true;
-        existingMapping.updatedAt = new Date().toISOString();
-        await this.saveMapping(existingMapping);
+      // Set up remote access infrastructure with dedicated tunnel for MCP
+      // Pass remoteMcpEnabled: true so the mapping has it set BEFORE monitorAgentTunnel runs
+      const mapping = await this.enableRemoteAccess(agentId, accessToken, true, {
+        remoteMcpEnabled: true,
+      });
+
+      // For local tunnel provider, wait for the actual tunnel to start and get its URL
+      let actualTunnelUrl = mapping.tunnelUrl;
+      if (this.tunnelProvider?.id === 'local') {
+        verboseLog(`⏳ [RemoteAccess] Waiting for local tunnel to start for MCP agent: ${agentId}`);
+        const maxWaitMs = 10000;
+        const pollIntervalMs = 100;
+        const startTime = Date.now();
+
+        while (Date.now() - startTime < maxWaitMs) {
+          const tunnelEntry = this.agentTunnels.get(agentId);
+          if (tunnelEntry?.info?.url && tunnelEntry.info.status === 'active') {
+            actualTunnelUrl = tunnelEntry.info.url;
+            verboseLog(`✅ [RemoteAccess] Local tunnel started for MCP: ${actualTunnelUrl}`);
+            break;
+          }
+          await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
+        }
+
+        if (!actualTunnelUrl || actualTunnelUrl === mapping.tunnelUrl) {
+          verboseLog(
+            `⚠️ [RemoteAccess] Local tunnel did not start in time for MCP, using placeholder URL`
+          );
+        }
       }
 
-      // Set up remote access infrastructure with dedicated tunnel for MCP
-      const mapping = await this.enableRemoteAccess(agentId, accessToken, true);
       mapping.remoteMcpEnabled = true;
+      mapping.tunnelUrl = actualTunnelUrl;
       mapping.updatedAt = new Date().toISOString();
       await this.saveMapping(mapping);
 
@@ -2028,16 +2065,44 @@ export class RemoteAccessService extends EventEmitter {
       verboseLog(`💬 [RemoteAccess] Enabling remote chat for agent: ${agentId}`);
 
       // Set up remote access infrastructure with dedicated tunnel for public chat
-      const mapping = await this.enableRemoteAccess(agentId, accessToken, true);
+      // Pass publicChatEnabled: true so the mapping has it set BEFORE monitorAgentTunnel runs
+      const mapping = await this.enableRemoteAccess(agentId, accessToken, true, {
+        publicChatEnabled: true,
+      });
 
-      const publicChatUrl = mapping.domain
-        ? `https://${mapping.domain}/chats`
-        : mapping.tunnelUrl
-          ? `https://${mapping.tunnelUrl}/chats`
+      // For local tunnel provider, wait for the actual tunnel to start and get its URL
+      let actualTunnelUrl = mapping.tunnelUrl;
+      if (this.tunnelProvider?.id === 'local') {
+        verboseLog(`⏳ [RemoteAccess] Waiting for local tunnel to start for agent: ${agentId}`);
+        const maxWaitMs = 10000;
+        const pollIntervalMs = 100;
+        const startTime = Date.now();
+
+        while (Date.now() - startTime < maxWaitMs) {
+          const tunnelEntry = this.agentTunnels.get(agentId);
+          if (tunnelEntry?.info?.url && tunnelEntry.info.status === 'active') {
+            actualTunnelUrl = tunnelEntry.info.url;
+            verboseLog(`✅ [RemoteAccess] Local tunnel started: ${actualTunnelUrl}`);
+            break;
+          }
+          await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
+        }
+
+        if (!actualTunnelUrl || actualTunnelUrl === mapping.tunnelUrl) {
+          verboseLog(`⚠️ [RemoteAccess] Local tunnel did not start in time, using placeholder URL`);
+        }
+      }
+
+      // Use tunnel provider to build the appropriate public chat URL format
+      // (subdomain-based for Cloudflare, path-based for local dev)
+      const publicChatUrl =
+        this.tunnelProvider && actualTunnelUrl
+          ? this.tunnelProvider.buildPublicChatUrl(actualTunnelUrl, agentId, mapping.domain)
           : null;
 
       mapping.publicChatEnabled = true;
       mapping.publicChatUrl = publicChatUrl;
+      mapping.tunnelUrl = actualTunnelUrl;
       mapping.updatedAt = new Date().toISOString();
       await this.saveMapping(mapping);
 
@@ -4016,6 +4081,32 @@ export class RemoteAccessService extends EventEmitter {
         `🔍 [DEBUG] handleUrlFound mapping check: mapping=${!!mapping}, enabled=${mapping?.enabled}, pid=${tunnelProcess.pid}`
       );
       if (mapping && tunnelProcess.pid) {
+        // Update mapping with actual tunnel URL and publicChatUrl for local tunnel provider
+        if (provider.id === 'local') {
+          mapping.tunnelUrl = normalizedTunnelUrl;
+          mapping.publicChatUrl = provider.buildPublicChatUrl(
+            normalizedTunnelUrl,
+            agentId,
+            mapping.domain
+          );
+          mapping.updatedAt = new Date().toISOString();
+          await this.saveMapping(mapping);
+
+          // Also update the agent config so UI shows correct URL
+          try {
+            const { container } = await import('tsyringe');
+            const agentManagementService = container.resolve('AgentManagementService') as any;
+            await agentManagementService.updateAgent(agentId, {
+              remotePublicChatUrl: mapping.publicChatUrl,
+            });
+            verboseLog(
+              `✅ [Tunnel] Updated publicChatUrl for local tunnel: ${mapping.publicChatUrl}`
+            );
+          } catch (updateError) {
+            console.warn(`⚠️ [Tunnel] Failed to update agent publicChatUrl:`, updateError);
+          }
+        }
+
         // Note: Only track PID in memory, don't save mapping to avoid race conditions
         // monitorAgentTunnel handles all mapping updates to disk
         verboseLog(
@@ -4310,7 +4401,8 @@ export class RemoteAccessService extends EventEmitter {
           );
 
           // Step 3: Update in-memory and persistent storage
-          mapping.tunnelUrl = `https://${mapping.domain}`; // Always use the stable subdomain for mapping.tunnelUrl
+          // Use the actual tunnel URL (important for local tunnels like http://localhost:49201)
+          mapping.tunnelUrl = newTunnelUrl;
           mapping.isActive = true;
           mapping.updatedAt = new Date().toISOString();
 
@@ -4321,7 +4413,9 @@ export class RemoteAccessService extends EventEmitter {
           }
 
           await this.saveMapping(mapping);
-          verboseLog(`✅ [Monitor] Updated storage for agent ${agentId}`);
+          verboseLog(
+            `✅ [Monitor] Updated storage for agent ${agentId}: tunnelUrl=${mapping.tunnelUrl}`
+          );
         } else {
           console.error(
             `❌ [Monitor] Failed to register agent ${agentId} with Cloudflare: ${registrationResult.error}`
@@ -4964,6 +5058,11 @@ export class RemoteAccessService extends EventEmitter {
       return;
     }
 
+    // Local tunnel provider does not support shared user tunnels
+    if (this.tunnelProvider?.id === 'local') {
+      return;
+    }
+
     const userId = this.userRemoteAccessUserId;
     if (!userId) {
       return;
@@ -5416,6 +5515,14 @@ export class RemoteAccessService extends EventEmitter {
 
     if (!this.remoteInfraConfig.features.tunnelsEnabled) {
       throw new Error('User remote access requires tunnel support, which is currently disabled');
+    }
+
+    // Local tunnel provider requires agentId for routing, so shared user tunnels are not supported
+    if (this.tunnelProvider?.id === 'local') {
+      throw new Error(
+        'Local tunnel provider does not support shared user tunnels. ' +
+          'Each agent requires a dedicated tunnel with its own port for routing.'
+      );
     }
 
     if (!this.ensureWorkerModeEnabled('user remote access enable')) {

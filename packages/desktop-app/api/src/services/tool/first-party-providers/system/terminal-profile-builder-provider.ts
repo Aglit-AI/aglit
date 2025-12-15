@@ -1,15 +1,22 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 
+import { TerminalService } from '../../../core/terminal/terminal-automation-service';
 import { TerminalProfileService } from '../../../profile/terminal-profile-service';
 import {
   ProviderTool,
   ToolExecutionContext,
   deriveProviderMetadata,
 } from '../../tool-provider-types';
-import { BaseContainerBuilderTool } from './base-container-builder-tool';
-import { CreateOrUpdateContainerProfileTool } from './tools/create-or-update-container-profile';
-import { GetContainerProfileTool } from './tools/get-container-profile';
+import { BaseTerminalProfileBuilderTool } from './base-terminal-profile-builder-tool';
+import { CloseTerminalProfileResourcesTool } from './tools/close-terminal-profile-resources';
+import { CreateOrUpdateTerminalProfileTool } from './tools/create-or-update-terminal-profile';
+import { DeleteTerminalProfileTool } from './tools/delete-terminal-profile';
+import { GetTerminalProfileResourcesTool } from './tools/get-terminal-profile-resources';
+import { GetTerminalProfileSessionsTool } from './tools/get-terminal-profile-sessions';
+import { GetTerminalProfileTool } from './tools/get-terminal-profile';
+import { LaunchTerminalProfileTool } from './tools/launch-terminal-profile';
+import { ListTerminalProfilesTool } from './tools/list-terminal-profiles';
 
 const ensureObjectSchema = (
   schema?: ExtendedJSONSchema
@@ -27,34 +34,48 @@ const ensureObjectSchema = (
 };
 
 @singleton()
-export class ContainerBuilderProvider {
-  public readonly name = 'ContainerBuilder';
+export class TerminalProfileBuilderProvider {
+  public readonly name = 'TerminalProfileBuilder';
   public readonly requiresAuth = false;
 
-  private tools = new Map<string, BaseContainerBuilderTool>();
+  private tools = new Map<string, BaseTerminalProfileBuilderTool>();
 
   constructor(
-    @inject('TerminalProfileService') private containerProfileService?: TerminalProfileService
+    @inject('TerminalProfileService') private terminalProfileService?: TerminalProfileService,
+    @inject('TerminalService') private terminalService?: TerminalService
   ) {
-    this.registerTools([GetContainerProfileTool, CreateOrUpdateContainerProfileTool]);
+    this.registerTools([
+      GetTerminalProfileTool,
+      CreateOrUpdateTerminalProfileTool,
+      ListTerminalProfilesTool,
+      DeleteTerminalProfileTool,
+      LaunchTerminalProfileTool,
+      GetTerminalProfileSessionsTool,
+      GetTerminalProfileResourcesTool,
+      CloseTerminalProfileResourcesTool,
+    ]);
   }
 
-  private registerTools(toolClasses: Array<new () => BaseContainerBuilderTool>): void {
+  private registerTools(toolClasses: Array<new () => BaseTerminalProfileBuilderTool>): void {
     for (const ToolClass of toolClasses) {
       const toolInstance = new ToolClass();
-      toolInstance.setDependencies(this.containerProfileService);
+      toolInstance.setDependencies(this.terminalProfileService, this.terminalService);
 
       this.tools.set(toolInstance.id, toolInstance);
       this.tools.set(toolInstance.name, toolInstance);
 
-      // logger.log(`✅ [ContainerBuilderProvider] Registered tool: ${toolInstance.name} (${toolInstance.id})`);
+      // logger.log(`✅ [TerminalProfileBuilderProvider] Registered tool: ${toolInstance.name} (${toolInstance.id})`);
     }
   }
 
-  public updateDependencies(profileService?: TerminalProfileService): void {
-    this.containerProfileService = profileService;
+  public updateDependencies(
+    profileService?: TerminalProfileService,
+    terminalService?: TerminalService
+  ): void {
+    this.terminalProfileService = profileService;
+    this.terminalService = terminalService;
     for (const tool of this.tools.values()) {
-      tool.setDependencies(profileService);
+      tool.setDependencies(profileService, terminalService);
     }
   }
 
@@ -91,7 +112,7 @@ export class ContainerBuilderProvider {
       throw new Error(`Unknown terminal profile builder tool: ${toolName}`);
     }
 
-    tool.setDependencies(this.containerProfileService);
+    tool.setDependencies(this.terminalProfileService, this.terminalService);
 
     return tool.execute(args, context);
   }

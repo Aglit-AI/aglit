@@ -3746,7 +3746,6 @@ true;
         headers: {
           Accept: 'text/event-stream',
           ...buildAuthHeaders(),
-          'x-aglit-agent-id': agentId,
         },
       });
 

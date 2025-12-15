@@ -140,36 +140,38 @@ export function PublishingTab({
           },
         ],
     content: isLocalPublished ? (
-      <div className="mt-3 rounded-lg border border-slate-200/60 bg-slate-50/50 p-3 dark:border-slate-700/60 dark:bg-slate-800/50">
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <p className="mb-1 text-xs font-medium text-slate-500 dark:text-slate-400">
-              Share URL
-            </p>
-            <p className="truncate text-sm font-mono text-slate-700 dark:text-slate-200">
-              {localShareUrl}
-            </p>
-          </div>
-          <div className="flex items-center gap-1">
-            <button
-              onClick={handleCopyShareUrl}
-              className="rounded-md p-2 text-slate-500 hover:bg-slate-200/60 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-700/60 dark:hover:text-slate-200"
-              title="Copy URL"
-            >
-              {copiedShareUrl ? (
-                <Check className="h-4 w-4 text-green-500" />
-              ) : (
-                <Copy className="h-4 w-4" />
-              )}
-            </button>
-            <button
-              onClick={handleOpenShareUrl}
-              className="rounded-md p-2 text-slate-500 hover:bg-slate-200/60 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-700/60 dark:hover:text-slate-200"
-              title="Open in browser"
-            >
-              <ExternalLink className="h-4 w-4" />
-            </button>
-          </div>
+      <div className="mt-3 rounded-lg border border-slate-200/60 bg-slate-50/50 p-3 dark:border-slate-700/60 dark:bg-slate-800/50 space-y-2">
+        <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+          Share URL
+        </p>
+        <div
+          className="break-all text-xs font-mono text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700/60 rounded px-2 py-1.5 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
+          onClick={handleCopyShareUrl}
+          title={`Click to copy: ${localShareUrl}`}
+        >
+          {localShareUrl}
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={handleCopyShareUrl}
+            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800/60 hover:bg-slate-200 dark:hover:bg-slate-700/70 transition-colors"
+            title="Copy URL"
+          >
+            {copiedShareUrl ? (
+              <Check className="h-2.5 w-2.5 text-green-500" />
+            ) : (
+              <Copy className="h-2.5 w-2.5" />
+            )}
+            {copiedShareUrl ? 'Copied!' : 'Copy URL'}
+          </button>
+          <button
+            onClick={handleOpenShareUrl}
+            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800/60 hover:bg-slate-200 dark:hover:bg-slate-700/70 transition-colors"
+            title="Open in browser"
+          >
+            <ExternalLink className="h-2.5 w-2.5" />
+            Open
+          </button>
         </div>
       </div>
     ) : null,

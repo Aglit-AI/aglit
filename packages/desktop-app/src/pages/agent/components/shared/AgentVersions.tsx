@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import api from '../../../../hooks/api';
+import { executeTool } from '../../../../hooks/useToolsAPI';
 import { Agent } from '../../../../stores/agentStore';
 
 interface AgentVersionsProps {
@@ -38,17 +38,29 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
     (async () => {
       try {
         setVersionsLoading(true);
-        const data = await api.call<{
+        const result = await executeTool({
+          toolName: 'p1_system_get_agent_versions',
+          args: { agentId: agent.id },
+          agentId: agent.id,
+          reason: 'UI: Fetch agent version history',
+        });
+        if (aborted) return;
+
+        if (result.isError || !result.data) {
+          setVersionHistory(null);
+          return;
+        }
+
+        const data = result.data as {
           agentId?: string;
           versions: Array<{
             version: number;
             createdAt: string;
-            createdBy: string;
+            createdBy?: string;
             changelog?: string;
           }>;
           currentVersion?: number;
-        }>({ method: 'GET', path: `/agents/${agent.id}/versions` });
-        if (aborted) return;
+        };
 
         // Handle empty version response
         if (!data.versions || data.versions.length === 0) {
@@ -56,7 +68,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
         } else {
           setVersionHistory({
             agentId: data.agentId || agent.id,
-            versions: data.versions,
+            versions: data.versions.map(v => ({ ...v, createdBy: v.createdBy || 'system' })),
             currentVersion: data.currentVersion || 1,
           });
         }
@@ -83,12 +95,90 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
     (async () => {
       try {
         setDeltaLoading(true);
-        const data = await api.call<{ agentId?: string; delta?: any }>({
-          method: 'GET',
-          path: `/agents/${agent.id}/compare/${fromVersion}/${toVersion}`,
+        const result = await executeTool({
+          toolName: 'p1_system_compare_agent_versions',
+          args: { agentId: agent.id, fromVersion, toVersion },
+          agentId: agent.id,
+          reason: 'UI: Compare agent versions',
         });
         if (aborted) return;
-        setDelta(data?.delta || null);
+
+        if (result.isError || !result.data) {
+          setDelta(null);
+          return;
+        }
+
+        // The tool returns delta in a different format, transform it
+        const data = result.data as {
+          agentId: string;
+          fromVersion: number;
+          toVersion: number;
+          delta?: {
+            added?: Record<string, unknown>;
+            removed?: Record<string, unknown>;
+            changed?: Record<string, { old: unknown; new: unknown }>;
+          };
+        };
+
+        if (!data.delta) {
+          setDelta(null);
+          return;
+        }
+
+        // Transform tool output to component's expected format
+        const changes: Array<{
+          field: string;
+          type: 'added' | 'removed' | 'modified';
+          description: string;
+          oldValue?: any;
+          newValue?: any;
+        }> = [];
+
+        if (data.delta.added) {
+          for (const [field, value] of Object.entries(data.delta.added)) {
+            changes.push({
+              field,
+              type: 'added',
+              description: `Added ${field}`,
+              newValue: value,
+            });
+          }
+        }
+
+        if (data.delta.removed) {
+          for (const [field, value] of Object.entries(data.delta.removed)) {
+            changes.push({
+              field,
+              type: 'removed',
+              description: `Removed ${field}`,
+              oldValue: value,
+            });
+          }
+        }
+
+        if (data.delta.changed) {
+          for (const [field, value] of Object.entries(data.delta.changed)) {
+            changes.push({
+              field,
+              type: 'modified',
+              description: `Modified ${field}`,
+              oldValue: value.old,
+              newValue: value.new,
+            });
+          }
+        }
+
+        setDelta({
+          fromVersion: data.fromVersion,
+          toVersion: data.toVersion,
+          changes,
+          summary: {
+            added: Object.keys(data.delta.added || {}).length,
+            removed: Object.keys(data.delta.removed || {}).length,
+            modified: Object.keys(data.delta.changed || {}).length,
+            unchanged: 0,
+          },
+        });
       } catch {
         // Silently handle errors - empty state will be shown
       } finally {

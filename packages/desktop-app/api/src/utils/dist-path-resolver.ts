@@ -45,19 +45,30 @@ export function resolveDesktopDistDir(): string {
   const cwd = process.cwd();
 
   // Explicit override for development / testing
+  // Try the env var as-is first, then also try it relative to workspace root
+  // (in case it's specified as a workspace-relative path like "packages/desktop-app/dist-dev")
   addCandidate(process.env.AGLIT_DESKTOP_DIST_DIR ?? null);
+  if (process.env.AGLIT_DESKTOP_DIST_DIR && workspaceRoot) {
+    addCandidate(path.join(workspaceRoot, process.env.AGLIT_DESKTOP_DIST_DIR));
+  }
 
   // Workspace dist should take precedence during development
+  // Check dist-dev first for local development, then dist for production builds
+  addCandidate(workspaceRoot ? path.join(workspaceRoot, 'packages/desktop-app/dist-dev') : null);
   addCandidate(workspaceRoot ? path.join(workspaceRoot, 'packages/desktop-app/dist') : null);
 
-  // When executed from compiled JS (dist/routers/...), this points at packages/desktop-app/dist.
+  // When executed from compiled JS (dist-electron/...), this points at packages/desktop-app/dist-dev or dist.
+  addCandidate(path.join(__dirname, '../../../dist-dev'));
   addCandidate(path.join(__dirname, '../../../dist'));
-  // When executed directly from TypeScript (src/routers/...), this reaches packages/desktop-app/dist.
+  // When executed directly from TypeScript (src/...), this reaches packages/desktop-app/dist-dev or dist.
+  addCandidate(path.join(__dirname, '../../dist-dev'));
   addCandidate(path.join(__dirname, '../../dist'));
 
   addCandidate(appInstallPath ? path.join(appInstallPath, 'packages/desktop-app/dist') : null);
   addCandidate(appInstallPath ? path.join(appInstallPath, 'dist') : null);
+  addCandidate(path.join(cwd, 'packages/desktop-app/dist-dev'));
   addCandidate(path.join(cwd, 'packages/desktop-app/dist'));
+  addCandidate(path.join(cwd, 'dist-dev'));
   addCandidate(path.join(cwd, 'dist'));
 
   for (const candidate of candidates) {

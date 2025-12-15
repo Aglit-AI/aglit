@@ -111,7 +111,7 @@ const stripCodexBoldWrapper = (text: string): string => {
 const TOOL_PREVIEW_BLACKLIST = new Set<string>([
   'p1_desktop_list_terminals',
   'p1_browser_navigate',
-  'p1_browser-debugger_navigate',
+  'p1_browser_navigate_with_debugger',
   'p1_browser_navigate_with_network_logs',
   'p1_terminal_open_terminal',
 ]);

@@ -1,89 +1,26 @@
-import { Provider } from './provider-types';
-
 /**
  * Terminal Types
  * TypeScript interfaces for terminal profiles and access controls
+ *
+ * NOTE: Core types (TerminalProfile, TerminalSession, TerminalSecuritySettings,
+ * TerminalPortMapping) are auto-generated from packages/types/schema/tool-schemas/system.yaml
+ * and exported from generated/tool-schemas.ts
  */
+import type {
+  TerminalProfile,
+  TerminalSession,
+  TerminalSecuritySettings,
+  TerminalPortMapping,
+} from './generated/tool-schemas';
 
-// Terminal security configuration interface shared across apps
-export interface TerminalPortMapping {
-  hostPort: number;
-  containerPort: number;
-  protocol?: 'tcp' | 'udp';
-}
+// Re-export generated types for backwards compatibility
+export type { TerminalProfile, TerminalSession, TerminalSecuritySettings, TerminalPortMapping };
 
-export interface TerminalSecuritySettings {
-  workingDirectory?: string;
-  executionMode?: 'container' | 'unrestricted';
-  containerRuntime?: 'podman' | 'docker';
-  allowedReadDirectories?: string[];
-  allowedWriteDirectories?: string[];
-  allowedCommands?: string[];
-  environmentVariables?: Record<string, string>;
-  shell?: string;
-  timeoutSeconds?: number;
-  maxProcesses?: number;
-  primaryProvider?: Provider | 'default';
-  portMappings?: TerminalPortMapping[];
-  networkAccess?: 'proxy' | 'host' | 'none';
-}
-
-// Legacy alias retained for backwards compatibility
-export type TerminalSandboxSettings = Pick<
+// Legacy alias retained for backwards compatibility (all properties optional)
+export type TerminalSandboxSettings = Partial<Pick<
   TerminalSecuritySettings,
   'allowedReadDirectories' | 'allowedWriteDirectories' | 'allowedCommands' | 'containerRuntime'
->;
-
-export interface TerminalProfileMetadata {
-  managed?: boolean;
-  slug?: string;
-  categories?: string[];
-}
-
-// Terminal Profile interface
-export interface TerminalProfile {
-  id: string;
-  name: string;
-  description: string;
-  createdAt: string;
-  lastUsed?: string;
-  isActive?: boolean;
-    settings?: {
-      securitySettings?: TerminalSecuritySettings;
-      sandbox?: TerminalSandboxSettings;
-      shellPreferences?: {
-        preferredShell?: string; // 'bash', 'zsh', 'sh'
-        promptCustomization?: string;
-        initCommands?: string[]; // Commands to run on session start
-      };
-      metadata?: TerminalProfileMetadata;
-      [key: string]: any;
-    };
-  /**
-   * Tracks the source if this profile was imported.
-   * When present, indicates the profile was imported from an external source.
-   */
-  importSource?: {
-    /** Original resource ID from the source archive */
-    agentId: string;
-    /** ISO timestamp when the profile was imported */
-    importedAt: string;
-    /** Original URL from which the archive was imported */
-    sourceUrl?: string;
-  };
-}
-
-// Terminal session information
-export interface TerminalSession {
-  id: string;
-  profileId: string;
-  pid?: number;
-  workingDirectory: string;
-  isActive: boolean;
-  createdAt: string;
-  lastActivity?: string;
-  environment?: Record<string, string>;
-}
+>>;
 
 // Terminal command execution request
 export interface TerminalCommandRequest {

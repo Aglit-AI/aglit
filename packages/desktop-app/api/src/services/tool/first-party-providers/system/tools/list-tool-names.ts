@@ -10,12 +10,7 @@ const PROVIDER_DEFINITIONS = {
   // First-party providers
   p1_browser: {
     prefix: 'p1_browser_',
-    excludePrefix: 'p1_browser-debugger_',
     description: 'Browser automation: navigation, tabs, JavaScript execution, downloads',
-  },
-  'p1_browser-debugger': {
-    prefix: 'p1_browser-debugger_',
-    description: 'Chrome DevTools Protocol: breakpoints, stepping, call stack, variable inspection',
   },
   p1_app: {
     prefix: 'p1_app_',
@@ -32,10 +27,6 @@ const PROVIDER_DEFINITIONS = {
   p1_terminal: {
     prefix: 'p1_terminal_',
     description: 'Terminal/shell: open, type commands, view output, close sessions',
-  },
-  'p1_code-debugger': {
-    prefix: 'p1_code-debugger_',
-    description: 'Node.js debugging: attach inspector, breakpoints, stepping, evaluate',
   },
   p1_system: {
     prefix: 'p1_system_',
@@ -182,16 +173,7 @@ Returns complete tool information including inputSchema so you can immediately c
         filteredTools = filteredTools.filter(tool => {
           const id = tool.id || '';
           // Check if matches prefix
-          if (!id.startsWith(providerDef.prefix)) {
-            return false;
-          }
-          // Check exclude prefix (e.g., exclude debugger tools from browser provider)
-          if ('excludePrefix' in providerDef && providerDef.excludePrefix) {
-            if (id.startsWith(providerDef.excludePrefix)) {
-              return false;
-            }
-          }
-          return true;
+          return id.startsWith(providerDef.prefix);
         });
       }
 

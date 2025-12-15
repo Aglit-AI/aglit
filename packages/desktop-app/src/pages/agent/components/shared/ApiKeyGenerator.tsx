@@ -3,7 +3,7 @@ import ReactDOM from 'react-dom';
 
 import { AlertTriangle, Copy, Key, Plus } from 'lucide-react';
 
-import api from '../../../../hooks/api';
+import { executeTool } from '../../../../hooks/useToolsAPI';
 
 interface ApiKey {
   id: string;
@@ -54,22 +54,26 @@ export function ApiKeyGenerator({
       setGenerating(true);
       setError(null);
 
-      const response = await api.call<
-        | { id: string; key: string; name: string; agentId: string; createdAt: string }
-        | { data: { id: string; key: string; name: string; agentId: string; createdAt: string } }
-      >({
-        method: 'POST',
-        path: `/agents/${agentId}/api-keys`,
-        body: { name: finalKeyName },
+      const result = await executeTool({
+        toolName: 'p1_system_create_api_key',
+        args: {
+          agentId,
+          name: finalKeyName,
+        },
+        reason: 'UI: Create API key',
+        agentId,
       });
 
-      const newKey = (response as any).data || response;
-
-      // Validate response structure
-      if (!newKey || !newKey.id || !newKey.key) {
-        console.error('Invalid API key response:', response);
-        throw new Error('Invalid response from server');
+      if (!result.success || !result.data) {
+        throw new Error(result.error || 'Failed to create API key');
       }
+
+      const newKey: ApiKey = {
+        id: result.data.keyId,
+        key: result.data.key,
+        name: result.data.name,
+        createdAt: result.data.createdAt,
+      };
 
       setGeneratedKey(newKey);
       setKeyName('');
@@ -144,9 +148,9 @@ export function ApiKeyGenerator({
           <button
             onClick={handleGenerateClick}
             disabled={generating || showNameDialog}
-            className="flex items-center gap-1 px-3 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors disabled:opacity-50"
+            className="flex items-center gap-1 px-2 py-0.5 text-[10px] bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors disabled:opacity-50"
           >
-            <Key className="h-3 w-3" />
+            <Key className="h-2.5 w-2.5" />
             {generating ? 'Creating...' : 'Create API Key'}
           </button>
         </div>

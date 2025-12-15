@@ -1,26 +1,39 @@
 import { CallToolResult } from '@aglit-ai/types';
+import { TerminalService } from '../../../core/terminal/terminal-automation-service';
 import {
-  TerminalProfile as ContainerProfile,
+  TerminalProfile,
   TerminalProfileService,
 } from '../../../profile/terminal-profile-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 
-export abstract class BaseContainerBuilderTool extends BaseTool {
-  protected containerProfileService?: TerminalProfileService;
+export abstract class BaseTerminalProfileBuilderTool extends BaseTool {
+  protected terminalProfileService?: TerminalProfileService;
+  protected terminalService?: TerminalService;
 
-  public setDependencies(profileService?: TerminalProfileService): void {
-    this.containerProfileService = profileService;
+  public setDependencies(
+    profileService?: TerminalProfileService,
+    terminalService?: TerminalService
+  ): void {
+    this.terminalProfileService = profileService;
+    this.terminalService = terminalService;
   }
 
   protected ensureService(): TerminalProfileService {
-    if (!this.containerProfileService) {
-      throw new Error('Container profile service not available');
+    if (!this.terminalProfileService) {
+      throw new Error('Terminal profile service not available');
     }
-    return this.containerProfileService;
+    return this.terminalProfileService;
   }
 
-  protected serializeProfile(profile: ContainerProfile) {
+  protected ensureTerminalService(): TerminalService {
+    if (!this.terminalService) {
+      throw new Error('Terminal automation service not available');
+    }
+    return this.terminalService;
+  }
+
+  protected serializeProfile(profile: TerminalProfile) {
     return {
       ...profile,
       createdAt: profile.createdAt.toISOString(),

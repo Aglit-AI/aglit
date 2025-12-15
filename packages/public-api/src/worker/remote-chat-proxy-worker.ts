@@ -1660,7 +1660,7 @@ const createProxiedRequest = (
   headers.set('x-forwarded-host', targetUrlObj.host);
   headers.set('x-forwarded-proto', 'https');
   headers.set('x-aglit-original-host', originalUrl.host);
-  headers.set('x-aglit-agent-id', agentId);
+  // Agent ID is resolved from subdomain on the backend - not passed via header for security
   headers.delete('host');
 
   const init: RequestInit = {

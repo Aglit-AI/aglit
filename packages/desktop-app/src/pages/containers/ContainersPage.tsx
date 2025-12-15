@@ -51,12 +51,11 @@ import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
+import { systemTools } from '../../generated/tool-client';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
 
-type ProfilesResponse = { profiles?: ContainerProfile[] };
-type ProfileMutationResponse = { profile?: ContainerProfile };
 type LaunchProfileResponse = {
   success: boolean;
   error?: string;
@@ -906,8 +905,11 @@ const preferredModelRef = useRef<string | undefined>(undefined);
   const loadProfiles = useCallback(async () => {
     try {
       setLoading(true);
-      const response = await api.call<ProfilesResponse>({ method: 'GET', path: '/terminals/profiles' });
-      const profileList = (response.profiles ?? []).map(normalizeContainerProfile);
+      const result = await systemTools.listTerminalProfiles('Loading terminal profiles');
+      if (!result.success || !result.data) {
+        throw new Error(result.error || 'Failed to load profiles');
+      }
+      const profileList = (result.data.profiles ?? []).map(normalizeContainerProfile);
       setProfiles(profileList);
 
       // Only clear selection if currently selected profile no longer exists
@@ -925,7 +927,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
   }, [setLoading, setProfiles, setSelectedProfileId]);
 
   const handleQuickCreateProfile = useCallback(async () => {
-    const baseName = 'New Container Profile';
+    const baseName = 'New Terminal Profile';
     const existingNames = new Set(profiles.map(profile => profile.name));
     let candidateName = baseName;
     let suffix = 2;
@@ -942,60 +944,52 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     };
 
     try {
-      const response = await api.call<ProfileMutationResponse>({
-        method: 'POST',
-        path: '/terminals/profiles',
-        body: {
-          name: candidateName,
-          description: '',
-          settings: {
-            securitySettings: defaultSecurity,
-          },
-        },
-      });
+      const result = await systemTools.createOrUpdateTerminalProfile(
+        { name: candidateName, description: '', securitySettings: defaultSecurity },
+        'Quick creating terminal profile'
+      );
 
-      const createdProfile = response?.profile
-        ? normalizeContainerProfile(response.profile as ContainerProfile)
-        : null;
-
-      if (createdProfile) {
-        setProfiles(prev => {
-          const next = [...prev, createdProfile].sort((a, b) => a.name.localeCompare(b.name));
-          return next;
-        });
-        setSelectedProfileId(createdProfile.id);
-        toast.success('Container profile created.');
-      } else {
-        await loadProfiles();
+      if (!result.success || !result.data?.profile) {
+        throw new Error(result.error || 'Failed to create profile');
       }
-    } catch (error) {
-      console.error('Failed to create container profile:', error);
-      toast.error('Failed to create container profile. Please try again.');
-    }
-  }, [loadProfiles, profiles, setProfiles, setSelectedProfileId, toast]);
 
-  const createProfileFromDraft = useCallback(async () => {
-    const body = creationReviewBody;
-    const response = await api.call<ProfileMutationResponse>({
-      method: 'POST',
-      path: '/terminals/profiles',
-      body,
-    });
-
-    const createdProfile = response?.profile
-      ? normalizeContainerProfile(response.profile as ContainerProfile)
-      : null;
-
-    if (createdProfile) {
+      const createdProfile = normalizeContainerProfile(result.data.profile as ContainerProfile);
       setProfiles(prev => {
         const next = [...prev, createdProfile].sort((a, b) => a.name.localeCompare(b.name));
         return next;
       });
       setSelectedProfileId(createdProfile.id);
-      toast.success('Container profile created.');
-    } else {
-      await loadProfiles();
+      toast.success('Terminal profile created.');
+    } catch (error) {
+      console.error('Failed to create terminal profile:', error);
+      toast.error('Failed to create terminal profile. Please try again.');
     }
+  }, [loadProfiles, profiles, setProfiles, setSelectedProfileId, toast]);
+
+  const createProfileFromDraft = useCallback(async () => {
+    const body = creationReviewBody;
+    const result = await systemTools.createOrUpdateTerminalProfile(
+      {
+        name: body.name,
+        description: body.description,
+        securitySettings: body.settings?.securitySettings,
+        settings: body.settings,
+      },
+      'Creating terminal profile from wizard'
+    );
+
+    if (!result.success || !result.data?.profile) {
+      toast.error('Failed to create terminal profile.');
+      return;
+    }
+
+    const createdProfile = normalizeContainerProfile(result.data.profile as ContainerProfile);
+    setProfiles(prev => {
+      const next = [...prev, createdProfile].sort((a, b) => a.name.localeCompare(b.name));
+      return next;
+    });
+    setSelectedProfileId(createdProfile.id);
+    toast.success('Terminal profile created.');
   }, [creationReviewBody, loadProfiles, setProfiles, setSelectedProfileId, toast]);
 
   // Load profiles on component mount and create default containerized profile
@@ -1031,17 +1025,18 @@ const preferredModelRef = useRef<string | undefined>(undefined);
         // Set loading state for this profile
         markProfileLaunching(profileId, true);
 
-        // Use the dedicated container profile launch API
-        const response = await api.call<LaunchProfileResponse>({
-          method: 'POST',
-          path: '/terminals/profiles/:profileId/launch',
-          params: { profileId },
-          body: {
-            executionMode: executionMode,
-            containerRuntime: runtimeForLaunch,
-            agentId: 'terminal-profile',
-          },
-        });
+        // Use the dedicated terminal profile launch tool
+        const result = await systemTools.launchTerminalProfile(
+          { profileId },
+          'Launching terminal profile'
+        );
+
+        const response: LaunchProfileResponse = {
+          success: result.success,
+          error: result.error,
+          message: result.data?.message,
+          session: result.data?.session,
+        };
 
         if (response.success) {
           // Refresh profiles to get updated lastUsed time
@@ -1170,14 +1165,20 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     }
 
     try {
-      await api.call({ method: 'DELETE', path: `/terminals/profiles/${profileId}` });
+      const result = await systemTools.deleteTerminalProfile(
+        { profileId },
+        'Deleting terminal profile'
+      );
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to delete profile');
+      }
       setProfiles(prev => prev.filter(p => p.id !== profileId));
       if (selectedProfileId === profileId) {
         setSelectedProfileId(null);
       }
     } catch (error) {
-      console.error('Failed to delete container profile:', error);
-      toast.error('Failed to delete container profile.');
+      console.error('Failed to delete terminal profile:', error);
+      toast.error('Failed to delete terminal profile.');
     }
   };
 
@@ -1231,43 +1232,24 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       };
 
       try {
-        const response = await api.call<ProfileMutationResponse>({
-          method: 'PUT',
-          path: `/terminals/profiles/${profileId}`,
-          body: {
-            settings: {
-              securitySettings: securityPayload,
-            },
-          },
-        });
+        const result = await systemTools.createOrUpdateTerminalProfile(
+          { profileId, securitySettings: securityPayload },
+          'Updating terminal profile security settings'
+        );
 
-        const updatedProfile = response.profile
-          ? normalizeContainerProfile(response.profile)
-          : null;
+        if (!result.success || !result.data?.profile) {
+          throw new Error(result.error || 'Failed to update security settings');
+        }
+
+        const updatedProfile = normalizeContainerProfile(result.data.profile as ContainerProfile);
 
         setProfiles(prev =>
           prev
-            .map(profile => {
-              if (profile.id !== profileId) {
-                return profile;
-              }
-
-              if (updatedProfile) {
-                return updatedProfile;
-              }
-
-              return {
-                ...profile,
-                settings: {
-                  ...profile.settings,
-                  securitySettings: securityPayload,
-                },
-              };
-            })
+            .map(profile => profile.id === profileId ? updatedProfile : profile)
             .sort((a, b) => a.name.localeCompare(b.name))
         );
       } catch (error) {
-        console.error('Failed to update container security settings:', error);
+        console.error('Failed to update terminal security settings:', error);
         throw error;
       }
     },
@@ -1290,31 +1272,28 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       const metadata = { ...existingMetadata, categories: details.categories };
 
       try {
-        const response = await api.call<ProfileMutationResponse>({
-          method: 'PUT',
-          path: `/terminals/profiles/${profileId}`,
-          body: {
+        const result = await systemTools.createOrUpdateTerminalProfile(
+          {
+            profileId,
             name: trimmedName,
             description: trimmedDescription,
-            categories: details.categories,
-            settings: {
-              metadata,
-            },
+            settings: { metadata },
           },
-        });
+          'Updating terminal profile details'
+        );
 
-        if (response.profile) {
-          const updated = normalizeContainerProfile(response.profile);
-          setProfiles(prev =>
-            prev
-              .map(profile =>
-                profile.id === profileId ? updated : profile
-              )
-              .sort((a, b) => a.name.localeCompare(b.name))
-          );
+        if (!result.success || !result.data?.profile) {
+          throw new Error(result.error || 'Failed to update profile details');
         }
+
+        const updated = normalizeContainerProfile(result.data.profile as ContainerProfile);
+        setProfiles(prev =>
+          prev
+            .map(profile => profile.id === profileId ? updated : profile)
+            .sort((a, b) => a.name.localeCompare(b.name))
+        );
       } catch (error) {
-        console.error('Failed to update container profile details:', error);
+        console.error('Failed to update terminal profile details:', error);
         throw error;
       }
     },
@@ -1590,46 +1569,45 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     if (!selectedProfile) return;
     setCloneContainerLoading(true);
     try {
-      const cloneName = generateContainerCloneName(selectedProfile.name || 'Container Profile');
+      const cloneName = generateContainerCloneName(selectedProfile.name || 'Terminal Profile');
       const clonedSettings = JSON.parse(JSON.stringify(selectedProfile.settings ?? {}));
       if (clonedSettings?.metadata) {
         const { managed: _managed, slug: _slug, ...restMetadata } = clonedSettings.metadata;
         clonedSettings.metadata = restMetadata;
       }
 
-      const response = await api.call<{ profile?: ContainerProfile }>({
-        method: 'POST',
-        path: '/terminals/profiles',
-        body: {
+      // Extract security settings for the tool API
+      const { securitySettings, ...otherSettings } = clonedSettings;
+
+      const result = await systemTools.createOrUpdateTerminalProfile(
+        {
           name: cloneName,
           description: selectedProfile.description || '',
-          settings: clonedSettings,
+          securitySettings,
+          settings: otherSettings,
         },
-      });
+        'Cloning terminal profile'
+      );
 
-      const createdProfile = response?.profile
-        ? normalizeContainerProfile(response.profile as ContainerProfile)
-        : null;
-
-      if (createdProfile) {
-        setProfiles(prev => {
-          const next = [...prev, createdProfile].sort((a, b) => a.name.localeCompare(b.name));
-          return next;
-        });
-        setSelectedProfileId(createdProfile.id);
-        toast.success('Container profile cloned.');
-      } else {
-        await loadProfiles();
+      if (!result.success || !result.data?.profile) {
+        throw new Error(result.error || 'Failed to clone profile');
       }
+
+      const createdProfile = normalizeContainerProfile(result.data.profile as ContainerProfile);
+      setProfiles(prev => {
+        const next = [...prev, createdProfile].sort((a, b) => a.name.localeCompare(b.name));
+        return next;
+      });
+      setSelectedProfileId(createdProfile.id);
+      toast.success('Terminal profile cloned.');
     } catch (error) {
-      console.error('Failed to clone container profile:', error);
-      toast.error('Failed to clone container profile.');
+      console.error('Failed to clone terminal profile:', error);
+      toast.error('Failed to clone terminal profile.');
     } finally {
       setCloneContainerLoading(false);
     }
   }, [
     generateContainerCloneName,
-    loadProfiles,
     selectedProfile,
     setProfiles,
     setSelectedProfileId,

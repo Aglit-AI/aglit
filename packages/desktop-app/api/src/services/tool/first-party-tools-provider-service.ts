@@ -61,17 +61,14 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     appbuilder: 'System',
     apple: 'App',
     browser: 'Browser',
-    'browser-debug': 'Browser',
-    'browser-debugger': 'Browser',
-    browserbuilder: 'System',
+    browserprofilebuilder: 'System',
     chatbuilder: 'System',
-    containerbuilder: 'System',
+    terminalprofilebuilder: 'System',
+    desktopappprofilebuilder: 'System',
     desktop: 'App',
     file: 'System',
     terminal: 'Shell',
     mobile: 'App',
-    'js-debug': 'Shell',
-    'code-debugger': 'Shell',
     // 'osa-browser': 'Browser', // Removed - OSA browser is now integrated into the unified BrowserProvider
   };
 
@@ -90,9 +87,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     const providerLoaders: ProviderLoader[] = [
       async () =>
         (await import('./first-party-providers/browser/browser-provider')).BrowserProvider,
-      async () =>
-        (await import('./first-party-providers/browser-debug/browser-debug-provider'))
-          .BrowserDebugProvider,
       async () => (await import('./first-party-providers/app/apple/apple-provider')).AppleProvider,
       async () =>
         (await import('./first-party-providers/desktop/desktop-provider')).DesktopProvider,
@@ -103,16 +97,17 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       async () =>
         (await import('./first-party-providers/terminal/terminal-provider')).TerminalProvider,
       async () =>
-        (await import('./first-party-providers/js-debug/js-debug-provider')).JsDebugProvider,
-      async () =>
         (await import('./first-party-providers/system/agent-builder-provider'))
           .AgentBuilderProvider,
       async () =>
-        (await import('./first-party-providers/system/browser-builder-provider'))
-          .BrowserBuilderProvider,
+        (await import('./first-party-providers/system/browser-profile-builder-provider'))
+          .BrowserProfileBuilderProvider,
       async () =>
-        (await import('./first-party-providers/system/container-builder-provider'))
-          .ContainerBuilderProvider,
+        (await import('./first-party-providers/system/terminal-profile-builder-provider'))
+          .TerminalProfileBuilderProvider,
+      async () =>
+        (await import('./first-party-providers/system/desktop-app-profile-builder-provider'))
+          .DesktopAppProfileBuilderProvider,
       async () =>
         (await import('./first-party-providers/system/chat-builder-provider')).ChatBuilderProvider,
       async () => (await import('./first-party-providers/system/system-tools')).SystemToolsProvider,

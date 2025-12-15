@@ -59,6 +59,9 @@ import {
   Chat,
   REMOTE_ACCESS_USER_API_PREFIX,
   REMOTE_ACCESS_PUBLIC_API_PREFIX,
+  ChatEndpoint,
+  type ChatEndpointType,
+  getChatRoutePattern,
 } from '@aglit-ai/types';
 
 import {
@@ -405,6 +408,47 @@ export class ChatAPI {
   }
 
   // ---------------------------------------------------------------------------
+  // Route Path Resolution (Exhaustive Endpoint Handling)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Get the route pattern for an endpoint, substituting path parameters.
+   *
+   * IMPORTANT: This method uses exhaustive switch to ensure ALL endpoints
+   * are explicitly handled. If a new endpoint is added to ChatEndpoint,
+   * TypeScript will error until it's handled here.
+   *
+   * @param endpoint - The endpoint from ChatEndpoint enum
+   * @param params - Path parameters to substitute (e.g., { sessionId: '123' })
+   * @returns The route path with parameters substituted
+   * @throws Error if endpoint is not available for this context
+   */
+  private getRoutePath(endpoint: ChatEndpointType, params?: Record<string, string>): string {
+    // Map ChatContext to the route pattern context
+    const routeContext =
+      this.context === 'public-remote'
+        ? 'public-remote'
+        : this.context === 'user-remote'
+          ? 'user-remote'
+          : 'desktop';
+
+    const pattern = getChatRoutePattern(endpoint, routeContext);
+    if (!pattern) {
+      throw new Error(`Endpoint '${endpoint}' is not available for context '${this.context}'`);
+    }
+
+    // Substitute path parameters
+    let path = pattern;
+    if (params) {
+      for (const [key, value] of Object.entries(params)) {
+        path = path.replace(`:${key}`, encodeURIComponent(value));
+      }
+    }
+
+    return path;
+  }
+
+  // ---------------------------------------------------------------------------
   // Configuration
   // ---------------------------------------------------------------------------
 
@@ -450,11 +494,8 @@ export class ChatAPI {
    * - Proper URL construction per context
    * - Session forking if forkSessionId is provided
    *
-   * IMPORTANT: In remote contexts (public/user), the endpoint is `/chats/init`
-   * with agentId as a query param. The server transforms this to the internal
-   * `/agents/:agentId/sessions/init` endpoint.
-   *
-   * In desktop context, we call `/agents/:agentId/sessions/init` directly.
+   * CONSOLIDATED: All contexts now use `/chats/init` with agentId as query param.
+   * The server handles routing to the appropriate agent handler.
    */
   async initSession(params: InitSessionParams): Promise<InitSessionResponse> {
     const { agentId, provider, model, forkSessionId, context } = params;
@@ -466,16 +507,9 @@ export class ChatAPI {
 
     const normalizedAgentId = agentId.trim();
 
-    // Build the endpoint path based on context
-    // - Desktop: /agents/:agentId/sessions/init (direct call to main server)
-    // - Remote: /chats/init?agentId=... (proxied through remote-access server)
-    let path: string;
-    if (this.context === 'desktop') {
-      path = `/agents/${encodeURIComponent(normalizedAgentId)}/sessions/init`;
-    } else {
-      // Remote contexts use /chats/init - server transforms to /agents/:agentId/sessions/init
-      path = `/chats/init?agentId=${encodeURIComponent(normalizedAgentId)}`;
-    }
+    // Use consolidated route - all contexts use /chats/init
+    const basePath = this.getRoutePath(ChatEndpoint.INIT_SESSION);
+    const path = `${basePath}?agentId=${encodeURIComponent(normalizedAgentId)}`;
 
     const body: Record<string, any> = {};
     if (provider) body.provider = provider;
@@ -511,8 +545,8 @@ export class ChatAPI {
 
     const targetAgentId = agentId ?? this.agentId;
 
-    // Build path: /chats/:sessionId[?agentId=...]
-    let path = `/chats/${encodeURIComponent(targetSessionId)}`;
+    // Use consolidated route with endpoint enum
+    let path = this.getRoutePath(ChatEndpoint.GET_CHAT, { sessionId: targetSessionId });
     if (targetAgentId) {
       path = `${path}?agentId=${encodeURIComponent(targetAgentId)}`;
     }
@@ -524,7 +558,8 @@ export class ChatAPI {
    * List all chats.
    */
   async listChats(): Promise<{ chats: Chat[] }> {
-    const path = this.appendAgentIdParam('/chats');
+    const basePath = this.getRoutePath(ChatEndpoint.LIST_CHATS);
+    const path = this.appendAgentIdParam(basePath);
     return makeRequest<{ chats: Chat[] }>(this.context, 'GET', path);
   }
 
@@ -532,12 +567,13 @@ export class ChatAPI {
    * Search chats.
    */
   async searchChats(params: ChatSearchParams): Promise<{ chats: Chat[] }> {
+    const basePath = this.getRoutePath(ChatEndpoint.SEARCH_CHATS);
     const queryParams = new URLSearchParams();
     queryParams.set('query', params.query);
     if (params.limit) queryParams.set('limit', params.limit.toString());
     if (params.offset) queryParams.set('offset', params.offset.toString());
 
-    const path = this.appendAgentIdParam(`/chats/search?${queryParams.toString()}`);
+    const path = this.appendAgentIdParam(`${basePath}?${queryParams.toString()}`);
     return makeRequest<{ chats: Chat[] }>(this.context, 'GET', path);
   }
 
@@ -550,7 +586,7 @@ export class ChatAPI {
       throw new Error('Session ID is required');
     }
 
-    const path = `/chats/${encodeURIComponent(targetSessionId)}`;
+    const path = this.getRoutePath(ChatEndpoint.DELETE_CHAT, { sessionId: targetSessionId });
     return makeRequest<{ success: boolean }>(this.context, 'DELETE', path);
   }
 
@@ -563,7 +599,7 @@ export class ChatAPI {
       throw new Error('Session ID is required');
     }
 
-    const path = `/chats/${encodeURIComponent(targetSessionId)}/title`;
+    const path = this.getRoutePath(ChatEndpoint.UPDATE_CHAT_TITLE, { sessionId: targetSessionId });
     return makeRequest<{ success: boolean }>(this.context, 'PUT', path, { title });
   }
 
@@ -580,7 +616,7 @@ export class ChatAPI {
       throw new Error('Session ID is required');
     }
 
-    const path = `/chats/${encodeURIComponent(targetSessionId)}/stop`;
+    const path = this.getRoutePath(ChatEndpoint.STOP_CHAT, { sessionId: targetSessionId });
     return makeRequest<StopChatResponse>(this.context, 'POST', path);
   }
 
@@ -601,7 +637,10 @@ export class ChatAPI {
       throw new Error('Agent ID is required');
     }
 
-    const path = `/session-assets/${encodeURIComponent(targetAgentId)}/${encodeURIComponent(sessionId)}/live-streams/state.json`;
+    const path = this.getRoutePath(ChatEndpoint.GET_LIVE_STREAM_STATE, {
+      agentId: targetAgentId,
+      sessionId,
+    });
 
     try {
       const response = await this.fetchRaw('GET', path);
@@ -630,7 +669,11 @@ export class ChatAPI {
 
     // Normalize asset path - remove leading slash if present
     const normalizedAssetPath = assetPath.startsWith('/') ? assetPath.slice(1) : assetPath;
-    const path = `/session-assets/${encodeURIComponent(targetAgentId)}/${encodeURIComponent(sessionId)}/${normalizedAssetPath}`;
+    const path = this.getRoutePath(ChatEndpoint.GET_SESSION_ASSET, {
+      agentId: targetAgentId,
+      sessionId,
+      assetPath: normalizedAssetPath,
+    });
 
     try {
       const response = await this.fetchRaw('GET', path);
@@ -651,7 +694,7 @@ export class ChatAPI {
    * Check authentication status.
    */
   async checkAuth(): Promise<AuthCheckResponse> {
-    const path = '/chats/auth';
+    const path = this.getRoutePath(ChatEndpoint.CHECK_AUTH);
     try {
       return await makeRequest<AuthCheckResponse>(this.context, 'GET', path);
     } catch (err: any) {
@@ -670,7 +713,7 @@ export class ChatAPI {
       throw new Error('API key authentication is only available in public chat mode');
     }
 
-    const path = '/chats/auth';
+    const path = this.getRoutePath(ChatEndpoint.AUTH_WITH_API_KEY);
     return makeRequest<AuthCheckResponse>(this.context, 'POST', path, { apiKey });
   }
 
@@ -696,7 +739,8 @@ export class ChatAPI {
    * Used by sseSubscriptionManager to subscribe to session updates.
    */
   getActiveSessionsStreamUrl(): string {
-    const path = this.appendAgentIdParam('/chats/active/stream');
+    const basePath = this.getRoutePath(ChatEndpoint.ACTIVE_CHATS_STREAM);
+    const path = this.appendAgentIdParam(basePath);
     return buildUrlForContext(this.context, path);
   }
 
@@ -705,7 +749,8 @@ export class ChatAPI {
    * Used by sessionEventsManager to subscribe to individual session events.
    */
   getSessionEventsStreamUrl(sessionId: string): string {
-    const path = this.appendAgentIdParam(`/chats/${encodeURIComponent(sessionId)}/events/stream`);
+    const basePath = this.getRoutePath(ChatEndpoint.SESSION_EVENTS_STREAM, { sessionId });
+    const path = this.appendAgentIdParam(basePath);
     return buildUrlForContext(this.context, path);
   }
 
@@ -713,14 +758,20 @@ export class ChatAPI {
    * Get the URL for provider invocation streaming.
    * Used by useProviderInvocationStream for chat responses.
    *
-   * @param agentId - The agent ID (used when not in public chat mode)
+   * @param agentId - The agent ID (required for desktop/user-remote contexts)
    */
   getProviderStreamUrl(agentId?: string | null): string {
-    // In public chat mode, agent ID is derived from subdomain
-    const basePath =
-      this.context === 'public-remote'
-        ? '/chats/current/stream'
-        : `/chats/${agentId ?? 'default'}/stream`;
+    // Public-remote uses /chats/current/stream (no agentId in path - derived from subdomain)
+    // Desktop/user-remote uses /chats/:agentId/stream (requires agentId)
+    let basePath: string;
+    if (this.context === 'public-remote') {
+      basePath = this.getRoutePath(ChatEndpoint.PROVIDER_STREAM);
+    } else {
+      if (!agentId) {
+        throw new Error('Agent ID is required for provider stream URL in non-public context');
+      }
+      basePath = this.getRoutePath(ChatEndpoint.PROVIDER_STREAM, { agentId });
+    }
 
     const path = this.appendAgentIdParam(basePath);
     return buildUrlForContext(this.context, path);
@@ -757,10 +808,8 @@ export class ChatAPI {
       headers['Content-Type'] = options.contentType;
     }
 
-    // Add agent ID header if provided
-    if (options?.agentId) {
-      headers['x-aglit-agent-id'] = options.agentId;
-    }
+    // Agent ID is passed via query parameter, not header
+    // This is for security - headers can be spoofed on published subdomains
 
     return headers;
   }
@@ -783,11 +832,18 @@ export class ChatAPI {
     const targetAgentId = agentId ?? this.agentId;
     const targetSessionId = sessionId ?? this.sessionId;
 
-    if (!targetAgentId) {
-      throw new Error('Agent ID is required for sending messages');
+    // Public-remote uses /chats/send (agentId from subdomain)
+    // Desktop/user-remote uses /agents/:agentId/send (requires agentId)
+    let path: string;
+    if (this.context === 'public-remote') {
+      path = this.getRoutePath(ChatEndpoint.SEND_MESSAGE);
+    } else {
+      if (!targetAgentId) {
+        throw new Error('Agent ID is required for sending messages in non-public context');
+      }
+      path = this.getRoutePath(ChatEndpoint.SEND_MESSAGE, { agentId: targetAgentId });
     }
 
-    const path = `/agents/${encodeURIComponent(targetAgentId)}/send`;
     const body: Record<string, any> = {
       message,
     };
@@ -816,7 +872,7 @@ export class ChatAPI {
       throw new Error('Session ID is required');
     }
 
-    const path = `/chats/${encodeURIComponent(targetSessionId)}/queue`;
+    const path = this.getRoutePath(ChatEndpoint.GET_QUEUE, { sessionId: targetSessionId });
     return makeRequest<{ position: number; total: number }>(this.context, 'GET', path);
   }
 
@@ -960,10 +1016,7 @@ export const chatAPI = {
   },
 
   // Session asset methods
-  getLiveStreamState(
-    sessionId: string,
-    agentId?: string
-  ): Promise<Record<string, any> | null> {
+  getLiveStreamState(sessionId: string, agentId?: string): Promise<Record<string, any> | null> {
     return getChatAPI().getLiveStreamState(sessionId, agentId);
   },
 

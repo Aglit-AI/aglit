@@ -1451,6 +1451,61 @@ components:
                 type: integer
             required: [todos]
 
+        - name: Publish Public Chat
+          description: Publish an agent's public chat to make it accessible via a public URL
+          schema:
+            type: object
+            properties:
+              agentId:
+                type: string
+                description: Agent ID
+              publicChatUrl:
+                type: string
+                description: Public chat URL that can be shared
+              tunnelUrl:
+                type: string
+                description: Tunnel URL for the public chat
+              status:
+                type: string
+                enum: [published]
+            required: [agentId, publicChatUrl, status]
+
+        - name: Unpublish Public Chat
+          description: Unpublish an agent's public chat to disable external access
+          schema:
+            type: object
+            properties:
+              agentId:
+                type: string
+                description: Agent ID
+              status:
+                type: string
+                enum: [unpublished]
+            required: [agentId, status]
+
+        - name: Create API Key
+          description: Create a new API key for an agent
+          schema:
+            type: object
+            properties:
+              agentId:
+                type: string
+                description: Agent ID
+              keyId:
+                type: string
+                description: Unique key identifier
+              name:
+                type: string
+                description: Descriptive name for the API key
+              key:
+                type: string
+                description: The API key value (only shown once)
+              createdAt:
+                type: string
+                format: date-time
+                description: When the key was created
+            required: [agentId, keyId, name, key, createdAt]
+
     codeDebuggerToolOutput:
       description: |
         Code debugger tools return debugging state and execution data.

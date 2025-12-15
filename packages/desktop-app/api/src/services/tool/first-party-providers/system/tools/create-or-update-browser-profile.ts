@@ -2,7 +2,7 @@ import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import browserProfileSchema from '@aglit-ai/types/schema/browser-profile-config.schema.json';
 import { CreateProfileRequest, UpdateProfileRequest } from '../../../../profile/browser-profile-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { BaseBrowserBuilderTool } from '../base-browser-builder-tool';
+import { BaseBrowserProfileBuilderTool } from '../base-browser-profile-builder-tool';
 
 /**
  * Deep merge utility that:
@@ -46,7 +46,7 @@ function deepMergeWithNull<T extends Record<string, any>>(
  * - If `cloneFrom` is provided, clones from that profile and applies overrides
  * - Uses deep merge: nested objects are merged recursively, null removes fields
  */
-export class CreateOrUpdateBrowserProfileTool extends BaseBrowserBuilderTool {
+export class CreateOrUpdateBrowserProfileTool extends BaseBrowserProfileBuilderTool {
   get id(): string {
     return 'p1_system_create_or_update_browser_profile';
   }

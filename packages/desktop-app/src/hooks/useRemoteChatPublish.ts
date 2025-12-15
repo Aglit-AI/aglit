@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AgentConfig } from '@aglit-ai/types';
 
 import api from '../hooks/api';
+import { executeTool } from '../hooks/useToolsAPI';
 import { type RemoteAccessResult, useDomainSetup } from '../hooks/useDomainSetup';
 import { useUserContext } from '../hooks/useUser';
 import { useAgentStatusStore } from '../stores/agentStatusStore';
@@ -490,13 +491,26 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
       const formatted = timestamp.toISOString().replace('T', ' ').replace(/\..+$/, '');
       const name = `Remote Chat ${formatted}`;
 
-      const response = await api.call<GeneratedApiKey>({
-        method: 'POST',
-        path: `/agents/${agent.id}/api-keys`,
-        body: { name },
+      const result = await executeTool({
+        toolName: 'p1_system_create_api_key',
+        args: {
+          agentId: agent.id,
+          name,
+        },
+        reason: 'UI: Generate API key for remote chat',
+        agentId: agent.id,
       });
 
-      setGeneratedApiKey(response);
+      if (!result.success || !result.data) {
+        throw new Error(result.error || 'Failed to generate API key');
+      }
+
+      setGeneratedApiKey({
+        id: result.data.keyId,
+        key: result.data.key,
+        name: result.data.name,
+        createdAt: result.data.createdAt,
+      });
     } catch (caughtError) {
       setGenerateError(
         caughtError instanceof Error ? caughtError.message : 'Failed to generate API key'

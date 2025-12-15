@@ -32,6 +32,7 @@ import {
   normalizeProviderInput,
 } from '@aglit-ai/types';
 import { chatAPI } from '../../../api/chat-api';
+import { systemTools } from '../../../generated/tool-client';
 import api from '../../../hooks/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { sseSubscriptionManager } from '../../../hooks/internal/sseSubscriptionManager';
@@ -1355,18 +1356,23 @@ export function useChatDialogController({
 
       try {
         // Use context-aware path: IPC routes don't have remote-access prefix
-        const isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI;
+        const context = chatAPI.getContext();
+        const isElectron = context === 'desktop';
         // Fetch from the queue endpoint (same as where we POST to)
         // Add cache-busting parameter to prevent HTTP 304 cached responses
         const cacheBuster = `_t=${Date.now()}`;
         const basePath = `/chats/${encodeURIComponent(activeSessionId)}/queue`;
+
+        // Select the correct route based on context (public vs user)
+        const remoteRoute =
+          context === 'public-remote'
+            ? REMOTE_ACCESS_ROUTES.public.chatQueue
+            : REMOTE_ACCESS_ROUTES.user.chatQueue;
+
         const path = isElectron
           ? `${basePath}?agentId=${encodeURIComponent(agentId)}&${cacheBuster}`
           : `${
-              REMOTE_ACCESS_ROUTES.user.chatQueue?.replace(
-                ':sessionId',
-                encodeURIComponent(activeSessionId)
-              ) ?? basePath
+              remoteRoute?.replace(':sessionId', encodeURIComponent(activeSessionId)) ?? basePath
             }?agentId=${encodeURIComponent(agentId)}&${cacheBuster}`;
         const response = await api.call<{
           queued?: SessionTodoItem[];
@@ -2090,18 +2096,63 @@ export function useChatDialogController({
                 )
                 .filter((entry): entry is LiveStream => Boolean(entry));
               if (fallbackEntries.length > 0) {
-                // Merge by streamId, preferring newer updatedAt
+                // Merge by streamId, combining fields from both sources
+                // Prefer non-empty identity fields (windowName, appName) regardless of timestamp
                 const mergedMap = new Map<string, LiveStream>();
                 snapshotEntries.forEach(entry => mergedMap.set(entry.streamId, entry));
                 fallbackEntries.forEach(entry => {
                   const existing = mergedMap.get(entry.streamId);
-                  if (
-                    !existing ||
-                    (typeof existing.updatedAt === 'number' &&
-                      typeof entry.updatedAt === 'number' &&
-                      entry.updatedAt > existing.updatedAt)
-                  ) {
+                  if (!existing) {
                     mergedMap.set(entry.streamId, entry);
+                  } else {
+                    // Field-level merge: prefer non-empty/non-placeholder values
+                    const preferValue = (
+                      a: string | null | undefined,
+                      b: string | null | undefined,
+                      placeholders: string[] = []
+                    ): string | null | undefined => {
+                      const isPlaceholder = (v: string | null | undefined) =>
+                        !v || placeholders.some(p => p.toLowerCase() === v.toLowerCase());
+                      if (a && !isPlaceholder(a)) return a;
+                      if (b && !isPlaceholder(b)) return b;
+                      return a ?? b;
+                    };
+
+                    // Merge frames - combine unique frames by timestamp
+                    const mergedFrames = [...(existing.frames ?? [])];
+                    const existingTimestamps = new Set(mergedFrames.map(f => f.timestamp));
+                    (entry.frames ?? []).forEach(f => {
+                      if (!existingTimestamps.has(f.timestamp)) {
+                        mergedFrames.push(f);
+                      }
+                    });
+                    mergedFrames.sort((a, b) => a.timestamp - b.timestamp);
+
+                    mergedMap.set(entry.streamId, {
+                      ...existing,
+                      // Prefer non-placeholder identity values
+                      windowName:
+                        preferValue(existing.windowName, entry.windowName, ['window']) ?? '',
+                      windowId: preferValue(existing.windowId, entry.windowId) ?? '',
+                      appName: preferValue(existing.appName, entry.appName, ['app']) ?? '',
+                      appIcon: existing.appIcon || entry.appIcon,
+                      // Use newer timestamp/status
+                      updatedAt: Math.max(existing.updatedAt ?? 0, entry.updatedAt ?? 0),
+                      timestamp: Math.max(existing.timestamp ?? 0, entry.timestamp ?? 0),
+                      status:
+                        (existing.updatedAt ?? 0) >= (entry.updatedAt ?? 0)
+                          ? existing.status
+                          : entry.status,
+                      // Merge frames
+                      frames: mergedFrames,
+                      // Merge annotations
+                      annotations: [
+                        ...(existing.annotations ?? []),
+                        ...(entry.annotations ?? []),
+                      ].filter(
+                        (a, i, arr) => arr.findIndex(x => x.timestamp === a.timestamp) === i
+                      ),
+                    });
                   }
                 });
                 snapshotEntries = Array.from(mergedMap.values());
@@ -2484,6 +2535,7 @@ export function useChatDialogController({
   }, [resolvedAgent?.examplePhrases]);
 
   // Lightweight poll to reconcile missed live stream updates (e.g., SSE hiccups or other clients).
+  // More aggressive when streams have placeholder values that need resolution.
   useEffect(() => {
     if (!isOpen) {
       return;
@@ -2494,8 +2546,24 @@ export function useChatDialogController({
       return;
     }
 
+    // Check if any running stream has placeholder identity values
+    const hasPlaceholderStreams = (): boolean => {
+      const storeStreams = useLiveStreamStore.getState().streams[targetSessionId];
+      if (!storeStreams) return false;
+      const placeholders = ['window', 'app', 'stream', 'terminal'];
+      return Object.values(storeStreams).some(
+        s =>
+          s.status === 'running' &&
+          (placeholders.includes((s.windowName ?? '').toLowerCase()) ||
+            !s.windowName ||
+            s.windowName.trim() === '')
+      );
+    };
+
     const interval = window.setInterval(() => {
-      void hydrateSessionLiveStreams(targetAgentId, targetSessionId, { force: false });
+      // Force refresh if we have placeholder values that need resolution
+      const shouldForce = hasPlaceholderStreams();
+      void hydrateSessionLiveStreams(targetAgentId, targetSessionId, { force: shouldForce });
     }, 5000);
 
     return () => {
@@ -4148,30 +4216,19 @@ export function useChatDialogController({
     try {
       // Use the execute tool API with p1_system_add_todos to add to the unified todo list
       // This ensures user-queued messages and agent todos go into the same list
-      const isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI;
-      const basePath = `/agents/${encodeURIComponent(agentId)}/tools/execute`;
-      const path = isElectron
-        ? basePath
-        : REMOTE_ACCESS_ROUTES.user.toolExecute.replace(':agentId', encodeURIComponent(agentId));
-      await api.call({
-        method: 'POST',
-        path,
-        body: {
-          // MCP format: params contains the tool name and arguments
-          params: {
-            name: 'p1_system_add_todos',
-            arguments: {
-              items: [trimmed],
-              // Required for root agent - provide a reason for tool invocation
-              x_aglit_ai_tool_reason: 'User adding task to session checklist',
-            },
-          },
-          _meta: {
-            sessionId: activeSessionId,
-            origin: 'user', // Mark as user-initiated for proper attribution
-          },
-        },
-      });
+      const result = await systemTools.addTodos(
+        { items: [trimmed] },
+        'User adding task to session checklist',
+        {
+          agentId,
+          sessionId: activeSessionId,
+          source: 'user',
+          userInitiated: true,
+        }
+      );
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to add todo');
+      }
       setMessage('');
       info('Task added to checklist.');
       // The SSE event (todos_updated) will update the state

@@ -31,7 +31,6 @@ import { WindowRecordingService } from '../services/core/window/window-recording
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
-import { JsDebugService } from '../services/core/js-debug-service';
 import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
@@ -49,10 +48,9 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   : () => {};
 
 export interface ChatsRouterDependencies {
-  // Chat history dependencies
-  sessionHistoryService: ChatHistoryService;
-  conversationSearchService: ConversationSearchService;
-  // Provider invocation dependencies (optional - resolved from container if not provided)
+  // All dependencies are optional - resolved from container if not provided
+  sessionHistoryService?: ChatHistoryService;
+  conversationSearchService?: ConversationSearchService;
   agentManagementService?: AgentManagementService;
   sessionOrchestratorService?: ChatOrchestratorService;
   liveStreamStateService?: StreamStateRepository;
@@ -61,7 +59,6 @@ export interface ChatsRouterDependencies {
   browserService?: BrowserService;
   desktopService?: DesktopService;
   terminalService?: TerminalService;
-  jsDebugService?: JsDebugService;
   toolsProviderService?: any;
   toolApprovalService?: ToolApprovalService;
   bugReportService?: BugReportService;
@@ -106,17 +103,15 @@ const upload = multer({
   },
 });
 
-export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRouterConfig) {
-  const { sessionHistoryService, conversationSearchService } = deps;
-
-  const baseRouter = new BaseRouter({
-    ...config,
-    prefix: 'chats',
-  });
-
+export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: BaseRouterConfig) {
   // ===========================================
-  // Resolve provider invocation dependencies
+  // Resolve all dependencies from container (deps allows overrides for testing)
   // ===========================================
+  const sessionHistoryService =
+    deps.sessionHistoryService || container.resolve<ChatHistoryService>(ChatHistoryService);
+  const conversationSearchService =
+    deps.conversationSearchService ||
+    container.resolve<ConversationSearchService>(ConversationSearchService);
   const agentManagementService =
     deps.agentManagementService || container.resolve(AgentManagementService);
   const sessionOrchestratorService =
@@ -125,7 +120,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
     deps.liveStreamStateService || container.resolve(StreamStateRepository);
   const liveStreamControllerService =
     deps.liveStreamControllerService || container.resolve(LiveStreamControllerService);
-  const jsDebugService = deps.jsDebugService || container.resolve(JsDebugService);
   const storageManager =
     deps.storageManager || container.resolve<FileStorageManager>('StorageManager');
   const toolApprovalService = deps.toolApprovalService || container.resolve(ToolApprovalService);
@@ -139,6 +133,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       }
     })();
   const bugReportService = deps.bugReportService || container.resolve(BugReportService);
+
+  const baseRouter = new BaseRouter({
+    ...config,
+    prefix: 'chats',
+  });
 
   let browserService = deps.browserService;
   if (!browserService) {
@@ -1016,8 +1015,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       // BaseRouter already applies and flushes SSE headers, so simply start streaming payloads.
       verboseLog('✅ [ActiveSessionsStream] Client connected');
 
-      // Get agent ID from header for remote chat mode filtering
-      const filterAgentId = req.headers['x-aglit-agent-id'] as string | undefined;
+      // Get agent ID from query param for remote chat mode filtering
+      const filterAgentId = req.query?.agentId as string | undefined;
       if (filterAgentId) {
         verboseLog(`🔍 [ActiveSessionsStream] Filtering sessions for agent: ${filterAgentId}`);
       }
@@ -1285,7 +1284,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
           desktopService,
           desktopCapturerService,
           terminalService,
-          jsDebugService,
           storageManager,
         });
       } catch (error) {

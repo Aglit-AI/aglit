@@ -264,6 +264,111 @@ import type { ToolInputSchema, ToolOutputSchema } from '../tools/tools';
 };
 
 /**
+ * Convert a tool ID to a PascalCase type name
+ * e.g., p1_system_list_browser_profiles -> P1SystemListBrowserProfiles
+ * e.g., p1_browser-debugger_add_breakpoint -> P1BrowserDebuggerAddBreakpoint
+ */
+const toolIdToTypeName = (toolId) => {
+  return toolId
+    .split(/[_-]/) // Split on underscores AND hyphens
+    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+    .join('');
+};
+
+/**
+ * Convert JSON Schema to TypeScript type string
+ * Handles $ref, arrays, objects, primitives, and enums
+ */
+const jsonSchemaToTs = (schema, defs = {}, indent = 0) => {
+  if (!schema) return 'unknown';
+
+  // Handle $ref
+  if (schema.$ref) {
+    const refName = schema.$ref.split('/').pop();
+    if (defs[refName]) {
+      return refName;
+    }
+    return 'unknown';
+  }
+
+  // Handle enums
+  if (Array.isArray(schema.enum)) {
+    return schema.enum.map(v => JSON.stringify(v)).join(' | ');
+  }
+
+  // Handle const
+  if (schema.const !== undefined) {
+    return JSON.stringify(schema.const);
+  }
+
+  // Handle arrays
+  if (schema.type === 'array') {
+    const itemType = jsonSchemaToTs(schema.items || {}, defs, indent);
+    return `${itemType}[]`;
+  }
+
+  // Handle objects
+  if (schema.type === 'object') {
+    if (schema.properties) {
+      const required = schema.required || [];
+      const spaces = '  '.repeat(indent + 1);
+      const closingSpaces = '  '.repeat(indent);
+      const props = Object.entries(schema.properties).map(([key, propSchema]) => {
+        const isOptional = !required.includes(key);
+        const propType = jsonSchemaToTs(propSchema, defs, indent + 1);
+        const desc = propSchema.description ? `/** ${propSchema.description.split('\n')[0]} */\n${spaces}` : '';
+        return `${desc}${key}${isOptional ? '?' : ''}: ${propType};`;
+      });
+      return `{\n${spaces}${props.join(`\n${spaces}`)}\n${closingSpaces}}`;
+    }
+    if (schema.additionalProperties) {
+      const valueType = jsonSchemaToTs(schema.additionalProperties, defs, indent);
+      return `Record<string, ${valueType}>`;
+    }
+    return 'Record<string, unknown>';
+  }
+
+  // Handle primitives
+  if (schema.type === 'string') return 'string';
+  if (schema.type === 'number' || schema.type === 'integer') return 'number';
+  if (schema.type === 'boolean') return 'boolean';
+  if (schema.type === 'null') return 'null';
+
+  // Handle nullable
+  if (schema.nullable) {
+    const baseType = jsonSchemaToTs({ ...schema, nullable: undefined }, defs, indent);
+    return `${baseType} | null`;
+  }
+
+  return 'unknown';
+};
+
+/**
+ * Generate TypeScript interface from JSON Schema
+ */
+const generateInterface = (name, schema, defs = {}) => {
+  if (!schema || schema.type !== 'object') {
+    return `export type ${name} = ${jsonSchemaToTs(schema, defs)};`;
+  }
+
+  const required = schema.required || [];
+  const props = schema.properties || {};
+  const lines = [`export interface ${name} {`];
+
+  for (const [key, propSchema] of Object.entries(props)) {
+    const isOptional = !required.includes(key);
+    const propType = jsonSchemaToTs(propSchema, defs, 1);
+    if (propSchema.description) {
+      lines.push(`  /** ${propSchema.description.split('\n')[0]} */`);
+    }
+    lines.push(`  ${key}${isOptional ? '?' : ''}: ${propType};`);
+  }
+
+  lines.push('}');
+  return lines.join('\n');
+};
+
+/**
  * Generate per-tool schema types and schema map from YAML files
  */
 const generateToolSchemas = () => {
@@ -280,7 +385,21 @@ const generateToolSchemas = () => {
 
   const allTools = {};
   const providerSchemas = {};
+  const allDefs = {}; // Collect all $defs from all files
 
+  // First pass: collect all definitions
+  for (const file of schemaFiles) {
+    const filePath = path.join(toolSchemasDir, file);
+    const content = fs.readFileSync(filePath, 'utf-8');
+    const parsed = yaml.parse(content);
+
+    // Collect $defs if present
+    if (parsed.$defs) {
+      Object.assign(allDefs, parsed.$defs);
+    }
+  }
+
+  // Second pass: collect all tools
   for (const file of schemaFiles) {
     const filePath = path.join(toolSchemasDir, file);
     const content = fs.readFileSync(filePath, 'utf-8');
@@ -290,6 +409,7 @@ const generateToolSchemas = () => {
 
     for (const [toolId, toolDef] of Object.entries(parsed)) {
       if (!toolDef || typeof toolDef !== 'object') continue;
+      if (toolId === '$defs') continue; // Skip definitions
 
       allTools[toolId] = {
         displayName: toolDef.displayName || toolId,
@@ -301,9 +421,89 @@ const generateToolSchemas = () => {
     }
   }
 
-  // Generate TypeScript for input/output schemas
+  // Generate TypeScript interfaces for shared definitions
+  const defInterfaces = [];
+  for (const [defName, defSchema] of Object.entries(allDefs)) {
+    defInterfaces.push(generateInterface(defName, defSchema, allDefs));
+  }
+
+  // Generate TypeScript interfaces for each tool's input/output
+  const toolInterfaces = [];
+  const toolMapEntries = [];
+
+  for (const [toolId, toolDef] of Object.entries(allTools)) {
+    const baseName = toolIdToTypeName(toolId);
+    const inputName = `${baseName}Input`;
+    const outputName = `${baseName}Output`;
+
+    // Generate input interface
+    if (toolDef.inputSchema) {
+      toolInterfaces.push(generateInterface(inputName, toolDef.inputSchema, allDefs));
+    } else {
+      toolInterfaces.push(`export type ${inputName} = Record<string, never>;`);
+    }
+
+    // Generate output interface
+    if (toolDef.outputSchema) {
+      toolInterfaces.push(generateInterface(outputName, toolDef.outputSchema, allDefs));
+    } else {
+      toolInterfaces.push(`export type ${outputName} = unknown;`);
+    }
+
+    // Add to tool map
+    toolMapEntries.push(`  '${toolId}': { input: ${inputName}; output: ${outputName} };`);
+  }
+
+  // Generate the complete file
   const lines = [
     '// Auto-generated from packages/types/schema/tool-schemas/*.yaml. Do not edit manually.',
+    '',
+    '// =============================================================================',
+    '// Shared Type Definitions',
+    '// =============================================================================',
+    '',
+    ...defInterfaces,
+    '',
+    '// =============================================================================',
+    '// Tool Input/Output Types',
+    '// =============================================================================',
+    '',
+    ...toolInterfaces,
+    '',
+    '// =============================================================================',
+    '// Tool Type Map (for type-safe executeTool)',
+    '// =============================================================================',
+    '',
+    '/**',
+    ' * Maps tool IDs to their strongly-typed input and output types.',
+    ' * Use with executeTool for full type inference based on tool name.',
+    ' *',
+    ' * @example',
+    ' * ```typescript',
+    ' * // Type-safe tool execution',
+    ' * const result = await executeTool<ToolTypeMap, "p1_system_list_browser_profiles">({',
+    ' *   toolName: "p1_system_list_browser_profiles",',
+    ' *   reason: "List profiles"',
+    ' * });',
+    ' * // result.data is typed as P1SystemListBrowserProfilesOutput',
+    ' * ```',
+    ' */',
+    'export interface ToolTypeMap {',
+    ...toolMapEntries,
+    '}',
+    '',
+    '/** All tool IDs that have type definitions (with schemas) */',
+    'export type TypedToolId = keyof ToolTypeMap;',
+    '',
+    '/** Get the input type for a tool by ID */',
+    'export type ToolInput<T extends TypedToolId> = ToolTypeMap[T]["input"];',
+    '',
+    '/** Get the output type for a tool by ID */',
+    'export type ToolOutput<T extends TypedToolId> = ToolTypeMap[T]["output"];',
+    '',
+    '// =============================================================================',
+    '// Runtime Schema Definitions',
+    '// =============================================================================',
     '',
     'export interface ToolSchemaDefinition {',
     '  displayName: string;',
@@ -340,7 +540,7 @@ const generateToolSchemas = () => {
     '/**',
     ' * List of all tool IDs with schemas.',
     ' */',
-    `export const TOOL_IDS_WITH_SCHEMAS: string[] = ${JSON.stringify(Object.keys(allTools))};`,
+    `export const TOOL_IDS_WITH_SCHEMAS: TypedToolId[] = ${JSON.stringify(Object.keys(allTools))} as TypedToolId[];`,
     '',
     '/**',
     ' * List of all providers with schemas.',
@@ -353,11 +553,160 @@ const generateToolSchemas = () => {
   fs.writeFileSync(toolSchemaOutputPath, lines.join('\n'), 'utf-8');
 
   console.log(`[tool-interface-sync] Generated tool schemas for ${Object.keys(allTools).length} tools from ${schemaFiles.length} provider files.`);
+
+  // Return allTools for use by generateToolClient
+  return allTools;
+};
+
+/**
+ * Convert tool ID to a friendly method name
+ * e.g., p1_system_list_browser_profiles -> listBrowserProfiles
+ * e.g., p1_browser_navigate -> navigate
+ */
+const toolIdToMethodName = (toolId) => {
+  // Remove provider prefix (e.g., p1_system_, p1_browser_, etc.)
+  const withoutPrefix = toolId.replace(/^p1_[a-z]+[-_]?/, '');
+  // Convert snake_case to camelCase
+  return withoutPrefix
+    .split('_')
+    .map((part, i) => i === 0 ? part : part.charAt(0).toUpperCase() + part.slice(1))
+    .join('');
+};
+
+/**
+ * Generate the frontend tool client with typed tool invocation functions
+ */
+const generateToolClient = (allTools) => {
+  if (!allTools || Object.keys(allTools).length === 0) {
+    console.log('[tool-interface-sync] No tools to generate client for');
+    return;
+  }
+
+  const toolClientOutputPath = path.join(rootDir, 'packages/desktop-app/src/generated/tool-client.ts');
+
+  // Group tools by provider for organized exports
+  const toolsByProvider = {};
+  for (const [toolId, toolDef] of Object.entries(allTools)) {
+    const provider = toolDef.provider || 'unknown';
+    if (!toolsByProvider[provider]) {
+      toolsByProvider[provider] = [];
+    }
+    toolsByProvider[provider].push({ id: toolId, def: toolDef });
+  }
+
+  // Generate import statements for all input/output types
+  // Only import input types for tools that actually have inputs
+  const typeImports = Object.entries(allTools).flatMap(([toolId, toolDef]) => {
+    const baseName = toolIdToTypeName(toolId);
+    const hasInput = toolDef.inputSchema && Object.keys(toolDef.inputSchema.properties || {}).length > 0;
+    const imports = [`${baseName}Output`];
+    if (hasInput) {
+      imports.unshift(`${baseName}Input`);
+    }
+    return imports;
+  });
+
+  // Generate tool function entries
+  const toolEntries = [];
+  for (const [toolId, toolDef] of Object.entries(allTools)) {
+    const baseName = toolIdToTypeName(toolId);
+    const inputType = `${baseName}Input`;
+    const outputType = `${baseName}Output`;
+    const hasInput = toolDef.inputSchema && Object.keys(toolDef.inputSchema.properties || {}).length > 0;
+
+    // Function signature: (args?, reason, options?)
+    const params = hasInput
+      ? `args: ${inputType}, reason: string, options?: ToolExecutionMetaOptions`
+      : `reason: string, options?: ToolExecutionMetaOptions`;
+
+    toolEntries.push(`  /**
+   * ${toolDef.displayName || toolId}
+   * @param ${hasInput ? 'args - Tool arguments\n   * @param ' : ''}reason - Required reason for this tool execution
+   * @param options - Additional execution options (agentId, sessionId, etc.)
+   */
+  ${toolId}: (${params}): Promise<ToolExecutionResult<${outputType}>> =>
+    executeTool({
+      toolName: '${toolId}',
+      ${hasInput ? 'args,' : ''}
+      reason,
+      ...options,
+    }),`);
+  }
+
+  // Generate provider-specific exports with friendly method names
+  const providerExports = [];
+  for (const [provider, tools] of Object.entries(toolsByProvider)) {
+    const providerVarName = provider.replace(/-/g, '');
+    const entries = tools.map(({ id, def }) => {
+      const methodName = toolIdToMethodName(id);
+      return `  /** ${def.displayName || id} */
+  ${methodName}: tools.${id},`;
+    });
+
+    providerExports.push(`/**
+ * ${provider} tools with friendly method names
+ */
+export const ${providerVarName}Tools = {
+${entries.join('\n')}
+};`);
+  }
+
+  const lines = [
+    '// =============================================================================',
+    '// AUTO-GENERATED FILE - Do not edit manually',
+    '// =============================================================================',
+    '// Generated from: packages/types/schema/tool-schemas/*.yaml',
+    '// Regenerate with: node scripts/sync-tool-interface.js',
+    '// =============================================================================',
+    '',
+    'import type {',
+    ...typeImports.map(t => `  ${t},`),
+    "} from '@aglit-ai/types';",
+    '',
+    "import { executeTool, type ToolExecutionResult, type ToolExecutionMetaOptions } from '../hooks/useToolsAPI';",
+    '',
+    '// =============================================================================',
+    '// All Tools (by tool ID)',
+    '// =============================================================================',
+    '',
+    '/**',
+    ' * Auto-generated tool client with strongly-typed tool invocations.',
+    ' *',
+    ' * @example',
+    ' * ```typescript',
+    ' * const result = await tools.p1_system_list_browser_profiles();',
+    ' * if (result.success && result.data) {',
+    ' *   console.log(result.data.profiles);',
+    ' * }',
+    ' * ```',
+    ' */',
+    'export const tools = {',
+    ...toolEntries,
+    '};',
+    '',
+    '// =============================================================================',
+    '// Provider-Specific Exports (with friendly method names)',
+    '// =============================================================================',
+    '',
+    ...providerExports,
+    '',
+    '// Re-export types for convenience',
+    "export type { ToolExecutionResult, ToolExecutionMetaOptions } from '../hooks/useToolsAPI';",
+    '',
+    'export default tools;',
+    ''
+  ];
+
+  fs.mkdirSync(path.dirname(toolClientOutputPath), { recursive: true });
+  fs.writeFileSync(toolClientOutputPath, lines.join('\n'), 'utf-8');
+
+  console.log(`[tool-interface-sync] Generated tool client with ${Object.keys(allTools).length} tools at ${toolClientOutputPath}`);
 };
 
 const run = () => {
   generateOutputs();
-  generateToolSchemas();
+  const allTools = generateToolSchemas();
+  generateToolClient(allTools);
   if (process.argv.includes('--watch')) {
     console.log('[tool-interface-sync] Watching for changes...');
     let timeout = null;
@@ -365,7 +714,8 @@ const run = () => {
       clearTimeout(timeout);
       timeout = setTimeout(() => {
         generateOutputs();
-        generateToolSchemas();
+        const tools = generateToolSchemas();
+        generateToolClient(tools);
       }, 50);
     };
     fs.watch(openApiPath, debounced);

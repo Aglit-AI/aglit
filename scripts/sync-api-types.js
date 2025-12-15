@@ -84,6 +84,8 @@ function mergeSpecFiles() {
     'desktop-app-profiles.yaml',
     'tasks.yaml',
     'system.yaml',
+    'remote-access-public.yaml',
+    'remote-access-user.yaml',
   ];
 
   for (const fileName of pathOrder) {

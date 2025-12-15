@@ -40,31 +40,35 @@ export function RemoteChatLinkCard({
       className={`rounded-xl border border-slate-700/40 bg-slate-950/60 px-4 py-3 ${className}`.trim()}
     >
       {shareReady ? (
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-300">
-              {label}
-            </p>
-            <p className="mt-1 truncate font-mono text-sm text-white">{trimmedUrl}</p>
+        <div className="space-y-2">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-300">
+            {label}
+          </p>
+          <div
+            className="break-all font-mono text-xs text-white bg-slate-900/60 border border-slate-700/60 rounded px-2 py-1.5 cursor-pointer hover:bg-slate-800/60 transition-colors"
+            onClick={onCopy}
+            title={`Click to copy: ${trimmedUrl}`}
+          >
+            {trimmedUrl}
           </div>
-          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+          <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
               onClick={onCopy}
               disabled={!shareReady || busy}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium text-slate-300 bg-slate-800/60 hover:bg-slate-700/70 transition-colors disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <Share2 className="h-3 w-3" />
-              {copied ? 'Copied!' : 'Copy'}
+              <Share2 className="h-2.5 w-2.5" />
+              {copied ? 'Copied!' : 'Copy URL'}
             </button>
             {showOpenButton ? (
               <button
                 type="button"
                 onClick={onOpen}
                 disabled={!shareReady || busy}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium text-slate-300 bg-slate-800/60 hover:bg-slate-700/70 transition-colors disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <ExternalLink className="h-3 w-3" />
+                <ExternalLink className="h-2.5 w-2.5" />
                 Open
               </button>
             ) : null}

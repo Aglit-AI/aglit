@@ -732,6 +732,10 @@ export function RemoteChatPage() {
         }
 
         if (payload?.requiresApiKey === true) {
+          // Clear stale session ID when API key auth is required but failed
+          // This prevents using a cached session ID that doesn't exist on the server
+          clearRemoteSessionToken();
+          setRemoteSessionId(null);
           setShowLoginDialog(true);
           setIsAuthenticated(false);
           return;

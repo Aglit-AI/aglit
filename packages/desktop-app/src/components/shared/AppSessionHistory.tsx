@@ -4,6 +4,7 @@ import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import { Clock, PlayCircle, Timer, X } from 'lucide-react';
 
 import api from '../../hooks/api';
+import { desktopTools } from '../../generated/tool-client';
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import { DetailSectionCard } from '../DetailSectionCard';
 import { Dialog } from '../Dialog';
@@ -323,20 +324,10 @@ export function AppSessionHistory({
       await closeSession(session);
     } else {
       // Default: use desktop close tool with windowId
-      await api.call({
-        method: 'POST',
-        path: '/agents/root-agent/tools/execute',
-        body: {
-          params: {
-            name: 'p1_desktop_close',
-            arguments: {
-              appId: session.appId,
-              windowId: session.windowId,
-              x_aglit_ai_tool_reason: `User closed ${session.windowName || appDisplayName} session from UI`,
-            },
-          },
-        },
-      });
+      await desktopTools.close(
+        { appId: session.appId, windowId: session.windowId },
+        `User closed ${session.windowName || 'app'} session from UI`
+      );
     }
     await loadSessionHistory();
     onSessionStateChange?.();

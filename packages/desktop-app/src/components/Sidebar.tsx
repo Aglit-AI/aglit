@@ -48,6 +48,7 @@ import { useAgentStore } from '../stores/agentStore';
 import { View } from '../stores/pageStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSettingsStore } from '../stores/settingsStore';
+import { systemTools } from '../generated/tool-client';
 import { getAssetPath } from '../utils/assets';
 import { usePerformanceMonitor } from '../utils/performanceMonitor';
 import { useWhyDidYouUpdate } from '../utils/useWhyDidYouUpdate';
@@ -1598,8 +1599,10 @@ export function Sidebar({
                         <button
                           onClick={
                             updateStatus.version
-                              ? () => {
-                                  window.electronAPI?.updater?.downloadUpdate?.();
+                              ? async () => {
+                                  // Use the tool flow for downloading updates
+                                  // Progress tracking still works via electron events in useAutoUpdater
+                                  await systemTools.updateSystem({ action: 'download' }, 'User clicked download update button');
                                 }
                               : handleCheckForUpdates
                           }

@@ -32,7 +32,7 @@ import {
   SearchListLayout,
   TabConfig,
 } from '../../components/layouts';
-import api from '../../hooks/api';
+import { systemTools } from '../../generated/tool-client';
 import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
@@ -66,12 +66,6 @@ interface BrowserProfile extends BaseListItem {
     lastSessionStartedAt?: string;
     lastSessionEndedAt?: string;
   };
-}
-
-interface LaunchBrowserProfileResponse {
-  success: boolean;
-  error?: string;
-  message?: string;
 }
 
 type BrowserCreationStep = 'details' | 'security' | 'build';
@@ -706,12 +700,17 @@ export function BrowserPage() {
   const loadProfiles = useCallback(async () => {
     try {
       setLoading(true);
-      const response = await api.call<{ profiles: BrowserProfile[] }>({
-        method: 'GET',
-        path: '/browser-profiles',
-      });
+      const result = await systemTools.listBrowserProfiles('Loading browser profiles');
 
-      const profileList = (response.profiles || []).map(normalizeProfile);
+      if (!result.success || !result.data) {
+        console.error('Failed to load browser profiles:', result.error);
+        setProfiles([]);
+        return;
+      }
+
+      const profileList = (result.data.profiles || []).map(profile =>
+        normalizeProfile(profile as BrowserProfile)
+      );
       // Sort profiles by name alphabetically
       profileList.sort((a, b) => a.name.localeCompare(b.name));
       setProfiles(profileList);
@@ -734,41 +733,41 @@ export function BrowserPage() {
 
   const createProfileFromDraft = useCallback(async () => {
     const payload = creationSummaryPayload;
-    const body: Record<string, any> = {
-      name: payload.name,
-      description: payload.description,
-      settings: {
-        securitySettings: {
-          allowedOrigins: payload.allowedOrigins,
-          blockedOrigins: payload.blockedOrigins,
-        },
-        sessionOptions: {},
-        metadata: {},
-      },
+
+    const securitySettings: Record<string, unknown> = {};
+    if (payload.allowedOrigins.length > 0) {
+      securitySettings.allowedOrigins = payload.allowedOrigins;
+    }
+    if (payload.blockedOrigins.length > 0) {
+      securitySettings.blockedOrigins = payload.blockedOrigins;
+    }
+
+    const settings: Record<string, unknown> = {
+      sessionOptions: {},
     };
-
+    if (Object.keys(securitySettings).length > 0) {
+      settings.securitySettings = securitySettings;
+    }
     if (payload.categories.length > 0) {
-      body.settings.metadata.categories = payload.categories;
+      settings.metadata = { categories: payload.categories };
     }
 
-    if (body.settings.securitySettings.allowedOrigins.length === 0) {
-      delete body.settings.securitySettings.allowedOrigins;
-    }
-    if (body.settings.securitySettings.blockedOrigins.length === 0) {
-      delete body.settings.securitySettings.blockedOrigins;
-    }
-    if (Object.keys(body.settings.metadata).length === 0) {
-      delete body.settings.metadata;
+    const result = await systemTools.createOrUpdateBrowserProfile(
+      {
+        name: payload.name,
+        description: payload.description,
+        settings: Object.keys(settings).length > 0 ? settings : undefined,
+        securitySettings: Object.keys(securitySettings).length > 0 ? securitySettings : undefined,
+      },
+      'Creating browser profile from wizard'
+    );
+
+    if (!result.success || !result.data) {
+      throw new Error(result.error || 'Failed to create browser profile');
     }
 
-    const response = await api.call<{ profile?: BrowserProfile }>({
-      method: 'POST',
-      path: '/browser-profiles',
-      body,
-    });
-
-    const createdProfile = response?.profile
-      ? normalizeProfile(response.profile as BrowserProfile)
+    const createdProfile = result.data.profile
+      ? normalizeProfile(result.data.profile as BrowserProfile)
       : null;
 
     if (createdProfile) {
@@ -794,22 +793,17 @@ export function BrowserPage() {
     }
 
     try {
-      const response = await api.call<{ profile?: BrowserProfile }>({
-        method: 'POST',
-        path: '/browser-profiles',
-        body: {
-          name: candidateName,
-          description: '',
-          settings: {
-            securitySettings: {
-              allowedOrigins: [],
-            },
-          },
-        },
-      });
+      const result = await systemTools.createOrUpdateBrowserProfile(
+        { name: candidateName, description: '' },
+        'Quick creating browser profile'
+      );
 
-      const createdProfile = response?.profile
-        ? normalizeProfile(response.profile as BrowserProfile)
+      if (!result.success || !result.data) {
+        throw new Error(result.error || 'Failed to create browser profile');
+      }
+
+      const createdProfile = result.data.profile
+        ? normalizeProfile(result.data.profile as BrowserProfile)
         : null;
 
       if (createdProfile) {
@@ -935,25 +929,27 @@ export function BrowserPage() {
       };
 
       try {
-        const response = await api.call<{ profile: BrowserProfile }>({
-          method: 'PUT',
-          path: '/browser-profiles/:profileId',
-          params: { profileId },
-          body: {
+        const result = await systemTools.createOrUpdateBrowserProfile(
+          {
+            profileId,
             name: trimmedName,
             description: trimmedDescription,
-            categories: details.categories,
-            settings: {
-              metadata: nextMetadata,
-            },
+            settings: { metadata: nextMetadata },
           },
-        });
+          'Updating browser profile details'
+        );
 
-        if (response.profile) {
+        if (!result.success || !result.data) {
+          throw new Error(result.error || 'Failed to update browser profile');
+        }
+
+        if (result.data.profile) {
           setProfiles(prev =>
             prev
               .map(profile =>
-                profile.id === profileId ? normalizeProfile(response.profile) : profile
+                profile.id === profileId
+                  ? normalizeProfile(result.data!.profile as BrowserProfile)
+                  : profile
               )
               .sort((a, b) => a.name.localeCompare(b.name))
           );
@@ -1040,22 +1036,20 @@ export function BrowserPage() {
   const handleLaunchProfile = async (profileId: string) => {
     setLaunchingProfiles(prev => new Set(prev).add(profileId));
     try {
-      // Use the new dedicated browser profile launch API
-      const response = await api.call<LaunchBrowserProfileResponse>({
-        method: 'POST',
-        path: '/browser-profiles/:profileId/launch',
-        params: { profileId },
-        body: {
-          headless: false,
+      const result = await systemTools.launchBrowserProfile(
+        {
+          profileId,
           url: 'https://google.com', // Navigate to Google automatically
+          headless: false,
         },
-      });
+        'User launched browser profile from UI'
+      );
 
-      if (response.success) {
+      if (result.success) {
         // Refresh profiles to get updated lastUsed time
         await loadProfiles();
       } else {
-        const errorMessage = response.error || 'Failed to launch browser profile.';
+        const errorMessage = result.error || 'Failed to launch browser profile.';
         console.error('❌ Failed to launch browser profile:', errorMessage);
         toast.error(errorMessage);
       }
@@ -1083,11 +1077,14 @@ export function BrowserPage() {
       confirm('Are you sure you want to delete this browser profile? This action cannot be undone.')
     ) {
       try {
-        await api.call({
-          method: 'DELETE',
-          path: '/browser-profiles/:profileId',
-          params: { profileId: selectedProfile.id },
-        });
+        const result = await systemTools.deleteBrowserProfile(
+          { profileId: selectedProfile.id },
+          'User deleted browser profile from UI'
+        );
+
+        if (!result.success) {
+          throw new Error(result.error || 'Failed to delete browser profile');
+        }
 
         // Remove from local state
         setProfiles(prev => prev.filter(p => p.id !== selectedProfile.id));
@@ -1168,18 +1165,22 @@ export function BrowserPage() {
         clonedSettings.metadata = restMetadata;
       }
 
-      const response = await api.call<{ profile?: BrowserProfile }>({
-        method: 'POST',
-        path: '/browser-profiles',
-        body: {
+      const result = await systemTools.createOrUpdateBrowserProfile(
+        {
           name: cloneName,
           description: selectedProfile.description || '',
           settings: clonedSettings,
+          cloneFrom: selectedProfile.id,
         },
-      });
+        'User cloned browser profile from UI'
+      );
 
-      const createdProfile = response?.profile
-        ? normalizeProfile(response.profile as BrowserProfile)
+      if (!result.success || !result.data) {
+        throw new Error(result.error || 'Failed to clone browser profile');
+      }
+
+      const createdProfile = result.data.profile
+        ? normalizeProfile(result.data.profile as BrowserProfile)
         : null;
 
       if (createdProfile) {
@@ -1309,21 +1310,22 @@ export function BrowserPage() {
 
       if (selectedProfileId) {
         // Close browser resources for the selected profile
-        await api.call({
-          method: 'DELETE',
-          path: `/browser-profiles/${encodeURIComponent(selectedProfileId)}/resources`,
-        });
+        const result = await systemTools.closeBrowserProfileResources(
+          { profileId: selectedProfileId },
+          'User closed browser resources from UI'
+        );
+        if (!result.success) {
+          throw new Error(result.error || 'Failed to close browser resources');
+        }
       } else {
         // Close resources for all profiles
         for (const profile of profiles) {
-          await api
-            .call({
-              method: 'DELETE',
-              path: `/browser-profiles/${encodeURIComponent(profile.id)}/resources`,
-            })
-            .catch(error => {
-              console.warn(`Failed to close browsers for profile ${profile.id}:`, error);
-            });
+          await systemTools.closeBrowserProfileResources(
+            { profileId: profile.id },
+            'User closed all browser resources from UI'
+          ).catch(error => {
+            console.warn(`Failed to close browsers for profile ${profile.id}:`, error);
+          });
         }
       }
 

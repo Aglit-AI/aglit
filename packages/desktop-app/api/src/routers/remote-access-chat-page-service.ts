@@ -398,7 +398,7 @@ export async function renderChatPage({
   </head>`;
 
   const rewriteAssetPaths = (markup: string): string => {
-    const absoluteAssets = '/assets';
+    const absoluteAssets = '/remote-access/public/assets';
     let output = markup.replace(
       /((?:src|href)=["'])(?:\.\/|\/)?assets\/([^"'<>]*)/gi,
       (_match, prefix: string, rest: string) => `${prefix}${absoluteAssets}/${rest}`
@@ -616,7 +616,7 @@ export async function render2FAPage({
   </head>`;
 
   const rewriteAssetPaths = (markup: string): string => {
-    const absoluteAssets = '/assets';
+    const absoluteAssets = '/remote-access/user/assets';
     let output = markup.replace(
       /((?:src|href)=["'])(?:\.\/|\/)?assets\/([^"'<>]*)/gi,
       (_match, prefix: string, rest: string) => `${prefix}${absoluteAssets}/${rest}`

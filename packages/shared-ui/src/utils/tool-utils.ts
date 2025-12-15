@@ -11,7 +11,6 @@ export const BUILTIN_PREFIXES = [
   'p1_desktop_',
   'p1_file_',
   'p1_image_',
-  'p1_code-debugger_',
   'p1_system_',
   'p1_terminal_',
 ];

@@ -3,19 +3,33 @@ import { NextFunction, Request, Response } from 'express';
 import { container } from 'tsyringe';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
 import { getRemoteInfraConfig } from '../config/remote-config';
+import { getAgentIdFromLocalPort } from '../services/remote/tunnel-providers/local-tunnel-provider';
 
-const remoteInfraConfig = getRemoteInfraConfig();
-const DOMAIN_ROOT = remoteInfraConfig.domainRoot;
-const DOMAIN_SUFFIX = `.${DOMAIN_ROOT}`;
-const TUNNEL_PROVIDER = remoteInfraConfig.tunnelProviderId;
-const TUNNELS_ENABLED = remoteInfraConfig.features.tunnelsEnabled;
+// NOTE: We read config at runtime, not module load time, because dotenv may not have
+// loaded yet when this module is first imported. Using getters ensures we always get
+// the latest config values.
+function getDomainRoot(): string {
+  return getRemoteInfraConfig().domainRoot;
+}
+
+function getDomainSuffix(): string {
+  return `.${getDomainRoot()}`;
+}
+
+function getTunnelProvider(): string {
+  return getRemoteInfraConfig().tunnelProviderId;
+}
+
+function getTunnelsEnabled(): boolean {
+  return getRemoteInfraConfig().features.tunnelsEnabled;
+}
 
 function isManagedTunnelHost(hostname: string): boolean {
-  if (!TUNNELS_ENABLED) {
+  if (!getTunnelsEnabled()) {
     return false;
   }
 
-  switch (TUNNEL_PROVIDER) {
+  switch (getTunnelProvider()) {
     case 'trycloudflare':
       return hostname.endsWith('.trycloudflare.com');
     default:
@@ -65,7 +79,7 @@ function extractSubdomain(host: string, options: SubdomainResolutionOptions = {}
   }
 
   // Handle production domains (*.domainRoot)
-  if (lowerHost.endsWith(DOMAIN_SUFFIX.toLowerCase())) {
+  if (lowerHost.endsWith(getDomainSuffix().toLowerCase())) {
     const parts = hostWithoutPort.split('.');
     return parts.length >= 3 ? parts[0] : null;
   }
@@ -199,7 +213,10 @@ function addPrivacyHeaders(_req: Request, res: Response, host: string) {
   const lowerHost = hostWithoutPort.toLowerCase();
 
   // Only allow tracking on the primary domain, block all others
-  if (!lowerHost.endsWith(DOMAIN_SUFFIX.toLowerCase()) && lowerHost !== DOMAIN_ROOT.toLowerCase()) {
+  if (
+    !lowerHost.endsWith(getDomainSuffix().toLowerCase()) &&
+    lowerHost !== getDomainRoot().toLowerCase()
+  ) {
     res.setHeader('DNT', '1'); // Do Not Track
     res.setHeader('X-Do-Not-Track', '1');
     res.setHeader('X-Robots-Tag', 'noindex, nofollow, nosnippet, noarchive, noimageindex');
@@ -230,17 +247,49 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
       // Add privacy headers for all subdomain requests
       addPrivacyHeaders(req, res, host);
 
-      const directAgentHeaderRaw = req.headers['x-aglit-agent-id'];
-      const directAgentHeader = Array.isArray(directAgentHeaderRaw)
-        ? directAgentHeaderRaw[0]
-        : directAgentHeaderRaw;
-      if (typeof directAgentHeader === 'string' && directAgentHeader.trim()) {
-        req.resolvedAgent = {
-          agentId: directAgentHeader.trim(),
-          subdomainHash: 'direct-agent-header',
-          isVerified: false,
-        };
-        return next();
+      // SECURITY: x-aglit-agent-id header is NOT supported for agent resolution.
+      // All remote access requests MUST resolve the agent from the subdomain/domain.
+      // This prevents agent ID injection attacks.
+
+      // Local tunnel port-based routing (dev only)
+      // The proxy sets x-local-tunnel-port header, and we look up the agentId
+      // from our internal registry - this cannot be spoofed because the registry
+      // is only populated by our own tunnel provider
+      const tunnelProvider = getTunnelProvider();
+      console.log(`🔍 [Subdomain] TUNNEL_PROVIDER=${tunnelProvider}, checking for local tunnel...`);
+      if (tunnelProvider === 'local') {
+        const localPortHeader = req.headers['x-local-tunnel-port'];
+        console.log(
+          `🔍 [Subdomain] Local tunnel mode - x-local-tunnel-port header: ${localPortHeader}`
+        );
+
+        const localPort =
+          typeof localPortHeader === 'string'
+            ? parseInt(localPortHeader, 10)
+            : Array.isArray(localPortHeader)
+              ? parseInt(localPortHeader[0], 10)
+              : null;
+
+        console.log(`🔍 [Subdomain] Parsed port: ${localPort}`);
+
+        if (localPort && !isNaN(localPort)) {
+          const agentId = getAgentIdFromLocalPort(localPort);
+          console.log(
+            `🔍 [Subdomain] Registry lookup result for port ${localPort}: ${agentId || 'NOT FOUND'}`
+          );
+
+          if (agentId) {
+            req.resolvedAgent = {
+              agentId,
+              subdomainHash: `local-port-${localPort}`,
+              isVerified: true, // Internal registry lookup, trusted
+            };
+            console.log(`✅ [Subdomain] Resolved agent ${agentId} from local port ${localPort}`);
+            return next();
+          }
+        } else {
+          console.log(`⚠️ [Subdomain] No x-local-tunnel-port header found`);
+        }
       }
 
       const subdomain = extractSubdomain(host, options);
@@ -269,29 +318,19 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
 
 /**
  * Get resolved agent ID from request - throws error if not resolved
+ *
+ * SECURITY: This function ONLY resolves agents from subdomains/domains.
+ * Query parameters are NOT accepted here. User chat routes that need
+ * query param support must handle it explicitly in their own handlers.
  */
 export async function getResolvedAgentId(req: SubdomainRequest): Promise<string> {
-  // SECURITY: First check if agent was already resolved from subdomain.
-  // Subdomain-resolved agents take precedence over query params to prevent
-  // agent ID injection attacks (e.g., accessing ?agentId=root-agent on a published subdomain).
+  // Check if agent was already resolved from subdomain
   if (req.resolvedAgent?.agentId) {
     return req.resolvedAgent.agentId;
   }
 
-  // Only allow query param if no subdomain was resolved (e.g., OAuth routes, app.aglit.ai access)
-  const directAgentId =
-    typeof (req.query as any)?.agentId === 'string'
-      ? ((req.query as any).agentId as string).trim()
-      : '';
-
-  if (directAgentId) {
-    req.resolvedAgent = {
-      agentId: directAgentId,
-      subdomainHash: 'direct-agent',
-      isVerified: false,
-    };
-    return directAgentId;
-  }
+  // SECURITY: No query param fallback - only subdomain resolution is allowed
+  // User chat routes handle query params explicitly in their own handlers
 
   // If not resolved, try to resolve it now by looking up the domain/subdomain
   const host = req.get('Host');
@@ -301,8 +340,30 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
   }
 
   try {
-    // Extract hostname from host (only support full domain Cloudflare URLs)
-    const hostWithoutPort = host.split(':')[0];
+    // Extract hostname and port from host
+    const [hostWithoutPort, portStr] = host.split(':');
+    const port = portStr ? parseInt(portStr, 10) : null;
+
+    // Handle local tunnel URLs in development only (localhost:PORT or 127.0.0.1:PORT)
+    // The port identifies the agent via the local tunnel registry
+    const isLocalDev = process.env.NODE_ENV !== 'production' && getTunnelProvider() === 'local';
+    if (
+      isLocalDev &&
+      (hostWithoutPort === 'localhost' || hostWithoutPort === '127.0.0.1') &&
+      port
+    ) {
+      const agentId = getAgentIdFromLocalPort(port);
+      if (agentId) {
+        console.log(
+          `✅ [getResolvedAgentId] Resolved agent ${agentId} from local tunnel port ${port}`
+        );
+        return agentId;
+      }
+      // Fall through to other resolution methods if local tunnel lookup fails
+      console.warn(
+        `⚠️ [getResolvedAgentId] No agent found in local tunnel registry for port ${port}`
+      );
+    }
 
     // Handle Cloudflare tunnel URLs (*.trycloudflare.com)
     if (hostWithoutPort.endsWith('.trycloudflare.com')) {

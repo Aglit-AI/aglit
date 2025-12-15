@@ -6,10 +6,18 @@ interface ConsoleError {
   timestamp: number;
 }
 
+// Check if we're in production (Vite sets import.meta.env.PROD = true for production builds)
+const isProduction = import.meta.env.PROD;
+
 export const useConsoleErrorToast = () => {
   const [errors, setErrors] = useState<ConsoleError[]>([]);
 
   useEffect(() => {
+    // In production, don't show console errors as toasts (they still appear in logs)
+    if (isProduction) {
+      return;
+    }
+
     // Store original console.error
     const originalError = console.error;
 

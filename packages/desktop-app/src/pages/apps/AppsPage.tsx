@@ -12,7 +12,7 @@ import {
   SearchListLayout,
   TabConfig,
 } from '../../components/layouts';
-import api from '../../hooks/api';
+import { systemTools } from '../../generated/tool-client';
 import { useToast } from '../../hooks/useToast';
 import { SessionHistoryTab } from '../../components/shared/SessionHistoryTab';
 import { AppAccessSettingsTab } from './components/tabs/AppAccessSettingsTab';
@@ -67,14 +67,15 @@ export function AppsPage() {
     try {
       setLoading(true);
 
-      const response = await api.call<{
-        profiles?: DesktopAppProfile[];
-      }>({
-        method: 'GET',
-        path: '/desktop-app-profiles',
-      });
+      const result = await systemTools.listDesktopAppProfiles(
+        'Loading desktop app profiles'
+      );
 
-      const profileList = response?.profiles ?? [];
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to load profiles');
+      }
+
+      const profileList = (result.data?.profiles ?? []) as DesktopAppProfile[];
 
       // Add tags for display
       const profileItems: DesktopAppProfile[] = profileList.map(profile => {
@@ -182,10 +183,14 @@ export function AppsPage() {
 
     try {
       setIsDeleting(true);
-      await api.call({
-        method: 'DELETE',
-        path: `/desktop-app-profiles/${selectedProfile.id}`,
-      });
+      const result = await systemTools.deleteDesktopAppProfile(
+        { profileId: selectedProfile.id },
+        'Deleting desktop app profile'
+      );
+
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to delete profile');
+      }
 
       toast.success(`Profile "${selectedProfile.name}" deleted`);
       setSelectedProfileId(null);
@@ -216,15 +221,18 @@ export function AppsPage() {
 
     try {
       setIsCreating(true);
-      await api.call({
-        method: 'POST',
-        path: '/desktop-app-profiles',
-        body: {
+      const result = await systemTools.createOrUpdateDesktopAppProfile(
+        {
           name: newProfileName.trim(),
           description: newProfileDescription.trim(),
           allowedAppIds,
         },
-      });
+        'Creating desktop app profile'
+      );
+
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to create profile');
+      }
 
       toast.success(`Profile "${newProfileName}" created`);
       setShowCreateModal(false);
@@ -245,11 +253,9 @@ export function AppsPage() {
       profileId: string,
       details: { name: string; description: string; categories: string[] }
     ) => {
-      await api.call({
-        method: 'PUT',
-        path: '/desktop-app-profiles/:profileId',
-        params: { profileId },
-        body: {
+      const result = await systemTools.createOrUpdateDesktopAppProfile(
+        {
+          profileId,
           name: details.name,
           description: details.description,
           settings: {
@@ -260,7 +266,12 @@ export function AppsPage() {
             },
           },
         },
-      });
+        'Updating desktop app profile'
+      );
+
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to update profile');
+      }
 
       await loadProfiles();
     },
@@ -273,21 +284,22 @@ export function AppsPage() {
 
       if (selectedProfileId) {
         // Close app resources for the selected profile
-        await api.call({
-          method: 'DELETE',
-          path: `/desktop-app-profiles/${encodeURIComponent(selectedProfileId)}/resources`,
-        });
+        const result = await systemTools.closeDesktopAppProfileResources(
+          { profileId: selectedProfileId },
+          'Closing desktop app profile resources'
+        );
+        if (!result.success) {
+          throw new Error(result.error || 'Failed to close resources');
+        }
       } else {
         // Close resources for all profiles
         for (const profile of profiles) {
-          await api
-            .call({
-              method: 'DELETE',
-              path: `/desktop-app-profiles/${encodeURIComponent(profile.id)}/resources`,
-            })
-            .catch(error => {
-              console.warn(`Failed to close apps for profile ${profile.id}:`, error);
-            });
+          await systemTools.closeDesktopAppProfileResources(
+            { profileId: profile.id },
+            'Closing desktop app profile resources'
+          ).catch(error => {
+            console.warn(`Failed to close apps for profile ${profile.id}:`, error);
+          });
         }
       }
 
