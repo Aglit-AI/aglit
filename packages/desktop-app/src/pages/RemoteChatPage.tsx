@@ -29,16 +29,17 @@ import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import {
-  generateKeyPair,
-  getSigningHeaders,
-  isEd25519Supported,
-  storeKeyPair,
-} from '../utils/requestSigning';
-import {
   generateEncryptionKeyPair,
   setServerEncryptionPublicKey,
   storeEncryptionKeyPair,
 } from '../utils/requestEncryption';
+import {
+  generateKeyPair,
+  getSigningHeaders,
+  importAndStoreKeyPair,
+  isEd25519Supported,
+  storeKeyPair,
+} from '../utils/requestSigning';
 
 // Use LiveStream directly - unified type with required identity fields
 type PersistedStreamSnapshot = LiveStream;
@@ -308,6 +309,13 @@ export function RemoteChatPage() {
   const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
     null
   );
+  // Track whether signing key restoration from React Native is complete
+  // This prevents session validation from racing ahead before keys are available
+  const [signingKeysRestored, setSigningKeysRestored] = useState(() => {
+    // If no keys to restore, consider restoration "complete" immediately
+    if (typeof window === 'undefined') return true;
+    return !(window as any).__AGLIT_RESTORED_SIGNING_KEYS__;
+  });
 
   useEffect(() => {
     const path =
@@ -316,6 +324,53 @@ export function RemoteChatPage() {
         : '/remote-chat';
     analyticsService.trackPageView(path);
   }, [agentId, sessionIdParam]);
+
+  // Restore signing keys from React Native SecureStore (injected via mobile bridge)
+  // This enables cross-reinstall authentication by importing persisted keys
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      setSigningKeysRestored(true);
+      return;
+    }
+
+    const restoredKeys = (window as any).__AGLIT_RESTORED_SIGNING_KEYS__;
+    if (!restoredKeys) {
+      setSigningKeysRestored(true);
+      return;
+    }
+
+    const { sessionId, privateKeyBase64, publicKeyBase64 } = restoredKeys;
+    if (!sessionId || !privateKeyBase64 || !publicKeyBase64) {
+      setSigningKeysRestored(true);
+      return;
+    }
+
+    // Clear the global to prevent duplicate restoration
+    delete (window as any).__AGLIT_RESTORED_SIGNING_KEYS__;
+
+    console.log(
+      '[RemoteChat] Restoring signing keys from mobile app for session:',
+      sessionId.slice(0, 8)
+    );
+
+    // Import and store the keys in IndexedDB for signing operations
+    void importAndStoreKeyPair(sessionId, 'remote-user', privateKeyBase64, publicKeyBase64)
+      .then(() => {
+        console.log(
+          '[RemoteChat] Successfully restored signing keys for session:',
+          sessionId.slice(0, 8)
+        );
+        // Also restore the session ID so signing headers can be generated
+        setRemoteSessionId(sessionId);
+        setSigningKeysRestored(true);
+      })
+      .catch(error => {
+        console.warn('[RemoteChat] Failed to restore signing keys:', error);
+        // Still mark as restored so session validation can proceed
+        // (it will fail and prompt for 2FA if keys are truly missing)
+        setSigningKeysRestored(true);
+      });
+  }, []);
 
   useEffect(() => {
     // Determine if we have content ready to show the user:
@@ -705,8 +760,14 @@ export function RemoteChatPage() {
   );
 
   useEffect(() => {
+    // Wait for signing key restoration from React Native before validating session
+    // This prevents the race condition where session validation tries to sign requests
+    // before keys are imported from SecureStore
+    if (!signingKeysRestored) {
+      return;
+    }
     void runSessionValidation();
-  }, [runSessionValidation]);
+  }, [runSessionValidation, signingKeysRestored]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -786,10 +847,12 @@ export function RemoteChatPage() {
 
         // Generate Ed25519 keypair for request signing (if supported)
         // The private key stays in the browser; public key is sent to the server
+        // When in mobile embed, generate extractable keys for backup to SecureStore
         let generatedKeyPair: {
           privateKey: CryptoKey;
           publicKey: CryptoKey;
           publicKeyBase64: string;
+          privateKeyBase64?: string;
         } | null = null;
         let encryptionKeyPair: {
           privateKey: CryptoKey;
@@ -799,7 +862,9 @@ export function RemoteChatPage() {
         const ed25519Supported = await isEd25519Supported();
         if (ed25519Supported) {
           try {
-            generatedKeyPair = await generateKeyPair();
+            // Generate extractable keys in mobile embed for backup to native storage
+            const shouldExtractKeys = isMobileEmbed;
+            generatedKeyPair = await generateKeyPair(shouldExtractKeys);
           } catch {
             // Non-fatal: continue without request signing
           }
@@ -871,7 +936,10 @@ export function RemoteChatPage() {
               ? payload.sessionId.trim()
               : null;
 
-          if (!payload.serverEncryptionPublicKey || typeof payload.serverEncryptionPublicKey !== 'string') {
+          if (
+            !payload.serverEncryptionPublicKey ||
+            typeof payload.serverEncryptionPublicKey !== 'string'
+          ) {
             setTwoFactorError('Server did not provide encryption key material.');
             setVerifyingTwoFactor(false);
             return;
@@ -898,6 +966,32 @@ export function RemoteChatPage() {
                 generatedKeyPair.publicKeyBase64
               );
               console.log(`[RemoteChat] Stored signing keypair for session ${sessionId}`);
+
+              // Send signing keys to React Native for persistence across reinstalls
+              // The mobile app stores these in SecureStore with iCloud Keychain sync
+              if (isMobileEmbed && generatedKeyPair.privateKeyBase64) {
+                const bridge = (window as any).ReactNativeWebView;
+                if (bridge && typeof bridge.postMessage === 'function') {
+                  try {
+                    bridge.postMessage(
+                      JSON.stringify({
+                        type: 'signingKeys',
+                        sessionId,
+                        privateKeyBase64: generatedKeyPair.privateKeyBase64,
+                        publicKeyBase64: generatedKeyPair.publicKeyBase64,
+                      })
+                    );
+                    console.log(
+                      `[RemoteChat] Sent signing keys to React Native for session ${sessionId}`
+                    );
+                  } catch (postError) {
+                    console.warn(
+                      '[RemoteChat] Failed to send signing keys to React Native:',
+                      postError
+                    );
+                  }
+                }
+              }
             } catch (storeError) {
               // Non-fatal: session works, but requests won't be signed
               console.warn('[RemoteChat] Failed to store signing keypair:', storeError);

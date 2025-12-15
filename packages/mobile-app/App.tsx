@@ -111,6 +111,7 @@ if (Platform.OS !== 'web') {
     },
   ]);
 
+  // Basic session reply (no follow-ups)
   void Notifications.setNotificationCategoryAsync('session_reply', [
     {
       identifier: 'reply',
@@ -121,6 +122,81 @@ if (Platform.OS !== 'web') {
       textInput: {
         submitButtonTitle: 'Send',
         placeholder: 'Type your reply...',
+      },
+    },
+    {
+      identifier: 'view',
+      buttonTitle: 'View',
+      options: {
+        opensAppToForeground: true,
+      },
+    },
+  ]);
+
+  // Session reply with 1 follow-up suggestion
+  void Notifications.setNotificationCategoryAsync('session_reply_1', [
+    {
+      identifier: 'followup_1',
+      buttonTitle: 'Follow-up',
+      options: {
+        opensAppToForeground: true,
+      },
+    },
+    {
+      identifier: 'view',
+      buttonTitle: 'View',
+      options: {
+        opensAppToForeground: true,
+      },
+    },
+  ]);
+
+  // Session reply with 2 follow-up suggestions
+  void Notifications.setNotificationCategoryAsync('session_reply_2', [
+    {
+      identifier: 'followup_1',
+      buttonTitle: 'Option 1',
+      options: {
+        opensAppToForeground: true,
+      },
+    },
+    {
+      identifier: 'followup_2',
+      buttonTitle: 'Option 2',
+      options: {
+        opensAppToForeground: true,
+      },
+    },
+    {
+      identifier: 'view',
+      buttonTitle: 'View',
+      options: {
+        opensAppToForeground: true,
+      },
+    },
+  ]);
+
+  // Session reply with 3 follow-up suggestions
+  void Notifications.setNotificationCategoryAsync('session_reply_3', [
+    {
+      identifier: 'followup_1',
+      buttonTitle: 'Option 1',
+      options: {
+        opensAppToForeground: true,
+      },
+    },
+    {
+      identifier: 'followup_2',
+      buttonTitle: 'Option 2',
+      options: {
+        opensAppToForeground: true,
+      },
+    },
+    {
+      identifier: 'followup_3',
+      buttonTitle: 'Option 3',
+      options: {
+        opensAppToForeground: true,
       },
     },
     {
@@ -165,6 +241,8 @@ const USER_EMAIL_STORAGE_KEY = 'aglit_user_email';
 const PUSH_TOKEN_STORAGE_KEY = 'aglit_push_token';
 const OAUTH_PROVIDER_STORAGE_KEY = 'aglit_oauth_provider';
 const CSRF_TOKEN_STORAGE_KEY = 'aglit_csrf_token';
+const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
+const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
 const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000; // 55 minutes
 const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry
 const AGENTS_PER_ROW = 2;
@@ -901,6 +979,14 @@ export default function App(): JSX.Element {
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [webViewReloadKey, setWebViewReloadKey] = useState(0);
   const webViewRetryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 2FA remote session token received from WebView after successful verification
+  const remoteSessionTokenRef = useRef<string | null>(null);
+  // Signing keys received from WebView after successful 2FA for cross-reinstall persistence
+  const signingKeysRef = useRef<{
+    sessionId: string;
+    privateKeyBase64: string;
+    publicKeyBase64: string;
+  } | null>(null);
 
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const loaderGridPatternId = useMemo(
@@ -1313,14 +1399,38 @@ export default function App(): JSX.Element {
                   'Content-Type': 'application/json',
                   Authorization: `Bearer ${token}`,
                 },
-                body: JSON.stringify({
-                  // For approve_all, we'll set a flag to auto-approve subsequent tools
-                  enableAutoApprove: actionIdentifier === 'approve_all',
-                }),
+                body: JSON.stringify({}),
               });
 
               if (apiResponse.ok) {
                 console.log(`[Notifications] Tool ${action} successful for ${toolExecutionId}`);
+
+                // For "Approve All", also enable agent mode (auto-approve) for the session
+                if (actionIdentifier === 'approve_all' && sessionId) {
+                  const agentModeUrl = `${REMOTE_ACCESS_API_URL}/chats/${encodeURIComponent(sessionId)}/agent-mode`;
+                  console.log(`[Notifications] Enabling agent mode for session: ${agentModeUrl}`);
+
+                  const agentModeResponse = await fetch(agentModeUrl, {
+                    method: 'PATCH',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      Authorization: `Bearer ${token}`,
+                    },
+                    body: JSON.stringify({
+                      agentId,
+                      autoApproveTools: true,
+                    }),
+                  });
+
+                  if (agentModeResponse.ok) {
+                    console.log(`[Notifications] Agent mode enabled for session ${sessionId}`);
+                  } else {
+                    const agentModeError = await agentModeResponse.text();
+                    console.warn(
+                      `[Notifications] Failed to enable agent mode: ${agentModeResponse.status} - ${agentModeError}`
+                    );
+                  }
+                }
               } else {
                 const errorText = await apiResponse.text();
                 console.warn(
@@ -1347,6 +1457,37 @@ export default function App(): JSX.Element {
             // For reply action, we could pass the text as a query param to pre-fill the input
             // For now, just navigate to the session - the user can continue the conversation there
             handleDeepLink(deepLink);
+            return;
+          }
+
+          // Handle follow-up suggestion button presses
+          // These open the session with the follow-up text pre-filled
+          if (
+            notificationType === 'session_completed' &&
+            actionIdentifier?.startsWith('followup_') &&
+            deepLink
+          ) {
+            // Get the follow-up text from the notification payload
+            const followUpIndex = parseInt(actionIdentifier.replace('followup_', ''), 10);
+            const followUpKey = `followUp${followUpIndex}` as
+              | 'followUp1'
+              | 'followUp2'
+              | 'followUp3';
+            const followUpText = notificationData[followUpKey];
+
+            console.log(
+              `[Notifications] Follow-up button pressed: ${actionIdentifier}, text: "${followUpText}"`
+            );
+
+            if (followUpText && typeof followUpText === 'string') {
+              // Navigate to session with follow-up text as query param to pre-fill input
+              const deepLinkWithFollowUp = `${deepLink}${deepLink.includes('?') ? '&' : '?'}followup=${encodeURIComponent(followUpText)}`;
+              console.log(`[Notifications] Navigating with follow-up: ${deepLinkWithFollowUp}`);
+              handleDeepLink(deepLinkWithFollowUp);
+            } else {
+              // Fall back to just opening the session
+              handleDeepLink(deepLink);
+            }
             return;
           }
         }
@@ -1876,9 +2017,14 @@ export default function App(): JSX.Element {
   const buildAuthHeaders = useCallback((): Record<string, string> => {
     const token = accessTokenRef.current;
     const csrfToken = csrfTokenRef.current;
+    const remoteSessionToken = remoteSessionTokenRef.current;
 
     console.log('[buildAuthHeaders] Token:', token ? 'present' : 'missing');
     console.log('[buildAuthHeaders] CSRF token:', csrfToken ? csrfToken : 'missing');
+    console.log(
+      '[buildAuthHeaders] Remote session token:',
+      remoteSessionToken ? 'present' : 'missing'
+    );
 
     if (!token || token.length === 0) {
       return {};
@@ -1896,6 +2042,12 @@ export default function App(): JSX.Element {
       console.log('[buildAuthHeaders] Added X-AGLIT-CSRF header');
     } else {
       console.warn('[buildAuthHeaders] No CSRF token available - request will fail!');
+    }
+
+    // Add 2FA remote session token if available (received from WebView after verification)
+    if (remoteSessionToken && remoteSessionToken.length > 0) {
+      headers['X-Aglit-Remote-Session'] = remoteSessionToken;
+      console.log('[buildAuthHeaders] Added X-Aglit-Remote-Session header');
     }
 
     return headers;
@@ -2017,6 +2169,9 @@ export default function App(): JSX.Element {
   // Get the current access token for cookie injection
   const currentAccessToken = accessTokenRef.current;
 
+  // Get signing keys for restoration in WebView
+  const signingKeysToRestore = signingKeysRef.current;
+
   const webViewBridgeScript = useMemo(() => {
     // Inject the access token as a cookie so <img> tags can authenticate
     // The security middleware checks for 'aglit_access_token' cookie
@@ -2036,6 +2191,18 @@ export default function App(): JSX.Element {
       console.log('[aglit-mobile] Set remote access API base path');
     } catch (error) {
       console.warn('aglit-mobile-bridge-globals-error', error);
+    }
+
+    // Inject signing keys for cross-reinstall authentication restoration
+    // These keys are restored from SecureStore and will be imported by RemoteChatPage
+    try {
+      var signingKeys = ${JSON.stringify(signingKeysToRestore)};
+      if (signingKeys && signingKeys.sessionId && signingKeys.privateKeyBase64 && signingKeys.publicKeyBase64) {
+        window.__AGLIT_RESTORED_SIGNING_KEYS__ = signingKeys;
+        console.log('[aglit-mobile] Injected signing keys for session:', signingKeys.sessionId.slice(0, 8));
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-signing-keys-error', error);
     }
 
     // Set access token cookie for image authentication
@@ -2179,7 +2346,7 @@ export default function App(): JSX.Element {
 })();
 true;
       `;
-  }, [currentAccessToken]);
+  }, [currentAccessToken, signingKeysToRestore]);
 
   const closeChatModal = useCallback(() => {
     setActiveChat(null);
@@ -2245,6 +2412,44 @@ true;
 
       if (parsed.type === 'mobileBackTapped') {
         closeChatModal();
+        return;
+      }
+
+      // Handle 2FA remote session token from WebView
+      if (parsed.type === 'remoteSessionToken') {
+        const token = typeof parsed.token === 'string' ? parsed.token.trim() : null;
+        if (token && token.length > 0) {
+          console.log('[2FA] Received remote session token from WebView');
+          remoteSessionTokenRef.current = token;
+          // Persist to secure storage for app restarts
+          void SecureStore.setItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY, token).catch(err =>
+            console.warn('[2FA] Failed to persist remote session token:', err)
+          );
+        }
+        return;
+      }
+
+      // Handle signing keys from WebView after successful 2FA
+      // These keys enable request signing and are persisted for cross-reinstall authentication
+      if (parsed.type === 'signingKeys') {
+        const sessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : null;
+        const privateKeyBase64 =
+          typeof parsed.privateKeyBase64 === 'string' ? parsed.privateKeyBase64.trim() : null;
+        const publicKeyBase64 =
+          typeof parsed.publicKeyBase64 === 'string' ? parsed.publicKeyBase64.trim() : null;
+
+        if (sessionId && privateKeyBase64 && publicKeyBase64) {
+          console.log(
+            '[2FA] Received signing keys from WebView for session:',
+            sessionId.slice(0, 8)
+          );
+          signingKeysRef.current = { sessionId, privateKeyBase64, publicKeyBase64 };
+          // Persist to secure storage for cross-reinstall persistence
+          void SecureStore.setItemAsync(
+            SIGNING_KEYS_STORAGE_KEY,
+            JSON.stringify({ sessionId, privateKeyBase64, publicKeyBase64 })
+          ).catch(err => console.warn('[2FA] Failed to persist signing keys:', err));
+        }
         return;
       }
 
@@ -2490,7 +2695,11 @@ true;
       await SecureStore.deleteItemAsync(USER_EMAIL_STORAGE_KEY);
       await SecureStore.deleteItemAsync(OAUTH_PROVIDER_STORAGE_KEY);
       await SecureStore.deleteItemAsync(CSRF_TOKEN_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY);
       oauthProviderRef.current = 'google';
+      remoteSessionTokenRef.current = null;
+      signingKeysRef.current = null;
       updateAccessToken(null);
     },
     [cancelPendingChatSchedule, clearRefreshTimer, closeChatModal, updateAccessToken]
@@ -2689,6 +2898,9 @@ true;
         const storedEmail = await SecureStore.getItemAsync(USER_EMAIL_STORAGE_KEY);
         const storedProvider = await SecureStore.getItemAsync(OAUTH_PROVIDER_STORAGE_KEY);
         const storedCsrfToken = await SecureStore.getItemAsync(CSRF_TOKEN_STORAGE_KEY);
+        const storedRemoteSessionToken = await SecureStore.getItemAsync(
+          REMOTE_SESSION_TOKEN_STORAGE_KEY
+        );
 
         if (storedEmail) {
           setUserEmail(storedEmail);
@@ -2699,6 +2911,26 @@ true;
         if (storedCsrfToken) {
           csrfTokenRef.current = storedCsrfToken;
           console.log('[auth] Restored CSRF token from storage');
+        }
+        if (storedRemoteSessionToken) {
+          remoteSessionTokenRef.current = storedRemoteSessionToken;
+          console.log('[auth] Restored remote session token from storage');
+        }
+        // Load signing keys for cross-reinstall authentication
+        const storedSigningKeys = await SecureStore.getItemAsync(SIGNING_KEYS_STORAGE_KEY);
+        if (storedSigningKeys) {
+          try {
+            const parsed = JSON.parse(storedSigningKeys);
+            if (parsed.sessionId && parsed.privateKeyBase64 && parsed.publicKeyBase64) {
+              signingKeysRef.current = parsed;
+              console.log(
+                '[auth] Restored signing keys from storage for session:',
+                parsed.sessionId.slice(0, 8)
+              );
+            }
+          } catch (parseError) {
+            console.warn('[auth] Failed to parse stored signing keys:', parseError);
+          }
         }
         if (storedRefreshToken) {
           refreshTokenRef.current = storedRefreshToken;

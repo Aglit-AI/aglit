@@ -215,7 +215,6 @@ export function buildSystemPromptWithAssets(
     '- When users ask what is happening, remind them they can open the live stream panel to watch the browser/desktop/terminal feeds in real time or replay them later.',
   ].join('\n');
 
-
   const todoListGuidance = [
     'Task Tracking',
     '',
@@ -288,6 +287,9 @@ export function buildSystemPromptWithAssets(
   // Always lead with the MCP-only directive so it takes precedence
   parts.push(mcpOnlyInstruction);
   // parts.push(terminalWorkflowChecklist);
+
+  // Include the agent's identity
+  parts.push(`Your agent id is ${agent.id}`);
 
   if (basePrompt && basePrompt.length > 0) {
     parts.push(basePrompt);

@@ -3851,13 +3851,15 @@ export class AgentManagementService {
    * @param sessionId - Session identifier
    * @param finalMessage - The final message from finalize_message tool (notification body)
    * @param initialUserMessage - The first user message in the session (for notification title)
+   * @param followUpSuggestions - Optional array of follow-up suggestions from finalize
    */
   public async sendSessionCompletedPushNotification(
     agentId: string,
     agentName: string,
     sessionId: string,
     finalMessage: string,
-    initialUserMessage: string
+    initialUserMessage: string,
+    followUpSuggestions?: string[]
   ): Promise<void> {
     console.log(
       `🔔 [AgentManagementService] sendSessionCompletedPushNotification called: agent=${agentId}, session=${sessionId}, hasFinalMessage=${!!finalMessage}`
@@ -3907,7 +3909,8 @@ export class AgentManagementService {
         sessionId,
         finalMessage,
         initialUserMessage,
-        actionable
+        actionable,
+        followUpSuggestions
       );
 
       console.log(`🔔 [AgentManagementService] Push notification results:`, results);

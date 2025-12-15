@@ -55,7 +55,7 @@ interface PersistedState {
 const STATE_VERSION = 1;
 const STORAGE_DB = 'security/remoteAccess';
 const STORAGE_KEY = 'twoFactorState';
-const SESSION_LIFETIME_MS = Number.POSITIVE_INFINITY;
+const SESSION_LIFETIME_MS = 100 * 365.25 * 24 * 60 * 60 * 1000; // 100 years
 const CHALLENGE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_CHALLENGE_ATTEMPTS = 6;
 const NONCE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes - nonces expire after this time
@@ -1162,8 +1162,11 @@ export class RemoteSessionService {
   }
 
   private toClientSession(session: StoredSession): RemoteClientSession {
-    const { tokenHash: _tokenHash, encryptionServerPrivateKey: _privateKey, ...clientSession } =
-      session;
+    const {
+      tokenHash: _tokenHash,
+      encryptionServerPrivateKey: _privateKey,
+      ...clientSession
+    } = session;
     return clientSession;
   }
 

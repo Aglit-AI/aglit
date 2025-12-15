@@ -409,6 +409,15 @@ export const setRemoteSessionToken = (token: string | null | undefined): void =>
     } catch (error) {
       console.warn('⚠️ Failed to persist remote session token:', error);
     }
+    // Notify React Native WebView of the session token for native fetch calls
+    try {
+      const rn = (window as any).ReactNativeWebView;
+      if (rn && typeof rn.postMessage === 'function') {
+        rn.postMessage(JSON.stringify({ type: 'remoteSessionToken', token: trimmed }));
+      }
+    } catch {
+      // Ignore - not in React Native WebView
+    }
     return;
   }
 

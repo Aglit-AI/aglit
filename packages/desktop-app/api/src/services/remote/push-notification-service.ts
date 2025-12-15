@@ -97,14 +97,22 @@ function sendSimulatorPush(
         },
         sound: 'default',
         'mutable-content': 1,
+        // Category for actionable notifications - MUST be set for iOS to show action buttons
+        ...(payload.category ? { category: payload.category } : {}),
       },
       // Custom data
       ...payload.data,
       type: payload.type,
+      // Include actionable flag
+      ...(payload.actionable !== undefined ? { actionable: payload.actionable } : {}),
     };
 
     // Write payload to temp file (simctl push requires a file)
     const tempFile = path.join(os.tmpdir(), `aglit-push-${Date.now()}.json`);
+    console.log(
+      `🔔 [PushNotificationService] Simulator push payload:`,
+      JSON.stringify(apnsPayload, null, 2)
+    );
     fs.writeFileSync(tempFile, JSON.stringify(apnsPayload, null, 2));
 
     try {
@@ -476,6 +484,7 @@ export class PushNotificationService {
    *
    * @param actionable - When true, sends rich notification with full details and reply capability.
    *                     WARNING: Rich notifications are NOT end-to-end encrypted.
+   * @param followUpSuggestions - Optional array of follow-up suggestions to include in actionable notifications.
    */
   async sendSessionCompletedNotification(
     accessToken: string,
@@ -484,7 +493,8 @@ export class PushNotificationService {
     sessionId: string,
     finalMessage: string,
     initialUserMessage: string,
-    actionable: boolean = false
+    actionable: boolean = false,
+    followUpSuggestions?: string[]
   ): Promise<PushNotificationDeliveryResult[]> {
     let title: string;
     let body: string;
@@ -509,12 +519,28 @@ export class PushNotificationService {
       body = 'An agent has finished your request';
     }
 
+    // Determine notification category based on number of follow-ups
+    // session_reply: basic view/reply, session_reply_1/2/3: includes follow-up buttons
+    let category: string | undefined;
+    if (actionable) {
+      const numFollowUps = followUpSuggestions?.length ?? 0;
+      if (numFollowUps >= 3) {
+        category = 'session_reply_3';
+      } else if (numFollowUps === 2) {
+        category = 'session_reply_2';
+      } else if (numFollowUps === 1) {
+        category = 'session_reply_1';
+      } else {
+        category = 'session_reply';
+      }
+    }
+
     const payload: PushNotificationPayload = {
       type: 'session_completed',
       title,
       body,
       actionable,
-      category: actionable ? 'session_reply' : undefined,
+      category,
       data: {
         agentId,
         agentName,
@@ -522,6 +548,10 @@ export class PushNotificationService {
         finalMessage: actionable ? finalMessage : undefined,
         userMessage: actionable ? initialUserMessage : undefined,
         deepLink: `aglit-ai://session/${agentId}/${sessionId}`,
+        // Include up to 3 follow-up suggestions for actionable notifications
+        followUp1: actionable && followUpSuggestions?.[0] ? followUpSuggestions[0] : undefined,
+        followUp2: actionable && followUpSuggestions?.[1] ? followUpSuggestions[1] : undefined,
+        followUp3: actionable && followUpSuggestions?.[2] ? followUpSuggestions[2] : undefined,
       },
     };
 
