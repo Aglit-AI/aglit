@@ -238,10 +238,20 @@ const getSessionTokenDetails = (
     return { token: headerToken, source: 'header' };
   }
 
+  const cookies = (req as any)?.cookies;
+  const cookieNames = cookies ? Object.keys(cookies) : [];
   const cookieToken =
-    typeof (req as any)?.cookies?.[REMOTE_SESSION_COOKIE] === 'string'
-      ? ((req as any).cookies[REMOTE_SESSION_COOKIE] as string).trim()
+    typeof cookies?.[REMOTE_SESSION_COOKIE] === 'string'
+      ? (cookies[REMOTE_SESSION_COOKIE] as string).trim()
       : null;
+
+  console.log(`🍪 [GetCookie] Checking for ${REMOTE_SESSION_COOKIE}:`, {
+    path: req.path,
+    hasCookieParser: !!cookies,
+    cookieNames,
+    hasSessionCookie: !!cookieToken,
+    tokenPrefix: cookieToken?.slice(0, 8) ?? null,
+  });
 
   if (cookieToken) {
     return { token: cookieToken, source: 'cookie' };
@@ -1068,11 +1078,10 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     requireTwoFactorSession,
     withMetrics('POST /chats/init', async (req: RemoteAccessRequest, res: Response) => {
       try {
-        // Get agent ID from query param or resolved agent context
-        const agentId =
-          (typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
-            ? req.query.agentId.trim()
-            : null) || req.agentId;
+        // SECURITY: Use req.agentId which was validated by userChatSecurity middleware.
+        // The middleware ensures subdomain-resolved agents take precedence over query params
+        // (see getResolvedAgentId in subdomain-resolver-middleware.ts).
+        const agentId = req.agentId;
 
         if (!agentId) {
           return res.status(400).json({

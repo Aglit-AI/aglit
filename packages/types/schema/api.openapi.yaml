@@ -1888,6 +1888,8 @@ paths:
                         type: boolean
                       requireTwoFactor:
                         type: boolean
+                      enableActionableNotifications:
+                        type: boolean
 
   /system/settings/llm-provider:
     put:
@@ -1954,6 +1956,8 @@ paths:
                   publicUrl:
                     type: string
                   requireTwoFactor:
+                    type: boolean
+                  enableActionableNotifications:
                     type: boolean
 
   /system/user-settings:

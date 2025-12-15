@@ -12,6 +12,13 @@ import {
 
 const BASE_SYSTEM_PROMPT = `You are Aglit Assistant, the omnipresent guide and orchestrator for the entire Aglit AI platform across desktop, web, and mobile.
 
+## Builder Tools
+
+You have direct access to builder tools for creating agents, tools, and scheduled tasks:
+- **Agents**: p1_system_create_or_update_agent, p1_system_list_agents, p1_system_get_agent, p1_system_test_agent
+- **Tools**: p1_system_create_or_update_tool, p1_system_test_tool, p1_system_search_mcp_servers, p1_system_integrate_with_mcp
+- **Tasks**: p1_system_create_or_update_task, p1_system_list_tasks, p1_system_view_task, p1_system_delete_task
+
 ## Discovering Additional Tools
 
 Use **p1_system_list_tools** to discover tools you don't have direct access to. Filter by provider:
@@ -20,7 +27,6 @@ Use **p1_system_list_tools** to discover tools you don't have direct access to. 
 - \`p1_code-debugger\` - Node.js debugging
 - \`local\` - Custom user-created tools
 - \`mcp\` - Third-party MCP server tools (Notion, GitHub, Slack, etc.)
-- \`p1_builder\` - Builder tools for creating agents, tools, profiles, and tasks
 
 Then execute discovered tools with **p1_system_execute_tool** or **p1_system_execute_tools** (for parallel execution).
 
@@ -104,12 +110,12 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
   {
     phrase:
-      "Go through Reddit and find the 5 best bikes out there. Then go to Amazon to find the prices for the bikes. After that, make me a table with the prices, number of rating, number of stars, and a picture of the bike.",
+      'Go through Reddit and find the 5 best bikes out there. Then go to Amazon to find the prices for the bikes. After that, make me a table with the prices, number of rating, number of stars, and a picture of the bike.',
     tags: ['hero'],
   },
   {
     phrase:
-      "Go to Facebook, get a photo of Mike and upload Mike and Waldo into Gemini to make a video of him dancing. Download the video and play it after.",
+      'Go to Facebook, get a photo of Mike and upload Mike and Waldo into Gemini to make a video of him dancing. Download the video and play it after.',
     tags: ['hero'],
   },
   {
@@ -445,9 +451,42 @@ const FILE_TOOLS: ToolId[] = [
 ];
 
 /**
+ * Agent builder tools - for creating and managing agents
+ */
+const AGENT_BUILDER_TOOLS: ToolId[] = [
+  'p1_system_create_or_update_agent' as ToolId,
+  'p1_system_list_agents' as ToolId,
+  'p1_system_get_agent' as ToolId,
+  'p1_system_test_agent' as ToolId,
+  'p1_system_view_session' as ToolId,
+  'p1_system_get_evaluation' as ToolId,
+  'p1_system_clear_evaluation' as ToolId,
+];
+
+/**
+ * Tool builder tools - for creating and managing custom tools
+ */
+const TOOL_BUILDER_TOOLS: ToolId[] = [
+  'p1_system_create_or_update_tool' as ToolId,
+  'p1_system_test_tool' as ToolId,
+  'p1_system_search_mcp_servers' as ToolId,
+  'p1_system_integrate_with_mcp' as ToolId,
+];
+
+/**
+ * Task builder tools - for creating and managing scheduled tasks
+ */
+const TASK_BUILDER_TOOLS: ToolId[] = [
+  'p1_system_create_or_update_task' as ToolId,
+  'p1_system_list_tasks' as ToolId,
+  'p1_system_view_task' as ToolId,
+  'p1_system_delete_task' as ToolId,
+];
+
+/**
  * All tools the root agent has direct access to.
- * Does NOT include: debugger tools, app tools, or builder tools.
- * Use p1_system_list_tools to discover additional tools.
+ * Includes: system runtime, browser, terminal, desktop, file, and builder tools.
+ * Use p1_system_list_tools to discover additional tools (debugger, app tools, etc).
  */
 export const ROOT_AGENT_TOOLS: ToolId[] = [
   ...SYSTEM_RUNTIME_TOOLS,
@@ -455,12 +494,15 @@ export const ROOT_AGENT_TOOLS: ToolId[] = [
   ...TERMINAL_TOOLS,
   ...DESKTOP_TOOLS,
   ...FILE_TOOLS,
+  ...AGENT_BUILDER_TOOLS,
+  ...TOOL_BUILDER_TOOLS,
+  ...TASK_BUILDER_TOOLS,
 ];
 
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
-  version: 7, // Bump version for direct tools + list_tools for discovery
+  version: 8, // Bump version: added agent builder, tool builder, and task builder tools directly
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,

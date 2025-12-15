@@ -7,7 +7,12 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { CallToolResult, ExtendedJSONSchema, SessionBugReport, sanitizeBugReports } from '@aglit-ai/types';
+import {
+  CallToolResult,
+  ExtendedJSONSchema,
+  SessionBugReport,
+  sanitizeBugReports,
+} from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import { PathManager } from '../../../../utils/path-manager';
 import { AgentManagementService } from '../../../agent/agent-management-service';
@@ -260,7 +265,14 @@ export class SystemToolsProvider {
             },
           },
         },
-        required: ['finalMessage', 'summary', 'feedback', 'overallScore', 'followUpSuggestions', 'bugs'],
+        required: [
+          'finalMessage',
+          'summary',
+          'feedback',
+          'overallScore',
+          'followUpSuggestions',
+          'bugs',
+        ],
       },
       outputSchema: {
         type: 'object',
@@ -674,8 +686,7 @@ export class SystemToolsProvider {
         follow_up_suggestions: legacyFollowUpInput,
         bugs: bugsInput,
       } = args;
-      const trimmedMemoryInput =
-        typeof memoryInput === 'string' ? memoryInput.trim() : '';
+      const trimmedMemoryInput = typeof memoryInput === 'string' ? memoryInput.trim() : '';
       const followUpInput = camelFollowUpInput ?? (legacyFollowUpInput as unknown);
       const bugNormalization = sanitizeBugReports(bugsInput);
       if (bugNormalization.error) {
@@ -818,8 +829,7 @@ export class SystemToolsProvider {
           content: [
             {
               type: 'text',
-              text:
-                'Memories are enabled for this agent, so the `memories` field is required when using finalize_message. Provide a concise rewrite (<=5KB) before finalizing.',
+              text: 'Memories are enabled for this agent, so the `memories` field is required when using finalize_message. Provide a concise rewrite (<=5KB) before finalizing.',
             },
           ],
           isError: true,
@@ -855,7 +865,8 @@ export class SystemToolsProvider {
             agentName,
             context.sessionId,
             finalMessage.trim(),
-            initialUserMessage
+            initialUserMessage,
+            followUpSuggestions.length > 0 ? followUpSuggestions : undefined
           );
         }
       }

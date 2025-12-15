@@ -250,12 +250,74 @@ async function generateAPNsJWT(env: Env): Promise<string> {
 }
 
 /**
+ * APNs payload structure with strong typing
+ */
+interface APNsPayload {
+  aps: {
+    alert: {
+      title: string;
+      body: string;
+    };
+    sound?: string;
+    badge?: number;
+    'mutable-content'?: number;
+    /** Category identifier for actionable notifications - must match categories registered in the mobile app */
+    category?: string;
+  };
+  /** Notification type (tool_approval_required, session_completed, etc.) */
+  type?: string;
+  /** Whether this is an actionable notification with full details */
+  actionable?: boolean;
+  /** Agent ID for handling actions */
+  agentId?: string;
+  /** Agent display name */
+  agentName?: string;
+  /** Session ID for navigation */
+  sessionId?: string;
+  /** Tool execution ID for approval actions */
+  id?: string;
+  /** Tool name being executed */
+  toolName?: string;
+  /** Reason for tool execution */
+  toolReason?: string;
+  /** Deep link for app navigation */
+  deepLink?: string;
+  /** Additional custom data */
+  [key: string]: unknown;
+}
+
+/**
+ * Build a strongly-typed APNs payload from a PushNotificationPayload
+ * This ensures all required fields are included, especially the category for actionable notifications
+ */
+function buildAPNsPayload(payload: PushNotificationPayload): APNsPayload {
+  return {
+    aps: {
+      alert: {
+        title: payload.title,
+        body: payload.body,
+      },
+      sound: 'default',
+      'mutable-content': 1,
+      // Category MUST be set for iOS to show action buttons
+      // This maps to notification categories registered in the mobile app
+      ...(payload.category ? { category: payload.category } : {}),
+    },
+    // Spread notification data (agentId, sessionId, id, toolName, etc.)
+    ...payload.data,
+    // Include top-level fields
+    type: payload.type,
+    ...(payload.actionable !== undefined ? { actionable: payload.actionable } : {}),
+  };
+}
+
+/**
  * Send a push notification via APNs
  */
 async function sendAPNsNotification(
   env: Env,
   deviceToken: string,
-  apnsPayload: object
+  apnsPayload: APNsPayload
 ): Promise<{ success: boolean; apnsId?: string; error?: string; statusCode?: number }> {
   const useSandbox = env.APNS_USE_SANDBOX === 'true';
   const host = useSandbox ? 'api.sandbox.push.apple.com' : 'api.push.apple.com';
@@ -3648,19 +3710,8 @@ app.post('/me/push/send', requireAuth, async c => {
         // Clean device token
         const cleanToken = device.pushToken.replace(/[<>\s]/g, '');
 
-        // Build APNs payload
-        const apnsPayload = {
-          aps: {
-            alert: {
-              title: payload.title,
-              body: payload.body,
-            },
-            sound: 'default',
-            'mutable-content': 1,
-          },
-          ...payload.data,
-          type: payload.type,
-        };
+        // Build APNs payload using strongly-typed helper
+        const apnsPayload = buildAPNsPayload(payload);
 
         console.log(`🔔 [Push] Sending to device ${deviceId.substring(0, 20)}...`);
         const result = await sendAPNsNotification(c.env, cleanToken, apnsPayload);

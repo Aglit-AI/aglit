@@ -93,19 +93,22 @@ function openDatabase(): Promise<IDBDatabase> {
  * Generate a new Ed25519 keypair and return the public key for server registration.
  * Does NOT store the key - call storeKeyPair after successful auth.
  *
+ * @param extractable - Whether the private key should be extractable (for backup to native storage)
  * @returns Object with keypair and base64-encoded public key
  */
-export async function generateKeyPair(): Promise<{
+export async function generateKeyPair(extractable = false): Promise<{
   privateKey: CryptoKey;
   publicKey: CryptoKey;
   publicKeyBase64: string;
+  privateKeyBase64?: string;
 }> {
   // Generate Ed25519 keypair using Web Crypto API
+  // extractable=true allows backup to React Native SecureStore for cross-reinstall persistence
   const generatedKeyPair = (await crypto.subtle.generateKey(
     {
       name: 'Ed25519',
     },
-    false, // Private key is NOT extractable (security feature)
+    extractable, // Extractable for backup to native storage
     ['sign', 'verify']
   )) as CryptoKeyPair;
 
@@ -115,10 +118,18 @@ export async function generateKeyPair(): Promise<{
   const publicKeyBuffer = await crypto.subtle.exportKey('spki', publicKey);
   const publicKeyBase64 = arrayBufferToBase64(publicKeyBuffer);
 
+  // Export private key if extractable (for backup to native storage)
+  let privateKeyBase64: string | undefined;
+  if (extractable) {
+    const privateKeyBuffer = await crypto.subtle.exportKey('pkcs8', privateKey);
+    privateKeyBase64 = arrayBufferToBase64(privateKeyBuffer);
+  }
+
   return {
     privateKey,
     publicKey,
     publicKeyBase64,
+    privateKeyBase64,
   };
 }
 
@@ -398,6 +409,42 @@ export async function getSigningKeyInfo(
     publicKeyBase64: entry.publicKeyBase64,
     createdAt: entry.createdAt,
   };
+}
+
+/**
+ * Import a private key from base64 PKCS8 format (restored from native storage backup).
+ * Stores the imported key in IndexedDB and cache for signing operations.
+ *
+ * @param sessionId - Session ID to associate with this key
+ * @param userEmail - User email for lookup
+ * @param privateKeyBase64 - Base64-encoded PKCS8 private key
+ * @param publicKeyBase64 - Base64-encoded SPKI public key
+ */
+export async function importAndStoreKeyPair(
+  sessionId: string,
+  userEmail: string,
+  privateKeyBase64: string,
+  publicKeyBase64: string
+): Promise<void> {
+  // Decode base64 to ArrayBuffer
+  const binaryString = atob(privateKeyBase64);
+  const bytes = new Uint8Array(binaryString.length);
+  for (let i = 0; i < binaryString.length; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+
+  // Import the private key
+  const privateKey = await crypto.subtle.importKey(
+    'pkcs8',
+    bytes.buffer,
+    { name: 'Ed25519' },
+    false, // Non-extractable once imported (security)
+    ['sign']
+  );
+
+  // Store in IndexedDB and cache
+  await storeKeyPair(sessionId, userEmail, privateKey, publicKeyBase64);
+  console.log(`[RequestSigning] Imported and stored key for session ${sessionId.slice(0, 8)}`);
 }
 
 // ============================================================================

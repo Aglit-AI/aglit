@@ -1155,9 +1155,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       }
 
       if (!session) {
-        console.log(
-          `⚠️ [SessionEventsStream] Session not active after wait, sending session_stop: ${sessionId}`
-        );
+        console.log(`⚠️ [SSE] Session inactive, sending stop: ${sessionId}`);
         safeWrite(
           `data: ${JSON.stringify({
             type: 'session_stop',
@@ -1174,10 +1172,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
       // Note: BaseRouter already sets SSE headers for streaming: true endpoints
       const targetStreamId = session.streamId;
 
-      console.log(
-        `✅ [SessionEventsStream] Client connected to session: ${sessionId}, streamId: ${targetStreamId}`
-      );
-      verboseLog(`✅ [SessionEventsStream] Client connected to session: ${sessionId}`);
+      console.log(`✅ [SSE] Connected: ${sessionId}, streamId: ${targetStreamId}`);
 
       // Track consecutive write failures
       let consecutiveWriteFailures = 0;
@@ -1222,12 +1217,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
         return;
       }
 
-      console.log(
-        `✅ [SessionEventsStream] Subscribed to stream: ${targetStreamId} for session: ${sessionId}`
-      );
-      verboseLog(
-        `✅ [SessionEventsStream] Subscribed to stream: ${targetStreamId} for session: ${sessionId}`
-      );
+      console.log(`✅ [SSE] Subscribed: streamId=${targetStreamId}, session=${sessionId}`);
 
       // Send acknowledgment
       sessionEventSubscriber({ type: 'connected', sessionId, streamId: targetStreamId });
@@ -1241,16 +1231,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies, config?: BaseRo
         try {
           const snapshots = liveStreamStateService.loadStateWithFrames(resolvedAgentId, sessionId);
           if (snapshots && Object.keys(snapshots).length > 0) {
-            const streamDetails = Object.values(snapshots).map(s => ({
-              streamId: s.streamId,
-              appId: s.appId,
-              status: s.status,
-              framesCount: s.frames?.length ?? 0,
-            }));
-            console.log(
-              `🖼️ [SessionEventsStream] Sending live stream snapshot for ${sessionId}:`,
-              JSON.stringify(streamDetails)
+            const ids = Object.values(snapshots).map(
+              s => `${s.streamId}(${s.frames?.length ?? 0})`
             );
+            console.log(`🖼️ [SSE] live_stream_snapshot ${sessionId}: ${ids.join(', ')}`);
             sessionEventSubscriber({
               type: 'live_stream_snapshot',
               sessionId,

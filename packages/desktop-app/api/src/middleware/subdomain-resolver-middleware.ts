@@ -271,7 +271,14 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
  * Get resolved agent ID from request - throws error if not resolved
  */
 export async function getResolvedAgentId(req: SubdomainRequest): Promise<string> {
-  // Allow direct agentId query parameter (used for OAuth-authenticated routes)
+  // SECURITY: First check if agent was already resolved from subdomain.
+  // Subdomain-resolved agents take precedence over query params to prevent
+  // agent ID injection attacks (e.g., accessing ?agentId=root-agent on a published subdomain).
+  if (req.resolvedAgent?.agentId) {
+    return req.resolvedAgent.agentId;
+  }
+
+  // Only allow query param if no subdomain was resolved (e.g., OAuth routes, app.aglit.ai access)
   const directAgentId =
     typeof (req.query as any)?.agentId === 'string'
       ? ((req.query as any).agentId as string).trim()
@@ -284,11 +291,6 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
       isVerified: false,
     };
     return directAgentId;
-  }
-
-  // First try to use already resolved agent
-  if (req.resolvedAgent?.agentId) {
-    return req.resolvedAgent.agentId;
   }
 
   // If not resolved, try to resolve it now by looking up the domain/subdomain
