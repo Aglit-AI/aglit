@@ -20,6 +20,7 @@ import {
 } from '../core/oauth-storage-schema';
 import { SystemSettingsService } from '../system-settings-service';
 import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
+import { computeApiKeyHint, SymmetricSessionCrypto } from './session-crypto';
 import {
   LocalTunnelProvider,
   TryCloudflareTunnelProvider,
@@ -196,6 +197,10 @@ interface PublicChatSession {
   createdAt: number;
   lastUsedAt: number;
   expiresAt: number;
+  /** Whether this session uses symmetric crypto for signing/encryption */
+  cryptoEnabled: boolean;
+  /** Key hint (first 8 chars of SHA-256(apiKey)) for client verification */
+  keyHint?: string;
 }
 
 export interface AgentRemoteStatus {
@@ -1043,10 +1048,12 @@ export class RemoteAccessService extends EventEmitter {
 
   createPublicChatSession(
     agentId: string,
-    apiKey: string
-  ): { sessionId: string; expiresAt: number } {
+    apiKey: string,
+    options?: { cryptoEnabled?: boolean }
+  ): { sessionId: string; expiresAt: number; keyHint?: string; cryptoEnabled: boolean } {
     const trimmedAgentId = agentId?.trim();
     const trimmedApiKey = apiKey?.trim();
+    const cryptoEnabled = options?.cryptoEnabled ?? false;
 
     if (!trimmedAgentId) {
       throw new Error('Agent ID is required to create a public chat session');
@@ -1065,6 +1072,7 @@ export class RemoteAccessService extends EventEmitter {
     const sessionId = crypto.randomBytes(32).toString('hex');
     const now = Date.now();
     const expiresAt = now + PUBLIC_CHAT_SESSION_TTL_MS;
+    const keyHint = cryptoEnabled ? computeApiKeyHint(trimmedApiKey) : undefined;
 
     sessionMap.set(sessionId, {
       sessionId,
@@ -1073,15 +1081,17 @@ export class RemoteAccessService extends EventEmitter {
       createdAt: now,
       lastUsedAt: now,
       expiresAt,
+      cryptoEnabled,
+      keyHint,
     });
 
-    return { sessionId, expiresAt };
+    return { sessionId, expiresAt, keyHint, cryptoEnabled };
   }
 
   validatePublicChatSession(
     agentId: string,
     sessionId: string
-  ): { apiKey: string; expiresAt: number } | null {
+  ): { apiKey: string; expiresAt: number; cryptoEnabled: boolean; keyHint?: string } | null {
     const trimmedAgentId = agentId?.trim();
     const trimmedSessionId = sessionId?.trim();
 
@@ -1107,7 +1117,24 @@ export class RemoteAccessService extends EventEmitter {
     const now = Date.now();
     session.lastUsedAt = now;
     session.expiresAt = now + PUBLIC_CHAT_SESSION_TTL_MS;
-    return { apiKey: session.apiKey, expiresAt: session.expiresAt };
+    return {
+      apiKey: session.apiKey,
+      expiresAt: session.expiresAt,
+      cryptoEnabled: session.cryptoEnabled,
+      keyHint: session.keyHint,
+    };
+  }
+
+  /**
+   * Get a SymmetricSessionCrypto instance for a public chat session.
+   * Returns null if the session doesn't exist or doesn't have crypto enabled.
+   */
+  getPublicChatSessionCrypto(agentId: string, sessionId: string): SymmetricSessionCrypto | null {
+    const session = this.validatePublicChatSession(agentId, sessionId);
+    if (!session || !session.cryptoEnabled) {
+      return null;
+    }
+    return new SymmetricSessionCrypto(session.apiKey, sessionId);
   }
 
   revokePublicChatSession(agentId: string, sessionId: string): boolean {

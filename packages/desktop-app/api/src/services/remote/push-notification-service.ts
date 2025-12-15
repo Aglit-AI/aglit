@@ -1,5 +1,6 @@
 import type {
   DeviceRegistrationRequest,
+  PushNotificationCategory,
   PushNotificationDeliveryResult,
   PushNotificationPayload,
   PushNotificationService as PushService,
@@ -521,7 +522,7 @@ export class PushNotificationService {
 
     // Determine notification category based on number of follow-ups
     // session_reply: basic view/reply, session_reply_1/2/3: includes follow-up buttons
-    let category: string | undefined;
+    let category: PushNotificationCategory | undefined;
     if (actionable) {
       const numFollowUps = followUpSuggestions?.length ?? 0;
       if (numFollowUps >= 3) {
