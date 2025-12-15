@@ -1,4 +1,4 @@
-import { Request, Response, Router } from 'express';
+import { Request, Response, Router, NextFunction } from 'express';
 import { container } from 'tsyringe';
 import {
   RemoteAccessRequest,
@@ -13,8 +13,28 @@ import {
 import { ChatHistoryService } from '../services/chat/chat-history-service.js';
 import { RemoteAccessChatPageService } from './remote-access-chat-page-service.js';
 import { getRemoteInfraConfig } from '../config/remote-config.js';
+import {
+  SymmetricSessionCrypto,
+  isEncryptedPayload,
+  type EncryptedPayloadEnvelope,
+} from '../services/remote/session-crypto.js';
 
 const PUBLIC_CHAT_ENABLED = getRemoteInfraConfig().features.publicChatEnabled;
+
+// Nonce tracking for replay prevention
+const NONCE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes
+const NONCE_CLEANUP_INTERVAL_MS = 60 * 1000; // Clean up every minute
+const usedNonces = new Map<string, number>(); // nonce -> timestamp
+
+// Periodically clean up expired nonces
+setInterval(() => {
+  const now = Date.now();
+  for (const [nonce, timestamp] of usedNonces.entries()) {
+    if (now - timestamp > NONCE_LIFETIME_MS) {
+      usedNonces.delete(nonce);
+    }
+  }
+}, NONCE_CLEANUP_INTERVAL_MS);
 
 const getApiKeyService = () => container.resolve<ApiKeyService>('ApiKeyService');
 const getRemoteAccessService = () => container.resolve<RemoteAccessService>('RemoteAccessService');
@@ -25,10 +45,17 @@ export interface RemoteAccessPublicChatRouters {
   apiRouter: Router;
 }
 
+interface ResolvedSession {
+  apiKey: string | null;
+  sessionId: string | null;
+  cryptoEnabled: boolean;
+  keyHint?: string;
+}
+
 async function resolveSessionApiKey(
   req: RemoteAccessRequest,
   res: Response
-): Promise<{ apiKey: string | null; sessionId: string | null }> {
+): Promise<ResolvedSession> {
   const remoteAccessService = getRemoteAccessService();
   const agentId = req.agentId!;
 
@@ -44,11 +71,15 @@ async function resolveSessionApiKey(
       : null;
 
   const host = req.get('Host') ?? undefined;
+  let cryptoEnabled = false;
+  let keyHint: string | undefined;
 
   if (!apiKey && cookieSessionId) {
     const session = remoteAccessService.validatePublicChatSession(agentId, cookieSessionId);
     if (session) {
       apiKey = session.apiKey;
+      cryptoEnabled = session.cryptoEnabled;
+      keyHint = session.keyHint;
       req.headers['x-api-key'] = apiKey;
       RemoteAccessChatPageService.setPublicChatSessionCookie(res, cookieSessionId, host);
     } else {
@@ -56,7 +87,121 @@ async function resolveSessionApiKey(
     }
   }
 
-  return { apiKey, sessionId: cookieSessionId };
+  return { apiKey, sessionId: cookieSessionId, cryptoEnabled, keyHint };
+}
+
+/**
+ * Middleware that handles symmetric crypto for public chat sessions.
+ * - Verifies HMAC signatures on requests
+ * - Decrypts encrypted request bodies
+ * - Encrypts response bodies
+ */
+function publicChatCryptoMiddleware(
+  req: RemoteAccessRequest,
+  res: Response,
+  next: NextFunction
+): void {
+  const remoteAccessService = getRemoteAccessService();
+  const agentId = req.agentId;
+
+  if (!agentId) {
+    return next();
+  }
+
+  const cookieSessionIdRaw = req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
+  const sessionId =
+    typeof cookieSessionIdRaw === 'string' && cookieSessionIdRaw.trim().length > 0
+      ? cookieSessionIdRaw.trim()
+      : null;
+
+  if (!sessionId) {
+    return next();
+  }
+
+  const sessionCrypto = remoteAccessService.getPublicChatSessionCrypto(agentId, sessionId);
+  if (!sessionCrypto) {
+    // Session doesn't have crypto enabled, proceed normally
+    return next();
+  }
+
+  // Get signature headers
+  const nonce = req.headers['x-aglit-request-nonce'];
+  const signature = req.headers['x-aglit-request-signature'];
+
+  // If crypto is enabled, signature is required for mutating requests
+  const requiresSignature = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
+
+  if (requiresSignature) {
+    if (typeof nonce !== 'string' || typeof signature !== 'string') {
+      res.status(401).json({
+        error: 'signature_required',
+        message: 'Request signature is required for this session',
+        retryable: true,
+      });
+      return;
+    }
+
+    // Check nonce hasn't been used (replay prevention)
+    if (usedNonces.has(nonce)) {
+      res.status(401).json({
+        error: 'nonce_reused',
+        message: 'Request nonce has already been used',
+        retryable: true,
+      });
+      return;
+    }
+
+    // Mark nonce as used
+    usedNonces.set(nonce, Date.now());
+
+    // Verify signature
+    const bodyToVerify = req.body ? JSON.stringify(req.body) : '';
+    const dataToVerify = Buffer.from(bodyToVerify + nonce, 'utf8');
+    const signatureBuffer = Buffer.from(signature, 'base64');
+
+    const verificationResult = sessionCrypto.verify(dataToVerify, signatureBuffer);
+    if (!verificationResult.valid) {
+      res.status(401).json({
+        error: 'invalid_signature',
+        message: 'Request signature verification failed',
+        reason: verificationResult.reason,
+        retryable: true,
+      });
+      return;
+    }
+  }
+
+  // Decrypt request body if encrypted
+  if (req.body && isEncryptedPayload(req.body)) {
+    try {
+      const decrypted = sessionCrypto.decrypt(req.body as EncryptedPayloadEnvelope);
+      req.body = JSON.parse(decrypted.toString('utf8'));
+    } catch (error) {
+      console.error('[PublicChatCrypto] Failed to decrypt request body:', error);
+      res.status(400).json({
+        error: 'decryption_failed',
+        message: 'Failed to decrypt request body',
+      });
+      return;
+    }
+  }
+
+  // Intercept response to encrypt it
+  const originalJson = res.json.bind(res);
+  res.json = (body: any) => {
+    try {
+      const plaintext = Buffer.from(JSON.stringify(body), 'utf8');
+      const encrypted = sessionCrypto.encrypt(plaintext);
+      res.setHeader('X-Aglit-Key-Hint', sessionCrypto.getServerKeyInfo());
+      res.setHeader('X-Aglit-Encrypted', 'true');
+      return originalJson(encrypted);
+    } catch (error) {
+      console.error('[PublicChatCrypto] Failed to encrypt response:', error);
+      return originalJson(body);
+    }
+  };
+
+  next();
 }
 
 const AUTH_ROUTE = '/chats/auth';
@@ -113,8 +258,10 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           });
         }
 
-        const rawApiKey = (req.body as { apiKey?: string } | undefined)?.apiKey;
+        const body = req.body as { apiKey?: string; cryptoEnabled?: boolean } | undefined;
+        const rawApiKey = body?.apiKey;
         const apiKey = typeof rawApiKey === 'string' ? rawApiKey.trim() : '';
+        const cryptoEnabled = body?.cryptoEnabled === true;
 
         if (!apiKey) {
           return res.status(400).json({
@@ -132,16 +279,20 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           });
         }
 
-        const { sessionId, expiresAt } = remoteAccessService.createPublicChatSession(
-          agentId,
-          apiKey
-        );
+        const {
+          sessionId,
+          expiresAt,
+          keyHint,
+          cryptoEnabled: sessionCryptoEnabled,
+        } = remoteAccessService.createPublicChatSession(agentId, apiKey, { cryptoEnabled });
         RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
 
         res.status(201).json({
           authenticated: true,
           requiresApiKey: true,
           expiresAt,
+          cryptoEnabled: sessionCryptoEnabled,
+          keyHint: sessionCryptoEnabled ? keyHint : undefined,
         });
       } catch (error) {
         console.error('❌ [PublicChat] Failed to create session:', error);
@@ -203,6 +354,8 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           authenticated: true,
           requiresApiKey: true,
           expiresAt: session.expiresAt,
+          cryptoEnabled: session.cryptoEnabled,
+          keyHint: session.cryptoEnabled ? session.keyHint : undefined,
         });
       } catch (error) {
         console.error('❌ [PublicChat] Failed to validate session:', error);
@@ -275,6 +428,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
   apiRouter.post(
     '/chats/:sessionId/stop',
     remoteChatSecurity,
+    publicChatCryptoMiddleware,
     async (req: RemoteAccessRequest, res: Response) => {
       const { sessionId } = req.params ?? {};
       if (!sessionId) {
@@ -294,6 +448,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
   apiRouter.post(
     '/chats/init',
     remoteChatSecurity,
+    publicChatCryptoMiddleware,
     withMetrics('POST /chats/init', async (req: RemoteAccessRequest, res: Response) => {
       try {
         // SECURITY: Use req.agentId which was validated by remoteChatSecurity middleware.
@@ -383,6 +538,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
   apiRouter.get(
     '/chats/:sessionId',
     remoteChatSecurity,
+    publicChatCryptoMiddleware,
     withMetrics('GET /chats/:sessionId', async (req: RemoteAccessRequest, res: Response) => {
       try {
         const agentId = req.agentId!;

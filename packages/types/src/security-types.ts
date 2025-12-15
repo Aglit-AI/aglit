@@ -193,8 +193,14 @@ export interface PushNotificationAction {
 
 /**
  * Categories define which action buttons appear for notification types
+ * session_reply_1/2/3 include follow-up suggestion buttons
  */
-export type PushNotificationCategory = 'tool_approval' | 'session_reply';
+export type PushNotificationCategory =
+  | 'tool_approval'
+  | 'session_reply'
+  | 'session_reply_1'
+  | 'session_reply_2'
+  | 'session_reply_3';
 
 export interface PushNotificationPayload {
   type: PushNotificationType;
@@ -224,6 +230,12 @@ export interface PushNotificationPayload {
     /** Original user message that started the session */
     userMessage?: string;
     deepLink?: string;
+    /** Follow-up suggestion 1 (only sent when actionable is true) */
+    followUp1?: string;
+    /** Follow-up suggestion 2 (only sent when actionable is true) */
+    followUp2?: string;
+    /** Follow-up suggestion 3 (only sent when actionable is true) */
+    followUp3?: string;
   };
 }
 
