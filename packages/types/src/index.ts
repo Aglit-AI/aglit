@@ -100,6 +100,9 @@ export * from './tools/auth';
 export * from './tools/setup';
 export * from './tools/tools';
 
+// Auto-generated tool schemas and types
+export * from './generated/tool-schemas';
+
 // User types
 export * from './user-types';
 
@@ -152,7 +155,6 @@ export * from './live-stream-types';
 
 // Remote access error constants
 export * from './remote-access-errors';
-export * from './remote-access-routes';
 
 // Agent validation utilities
 export * from './validation/agent-validation';
@@ -161,4 +163,7 @@ export * from './validation/agent-validation';
 export * from './validation/tool-validation';
 
 // User/system settings
-export type { NullableProviderModelSettings, UpdateUserSettingsRequest } from './user-settings-types';
+export type {
+  NullableProviderModelSettings,
+  UpdateUserSettingsRequest,
+} from './user-settings-types';

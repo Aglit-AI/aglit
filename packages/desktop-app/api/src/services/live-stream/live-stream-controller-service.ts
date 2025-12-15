@@ -30,7 +30,6 @@ import type { WindowRecordingService } from '../core/window/window-recording-ser
 import { DesktopService } from '../core/desktop-automation-service';
 import { WindowManagementService } from '../core/window';
 import { FileStorageManager } from '../core/file-storage-manager';
-import type { JsDebugService } from '../core/js-debug-service';
 import type { TerminalService } from '../core/terminal/terminal-automation-service';
 import type { RemoteAccessService } from '../remote/remote-access-service';
 import { LiveStreamEventStore } from './live-stream-event-store';
@@ -149,7 +148,6 @@ export interface FinalizeSessionBeforeCancelOptions {
   desktopService?: DesktopService;
   desktopCapturerService?: WindowRecordingService;
   terminalService?: TerminalService;
-  jsDebugService?: JsDebugService;
   storageManager: FileStorageManager;
 }
 
@@ -1821,7 +1819,6 @@ export class LiveStreamControllerService implements LiveStreamController {
       desktopService,
       desktopCapturerService,
       terminalService,
-      jsDebugService,
       storageManager,
     } = options;
 
@@ -1841,7 +1838,6 @@ export class LiveStreamControllerService implements LiveStreamController {
       desktopService,
       desktopCapturerService,
       terminalService,
-      jsDebugService,
       storageManager,
     });
   }
@@ -1868,7 +1864,6 @@ export class LiveStreamControllerService implements LiveStreamController {
       desktopService,
       desktopCapturerService,
       terminalService,
-      jsDebugService,
     } = options;
 
     // Skip if already finalized
@@ -1909,17 +1904,6 @@ export class LiveStreamControllerService implements LiveStreamController {
 
     // Finalize all remaining streams (terminals, desktop, app, etc.)
     await this.finalizeResidualStreams(agentId, sessionId, terminalService, desktopService);
-
-    if (jsDebugService) {
-      try {
-        await jsDebugService.closeSessionsForAgent(agentId, sessionId);
-      } catch (error) {
-        console.warn(
-          `⚠️ [LiveStreamControllerService] Failed to close js-debug sessions for ${sessionId}:`,
-          error
-        );
-      }
-    }
 
     // Flush all pending state writes to ensure persistence before session ends
     verboseLog(`🔄 [LiveStreamControllerService] Flushing pending writes for ${sessionId}...`);

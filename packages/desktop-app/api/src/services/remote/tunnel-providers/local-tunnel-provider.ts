@@ -1,5 +1,9 @@
 import type { ChildProcess } from 'child_process';
 import { spawn } from 'child_process';
+import * as fs from 'fs';
+import * as net from 'net';
+import * as os from 'os';
+import * as path from 'path';
 import type { TunnelProviderId } from '../../../config/remote-config';
 import { PathManager } from '../../../utils/path-manager';
 import { TunnelProvider, TunnelSpawnOptions } from './tunnel-provider';
@@ -21,22 +25,69 @@ export interface LocalTunnelProviderOptions {
 }
 
 /**
+ * Internal registry mapping ports to agentIds.
+ * This allows the subdomain resolver middleware to look up the agent
+ * without exposing agentId in headers (which would be an injection risk).
+ */
+const portToAgentRegistry = new Map<number, string>();
+
+// Debug: unique ID for this module instance
+const moduleInstanceId = Math.random().toString(36).substring(7);
+console.log(`🔧 [LocalTunnel] Module loaded, instance ID: ${moduleInstanceId}`);
+
+/**
+ * Look up agentId from a local tunnel port.
+ * Used by subdomain resolver middleware for local dev routing.
+ */
+export function getAgentIdFromLocalPort(port: number): string | null {
+  const allEntries = Array.from(portToAgentRegistry.entries());
+  console.log(
+    `🔍 [LocalTunnel] getAgentIdFromLocalPort(${port}) called in instance ${moduleInstanceId}`
+  );
+  console.log(
+    `🔍 [LocalTunnel] Registry has ${allEntries.length} entries: ${JSON.stringify(allEntries)}`
+  );
+  const result = portToAgentRegistry.get(port) ?? null;
+  console.log(`🔍 [LocalTunnel] Lookup result for port ${port}: ${result || 'NOT FOUND'}`);
+  return result;
+}
+
+/**
+ * Register an agentId for a local tunnel port.
+ * Used internally by LocalTunnelProvider.
+ */
+export function registerLocalTunnelPort(port: number, agentId: string): void {
+  console.log(
+    `✅ [LocalTunnel] Registering port ${port} -> agent ${agentId} in instance ${moduleInstanceId}`
+  );
+  portToAgentRegistry.set(port, agentId);
+  console.log(`✅ [LocalTunnel] Registry now has ${portToAgentRegistry.size} entries`);
+}
+
+/**
+ * Unregister a local tunnel port when tunnel exits.
+ */
+export function unregisterLocalTunnelPort(port: number): void {
+  console.log(`🗑️ [LocalTunnel] Unregistering port ${port} in instance ${moduleInstanceId}`);
+  portToAgentRegistry.delete(port);
+  console.log(`🗑️ [LocalTunnel] Registry now has ${portToAgentRegistry.size} entries`);
+}
+
+/**
  * A development-only tunnel provider that mimics the behavior of Cloudflared
  * without requiring any external binary or actual tunnel infrastructure.
  *
- * Instead of creating a real tunnel, it spawns a lightweight Node.js process
- * that outputs a "tunnel URL" pointing to localhost. This allows the
- * RemoteAccessService to work in development without Cloudflared.
+ * Each agent gets its own random port, similar to how Cloudflare gives each
+ * agent its own subdomain. The port-to-agent mapping is maintained internally
+ * so the middleware can resolve the agent without headers.
  *
- * The generated URLs follow the pattern: http://localhost:<port>
- * or http://<hostname>:<port> if a custom hostname is provided.
+ * The generated URLs follow the pattern: http://localhost:<random-port>
  */
 export class LocalTunnelProvider implements TunnelProvider {
   public readonly id: TunnelProviderId = 'local';
   public readonly displayName = 'Local (Dev)';
   public readonly urlPatterns = [
     // Match localhost URLs with port - capture the FULL URL including protocol
-    // so that http:// is preserved (not converted to https:// by the public-api)
     /(https?:\/\/localhost:\d+)/i,
     // Match 127.0.0.1 URLs with port
     /(https?:\/\/127\.0\.0\.1:\d+)/i,
@@ -53,47 +104,39 @@ export class LocalTunnelProvider implements TunnelProvider {
   }
 
   public isSupported(): boolean {
-    // Local tunnel is always supported - no external dependencies
     return true;
   }
 
   public async ensureDependencies(): Promise<boolean> {
-    // No dependencies to install for local tunnel
     this.logger?.debug?.('Local tunnel provider has no dependencies');
     return true;
   }
 
   public spawnTunnel(options: TunnelSpawnOptions): ChildProcess {
-    const port = this.resolveTargetPort(options);
-    const tunnelUrl = `http://${this.hostname}:${port}`;
+    if (!options.agentId) {
+      throw new Error(
+        'LocalTunnelProvider requires agentId to be specified. ' +
+          'Each tunnel must be associated with a specific agent for routing.'
+      );
+    }
+    const agentId = options.agentId;
+    const targetPort = parseInt(process.env.REMOTE_ACCESS_SERVER_PORT || '49118', 10);
+
+    // Find a random available port and start a proxy
+    const proxyPort = this.findAvailablePort();
 
     this.logger?.log?.(
-      `🏠 [LocalTunnel] Starting local tunnel -> ${tunnelUrl} ${
-        options.agentId ? `(agent ${options.agentId})` : ''
-      }`
+      `🏠 [LocalTunnel] Starting local tunnel proxy on port ${proxyPort} -> ${targetPort} (agent ${agentId})`
     );
 
-    // Spawn a minimal Node.js process that outputs the tunnel URL and stays alive.
-    // IMPORTANT: We use setTimeout to delay the URL output by 100ms. This gives
-    // RemoteAccessService time to attach its stdout/stderr listeners after spawnTunnel()
-    // returns but before we emit the URL. Without this delay, the URL is emitted
-    // immediately when the script starts, before the listeners are attached.
-    const agentId = options.agentId || 'default';
-    const script = [
-      `var url=${JSON.stringify(tunnelUrl)};`,
-      `var agentId=${JSON.stringify(agentId)};`,
-      `setTimeout(function(){`,
-      `console.log("Your quick Tunnel has been created! Visit it at (for development):");`,
-      `console.log(url);`,
-      `console.error("[LocalTunnel] Tunnel URL: "+url);`,
-      `console.error("[LocalTunnel] Local tunnel active for agent: "+agentId);`,
-      `},100);`,
-      `var keepAlive=setInterval(function(){},30000);`,
-      `process.on("SIGTERM",function(){console.error("[LocalTunnel] Received SIGTERM, shutting down");clearInterval(keepAlive);process.exit(0);});`,
-      `process.on("SIGINT",function(){console.error("[LocalTunnel] Received SIGINT, shutting down");clearInterval(keepAlive);process.exit(0);});`,
-    ].join('');
+    // Register the port-to-agent mapping internally (using exported function for consistency)
+    registerLocalTunnelPort(proxyPort, agentId);
 
-    // Use PathManager to get the correct Node executable (not Electron's process.execPath)
+    // Write script to temp file (command line too long for -e)
+    const scriptContent = this.buildProxyScript(proxyPort, targetPort, agentId);
+    const scriptPath = path.join(os.tmpdir(), `aglit-tunnel-${agentId}-${proxyPort}.js`);
+    fs.writeFileSync(scriptPath, scriptContent);
+
     let nodeExecutable: string;
     try {
       nodeExecutable = PathManager.getNodeExecutablePath();
@@ -106,20 +149,20 @@ export class LocalTunnelProvider implements TunnelProvider {
       );
     }
 
-    const child = spawn(nodeExecutable, ['-e', script], {
+    const child = spawn(nodeExecutable, [scriptPath], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      // Don't detach - local dev tunnels should die with the parent process
-      // to avoid orphaned processes accumulating during development
     });
 
-    // Note: We intentionally do NOT add stdout/stderr listeners here.
-    // RemoteAccessService will add its own listeners to extract the tunnel URL.
-    // If we add listeners here before returning, we risk consuming the data
-    // before RemoteAccessService can read it (due to timing of when the script outputs).
-
-    const label = options.agentId ? `local:${options.agentId}` : 'local:default';
+    const label = `local:${agentId}`;
 
     child.on('exit', (code, signal) => {
+      // Clean up the registry and temp file when the tunnel exits
+      unregisterLocalTunnelPort(proxyPort);
+      try {
+        fs.unlinkSync(scriptPath);
+      } catch {
+        // Ignore cleanup errors
+      }
       this.logger?.warn?.(
         `[LocalTunnel] Process exited (code=${code}, signal=${signal}) for ${label}`
       );
@@ -129,32 +172,127 @@ export class LocalTunnelProvider implements TunnelProvider {
   }
 
   public normalizeUrl(rawUrl: string): string {
-    // For local tunnels, preserve the http:// protocol since we don't use HTTPS.
-    // The public-api worker will add https:// if there's no protocol, which would
-    // break local tunnel connectivity.
-    // Remove trailing slashes but keep the full URL with protocol.
     return rawUrl.replace(/\/$/, '');
   }
 
-  private resolveTargetPort(options: TunnelSpawnOptions): number {
-    const parsePort = (value?: string | null): number | null => {
-      if (!value) return null;
-      const parsed = parseInt(value.trim(), 10);
-      return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-    };
+  public buildTunnelUrl(_domain: string): string {
+    // For local tunnels, this is called before we know the port
+    // The actual URL comes from spawnTunnel's stdout
+    // Return a placeholder that will be replaced
+    const port = process.env.REMOTE_ACCESS_SERVER_PORT || '49118';
+    return `http://${this.hostname}:${port}`;
+  }
 
-    // For user remote access, point directly to the Remote Access Server
-    if (options.metadata?.purpose === 'user-remote-access') {
-      const serverPort = parsePort(process.env.REMOTE_ACCESS_SERVER_PORT);
-      if (serverPort) return serverPort;
+  public buildPublicChatUrl(tunnelUrl: string, _agentId: string, _domain?: string): string {
+    // Local tunnel uses the same /chats route as cloudflare
+    // The port identifies the agent, not the path
+    const baseUrl = tunnelUrl.replace(/\/$/, '');
+    return `${baseUrl}/chats`;
+  }
+
+  /**
+   * Resolve agent ID from a localhost URL or hostname.
+   * Extracts the port and looks it up in the internal registry.
+   */
+  public async resolveAgentFromTunnel(hostOrUrl: string): Promise<string | null> {
+    // Extract port from URL or hostname
+    // Supports: localhost:49201, http://localhost:49201, 127.0.0.1:49201
+    const portMatch = hostOrUrl.match(/:(\d+)/);
+    if (!portMatch) {
+      return null;
     }
 
-    // Use provided port
-    if (typeof options.localPort === 'number' && Number.isFinite(options.localPort)) {
-      return options.localPort;
+    const port = parseInt(portMatch[1], 10);
+    if (isNaN(port)) {
+      return null;
     }
 
-    // Default to the Remote Access Server port
-    return parseInt(process.env.REMOTE_ACCESS_SERVER_PORT || '49118', 10);
+    const agentId = getAgentIdFromLocalPort(port);
+    if (agentId) {
+      this.logger?.debug?.(`[LocalTunnel] Resolved port ${port} to agent ${agentId}`);
+    }
+    return agentId;
+  }
+
+  private findAvailablePort(): number {
+    // Start from a base port and find an available one
+    const basePort = 49200;
+    for (let offset = 0; offset < 100; offset++) {
+      const port = basePort + offset;
+      if (!portToAgentRegistry.has(port) && this.isPortAvailable(port)) {
+        return port;
+      }
+    }
+    // Fallback to a random port in a higher range
+    return 49200 + Math.floor(Math.random() * 800);
+  }
+
+  private isPortAvailable(port: number): boolean {
+    try {
+      const server = net.createServer();
+      server.listen(port);
+      server.close();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private buildProxyScript(proxyPort: number, targetPort: number, agentId: string): string {
+    return `
+const http = require('http');
+const proxyPort = ${proxyPort};
+const targetPort = ${targetPort};
+const agentId = ${JSON.stringify(agentId)};
+const tunnelUrl = 'http://localhost:' + proxyPort;
+
+const server = http.createServer((req, res) => {
+  const options = {
+    hostname: 'localhost',
+    port: targetPort,
+    path: req.url,
+    method: req.method,
+    headers: {
+      ...req.headers,
+      host: 'localhost:' + targetPort,
+      'x-forwarded-host': req.headers.host || ('localhost:' + proxyPort),
+      'x-local-tunnel-port': proxyPort.toString(),
+    },
+  };
+
+  const proxyReq = http.request(options, (proxyRes) => {
+    res.writeHead(proxyRes.statusCode || 500, proxyRes.headers);
+    proxyRes.pipe(res);
+  });
+
+  proxyReq.on('error', (err) => {
+    console.error('[LocalTunnel] Proxy error:', err.message);
+    res.writeHead(502);
+    res.end('Bad Gateway: ' + err.message);
+  });
+
+  req.pipe(proxyReq);
+});
+
+server.listen(proxyPort, () => {
+  setTimeout(() => {
+    console.log('Your quick Tunnel has been created! Visit it at (for development):');
+    console.log(tunnelUrl);
+    console.error('[LocalTunnel] Proxy listening on ' + proxyPort + ' for agent: ' + agentId);
+  }, 100);
+});
+
+process.on('SIGTERM', () => {
+  console.error('[LocalTunnel] SIGTERM');
+  server.close();
+  process.exit(0);
+});
+
+process.on('SIGINT', () => {
+  console.error('[LocalTunnel] SIGINT');
+  server.close();
+  process.exit(0);
+});
+`;
   }
 }

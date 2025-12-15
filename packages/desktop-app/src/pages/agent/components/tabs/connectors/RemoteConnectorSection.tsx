@@ -100,59 +100,78 @@ export const RemoteConnectorSection = ({
     return <GenericInstructions />;
   };
 
-  return (
-    <div>
-      {remoteMcpEnabled ? (
-        <div className="space-y-3">
-          <MCPEndpointSection
-            displayUrl={remoteEndpointUrl}
-            agentId={agentId}
-            subscription={normalizedSubscription}
-            copyToClipboard={copyToClipboard}
-            truncateUrl={truncateUrl}
-            variant={variant === 'claude-web' ? 'anthropic' : 'openai'}
-            isLoadingSubscription={isLoadingSubscription}
-          />
+  // For the MCP card (variant='mcp'), show publish/unpublish flow
+  // For connectors (claude-web, chatgpt), always show instructions
+  const isMcpCard = variant === 'mcp';
 
-          {renderInstructions()}
+  if (isMcpCard) {
+    return (
+      <div>
+        {remoteMcpEnabled ? (
+          <div className="space-y-3">
+            <MCPEndpointSection
+              displayUrl={remoteEndpointUrl}
+              agentId={agentId}
+              subscription={normalizedSubscription}
+              copyToClipboard={copyToClipboard}
+              truncateUrl={truncateUrl}
+              variant="openai"
+              isLoadingSubscription={isLoadingSubscription}
+            />
 
-          {variant === 'claude-web' && (
-            <div className="mt-4">
-              <img
-                src={`/anthropic-remote-guide-${theme}.png`}
-                alt="Anthropic Remote Guide - How to add MCP connector in Claude.ai"
-                className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
-              />
+            {renderInstructions()}
+
+            <div className="flex justify-end pt-4">
+              <button
+                onClick={onDisable}
+                className="px-4 py-2 rounded-lg border border-slate-600/60 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/50 transition-colors duration-300 text-sm"
+              >
+                Unpublish
+              </button>
             </div>
-          )}
+          </div>
+        ) : (
+          <div>
+            <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
+              Publish your agent to get a secure MCP endpoint compatible with Cursor, Windsurf, Claude Desktop, and other MCP clients.
+            </p>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-4">
+              Use the &quot;Publish&quot; button below to create an MCP endpoint.
+            </p>
+            <div className="flex justify-end">
+              <GradientButton variant="primary" onClick={onPublish} disabled={domainStatus === 'running'}>
+                <Sparkles className="h-4 w-4" />
+                <span>{domainStatus === 'running' ? 'Publishing...' : 'Publish'}</span>
+              </GradientButton>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
-          <div className="flex justify-end pt-4">
-            <button
-              onClick={onDisable}
-              className="px-4 py-2 rounded-lg border border-slate-600/60 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/50 transition-colors duration-300 text-sm"
-            >
-              Unpublish
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div>
-          <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
-            {variant === 'claude-web'
-              ? 'Publish your agent to get an MCP endpoint that can be used with Claude Web/Mobile.'
-              : variant === 'chatgpt'
-                ? 'Publish your agent to get an MCP endpoint that can be used with ChatGPT Web and Custom GPTs.'
-                : 'Publish your agent to get a secure MCP endpoint compatible with Cursor, Windsurf, Claude Desktop, and other MCP clients.'}
-          </p>
-          <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-4">
-            Use the &quot;Publish&quot; button below to create an MCP endpoint.
-          </p>
-          <div className="flex justify-end">
-            <GradientButton variant="primary" onClick={onPublish} disabled={domainStatus === 'running'}>
-              <Sparkles className="h-4 w-4" />
-              <span>{domainStatus === 'running' ? 'Publishing...' : 'Publish'}</span>
-            </GradientButton>
-          </div>
+  // For connectors (claude-web, chatgpt), always show instructions with endpoint
+  return (
+    <div className="space-y-3">
+      <MCPEndpointSection
+        displayUrl={remoteEndpointUrl}
+        agentId={agentId}
+        subscription={normalizedSubscription}
+        copyToClipboard={copyToClipboard}
+        truncateUrl={truncateUrl}
+        variant={variant === 'claude-web' ? 'anthropic' : 'openai'}
+        isLoadingSubscription={isLoadingSubscription}
+      />
+
+      {renderInstructions()}
+
+      {variant === 'claude-web' && (
+        <div className="mt-4">
+          <img
+            src={`/anthropic-remote-guide-${theme}.png`}
+            alt="Anthropic Remote Guide - How to add MCP connector in Claude.ai"
+            className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
+          />
         </div>
       )}
     </div>

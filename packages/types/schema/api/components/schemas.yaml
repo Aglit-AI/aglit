@@ -61,6 +61,50 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
 
   # --------------------------------------------------------------------------
+  # SECURITY SCHEMES
+  # --------------------------------------------------------------------------
+  securitySchemes:
+    TwoFactorSession:
+      type: apiKey
+      in: header
+      name: x-aglit-remote-session
+      description: |
+        Two-factor authenticated session token. Obtained by successfully
+        verifying a 2FA challenge via POST /remote-access/user/api/chats/auth.
+        Can also be passed via the `aglit_remote_session` cookie.
+
+    PublicChatSession:
+      type: apiKey
+      in: cookie
+      name: aglit_public_chat_session
+      description: |
+        Public chat session cookie. Set after successful API key authentication
+        via POST /remote-access/public/api/chats/auth.
+
+    ApiKeyHeader:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: API key for public chat authentication
+
+    RequestSignature:
+      type: apiKey
+      in: header
+      name: x-aglit-request-signature
+      description: |
+        HMAC signature for request integrity verification.
+        Required for sessions with signing keys registered.
+        Sign: body + nonce using Ed25519.
+
+    RequestNonce:
+      type: apiKey
+      in: header
+      name: x-aglit-request-nonce
+      description: |
+        Unique nonce for replay prevention.
+        Must be unique per request within a 5-minute window.
+
+  # --------------------------------------------------------------------------
   # SCHEMAS
   # --------------------------------------------------------------------------
   schemas:
@@ -352,8 +396,14 @@ components:
       type: string
       enum: [claude, codex, gemini, qwen]
 
+    # LOCAL API ONLY - Do not use for remote access routes
+    # For remote access, use PublicChatInitInput or UserChatInitInput
     InitSessionRequest:
       type: object
+      description: |
+        LOCAL API ONLY. For remote access routes, use:
+        - PublicChatInitInput (public chat - subdomain resolution)
+        - UserChatInitInput (user chat - query param)
       properties:
         provider:
           $ref: '#/components/schemas/Provider'
@@ -362,9 +412,15 @@ components:
         context:
           type: object
 
+    # LOCAL API ONLY - Do not use for remote access routes
+    # For remote access, use PublicChatInitResponse or UserChatInitResponse
     InitSessionResponse:
       type: object
       additionalProperties: true
+      description: |
+        LOCAL API ONLY. For remote access routes, use:
+        - PublicChatInitResponse (public chat)
+        - UserChatInitResponse (user chat)
       required: [sessionId]
       properties:
         success:
@@ -1174,3 +1230,428 @@ components:
         notifications:
           type: object
           additionalProperties: true
+
+    # --------------------------------------------------------------------------
+    # REMOTE ACCESS SCHEMAS
+    # --------------------------------------------------------------------------
+
+    # Common remote access error
+    RemoteAccessError:
+      type: object
+      required: [success, error]
+      properties:
+        success:
+          type: boolean
+          const: false
+        error:
+          type: string
+        message:
+          type: string
+        details:
+          type: string
+
+    # Public Chat Auth
+    PublicChatAuthRequest:
+      type: object
+      properties:
+        apiKey:
+          type: string
+          description: API key for authentication
+        cryptoEnabled:
+          type: boolean
+          description: Enable symmetric encryption for the session
+          default: false
+
+    PublicChatAuthResponse:
+      type: object
+      required: [authenticated, requiresApiKey]
+      properties:
+        authenticated:
+          type: boolean
+        requiresApiKey:
+          type: boolean
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+        cryptoEnabled:
+          type: boolean
+          description: Whether symmetric encryption is enabled for this session
+        keyHint:
+          type: string
+          description: Hint for the encryption key (when crypto is enabled)
+
+    PublicChatAuthError:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          enum:
+            - api_key_required
+            - invalid_api_key
+            - session_creation_failed
+            - session_validation_failed
+            - public_chat_disabled
+        message:
+          type: string
+
+    # User Chat Auth with Two-Factor
+    UserChatTwoFactorVerifyRequest:
+      type: object
+      required: [challengeId, code, encryptionPublicKey]
+      properties:
+        challengeId:
+          type: string
+          description: ID of the two-factor challenge
+        code:
+          type: string
+          description: 6-digit two-factor code
+        deviceLabel:
+          type: string
+          description: Human-readable device name
+        clientInstanceId:
+          type: string
+          description: Unique identifier for the client instance
+        signingPublicKey:
+          type: string
+          description: Base64-encoded Ed25519 public key (SPKI DER format) for request signing
+        encryptionPublicKey:
+          type: string
+          description: Base64-encoded ECDH P-256 public key (SPKI DER format) for encryption
+
+    UserChatAuthResponse:
+      type: object
+      required: [authenticated, requiresTwoFactor]
+      properties:
+        authenticated:
+          type: boolean
+        requiresTwoFactor:
+          type: boolean
+        sessionId:
+          type: string
+          nullable: true
+        sessionToken:
+          type: string
+          nullable: true
+          description: Session token (only returned on successful 2FA verification)
+        challenge:
+          $ref: '#/components/schemas/TwoFactorChallenge'
+        reason:
+          $ref: '#/components/schemas/RemoteSessionFailureReason'
+        message:
+          type: string
+        signingKeyRegistered:
+          type: boolean
+          description: Whether a signing key is registered for this session
+        encryptionKeyRegistered:
+          type: boolean
+          description: Whether an encryption key is registered for this session
+        serverEncryptionPublicKey:
+          type: string
+          description: Server's ECDH public key for encryption (base64)
+        retryable:
+          type: boolean
+          description: Whether the client should retry with a fresh nonce
+
+    TwoFactorChallenge:
+      type: object
+      nullable: true
+      properties:
+        challengeId:
+          type: string
+        deviceLabel:
+          type: string
+        userAgentSummary:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+
+    RemoteSessionFailureReason:
+      type: string
+      enum:
+        - challenge_required
+        - challenge_not_found
+        - challenge_expired
+        - challenge_revoked
+        - invalid_code
+        - invalid_session
+        - invalid_signature
+        - signature_required
+        - nonce_reused
+        - no_signing_key
+        - no_encryption_key
+        - encryption_key_missing
+        - internal_error
+
+    # Remote conversation summary (sanitized for remote access)
+    RemoteConversationSummary:
+      type: object
+      required: [id, agentId]
+      properties:
+        id:
+          type: string
+        agentId:
+          type: string
+        agentName:
+          type: string
+        title:
+          type: string
+        lastActivity:
+          type: string
+          format: date-time
+        messageCount:
+          type: integer
+        hasPendingApproval:
+          type: boolean
+        sessionContext:
+          $ref: '#/components/schemas/SanitizedSessionContext'
+
+    SanitizedSessionContext:
+      type: object
+      description: Non-sensitive session context for remote access
+      properties:
+        providerSettings:
+          type: object
+        hasPendingApproval:
+          type: boolean
+        hasError:
+          type: boolean
+        channel:
+          type: string
+
+    # Remote agent summary
+    RemoteAgentSummary:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        shortDescription:
+          type: string
+        description:
+          type: string
+        picture:
+          type: string
+          nullable: true
+        remoteAccessEnabled:
+          type: boolean
+        remotePublicChatEnabled:
+          type: boolean
+        remotePublicChatUrl:
+          type: string
+          nullable: true
+        remotePublicChatDomain:
+          type: string
+          nullable: true
+
+    # Active session snapshot for streaming
+    ActiveSessionSnapshot:
+      type: object
+      required: [sessionId, agentId, startTime, status]
+      properties:
+        sessionId:
+          type: string
+        agentId:
+          type: string
+        agentName:
+          type: string
+        title:
+          type: string
+        startTime:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [running, paused, completed, error]
+        provider:
+          type: string
+        model:
+          type: string
+
+    # =========================================================================
+    # PUBLIC CHAT INPUTS (NO agentId - resolved from subdomain ONLY)
+    # =========================================================================
+    # SECURITY: These schemas are for PUBLIC chat routes where agent ID is
+    # resolved exclusively from the subdomain/domain. NO agentId parameter.
+    # DO NOT add agentId to any PublicChat* schema.
+
+    PublicChatInitInput:
+      type: object
+      description: |
+        Request body for initializing a public chat session.
+        SECURITY: Agent ID is resolved from subdomain ONLY.
+        DO NOT add agentId field - public chat uses subdomain resolution.
+      properties:
+        provider:
+          $ref: '#/components/schemas/Provider'
+        model:
+          type: string
+        context:
+          type: object
+
+    PublicChatInitResponse:
+      type: object
+      additionalProperties: true
+      description: |
+        Response for public chat session initialization.
+        SECURITY: This is for PUBLIC chat routes only (subdomain resolution).
+      required: [sessionId]
+      properties:
+        success:
+          type: boolean
+        sessionId:
+          type: string
+        agentId:
+          type: string
+        provider:
+          type: string
+        model:
+          type: string
+          nullable: true
+        agentVersion:
+          type: number
+          nullable: true
+
+    # =========================================================================
+    # USER CHAT INPUTS (WITH agentId - query parameter for app.aglit.ai)
+    # =========================================================================
+    # These schemas are for USER chat routes accessed via app.aglit.ai where
+    # the user must specify which agent they want to interact with.
+    # ALL UserChat* input schemas MUST include agentId as a required field.
+
+    UserChatInitInput:
+      type: object
+      description: |
+        Request body for initializing a user chat session.
+        NOTE: agentId is passed as query parameter, not in body.
+        This is a SEPARATE schema from PublicChatInitInput for type safety.
+      properties:
+        provider:
+          $ref: '#/components/schemas/Provider'
+        model:
+          type: string
+        context:
+          type: object
+
+    UserChatInitResponse:
+      type: object
+      additionalProperties: true
+      description: |
+        Response for user chat session initialization.
+        This is for USER chat routes only (app.aglit.ai with query param).
+      required: [sessionId]
+      properties:
+        success:
+          type: boolean
+        sessionId:
+          type: string
+        agentId:
+          type: string
+        provider:
+          type: string
+        model:
+          type: string
+          nullable: true
+        agentVersion:
+          type: number
+          nullable: true
+
+    # Combined query+body input types for TypeScript type generation
+    # These represent the FULL input including query params
+
+    UserChatInitFullInput:
+      type: object
+      description: |
+        Full input for user chat session initialization.
+        Includes agentId (query param) + body params.
+        SECURITY: agentId is REQUIRED for all user chat operations.
+      required: [agentId]
+      properties:
+        agentId:
+          type: string
+          description: Agent identifier (required query parameter for user chat routes)
+        provider:
+          $ref: '#/components/schemas/Provider'
+        model:
+          type: string
+        context:
+          type: object
+
+    UserChatSessionFullInput:
+      type: object
+      description: |
+        Full input for user chat session operations.
+        Includes agentId (query param) + sessionId (path param).
+        SECURITY: agentId is REQUIRED for all user chat operations.
+      required: [agentId, sessionId]
+      properties:
+        agentId:
+          type: string
+          description: Agent identifier (required query parameter for user chat routes)
+        sessionId:
+          type: string
+          description: Chat session identifier (path parameter)
+
+    UserChatAuthFullInput:
+      type: object
+      description: |
+        Full input for user chat authentication operations.
+        Includes agentId (query param) + optional resetChallenge.
+        SECURITY: agentId is REQUIRED for all user chat operations.
+      required: [agentId]
+      properties:
+        agentId:
+          type: string
+          description: Agent identifier (required query parameter for user chat routes)
+        resetChallenge:
+          type: boolean
+          description: Force a new 2FA challenge even if one exists
+          default: false
+
+    UserChatListFullInput:
+      type: object
+      description: |
+        Full input for listing user chat sessions.
+        Includes agentId (query param) + optional limit.
+        SECURITY: agentId is REQUIRED for all user chat operations.
+      required: [agentId]
+      properties:
+        agentId:
+          type: string
+          description: Agent identifier (required query parameter for user chat routes)
+        limit:
+          type: integer
+          description: Maximum number of sessions to return
+          default: 50
+          minimum: 1
+          maximum: 200
+
+    UserChatSearchFullInput:
+      type: object
+      description: |
+        Full input for searching user chat sessions.
+        Includes agentId (query param) + search params.
+        SECURITY: agentId is REQUIRED for all user chat operations.
+      required: [agentId, q]
+      properties:
+        agentId:
+          type: string
+          description: Agent identifier (required query parameter for user chat routes)
+        q:
+          type: string
+          description: Search query string
+          minLength: 1
+        limit:
+          type: integer
+          description: Maximum number of results
+          default: 20
+          minimum: 1
+          maximum: 100

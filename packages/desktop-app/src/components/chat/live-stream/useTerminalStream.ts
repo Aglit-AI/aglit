@@ -6,6 +6,7 @@ import {
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
 } from '../../../config/api';
+import { terminalTools } from '../../../generated/tool-client';
 import api from '../../../hooks/api';
 import {
   decryptPayloadForSession,
@@ -598,35 +599,24 @@ export function useTerminalStream({
         queueUserInputMessage(data);
       }
 
-      void apiClient
-        .call({
-          method: 'POST',
-          path: '/agents/:agentId/tools/execute',
-          params: { agentId: trimmedAgentId },
-          body: {
-            jsonrpc: '2.0',
-            id: `terminal_type-${Date.now()}`,
-            params: {
-              name: 'p1_terminal_type',
-              arguments: {
-                text: data,
-                submit_command: false,
-                windowId: resolvedTerminalSessionId,
-                x_aglit_ai_tool_reason: 'User typed in terminal',
-                __userInitiated: true,
-              },
-            },
-            _meta: {
-              sessionId: conversationSessionId,
-              source: 'user',
-              terminalSessionId: resolvedTerminalSessionId,
-              hiddenFromConversation: hideUserActionsFromAgent === true,
-            },
-          },
-        })
-        .catch(error => {
-          console.warn('[TerminalStream] Failed to send terminal input:', error);
-        });
+      void terminalTools.type(
+        {
+          text: data,
+          submit_command: false,
+          windowId: resolvedTerminalSessionId,
+        },
+        'User typed in terminal',
+        {
+          agentId: trimmedAgentId,
+          sessionId: conversationSessionId,
+          source: 'user',
+          terminalSessionId: resolvedTerminalSessionId,
+          hiddenFromConversation: hideUserActionsFromAgent === true,
+          userInitiated: true,
+        }
+      ).catch(error => {
+        console.warn('[TerminalStream] Failed to send terminal input:', error);
+      });
     },
     [
       apiClient,

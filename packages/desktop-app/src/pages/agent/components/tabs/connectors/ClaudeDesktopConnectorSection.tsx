@@ -1,7 +1,6 @@
 import { Sparkles } from 'lucide-react';
 
 import { GradientButton } from '../../../../../components/GradientButton';
-import { McpConfigManager } from '../../shared/McpConfigManager';
 
 interface ClaudeDesktopConnectorSectionProps {
   status: 'idle' | 'configuring' | 'success' | 'error';
@@ -55,9 +54,6 @@ export const ClaudeDesktopConnectorSection = ({
         </div>
       )}
 
-      <div className="mb-4">
-        <McpConfigManager provider="claude-desktop" />
-      </div>
       <div className="mb-4">
         <img
           src={`/anthropic-local-guide-${theme}.png`}

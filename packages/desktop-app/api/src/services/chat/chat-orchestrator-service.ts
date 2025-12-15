@@ -2527,7 +2527,6 @@ export class ChatOrchestratorService {
           'TerminalService',
           TerminalService
         ),
-        jsDebugService: this.resolveOptionalService('JsDebugService'),
         storageManager,
       });
     } catch (error) {

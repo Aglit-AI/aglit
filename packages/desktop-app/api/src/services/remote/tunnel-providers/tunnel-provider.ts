@@ -38,4 +38,37 @@ export interface TunnelProvider {
    * Provider-specific URL normalization/cleanup.
    */
   normalizeUrl(rawUrl: string): string;
+
+  /**
+   * Build the base tunnel URL for a given domain.
+   * - Cloudflare: https://subdomain.domain.com
+   * - Local: http://localhost:PORT
+   *
+   * @param domain - The stable domain (used by Cloudflare, ignored by local)
+   */
+  buildTunnelUrl(domain: string): string;
+
+  /**
+   * Build a public chat URL for the given agent.
+   * Different providers may use different URL formats:
+   * - Cloudflare: subdomain-based (https://subdomain.aglit.app/chats)
+   * - Local: path-based (http://localhost:PORT/remote-access/public/:agentId/chats)
+   *
+   * @param tunnelUrl - The base tunnel URL
+   * @param agentId - The agent ID
+   * @param domain - Optional stable domain (for Cloudflare)
+   */
+  buildPublicChatUrl(tunnelUrl: string, agentId: string, domain?: string): string;
+
+  /**
+   * Resolve agent ID from a tunnel URL or hostname.
+   * This allows the subdomain resolver to look up which agent owns a tunnel.
+   *
+   * - Cloudflare: Looks up subdomain.trycloudflare.com in the remote access service
+   * - Local: Looks up localhost:PORT in the internal port-to-agent registry
+   *
+   * @param hostOrUrl - The hostname or full URL to resolve
+   * @returns The agent ID if found, null otherwise
+   */
+  resolveAgentFromTunnel?(hostOrUrl: string): Promise<string | null>;
 }

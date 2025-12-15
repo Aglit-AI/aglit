@@ -6,9 +6,9 @@ import 'reflect-metadata';
 
 // Export main routers
 export { createAgentRouter } from './routers/agent-router';
-export { createBrowserProfileRouter } from './routers/browser-profile-router';
+// Note: browser-profile-router, terminal-profile-router, desktop-app-profile-router removed
+// Functionality migrated to first-party tools (see tool-schemas/system.yaml)
 export { createBugReportRouter } from './routers/bug-report-router';
-export { createDesktopAppProfileRouter } from './routers/desktop-app-profile-router';
 export { createDesktopSessionRouter } from './routers/desktop-session-router';
 export { createGeminiRouter } from './routers/gemini-router';
 export { createChatsRouter } from './routers/chats-router';
@@ -36,7 +36,6 @@ export { createSetupRouter } from './routers/setup-router';
 export { createSubscriptionRouter } from './routers/subscription-router';
 export { createSystemRouter } from './routers/system-router';
 export { createTaskRouter } from './routers/task-router';
-export { createTerminalProfileRouter } from './routers/terminal-profile-router';
 export { createTerminalSessionsRouter } from './routers/terminal-sessions-router';
 export { createToolProvidersRouter } from './routers/tool-providers-router';
 export { createUserOAuthRouter } from './routers/user-oauth-router';

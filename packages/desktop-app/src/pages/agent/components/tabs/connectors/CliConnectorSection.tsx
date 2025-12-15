@@ -11,6 +11,10 @@ interface CliConnectorSectionProps {
   status: 'idle' | 'configuring' | 'success' | 'error';
   launchDisabled: boolean;
   emptyMessage: string;
+  requiresMcpPublish?: boolean;
+  isMcpPublished?: boolean;
+  onPublishMcp?: () => void;
+  publishingMcp?: boolean;
 }
 
 export const CliConnectorSection = ({
@@ -21,6 +25,10 @@ export const CliConnectorSection = ({
   status,
   launchDisabled,
   emptyMessage,
+  requiresMcpPublish = false,
+  isMcpPublished = true,
+  onPublishMcp,
+  publishingMcp = false,
 }: CliConnectorSectionProps) => {
   const statusLabel =
     status === 'configuring'
@@ -31,11 +39,30 @@ export const CliConnectorSection = ({
           ? 'Try Again'
           : 'Enable MCP Server';
 
+
   return (
     <div>
       <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3 space-y-2">
         <p className="font-medium">Setup Instructions:</p>
         <ol className="list-decimal list-inside space-y-1 ml-2">
+          {requiresMcpPublish && (
+            <li className={isMcpPublished ? 'text-green-500' : ''}>
+              {isMcpPublished ? (
+                '✓ MCP URL published'
+              ) : (
+                <span>
+                  Publish your MCP URL first.{' '}
+                  <button
+                    onClick={onPublishMcp}
+                    disabled={publishingMcp}
+                    className="text-blue-400 hover:text-blue-300 underline"
+                  >
+                    {publishingMcp ? 'Publishing...' : 'Publish now'}
+                  </button>
+                </span>
+              )}
+            </li>
+          )}
           <li>Review the commands below. They remove the server and add this agent.</li>
           <li>Click Launch to run them automatically.</li>
           <li>Or copy and paste them into your terminal.</li>

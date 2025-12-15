@@ -14,7 +14,7 @@ import { Earth as Globe, Monitor, Terminal } from 'lucide-react';
 
 import { GradientButton } from '../../../../components/GradientButton';
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
-import api from '../../../../hooks/api';
+import { systemTools } from '../../../../generated/tool-client';
 import { Agent } from '../../../../stores/agentStore';
 
 // Note: BrowserProfile is defined in the backend service for now
@@ -83,11 +83,10 @@ export function AgentSecurity({
 
       // Load browser profiles
       try {
-        const browserResponse = await api.call<{ profiles: any[] }>({
-          method: 'GET',
-          path: '/browser-profiles/',
-        });
-        setBrowserProfiles(browserResponse.profiles || []);
+        const browserResult = await systemTools.listBrowserProfiles(
+          'Loading browser profiles for agent security'
+        );
+        setBrowserProfiles(browserResult.success ? (browserResult.data?.profiles || []) : []);
       } catch (browserError) {
         console.warn('Browser profiles not available:', browserError);
         setBrowserProfiles([]);
@@ -95,27 +94,23 @@ export function AgentSecurity({
 
       // Load terminal profiles
       try {
-        const terminalResponse = await api.call<{ profiles: any[] }>({
-          method: 'GET',
-          path: '/terminals/profiles',
-        });
-        setTerminalProfiles(terminalResponse.profiles || []);
+        const terminalResult = await systemTools.listTerminalProfiles(
+          'Loading terminal profiles for agent security'
+        );
+        setTerminalProfiles(terminalResult.success ? (terminalResult.data?.profiles || []) : []);
       } catch (terminalError: any) {
-        // Silently handle 404 - terminal profiles feature not implemented yet
-        if (terminalError?.message?.includes('404') || terminalError?.status === 404) {
-          setTerminalProfiles([]);
-        } else {
-          console.warn('Terminal profiles not available:', terminalError);
-          setTerminalProfiles([]);
-        }
+        console.warn('Terminal profiles not available:', terminalError);
+        setTerminalProfiles([]);
       }
 
+      // Load desktop app profiles
       try {
-        const desktopProfileResponse = await api.call<{ profiles: DesktopAppProfile[] }>({
-          method: 'GET',
-          path: '/desktop-app-profiles/',
-        });
-        setDesktopAppProfiles(desktopProfileResponse.profiles || []);
+        const desktopResult = await systemTools.listDesktopAppProfiles(
+          'Loading desktop app profiles for agent security'
+        );
+        setDesktopAppProfiles(
+          desktopResult.success ? ((desktopResult.data?.profiles || []) as DesktopAppProfile[]) : []
+        );
       } catch (desktopProfileError) {
         console.warn('Desktop app profiles not available:', desktopProfileError);
         setDesktopAppProfiles([]);

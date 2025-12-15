@@ -7,12 +7,12 @@ import * as path from 'path';
  */
 const SECURITY_REQUIREMENTS = {
   'agent-router.ts': ['manual'], // Direct Express router with manual security
-  'browser-profile-router.ts': ['manual'],
+  // Note: browser-profile-router.ts, terminal-profile-router.ts, desktop-app-profile-router.ts
+  // removed - functionality migrated to first-party tools (see tool-schemas/system.yaml)
   'gemini-router.ts': ['manual'],
   'proxy-router.ts': ['manual'],
   'setup-router.ts': ['manual'],
   'system-router.ts': ['csrf'], // Has CSRF middleware applied
-  'terminal-profile-router.ts': ['manual'],
   'user-router.ts': ['manual'],
   'mcp-http-router.ts': ['oauth'], // Uses OAuth instead of CSRF
   // Legacy routers

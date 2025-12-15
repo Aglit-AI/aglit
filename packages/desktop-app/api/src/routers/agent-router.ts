@@ -9,7 +9,6 @@ import {
   AgentExamplePhrase,
   AgentToolContext,
   ApiKey,
-  CompareVersionsResponse,
   FINALIZE_TOOL_ID,
   Provider,
 } from '@aglit-ai/types';
@@ -27,7 +26,6 @@ import { EvaluationStorageService } from '../services/agent/evaluation-storage-s
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
-import { AgentSyncService } from '../services/default/agent-sync-service';
 import type { RemoteAccessMapping } from '../services/remote/remote-access-service';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
 import { SystemSettingsService } from '../services/system-settings-service';
@@ -131,7 +129,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
   const warmSessionManager = container.resolve(WarmSessionManager);
   const evaluationStorageService = container.resolve(EvaluationStorageService);
-  const agentSyncService = container.resolve(AgentSyncService);
   const systemSettingsService = container.resolve(SystemSettingsService);
 
   const normalizeProvider = (provider: string | undefined): Provider | undefined => {
@@ -157,76 +154,78 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   });
 
   // Get all agent statuses in batch (lightweight endpoint for performance)
-  const getAllAgentStatusesHandler = createTypedHandler<'/agents/statuses', 'get'>(async (_req, res) => {
-    try {
-      const agents = await agentManagementService.getAllAgents(true); // Include hidden agents like root-agent
-
-      // Get all remote access mappings in one call (instead of per-agent)
-      let remoteMappings: RemoteAccessMapping[] = [];
+  const getAllAgentStatusesHandler = createTypedHandler<'/agents/statuses', 'get'>(
+    async (_req, res) => {
       try {
-        remoteMappings = await remoteAccessService.getAllRemoteAccessMappings();
-      } catch (error) {
-        console.warn('⚠️ [AgentRouter] Failed to load remote access mappings:', error);
-      }
+        const agents = await agentManagementService.getAllAgents(true); // Include hidden agents like root-agent
 
-      const mappingByAgentId = new Map(remoteMappings.map(mapping => [mapping.agentId, mapping]));
-
-      const statusSeedPromises: Promise<unknown>[] = [];
-      agents.forEach(agent => {
-        const mapping = mappingByAgentId.get(agent.id);
-        if (mapping?.enabled && !remoteAccessService.getAgentStatus(agent.id)) {
-          statusSeedPromises.push(
-            remoteAccessService.ensureAgentStatus(agent.id, {
-              mapping,
-              skipVerification: true,
-            })
-          );
-        }
-      });
-
-      if (statusSeedPromises.length > 0) {
-        await Promise.allSettled(statusSeedPromises);
-      }
-
-      // Build status object for each agent (matching individual endpoint format)
-      const statuses: Record<string, any> = {};
-      agents.forEach(agent => {
-        const remoteMapping = mappingByAgentId.get(agent.id);
-        const agentStatus = remoteAccessService.getAgentStatus(agent.id);
-
-        const hasRemoteAccess =
-          remoteMapping?.enabled === true &&
-          ((remoteMapping.domain && remoteMapping.domain.length > 0) ||
-            (remoteMapping.tunnelUrl && remoteMapping.tunnelUrl.length > 0));
-
-        if (hasRemoteAccess) {
-          remoteAccessService.requestAgentStatusRefresh(agent.id);
+        // Get all remote access mappings in one call (instead of per-agent)
+        let remoteMappings: RemoteAccessMapping[] = [];
+        try {
+          remoteMappings = await remoteAccessService.getAllRemoteAccessMappings();
+        } catch (error) {
+          console.warn('⚠️ [AgentRouter] Failed to load remote access mappings:', error);
         }
 
-        statuses[agent.id] = {
-          // Lightweight version for HomePage
-          remoteAccessEnabled: remoteMapping?.enabled ?? false,
-          // Full version for agentStatusStore
-          isOnline: agentStatus?.isOnline ?? false,
-          lastHeartbeat: agentStatus?.lastHeartbeat
-            ? agentStatus.lastHeartbeat.toISOString()
-            : null,
-          remoteMcpEnabled: hasRemoteAccess && (agent?.remoteMcpEnabled ?? false),
-          remotePublicChatEnabled: hasRemoteAccess && (agent?.remotePublicChatEnabled ?? false),
-          remotePublicChatDomain: remoteMapping?.domain || null,
-          remotePublicChatUrl: remoteMapping?.publicChatUrl || agent?.remotePublicChatUrl || null,
-          tunnelStatus: remoteMapping?.tunnelStatus || null,
-          isActive: remoteMapping?.isActive || false,
-          tunnelUrl: remoteMapping?.tunnelUrl || null,
-        };
-      });
+        const mappingByAgentId = new Map(remoteMappings.map(mapping => [mapping.agentId, mapping]));
 
-      res.json(statuses);
-    } catch (error: any) {
-      console.error('❌ [AgentRouter] Failed to get agent statuses:', error);
-      res.status(500).json({ error: error.message || 'Internal server error' });
+        const statusSeedPromises: Promise<unknown>[] = [];
+        agents.forEach(agent => {
+          const mapping = mappingByAgentId.get(agent.id);
+          if (mapping?.enabled && !remoteAccessService.getAgentStatus(agent.id)) {
+            statusSeedPromises.push(
+              remoteAccessService.ensureAgentStatus(agent.id, {
+                mapping,
+                skipVerification: true,
+              })
+            );
+          }
+        });
+
+        if (statusSeedPromises.length > 0) {
+          await Promise.allSettled(statusSeedPromises);
+        }
+
+        // Build status object for each agent (matching individual endpoint format)
+        const statuses: Record<string, any> = {};
+        agents.forEach(agent => {
+          const remoteMapping = mappingByAgentId.get(agent.id);
+          const agentStatus = remoteAccessService.getAgentStatus(agent.id);
+
+          const hasRemoteAccess =
+            remoteMapping?.enabled === true &&
+            ((remoteMapping.domain && remoteMapping.domain.length > 0) ||
+              (remoteMapping.tunnelUrl && remoteMapping.tunnelUrl.length > 0));
+
+          if (hasRemoteAccess) {
+            remoteAccessService.requestAgentStatusRefresh(agent.id);
+          }
+
+          statuses[agent.id] = {
+            // Lightweight version for HomePage
+            remoteAccessEnabled: remoteMapping?.enabled ?? false,
+            // Full version for agentStatusStore
+            isOnline: agentStatus?.isOnline ?? false,
+            lastHeartbeat: agentStatus?.lastHeartbeat
+              ? agentStatus.lastHeartbeat.toISOString()
+              : null,
+            remoteMcpEnabled: hasRemoteAccess && (agent?.remoteMcpEnabled ?? false),
+            remotePublicChatEnabled: hasRemoteAccess && (agent?.remotePublicChatEnabled ?? false),
+            remotePublicChatDomain: remoteMapping?.domain || null,
+            remotePublicChatUrl: remoteMapping?.publicChatUrl || agent?.remotePublicChatUrl || null,
+            tunnelStatus: remoteMapping?.tunnelStatus || null,
+            isActive: remoteMapping?.isActive || false,
+            tunnelUrl: remoteMapping?.tunnelUrl || null,
+          };
+        });
+
+        res.json(statuses);
+      } catch (error: any) {
+        console.error('❌ [AgentRouter] Failed to get agent statuses:', error);
+        res.status(500).json({ error: error.message || 'Internal server error' });
+      }
     }
-  });
+  );
 
   // Get all agents handler
   const getAllAgentsHandler = createTypedHandler<'/agents', 'get'>(async (_req, res) => {
@@ -327,120 +326,68 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     }
   });
 
-  const getAgentMemoriesHandler = createTypedHandler<'/agents/{agentId}/memories', 'get'>(async (req, res) => {
-    const { agentId } = req.params;
-    try {
-      const agent = await agentManagementService.getAgent(agentId);
-      if (!agent) {
-        return res.status(404).json({ error: 'Agent not found' });
-      }
-      const data = await readAgentMemoriesWithMetadata(agentId);
-      return res.json(formatMemoriesResponse(data, agent.memoryEnabled !== false));
-    } catch (error) {
-      console.error(`❌ [AgentRouter] Failed to load memories for ${agentId}:`, error);
-      return res.status(500).json({ error: 'Failed to load memories' });
-    }
-  });
-
-  const updateAgentMemoriesHandler = createTypedHandler<'/agents/{agentId}/memories', 'put'>(async (req, res) => {
-    const { agentId } = req.params;
-    const { text } = req.body ?? {};
-    if (typeof text !== 'string') {
-      return res.status(400).json({ error: 'Memories text must be a string' });
-    }
-    try {
-      const agent = await agentManagementService.getAgent(agentId);
-      if (!agent) {
-        return res.status(404).json({ error: 'Agent not found' });
-      }
-      await writeAgentMemories(agentId, text);
-      const data = await readAgentMemoriesWithMetadata(agentId);
-      return res.json(formatMemoriesResponse(data, agent.memoryEnabled !== false));
-    } catch (error) {
-      const isValidationError =
-        error instanceof Error &&
-        typeof error.message === 'string' &&
-        error.message.toLowerCase().includes('memories must');
-      if (isValidationError) {
-        return res.status(400).json({ error: (error as Error).message });
-      }
-      console.error(`❌ [AgentRouter] Failed to update memories for ${agentId}:`, error);
-      return res.status(500).json({ error: 'Failed to update memories' });
-    }
-  });
-
-  const deleteAgentMemoriesHandler = createTypedHandler<'/agents/{agentId}/memories', 'delete'>(async (req, res) => {
-    const { agentId } = req.params;
-    try {
-      const agent = await agentManagementService.getAgent(agentId);
-      if (!agent) {
-        return res.status(404).json({ error: 'Agent not found' });
-      }
-      await clearAgentMemories(agentId);
-      return res.json(formatMemoriesResponse(null, agent.memoryEnabled !== false));
-    } catch (error) {
-      console.error(`❌ [AgentRouter] Failed to clear memories for ${agentId}:`, error);
-      return res.status(500).json({ error: 'Failed to clear memories' });
-    }
-  });
-
-  // Delete an agent (user-created only)
-  const deleteAgentHandler = createTypedHandler<'/agents/{agentId}', 'delete'>(async (req, res) => {
-    try {
+  const getAgentMemoriesHandler = createTypedHandler<'/agents/{agentId}/memories', 'get'>(
+    async (req, res) => {
       const { agentId } = req.params;
-
-      // First, clean up remote access mappings if they exist
       try {
-        const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
-        if (remoteMapping) {
-          verboseLog(`🧹 [DELETE-AGENT] Cleaning up remote access for agent: ${agentId}`);
-
-          // Clean up DNS record at Cloudflare Worker level first
-          try {
-            verboseLog(`🌐 [DELETE-AGENT] Attempting to unregister DNS record for ${agentId}`);
-            const unregistrationResult = await remoteAccessService.unregisterAgentDNS(
-              agentId,
-              remoteMapping.subdomainHash
-            );
-
-            if (unregistrationResult.success) {
-              verboseLog(
-                `✅ [DELETE-AGENT] Successfully unregistered DNS record for agent: ${agentId}`
-              );
-            } else {
-              console.warn(
-                `⚠️ [DELETE-AGENT] Failed to unregister DNS record for ${agentId}:`,
-                unregistrationResult.error
-              );
-            }
-          } catch (dnsError) {
-            console.warn(`⚠️ [DELETE-AGENT] DNS unregistration error for ${agentId}:`, dnsError);
-            // Continue with local cleanup even if DNS cleanup fails
-          }
-
-          // Clean up local mapping and tunnels
-          await remoteAccessService.disableRemoteAccess(agentId, true); // true = remove mapping file completely
-          verboseLog(`✅ [DELETE-AGENT] Remote access cleaned up for agent: ${agentId}`);
+        const agent = await agentManagementService.getAgent(agentId);
+        if (!agent) {
+          return res.status(404).json({ error: 'Agent not found' });
         }
-      } catch (remoteError) {
-        console.warn(
-          `⚠️ [DELETE-AGENT] Failed to clean up remote access for ${agentId}:`,
-          remoteError
-        );
-        // Don't fail the deletion if remote access cleanup fails, but log the warning
+        const data = await readAgentMemoriesWithMetadata(agentId);
+        return res.json(formatMemoriesResponse(data, agent.memoryEnabled !== false));
+      } catch (error) {
+        console.error(`❌ [AgentRouter] Failed to load memories for ${agentId}:`, error);
+        return res.status(500).json({ error: 'Failed to load memories' });
       }
-
-      // Then delete the agent itself
-      const success = await agentManagementService.deleteAgent(agentId);
-      verboseLog(`✅ [DELETE-AGENT] Agent deleted: ${agentId}`);
-
-      return res.json({ success });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to delete agent';
-      console.error('❌ [DELETE-AGENT] Delete agent error:', message);
-      return res.status(400).json({ success: false, error: message });
     }
-  });
+  );
+
+  const updateAgentMemoriesHandler = createTypedHandler<'/agents/{agentId}/memories', 'put'>(
+    async (req, res) => {
+      const { agentId } = req.params;
+      const { text } = req.body ?? {};
+      if (typeof text !== 'string') {
+        return res.status(400).json({ error: 'Memories text must be a string' });
+      }
+      try {
+        const agent = await agentManagementService.getAgent(agentId);
+        if (!agent) {
+          return res.status(404).json({ error: 'Agent not found' });
+        }
+        await writeAgentMemories(agentId, text);
+        const data = await readAgentMemoriesWithMetadata(agentId);
+        return res.json(formatMemoriesResponse(data, agent.memoryEnabled !== false));
+      } catch (error) {
+        const isValidationError =
+          error instanceof Error &&
+          typeof error.message === 'string' &&
+          error.message.toLowerCase().includes('memories must');
+        if (isValidationError) {
+          return res.status(400).json({ error: (error as Error).message });
+        }
+        console.error(`❌ [AgentRouter] Failed to update memories for ${agentId}:`, error);
+        return res.status(500).json({ error: 'Failed to update memories' });
+      }
+    }
+  );
+
+  const deleteAgentMemoriesHandler = createTypedHandler<'/agents/{agentId}/memories', 'delete'>(
+    async (req, res) => {
+      const { agentId } = req.params;
+      try {
+        const agent = await agentManagementService.getAgent(agentId);
+        if (!agent) {
+          return res.status(404).json({ error: 'Agent not found' });
+        }
+        await clearAgentMemories(agentId);
+        return res.json(formatMemoriesResponse(null, agent.memoryEnabled !== false));
+      } catch (error) {
+        console.error(`❌ [AgentRouter] Failed to clear memories for ${agentId}:`, error);
+        return res.status(500).json({ error: 'Failed to clear memories' });
+      }
+    }
+  );
 
   // Update agent data
   const updateAgentHandler = createTypedHandler<'/agents/{agentId}', 'put'>(async (req, res) => {
@@ -1345,232 +1292,187 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
   };
 
   // API Keys management endpoints
-  const getApiKeysHandler = createTypedHandler<'/agents/{agentId}/api-keys', 'get'>(async (req, res) => {
-    try {
-      const { agentId } = req.params;
-      verboseLog(`🔑 [API Keys] Getting API keys for agent: ${agentId}`);
-      verboseLog(`🔑 [API Keys] Request method: ${req.method}, path: ${req.path}`);
+  const getApiKeysHandler = createTypedHandler<'/agents/{agentId}/api-keys', 'get'>(
+    async (req, res) => {
+      try {
+        const { agentId } = req.params;
+        verboseLog(`🔑 [API Keys] Getting API keys for agent: ${agentId}`);
+        verboseLog(`🔑 [API Keys] Request method: ${req.method}, path: ${req.path}`);
 
-      // Get agent to verify it exists
-      const agent = await agentManagementService.getAgent(agentId);
-      if (!agent) {
-        verboseLog(`❌ [API Keys] Agent not found: ${agentId}`);
-        return res.status(404).json({ error: 'Agent not found' });
+        // Get agent to verify it exists
+        const agent = await agentManagementService.getAgent(agentId);
+        if (!agent) {
+          verboseLog(`❌ [API Keys] Agent not found: ${agentId}`);
+          return res.status(404).json({ error: 'Agent not found' });
+        }
+
+        // Get API keys from the dedicated service
+        const apiKeys = await apiKeyService.getApiKeys(agentId);
+        verboseLog(`🔑 [API Keys] Found ${apiKeys.length} API keys for agent ${agentId}:`, apiKeys);
+
+        // Return truncated keys for security - keys should only be shown in full once when created
+        const safeApiKeys = apiKeys.map((key: ApiKey) => ({
+          id: key.id,
+          name: key.name,
+          createdAt: key.createdAt,
+          lastUsed: key.lastUsed,
+          key: apiKeyService.truncateApiKey(key.key), // Return truncated version for security
+        }));
+
+        const response = { keys: safeApiKeys };
+        verboseLog(`✅ [API Keys] Returning response:`, JSON.stringify(response, null, 2));
+        res.json(response);
+      } catch (error) {
+        console.error('❌ [API Keys] Get API keys error:', error);
+        res.status(500).json({ error: 'Failed to get API keys' });
       }
-
-      // Get API keys from the dedicated service
-      const apiKeys = await apiKeyService.getApiKeys(agentId);
-      verboseLog(`🔑 [API Keys] Found ${apiKeys.length} API keys for agent ${agentId}:`, apiKeys);
-
-      // Return truncated keys for security - keys should only be shown in full once when created
-      const safeApiKeys = apiKeys.map((key: ApiKey) => ({
-        id: key.id,
-        name: key.name,
-        createdAt: key.createdAt,
-        lastUsed: key.lastUsed,
-        key: apiKeyService.truncateApiKey(key.key), // Return truncated version for security
-      }));
-
-      const response = { keys: safeApiKeys };
-      verboseLog(`✅ [API Keys] Returning response:`, JSON.stringify(response, null, 2));
-      res.json(response);
-    } catch (error) {
-      console.error('❌ [API Keys] Get API keys error:', error);
-      res.status(500).json({ error: 'Failed to get API keys' });
     }
-  });
+  );
 
-  const createApiKeyHandler = createTypedHandler<'/agents/{agentId}/api-keys', 'post'>(async (req, res) => {
-    try {
-      const { agentId } = req.params;
-      const { name } = req.body;
-      verboseLog(`🔑 [API Keys] Creating API key for agent: ${agentId}, name: ${name}`);
+  const createApiKeyHandler = createTypedHandler<'/agents/{agentId}/api-keys', 'post'>(
+    async (req, res) => {
+      try {
+        const { agentId } = req.params;
+        const { name } = req.body;
+        verboseLog(`🔑 [API Keys] Creating API key for agent: ${agentId}, name: ${name}`);
 
-      if (!name || typeof name !== 'string' || !name.trim()) {
-        verboseLog(`❌ [API Keys] Invalid API key name: ${name}`);
-        return res.status(400).json({ error: 'API key name is required' });
+        if (!name || typeof name !== 'string' || !name.trim()) {
+          verboseLog(`❌ [API Keys] Invalid API key name: ${name}`);
+          return res.status(400).json({ error: 'API key name is required' });
+        }
+
+        // Get agent to verify it exists
+        const agent = await agentManagementService.getAgent(agentId);
+        if (!agent) {
+          verboseLog(`❌ [API Keys] Agent not found: ${agentId}`);
+          return res.status(404).json({ error: 'Agent not found' });
+        }
+
+        // Create API key using the dedicated service (no agent versioning!)
+        const newApiKey = await apiKeyService.createApiKey(agentId, name.trim());
+
+        verboseLog(`✅ [API Keys] Created API key ${newApiKey.id} for agent ${agentId}`);
+        // Return the full key (this is the only time it will be returned)
+        res.status(201).json(newApiKey);
+      } catch (error) {
+        console.error('❌ [API Keys] Create API key error:', error);
+        res.status(500).json({ error: 'Failed to create API key' });
       }
-
-      // Get agent to verify it exists
-      const agent = await agentManagementService.getAgent(agentId);
-      if (!agent) {
-        verboseLog(`❌ [API Keys] Agent not found: ${agentId}`);
-        return res.status(404).json({ error: 'Agent not found' });
-      }
-
-      // Create API key using the dedicated service (no agent versioning!)
-      const newApiKey = await apiKeyService.createApiKey(agentId, name.trim());
-
-      verboseLog(`✅ [API Keys] Created API key ${newApiKey.id} for agent ${agentId}`);
-      // Return the full key (this is the only time it will be returned)
-      res.status(201).json(newApiKey);
-    } catch (error) {
-      console.error('❌ [API Keys] Create API key error:', error);
-      res.status(500).json({ error: 'Failed to create API key' });
     }
-  });
+  );
 
-  const renameApiKeyHandler = createTypedHandler<'/agents/{agentId}/api-keys/{keyId}', 'put'>(async (req, res) => {
-    try {
-      const { agentId, keyId } = req.params;
-      const { name } = req.body;
+  const renameApiKeyHandler = createTypedHandler<'/agents/{agentId}/api-keys/{keyId}', 'put'>(
+    async (req, res) => {
+      try {
+        const { agentId, keyId } = req.params;
+        const { name } = req.body;
 
-      if (!name || typeof name !== 'string' || !name.trim()) {
-        return res.status(400).json({ error: 'API key name is required' });
+        if (!name || typeof name !== 'string' || !name.trim()) {
+          return res.status(400).json({ error: 'API key name is required' });
+        }
+
+        const agent = await agentManagementService.getAgent(agentId);
+        if (!agent) {
+          return res.status(404).json({ error: 'Agent not found' });
+        }
+
+        const updatedKey = await apiKeyService.renameApiKey(agentId, keyId, name.trim());
+
+        res.json({
+          id: updatedKey.id,
+          name: updatedKey.name,
+          createdAt: updatedKey.createdAt,
+          lastUsed: updatedKey.lastUsed,
+          key: apiKeyService.truncateApiKey(updatedKey.key),
+        });
+      } catch (error) {
+        console.error('❌ [API Keys] Rename API key error:', error);
+        res.status(500).json({
+          error: error instanceof Error ? error.message : 'Failed to rename API key',
+        });
       }
-
-      const agent = await agentManagementService.getAgent(agentId);
-      if (!agent) {
-        return res.status(404).json({ error: 'Agent not found' });
-      }
-
-      const updatedKey = await apiKeyService.renameApiKey(agentId, keyId, name.trim());
-
-      res.json({
-        id: updatedKey.id,
-        name: updatedKey.name,
-        createdAt: updatedKey.createdAt,
-        lastUsed: updatedKey.lastUsed,
-        key: apiKeyService.truncateApiKey(updatedKey.key),
-      });
-    } catch (error) {
-      console.error('❌ [API Keys] Rename API key error:', error);
-      res.status(500).json({
-        error: error instanceof Error ? error.message : 'Failed to rename API key',
-      });
     }
-  });
+  );
 
-  const deleteApiKeyHandler = createTypedHandler<'/agents/{agentId}/api-keys/{keyId}', 'delete'>(async (req, res) => {
-    try {
-      const { agentId, keyId } = req.params;
+  const deleteApiKeyHandler = createTypedHandler<'/agents/{agentId}/api-keys/{keyId}', 'delete'>(
+    async (req, res) => {
+      try {
+        const { agentId, keyId } = req.params;
 
-      // Get agent to verify it exists
-      const agent = await agentManagementService.getAgent(agentId);
-      if (!agent) {
-        return res.status(404).json({ error: 'Agent not found' });
+        // Get agent to verify it exists
+        const agent = await agentManagementService.getAgent(agentId);
+        if (!agent) {
+          return res.status(404).json({ error: 'Agent not found' });
+        }
+
+        // Delete API key using the dedicated service (no agent versioning!)
+        const deleted = await apiKeyService.deleteApiKey(agentId, keyId);
+
+        if (!deleted) {
+          return res.status(404).json({ error: 'API key not found' });
+        }
+
+        res.json({
+          success: true,
+          message: 'API key deleted successfully',
+        });
+      } catch (error) {
+        console.error('Delete API key error:', error);
+        res.status(500).json({ error: 'Failed to delete API key' });
       }
-
-      // Delete API key using the dedicated service (no agent versioning!)
-      const deleted = await apiKeyService.deleteApiKey(agentId, keyId);
-
-      if (!deleted) {
-        return res.status(404).json({ error: 'API key not found' });
-      }
-
-      res.json({
-        success: true,
-        message: 'API key deleted successfully',
-      });
-    } catch (error) {
-      console.error('Delete API key error:', error);
-      res.status(500).json({ error: 'Failed to delete API key' });
     }
-  });
+  );
 
   // Agent initialization is now handled via DEFAULT_AGENTS configuration
-  // Version management endpoints
-
-  // Get agent version history
-  const getVersionHistoryHandler = async (req: any, res: any) => {
-    try {
-      const { agentId } = req.params;
-      const versionHistory = agentManagementService.getAgentVersionHistory(agentId);
-
-      if (!versionHistory) {
-        return res.json({ versions: [] });
-      }
-
-      res.json(versionHistory);
-    } catch (error) {
-      console.error('Get agent version history error:', error);
-      res.status(500).json({ error: 'Failed to get agent version history' });
-    }
-  };
-
-  // Get specific agent version
-  const getVersionHandler = async (req: any, res: any) => {
-    try {
-      const { agentId, versionId } = req.params;
-      const agentVersion = agentManagementService.getAgentVersion(agentId, parseInt(versionId, 10));
-
-      if (!agentVersion) {
-        return res.status(404).json({ error: 'Agent version not found' });
-      }
-
-      res.json(agentVersion);
-    } catch (error) {
-      console.error('Get agent version error:', error);
-      res.status(500).json({ error: 'Failed to get agent version' });
-    }
-  };
-
-  // Compare two agent versions
-  const compareVersionsHandler = async (req: any, res: any) => {
-    try {
-      const { agentId, fromVersion, toVersion } = req.params;
-      const delta = agentManagementService.compareAgentVersions(
-        agentId,
-        parseInt(fromVersion, 10),
-        parseInt(toVersion, 10)
-      );
-
-      if (!delta) {
-        return res.json({ agentId, delta: null });
-      }
-
-      const response: CompareVersionsResponse = {
-        agentId,
-        delta,
-      };
-
-      res.json(response);
-    } catch (error) {
-      console.error('Compare agent versions error:', error);
-      res.status(500).json({ error: 'Failed to compare agent versions' });
-    }
-  };
+  // Version management endpoints - migrated to tools:
+  // - p1_system_get_agent_versions
+  // - p1_system_get_agent_version
+  // - p1_system_compare_agent_versions
 
   // Agent status handlers
-  const getAgentStatusHandler = createTypedHandler<'/agents/{agentId}/status', 'get'>(async (req, res) => {
-    try {
-      const { agentId } = req.params;
+  const getAgentStatusHandler = createTypedHandler<'/agents/{agentId}/status', 'get'>(
+    async (req, res) => {
+      try {
+        const { agentId } = req.params;
 
-      // Get agent config to check remoteMcpEnabled and remotePublicChatEnabled
-      const agent = await agentManagementService.getAgent(agentId);
+        // Get agent config to check remoteMcpEnabled and remotePublicChatEnabled
+        const agent = await agentManagementService.getAgent(agentId);
 
-      // Get remote access status from RemoteAccessService
-      const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
-      const agentStatus = await remoteAccessService.ensureAgentStatus(agentId, {
-        mapping: remoteAccessMapping,
-      });
+        // Get remote access status from RemoteAccessService
+        const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
+        const agentStatus = await remoteAccessService.ensureAgentStatus(agentId, {
+          mapping: remoteAccessMapping,
+        });
 
-      // Determine if agent has a domain/tunnel (needed for both MCP and chat)
-      const hasRemoteAccess =
-        remoteAccessMapping?.enabled === true &&
-        ((remoteAccessMapping.domain && remoteAccessMapping.domain.length > 0) || // Paid users with domain
-          (remoteAccessMapping.tunnelUrl && remoteAccessMapping.tunnelUrl.length > 0)); // Free users with tunnel URL
+        // Determine if agent has a domain/tunnel (needed for both MCP and chat)
+        const hasRemoteAccess =
+          remoteAccessMapping?.enabled === true &&
+          ((remoteAccessMapping.domain && remoteAccessMapping.domain.length > 0) || // Paid users with domain
+            (remoteAccessMapping.tunnelUrl && remoteAccessMapping.tunnelUrl.length > 0)); // Free users with tunnel URL
 
-      const status = {
-        isOnline: agentStatus?.isOnline ?? false,
-        lastHeartbeat: agentStatus?.lastHeartbeat ? agentStatus.lastHeartbeat.toISOString() : null,
-        remoteMcpEnabled: !!(hasRemoteAccess && (agent?.remoteMcpEnabled ?? false)),
-        remotePublicChatEnabled: !!(hasRemoteAccess && (agent?.remotePublicChatEnabled ?? false)),
-        remotePublicChatDomain: remoteAccessMapping?.domain || null,
-        remotePublicChatUrl:
-          remoteAccessMapping?.publicChatUrl || agent?.remotePublicChatUrl || null,
-        tunnelStatus: remoteAccessMapping?.tunnelStatus || null,
-        isActive: remoteAccessMapping?.isActive || false,
-        // Add try.cloudflare.com URL for non-premium users
-        tunnelUrl: remoteAccessMapping?.tunnelUrl || null,
-      };
+        const status = {
+          isOnline: agentStatus?.isOnline ?? false,
+          lastHeartbeat: agentStatus?.lastHeartbeat
+            ? agentStatus.lastHeartbeat.toISOString()
+            : null,
+          remoteMcpEnabled: !!(hasRemoteAccess && (agent?.remoteMcpEnabled ?? false)),
+          remotePublicChatEnabled: !!(hasRemoteAccess && (agent?.remotePublicChatEnabled ?? false)),
+          remotePublicChatDomain: remoteAccessMapping?.domain || null,
+          remotePublicChatUrl:
+            remoteAccessMapping?.publicChatUrl || agent?.remotePublicChatUrl || null,
+          tunnelStatus: remoteAccessMapping?.tunnelStatus || null,
+          isActive: remoteAccessMapping?.isActive || false,
+          // Add try.cloudflare.com URL for non-premium users
+          tunnelUrl: remoteAccessMapping?.tunnelUrl || null,
+        };
 
-      res.json(status);
-    } catch (error) {
-      console.error('Failed to get agent status:', error);
-      res.status(500).json({ error: 'Failed to get agent status' });
+        res.json(status);
+      } catch (error) {
+        console.error('Failed to get agent status:', error);
+        res.status(500).json({ error: 'Failed to get agent status' });
+      }
     }
-  });
+  );
 
   // Agent evaluation handlers
   const getAgentEvaluationsHandler = async (req: Request, res: Response) => {
@@ -1599,223 +1501,153 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
   };
 
   // Execute one-shot command handler with streaming
-  const initializeSessionHandler = createTypedHandler<'/agents/{agentId}/sessions/init', 'post'>(async (req, res) => {
-    try {
-      const { agentId } = req.params;
-      const { provider, model, context } = req.body ?? {};
-
-      let sessionContext: string | null = null;
-      if (context !== undefined && context !== null) {
-        if (typeof context !== 'string') {
-          return res.status(400).json({ error: 'context must be a string' });
-        }
-        const trimmed = context.trim();
-        sessionContext = trimmed.length > 0 ? trimmed : null;
-      }
-
-      // Load agent config to determine provider and model
-      let agentConfig: any = null;
-      let agentVersion: number | null = null;
+  const initializeSessionHandler = createTypedHandler<'/agents/{agentId}/sessions/init', 'post'>(
+    async (req, res) => {
       try {
-        agentConfig = await agentManagementService.getAgent(agentId);
-        agentVersion = agentConfig?.version ?? null;
-      } catch (versionError) {
-        console.warn(
-          `⚠️ [AgentRouter] Failed to resolve agent version for ${agentId}:`,
-          versionError
-        );
-      }
+        const { agentId } = req.params;
+        const { provider, model, context } = req.body ?? {};
 
-      // Determine provider: agent config > system settings > error
-      let normalizedProvider: Provider;
-      if (provider) {
-        normalizedProvider = normalizeProvider(provider) as Provider;
-      } else if (agentConfig?.providerSettings?.chatProvider) {
-        normalizedProvider = normalizeProvider(agentConfig.providerSettings.chatProvider) as Provider;
-      } else {
-        // Try system settings
+        let sessionContext: string | null = null;
+        if (context !== undefined && context !== null) {
+          if (typeof context !== 'string') {
+            return res.status(400).json({ error: 'context must be a string' });
+          }
+          const trimmed = context.trim();
+          sessionContext = trimmed.length > 0 ? trimmed : null;
+        }
+
+        // Load agent config to determine provider and model
+        let agentConfig: any = null;
+        let agentVersion: number | null = null;
         try {
-          const systemSettings = await systemSettingsService.getSettings();
-          const systemProvider = systemSettings.providerSettings?.chatProvider;
-          if (systemProvider) {
-            normalizedProvider = normalizeProvider(systemProvider) as Provider;
-          } else {
+          agentConfig = await agentManagementService.getAgent(agentId);
+          agentVersion = agentConfig?.version ?? null;
+        } catch (versionError) {
+          console.warn(
+            `⚠️ [AgentRouter] Failed to resolve agent version for ${agentId}:`,
+            versionError
+          );
+        }
+
+        // Determine provider: agent config > system settings > error
+        let normalizedProvider: Provider;
+        if (provider) {
+          normalizedProvider = normalizeProvider(provider) as Provider;
+        } else if (agentConfig?.providerSettings?.chatProvider) {
+          normalizedProvider = normalizeProvider(
+            agentConfig.providerSettings.chatProvider
+          ) as Provider;
+        } else {
+          // Try system settings
+          try {
+            const systemSettings = await systemSettingsService.getSettings();
+            const systemProvider = systemSettings.providerSettings?.chatProvider;
+            if (systemProvider) {
+              normalizedProvider = normalizeProvider(systemProvider) as Provider;
+            } else {
+              return res.status(400).json({
+                error:
+                  'No provider configured. Please configure a provider in agent settings or system settings.',
+              });
+            }
+          } catch {
             return res.status(400).json({
-              error: 'No provider configured. Please configure a provider in agent settings or system settings.'
+              error:
+                'No provider configured. Please configure a provider in agent settings or system settings.',
             });
           }
-        } catch {
-          return res.status(400).json({
-            error: 'No provider configured. Please configure a provider in agent settings or system settings.'
-          });
         }
-      }
 
-      // Determine model: agent config > system settings > null
-      let normalizedModel: string | null = null;
-      if (model && model.trim()) {
-        normalizedModel = model.trim();
-      } else if (agentConfig?.providerSettings?.chatModel) {
-        normalizedModel = agentConfig.providerSettings.chatModel;
-      } else {
-        // Try system settings
+        // Determine model: agent config > system settings > null
+        let normalizedModel: string | null = null;
+        if (model && model.trim()) {
+          normalizedModel = model.trim();
+        } else if (agentConfig?.providerSettings?.chatModel) {
+          normalizedModel = agentConfig.providerSettings.chatModel;
+        } else {
+          // Try system settings
+          try {
+            const systemSettings = await systemSettingsService.getSettings();
+            normalizedModel = systemSettings.providerSettings?.chatModel ?? null;
+          } catch {
+            normalizedModel = null;
+          }
+        }
+
+        let warmRecord: any = null;
         try {
-          const systemSettings = await systemSettingsService.getSettings();
-          normalizedModel = systemSettings.providerSettings?.chatModel ?? null;
-        } catch {
-          normalizedModel = null;
+          warmRecord = await warmSessionManager.reserveWarmSession(
+            agentId,
+            normalizedProvider,
+            normalizedModel,
+            agentVersion,
+            sessionContext
+          );
+        } catch (warmError) {
+          console.warn(
+            '⚠️ [AgentRouter] Warm session reservation failed, falling back to cold start:',
+            warmError
+          );
         }
-      }
 
-      let warmRecord: any = null;
-      try {
-        warmRecord = await warmSessionManager.reserveWarmSession(
+        if (warmRecord) {
+          if (warmRecord.agentVersion !== undefined) {
+            agentVersion = warmRecord.agentVersion ?? null;
+          }
+          res.json({
+            success: true,
+            sessionId: warmRecord.sessionId,
+            provider: warmRecord.lastProvider ?? normalizedProvider,
+            model: warmRecord.lastModel ?? normalizedModel,
+            agentVersion,
+          });
+          return;
+        }
+
+        const sessionId = crypto.randomUUID();
+        const sessionPath = storageManager.getFullFilePath([
+          'agents',
           agentId,
-          normalizedProvider,
-          normalizedModel,
-          agentVersion,
-          sessionContext
-        );
-      } catch (warmError) {
-        console.warn(
-          '⚠️ [AgentRouter] Warm session reservation failed, falling back to cold start:',
-          warmError
-        );
-      }
+          'sessions',
+          sessionId,
+        ]);
+        await fs.mkdir(sessionPath, { recursive: true });
 
-      if (warmRecord) {
-        if (warmRecord.agentVersion !== undefined) {
-          agentVersion = warmRecord.agentVersion ?? null;
-        }
+        const sessionConfigPath = path.join(sessionPath, 'session-config.json');
+        const now = new Date().toISOString();
+        const sessionConfig = {
+          providerSettings: {
+            chatProvider: normalizedProvider,
+            chatModel: normalizedModel,
+            visionProvider: normalizedProvider,
+            visionModel: normalizedModel,
+          },
+          createdAt: now,
+          updatedAt: now,
+          context: sessionContext,
+        };
+
+        await fs.writeFile(sessionConfigPath, JSON.stringify(sessionConfig, null, 2), 'utf-8');
+
         res.json({
           success: true,
-          sessionId: warmRecord.sessionId,
-          provider: warmRecord.lastProvider ?? normalizedProvider,
-          model: warmRecord.lastModel ?? normalizedModel,
-          agentVersion,
+          sessionId,
+          provider: normalizedProvider,
+          model: normalizedModel,
         });
-        return;
+      } catch (error) {
+        console.error('❌ [AgentRouter] Failed to initialize session:', error);
+        res.status(500).json({
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to initialize session',
+        });
       }
-
-      const sessionId = crypto.randomUUID();
-      const sessionPath = storageManager.getFullFilePath([
-        'agents',
-        agentId,
-        'sessions',
-        sessionId,
-      ]);
-      await fs.mkdir(sessionPath, { recursive: true });
-
-      const sessionConfigPath = path.join(sessionPath, 'session-config.json');
-      const now = new Date().toISOString();
-      const sessionConfig = {
-        providerSettings: {
-          chatProvider: normalizedProvider,
-          chatModel: normalizedModel,
-          visionProvider: normalizedProvider,
-          visionModel: normalizedModel,
-        },
-        createdAt: now,
-        updatedAt: now,
-        context: sessionContext,
-      };
-
-      await fs.writeFile(sessionConfigPath, JSON.stringify(sessionConfig, null, 2), 'utf-8');
-
-      res.json({
-        success: true,
-        sessionId,
-        provider: normalizedProvider,
-        model: normalizedModel,
-      });
-    } catch (error) {
-      console.error('❌ [AgentRouter] Failed to initialize session:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to initialize session',
-      });
     }
-  });
+  );
 
-  const publishLocalAgentHandler = async (req: Request, res: Response) => {
-    const { agentId } = req.params;
-    try {
-      if (!agentId) {
-        return res.status(400).json({ success: false, error: 'Agent ID is required.' });
-      }
-      const result = await agentSyncService.uploadAgent(agentId);
-      res.json({ success: true, ...result });
-    } catch (error) {
-      console.error('❌ [AgentRouter] Failed to publish agent archive:', error);
-      const message =
-        error instanceof Error
-          ? error.message
-          : 'Failed to publish agent archive. Please try again.';
-      res.status(400).json({ success: false, error: message });
-    }
-  };
-
-  const unpublishLocalAgentHandler = async (req: Request, res: Response) => {
-    const { agentId } = req.params;
-    const { publicAgentId } = (req.body ?? {}) as { publicAgentId?: string };
-    try {
-      if (!agentId) {
-        return res.status(400).json({ success: false, error: 'Agent ID is required.' });
-      }
-      if (!publicAgentId) {
-        return res.status(400).json({ success: false, error: 'Public agent ID is required.' });
-      }
-      await agentSyncService.deletePublishedAgent(publicAgentId);
-      res.json({ success: true });
-    } catch (error) {
-      console.error('❌ [AgentRouter] Failed to unpublish agent archive:', error);
-      const message =
-        error instanceof Error
-          ? error.message
-          : 'Failed to unpublish agent archive. Please try again.';
-      res.status(400).json({ success: false, error: message });
-    }
-  };
-
-  const importPublishedAgentHandler = async (req: Request, res: Response) => {
-    const { url, ownerId, agentId } = (req.body ?? {}) as {
-      url?: string;
-      ownerId?: string;
-      agentId?: string;
-    };
-    try {
-      const agents = await agentSyncService.downloadAgent({ url, ownerId, agentId });
-      res.json({ success: true, agents });
-    } catch (error) {
-      console.error('❌ [AgentRouter] Failed to import agent from public API:', error);
-      const message =
-        error instanceof Error
-          ? error.message
-          : 'Failed to import agent archive. Please try again.';
-      res.status(400).json({ success: false, error: message });
-    }
-  };
-
-  const previewPublishedAgentHandler = async (req: Request, res: Response) => {
-    const { url, ownerId, agentId } = (req.body ?? {}) as {
-      url?: string;
-      ownerId?: string;
-      agentId?: string;
-    };
-    try {
-      const { agents, profiles } = await agentSyncService.previewAgent({ url, ownerId, agentId });
-      res.json({ success: true, agents, profiles });
-    } catch (error) {
-      console.error('❌ [AgentRouter] Failed to preview agent from public API:', error);
-      const message =
-        error instanceof Error
-          ? error.message
-          : 'Failed to preview agent archive. Please try again.';
-      res.status(400).json({ success: false, error: message });
-    }
-  };
-
-  // No dynamic agent management needed
+  // Agent import/preview handlers - migrated to tools:
+  // - p1_system_import_agent
+  // - p1_system_preview_agent
 
   // Register all routes
   baseRouter.registerRoutes([
@@ -1830,16 +1662,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       handler: getAllAgentStatusesHandler,
     },
     {
-      path: '/import',
-      method: 'POST',
-      handler: importPublishedAgentHandler,
-    },
-    {
-      path: '/preview',
-      method: 'POST',
-      handler: previewPublishedAgentHandler,
-    },
-    {
       path: '/',
       method: 'POST',
       handler: createAgentHandler,
@@ -1848,11 +1670,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       path: '/:agentId',
       method: 'GET',
       handler: getAgentHandler,
-    },
-    {
-      path: '/:agentId',
-      method: 'DELETE',
-      handler: deleteAgentHandler,
     },
     {
       path: '/:agentId',
@@ -1873,16 +1690,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       path: '/:agentId/memories',
       method: 'DELETE',
       handler: deleteAgentMemoriesHandler,
-    },
-    {
-      path: '/:agentId/publish/local',
-      method: 'POST',
-      handler: publishLocalAgentHandler,
-    },
-    {
-      path: '/:agentId/publish/local',
-      method: 'DELETE',
-      handler: unpublishLocalAgentHandler,
     },
     {
       path: '/:agentId/tools/execute',
@@ -1978,21 +1785,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       path: '/:agentId/api-keys/:keyId',
       method: 'DELETE',
       handler: deleteApiKeyHandler,
-    },
-    {
-      path: '/:agentId/versions',
-      method: 'GET',
-      handler: getVersionHistoryHandler,
-    },
-    {
-      path: '/:agentId/versions/:versionId',
-      method: 'GET',
-      handler: getVersionHandler,
-    },
-    {
-      path: '/:agentId/compare/:fromVersion/:toVersion',
-      method: 'GET',
-      handler: compareVersionsHandler,
     },
     {
       path: '/:agentId/status',

@@ -1,0 +1,530 @@
+# Remote Access User Chat API
+# Routes: /remote-access/user/*
+# These routes are exposed for authenticated user chat with two-factor authentication
+#
+# SECURITY: Agent ID Resolution
+# User chat routes are the ONLY routes that accept agentId as a query parameter.
+# This is because user chat is accessed via app.aglit.ai (not agent subdomains)
+# and requires the user to specify which agent they want to interact with.
+#
+# For subdomain access (hash.aglit.ai, *.trycloudflare.com), the subdomain
+# ALWAYS takes precedence over any query parameter to prevent injection attacks.
+#
+# IMPORTANT: This file uses UserChat* schemas (UserChatInitInput, UserChatAuthInput, etc.)
+# which are SEPARATE from PublicChat* schemas. DO NOT use shared schemas like
+# InitSessionRequest - use UserChatInitInput instead to maintain security isolation.
+
+/remote-access/user/api/chats/auth:
+  post:
+    operationId: userChatVerifyTwoFactor
+    summary: Verify two-factor authentication code
+    description: |
+      Verifies a 2FA code for the given challenge and creates a secure session.
+      Requires encryption and signing public keys for secure communication.
+    tags: [Remote Access - User Chat]
+    parameters:
+      - name: agentId
+        in: query
+        required: true
+        schema:
+          type: string
+        description: Agent identifier (user chat routes only)
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/UserChatTwoFactorVerifyRequest'
+    responses:
+      '200':
+        description: Two-factor verification result
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserChatAuthResponse'
+      '400':
+        description: Missing required fields
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserChatAuthResponse'
+      '401':
+        description: Invalid credentials or 2FA not configured
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserChatAuthResponse'
+      '500':
+        description: Verification failed
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserChatAuthResponse'
+
+  get:
+    operationId: userChatValidateSession
+    summary: Validate user chat session or initiate 2FA
+    description: |
+      Checks if the current session is valid. If not, initiates a two-factor
+      challenge flow. Returns challenge details for unauthenticated users.
+    tags: [Remote Access - User Chat]
+    parameters:
+      - name: agentId
+        in: query
+        required: true
+        schema:
+          type: string
+        description: Agent identifier (user chat routes only)
+      - name: resetChallenge
+        in: query
+        description: Force a new 2FA challenge even if one exists
+        schema:
+          type: boolean
+          default: false
+    responses:
+      '200':
+        description: Session status and/or challenge info
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserChatAuthResponse'
+      '401':
+        description: Two-factor authentication required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserChatAuthResponse'
+      '500':
+        description: Validation failed
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserChatAuthResponse'
+
+/remote-access/user/api/chats/init:
+  post:
+    operationId: userChatInitSession
+    summary: Initialize a new user chat session
+    description: |
+      Creates a new chat session. Requires valid two-factor authenticated session.
+      Proxies to the main server's session initialization endpoint.
+      SECURITY: agentId query parameter is REQUIRED for user chat routes.
+    tags: [Remote Access - User Chat]
+    parameters:
+      - name: agentId
+        in: query
+        required: true
+        schema:
+          type: string
+        description: Agent identifier (user chat routes only)
+    requestBody:
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/UserChatInitInput'
+    security:
+      - TwoFactorSession: []
+    responses:
+      '200':
+        description: Session initialized successfully
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserChatInitResponse'
+      '400':
+        description: Agent ID required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+      '401':
+        description: Two-factor authentication required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserChatAuthResponse'
+      '500':
+        description: Session initialization failed
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+
+/remote-access/user/api/chats:
+  get:
+    operationId: userChatListSessions
+    summary: List user chat sessions
+    description: |
+      Returns conversation summaries for the authenticated user's agent.
+      Requires valid two-factor authenticated session.
+    tags: [Remote Access - User Chat]
+    parameters:
+      - name: agentId
+        in: query
+        required: true
+        schema:
+          type: string
+        description: Agent identifier (user chat routes only)
+      - name: limit
+        in: query
+        description: Maximum number of sessions to return
+        schema:
+          type: integer
+          default: 50
+          minimum: 1
+          maximum: 200
+    security:
+      - TwoFactorSession: []
+    responses:
+      '200':
+        description: List of conversation summaries
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success, summaries, totalCount]
+              properties:
+                success:
+                  type: boolean
+                summaries:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/RemoteConversationSummary'
+                totalCount:
+                  type: integer
+                lastScanTime:
+                  type: string
+                  format: date-time
+      '400':
+        description: Agent context required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+      '401':
+        description: Two-factor authentication required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserChatAuthResponse'
+      '500':
+        description: Failed to list sessions
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+
+/remote-access/user/api/chats/search:
+  get:
+    operationId: userChatSearchSessions
+    summary: Search user chat sessions
+    description: |
+      Full-text search across conversation history for the authenticated user's agent.
+    tags: [Remote Access - User Chat]
+    parameters:
+      - name: agentId
+        in: query
+        required: true
+        schema:
+          type: string
+        description: Agent identifier (user chat routes only)
+      - name: q
+        in: query
+        required: true
+        description: Search query string
+        schema:
+          type: string
+          minLength: 1
+      - name: limit
+        in: query
+        description: Maximum number of results
+        schema:
+          type: integer
+          default: 20
+          minimum: 1
+          maximum: 100
+    security:
+      - TwoFactorSession: []
+    responses:
+      '200':
+        description: Search results
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success, results, query, total]
+              properties:
+                success:
+                  type: boolean
+                results:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/SearchResult'
+                query:
+                  type: string
+                total:
+                  type: integer
+      '400':
+        description: Search query required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+      '401':
+        description: Two-factor authentication required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserChatAuthResponse'
+      '500':
+        description: Search failed
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+
+/remote-access/user/api/chats/active/stream:
+  get:
+    operationId: userChatStreamActiveSessions
+    summary: Subscribe to active sessions updates (SSE)
+    description: |
+      Server-sent events stream for real-time active session updates.
+      Broadcasts session state changes and history refresh notifications.
+    tags: [Remote Access - User Chat]
+    parameters:
+      - name: agentId
+        in: query
+        schema:
+          type: string
+        description: Optional agent filter (user chat routes only)
+    security:
+      - TwoFactorSession: []
+    responses:
+      '200':
+        description: SSE event stream
+        content:
+          text/event-stream:
+            schema:
+              type: string
+    x-aglit-streaming: true
+
+/remote-access/user/api/chats/{sessionId}:
+  get:
+    operationId: userChatGetSession
+    summary: Get user chat session history
+    description: |
+      Retrieves the full conversation history for a specific session.
+    tags: [Remote Access - User Chat]
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - name: agentId
+        in: query
+        required: true
+        schema:
+          type: string
+        description: Agent identifier (user chat routes only)
+    security:
+      - TwoFactorSession: []
+    responses:
+      '200':
+        description: Session conversation
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success, conversation]
+              properties:
+                success:
+                  type: boolean
+                conversation:
+                  $ref: '#/components/schemas/Conversation'
+      '400':
+        description: Session ID required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+      '401':
+        description: Two-factor authentication required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserChatAuthResponse'
+      '500':
+        description: Failed to fetch session
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+
+/remote-access/user/api/chats/{sessionId}/stop:
+  post:
+    operationId: userChatStopSession
+    summary: Stop a running user chat session
+    description: |
+      Terminates a running chat session by sending SIGTERM to the provider process.
+    tags: [Remote Access - User Chat]
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - name: agentId
+        in: query
+        required: true
+        schema:
+          type: string
+        description: Agent identifier (user chat routes only)
+    security:
+      - TwoFactorSession: []
+    responses:
+      '200':
+        description: Stop result
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success]
+              properties:
+                success:
+                  type: boolean
+      '400':
+        description: Session ID required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+      '401':
+        description: Two-factor authentication required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserChatAuthResponse'
+
+/remote-access/user/api/chats/{sessionId}/queue:
+  get:
+    operationId: userChatGetSessionQueue
+    summary: Get queued work for a session
+    description: |
+      Returns any queued pending work for the session.
+      Currently returns an empty queue - placeholder for future functionality.
+    tags: [Remote Access - User Chat]
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - name: agentId
+        in: query
+        required: true
+        schema:
+          type: string
+        description: Agent identifier (user chat routes only)
+    security:
+      - TwoFactorSession: []
+    responses:
+      '200':
+        description: Queue status
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success, queued, pendingCount]
+              properties:
+                success:
+                  type: boolean
+                queued:
+                  type: array
+                  items:
+                    type: object
+                pendingCount:
+                  type: integer
+      '400':
+        description: Session ID required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+      '401':
+        description: Two-factor authentication required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserChatAuthResponse'
+
+/remote-access/user/api/chats/{sessionId}/events/stream:
+  get:
+    operationId: userChatStreamSessionEvents
+    summary: Subscribe to session events (SSE)
+    description: |
+      Server-sent events stream for real-time session event updates.
+      Proxies to the main server's event stream with optional encryption.
+    tags: [Remote Access - User Chat]
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - name: agentId
+        in: query
+        required: true
+        schema:
+          type: string
+        description: Agent identifier (user chat routes only)
+    security:
+      - TwoFactorSession: []
+    responses:
+      '200':
+        description: SSE event stream
+        content:
+          text/event-stream:
+            schema:
+              type: string
+      '400':
+        description: Session ID required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+      '401':
+        description: Two-factor authentication required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserChatAuthResponse'
+      '502':
+        description: Failed to connect to upstream server
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+    x-aglit-streaming: true
+
+/remote-access/user/api/agents:
+  get:
+    operationId: userChatListAgents
+    summary: List available agents
+    description: |
+      Returns all agents accessible to the authenticated user with their
+      remote access configuration.
+    tags: [Remote Access - User Chat]
+    security:
+      - TwoFactorSession: []
+    responses:
+      '200':
+        description: List of agents
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success, agents]
+              properties:
+                success:
+                  type: boolean
+                agents:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/RemoteAgentSummary'
+      '401':
+        description: Two-factor authentication required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserChatAuthResponse'
+      '500':
+        description: Failed to load agents
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'

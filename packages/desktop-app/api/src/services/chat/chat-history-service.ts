@@ -245,6 +245,31 @@ export class ChatHistoryService {
       includeToolExecutions: true,
     });
 
+    // For direct session lookups, return an empty conversation if the session exists but has no data yet
+    // This handles newly created sessions that haven't received any messages
+    if (!conversation && fs.existsSync(sessionPath)) {
+      const agentName = await this.loadAgentName(sessionPath, agentId);
+      const extractedInfo = await this.extractLLMInfo(sessionPath);
+      return {
+        id: sessionId,
+        agentId,
+        agentName,
+        sessionPath,
+        startTime: metadata.createdAt,
+        lastActivity: metadata.lastActivity,
+        title: `Session ${sessionId.split('-').pop()}`,
+        messages: [],
+        toolExecutions: [],
+        pausedAction: null,
+        sessionContext: {
+          totalToolCalls: 0,
+          hasError: false,
+          providerSettings: extractedInfo.providerSettings,
+          hasPendingApproval: false,
+        },
+      };
+    }
+
     return conversation;
   }
 
@@ -279,6 +304,10 @@ export class ChatHistoryService {
       }
 
       const sessionDirs = fs.readdirSync(sessionsPath).filter(name => {
+        // Skip "hidden" session - used for UI tool executions that shouldn't appear in recents
+        if (name === 'hidden') {
+          return false;
+        }
         const sessionPath = path.join(sessionsPath, name);
         return fs.statSync(sessionPath).isDirectory();
       });
@@ -391,8 +420,13 @@ export class ChatHistoryService {
 
     // Extract provider/model/agentVersion early so we can use it for external MCP session detection
     const extractedInfo = await this.extractLLMInfo(sessionPath);
-    const { providerSettings, agentVersion, profiles, title: titleOverride, autoApproveTools } =
-      extractedInfo;
+    const {
+      providerSettings,
+      agentVersion,
+      profiles,
+      title: titleOverride,
+      autoApproveTools,
+    } = extractedInfo;
 
     // Always load messages for title generation, even if not requested
     const allMessages = await this.loadConversationMessages(sessionPath, []);
@@ -514,7 +548,9 @@ ${toolsList}
       providerSettings
     );
     const baseTitle =
-      titleOverride && titleOverride.trim().length > 0 ? titleOverride.trim() : generatedTitle.title;
+      titleOverride && titleOverride.trim().length > 0
+        ? titleOverride.trim()
+        : generatedTitle.title;
     const title =
       stripPastedTags(baseTitle).trim() ||
       generatedTitle.title ||
@@ -558,7 +594,10 @@ ${toolsList}
         Object.keys(liveStreamSnapshots).length > 0 ? liveStreamSnapshots : undefined,
     };
 
-    if (finalizationMetadata.followUpSuggestions && finalizationMetadata.followUpSuggestions.length > 0) {
+    if (
+      finalizationMetadata.followUpSuggestions &&
+      finalizationMetadata.followUpSuggestions.length > 0
+    ) {
       conversation.followUpSuggestions = finalizationMetadata.followUpSuggestions;
     }
 
@@ -951,9 +990,10 @@ ${toolsList}
     return messages;
   }
 
-  private extractFinalizationMetadata(
-    messages: SessionMessage[]
-  ): { followUpSuggestions?: string[]; bugs?: SessionBugReport[] } {
+  private extractFinalizationMetadata(messages: SessionMessage[]): {
+    followUpSuggestions?: string[];
+    bugs?: SessionBugReport[];
+  } {
     let followUpSuggestions: string[] | undefined;
     let bugs: SessionBugReport[] | undefined;
 
@@ -1191,7 +1231,7 @@ ${toolsList}
         ? sessionConfig.providerSettings.visionProvider.trim()
         : undefined;
     const visionProvider = rawVisionProvider
-      ? normalizeProviderInput(rawVisionProvider) ?? undefined
+      ? (normalizeProviderInput(rawVisionProvider) ?? undefined)
       : undefined;
     const visionModel =
       typeof sessionConfig?.providerSettings?.visionModel === 'string' &&
@@ -1248,7 +1288,8 @@ ${toolsList}
           try {
             const entry: ConversationLogEntry = JSON.parse(line);
             if (entry.metadata?.provider || entry.metadata?.model) {
-              const normalizedProvider = normalizeProviderInput(entry.metadata.provider || null) || undefined;
+              const normalizedProvider =
+                normalizeProviderInput(entry.metadata.provider || null) || undefined;
               return {
                 providerSettings: {
                   chatProvider: normalizedProvider,

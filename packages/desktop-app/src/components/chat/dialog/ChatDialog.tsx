@@ -30,6 +30,7 @@ import {
 } from '@aglit-ai/types';
 import { Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
+import { systemTools } from '../../../generated/tool-client';
 import api from '../../../hooks/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
@@ -226,7 +227,7 @@ const TOOL_PREVIEW_BLACKLIST = new Set<string>([
   'p1_desktop_list_terminals',
   'p1_desktop_open',
   'p1_browser_navigate',
-  'p1_browser-debugger_navigate',
+  'p1_browser_navigate_with_debugger',
   'p1_browser_navigate_with_network_logs',
   'p1_terminal_open_terminal',
 ]);
@@ -1508,13 +1509,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // Fetch browser profile
       if (sessionProfileIds.browserProfileId) {
         try {
-          const response = await api.call({
-            method: 'GET',
-            path: '/browser-profiles/:profileId',
-            params: { profileId: sessionProfileIds.browserProfileId },
-          });
-          const profile = (response as any)?.profile;
-          if (profile) {
+          const result = await systemTools.getBrowserProfile(
+            { profileId: sessionProfileIds.browserProfileId },
+            'Fetching browser profile for session'
+          );
+          const profile = result.data?.profile as any;
+          if (result.success && profile) {
             newProfiles.browserProfile = {
               id: profile.id,
               name: profile.name,
@@ -1530,13 +1530,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // Fetch terminal profile
       if (sessionProfileIds.terminalProfileId) {
         try {
-          const response = await api.call({
-            method: 'GET',
-            path: '/terminals/profiles/:profileId',
-            params: { profileId: sessionProfileIds.terminalProfileId },
-          });
-          const profile = (response as any)?.profile;
-          if (profile) {
+          const result = await systemTools.getTerminalProfile(
+            { profileId: sessionProfileIds.terminalProfileId },
+            'Fetching terminal profile for session'
+          );
+          const profile = result.data?.profile as any;
+          if (result.success && profile) {
             newProfiles.terminalProfile = {
               id: profile.id,
               name: profile.name,
@@ -1554,13 +1553,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // Fetch desktop app profile
       if (sessionProfileIds.desktopAppProfileId) {
         try {
-          const response = await api.call({
-            method: 'GET',
-            path: '/desktop-app-profiles/:profileId',
-            params: { profileId: sessionProfileIds.desktopAppProfileId },
-          });
-          const profile = (response as any)?.profile;
-          if (profile) {
+          const result = await systemTools.getDesktopAppProfile(
+            { profileId: sessionProfileIds.desktopAppProfileId },
+            'Fetching desktop app profile for session'
+          );
+          const profile = result.data?.profile as any;
+          if (result.success && profile) {
             newProfiles.desktopAppProfile = {
               id: profile.id,
               name: profile.name,
@@ -2334,27 +2332,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
 
       try {
-        await api.call({
-          method: 'POST',
-          path: `/agents/${encodeURIComponent(targetAgentId)}/tools/execute`,
-          body: {
-            jsonrpc: '2.0',
-            id: `cancel_todo-${Date.now()}`,
-            params: {
-              name: 'p1_system_mark_todo_done',
-              arguments: {
-                todoId,
-                reasonCannotBeDone: 'Cancelled by user',
-                __userInitiated: true,
-              },
-            },
-            _meta: {
-              sessionId: targetSessionId,
-              source: 'user',
-              hiddenFromConversation: true,
-            },
-          },
-        });
+        const result = await systemTools.markTodoDone(
+          { todoId, reasonCannotBeDone: 'Cancelled by user' },
+          'User cancelled todo item',
+          {
+            agentId: targetAgentId,
+            sessionId: targetSessionId,
+            source: 'user',
+            hiddenFromConversation: true,
+            userInitiated: true,
+          }
+        );
+        if (!result.success) {
+          throw new Error(result.error || 'Failed to cancel todo');
+        }
       } catch (error) {
         console.error('[ChatDialog] Failed to cancel todo:', error);
         showError('Failed to cancel task. Please try again.');
@@ -2406,44 +2397,44 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           console.warn(`⚠️ Failed to cancel session ${targetSessionId}:`, error);
         });
 
-      // Close browser, terminal, and desktop app resources for this session via profile APIs
+      // Close browser, terminal, and desktop app resources for this session via profile tools
       const closeTasks: Promise<unknown>[] = [];
 
       // Close browser resources for this session
-      closeTasks.push(
-        api
-          .call({
-            method: 'DELETE',
-            path: `/browser-profiles/sessions/${encodeURIComponent(targetSessionId)}/resources`,
-          })
-          .catch(error => {
+      if (sessionProfileIds.browserProfileId) {
+        closeTasks.push(
+          systemTools.closeBrowserProfileResources(
+            { profileId: sessionProfileIds.browserProfileId, sessionId: targetSessionId },
+            'Closing browser resources for session'
+          ).catch(error => {
             console.warn('⚠️ Failed to close browser resources:', error);
           })
-      );
+        );
+      }
 
       // Close terminal resources for this session
-      closeTasks.push(
-        api
-          .call({
-            method: 'DELETE',
-            path: `/terminals/profiles/sessions/${encodeURIComponent(targetSessionId)}/resources`,
-          })
-          .catch(error => {
+      if (sessionProfileIds.terminalProfileId) {
+        closeTasks.push(
+          systemTools.closeTerminalProfileResources(
+            { profileId: sessionProfileIds.terminalProfileId, sessionId: targetSessionId },
+            'Closing terminal resources for session'
+          ).catch(error => {
             console.warn('⚠️ Failed to close terminal resources:', error);
           })
-      );
+        );
+      }
 
       // Close desktop app resources for this session
-      closeTasks.push(
-        api
-          .call({
-            method: 'DELETE',
-            path: `/desktop-app-profiles/sessions/${encodeURIComponent(targetSessionId)}/resources`,
-          })
-          .catch(error => {
+      if (sessionProfileIds.desktopAppProfileId) {
+        closeTasks.push(
+          systemTools.closeDesktopAppProfileResources(
+            { profileId: sessionProfileIds.desktopAppProfileId },
+            'Closing desktop app resources for session'
+          ).catch(error => {
             console.warn('⚠️ Failed to close desktop app resources:', error);
           })
-      );
+        );
+      }
 
       await Promise.all(closeTasks);
     } catch (error) {
@@ -2459,6 +2450,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     agent?.id,
     agentId,
     sessionId,
+    sessionProfileIds,
     showError,
   ]);
 

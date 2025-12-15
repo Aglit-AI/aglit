@@ -92,13 +92,12 @@ export function useActiveSessionsStream(
     abortControllerRef.current = controller;
 
     try {
-      const url = `${API_BASE_URL}/chats/active/stream`;
+      const url = `${API_BASE_URL}/chats/active/stream?agentId=${encodeURIComponent(agentId)}`;
       const response = await fetch(url, {
         signal: controller.signal,
         credentials: 'include',
         headers: {
           Accept: 'text/event-stream',
-          'x-aglit-agent-id': agentId,
         },
       });
 

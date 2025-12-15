@@ -10,8 +10,6 @@ Each YAML file defines schemas for tools from a specific provider:
 |------|----------|-------------|
 | `terminal.yaml` | p1_terminal | Terminal session tools |
 | `browser.yaml` | p1_browser | Browser automation tools |
-| `browser-debugger.yaml` | p1_browser-debugger | Chrome DevTools Protocol tools |
-| `code-debugger.yaml` | p1_code-debugger | Node.js V8 Inspector tools |
 | `desktop.yaml` | p1_desktop | Desktop automation tools |
 | `file.yaml` | p1_file | File operation tools |
 | `system.yaml` | p1_system | System-level tools |

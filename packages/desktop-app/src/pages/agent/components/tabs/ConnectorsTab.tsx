@@ -18,30 +18,17 @@ import { CliConnectorSection } from './connectors/CliConnectorSection';
 import { RemoteConnectorSection } from './connectors/RemoteConnectorSection';
 import { StdIoConnectorSection } from './connectors/StdIoConnectorSection';
 
+type MCPProvider = 'mcp' | 'stdio';
+
 type ConnectorProvider =
   | 'claude-code'
   | 'claude-desktop'
   | 'claude-web'
-  | 'mcp'
-  | 'stdio'
   | 'chatgpt'
   | 'codex'
   | 'gemini-code'
   | 'gemini-web'
   | 'qwen-code';
-
-const providerAccessPlan: Record<ConnectorProvider, 'free' | 'subscription'> = {
-  'gemini-code': 'free',
-  'gemini-web': 'subscription',
-  'claude-code': 'free',
-  'claude-desktop': 'subscription',
-  'claude-web': 'subscription',
-  codex: 'free',
-  'qwen-code': 'free',
-  chatgpt: 'subscription',
-  mcp: 'free',
-  stdio: 'free',
-};
 
 interface ConnectorsTabProps {
   item: AgentConfig;
@@ -65,7 +52,8 @@ interface InstallationInfoResponse {
 
 export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: ConnectorsTabProps) {
   // Provider state
-  const [activeProvider, setActiveProvider] = useState<ConnectorProvider>('mcp');
+  const [activeMCPProvider, setActiveMCPProvider] = useState<MCPProvider>('mcp');
+  const [activeConnectorProvider, setActiveConnectorProvider] = useState<ConnectorProvider>('gemini-code');
 
   // Provider config states
   type ConfigStatus = 'idle' | 'configuring' | 'success' | 'error';
@@ -437,44 +425,8 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
     }
   }, [agent?.id, refreshAgents]);
 
-  const getProviderIcon = (provider: ConnectorProvider) => {
+  const getMCPProviderIcon = (provider: MCPProvider) => {
     switch (provider) {
-      case 'claude-web':
-      case 'claude-desktop':
-      case 'claude-code':
-        return (
-          <img
-            src={getAssetPath('claude.png')}
-            alt={getProviderLabel(provider)}
-            className="w-5 h-5 rounded"
-          />
-        );
-      case 'chatgpt':
-      case 'codex':
-        return (
-          <img
-            src={getAssetPath('chat-gpt.png')}
-            alt={getProviderLabel(provider)}
-            className="w-5 h-5 rounded"
-          />
-        );
-      case 'gemini-code':
-      case 'gemini-web':
-        return (
-          <img
-            src={getAssetPath('google.png')}
-            alt={getProviderLabel(provider)}
-            className="w-5 h-5 rounded"
-          />
-        );
-      case 'qwen-code':
-        return (
-          <img
-            src={getAssetPath('qwen.png')}
-            alt={getProviderLabel(provider)}
-            className="w-5 h-5 rounded"
-          />
-        );
       case 'mcp':
         return (
           <Server className="w-5 h-5 text-neutral-500 dark:text-neutral-300" aria-hidden="true" />
@@ -486,7 +438,57 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
     }
   };
 
-  const getProviderLabel = (provider: ConnectorProvider) => {
+  const getMCPProviderLabel = (provider: MCPProvider) => {
+    switch (provider) {
+      case 'mcp':
+        return 'URL';
+      case 'stdio':
+        return 'StdIO';
+    }
+  };
+
+  const getConnectorIcon = (provider: ConnectorProvider) => {
+    switch (provider) {
+      case 'claude-web':
+      case 'claude-desktop':
+      case 'claude-code':
+        return (
+          <img
+            src={getAssetPath('claude.png')}
+            alt={getConnectorLabel(provider)}
+            className="w-5 h-5 rounded"
+          />
+        );
+      case 'chatgpt':
+      case 'codex':
+        return (
+          <img
+            src={getAssetPath('chat-gpt.png')}
+            alt={getConnectorLabel(provider)}
+            className="w-5 h-5 rounded"
+          />
+        );
+      case 'gemini-code':
+      case 'gemini-web':
+        return (
+          <img
+            src={getAssetPath('google.png')}
+            alt={getConnectorLabel(provider)}
+            className="w-5 h-5 rounded"
+          />
+        );
+      case 'qwen-code':
+        return (
+          <img
+            src={getAssetPath('qwen.png')}
+            alt={getConnectorLabel(provider)}
+            className="w-5 h-5 rounded"
+          />
+        );
+    }
+  };
+
+  const getConnectorLabel = (provider: ConnectorProvider) => {
     switch (provider) {
       case 'claude-web':
         return 'Claude Web';
@@ -504,14 +506,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
         return 'Gemini Web';
       case 'qwen-code':
         return 'Qwen Code';
-      case 'mcp':
-        return 'MCP URL';
-      case 'stdio':
-        return 'MCP StdIO';
     }
   };
 
-  const getProviderStatus = (provider: ConnectorProvider): ConfigStatus => {
+  const getConnectorStatus = (provider: ConnectorProvider): ConfigStatus => {
     switch (provider) {
       case 'claude-web':
         return claudeWebConfigStatus;
@@ -527,15 +525,12 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
         return geminiCodeConfigStatus;
       case 'qwen-code':
         return qwenCodeConfigStatus;
-      case 'mcp':
-      case 'stdio':
-        return 'idle';
       default:
         return 'idle';
     }
   };
 
-  const getProviderHandler = (provider: ConnectorProvider) => {
+  const getConnectorHandler = (provider: ConnectorProvider) => {
     switch (provider) {
       case 'claude-web':
         return handleEnableForClaudeWeb;
@@ -551,13 +546,12 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
         return handleEnableForGeminiCode;
       case 'qwen-code':
         return handleEnableForQwenCode;
-      case 'mcp':
-      case 'stdio':
-        return undefined;
     }
   };
 
-  const allProviders: ConnectorProvider[] = [
+  const mcpProviders: MCPProvider[] = ['mcp', 'stdio'];
+
+  const connectorProviders: ConnectorProvider[] = [
     'gemini-code',
     'claude-code',
     'claude-desktop',
@@ -565,24 +559,26 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
     'codex',
     'qwen-code',
     'chatgpt',
-    'mcp',
-    'stdio',
   ];
 
   const remoteEndpointUrl = useMemo(() => {
+    // For local tunnels (localhost URLs), prioritize tunnelUrl
+    if (tunnelUrl && tunnelUrl.includes('localhost')) {
+      // Local tunnel URLs are already fully formed (http://localhost:PORT)
+      return tunnelUrl.startsWith('http') ? tunnelUrl : `http://${tunnelUrl}`;
+    }
+
     const preferredDomain = remotePublicChatDomain || remoteAccessResult?.domain;
 
-    if (subscription.tier !== 'free' && preferredDomain) {
-      return `https://${preferredDomain}`;
-    }
+    // For cloudflare/production tunnels
     if (tunnelUrl) {
-      return `https://${tunnelUrl}`;
+      return tunnelUrl.startsWith('http') ? tunnelUrl : `https://${tunnelUrl}`;
     }
     if (preferredDomain) {
       return `https://${preferredDomain}`;
     }
     return '';
-  }, [subscription.tier, remotePublicChatDomain, remoteAccessResult?.domain, tunnelUrl]);
+  }, [remotePublicChatDomain, remoteAccessResult?.domain, tunnelUrl]);
 
   const stdioCommand = useMemo(() => {
     const executable = mcpStandalonePath
@@ -839,182 +835,201 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
     : 'Unable to resolve packaged path automatically. Use the fallback command below to print it.';
 
   return (
-    <DetailSectionCard
-      title="Connectors"
-      titleIcon={<Plug className="h-4 w-4 text-slate-400" />}
-      description="Use these tools in other areas such as ChatGPT Web/Mobile, Claude Desktop, Codex, Claude Web/Mobile, generic MCP clients, and StdIO integrations."
-    >
-      <div className="space-y-6">
-        <div className="overflow-x-auto">
-          <div className="flex min-w-max gap-2">
-            {allProviders.map(provider => (
-              <button
-                key={provider}
-                onClick={() => setActiveProvider(provider)}
-                className={`flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
-                  activeProvider === provider
-                    ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
-                    : 'border border-slate-800/60 bg-slate-950/40 text-slate-300 hover:border-slate-600/80 hover:bg-slate-900/70'
-                }`}
-              >
-                {getProviderIcon(provider)}
-                {getProviderLabel(provider)}
-              </button>
-            ))}
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {/* MCP Card */}
+      <DetailSectionCard
+        title="MCP"
+        titleIcon={<Server className="h-4 w-4 text-slate-400" />}
+        description="Access your agent via Model Context Protocol (MCP). Use the URL for remote HTTP/SSE clients, or StdIO for local integrations."
+      >
+        <div className="space-y-6">
+          <div className="overflow-x-auto">
+            <div className="flex min-w-max gap-2">
+              {mcpProviders.map(provider => (
+                <button
+                  key={provider}
+                  onClick={() => setActiveMCPProvider(provider)}
+                  className={`flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+                    activeMCPProvider === provider
+                      ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                      : 'border border-slate-800/60 bg-slate-950/40 text-slate-300 hover:border-slate-600/80 hover:bg-slate-900/70'
+                  }`}
+                >
+                  {getMCPProviderIcon(provider)}
+                  {getMCPProviderLabel(provider)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            {activeMCPProvider === 'mcp' && (
+              <RemoteConnectorSection
+                variant="mcp"
+                remoteMcpEnabled={remoteMcpEnabled}
+                remoteEndpointUrl={remoteEndpointUrl}
+                agentId={agent.id}
+                subscription={subscription}
+                isLoadingSubscription={isLoadingSubscription}
+                copyToClipboard={copyToClipboard}
+                truncateUrl={truncateUrl}
+                theme={theme}
+                onPublish={handleEnableRemote}
+                onDisable={handleDisable}
+                domainStatus={domainStatus}
+              />
+            )}
+
+            {activeMCPProvider === 'stdio' && (
+              <StdIoConnectorSection
+                configSnippet={stdioConfigSnippet}
+                command={stdioCommand}
+                statusMessage={stdioConfigStatusMessage}
+                serverKey={stdioServerKey}
+                onCopyCommand={() => copyToClipboard(stdioCommand)}
+                showCommandCopy={!stdioConfigSnippet && !installationInfoLoading}
+              />
+            )}
           </div>
         </div>
+      </DetailSectionCard>
 
-        <div className="space-y-4">
-          {activeProvider === 'claude-web' && (
-            <RemoteConnectorSection
-              variant="claude-web"
-              remoteMcpEnabled={remoteMcpEnabled}
-              remoteEndpointUrl={remoteEndpointUrl}
-              agentId={agent.id}
-              subscription={subscription}
-              isLoadingSubscription={isLoadingSubscription}
-              copyToClipboard={copyToClipboard}
-              truncateUrl={truncateUrl}
-              theme={theme}
-              onPublish={handleEnableRemote}
-              onDisable={handleDisable}
-              domainStatus={domainStatus}
-            />
-          )}
-          {activeProvider === 'mcp' && (
-            <RemoteConnectorSection
-              variant="mcp"
-              remoteMcpEnabled={remoteMcpEnabled}
-              remoteEndpointUrl={remoteEndpointUrl}
-              agentId={agent.id}
-              subscription={subscription}
-              isLoadingSubscription={isLoadingSubscription}
-              copyToClipboard={copyToClipboard}
-              truncateUrl={truncateUrl}
-              theme={theme}
-              onPublish={handleEnableRemote}
-              onDisable={handleDisable}
-              domainStatus={domainStatus}
-            />
-          )}
-
-          {activeProvider === 'claude-desktop' && (
-            <ClaudeDesktopConnectorSection
-              status={getProviderStatus('claude-desktop')}
-              onConfigure={handleEnableForClaudeDesktop}
-              theme={theme}
-            />
-          )}
-
-          {activeProvider === 'claude-code' && (
-            <CliConnectorSection
-              displayCommands={claudeDisplayCommands}
-              loading={installationInfoLoading}
-              onCopyCommands={() => {
-                if (claudeDisplayCommands.length) {
-                  copyToClipboard(claudeDisplayCommands.join('\n'));
-                }
-              }}
-              onLaunch={() => getProviderHandler('claude-code')?.()}
-              status={getProviderStatus('claude-code')}
-              launchDisabled={claudeCliCommands.length === 0}
-              emptyMessage="Unable to locate the packaged Claude CLI. We will fall back to the global `claude` binary if available."
-            />
-          )}
-
-          {activeProvider === 'stdio' && (
-            <StdIoConnectorSection
-              configSnippet={stdioConfigSnippet}
-              command={stdioCommand}
-              statusMessage={stdioConfigStatusMessage}
-              serverKey={stdioServerKey}
-              onCopyCommand={() => copyToClipboard(stdioCommand)}
-              showCommandCopy={!stdioConfigSnippet && !installationInfoLoading}
-            />
-          )}
-
-          {activeProvider === 'chatgpt' && (
-            <RemoteConnectorSection
-              variant="chatgpt"
-              remoteMcpEnabled={remoteMcpEnabled}
-              remoteEndpointUrl={remoteEndpointUrl}
-              agentId={agent.id}
-              subscription={subscription}
-              isLoadingSubscription={isLoadingSubscription}
-              copyToClipboard={copyToClipboard}
-              truncateUrl={truncateUrl}
-              theme={theme}
-              onPublish={handleEnableRemote}
-              onDisable={handleDisable}
-              domainStatus={domainStatus}
-            />
-          )}
-
-          {activeProvider === 'codex' && (
-            <CliConnectorSection
-              displayCommands={codexDisplayCommands}
-              loading={installationInfoLoading}
-              onCopyCommands={() => {
-                if (codexDisplayCommands.length) {
-                  copyToClipboard(codexDisplayCommands.join('\n'));
-                }
-              }}
-              onLaunch={() => getProviderHandler('codex')?.()}
-              status={getProviderStatus('codex')}
-              launchDisabled={codexCliCommands.length === 0}
-              emptyMessage="Unable to locate the packaged Codex CLI. We will fall back to the global `codex` binary if available."
-            />
-          )}
-
-          {activeProvider === 'gemini-code' && (
-            <CliConnectorSection
-              displayCommands={geminiDisplayCommands}
-              loading={installationInfoLoading}
-              onCopyCommands={() => {
-                if (geminiDisplayCommands.length) {
-                  copyToClipboard(geminiDisplayCommands.join('\n'));
-                }
-              }}
-              onLaunch={() => getProviderHandler('gemini-code')?.()}
-              status={getProviderStatus('gemini-code')}
-              launchDisabled={geminiCliCommands.length === 0}
-              emptyMessage="Unable to locate the packaged Gemini CLI. We will fall back to the global `gemini` binary if available."
-            />
-          )}
-
-          {activeProvider === 'qwen-code' && (
-            <CliConnectorSection
-              displayCommands={qwenDisplayCommands}
-              loading={installationInfoLoading}
-              onCopyCommands={() => {
-                if (qwenDisplayCommands.length) {
-                  copyToClipboard(qwenDisplayCommands.join('\n'));
-                }
-              }}
-              onLaunch={() => getProviderHandler('qwen-code')?.()}
-              status={getProviderStatus('qwen-code')}
-              launchDisabled={qwenCliCommands.length === 0}
-              emptyMessage="Unable to locate the packaged Qwen CLI. We will fall back to the global `qwen` binary if available."
-            />
-          )}
-
-          {activeProvider !== 'mcp' && activeProvider !== 'stdio' && (
-            <div className="flex justify-end pt-4">
-              <span
-                className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                  providerAccessPlan[activeProvider] === 'subscription'
-                    ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-200'
-                    : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-200'
-                }`}
-              >
-                {providerAccessPlan[activeProvider] === 'subscription'
-                  ? 'Subscription Required'
-                  : 'Free'}
-              </span>
+      {/* Connectors Card */}
+      <DetailSectionCard
+        title="Connectors"
+        titleIcon={<Plug className="h-4 w-4 text-slate-400" />}
+        description="Connect your agent to ChatGPT, Claude Desktop, Codex, Claude Web/Mobile, and other AI assistants."
+      >
+        <div className="space-y-6">
+          <div className="overflow-x-auto">
+            <div className="flex min-w-max gap-2">
+              {connectorProviders.map(provider => (
+                <button
+                  key={provider}
+                  onClick={() => setActiveConnectorProvider(provider)}
+                  className={`flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+                    activeConnectorProvider === provider
+                      ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                      : 'border border-slate-800/60 bg-slate-950/40 text-slate-300 hover:border-slate-600/80 hover:bg-slate-900/70'
+                  }`}
+                >
+                  {getConnectorIcon(provider)}
+                  {getConnectorLabel(provider)}
+                </button>
+              ))}
             </div>
-          )}
+          </div>
+
+          <div className="space-y-4">
+            {activeConnectorProvider === 'claude-web' && (
+              <RemoteConnectorSection
+                variant="claude-web"
+                remoteMcpEnabled={remoteMcpEnabled}
+                remoteEndpointUrl={remoteEndpointUrl}
+                agentId={agent.id}
+                subscription={subscription}
+                isLoadingSubscription={isLoadingSubscription}
+                copyToClipboard={copyToClipboard}
+                truncateUrl={truncateUrl}
+                theme={theme}
+                onPublish={handleEnableRemote}
+                onDisable={handleDisable}
+                domainStatus={domainStatus}
+              />
+            )}
+
+            {activeConnectorProvider === 'claude-desktop' && (
+              <ClaudeDesktopConnectorSection
+                status={getConnectorStatus('claude-desktop')}
+                onConfigure={handleEnableForClaudeDesktop}
+                theme={theme}
+              />
+            )}
+
+            {activeConnectorProvider === 'claude-code' && (
+              <CliConnectorSection
+                displayCommands={claudeDisplayCommands}
+                loading={installationInfoLoading}
+                onCopyCommands={() => {
+                  if (claudeDisplayCommands.length) {
+                    copyToClipboard(claudeDisplayCommands.join('\n'));
+                  }
+                }}
+                onLaunch={() => getConnectorHandler('claude-code')?.()}
+                status={getConnectorStatus('claude-code')}
+                launchDisabled={claudeCliCommands.length === 0}
+                emptyMessage="Unable to locate the packaged Claude CLI. We will fall back to the global `claude` binary if available."
+              />
+            )}
+
+            {activeConnectorProvider === 'chatgpt' && (
+              <RemoteConnectorSection
+                variant="chatgpt"
+                remoteMcpEnabled={remoteMcpEnabled}
+                remoteEndpointUrl={remoteEndpointUrl}
+                agentId={agent.id}
+                subscription={subscription}
+                isLoadingSubscription={isLoadingSubscription}
+                copyToClipboard={copyToClipboard}
+                truncateUrl={truncateUrl}
+                theme={theme}
+                onPublish={handleEnableRemote}
+                onDisable={handleDisable}
+                domainStatus={domainStatus}
+              />
+            )}
+
+            {activeConnectorProvider === 'codex' && (
+              <CliConnectorSection
+                displayCommands={codexDisplayCommands}
+                loading={installationInfoLoading}
+                onCopyCommands={() => {
+                  if (codexDisplayCommands.length) {
+                    copyToClipboard(codexDisplayCommands.join('\n'));
+                  }
+                }}
+                onLaunch={() => getConnectorHandler('codex')?.()}
+                status={getConnectorStatus('codex')}
+                launchDisabled={codexCliCommands.length === 0}
+                emptyMessage="Unable to locate the packaged Codex CLI. We will fall back to the global `codex` binary if available."
+              />
+            )}
+
+            {activeConnectorProvider === 'gemini-code' && (
+              <CliConnectorSection
+                displayCommands={geminiDisplayCommands}
+                loading={installationInfoLoading}
+                onCopyCommands={() => {
+                  if (geminiDisplayCommands.length) {
+                    copyToClipboard(geminiDisplayCommands.join('\n'));
+                  }
+                }}
+                onLaunch={() => getConnectorHandler('gemini-code')?.()}
+                status={getConnectorStatus('gemini-code')}
+                launchDisabled={geminiCliCommands.length === 0}
+                emptyMessage="Unable to locate the packaged Gemini CLI. We will fall back to the global `gemini` binary if available."
+              />
+            )}
+
+            {activeConnectorProvider === 'qwen-code' && (
+              <CliConnectorSection
+                displayCommands={qwenDisplayCommands}
+                loading={installationInfoLoading}
+                onCopyCommands={() => {
+                  if (qwenDisplayCommands.length) {
+                    copyToClipboard(qwenDisplayCommands.join('\n'));
+                  }
+                }}
+                onLaunch={() => getConnectorHandler('qwen-code')?.()}
+                status={getConnectorStatus('qwen-code')}
+                launchDisabled={qwenCliCommands.length === 0}
+                emptyMessage="Unable to locate the packaged Qwen CLI. We will fall back to the global `qwen` binary if available."
+              />
+            )}
+
+          </div>
         </div>
-      </div>
-    </DetailSectionCard>
+      </DetailSectionCard>
+    </div>
   );
 }

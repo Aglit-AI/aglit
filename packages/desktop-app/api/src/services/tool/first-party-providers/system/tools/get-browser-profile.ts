@@ -1,8 +1,8 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { BaseBrowserBuilderTool } from '../base-browser-builder-tool';
+import { BaseBrowserProfileBuilderTool } from '../base-browser-profile-builder-tool';
 
-export class GetBrowserProfileTool extends BaseBrowserBuilderTool {
+export class GetBrowserProfileTool extends BaseBrowserProfileBuilderTool {
   get id(): string {
     return 'p1_system_get_browser_profile';
   }

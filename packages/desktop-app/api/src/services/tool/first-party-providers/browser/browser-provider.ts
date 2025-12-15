@@ -26,6 +26,7 @@ import { ListBrowsersTool } from './tools/list-browsers';
 import { BrowserDownloadTool } from './tools/browser-download-tool';
 import { BrowserCheckDownloadProgressTool } from './tools/browser-check-download-progress-tool';
 import { NavigateTool } from './tools/navigate';
+import { NavigateWithDebuggerTool } from './tools/navigate-with-debugger';
 import { NavigateWithNetworkLogsTool } from './tools/navigate-with-network-logs';
 import { OpenElectronTool } from './tools/open-electron';
 import { OpenTabTool } from './tools/open-tab';
@@ -33,7 +34,6 @@ import { CloseTabTool } from './tools/close-tab';
 import { SwitchTabTool } from './tools/switch-tab';
 import { ViewBrowserLogsTool } from './tools/view-logs';
 import { GlobalToolLock } from '../desktop/utils/app-focus-lock';
-// Note: Debugger tools moved to browser-debug-provider
 
 @singleton()
 export class BrowserProvider {
@@ -78,10 +78,11 @@ export class BrowserProvider {
       cleanupInterval: 300000, // 5 minutes cleanup interval
     });
 
-    // Register all browser tools (debugger tools moved to browser-debug-provider)
+    // Register all browser tools
     this.registerTools([
       OpenElectronTool,
       NavigateTool,
+      NavigateWithDebuggerTool,
       NavigateWithNetworkLogsTool,
       ExecuteJavaScriptTool,
       // Tab management helpers

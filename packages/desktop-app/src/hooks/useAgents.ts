@@ -4,6 +4,7 @@ import type { AgentConfig, AgentToolContext } from '@aglit-ai/types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import api from './api';
+import { executeTool } from './useToolsAPI';
 import { ensureAgentName } from '../utils/agentName';
 
 // Query keys for caching
@@ -165,11 +166,16 @@ export function useDeleteAgent() {
 
   return useMutation({
     mutationFn: async (agentId: string): Promise<void> => {
-      await api.call({
-        method: 'DELETE',
-        path: '/agents/:agentId',
-        params: { agentId },
+      const result = await executeTool({
+        toolName: 'p1_system_delete_agent',
+        args: { agentId },
+        agentId,
+        reason: 'UI: Delete agent',
       });
+
+      if (result.isError) {
+        throw new Error(result.error || 'Failed to delete agent');
+      }
     },
     onSuccess: (_, agentId) => {
       // Remove the specific agent from cache

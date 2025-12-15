@@ -1,0 +1,208 @@
+# Remote Access Public Chat API
+# Routes: /remote-access/public/*
+# These routes are exposed via subdomain routing for public-facing agent chat interfaces
+#
+# SECURITY: Agent ID Resolution
+# For all routes in this file, the agent ID is ONLY resolved from the subdomain/domain.
+# Query parameters are NOT accepted for agent ID - this prevents injection attacks.
+# The agent is determined by: hash.aglit.ai, *.trycloudflare.com, or custom domain.
+#
+# IMPORTANT: This file uses PublicChat* schemas (PublicChatInitInput, etc.)
+# which are SEPARATE from UserChat* schemas. DO NOT add any agentId parameter
+# to routes in this file - subdomain resolution only. DO NOT use shared schemas
+# like InitSessionRequest - use PublicChatInitInput instead.
+
+/remote-access/public/api/chats/auth:
+  post:
+    operationId: publicChatAuthenticate
+    summary: Authenticate with API key for public chat
+    description: |
+      Validates an API key and creates a public chat session.
+      Returns session info including optional crypto configuration.
+      Agent ID is resolved from the subdomain - not from query parameters.
+    tags: [Remote Access - Public Chat]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PublicChatAuthRequest'
+    responses:
+      '200':
+        description: Authentication not required (agent configured without API key requirement)
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicChatAuthResponse'
+      '201':
+        description: Session created successfully
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicChatAuthResponse'
+      '400':
+        description: API key required but not provided
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicChatAuthError'
+      '401':
+        description: Invalid API key
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicChatAuthError'
+      '500':
+        description: Session creation failed
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicChatAuthError'
+
+  get:
+    operationId: publicChatValidateSession
+    summary: Validate existing public chat session
+    description: |
+      Checks if the current session (via cookie) is still valid.
+      Returns authentication status and session expiration info.
+      Agent ID is resolved from the subdomain - not from query parameters.
+    tags: [Remote Access - Public Chat]
+    responses:
+      '200':
+        description: Session validation result
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicChatAuthResponse'
+      '401':
+        description: Session invalid or expired
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicChatAuthResponse'
+      '500':
+        description: Validation failed
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicChatAuthError'
+
+/remote-access/public/api/chats/init:
+  post:
+    operationId: publicChatInitSession
+    summary: Initialize a new chat session
+    description: |
+      Creates a new chat session for the agent. Proxies to the main server's
+      session initialization endpoint. Requires valid API key authentication
+      if the agent is configured to require it.
+      Agent ID is resolved from the subdomain - not from query parameters.
+      SECURITY: No agentId parameter accepted - subdomain resolution only.
+    tags: [Remote Access - Public Chat]
+    requestBody:
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PublicChatInitInput'
+    responses:
+      '200':
+        description: Session initialized successfully
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicChatInitResponse'
+      '400':
+        description: Agent ID required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+      '401':
+        description: Authentication required or invalid
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+      '500':
+        description: Session initialization failed
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+
+/remote-access/public/api/chats/{sessionId}:
+  get:
+    operationId: publicChatGetSession
+    summary: Get public chat session history
+    description: |
+      Retrieves the conversation history for a specific session.
+      Requires valid API key authentication if configured.
+      Agent ID is resolved from the subdomain - not from query parameters.
+    tags: [Remote Access - Public Chat]
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    responses:
+      '200':
+        description: Session conversation
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success, conversation]
+              properties:
+                success:
+                  type: boolean
+                conversation:
+                  $ref: '#/components/schemas/Conversation'
+      '400':
+        description: Session ID required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+      '401':
+        description: Authentication required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+      '404':
+        description: Session not found
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+      '500':
+        description: Failed to fetch session
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+
+/remote-access/public/api/chats/{sessionId}/stop:
+  post:
+    operationId: publicChatStopSession
+    summary: Stop a running public chat session
+    description: |
+      Terminates a running chat session by sending SIGTERM to the provider process.
+      Agent ID is resolved from the subdomain - not from query parameters.
+    tags: [Remote Access - Public Chat]
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    responses:
+      '200':
+        description: Stop result
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [success]
+              properties:
+                success:
+                  type: boolean
+                  description: Whether the process was successfully terminated
+      '400':
+        description: Session ID required
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'

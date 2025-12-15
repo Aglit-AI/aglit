@@ -141,6 +141,57 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     return rawUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
   }
 
+  public buildTunnelUrl(domain: string): string {
+    // Cloudflare uses the stable subdomain URL
+    return `https://${domain}`;
+  }
+
+  public buildPublicChatUrl(_tunnelUrl: string, _agentId: string, domain?: string): string {
+    // Cloudflare uses subdomain-based routing with a stable domain
+    // Format: https://subdomain.aglit.app/chats
+    if (domain) {
+      return `https://${domain}/chats`;
+    }
+    // Fallback if no stable domain (shouldn't happen in production)
+    throw new Error('Cloudflare tunnel requires a stable domain for public chat URLs');
+  }
+
+  /**
+   * Resolve agent ID from a trycloudflare.com URL or hostname.
+   * Looks up the URL in the RemoteAccessService registry.
+   */
+  public async resolveAgentFromTunnel(hostOrUrl: string): Promise<string | null> {
+    // Extract hostname from URL if full URL provided
+    let hostname = hostOrUrl;
+    try {
+      if (hostOrUrl.startsWith('http')) {
+        const url = new URL(hostOrUrl);
+        hostname = url.hostname;
+      }
+    } catch {
+      // Not a valid URL, treat as hostname
+    }
+
+    // Only handle trycloudflare.com domains
+    if (!hostname.endsWith('.trycloudflare.com')) {
+      return null;
+    }
+
+    // Use dynamic import to avoid circular dependency
+    const { container } = await import('tsyringe');
+
+    try {
+      const remoteAccessService = container.resolve('RemoteAccessService') as {
+        cloudflareURLToAgent(hostname: string): Promise<{ id: string; publicKey?: string } | null>;
+      };
+      const agent = await remoteAccessService.cloudflareURLToAgent(hostname);
+      return agent?.id ?? null;
+    } catch (error) {
+      console.warn(`[TryCloudflare] Failed to resolve agent from ${hostname}:`, error);
+      return null;
+    }
+  }
+
   private resolveTargetPort(options: TunnelSpawnOptions): number {
     const parsePort = (value?: string | null): number | null => {
       if (!value) {

@@ -35,3 +35,13 @@ tags:
     description: Desktop automation profiles
   - name: System
     description: System configuration and utilities
+  - name: Remote Access - Public Chat
+    description: |
+      Public chat API for published agents. Supports API key authentication
+      and optional symmetric encryption for secure communication.
+      Routes are exposed via subdomain routing (e.g., agent-name.yourdomain.com).
+  - name: Remote Access - User Chat
+    description: |
+      Authenticated user chat API with two-factor authentication (2FA).
+      Requires valid user session and optional 2FA verification.
+      Supports request signing and end-to-end encryption.

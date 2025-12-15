@@ -33,10 +33,7 @@ import {
 import { RemoteAccessChatPageService } from './routers/remote-access-chat-page-service.js';
 import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.js';
 import type { ConversationSummary, SessionConversation } from '@aglit-ai/types';
-import {
-  REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
-  REMOTE_ACCESS_ROUTES,
-} from '@aglit-ai/types';
+import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE, REMOTE_ACCESS_ROUTES } from '@aglit-ai/types';
 import { AgentManagementService } from './services/agent/agent-management-service.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
 import { ChatHistoryService } from './services/chat/chat-history-service.js';
@@ -690,8 +687,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         const validProviders = ['claude', 'codex', 'gemini', 'qwen'];
         const { chatProvider, visionProvider } = providerSettings as Record<string, any>;
         if (
-          (chatProvider !== undefined && chatProvider !== null && !validProviders.includes(chatProvider)) ||
-          (visionProvider !== undefined && visionProvider !== null && !validProviders.includes(visionProvider))
+          (chatProvider !== undefined &&
+            chatProvider !== null &&
+            !validProviders.includes(chatProvider)) ||
+          (visionProvider !== undefined &&
+            visionProvider !== null &&
+            !validProviders.includes(visionProvider))
         ) {
           return res.status(400).json({
             success: false,
@@ -804,6 +805,19 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.use('/remote-access/public/api', requireApiKey, publicChatApiRouter);
   // Static chat pages must render even before an API key is provided so the user can submit one.
   app.use('/remote-access/public', publicChatStaticRouter);
+
+  // /chats route for public chat pages (used by local tunnel provider and cloudflare)
+  const servePublicChatPage = (req: any, res: any, next: NextFunction) => {
+    const originalUrl = req.url;
+    req.url = '/';
+    (publicChatStaticRouter as any).handle(req, res, (err?: unknown) => {
+      req.url = originalUrl;
+      if (err) {
+        next(err as any);
+      }
+    });
+  };
+  app.get('/chats', servePublicChatPage);
 
   // Prefer local handling but fall back to main server for critical user chat APIs to avoid tunnel 502s.
   app.get(
@@ -1801,7 +1815,17 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
 
       const path = req.path || '/';
-      const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+      let normalizedPath = path.startsWith('/') ? path : `/${path}`;
+
+      // Translate public chat simplified paths to main server paths:
+      // - /current/stream -> /:agentId/stream (provider stream)
+      // - /send -> /:agentId/send (send message) - though this is typically not used
+      if (normalizedPath === '/current/stream') {
+        normalizedPath = `/${agentId}/stream`;
+      } else if (normalizedPath === '/send') {
+        normalizedPath = `/${agentId}/send`;
+      }
+
       const fullPath = `/chats${normalizedPath}`;
 
       console.log(

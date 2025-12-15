@@ -360,8 +360,8 @@ export function deriveToolIcon(toolName?: string | null): string | null {
     return TOOL_ICON_ASSET;
   }
 
-  // JS Debug tools
-  if (normalized.startsWith('p1_code-debugger_') || normalized.includes('debug')) {
+  // Debug tools
+  if (normalized.includes('debug')) {
     return TOOL_ICON_DEBUGGER;
   }
 

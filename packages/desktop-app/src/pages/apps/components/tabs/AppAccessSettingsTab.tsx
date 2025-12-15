@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { DesktopAppSecurityCard } from '@aglit-ai/shared-ui';
 
-import api from '../../../../hooks/api';
+import { systemTools } from '../../../../generated/tool-client';
 
 interface DesktopAppProfile {
   id: string;
@@ -54,11 +54,9 @@ export function AppAccessSettingsTab({
         .map(appId => appId.trim())
         .filter(appId => appId.length > 0);
 
-      await api.call({
-        method: 'PUT',
-        path: '/desktop-app-profiles/:profileId',
-        params: { profileId: item.id },
-        body: {
+      const result = await systemTools.createOrUpdateDesktopAppProfile(
+        {
+          profileId: item.id,
           settings: {
             ...item.settings,
             securitySettings: {
@@ -67,7 +65,12 @@ export function AppAccessSettingsTab({
             },
           },
         },
-      });
+        'Updating desktop app access settings'
+      );
+
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to update settings');
+      }
 
       onUpdate?.();
     } catch (error) {

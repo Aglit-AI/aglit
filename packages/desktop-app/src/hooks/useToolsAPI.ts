@@ -1,0 +1,224 @@
+/**
+ * Tool Executor Base - Core tool execution infrastructure
+ *
+ * This file provides the base executeTool function that the auto-generated
+ * tool-client.ts imports from. Do not add manual tool helpers here - those
+ * are auto-generated in src/generated/tool-client.ts.
+ *
+ * @see packages/types/schema/tool-schemas/*.yaml - Source schemas
+ * @see scripts/sync-tool-interface.js - Generator script
+ * @see src/generated/tool-client.ts - Generated tool client
+ */
+import type { TypedToolId, ToolInput, ToolOutput } from '@aglit-ai/types';
+
+import api from './api';
+
+// =============================================================================
+// Tool Execution Types
+// =============================================================================
+
+/**
+ * Result type for tool execution
+ */
+export interface ToolExecutionResult<T = unknown> {
+  success: boolean;
+  data?: T;
+  error?: string;
+  isError?: boolean;
+}
+
+/**
+ * Additional metadata options for tool execution
+ */
+export interface ToolExecutionMetaOptions {
+  /** Agent ID to execute the tool as (defaults to 'root-agent') */
+  agentId?: string;
+  /** Whether to hide this tool execution from the chat UI (defaults to true) */
+  userHidden?: boolean;
+  /** Optional session ID for log grouping */
+  sessionId?: string;
+  /** Whether this was initiated by user action (defaults to true for UI calls) */
+  userInitiated?: boolean;
+  /** Source of the tool execution (e.g., 'user', 'agent') */
+  source?: string;
+  /** Terminal session ID for terminal-related tools */
+  terminalSessionId?: string;
+  /** Whether to hide user actions from agent */
+  hiddenFromConversation?: boolean;
+}
+
+/**
+ * Options for executing a tool via the agent system
+ */
+export interface ExecuteToolOptions<TToolId extends TypedToolId = TypedToolId>
+  extends ToolExecutionMetaOptions {
+  /** The tool ID to execute */
+  toolName: TToolId;
+  /** Arguments to pass to the tool (strongly typed based on tool ID) */
+  args?: ToolInput<TToolId>;
+  /** Required reason for the tool execution (passed as x_aglit_ai_tool_reason) */
+  reason: string;
+}
+
+/**
+ * JSON-RPC request format for tool execution
+ */
+interface ToolExecutionRequest {
+  jsonrpc: '2.0';
+  id: string;
+  params: {
+    name: string;
+    arguments: Record<string, unknown>;
+  };
+  context: {
+    sessionId?: string;
+    agentId: string;
+    userHidden?: boolean;
+  };
+  _meta: {
+    sessionId?: string;
+    conversationSessionId?: string;
+    stream: boolean;
+    source?: string;
+    terminalSessionId?: string;
+    hiddenFromConversation?: boolean;
+  };
+}
+
+/**
+ * JSON-RPC response format from tool execution
+ */
+interface ToolExecutionResponse<T = unknown> {
+  jsonrpc: '2.0';
+  id: string;
+  result?: T;
+  error?: {
+    code: number;
+    message: string;
+    data?: unknown;
+  };
+}
+
+// =============================================================================
+// Core Execute Tool Function
+// =============================================================================
+
+/**
+ * Execute a tool via the agent system with full type safety.
+ *
+ * This allows UI components to call first-party tools through the agent execution
+ * pipeline, enabling a unified execution model where both AI agents and UI code
+ * use the same tool infrastructure.
+ *
+ * @example
+ * ```typescript
+ * // Type-safe tool execution - output type is inferred from tool name
+ * const result = await executeTool({
+ *   toolName: 'p1_system_list_browser_profiles',
+ *   reason: 'UI: List browser profiles',
+ * });
+ *
+ * if (result.success && result.data) {
+ *   // result.data is typed as P1SystemListBrowserProfilesOutput
+ *   const { profiles, total } = result.data;
+ *   console.log(`Found ${total} profiles`);
+ * }
+ * ```
+ */
+export async function executeTool<TToolId extends TypedToolId>(
+  options: ExecuteToolOptions<TToolId>
+): Promise<ToolExecutionResult<ToolOutput<TToolId>>> {
+  const {
+    toolName,
+    args,
+    agentId = 'root-agent',
+    userHidden = true,
+    sessionId,
+    reason,
+    userInitiated = true, // Default to true for UI-initiated calls
+    source = 'user', // Default to 'user' for UI-initiated calls
+    terminalSessionId,
+    hiddenFromConversation = true, // Default to true to hide UI tools from recents
+  } = options;
+
+  const requestId = `tool:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+  // Use "hidden" session ID for UI tool calls - these are filtered from recents
+  const effectiveSessionId = sessionId || 'hidden';
+
+  const request: ToolExecutionRequest = {
+    jsonrpc: '2.0',
+    id: requestId,
+    params: {
+      name: toolName,
+      arguments: {
+        ...((args as Record<string, unknown>) || {}),
+        x_aglit_ai_tool_reason: reason,
+        __userInitiated: userInitiated,
+      },
+    },
+    context: {
+      sessionId: effectiveSessionId,
+      agentId,
+      userHidden,
+    },
+    _meta: {
+      sessionId: effectiveSessionId,
+      conversationSessionId: effectiveSessionId,
+      stream: false,
+      source, // Always include source (defaults to 'user')
+      hiddenFromConversation, // Always include (defaults to true for UI tools)
+      ...(terminalSessionId && { terminalSessionId }),
+    },
+  };
+
+  try {
+    const response = await api.call<ToolExecutionResponse<ToolOutput<TToolId>>>({
+      method: 'POST',
+      path: '/agents/:agentId/tools/execute',
+      params: { agentId },
+      body: request,
+    });
+
+    if (response.error) {
+      return {
+        success: false,
+        error: response.error.message,
+        isError: true,
+      };
+    }
+
+    // The tool result is wrapped in MCP response format
+    // The actual data is in response.result._meta.result
+    const toolResult = response.result as any;
+    const isError = toolResult?.isError === true;
+    const actualData = toolResult?._meta?.result;
+
+    if (isError) {
+      const errorText = toolResult?.content?.[0]?.text || 'Tool execution failed';
+      return {
+        success: false,
+        error: errorText,
+        isError: true,
+      };
+    }
+
+    return {
+      success: true,
+      data: actualData,
+      isError: false,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      success: false,
+      error: message,
+      isError: true,
+    };
+  }
+}
+
+// Re-export types for convenience
+export type { TypedToolId, ToolInput, ToolOutput };
+
+export default executeTool;

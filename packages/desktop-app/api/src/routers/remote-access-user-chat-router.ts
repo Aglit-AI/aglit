@@ -1458,12 +1458,13 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   const handleActiveChatsStream = (req: RemoteAccessRequest, res: Response) => {
     // Agent filter is optional - if not provided, return all active sessions
     // This supports the mobile app which shows conversations across all agents
+    // Use req.agentId (from subdomain resolution) or query param as fallback
     const filterAgentId =
       (typeof req.agentId === 'string' && req.agentId.trim().length > 0
         ? req.agentId.trim()
         : null) ||
-      (typeof req.headers['x-aglit-agent-id'] === 'string'
-        ? (req.headers['x-aglit-agent-id'] as string).trim()
+      (typeof req.query?.agentId === 'string'
+        ? (req.query.agentId as string).trim()
         : null);
 
     if (res.headersSent) {

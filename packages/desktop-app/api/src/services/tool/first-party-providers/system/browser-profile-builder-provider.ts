@@ -1,15 +1,22 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 
+import { BrowserService } from '../../../core/browser/browser-automation-service';
 import { BrowserProfileService } from '../../../profile/browser-profile-service';
 import {
   ProviderTool,
   ToolExecutionContext,
   deriveProviderMetadata,
 } from '../../tool-provider-types';
-import { BaseBrowserBuilderTool } from './base-browser-builder-tool';
+import { BaseBrowserProfileBuilderTool } from './base-browser-profile-builder-tool';
+import { CloseBrowserProfileResourcesTool } from './tools/close-browser-profile-resources';
 import { CreateOrUpdateBrowserProfileTool } from './tools/create-or-update-browser-profile';
+import { DeleteBrowserProfileTool } from './tools/delete-browser-profile';
 import { GetBrowserProfileTool } from './tools/get-browser-profile';
+import { GetBrowserProfileResourcesTool } from './tools/get-browser-profile-resources';
+import { GetBrowserProfileSessionsTool } from './tools/get-browser-profile-sessions';
+import { LaunchBrowserProfileTool } from './tools/launch-browser-profile';
+import { ListBrowserProfilesTool } from './tools/list-browser-profiles';
 
 const ensureObjectSchema = (
   schema?: ExtendedJSONSchema
@@ -27,34 +34,50 @@ const ensureObjectSchema = (
 };
 
 @singleton()
-export class BrowserBuilderProvider {
-  public readonly name = 'BrowserBuilder';
+export class BrowserProfileBuilderProvider {
+  public readonly name = 'BrowserProfileBuilder';
   public readonly requiresAuth = false;
 
-  private tools = new Map<string, BaseBrowserBuilderTool>();
+  private tools = new Map<string, BaseBrowserProfileBuilderTool>();
 
   constructor(
-    @inject('BrowserProfileService') private browserProfileService?: BrowserProfileService
+    @inject('BrowserProfileService') private browserProfileService?: BrowserProfileService,
+    @inject('BrowserService') private browserService?: BrowserService
   ) {
-    this.registerTools([GetBrowserProfileTool, CreateOrUpdateBrowserProfileTool]);
+    this.registerTools([
+      // Existing tools
+      GetBrowserProfileTool,
+      CreateOrUpdateBrowserProfileTool,
+      // New tools
+      ListBrowserProfilesTool,
+      DeleteBrowserProfileTool,
+      LaunchBrowserProfileTool,
+      GetBrowserProfileSessionsTool,
+      GetBrowserProfileResourcesTool,
+      CloseBrowserProfileResourcesTool,
+    ]);
   }
 
-  private registerTools(toolClasses: Array<new () => BaseBrowserBuilderTool>): void {
+  private registerTools(toolClasses: Array<new () => BaseBrowserProfileBuilderTool>): void {
     for (const ToolClass of toolClasses) {
       const toolInstance = new ToolClass();
-      toolInstance.setDependencies(this.browserProfileService);
+      toolInstance.setDependencies(this.browserProfileService, this.browserService);
 
       this.tools.set(toolInstance.id, toolInstance);
       this.tools.set(toolInstance.name, toolInstance);
 
-      // console.log(`✅ [BrowserBuilderProvider] Registered tool: ${toolInstance.name} (${toolInstance.id})`);
+      // console.log(`✅ [BrowserProfileBuilderProvider] Registered tool: ${toolInstance.name} (${toolInstance.id})`);
     }
   }
 
-  public updateDependencies(browserProfileService?: BrowserProfileService): void {
+  public updateDependencies(
+    browserProfileService?: BrowserProfileService,
+    browserService?: BrowserService
+  ): void {
     this.browserProfileService = browserProfileService;
+    this.browserService = browserService;
     for (const tool of this.tools.values()) {
-      tool.setDependencies(browserProfileService);
+      tool.setDependencies(browserProfileService, browserService);
     }
   }
 
@@ -88,10 +111,10 @@ export class BrowserBuilderProvider {
     const tool = this.tools.get(toolName);
 
     if (!tool) {
-      throw new Error(`Unknown browser builder tool: ${toolName}`);
+      throw new Error(`Unknown browser profile builder tool: ${toolName}`);
     }
 
-    tool.setDependencies(this.browserProfileService);
+    tool.setDependencies(this.browserProfileService, this.browserService);
 
     return tool.execute(args, context);
   }

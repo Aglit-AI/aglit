@@ -5,7 +5,6 @@ import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAge
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 
 import {
   AgentAsset,
@@ -22,6 +21,7 @@ import {
   normalizeExamplePhraseList,
   normalizeProviderInput,
 } from '@aglit-ai/types';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   BookOpen,
   Bot,
@@ -51,22 +51,24 @@ import {
   TabConfig,
 } from '../../components/layouts';
 import { EVALUATION_TOOL_IDS } from '../../constants/evaluation-tools';
+import { systemTools } from '../../generated/tool-client';
 import api from '../../hooks/api';
 import {
+  agentKeys,
+  deleteAgentMemories as deleteAgentMemoriesApi,
+  fetchAgentMemories as fetchAgentMemoriesApi,
+  updateAgentMemories as updateAgentMemoriesApi,
   useAgents,
   useCreateAgent,
   useDeleteAgent,
   useGetAgent,
   useUpdateAgent,
   useUpdateAgentTools,
-  fetchAgentMemories as fetchAgentMemoriesApi,
-  updateAgentMemories as updateAgentMemoriesApi,
-  deleteAgentMemories as deleteAgentMemoriesApi,
-  agentKeys,
 } from '../../hooks/useAgents';
 import type { AgentMemoriesResponse } from '../../hooks/useAgents';
 import { useRemoteChatPublish } from '../../hooks/useRemoteChatPublish';
 import { useToast } from '../../hooks/useToast';
+import { executeTool } from '../../hooks/useToolsAPI';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { useAllTools } from '../../hooks/useUser';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
@@ -1430,45 +1432,66 @@ export function AgentsPage() {
   }, []);
 
   // Preview handler - fetches and parses agent without importing
-  const handleFetchPreview = useCallback(async (url: string) => {
-    const response = await api.call<{
-      success: boolean;
-      agents?: AgentConfig[];
-      profiles?: {
-        browserProfiles: Record<string, any>;
-        terminalProfiles: Record<string, any>;
-        desktopAppProfiles: Record<string, any>;
+  const handleFetchPreview = useCallback(
+    async (url: string) => {
+      const result = await executeTool({
+        toolName: 'p1_system_preview_agent',
+        args: { url },
+        agentId: current?.id,
+        reason: 'UI: Preview agent before import',
+      });
+
+      if (result.isError || !result.data?.success) {
+        throw new Error(result.error || 'Failed to preview agent');
+      }
+
+      const data = result.data as {
+        success: boolean;
+        agents: AgentConfig[];
+        profiles?: {
+          browserProfiles: Record<string, any>;
+          terminalProfiles: Record<string, any>;
+          desktopAppProfiles: Record<string, any>;
+        };
       };
-    }>({
-      method: 'POST',
-      path: '/agents/preview',
-      body: { url },
-    });
-    if (!response?.agents || response.agents.length === 0) {
-      throw new Error('No agents found in the import package');
-    }
-    return {
-      agents: response.agents,
-      profiles: response.profiles ?? {
-        browserProfiles: {},
-        terminalProfiles: {},
-        desktopAppProfiles: {},
-      },
-    };
-  }, []);
+
+      if (!data.agents || data.agents.length === 0) {
+        throw new Error('No agents found in the import package');
+      }
+      return {
+        agents: data.agents,
+        profiles: data.profiles ?? {
+          browserProfiles: {},
+          terminalProfiles: {},
+          desktopAppProfiles: {},
+        },
+      };
+    },
+    [current?.id]
+  );
 
   // Import handler - actually imports the agent
-  const handleImportAgent = useCallback(async (url: string): Promise<AgentConfig[]> => {
-    const response = await api.call<{ success: boolean; agents?: AgentConfig[] }>({
-      method: 'POST',
-      path: '/agents/import',
-      body: { url },
-    });
-    if (!response?.agents) {
-      throw new Error('Failed to import agent');
-    }
-    return response.agents;
-  }, []);
+  const handleImportAgent = useCallback(
+    async (url: string): Promise<AgentConfig[]> => {
+      const result = await executeTool({
+        toolName: 'p1_system_import_agent',
+        args: { url },
+        agentId: current?.id,
+        reason: 'UI: Import agent from URL',
+      });
+
+      if (result.isError || !result.data?.success) {
+        throw new Error(result.error || 'Failed to import agent');
+      }
+
+      const data = result.data as { success: boolean; agents: AgentConfig[] };
+      if (!data.agents) {
+        throw new Error('Failed to import agent');
+      }
+      return data.agents;
+    },
+    [current?.id]
+  );
 
   // Callback when import succeeds
   const handleImportSuccess = useCallback(
@@ -1569,21 +1592,18 @@ export function AgentsPage() {
 
     setIsLocalPublishLoading(true);
     try {
-      const response = await api.call<{
-        success: boolean;
-        shareUrl?: string;
-        pageUrl?: string;
-        publicAgentId?: string;
-        localAgentId?: string;
-        userId?: string;
-      }>({
-        method: 'POST',
-        path: `/agents/${current.id}/publish/local`,
+      const result = await executeTool({
+        toolName: 'p1_system_publish_local_agent',
+        args: { agentId },
+        reason: 'UI: Publish local agent',
+        agentId,
       });
 
-      const shareUrl = response?.shareUrl ?? undefined;
-      const pageUrl = response?.pageUrl ?? undefined;
-      const publicAgentId = response?.publicAgentId ?? undefined;
+      if (!result.success || !result.data) {
+        throw new Error(result.error || 'Failed to publish agent');
+      }
+
+      const { shareUrl, pageUrl, publicAgentId } = result.data;
       toast.success('Agent published successfully.');
       if (agentId) {
         setLocalPublishStates(prev => ({
@@ -1623,11 +1643,17 @@ export function AgentsPage() {
 
     setIsLocalUnpublishLoading(true);
     try {
-      await api.call({
-        method: 'DELETE',
-        path: `/agents/${current.id}/publish/local`,
-        body: { publicAgentId },
+      const result = await executeTool({
+        toolName: 'p1_system_unpublish_local_agent',
+        args: { agentId, publicAgentId },
+        reason: 'UI: Unpublish local agent',
+        agentId,
       });
+
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to unpublish agent');
+      }
+
       toast.success('Agent unpublished.');
       if (agentId) {
         setLocalPublishStates(prev => ({
@@ -1648,24 +1674,24 @@ export function AgentsPage() {
   const hasLocalAgentPublish = current?.id ? Boolean(localPublishStates[current.id]) : false;
 
   // Enhance session state
-const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
-const [_enhanceProvider, setEnhanceProvider] = useState<Provider>('claude');
-const [_enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
-const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
-const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
-  null
-);
-const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
-const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
-const preferredProviderRef = useRef<Provider>('claude');
-const preferredModelRef = useRef<string | undefined>(undefined);
-const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
-  useState<SessionConversation | null>(null);
+  const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
+  const [_enhanceProvider, setEnhanceProvider] = useState<Provider>('claude');
+  const [_enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
+  const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
+  const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
+    null
+  );
+  const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
+  const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
+  const preferredProviderRef = useRef<Provider>('claude');
+  const preferredModelRef = useRef<string | undefined>(undefined);
+  const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
+    useState<SessionConversation | null>(null);
 
-const [showLaunchChatDialog, setShowLaunchChatDialog] = useState(false);
-const [launchSessionAgentId, setLaunchSessionAgentId] = useState<string | null>(null);
-const [_launchProvider, setLaunchProvider] = useState<Provider>('claude');
-const [_launchSessionModel, setLaunchSessionModel] = useState<string | undefined>(undefined);
+  const [showLaunchChatDialog, setShowLaunchChatDialog] = useState(false);
+  const [launchSessionAgentId, setLaunchSessionAgentId] = useState<string | null>(null);
+  const [_launchProvider, setLaunchProvider] = useState<Provider>('claude');
+  const [_launchSessionModel, setLaunchSessionModel] = useState<string | undefined>(undefined);
   const [launchSessionInitialMessage, setLaunchSessionInitialMessage] = useState('');
   const [launchSessionAutoLaunch, setLaunchSessionAutoLaunch] = useState(false);
   const [launchChatDialogKey, setLaunchChatDialogKey] = useState(0);
@@ -1673,7 +1699,8 @@ const [_launchSessionModel, setLaunchSessionModel] = useState<string | undefined
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const [systemDefaultProvider, setSystemDefaultProvider] = useState<Provider>('claude');
-  const [systemDefaultVisionProvider, setSystemDefaultVisionProvider] = useState<Provider>('gemini');
+  const [systemDefaultVisionProvider, setSystemDefaultVisionProvider] =
+    useState<Provider>('gemini');
 
   // Memoized callbacks for ChatDialog to prevent unnecessary re-renders
   const handleEnhanceSessionClose = useCallback(() => {
@@ -1705,7 +1732,11 @@ const [_launchSessionModel, setLaunchSessionModel] = useState<string | undefined
     model?: string;
   }> => {
     try {
-      const { chatProvider: provider, chatModel: model, visionProvider } = await fetchProviderSettings();
+      const {
+        chatProvider: provider,
+        chatModel: model,
+        visionProvider,
+      } = await fetchProviderSettings();
       const safeModel = model ?? undefined;
 
       if (preferredProviderRef.current !== provider) {
@@ -3254,24 +3285,20 @@ const [_launchSessionModel, setLaunchSessionModel] = useState<string | undefined
                 onClick={async () => {
                   if (!current) return;
                   try {
-                    // Use the create_or_update_agent tool in clone mode via the tool execution API
-                    const result = await api.call<any>({
-                      method: 'POST',
-                      path: '/agents/:agentId/tools/execute',
-                      params: { agentId: ROOT_AGENT_ID },
-                      body: {
-                        params: {
-                          name: 'p1_system_create_or_update_agent',
-                          arguments: {
-                            cloneFrom: current.id,
-                            x_aglit_ai_tool_reason: 'Cloning agent from Agents page UI',
-                            __userInitiated: true,
-                          },
-                        },
-                      },
-                    });
+                    // Use the create_or_update_agent tool in clone mode
+                    const result = await systemTools.createOrUpdateAgent(
+                      { cloneFrom: current.id },
+                      'Cloning agent from Agents page UI',
+                      { agentId: ROOT_AGENT_ID, userInitiated: true }
+                    );
+
+                    if (!result.success) {
+                      toast.error(result.error || 'Failed to clone agent');
+                      return;
+                    }
+
                     // Parse the result to get the new agent config
-                    const toolResult = result?.result;
+                    const toolResult = result.data as any;
                     const metaResult = toolResult?._meta?.result;
                     let clonedAgentConfig: AgentConfig | null = null;
                     let clonedAgentId: string | null = null;
@@ -3280,10 +3307,7 @@ const [_launchSessionModel, setLaunchSessionModel] = useState<string | undefined
                       clonedAgentConfig = metaResult.config as AgentConfig;
                       clonedAgentId = metaResult.agentId as string;
                     } else {
-                      const toolResultText =
-                        toolResult?.content?.[0]?.text ??
-                        result?.result?.content?.[0]?.text ??
-                        null;
+                      const toolResultText = toolResult?.content?.[0]?.text ?? null;
                       if (toolResultText) {
                         try {
                           const parsed = JSON.parse(toolResultText);

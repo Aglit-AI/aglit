@@ -18,11 +18,11 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return 'p1_browser-debugger_navigate';
+    return 'p1_browser_navigate_with_debugger';
   }
 
   get name(): string {
-    return 'p1_browser-debugger_navigate';
+    return 'p1_browser_navigate_with_debugger';
   }
 
   get description(): string {
@@ -34,23 +34,11 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
       'remote debugging on profiles with user data for security reasons.',
       '',
       'Features enabled after navigation:',
-      '- Set breakpoints on any JavaScript file',
-      '- Step through code (step over, step into, step out)',
-      '- Inspect call stack when paused',
-      '- Evaluate expressions in current scope',
-      '- View and modify variables',
-      '- List all loaded scripts',
+      '- Chrome DevTools Protocol debugging enabled',
+      '- Use p1_browser_view_logs to view console output',
+      '- Use p1_browser_execute_javascript to evaluate expressions',
       '',
-      'After navigating, use these debugger tools:',
-      '- p1_browser-debugger_list_scripts - See all loaded JS files',
-      '- p1_browser-debugger_add_breakpoint - Set breakpoints',
-      '- p1_browser-debugger_resume - Resume execution when paused',
-      '- p1_browser-debugger_step_over/into/out - Step through code',
-      '- p1_browser-debugger_get_call_stack - View call stack when paused',
-      '- p1_browser-debugger_evaluate - Evaluate expressions',
-      '',
-      'Note: The debugger session persists for the browser session. Scripts are tracked',
-      'as they load, and breakpoints can be set before the code executes.',
+      'Note: The debugger session persists for the browser session.',
     ].join('\n');
   }
 
@@ -298,11 +286,9 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
         `Scripts loaded: ${scriptCount} total (${jsScripts.length} .js files)`,
         `Pause on exceptions: ${pauseOnExceptions}`,
         '',
-        'Available debugger commands:',
-        '• p1_browser-debugger_list_scripts - List all loaded scripts',
-        '• p1_browser-debugger_add_breakpoint - Set a breakpoint',
-        '• p1_browser-debugger_get_call_stack - View call stack (when paused)',
-        '• p1_browser-debugger_evaluate - Evaluate expression',
+        'Available commands:',
+        '• p1_browser_view_logs - View console output',
+        '• p1_browser_execute_javascript - Evaluate expression',
         '',
         '⚠️ Note: This is a sandboxed profile without your cookies/logins.',
       ];

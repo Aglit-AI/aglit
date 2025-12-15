@@ -14,7 +14,6 @@ import { container } from 'tsyringe';
 import * as url from 'url';
 import { promisify } from 'util';
 import { getRemoteInfraConfig, resetRemoteInfraConfigCache } from '../api/src/config/remote-config';
-import { JsDebugService } from '../api/src/services/core/js-debug-service';
 import { RemoteSessionService } from '../api/src/services/remote/remote-session-service.js';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 export const logger = log;
@@ -524,10 +523,8 @@ import {
   ContainerBackendManager,
   ConversationSearchService,
   createAgentRouter,
-  createBrowserProfileRouter,
   createBugReportRouter,
   createChatsRouter,
-  createDesktopAppProfileRouter,
   createDesktopSessionRouter,
   createGeminiRouter,
   createPerformanceMetricsRouter,
@@ -541,7 +538,6 @@ import {
   createSubscriptionRouter,
   createSystemRouter,
   createTaskRouter,
-  createTerminalProfileRouter,
   createTerminalSessionsRouter,
   createToolProvidersRouter,
   createUserOAuthRouter,
@@ -1901,14 +1897,12 @@ async function initializeServices() {
       container.registerInstance('TerminalBacklogService', terminalBacklogService);
 
       const terminalService = container.resolve<TerminalService>(TerminalService);
-      const jsDebugService = container.resolve<JsDebugService>(JsDebugService);
       const systemSettingsService = container.resolve<SystemSettingsService>(SystemSettingsService);
 
       // Register core services in container first
       container.registerInstance('OAuthManager', oauthManager);
       container.registerInstance('TerminalProfileService', terminalProfileService);
       container.registerInstance('TerminalService', terminalService);
-      container.registerInstance('JsDebugService', jsDebugService);
       container.registerInstance('SystemSettingsService', systemSettingsService);
       container.registerInstance(SystemSettingsService, systemSettingsService);
 
@@ -2397,29 +2391,14 @@ async function initializeServices() {
         enableSetupAPI: true,
       });
 
-      // Create and mount the browser profile router
-      const browserProfileRouter = createBrowserProfileRouter({
-        browserProfileService,
-        browserService,
-      });
-
-      const desktopAppProfileRouter = createDesktopAppProfileRouter({
-        desktopAppProfileService,
-        desktopService,
-      });
-
       // Create and mount the desktop session router
       const desktopSessionRouter = createDesktopSessionRouter({
         desktopService,
         desktopCapturerService,
       });
 
-      // Create and mount the terminal profile router
-      const terminalProfileRouter = createTerminalProfileRouter({
-        terminalProfileService,
-        terminalService,
-        agentManagementService,
-      });
+      // Note: Terminal profile and desktop app profile routers removed
+      // Functionality migrated to first-party tools (see tool-schemas/system.yaml)
 
       // Create and mount the terminal sessions router
       const terminalSessionsRouter = createTerminalSessionsRouter({
@@ -2429,16 +2408,9 @@ async function initializeServices() {
       // Note: live-stream-interaction routes are now mounted inside chats router
 
       // Create and mount the chats router (combines session history + provider invocation functionality)
+      // All dependencies are resolved from the DI container
       console.log('🔧 Creating chats router...');
-      const chatsRouter = createChatsRouter({
-        sessionHistoryService: sessionService,
-        conversationSearchService,
-        agentManagementService,
-        sessionOrchestratorService,
-        storageManager,
-        browserService,
-        terminalService,
-      });
+      const chatsRouter = createChatsRouter();
       console.log('✅ Chats router created');
 
       // Trigger background indexing of conversations for search
@@ -2827,15 +2799,10 @@ async function initializeServices() {
       // Note: live-stream-interactions is now mounted inside chats router at /chats/live-streams
 
       // Note: /chat route is now handled by the separate Remote Access Server on port 49118
+      // Note: /browser-profiles, /terminals/profiles, /desktop-app-profiles routes
+      // migrated to first-party tools (see tool-schemas/system.yaml)
 
-      validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
-      validateAndMountRouter(
-        '/desktop-app-profiles',
-        desktopAppProfileRouter,
-        'Desktop & App Profile'
-      );
       validateAndMountRouter('/desktop-sessions', desktopSessionRouter, 'Desktop Session');
-      validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
       // Mount unified chats router (session history + provider invocation)
       validateAndMountRouter('/chats', chatsRouter, 'Chats');
       validateAndMountRouter('/bug-reports', bugReportRouter, 'Bug Reports');
@@ -2947,7 +2914,6 @@ async function initializeServices() {
                     desktopService,
                     desktopCapturerService,
                     terminalService,
-                    jsDebugService,
                     storageManager,
                   });
 

@@ -399,9 +399,11 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         console.log('🔐 [PublicChat] No API key provided; page will render login prompt.');
       }
 
-      if (sessionId && chatConfig) {
-        (chatConfig as RemoteAccessChatConfig).activeSessionId = sessionId;
-      }
+      // Note: We intentionally do NOT set activeSessionId here.
+      // The sessionId from resolveSessionApiKey is the AUTH session ID (cookie-based),
+      // not a conversation session ID. Setting it would cause the client to try to
+      // load a non-existent conversation. Conversation sessions are created via
+      // POST /chats/init and managed by the client.
 
       const renderAgent = fullAgentConfig ?? agent;
       await RemoteAccessChatPageService.renderChatPage({
@@ -603,6 +605,117 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
               : 'Failed to retrieve session history',
         });
       }
+    })
+  );
+
+  // Send a message to the chat - proxies to main server's /agents/:agentId/send
+  apiRouter.post(
+    '/chats/send',
+    remoteChatSecurity,
+    publicChatCryptoMiddleware,
+    withMetrics('POST /chats/send', async (req: RemoteAccessRequest, res: Response) => {
+      try {
+        // SECURITY: Use req.agentId which was validated by remoteChatSecurity middleware.
+        const agentId = req.agentId;
+
+        if (!agentId) {
+          return res.status(400).json({
+            success: false,
+            error: 'Agent ID is required for sending messages',
+          });
+        }
+
+        // Validate API key if required
+        const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+        const requireApiKey = chatConfig?.requireApiKey !== false;
+
+        if (requireApiKey) {
+          const { apiKey, sessionId: cookieSessionId } = await resolveSessionApiKey(req, res);
+          if (!apiKey) {
+            return res.status(401).json({
+              success: false,
+              error: 'Authentication required',
+            });
+          }
+
+          const apiKeyService = getApiKeyService();
+          const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
+          if (!isValid) {
+            const host = req.get('Host') ?? undefined;
+            if (cookieSessionId) {
+              getRemoteAccessService().revokePublicChatSession(agentId, cookieSessionId);
+              RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+            }
+            return res.status(401).json({
+              success: false,
+              error: 'Invalid API key',
+            });
+          }
+        }
+
+        const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+        const targetPath = `/agents/${encodeURIComponent(agentId)}/send`;
+        const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
+
+        console.log(`🔄 [PublicChat] Proxying message send to: ${targetUrl}`);
+
+        const response = await fetch(targetUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(req.body ?? {}),
+        });
+
+        const contentType = response.headers.get('content-type') ?? '';
+        let data: any;
+
+        if (contentType.includes('application/json')) {
+          data = await response.json().catch(() => ({}));
+        } else {
+          const text = await response.text().catch(() => '');
+          data = { error: text || 'Unexpected response format' };
+        }
+
+        if (!response.ok) {
+          console.error(
+            `❌ [PublicChat] Message send proxy failed: ${response.status} ${response.statusText}`,
+            data
+          );
+          return res.status(response.status).json(data);
+        }
+
+        console.log(`✅ [PublicChat] Message send succeeded`);
+        res.json(data);
+      } catch (error: any) {
+        console.error('❌ [PublicChat] Failed to proxy message send:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to send message',
+        });
+      }
+    })
+  );
+
+  // Minimal queue endpoint to keep remote chat UI polling stable even if no queued work exists.
+  apiRouter.get(
+    '/chats/:sessionId/queue',
+    remoteChatSecurity,
+    publicChatCryptoMiddleware,
+    withMetrics('GET /chats/:sessionId/queue', async (req: RemoteAccessRequest, res: Response) => {
+      const { sessionId } = req.params ?? {};
+      if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'sessionId parameter is required',
+        });
+      }
+
+      res.json({
+        success: true,
+        queued: [],
+        pendingCount: 0,
+      });
     })
   );
 
