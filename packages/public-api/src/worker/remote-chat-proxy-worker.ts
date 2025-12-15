@@ -1602,7 +1602,7 @@ const createProxiedRequest = (
   original: Request,
   targetUrl: string,
   user: AuthenticatedUser,
-  _agentId: string,
+  agentId: string,
   bodyBuffer: ArrayBuffer | null = null
 ): Request => {
   const headers = new Headers(original.headers);
@@ -1832,30 +1832,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const nonce = generateNonce();
   const url = new URL(c.req.url);
   const userChatMatch = url.pathname.match(/^\/agents\/([^/]+)\/chats(?:\/([^/]+))?$/);
-  // Also match /remote-access/user/chat/:agentId (and optional /:sessionId)
-  // User chats can specify agentId in the path; public chats resolve from subdomain only
-  const scopedUserChatMatch = url.pathname.match(
-    /^\/remote-access\/user\/chat\/([^/]+)(?:\/([^/]+))?$/
-  );
-
   if (userChatMatch) {
     const agentIdFromPath = decodeURIComponent(userChatMatch[1] ?? '').trim();
     const sessionIdFromPath = userChatMatch[2]
       ? decodeURIComponent(userChatMatch[2] ?? '').trim()
-      : '';
-
-    if (agentIdFromPath && !url.searchParams.has('agentId')) {
-      url.searchParams.set('agentId', agentIdFromPath);
-    }
-
-    if (sessionIdFromPath && !url.searchParams.has('sessionId')) {
-      url.searchParams.set('sessionId', sessionIdFromPath);
-    }
-  } else if (scopedUserChatMatch) {
-    // Extract agentId from /remote-access/user/chat/:agentId path
-    const agentIdFromPath = decodeURIComponent(scopedUserChatMatch[1] ?? '').trim();
-    const sessionIdFromPath = scopedUserChatMatch[2]
-      ? decodeURIComponent(scopedUserChatMatch[2] ?? '').trim()
       : '';
 
     if (agentIdFromPath && !url.searchParams.has('agentId')) {
