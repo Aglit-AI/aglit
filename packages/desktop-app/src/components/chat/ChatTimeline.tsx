@@ -19,10 +19,10 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import {
-  deriveStreamTitle,
   TOOL_ICON_BROWSER,
   TOOL_ICON_SYSTEM,
   TOOL_ICON_TERMINAL,
+  deriveStreamTitle,
 } from '@aglit-ai/types';
 import {
   AlertCircle,
@@ -51,9 +51,9 @@ import {
 import { Dialog } from '../Dialog';
 import MarkdownRenderer from '../MarkdownRenderer';
 import { SecureImage } from '../shared/SecureMedia';
+import AssistantReasoningTimeline from './AssistantReasoningTimeline';
 import { stripPastedTags } from './PastedContentInput';
 import { ToolDetailDialog } from './ToolDetailDialog';
-import AssistantReasoningTimeline from './AssistantReasoningTimeline';
 import {
   canonicalizeToolIdentifier,
   normalizeToolIdentifier,
@@ -61,16 +61,16 @@ import {
 } from './toolIdentifiers';
 import { flattenStructuredData } from './utils/flattenStructuredData';
 import {
-  formatToolReasonText,
-  resolvePendingToolReason,
-  resolveToolReason,
-} from './utils/toolReason';
-import {
   doesExecutionMatchPendingApproval,
   resolveToolAppIcon,
   resolveToolDisplayName,
 } from './utils/toolDisplay';
-import { resolveToolPreviewFrame, computeClickOverlay } from './utils/toolPreview';
+import { computeClickOverlay, resolveToolPreviewFrame } from './utils/toolPreview';
+import {
+  formatToolReasonText,
+  resolvePendingToolReason,
+  resolveToolReason,
+} from './utils/toolReason';
 
 const preserveCodexMarkerText = (text: string): string => {
   if (typeof text !== 'string' || text.length === 0) {
@@ -106,7 +106,6 @@ const stripCodexBoldWrapper = (text: string): string => {
   }
   return text;
 };
-
 
 const TOOL_PREVIEW_BLACKLIST = new Set<string>([
   'p1_desktop_list_terminals',
@@ -574,8 +573,7 @@ const sanitizeAssistantToolAssignments = (timelineItems: ChatTimelineItem[]): vo
 
     // If no tools were found on messages, use standalone tools from the timeline
     // This handles the case when the session is reloaded from disk and tools are separate items
-    const effectiveAggregatedTools =
-      aggregatedTools.length > 0 ? aggregatedTools : standaloneTools;
+    const effectiveAggregatedTools = aggregatedTools.length > 0 ? aggregatedTools : standaloneTools;
 
     groupEntries.forEach((entry, entryIndex) => {
       const nextEntry = assistantEntries[entry.assistantIndex + 1];
@@ -583,8 +581,7 @@ const sanitizeAssistantToolAssignments = (timelineItems: ChatTimelineItem[]): vo
       const isFirstInGroup = entryIndex === 0;
       const startTime = isFirstInGroup ? Number.NEGATIVE_INFINITY : entry.timestamp;
       const endTime = nextEntry ? nextEntry.timestamp : Number.POSITIVE_INFINITY;
-      const sourceTools =
-        entry.rawTools.length > 0 ? entry.rawTools : effectiveAggregatedTools;
+      const sourceTools = entry.rawTools.length > 0 ? entry.rawTools : effectiveAggregatedTools;
 
       if (!sourceTools.length) {
         entry.message.tools = [];
@@ -1315,12 +1312,13 @@ const MessageItem = memo(
           : '';
     // Strip <x_aglit_ai_pasted> tags for display (used in input pills)
     const messageText = preserveCodexMarkerText(stripPastedTags(rawMessageText));
-    const isSyntheticAssistant =
+    const isSyntheticThought =
       isAssistantMessage &&
       Boolean(
-        ((message as any)?.metadata as Record<string, unknown> | undefined)?.synthetic === true
+        ((message as any)?.metadata as Record<string, unknown> | undefined)
+          ?.syntheticThoughtFromToolReason === true
       );
-    const assistantToolPlaceholder = isSyntheticAssistant && tools.length > 0;
+    const assistantToolPlaceholder = isSyntheticThought && tools.length > 0;
     // Check if this is a user action aggregate message (user message with tools attached)
     const isUserActionAggregate =
       isUserMessage && (message as any).__isUserActionAggregate === true;
@@ -1369,7 +1367,7 @@ const MessageItem = memo(
       isThought &&
       !isFinalMessage &&
       (wasSessionManuallyStopped ||
-        isSyntheticAssistant ||
+        isSyntheticThought ||
         (isSessionActive && !isLatestAssistant) ||
         (!isSessionActive && !shouldGlow)); // Static thoughts when session is not active
 

@@ -10,6 +10,7 @@ import {
 } from '../../tool-provider-types';
 import { BaseBrowserProfileBuilderTool } from './base-browser-profile-builder-tool';
 import { CloseBrowserProfileResourcesTool } from './tools/close-browser-profile-resources';
+import { CloseBrowserSessionTool } from './tools/close-browser-session';
 import { CreateOrUpdateBrowserProfileTool } from './tools/create-or-update-browser-profile';
 import { DeleteBrowserProfileTool } from './tools/delete-browser-profile';
 import { GetBrowserProfileTool } from './tools/get-browser-profile';
@@ -17,6 +18,7 @@ import { GetBrowserProfileResourcesTool } from './tools/get-browser-profile-reso
 import { GetBrowserProfileSessionsTool } from './tools/get-browser-profile-sessions';
 import { LaunchBrowserProfileTool } from './tools/launch-browser-profile';
 import { ListBrowserProfilesTool } from './tools/list-browser-profiles';
+import { ListBrowserSessionsTool } from './tools/list-browser-sessions';
 
 const ensureObjectSchema = (
   schema?: ExtendedJSONSchema
@@ -48,13 +50,16 @@ export class BrowserProfileBuilderProvider {
       // Existing tools
       GetBrowserProfileTool,
       CreateOrUpdateBrowserProfileTool,
-      // New tools
+      // Profile tools
       ListBrowserProfilesTool,
       DeleteBrowserProfileTool,
       LaunchBrowserProfileTool,
       GetBrowserProfileSessionsTool,
       GetBrowserProfileResourcesTool,
       CloseBrowserProfileResourcesTool,
+      // Session tools
+      ListBrowserSessionsTool,
+      CloseBrowserSessionTool,
     ]);
   }
 

@@ -156,6 +156,8 @@ for (let i = 0; i < windowCount; i++) {
     } : { X: 0, Y: 0, Width: 0, Height: 0 };
     const windowNumber = unwrapValue(dict.objectForKey('kCGWindowNumber')) || 0;
     const isOnScreen = !!unwrapValue(dict.objectForKey('kCGWindowIsOnscreen'));
+    const windowLayer = unwrapValue(dict.objectForKey('kCGWindowLayer')) || 0;
+    const windowAlpha = unwrapValue(dict.objectForKey('kCGWindowAlpha'));
 
     results.push({
         id: String(windowNumber),
@@ -167,6 +169,8 @@ for (let i = 0; i < windowCount; i++) {
         pid: pid,
         isOnScreen: isOnScreen,
         isFrontmost: pid === frontPid,
+        windowLayer: windowLayer,
+        windowAlpha: windowAlpha,
         bounds: {
             x: bounds.X || 0,
             y: bounds.Y || 0,

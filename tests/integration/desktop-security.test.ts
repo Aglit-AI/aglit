@@ -73,7 +73,8 @@ async function executeTool(
 
 describe('Desktop allow-list security', () => {
   const agentId = randomId('crypto-agent');
-  const sessionId = randomId('session');
+  // Use 'hidden' to prevent tests from appearing in recent conversations
+  const sessionId = 'hidden';
   const restrictedProfileId = DEFAULT_DESKTOP_APP_PROFILE_IDS.BROWSER_ONLY;
 
   afterAll(async () => {

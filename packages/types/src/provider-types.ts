@@ -11,6 +11,7 @@ export interface ProviderModelInfo {
   id: string;
   name: string;
   supportsVision?: boolean;
+  isDefault?: boolean;
 }
 
 /**
@@ -19,38 +20,32 @@ export interface ProviderModelInfo {
  */
 export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
   claude: [
-    { id: 'claude-sonnet-4-20250514', name: 'Claude Sonnet 4', supportsVision: true },
-    { id: 'claude-opus-4-20250514', name: 'Claude Opus 4', supportsVision: true },
-    { id: 'claude-3-7-sonnet-20250219', name: 'Claude 3.7 Sonnet', supportsVision: true },
-    { id: 'claude-3-5-sonnet-20241022', name: 'Claude 3.5 Sonnet', supportsVision: true },
-    { id: 'claude-3-5-haiku-20241022', name: 'Claude 3.5 Haiku', supportsVision: true },
-    { id: 'claude-3-opus-20240229', name: 'Claude 3 Opus', supportsVision: true },
+    { id: 'claude-opus-4-5', name: 'claude-opus-4-5', supportsVision: true },
+    { id: 'claude-sonnet-4-5', name: 'claude-sonnet-4-5', supportsVision: true, isDefault: true },
+    { id: 'claude-haiku-4-5', name: 'claude-haiku-4-5', supportsVision: true },
   ],
   codex: [
-    { id: 'o3', name: 'o3', supportsVision: true },
-    { id: 'o4-mini', name: 'o4-mini', supportsVision: true },
-    { id: 'gpt-4.1', name: 'GPT-4.1', supportsVision: true },
-    { id: 'gpt-4.1-mini', name: 'GPT-4.1 Mini', supportsVision: true },
-    { id: 'gpt-4.1-nano', name: 'GPT-4.1 Nano', supportsVision: true },
-    { id: 'gpt-4o', name: 'GPT-4o', supportsVision: true },
-    { id: 'gpt-4o-mini', name: 'GPT-4o Mini', supportsVision: true },
+    { id: 'gpt-5.1-codex-max', name: 'gpt-5.1-codex-max', supportsVision: false },
+    { id: 'gpt-5.1-codex', name: 'gpt-5.1-codex', supportsVision: false },
+    {
+      id: 'gpt-5.1-codex-mini',
+      name: 'gpt-5.1-codex-mini',
+      supportsVision: false,
+      isDefault: true,
+    },
+    { id: 'gpt-5.1', name: 'gpt-5.1', supportsVision: false },
   ],
   gemini: [
-    { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', supportsVision: true },
-    { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', supportsVision: true },
-    { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', supportsVision: true },
-    { id: 'gemini-2.0-flash-lite', name: 'Gemini 2.0 Flash Lite', supportsVision: true },
-    { id: 'gemini-1.5-pro', name: 'Gemini 1.5 Pro', supportsVision: true },
-    { id: 'gemini-1.5-flash', name: 'Gemini 1.5 Flash', supportsVision: true },
+    { id: 'gemini-2.5-flash', name: 'gemini-2.5-flash', supportsVision: true, isDefault: true },
+    { id: 'gemini-3.0-pro', name: 'gemini-3.0-pro', supportsVision: true },
+    { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro', supportsVision: true },
+    { id: 'gemini-2.5-flash-lite', name: 'gemini-2.5-flash-lite', supportsVision: true },
   ],
   qwen: [
-    { id: 'qwen-max', name: 'Qwen Max', supportsVision: true },
-    { id: 'qwen-plus', name: 'Qwen Plus', supportsVision: true },
-    { id: 'qwen-turbo', name: 'Qwen Turbo', supportsVision: true },
-    { id: 'qwen2.5-coder-32b', name: 'Qwen 2.5 Coder 32B', supportsVision: false },
-    { id: 'qwen2.5-72b', name: 'Qwen 2.5 72B', supportsVision: true },
+    { id: 'coder-model', name: 'coder-model', supportsVision: false, isDefault: true },
+    { id: 'vision-model', name: 'vision-model', supportsVision: true },
   ],
-  mock: [{ id: 'mock-model', name: 'Mock Model', supportsVision: true }],
+  mock: [{ id: 'mock-model', name: 'mock-model', supportsVision: true, isDefault: true }],
 };
 
 /**
@@ -64,10 +59,37 @@ export function getProviderModels(provider: Provider | null | undefined): Provid
 }
 
 /**
+ * Get the default model for a provider
+ */
+export function getDefaultModel(
+  provider: Provider | null | undefined
+): ProviderModelInfo | undefined {
+  const models = getProviderModels(provider);
+  return models.find(m => m.isDefault) ?? models[0];
+}
+
+/**
  * Get models that support vision for a provider
  */
 export function getVisionModels(provider: Provider | null | undefined): ProviderModelInfo[] {
   return getProviderModels(provider).filter(m => m.supportsVision);
+}
+
+/**
+ * Get the default vision model for a provider
+ */
+export function getDefaultVisionModel(
+  provider: Provider | null | undefined
+): ProviderModelInfo | undefined {
+  const visionModels = getVisionModels(provider);
+  // First try to find a vision model marked as default
+  const defaultVision = visionModels.find(m => m.isDefault);
+  if (defaultVision) return defaultVision;
+  // Otherwise, check if the provider's default model supports vision
+  const defaultModel = getDefaultModel(provider);
+  if (defaultModel?.supportsVision) return defaultModel;
+  // Fall back to first vision model
+  return visionModels[0];
 }
 
 /**

@@ -7,19 +7,24 @@ import {
 import api from '@/hooks/api';
 import { useToastStore } from '@/hooks/useToast';
 import { getAssetPath } from '@/utils/assets';
+import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import {
   getDefaultModelForProvider,
   modelSupportsVision,
   providerSupportsVision,
   resolveVisionModelRecommendation,
 } from '@/utils/providerSettings';
-import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { ProviderSetupStatus } from '@/utils/setupChecks';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
-import { Provider, UpdateUserSettingsRequest, providerDisplayLabel } from '@aglit-ai/types';
+import {
+  Provider,
+  UpdateUserSettingsRequest,
+  getProviderModels,
+  providerDisplayLabel,
+} from '@aglit-ai/types';
 import { ArrowRight, Check, Loader2, ShieldAlert } from 'lucide-react';
 
 import { useProviderSetup } from './useProviderSetup';
@@ -269,15 +274,15 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
         <div className="flex flex-col flex-grow rounded-lg border border-blue-400/20 bg-slate-950/60 p-4 min-h-0">
           <ProviderStep
             title="Chat AI Provider"
-          description="Select the provider you have API access for and finish the CLI login once prompted."
-          providerComplete={providerComplete}
-          providerSelection={providerSelection}
-          defaultProvider={chatProvider}
-          selectedModel={providerModelInput}
-          onSelectProvider={handleProviderSelection}
-          onModelChange={handleProviderModelChange}
-          terminal={providerTerminalElement}
-          errorMessage={providerStepError}
+            description="Select the provider you have API access for and finish the CLI login once prompted."
+            providerComplete={providerComplete}
+            providerSelection={providerSelection}
+            defaultProvider={chatProvider}
+            selectedModel={providerModelInput}
+            onSelectProvider={handleProviderSelection}
+            onModelChange={handleProviderModelChange}
+            terminal={providerTerminalElement}
+            errorMessage={providerStepError}
           />
         </div>
 
@@ -402,7 +407,9 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
         },
       });
       if (import.meta.env.DEV) {
-        console.info('[VisionProviderSetupDialog] Cleared provider settings via /system/user-settings');
+        console.info(
+          '[VisionProviderSetupDialog] Cleared provider settings via /system/user-settings'
+        );
       }
       const updated = await refresh();
       if (typeof window !== 'undefined' && updated) {
@@ -462,7 +469,9 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
           });
 
           if (!response?.success || !response.data) {
-            throw new Error(response?.error || 'Unable to launch the CLI login. Try again in a moment.');
+            throw new Error(
+              response?.error || 'Unable to launch the CLI login. Try again in a moment.'
+            );
           }
 
           setProviderStepError(null);
@@ -479,9 +488,7 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
           <div className="space-y-2">
             <p>
               Follow the CLI prompts to authenticate{' '}
-              <span className="font-semibold">
-                {providerDisplayLabel(visionProviderSelection)}
-              </span>
+              <span className="font-semibold">{providerDisplayLabel(visionProviderSelection)}</span>
               . Once the CLI reports success, type{' '}
               <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code>.
             </p>
@@ -582,39 +589,11 @@ function ProviderStep({
   errorMessage,
   isVisionStep = false,
 }: ProviderStepProps) {
-
   const [currentPage, setCurrentPage] = useState(0);
 
   const getAvailableModels = (provider: Provider): string[] => {
-    switch (provider) {
-      case 'claude':
-        return [
-          '',
-          'claude-opus-4-5',
-          'claude-sonnet-4-5',
-          'claude-haiku-4-5',
-        ];
-      case 'codex':
-        return [
-          '',
-          'gpt-5.1-codex-max',
-          'gpt-5.1-codex',
-          'gpt-5.1-codex-mini',
-          'gpt-5.1',
-        ];
-      case 'gemini':
-        return [
-          '',
-          'gemini-2.5-flash',
-          'gemini-3.0-pro',
-          'gemini-2.5-pro',
-          'gemini-2.5-flash-lite',
-        ];
-      case 'qwen':
-        return ['', 'coder-model', 'vision-model'];
-      default:
-        return [''];
-    }
+    const models = getProviderModels(provider);
+    return ['', ...models.map(m => m.id)];
   };
 
   const allProviderCards = useMemo(
@@ -696,9 +675,13 @@ function ProviderStep({
     }
     return models;
   })();
-  const modelSuggestions = availableModelsForActiveProvider.filter(model => model.trim().length > 0);
+  const modelSuggestions = availableModelsForActiveProvider.filter(
+    model => model.trim().length > 0
+  );
   const modelListId =
-    activeProvider && modelSuggestions.length > 0 ? `provider-model-options-${activeProvider}` : undefined;
+    activeProvider && modelSuggestions.length > 0
+      ? `provider-model-options-${activeProvider}`
+      : undefined;
   const defaultModelPlaceholder =
     getDefaultModelForProvider(activeProvider) || modelSuggestions[0] || 'default';
 

@@ -45,13 +45,13 @@ import {
   type TerminalSessionDescriptor,
   type TerminalStreamStatus,
 } from '../../components/terminal/InteractiveTerminal';
+import { systemTools } from '../../generated/tool-client';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
-import { systemTools } from '../../generated/tool-client';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
@@ -322,11 +322,11 @@ export function ContainersPage() {
   const pendingProfileNavigation = useProfileNavigationStore(state => state.pendingRequest);
   const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
   const toast = useToast();
-const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
-const [_enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
-const [_enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
-const preferredProviderRef = useRef<SessionProvider>('claude');
-const preferredModelRef = useRef<string | undefined>(undefined);
+  const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
+  const [_enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
+  const [_enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
+  const preferredProviderRef = useRef<SessionProvider>('claude');
+  const preferredModelRef = useRef<string | undefined>(undefined);
   const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
   const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
     null
@@ -1245,7 +1245,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
 
         setProfiles(prev =>
           prev
-            .map(profile => profile.id === profileId ? updatedProfile : profile)
+            .map(profile => (profile.id === profileId ? updatedProfile : profile))
             .sort((a, b) => a.name.localeCompare(b.name))
         );
       } catch (error) {
@@ -1289,7 +1289,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
         const updated = normalizeContainerProfile(result.data.profile as ContainerProfile);
         setProfiles(prev =>
           prev
-            .map(profile => profile.id === profileId ? updated : profile)
+            .map(profile => (profile.id === profileId ? updated : profile))
             .sort((a, b) => a.name.localeCompare(b.name))
         );
       } catch (error) {
@@ -1606,24 +1606,18 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     } finally {
       setCloneContainerLoading(false);
     }
-  }, [
-    generateContainerCloneName,
-    selectedProfile,
-    setProfiles,
-    setSelectedProfileId,
-    toast,
-  ]);
+  }, [generateContainerCloneName, selectedProfile, setProfiles, setSelectedProfileId, toast]);
 
   const handleCloseAllContainers = useCallback(async () => {
     try {
       setIsClosingAllContainers(true);
 
-      const response = await api.call<{ sessions?: any[] }>({
-        method: 'GET',
-        path: '/terminal/sessions',
-      });
+      const response = await systemTools.listTerminalSessions(
+        {},
+        'UI: List terminal sessions for closing all containers'
+      );
 
-      const allSessions = Array.isArray(response?.sessions) ? response.sessions : [];
+      const allSessions = Array.isArray(response?.data?.sessions) ? response.data.sessions : [];
       const containerProfileIds = new Set(profiles.map(profile => profile.id));
       const sessionIdsToClose = new Set<string>();
 
@@ -1655,12 +1649,8 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       let failures = 0;
       await Promise.all(
         Array.from(sessionIdsToClose).map(sessionId =>
-          api
-            .call({
-              method: 'DELETE',
-              path: '/terminal/sessions/:sessionId',
-              params: { sessionId },
-            })
+          systemTools
+            .closeTerminalSession({ sessionId }, 'UI: Close container session')
             .catch(error => {
               failures += 1;
               console.error(`Failed to close container session ${sessionId}:`, error);

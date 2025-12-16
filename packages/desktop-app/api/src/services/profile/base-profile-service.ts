@@ -1,3 +1,6 @@
+import * as fs from 'fs';
+import * as path from 'path';
+
 /**
  * Base Profile Service
  *
@@ -5,7 +8,7 @@
  * Extended by BrowserProfileService, TerminalProfileService, and DesktopAppProfileService.
  *
  * Provides:
- * - Registration/unregistration of resources
+ * - Registration/unregistration of resources with persistence
  * - Lazy validation to filter stale entries
  * - Querying resources by profile, session, or agent
  */
@@ -45,6 +48,15 @@ export interface ResourceTrackerEvent<T extends ProfileResource> {
 }
 
 /**
+ * Persisted resource data structure.
+ */
+interface PersistedResourceData<T extends ProfileResource> {
+  version: number;
+  lastUpdated: string;
+  resources: Record<string, T[]>;
+}
+
+/**
  * Abstract base class for profile services with resource tracking.
  * Subclasses should define their specific resource type.
  */
@@ -72,11 +84,115 @@ export abstract class BaseProfileService<T extends ProfileResource> {
   protected abstract readonly resourceTypeName: string;
 
   /**
+   * Flag to prevent saving during load.
+   */
+  private isLoading = false;
+
+  /**
+   * Get the file path for persisting active resources.
+   * Subclasses must implement this to enable persistence.
+   * Return null to disable persistence.
+   */
+  protected abstract getResourceStoragePath(): string | null;
+
+  /**
    * Set the resource validator callback.
    * This should be called by the corresponding automation service during initialization.
    */
   public setResourceValidator(validator: ResourceValidator<T>): void {
     this.resourceValidator = validator;
+  }
+
+  /**
+   * Load persisted active resources from disk.
+   * Called during service initialization.
+   */
+  protected loadActiveResources(): void {
+    const storagePath = this.getResourceStoragePath();
+    if (!storagePath) {
+      return;
+    }
+
+    try {
+      if (!fs.existsSync(storagePath)) {
+        return;
+      }
+
+      this.isLoading = true;
+      const data = fs.readFileSync(storagePath, 'utf-8');
+      const parsed = JSON.parse(data) as PersistedResourceData<T>;
+
+      if (parsed.resources && typeof parsed.resources === 'object') {
+        for (const [profileId, resources] of Object.entries(parsed.resources)) {
+          if (!Array.isArray(resources)) continue;
+
+          const profileResources = new Map<string, T>();
+          for (const resource of resources) {
+            if (resource.resourceId) {
+              profileResources.set(resource.resourceId, resource);
+            }
+          }
+
+          if (profileResources.size > 0) {
+            this.activeResources.set(profileId, profileResources);
+          }
+        }
+
+        console.log(
+          `📥 [${this.resourceTypeName}ProfileService] Loaded ${this.activeResources.size} profiles with active resources from disk`
+        );
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [${this.resourceTypeName}ProfileService] Failed to load active resources:`,
+        error
+      );
+    } finally {
+      this.isLoading = false;
+    }
+  }
+
+  /**
+   * Save active resources to disk.
+   * Called after any resource change.
+   */
+  protected saveActiveResources(): void {
+    // Don't save while loading to avoid corrupting data
+    if (this.isLoading) {
+      return;
+    }
+
+    const storagePath = this.getResourceStoragePath();
+    if (!storagePath) {
+      return;
+    }
+
+    try {
+      // Ensure parent directory exists
+      const parentDir = path.dirname(storagePath);
+      if (!fs.existsSync(parentDir)) {
+        fs.mkdirSync(parentDir, { recursive: true });
+      }
+
+      // Convert Map structure to serializable object
+      const resources: Record<string, T[]> = {};
+      for (const [profileId, profileResources] of this.activeResources) {
+        resources[profileId] = Array.from(profileResources.values());
+      }
+
+      const data: PersistedResourceData<T> = {
+        version: 1,
+        lastUpdated: new Date().toISOString(),
+        resources,
+      };
+
+      fs.writeFileSync(storagePath, JSON.stringify(data, null, 2), 'utf-8');
+    } catch (error) {
+      console.error(
+        `❌ [${this.resourceTypeName}ProfileService] Failed to save active resources:`,
+        error
+      );
+    }
   }
 
   /**
@@ -104,7 +220,10 @@ export abstract class BaseProfileService<T extends ProfileResource> {
       try {
         listener(event);
       } catch (error) {
-        console.error(`[${this.resourceTypeName}ProfileService] Resource event listener error:`, error);
+        console.error(
+          `[${this.resourceTypeName}ProfileService] Resource event listener error:`,
+          error
+        );
       }
     }
   }
@@ -137,6 +256,9 @@ export abstract class BaseProfileService<T extends ProfileResource> {
     console.log(
       `🔧 [${this.resourceTypeName}ProfileService] Registered ${this.resourceTypeName.toLowerCase()} ${resource.resourceId} for profile ${profileId} (session: ${resource.sessionId})`
     );
+
+    // Persist to disk
+    this.saveActiveResources();
 
     this.notifyResourceListeners({
       type: 'resource_registered',
@@ -171,6 +293,11 @@ export abstract class BaseProfileService<T extends ProfileResource> {
     // Clean up empty maps
     if (profileResources.size === 0) {
       this.activeResources.delete(profileId);
+    }
+
+    // Persist to disk if we removed something
+    if (removed) {
+      this.saveActiveResources();
     }
   }
 
@@ -291,6 +418,9 @@ export abstract class BaseProfileService<T extends ProfileResource> {
     // Apply updates
     Object.assign(resource, updates);
 
+    // Persist to disk
+    this.saveActiveResources();
+
     this.notifyResourceListeners({
       type: 'resource_updated',
       profileId,
@@ -340,6 +470,9 @@ export abstract class BaseProfileService<T extends ProfileResource> {
     console.log(
       `🧹 [${this.resourceTypeName}ProfileService] Cleared ${resourceIds.length} resources from profile ${profileId}`
     );
+
+    // Persist to disk
+    this.saveActiveResources();
   }
 
   /**
@@ -348,7 +481,23 @@ export abstract class BaseProfileService<T extends ProfileResource> {
   public clearAllResources(): void {
     const profileIds = Array.from(this.activeResources.keys());
     for (const profileId of profileIds) {
-      this.clearProfileResources(profileId);
+      // Clear without saving each time
+      const profileResources = this.activeResources.get(profileId);
+      if (!profileResources) continue;
+
+      const resourceIds = Array.from(profileResources.keys());
+      this.activeResources.delete(profileId);
+
+      for (const resourceId of resourceIds) {
+        this.notifyResourceListeners({
+          type: 'resource_unregistered',
+          profileId,
+          resourceId,
+        });
+      }
     }
+
+    // Save once at the end
+    this.saveActiveResources();
   }
 }

@@ -36,5 +36,6 @@
   "src/pages/tools/ToolsCategoryPage.tsx",
   "src/pages/RemoteChatPage.tsx",
   "src/components/Sidebar.tsx",
-  "api/src/services/remote/remote-session-service.ts"
+  "api/src/services/remote/remote-session-service.ts",
+  "src/components/chat/FormattedToolRequestAndResponse.tsx"
 ]

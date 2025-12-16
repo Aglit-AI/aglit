@@ -84,6 +84,21 @@ export class WindowSelectionService {
     return Array.from(identifiers);
   }
 
+  /** Generic window titles that indicate utility/popup windows */
+  private static readonly GENERIC_TITLES = new Set([
+    'window',
+    'popup',
+    'dialog',
+    'alert',
+    'notification',
+    'menu',
+    'dropdown',
+    'tooltip',
+    'panel',
+    'untitled',
+    '',
+  ]);
+
   /**
    * Calculate window area for comparison.
    * Returns 0 for windows without valid bounds.
@@ -97,50 +112,96 @@ export class WindowSelectionService {
   }
 
   /**
+   * Check if a window has a meaningful (non-generic) title.
+   */
+  private hasMeaningfulTitle(window: EnumeratedWindow): boolean {
+    const title = (window.title || '').trim().toLowerCase();
+    if (!title) return false;
+    if (WindowSelectionService.GENERIC_TITLES.has(title)) return false;
+    // Title matching app name exactly is often a utility window
+    const appName = (window.appName || '').trim().toLowerCase();
+    if (title === appName) return false;
+    return true;
+  }
+
+  /**
+   * Check if a window is a normal window (not a utility/popup).
+   * Normal windows have layer 0. Higher layers are utility windows, panels, menus, etc.
+   */
+  private isNormalWindow(window: EnumeratedWindow): boolean {
+    // Layer 0 is kCGNormalWindowLevel - regular windows
+    // Higher layers are utility windows, menus, tooltips, etc.
+    return (window.windowLayer ?? 0) === 0;
+  }
+
+  /**
+   * Calculate a quality score for window selection.
+   * Higher scores indicate better capture targets.
+   *
+   * Scoring factors:
+   * - Normal window (layer 0): +10,000,000 (strongly prefer normal windows)
+   * - Meaningful title: +1,000,000 (prefer windows with real titles)
+   * - Frontmost: +100,000 (prefer active windows)
+   * - Window area: +area (prefer larger windows)
+   */
+  private getWindowScore(window: EnumeratedWindow): number {
+    let score = 0;
+
+    // Strongly prefer normal windows (layer 0) over utility/popup windows
+    if (this.isNormalWindow(window)) {
+      score += 10_000_000;
+    }
+
+    // Prefer windows with meaningful titles
+    if (this.hasMeaningfulTitle(window)) {
+      score += 1_000_000;
+    }
+
+    // Prefer frontmost windows
+    if (window.isFrontmost) {
+      score += 100_000;
+    }
+
+    // Add area as tiebreaker (larger is better)
+    score += this.getWindowArea(window);
+
+    return score;
+  }
+
+  /**
    * Pick the best window from a list of candidates.
-   * When multiple windows match the same criteria (e.g., all frontmost),
-   * we pick the largest one to avoid capturing small UI elements like
-   * autocomplete dropdowns, tooltips, or floating bars.
+   *
+   * Selection priority:
+   * 1. Preferred window IDs (if provided and valid)
+   * 2. Normal windows (layer 0) over utility/popup windows (layer > 0)
+   * 3. Windows with meaningful titles (not "Window", empty, or app name)
+   * 4. Frontmost windows
+   * 5. Larger windows (as tiebreaker)
    */
   private pickBestWindow(
     windows: EnumeratedWindow[],
     preferredIds: string[]
   ): EnumeratedWindow | null {
-    // First try preferred IDs - pick the largest if multiple match
+    if (windows.length === 0) {
+      return null;
+    }
+
+    // First try preferred IDs - pick the highest scored among them
     if (preferredIds.length) {
-      const preferredWindows = windows.filter(window =>
-        preferredIds.includes(String(window.id))
-      );
+      const preferredWindows = windows.filter(window => preferredIds.includes(String(window.id)));
       if (preferredWindows.length === 1) {
         return preferredWindows[0];
       }
       if (preferredWindows.length > 1) {
-        // Multiple matches - pick the largest
         return preferredWindows.reduce((best, current) =>
-          this.getWindowArea(current) > this.getWindowArea(best) ? current : best
+          this.getWindowScore(current) > this.getWindowScore(best) ? current : best
         );
       }
     }
 
-    // Find frontmost windows - pick the largest if multiple
-    const frontmostWindows = windows.filter(window => window.isFrontmost);
-    if (frontmostWindows.length === 1) {
-      return frontmostWindows[0];
-    }
-    if (frontmostWindows.length > 1) {
-      // Multiple frontmost windows (same app) - pick the largest
-      // This avoids selecting small dropdowns, tooltips, or floating UI
-      return frontmostWindows.reduce((best, current) =>
-        this.getWindowArea(current) > this.getWindowArea(best) ? current : best
-      );
-    }
-
-    // Fallback: pick the largest window overall
-    if (windows.length === 0) {
-      return null;
-    }
+    // Pick the highest scored window overall
     return windows.reduce((best, current) =>
-      this.getWindowArea(current) > this.getWindowArea(best) ? current : best
+      this.getWindowScore(current) > this.getWindowScore(best) ? current : best
     );
   }
 

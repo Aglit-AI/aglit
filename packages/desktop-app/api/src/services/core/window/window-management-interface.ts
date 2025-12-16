@@ -52,6 +52,18 @@ export interface EnumeratedWindow {
   };
   /** CGWindowNumber on macOS */
   windowNumber?: number;
+  /**
+   * Window layer level on macOS (kCGWindowLayer).
+   * - 0: Normal windows (kCGNormalWindowLevel)
+   * - 3: Floating windows (kCGFloatingWindowLevel)
+   * - 8: Modal panels (kCGModalPanelWindowLevel)
+   * - 19: Utility windows (kCGUtilityWindowLevel)
+   * - 101+: Popup menus, tooltips, etc.
+   * Higher values indicate utility/popup windows that should be deprioritized.
+   */
+  windowLayer?: number;
+  /** Window alpha/transparency (0.0 to 1.0). Invisible windows have alpha 0. */
+  windowAlpha?: number;
 }
 
 /**
@@ -60,7 +72,10 @@ export interface EnumeratedWindow {
  * - appId = macOS bundle ID (e.g., "com.apple.finder")
  * - windowId = CGWindowNumber-based ID (e.g., "window:1234:0")
  */
-export function toWindowIdentity(window: EnumeratedWindow, appIcon?: string | null): WindowIdentityWithBounds {
+export function toWindowIdentity(
+  window: EnumeratedWindow,
+  appIcon?: string | null
+): WindowIdentityWithBounds {
   return {
     // appId is the actual macOS bundle ID, empty string if not available
     appId: window.appId || '',

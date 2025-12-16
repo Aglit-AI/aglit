@@ -82,13 +82,26 @@ export class TerminalProfileService extends BaseProfileService<TerminalProfileRe
 
   private readonly databaseKey = 'terminal-profiles';
   private readonly metadataKey = '__metadata__';
+  private readonly activeResourcesKey = 'active-resources';
   private profiles: Map<string, TerminalProfile> = new Map();
   private profileUpdateListeners: ((eventData: any) => void)[] = [];
   private initializationPromise: Promise<void> | null = null;
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     super();
+    // Load persisted active resources first
+    this.loadActiveResources();
     void this.ensureInitialized();
+  }
+
+  /**
+   * Get the file path for persisting active terminal resources.
+   */
+  protected getResourceStoragePath(): string | null {
+    return this.storageManager.getFullFilePath([
+      this.databaseKey,
+      this.activeResourcesKey + '.json',
+    ]);
   }
 
   /**
@@ -117,7 +130,9 @@ export class TerminalProfileService extends BaseProfileService<TerminalProfileRe
     }
     const filtered = categories
       .map(cat => cat.toLowerCase())
-      .filter(cat => !TerminalProfileService.RESERVED_CATEGORIES.map(r => r.toLowerCase()).includes(cat));
+      .filter(
+        cat => !TerminalProfileService.RESERVED_CATEGORIES.map(r => r.toLowerCase()).includes(cat)
+      );
     return filtered.length > 0 ? filtered : undefined;
   }
 

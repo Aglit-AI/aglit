@@ -172,6 +172,7 @@ let agentId = DEFAULT_AGENT_ID;
 let agentVersion: string | undefined;
 let sessionPath: string | undefined;
 let sessionIdArg: string | undefined;
+let bypassApprovals = false;
 
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--agent-id' && i + 1 < args.length) {
@@ -182,11 +183,13 @@ for (let i = 0; i < args.length; i++) {
     sessionPath = args[i + 1];
   } else if (args[i] === '--session-id' && i + 1 < args.length) {
     sessionIdArg = args[i + 1];
+  } else if (args[i] === '--bypass-approvals') {
+    bypassApprovals = true;
   }
 }
 
 process.stderr.write(
-  `🔵 [MCP Stdio] Parsed args - Agent: ${agentId}, Version: ${agentVersion || 'latest'}, Session: ${sessionIdArg || 'N/A'}\n`
+  `🔵 [MCP Stdio] Parsed args - Agent: ${agentId}, Version: ${agentVersion || 'latest'}, Session: ${sessionIdArg || 'N/A'}, BypassApprovals: ${bypassApprovals}\n`
 );
 
 const resolveApiBase = (): URL => {
@@ -504,9 +507,15 @@ function setupMCPHandlers(server: Server) {
         `🔧 [MCP Stdio] Executing tool: ${toolId}${aliasSuffix} with args: ${JSON.stringify(args).substring(0, 100)}${agentVersion ? ` (version: ${agentVersion})` : ''}\n`
       );
       if (toolRequiresApprovalMap.get(aliasName || toolId)) {
-        process.stderr.write(
-          `🛡️  [MCP Stdio] This tool is flagged for manual approval; expect the desktop app to pause execution\n`
-        );
+        if (bypassApprovals) {
+          process.stderr.write(
+            `🔓 [MCP Stdio] Tool requires approval but --bypass-approvals is enabled; skipping approval flow\n`
+          );
+        } else {
+          process.stderr.write(
+            `🛡️  [MCP Stdio] This tool is flagged for manual approval; expect the desktop app to pause execution\n`
+          );
+        }
       }
 
       // Note: Tool approval is handled by the desktop app via SSE streaming for desktop sessions.
@@ -541,6 +550,7 @@ function setupMCPHandlers(server: Server) {
             conversationSessionId: mcpSessionId,
             sessionPath: effectiveSessionPath,
             conversationSessionPath: effectiveSessionPath,
+            bypassApprovals: bypassApprovals,
           },
         },
       });

@@ -1108,6 +1108,151 @@ p1_system_close_desktop_app_profile_resources:
     required: [success, closedCount, closedResources, failedResources]
 
 # =============================================================================
+# Browser Session Tools (cross-profile)
+# =============================================================================
+
+p1_system_list_browser_sessions:
+  displayName: List Browser Sessions
+  inputSchema:
+    type: object
+    properties:
+      profileId:
+        type: string
+        description: Optional profile ID to filter sessions
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      sessions:
+        type: array
+        items:
+          $ref: '#/$defs/BrowserSession'
+        description: List of browser sessions
+      total:
+        type: integer
+        description: Total number of sessions
+    required: [sessions, total]
+
+p1_system_close_browser_session:
+  displayName: Close Browser Session
+  inputSchema:
+    type: object
+    properties:
+      sessionId:
+        type: string
+        description: ID of the browser session to close
+    required: [sessionId]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the session was closed successfully
+      sessionId:
+        type: string
+        description: ID of the closed session
+    required: [success]
+
+# =============================================================================
+# Desktop Session Tools (cross-profile)
+# =============================================================================
+
+p1_system_list_desktop_sessions:
+  displayName: List Desktop Sessions
+  inputSchema:
+    type: object
+    properties:
+      profileId:
+        type: string
+        description: Optional profile ID to filter sessions
+      appIds:
+        type: array
+        items:
+          type: string
+        description: Optional app bundle IDs to filter sessions
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      sessions:
+        type: array
+        items:
+          $ref: '#/$defs/DesktopSession'
+        description: List of desktop sessions
+      total:
+        type: integer
+        description: Total number of sessions
+    required: [sessions, total]
+
+p1_system_close_desktop_session:
+  displayName: Close Desktop Session
+  inputSchema:
+    type: object
+    properties:
+      sessionId:
+        type: string
+        description: ID of the desktop session to close
+    required: [sessionId]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the session was closed successfully
+      sessionId:
+        type: string
+        description: ID of the closed session
+    required: [success]
+
+# =============================================================================
+# Terminal Session Tools (cross-profile)
+# =============================================================================
+
+p1_system_list_terminal_sessions:
+  displayName: List Terminal Sessions
+  inputSchema:
+    type: object
+    properties:
+      profileId:
+        type: string
+        description: Optional profile ID to filter sessions
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      sessions:
+        type: array
+        items:
+          $ref: '#/$defs/TerminalSession'
+        description: List of terminal sessions
+      total:
+        type: integer
+        description: Total number of sessions
+    required: [sessions, total]
+
+p1_system_close_terminal_session:
+  displayName: Close Terminal Session
+  inputSchema:
+    type: object
+    properties:
+      sessionId:
+        type: string
+        description: ID of the terminal session to close
+    required: [sessionId]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the session was closed successfully
+      sessionId:
+        type: string
+        description: ID of the closed session
+    required: [success]
+
+# NOTE: Terminal session history removed - use /terminal/sessions/:windowId/stream with replay instead
+
+# =============================================================================
 # Remote Access / API Key Tools
 # =============================================================================
 
@@ -2067,6 +2212,44 @@ $defs:
         description: Registration timestamp (epoch ms)
     required: [sessionId, resourceId, agentId, registeredAt]
 
+  # Desktop Session Definitions
+  DesktopSession:
+    type: object
+    properties:
+      id:
+        type: string
+        description: Session identifier
+      sessionId:
+        type: string
+        description: Session identifier (alias)
+      profileId:
+        type: string
+        description: Associated desktop app profile ID
+      agentId:
+        type: string
+        description: Agent that owns the session
+      appId:
+        type: string
+        description: Application bundle ID
+      appName:
+        type: string
+        description: Application display name
+      windowId:
+        type: string
+        description: Window identifier
+      isActive:
+        type: boolean
+        description: Whether session is active
+      createdAt:
+        type: string
+        format: date-time
+        description: Session creation time
+      lastActivity:
+        type: string
+        format: date-time
+        description: Last activity timestamp
+    required: [sessionId, appId, createdAt]
+
   # Terminal Profile Definitions
   TerminalProfile:
     type: object
@@ -2246,6 +2429,10 @@ $defs:
       shell:
         type: string
         description: Shell type
+      executionMode:
+        type: string
+        enum: [native, container]
+        description: Whether this is a native terminal or container session
       isActive:
         type: boolean
         description: Whether session is active

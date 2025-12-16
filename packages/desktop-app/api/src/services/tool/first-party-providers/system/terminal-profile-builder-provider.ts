@@ -10,6 +10,7 @@ import {
 } from '../../tool-provider-types';
 import { BaseTerminalProfileBuilderTool } from './base-terminal-profile-builder-tool';
 import { CloseTerminalProfileResourcesTool } from './tools/close-terminal-profile-resources';
+import { CloseTerminalSessionTool } from './tools/close-terminal-session';
 import { CreateOrUpdateTerminalProfileTool } from './tools/create-or-update-terminal-profile';
 import { DeleteTerminalProfileTool } from './tools/delete-terminal-profile';
 import { GetTerminalProfileResourcesTool } from './tools/get-terminal-profile-resources';
@@ -17,6 +18,7 @@ import { GetTerminalProfileSessionsTool } from './tools/get-terminal-profile-ses
 import { GetTerminalProfileTool } from './tools/get-terminal-profile';
 import { LaunchTerminalProfileTool } from './tools/launch-terminal-profile';
 import { ListTerminalProfilesTool } from './tools/list-terminal-profiles';
+import { ListTerminalSessionsTool } from './tools/list-terminal-sessions';
 
 const ensureObjectSchema = (
   schema?: ExtendedJSONSchema
@@ -45,6 +47,7 @@ export class TerminalProfileBuilderProvider {
     @inject('TerminalService') private terminalService?: TerminalService
   ) {
     this.registerTools([
+      // Profile tools
       GetTerminalProfileTool,
       CreateOrUpdateTerminalProfileTool,
       ListTerminalProfilesTool,
@@ -53,6 +56,9 @@ export class TerminalProfileBuilderProvider {
       GetTerminalProfileSessionsTool,
       GetTerminalProfileResourcesTool,
       CloseTerminalProfileResourcesTool,
+      // Session tools
+      ListTerminalSessionsTool,
+      CloseTerminalSessionTool,
     ]);
   }
 

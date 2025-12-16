@@ -29,7 +29,8 @@ const runCliCommand = async (
   timeoutMs: number = 60000
 ): Promise<TestResult> => {
   return new Promise((resolve, reject) => {
-    const sessionId = `test-${Date.now()}`;
+    // Use 'hidden' to prevent tests from appearing in recent conversations
+    const sessionId = 'hidden';
     const logFile = path.join(SESSION_DIR, `${sessionId}.log`);
     const logStream = fs.createWriteStream(logFile);
 

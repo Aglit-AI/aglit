@@ -66,12 +66,25 @@ export class DesktopAppProfileService extends BaseProfileService<DesktopAppProfi
 
   private readonly databaseKey = 'desktop-app-profiles';
   private readonly metadataKey = '__metadata__';
+  private readonly activeResourcesKey = 'active-resources';
   private profiles: Map<string, DesktopAppProfile> = new Map();
   private initializationPromise: Promise<void> | null = null;
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     super();
+    // Load persisted active resources first
+    this.loadActiveResources();
     void this.ensureInitialized();
+  }
+
+  /**
+   * Get the file path for persisting active desktop app resources.
+   */
+  protected getResourceStoragePath(): string | null {
+    return this.storageManager.getFullFilePath([
+      this.databaseKey,
+      this.activeResourcesKey + '.json',
+    ]);
   }
 
   /**
@@ -100,7 +113,9 @@ export class DesktopAppProfileService extends BaseProfileService<DesktopAppProfi
     }
     const filtered = categories
       .map(cat => cat.toLowerCase())
-      .filter(cat => !DesktopAppProfileService.RESERVED_CATEGORIES.map(r => r.toLowerCase()).includes(cat));
+      .filter(
+        cat => !DesktopAppProfileService.RESERVED_CATEGORIES.map(r => r.toLowerCase()).includes(cat)
+      );
     return filtered.length > 0 ? filtered : undefined;
   }
 
@@ -222,7 +237,9 @@ export class DesktopAppProfileService extends BaseProfileService<DesktopAppProfi
 
     // If no profile ID specified, use default all-access profile
     if (!profileId) {
-      const defaultProfile = this.profiles.get(DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP);
+      const defaultProfile = this.profiles.get(
+        DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP
+      );
       return defaultProfile?.settings.securitySettings.allowedAppIds ?? ['*', 'desktop'];
     }
 

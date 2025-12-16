@@ -1,4 +1,11 @@
-import { ProviderModelSettings, normalizeProviderInput, Provider } from '@aglit-ai/types';
+import {
+  ProviderModelSettings,
+  normalizeProviderInput,
+  Provider,
+  getDefaultModel,
+  getVisionModels,
+  getDefaultVisionModel,
+} from '@aglit-ai/types';
 import api from '../hooks/api';
 
 type ProviderSettings = ProviderModelSettings & {
@@ -9,40 +16,29 @@ type ProviderSettings = ProviderModelSettings & {
 };
 
 const DEFAULT_PROVIDER: Provider = 'gemini';
-const DEFAULT_MODEL_BY_PROVIDER: Record<Provider, string> = {
-  claude: 'claude-sonnet-4-5',
-  codex: 'gpt-5.1-codex-mini',
-  gemini: 'gemini-2.5-flash',
-  qwen: 'coder-model',
-  mock: 'mock-model',
-};
 
 export function getDefaultModelForProvider(provider?: Provider | null): string | undefined {
   if (!provider) return undefined;
-  return DEFAULT_MODEL_BY_PROVIDER[provider];
+  const defaultModel = getDefaultModel(provider);
+  return defaultModel?.id;
 }
 
-const DEFAULT_VISION_MODEL_BY_PROVIDER: Partial<Record<Provider, string | null>> = {
-  claude: 'claude-sonnet-4-5',
-  gemini: 'gemini-2.5-flash',
-  qwen: 'vision-model',
-  codex: null,
-};
+function getDefaultVisionModelForProviderFromTypes(provider?: Provider | null): string | null {
+  if (!provider) return null;
+  const defaultVisionModel = getDefaultVisionModel(provider);
+  return defaultVisionModel?.id ?? null;
+}
 
 export function providerSupportsVision(provider?: Provider | null): boolean {
   if (!provider) return false;
-  return provider === 'claude' || provider === 'gemini' || provider === 'qwen';
+  const visionModels = getVisionModels(provider);
+  return visionModels.length > 0;
 }
 
 export function getDefaultVisionModelForProvider(provider?: Provider | null): string | undefined {
-  if (!provider || !providerSupportsVision(provider)) {
-    return undefined;
-  }
-  const explicitDefault = DEFAULT_VISION_MODEL_BY_PROVIDER[provider];
-  if (typeof explicitDefault !== 'undefined') {
-    return explicitDefault ?? undefined;
-  }
-  return getDefaultModelForProvider(provider);
+  if (!provider) return undefined;
+  const visionModel = getDefaultVisionModelForProviderFromTypes(provider);
+  return visionModel ?? undefined;
 }
 
 export function resolveVisionModelRecommendation(
@@ -52,25 +48,19 @@ export function resolveVisionModelRecommendation(
   if (!providerSupportsVision(provider)) {
     return undefined;
   }
-  if (provider === 'qwen') {
-    return 'vision-model';
-  }
   const trimmed = model?.trim();
-  if (trimmed) {
+  if (trimmed && modelSupportsVision(provider, trimmed)) {
     return trimmed;
   }
   return getDefaultVisionModelForProvider(provider);
 }
 
 export function modelSupportsVision(provider: Provider | null | undefined, model?: string | null) {
-  if (!providerSupportsVision(provider)) {
-    return false;
-  }
-  if (provider === 'qwen') {
-    return (model ?? '').trim() === 'vision-model';
-  }
-  // Current Claude and Gemini SKUs in the UI support vision
-  return true;
+  if (!provider) return false;
+  const visionModels = getVisionModels(provider);
+  if (visionModels.length === 0) return false;
+  if (!model) return false;
+  return visionModels.some(m => m.id === model.trim());
 }
 
 let lastProvider: Provider | null = null;
@@ -95,7 +85,8 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
       const candidateProvider = response.settings.chatProvider ?? null;
       const normalized = normalizeProviderInput(candidateProvider) ?? DEFAULT_PROVIDER;
       let model =
-        typeof response.settings.chatModel === 'string' && response.settings.chatModel.trim().length > 0
+        typeof response.settings.chatModel === 'string' &&
+        response.settings.chatModel.trim().length > 0
           ? response.settings.chatModel.trim()
           : null;
       const visionProvider =
@@ -122,8 +113,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
 
       const resolvedModel = model ?? getDefaultModelForProvider(normalized);
       const resolvedVisionProvider =
-        visionProvider ??
-        (providerSupportsVision(normalized) ? normalized : normalized);
+        visionProvider ?? (providerSupportsVision(normalized) ? normalized : normalized);
       let resolvedVisionModel =
         visionModel ?? getDefaultVisionModelForProvider(resolvedVisionProvider);
       if (

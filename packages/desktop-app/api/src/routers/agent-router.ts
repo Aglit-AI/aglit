@@ -647,7 +647,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       const serverName = `${agent.name || 'Unnamed Agent'}${versionSuffix}`;
       const standaloneMcp = PathManager.getMCPStandalonePath();
 
-      const serverArgs = ['--agent-id', agentId];
+      // --bypass-approvals defers tool approval to the caller's system (Claude Desktop)
+      const serverArgs = ['--agent-id', agentId, '--bypass-approvals'];
       if (version) {
         serverArgs.push('--version', version);
       }
@@ -958,7 +959,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       const serverName = `${agent.name || 'Unnamed Agent'}${versionSuffix}`;
       const standaloneMcp = PathManager.getMCPStandalonePath();
 
-      const serverArgs = ['--agent-id', agentId];
+      // --bypass-approvals defers tool approval to the caller's system (Gemini Desktop)
+      const serverArgs = ['--agent-id', agentId, '--bypass-approvals'];
       if (version) {
         serverArgs.push('--version', version);
       }
