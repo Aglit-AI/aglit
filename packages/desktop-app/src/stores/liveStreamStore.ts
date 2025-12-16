@@ -198,13 +198,9 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
     };
   }
 
-  // Once a stream is ended or errored, ignore redundant snapshots that would revert identity/status.
-  if (existing.status === 'ended' && incoming.status !== 'error') {
-    return existing;
-  }
-  if (existing.status === 'error' && incoming.status === 'running') {
-    return existing;
-  }
+  // Always merge frames and annotations, regardless of status.
+  // We never block updates - new frames should always be shown.
+  // Status handling is done at the end of the merge.
 
   const now = Date.now();
   const resolvedAppId = preferIdentityValue(incoming.appId, existing.appId, 'app', ['app']);
@@ -245,13 +241,10 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
     createdAt: existing.createdAt || incoming.createdAt || now,
     updatedAt: incoming.updatedAt || now,
 
-    // Status - once ended or errored, do not revert to running snapshots
-    status:
-      existing.status === 'ended' && incoming.status !== 'error'
-        ? 'ended'
-        : existing.status === 'error' && incoming.status === 'running'
-          ? 'error'
-          : incoming.status || existing.status || 'running',
+    // Status: use incoming status if provided, otherwise keep existing.
+    // All status transitions are allowed - a stream can go from ended/error
+    // back to running if it receives new activity (e.g., follow-up actions).
+    status: incoming.status || existing.status || 'running',
   };
 }
 
@@ -355,6 +348,71 @@ function getActivityTimestamp(event: LiveStream): number {
 
   // Final fallback: 0 (session start time not available here)
   return 0;
+}
+
+/** Generic window titles that indicate utility/popup windows */
+const GENERIC_WINDOW_TITLES = new Set([
+  'window',
+  'popup',
+  'dialog',
+  'alert',
+  'notification',
+  'menu',
+  'dropdown',
+  'tooltip',
+  'panel',
+  'untitled',
+  '',
+]);
+
+/**
+ * Check if a stream has a meaningful (non-generic) window title.
+ * Generic titles like "Window", empty, or matching the app name
+ * indicate utility/popup windows rather than main content windows.
+ */
+function hasMeaningfulTitle(event: LiveStream): boolean {
+  const title = (event.windowName || '').trim().toLowerCase();
+
+  // Empty title is generic
+  if (!title) return false;
+
+  // Check against known generic titles
+  if (GENERIC_WINDOW_TITLES.has(title)) return false;
+
+  // Title that exactly matches app name is often a utility window
+  const appName = (event.appName || '').trim().toLowerCase();
+  if (title === appName) return false;
+
+  // Title is meaningful
+  return true;
+}
+
+/**
+ * Calculate stream quality score for sorting.
+ * Higher scores indicate more important/prominent streams.
+ *
+ * Scoring factors:
+ * - Running status: +2,000,000 (show active streams first)
+ * - Meaningful title: +1,000,000 (prioritize titled windows)
+ * - Activity timestamp: +timestamp (most recent activity)
+ */
+function getStreamSortScore(event: LiveStream): number {
+  let score = 0;
+
+  // Strongly prefer running streams
+  if (event.status === 'running') {
+    score += 2_000_000_000_000;
+  }
+
+  // Prefer streams with meaningful titles
+  if (hasMeaningfulTitle(event)) {
+    score += 1_000_000_000_000;
+  }
+
+  // Add activity timestamp for recency sorting
+  score += getActivityTimestamp(event);
+
+  return score;
 }
 
 // ============================================================================
@@ -537,8 +595,9 @@ export const useLiveStreamStore = create<LiveStreamState>()(
     getSessionStreams: sessionId => {
       const sessionStreams = get().streams[sessionId];
       if (!sessionStreams) return [];
+      // Sort by quality score: running streams first, then by title quality, then by recency
       return Object.values(sessionStreams).sort(
-        (a, b) => getActivityTimestamp(b) - getActivityTimestamp(a)
+        (a, b) => getStreamSortScore(b) - getStreamSortScore(a)
       );
     },
 

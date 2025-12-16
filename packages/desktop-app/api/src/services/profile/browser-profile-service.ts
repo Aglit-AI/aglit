@@ -93,14 +93,27 @@ export class BrowserProfileService extends BaseProfileService<BrowserProfileReso
 
   private readonly databaseKey = 'browser-profiles';
   private readonly metadataKey = '__metadata__';
+  private readonly activeResourcesKey = 'active-resources';
   private profiles: Map<string, BrowserProfile> = new Map();
   private profileUpdateListeners: ((eventData: any) => void)[] = [];
   private initializationPromise: Promise<void> | null = null;
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     super();
+    // Load persisted active resources first
+    this.loadActiveResources();
     // Kick off async initialization without blocking constructor
     void this.ensureInitialized();
+  }
+
+  /**
+   * Get the file path for persisting active browser resources.
+   */
+  protected getResourceStoragePath(): string | null {
+    return this.storageManager.getFullFilePath([
+      this.databaseKey,
+      this.activeResourcesKey + '.json',
+    ]);
   }
 
   /**
@@ -129,7 +142,9 @@ export class BrowserProfileService extends BaseProfileService<BrowserProfileReso
     }
     const filtered = categories
       .map(cat => cat.toLowerCase())
-      .filter(cat => !BrowserProfileService.RESERVED_CATEGORIES.map(r => r.toLowerCase()).includes(cat));
+      .filter(
+        cat => !BrowserProfileService.RESERVED_CATEGORIES.map(r => r.toLowerCase()).includes(cat)
+      );
     return filtered.length > 0 ? filtered : undefined;
   }
 
@@ -453,10 +468,7 @@ export class BrowserProfileService extends BaseProfileService<BrowserProfileReso
     const profile: BrowserProfile = {
       id: targetId,
       name:
-        options.nameOverride ??
-        definition.name ??
-        existing?.name ??
-        '[Imported] Browser Profile',
+        options.nameOverride ?? definition.name ?? existing?.name ?? '[Imported] Browser Profile',
       description: definition.description ?? existing?.description ?? '',
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,

@@ -1,11 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { History as HistoryIcon, Terminal, Timer, X } from 'lucide-react';
+import { Terminal, Timer, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
-import { Dialog } from '../../../../components/Dialog';
 import { systemTools } from '../../../../generated/tool-client';
-import api from '../../../../hooks/api';
 
 interface ContainerProfile {
   id: string;
@@ -26,22 +24,10 @@ interface SessionHistoryEntry {
   lastActivity?: string;
   shell?: string;
   closable: boolean;
-  historyAvailable: boolean;
 }
 
 interface SessionHistoryTabProps {
   item: ContainerProfile;
-}
-
-interface TerminalCommandHistoryEntry {
-  id: string;
-  timestamp: number;
-  command: string;
-  workingDirectory: string;
-  exitCode?: number;
-  output?: string;
-  error?: string;
-  duration?: number;
 }
 
 function formatRelativeTime(dateString: string): string {
@@ -65,12 +51,6 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
   const [currentPage, setCurrentPage] = useState(1);
   const sessionsPerPage = 3;
   const [closingSessions, setClosingSessions] = useState<Set<string>>(new Set());
-  const [showHistoryDialog, setShowHistoryDialog] = useState(false);
-  const [historySessionId, setHistorySessionId] = useState<string | null>(null);
-  const [historyEntries, setHistoryEntries] = useState<TerminalCommandHistoryEntry[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyError, setHistoryError] = useState<string | null>(null);
-  const commandHistoryCache = useRef<Map<string, TerminalCommandHistoryEntry[]>>(new Map());
 
   const activeSessionCount = useMemo(
     () => sessions.filter(session => session.status === 'active').length,
@@ -159,7 +139,6 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
             lastActivity: item.lastUsed,
             shell: undefined,
             closable: false,
-            historyAvailable: false,
           });
         }
 
@@ -176,7 +155,6 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
             lastActivity: item.lastUsed,
             shell: undefined,
             closable: false,
-            historyAvailable: false,
           });
         }
 
@@ -211,46 +189,6 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
     };
   }, [item.id, item.isActive, loadSessionHistory]);
 
-  useEffect(() => {
-    let cancelled = false;
-    const fetchHistories = async () => {
-      const pending = sessions.filter(
-        session => session.historyAvailable && !commandHistoryCache.current.has(session.id)
-      );
-
-      if (!pending.length) {
-        return;
-      }
-
-      for (const session of pending) {
-        try {
-          const response = await api.call<{ history?: TerminalCommandHistoryEntry[] } | null>({
-            method: 'GET',
-            path: '/terminal/sessions/:sessionId/history',
-            params: { sessionId: session.id },
-          });
-
-          if (cancelled) {
-            return;
-          }
-
-          const entries = Array.isArray(response?.history) ? response!.history : [];
-          commandHistoryCache.current.set(session.id, entries);
-        } catch (error) {
-          if (!cancelled) {
-            console.error(`Failed to prefetch command history for ${session.id}:`, error);
-          }
-        }
-      }
-    };
-
-    void fetchHistories();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [sessions]);
-
   const handleCloseSession = useCallback(
     async (sessionId: string) => {
       setClosingSessions(prev => {
@@ -260,11 +198,10 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
       });
 
       try {
-        await api.call({
-          method: 'DELETE',
-          path: '/terminal/sessions/:sessionId',
-          params: { sessionId },
-        });
+        await systemTools.closeTerminalSession(
+          { sessionId },
+          'UI: Close terminal session from session history'
+        );
         await loadSessionHistory({ silent: true });
       } catch (error) {
         console.error(`Failed to close container session ${sessionId}:`, error);
@@ -295,12 +232,8 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
     try {
       await Promise.all(
         sessionIds.map(sessionId =>
-          api
-            .call({
-              method: 'DELETE',
-              path: '/terminal/sessions/:sessionId',
-              params: { sessionId },
-            })
+          systemTools
+            .closeTerminalSession({ sessionId }, 'UI: Close terminal session from close all')
             .catch(error => {
               console.error(`Failed to close container session ${sessionId}:`, error);
             })
@@ -316,43 +249,6 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
       });
     }
   }, [activeClosableSessions, loadSessionHistory]);
-
-  const handleViewHistory = useCallback(async (sessionId: string) => {
-    if (!sessionId) {
-      return;
-    }
-
-    setHistorySessionId(sessionId);
-    setShowHistoryDialog(true);
-    setHistoryError(null);
-
-    const cached = commandHistoryCache.current.get(sessionId) ?? null;
-    if (cached) {
-      setHistoryEntries(cached);
-      setHistoryLoading(false);
-      return;
-    }
-
-    setHistoryEntries([]);
-    setHistoryLoading(true);
-
-    try {
-      const response = await api.call<{ history?: TerminalCommandHistoryEntry[] } | null>({
-        method: 'GET',
-        path: '/terminal/sessions/:sessionId/history',
-        params: { sessionId },
-      });
-
-      const entries = Array.isArray(response?.history) ? response!.history : [];
-      commandHistoryCache.current.set(sessionId, entries);
-      setHistoryEntries(entries);
-    } catch (error) {
-      console.error(`Failed to load command history for ${sessionId}:`, error);
-      setHistoryError('Failed to load session history.');
-    } finally {
-      setHistoryLoading(false);
-    }
-  }, []);
 
   const indexOfLastSession = currentPage * sessionsPerPage;
   const indexOfFirstSession = indexOfLastSession - sessionsPerPage;
@@ -428,95 +324,63 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                   </div>
 
                   <div className="space-y-3">
-                    {folderSessions.map(session => {
-                      const isHistoryInteractive = session.historyAvailable;
-
-                      return (
-                        <article
-                          key={session.id}
-                          role={isHistoryInteractive ? 'button' : undefined}
-                          tabIndex={isHistoryInteractive ? 0 : -1}
-                          onClick={() => {
-                            if (isHistoryInteractive) {
-                              void handleViewHistory(session.id);
-                            }
-                          }}
-                          onKeyDown={event => {
-                            if (!isHistoryInteractive) return;
-                            if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault();
-                              void handleViewHistory(session.id);
-                            }
-                          }}
-                          className={`flex flex-col gap-4 rounded-xl border border-neutral-200/70 bg-white/80 p-4 shadow-sm transition-colors dark:border-slate-700/70 dark:bg-slate-900/70 sm:flex-row sm:items-center sm:justify-between ${isHistoryInteractive ? 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400 hover:border-sky-300 hover:shadow-md dark:hover:border-sky-500/40' : ''}`}
-                        >
-                          <div className="flex flex-1 items-start gap-3">
-                            <div
-                              className={`flex h-10 w-10 items-center justify-center rounded-xl ${
-                                session.status === 'active'
-                                  ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300'
-                                  : 'bg-neutral-100 text-neutral-600 dark:bg-slate-800 dark:text-slate-300'
-                              }`}
-                            >
-                              <Terminal className="h-5 w-5" />
-                            </div>
-
-                            <div className="min-w-0 space-y-1">
-                              <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-neutral-800 dark:text-neutral-100">
-                                {session.status === 'active'
-                                  ? 'Active session'
-                                  : 'Previous session'}
-                              </div>
-                              <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                                Started {formatRelativeTime(session.startTime)}
-                              </div>
-                              <div className="font-mono text-sm text-sky-600 dark:text-sky-400">
-                                {session.command}
-                              </div>
-                            </div>
+                    {folderSessions.map(session => (
+                      <article
+                        key={session.id}
+                        className="flex flex-col gap-4 rounded-xl border border-neutral-200/70 bg-white/80 p-4 shadow-sm transition-colors dark:border-slate-700/70 dark:bg-slate-900/70 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="flex flex-1 items-start gap-3">
+                          <div
+                            className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+                              session.status === 'active'
+                                ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300'
+                                : 'bg-neutral-100 text-neutral-600 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
+                          >
+                            <Terminal className="h-5 w-5" />
                           </div>
 
-                          <div className="flex flex-col items-start gap-1 text-sm text-neutral-600 dark:text-neutral-300 sm:items-end">
-                            <span className="font-medium text-neutral-800 dark:text-neutral-100">
-                              {session.duration}
-                            </span>
-                            <span className="inline-flex items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400">
-                              <Timer size={12} />
-                              {session.status === 'active'
-                                ? 'Tracking live usage'
-                                : 'Session archived'}
-                            </span>
-                            <div className="mt-3 flex flex-wrap gap-2">
-                              {session.historyAvailable ? (
-                                <button
-                                  onClick={event => {
-                                    event.stopPropagation();
-                                    void handleViewHistory(session.id);
-                                  }}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-sky-300/60 px-2.5 py-1 text-xs font-medium text-sky-700 transition-colors hover:border-sky-400 hover:bg-sky-50 dark:border-sky-500/40 dark:text-sky-200 dark:hover:border-sky-400/60 dark:hover:bg-sky-900/20"
-                                >
-                                  <HistoryIcon size={12} />
-                                  View history
-                                </button>
-                              ) : null}
-                              {session.status === 'active' && session.closable ? (
-                                <button
-                                  onClick={event => {
-                                    event.stopPropagation();
-                                    void handleCloseSession(session.id);
-                                  }}
-                                  disabled={closingSessions.has(session.id)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-600 transition-colors hover:border-rose-300 hover:bg-rose-50 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-100 disabled:text-neutral-400 dark:border-rose-500/40 dark:text-rose-200 dark:hover:border-rose-400/60 dark:hover:bg-rose-950/30 dark:disabled:border-neutral-700 dark:disabled:bg-neutral-800 dark:disabled:text-neutral-600"
-                                >
-                                  <X size={12} />
-                                  {closingSessions.has(session.id) ? 'Closing…' : 'Close session'}
-                                </button>
-                              ) : null}
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-neutral-800 dark:text-neutral-100">
+                              {session.status === 'active' ? 'Active session' : 'Previous session'}
+                            </div>
+                            <div className="text-xs text-neutral-500 dark:text-neutral-400">
+                              Started {formatRelativeTime(session.startTime)}
+                            </div>
+                            <div className="font-mono text-sm text-sky-600 dark:text-sky-400">
+                              {session.command}
                             </div>
                           </div>
-                        </article>
-                      );
-                    })}
+                        </div>
+
+                        <div className="flex flex-col items-start gap-1 text-sm text-neutral-600 dark:text-neutral-300 sm:items-end">
+                          <span className="font-medium text-neutral-800 dark:text-neutral-100">
+                            {session.duration}
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400">
+                            <Timer size={12} />
+                            {session.status === 'active'
+                              ? 'Tracking live usage'
+                              : 'Session archived'}
+                          </span>
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            {session.status === 'active' && session.closable ? (
+                              <button
+                                onClick={event => {
+                                  event.stopPropagation();
+                                  void handleCloseSession(session.id);
+                                }}
+                                disabled={closingSessions.has(session.id)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-600 transition-colors hover:border-rose-300 hover:bg-rose-50 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-100 disabled:text-neutral-400 dark:border-rose-500/40 dark:text-rose-200 dark:hover:border-rose-400/60 dark:hover:bg-rose-950/30 dark:disabled:border-neutral-700 dark:disabled:bg-neutral-800 dark:disabled:text-neutral-600"
+                              >
+                                <X size={12} />
+                                {closingSessions.has(session.id) ? 'Closing…' : 'Close session'}
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                      </article>
+                    ))}
                   </div>
                 </div>
               ))}
@@ -570,112 +434,6 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
           </div>
         </div>
       </DetailSectionCard>
-
-      <Dialog
-        isOpen={showHistoryDialog}
-        onClose={() => {
-          setShowHistoryDialog(false);
-          setHistorySessionId(null);
-          setHistoryError(null);
-        }}
-        title="Terminal Session History"
-        maxWidth="xl"
-      >
-        <div className="space-y-5">
-          {historySessionId ? (
-            <div className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Session ID:{' '}
-              <span className="font-mono text-neutral-700 dark:text-neutral-200">
-                {historySessionId}
-              </span>
-            </div>
-          ) : null}
-
-          {historyLoading ? (
-            <div className="flex items-center gap-3 text-sm text-neutral-500 dark:text-neutral-400">
-              <div className="h-4 w-4 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
-              Loading command history…
-            </div>
-          ) : historyError ? (
-            <div className="rounded-xl border border-rose-300/60 bg-rose-50/60 p-4 text-sm text-rose-600 dark:border-rose-500/40 dark:bg-rose-900/20 dark:text-rose-200">
-              {historyError}
-            </div>
-          ) : historyEntries.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-neutral-300/70 bg-neutral-50/80 p-6 text-center text-sm text-neutral-500 dark:border-slate-700/60 dark:bg-slate-900/30 dark:text-neutral-400">
-              No commands recorded for this session yet.
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {historyEntries.map(entry => {
-                const timestamp = new Date(entry.timestamp);
-                const timestampLabel = Number.isNaN(timestamp.getTime())
-                  ? 'Unknown time'
-                  : timestamp.toLocaleString();
-                const exitCode = typeof entry.exitCode === 'number' ? entry.exitCode : null;
-                const durationLabel =
-                  typeof entry.duration === 'number' ? `${Math.max(entry.duration, 0)}ms` : null;
-
-                return (
-                  <div
-                    key={entry.id}
-                    className="rounded-xl border border-neutral-200/70 bg-white/90 p-4 shadow-sm dark:border-slate-700/70 dark:bg-slate-900/70"
-                  >
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-500 dark:text-neutral-400">
-                      <span className="font-medium text-neutral-700 dark:text-neutral-200">
-                        {timestampLabel}
-                      </span>
-                      <span className="font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
-                        {entry.workingDirectory}
-                      </span>
-                      {durationLabel ? (
-                        <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-500 dark:bg-slate-800 dark:text-slate-300">
-                          {durationLabel}
-                        </span>
-                      ) : null}
-                      {exitCode !== null ? (
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${exitCode === 0 ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-rose-100 text-rose-600 dark:bg-rose-900/30 dark:text-rose-200'}`}
-                        >
-                          exit {exitCode}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="mt-3 space-y-3">
-                      <div className="rounded-lg bg-neutral-950/90 px-3 py-2 font-mono text-[12px] text-neutral-100 shadow-inner dark:bg-black/70">
-                        <span className="text-sky-300">$</span> {entry.command}
-                      </div>
-                      {entry.output ? (
-                        <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-neutral-100 px-3 py-2 text-xs text-neutral-700 dark:bg-slate-800 dark:text-slate-200">
-                          {entry.output}
-                        </pre>
-                      ) : null}
-                      {entry.error ? (
-                        <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-600 dark:bg-rose-900/20 dark:text-rose-200">
-                          {entry.error}
-                        </pre>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => {
-                setShowHistoryDialog(false);
-                setHistorySessionId(null);
-                setHistoryError(null);
-              }}
-              className="rounded-xl border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-600 hover:bg-neutral-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      </Dialog>
     </div>
   );
 }

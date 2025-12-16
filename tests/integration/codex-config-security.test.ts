@@ -60,7 +60,8 @@ describe('Codex provider security configuration', () => {
     );
 
     const sessionPath = fs.mkdtempSync(path.join(tempRoot, 'session-'));
-    const sessionId = 'test-session';
+    // Use 'hidden' to prevent tests from appearing in recent conversations
+    const sessionId = 'hidden';
 
     let capturedArgs: string[] = [];
     const spawnInvocationMock = jest.fn((options: any) => {

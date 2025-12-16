@@ -801,13 +801,14 @@ export function createSystemRouter(
         };
 
         // Codex uses different MCP command syntax (no --scope, NAME before COMMAND)
+        // --bypass-approvals defers tool approval to the caller's system (the CLI tool)
         const codexMcpRemove = 'run_cli mcp remove $SERVER_NAME';
         const codexMcpAdd =
-          'run_cli mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID"';
+          'run_cli mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID" --bypass-approvals';
         // Claude, Gemini, and Qwen use --scope user with NAME after COMMAND
         const standardMcpRemove = 'run_cli mcp remove --scope user $SERVER_NAME';
         const standardMcpAdd =
-          'run_cli mcp add --scope user $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID"';
+          'run_cli mcp add --scope user $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID" --bypass-approvals';
 
         if (normalizedProvider === 'claude-code') {
           buildCliScript('Claude', claudeCliPath, 'claude', standardMcpRemove, standardMcpAdd);

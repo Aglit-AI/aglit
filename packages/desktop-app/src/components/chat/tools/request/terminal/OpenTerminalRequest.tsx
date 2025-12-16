@@ -1,0 +1,43 @@
+import { memo } from 'react';
+
+import { Terminal } from 'lucide-react';
+
+import { ToolRequestProps } from '../../shared';
+
+/** Request preview for p1_terminal_open_terminal */
+export const OpenTerminalRequest = memo(({ args }: ToolRequestProps) => {
+  const reason = args.reason || args.x_aglit_ai_tool_reason;
+  const workingDirectory = args.cwd || args.working_directory || args.workingDirectory;
+  const shell = args.shell;
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 text-emerald-300">
+        <Terminal size={16} />
+        <span className="font-medium">Open Terminal</span>
+      </div>
+      {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
+      {(workingDirectory || shell) && (
+        <div className="space-y-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3">
+          {workingDirectory && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-slate-500">Directory:</span>
+              <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
+                {workingDirectory}
+              </code>
+            </div>
+          )}
+          {shell && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-slate-500">Shell:</span>
+              <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
+                {shell}
+              </code>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+OpenTerminalRequest.displayName = 'OpenTerminalRequest';

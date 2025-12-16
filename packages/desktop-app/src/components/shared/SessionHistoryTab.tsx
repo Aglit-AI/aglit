@@ -285,7 +285,7 @@ export function SessionHistoryTab({
               break;
             }
             case 'desktop':
-              // For desktop, we still use the direct API call as there's no tools API equivalent yet
+              // Desktop sessions use direct API - tool not yet implemented
               response = await api.call<{ sessions: any[] }>({
                 method: 'GET',
                 path: '/desktop-sessions',
@@ -463,13 +463,8 @@ export function SessionHistoryTab({
           }
           break;
         case 'desktop':
-          // Close each desktop session individually (no profile-based close tool yet)
-          for (const session of sessions.filter(s => s.isActive)) {
-            await api.call({
-              method: 'DELETE',
-              path: `/desktop-sessions/${session.id}`,
-            });
-          }
+          // Desktop session closing not implemented - sessions are records, not running processes
+          // Just refresh the list
           break;
       }
 

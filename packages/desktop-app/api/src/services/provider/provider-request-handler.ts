@@ -13,7 +13,10 @@ import { stripAnsi } from './support/ansi-service';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
-import { buildSystemPromptWithAssets, type OpenAppInfo } from '../agent/agent-system-prompt-service';
+import {
+  buildSystemPromptWithAssets,
+  type OpenAppInfo,
+} from '../agent/agent-system-prompt-service';
 import type { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import type { ToolApprovalService } from '../agent/tool-approval-service';
 import type { ApiKeyService } from '../auth/api-key-service';
@@ -27,7 +30,7 @@ import {
   getActiveProviderInvocations,
   ProviderInvocationHandle,
   registerProviderInvocation,
-  setSessionAutoApproveTools
+  setSessionAutoApproveTools,
 } from '../chat/chat-orchestrator-service';
 import type { SessionTodoService } from '../chat/session-todo-service';
 import type { BrowserService } from '../core/browser/browser-automation-service';
@@ -128,9 +131,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
         // Check if this app is allowed
         const normalizedAppId = appId.toLowerCase();
-        const isAllowed = hasWildcard || allowedAppIds.some(
-          allowed => allowed.toLowerCase() === normalizedAppId
-        );
+        const isAllowed =
+          hasWildcard || allowedAppIds.some(allowed => allowed.toLowerCase() === normalizedAppId);
 
         if (isAllowed) {
           filteredApps.push({
@@ -348,7 +350,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         typeof agentConfig?.providerSettings?.chatModel === 'string' &&
         agentConfig.providerSettings.chatModel.trim().length > 0
           ? agentConfig.providerSettings.chatModel.trim()
-          : systemDefaultModel ?? undefined;
+          : (systemDefaultModel ?? undefined);
 
       const queueResponse = await fetchImpl(
         `http://localhost:${internalPort}/chats/${encodeURIComponent(agentId)}/stream`,
@@ -419,29 +421,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
     try {
       const { agentId } = req.params;
-      const {
-        provider: rawProvider,
-        query,
-        sessionId,
-        model,
-        streamId,
-        suppressUserMessageLog,
-        reconnect,
-        isRecoverySession,
-      } = req.body ?? {};
+      const { query, sessionId, streamId, suppressUserMessageLog, reconnect, isRecoverySession } =
+        req.body ?? {};
 
       const queuedMessageId =
         typeof req.body?.queuedMessageId === 'string' && req.body.queuedMessageId.trim().length > 0
           ? req.body.queuedMessageId.trim()
           : undefined;
-
-      // Normalize provider name (e.g., 'anthropic' -> 'claude')
-      const provider = normalizeProvider(rawProvider);
-      if (rawProvider && provider && rawProvider !== provider) {
-        verboseLog(
-          `🔄 [ProviderInvocationRouter] Normalized provider '${rawProvider}' -> '${provider}'`
-        );
-      }
 
       // Check for API key if x-api-key header is present (for remote access)
       const apiKey = req.headers['x-api-key'] as string | undefined;
@@ -497,18 +483,18 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       // Guard: Prevent duplicate providers if session already active (e.g., CF worker retry)
       if (sessionId) {
-        const existing = getActiveProviderInvocations().find(i => i.sessionId === sessionId && i.status === 'active');
+        const existing = getActiveProviderInvocations().find(
+          i => i.sessionId === sessionId && i.status === 'active'
+        );
         if (existing) {
-          console.warn(`⚠️ [ProviderInvocationRouter] Session ${sessionId} already active, redirecting to reconnect`);
+          console.warn(
+            `⚠️ [ProviderInvocationRouter] Session ${sessionId} already active, redirecting to reconnect`
+          );
           if (await handleReconnection({ req, res, sessionId, agentId })) return;
         }
       }
 
       verboseLog('🚀 [ProviderInvocationRouter] Executing one-shot for agent:', agentId);
-      verboseLog('🚀 [ProviderInvocationRouter] Provider (requested):', provider);
-      if (model) {
-        verboseLog('🚀 [ProviderInvocationRouter] Model (requested):', model);
-      }
       verboseLog('🚀 [ProviderInvocationRouter] Session ID:', actualSessionId);
       verboseLog('🚀 [ProviderInvocationRouter] Query:', query);
 
@@ -553,53 +539,48 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       // Provider/Model Precedence: agent config > system settings > error
+      // The backend is the source of truth - provider is determined by agentId, not passed by frontend.
       const agentProvider = agentConfig?.providerSettings?.chatProvider as Provider | undefined;
       const agentModel = agentConfig?.providerSettings?.chatModel;
       const systemDefaultModel = await getSystemDefaultModel();
       const systemDefaultProvider = await getSystemDefaultProvider();
 
       let effectiveProviderForAgent: Provider;
-      if (rawProvider) {
-        effectiveProviderForAgent = rawProvider;
-        if (agentProvider && rawProvider !== agentProvider) {
-          verboseLog(
-            `🔄 [ProviderInvocationRouter] Using requested provider: ${rawProvider} (overrides agent config: ${agentProvider})`
-          );
-        }
-      } else if (agentProvider) {
+      if (agentProvider) {
         effectiveProviderForAgent = normalizeProvider(agentProvider) as Provider;
-        verboseLog(`ℹ️ [ProviderInvocationRouter] Using agent provider: ${effectiveProviderForAgent}`);
+        verboseLog(
+          `ℹ️ [ProviderInvocationRouter] Using agent provider: ${effectiveProviderForAgent}`
+        );
       } else if (systemDefaultProvider) {
         effectiveProviderForAgent = systemDefaultProvider;
         verboseLog(
           `ℹ️ [ProviderInvocationRouter] Using system default provider: ${systemDefaultProvider}`
         );
       } else {
-        const errorMsg = 'No provider configured. Please configure a provider in agent settings or system settings.';
+        const errorMsg =
+          'No provider configured. Please configure a provider in agent settings or system settings.';
         verboseLog(`❌ [ProviderInvocationRouter] ${errorMsg}`);
         res.write(`data: ${JSON.stringify({ type: 'error', error: errorMsg })}\n\n`);
         res.end();
         return;
       }
 
+      // Model Precedence: agent config > system settings > null (let provider pick default)
       let effectiveModelForAgent: string | null = null;
-      if (model) {
-        effectiveModelForAgent = model;
-        if (agentModel && model !== agentModel) {
-          verboseLog(
-            `🔄 [ProviderInvocationRouter] Using requested model: ${model} (overrides agent config: ${agentModel})`
-          );
-        }
-      } else if (agentModel) {
+      if (agentModel) {
         effectiveModelForAgent = agentModel;
         verboseLog(`ℹ️ [ProviderInvocationRouter] Using agent model: ${agentModel}`);
       } else if (systemDefaultModel) {
         effectiveModelForAgent = systemDefaultModel;
-        verboseLog(`ℹ️ [ProviderInvocationRouter] Using system default model: ${systemDefaultModel}`);
+        verboseLog(
+          `ℹ️ [ProviderInvocationRouter] Using system default model: ${systemDefaultModel}`
+        );
       }
 
       // Vision Provider/Model Resolution (same precedence as chat)
-      const agentVisionProvider = agentConfig?.providerSettings?.visionProvider as Provider | undefined;
+      const agentVisionProvider = agentConfig?.providerSettings?.visionProvider as
+        | Provider
+        | undefined;
       const agentVisionModel = agentConfig?.providerSettings?.visionModel;
       const systemDefaultVisionModel = await getSystemDefaultVisionModel();
       const systemDefaultVisionProvider = await getSystemDefaultVisionProvider();
@@ -607,14 +588,20 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let effectiveVisionProvider: Provider | null = null;
       if (agentVisionProvider) {
         effectiveVisionProvider = normalizeProvider(agentVisionProvider) as Provider;
-        verboseLog(`ℹ️ [ProviderInvocationRouter] Using agent vision provider: ${effectiveVisionProvider}`);
+        verboseLog(
+          `ℹ️ [ProviderInvocationRouter] Using agent vision provider: ${effectiveVisionProvider}`
+        );
       } else if (systemDefaultVisionProvider) {
         effectiveVisionProvider = systemDefaultVisionProvider;
-        verboseLog(`ℹ️ [ProviderInvocationRouter] Using system default vision provider: ${systemDefaultVisionProvider}`);
+        verboseLog(
+          `ℹ️ [ProviderInvocationRouter] Using system default vision provider: ${systemDefaultVisionProvider}`
+        );
       } else {
         // Fall back to chat provider if no vision provider configured
         effectiveVisionProvider = effectiveProviderForAgent;
-        verboseLog(`ℹ️ [ProviderInvocationRouter] Using chat provider for vision: ${effectiveProviderForAgent}`);
+        verboseLog(
+          `ℹ️ [ProviderInvocationRouter] Using chat provider for vision: ${effectiveProviderForAgent}`
+        );
       }
 
       let effectiveVisionModel: string | null = null;
@@ -623,7 +610,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         verboseLog(`ℹ️ [ProviderInvocationRouter] Using agent vision model: ${agentVisionModel}`);
       } else if (systemDefaultVisionModel) {
         effectiveVisionModel = systemDefaultVisionModel;
-        verboseLog(`ℹ️ [ProviderInvocationRouter] Using system default vision model: ${systemDefaultVisionModel}`);
+        verboseLog(
+          `ℹ️ [ProviderInvocationRouter] Using system default vision model: ${systemDefaultVisionModel}`
+        );
       }
 
       const toolCatalogSection = await chatContextBuilder.buildToolCatalogSection(agentConfig);
@@ -717,7 +706,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
             existingConfig = JSON.parse(rawConfig);
           } catch (parseError) {
-            console.warn('⚠️ [ProviderInvocationRouter] Failed to parse existing session-config.json, will overwrite:', parseError);
+            console.warn(
+              '⚠️ [ProviderInvocationRouter] Failed to parse existing session-config.json, will overwrite:',
+              parseError
+            );
           }
         }
 
@@ -744,9 +736,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
 
         fs.writeFileSync(sessionConfigPath, JSON.stringify(updatedConfig, null, 2), 'utf-8');
-        console.log(`✅ [ProviderInvocationRouter] Updated session-config.json with chat=${effectiveProviderForAgent}/${effectiveModelForAgent ?? 'not recorded'}, vision=${effectiveVisionProvider}/${effectiveVisionModel ?? 'not recorded'}`);
+        console.log(
+          `✅ [ProviderInvocationRouter] Updated session-config.json with chat=${effectiveProviderForAgent}/${effectiveModelForAgent ?? 'not recorded'}, vision=${effectiveVisionProvider}/${effectiveVisionModel ?? 'not recorded'}`
+        );
       } catch (writeError) {
-        console.warn('⚠️ [ProviderInvocationRouter] Failed to write session-config.json:', writeError);
+        console.warn(
+          '⚠️ [ProviderInvocationRouter] Failed to write session-config.json:',
+          writeError
+        );
       }
 
       // Cache autoApproveTools status for fast lookups during tool approval checks
@@ -1395,7 +1392,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 const providerEvent = {
                   type: providerEventPayload.type,
                   provider: effectiveProviderForAgent,
-                  model: model ?? undefined,
+                  model: effectiveModelForAgent ?? undefined,
                   message: providerEventPayload.message,
                   details: providerEventPayload.details,
                   sessionId: actualSessionId,

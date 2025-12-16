@@ -11,7 +11,8 @@ import * as path from 'path';
 const BASE_URL = 'http://localhost:8081';
 const AGENT_ID = 'source-verifier-agent';
 const TEST_PAGE_PORT = 9876; // Fixed port to match Claude CLI expectation
-const TEST_SESSION_ID = 'claude-code-cli-test-session';
+// Use 'hidden' to prevent tests from appearing in recent conversations
+const TEST_SESSION_ID = 'hidden';
 
 describe('Claude Code CLI Integration', () => {
   let testServer: http.Server;

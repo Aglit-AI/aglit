@@ -775,15 +775,31 @@ function buildTimelineItems(
 
   items.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
 
-  // If there are tool executions but no assistant messages, create synthetic assistant messages
-  // to hold the tools. This ensures the thinking card has something to display.
+  // Helper to create synthetic assistant messages for tool display
+  const createSyntheticMessage = (
+    timestampMs: number,
+    tools: ToolExecutionRecord[] = []
+  ): ChatTimelineItem => ({
+    type: 'message',
+    timestamp: new Date(timestampMs),
+    data: {
+      role: 'assistant',
+      content: '',
+      timestamp: new Date(timestampMs),
+      messageType: 'thought',
+      metadata: { syntheticThoughtFromToolReason: true },
+      tools,
+    } as any,
+  });
+
+  // If there are tool executions but no assistant messages, create synthetic messages
   const hasAssistantMessages = items.some(
     item => item.type === 'message' && item.data?.role === 'assistant'
   );
   const toolItems = items.filter(item => item.type === 'tool');
 
   if (!hasAssistantMessages && toolItems.length > 0) {
-    // Group tools by time windows (tools within 30 seconds of each other belong together)
+    // Group tools by 30-second windows
     const toolGroups: ChatTimelineItem[][] = [];
     let currentGroup: ChatTimelineItem[] = [];
 
@@ -805,25 +821,12 @@ function buildTimelineItems(
       toolGroups.push(currentGroup);
     }
 
-    // Create a synthetic assistant message for each tool group
+    // Create synthetic message for each tool group
     toolGroups.forEach(group => {
-      const firstTool = group[0];
       const tools = group.map(item => item.data as ToolExecutionRecord);
-      const syntheticMessage: ChatTimelineItem = {
-        type: 'message',
-        timestamp: new Date(firstTool.timestamp.getTime() - 1), // Just before first tool
-        data: {
-          role: 'assistant',
-          content: '', // Empty content - tools will be shown
-          timestamp: new Date(firstTool.timestamp.getTime() - 1),
-          messageType: 'thought',
-          tools,
-        } as any,
-      };
-      items.push(syntheticMessage);
+      items.push(createSyntheticMessage(group[0].timestamp.getTime() - 1, tools));
     });
 
-    // Re-sort after adding synthetic messages
     items.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
   }
 
@@ -917,20 +920,7 @@ function buildTimelineItems(
   };
 
   const insertSyntheticAssistantMessage = (timestampMs: number): number => {
-    const syntheticTimestamp = new Date(timestampMs);
-    const syntheticMessage: ChatTimelineItem = {
-      type: 'message',
-      timestamp: syntheticTimestamp,
-      data: {
-        role: 'assistant',
-        content: '',
-        timestamp: syntheticTimestamp,
-        metadata: {
-          synthetic: true,
-        },
-        tools: [],
-      },
-    };
+    const syntheticMessage = createSyntheticMessage(timestampMs);
 
     const pushPlaceholder = () => {
       timeline.push(syntheticMessage);
@@ -1053,7 +1043,10 @@ function buildTimelineItems(
       timeline.push(messageEntry);
       if (
         messageEntry.data.role === 'assistant' &&
-        !(messageEntry.data?.metadata && messageEntry.data.metadata.synthetic === true)
+        !(
+          messageEntry.data?.metadata &&
+          messageEntry.data.metadata.syntheticThoughtFromToolReason === true
+        )
       ) {
         transferSyntheticToolsToMessage(messageEntry);
       }
@@ -1296,11 +1289,12 @@ function getLatestAssistantMessage(
       continue;
     }
 
-    const isSynthetic = Boolean(
-      (entry.data?.metadata as Record<string, unknown> | undefined)?.synthetic === true
+    const isSyntheticThought = Boolean(
+      (entry.data?.metadata as Record<string, unknown> | undefined)
+        ?.syntheticThoughtFromToolReason === true
     );
 
-    if (isSynthetic) {
+    if (isSyntheticThought) {
       const reason = resolveToolReason(entry.data?.tools as ToolExecutionRecord[] | undefined);
       if (reason) {
         return entry.data;
@@ -1339,14 +1333,14 @@ function createPlaceholderSession({
     sessionPath: '',
     startTime: timestamp,
     lastActivity: timestamp,
-  title: '',
-  messages: [],
-  toolExecutions: [],
-  sessionContext: {
-    providerSettings: undefined,
-  },
-  pausedAction: null,
-};
+    title: '',
+    messages: [],
+    toolExecutions: [],
+    sessionContext: {
+      providerSettings: undefined,
+    },
+    pausedAction: null,
+  };
 }
 
 export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
@@ -1592,7 +1586,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }),
     [sessionProfileIds, fetchedProfiles]
   );
-
 
   const sessionIdForStreams = useMemo(
     () => currentSession?.id ?? sessionId ?? initialSession?.id ?? null,
@@ -2047,9 +2040,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const sessionChatProvider = currentSession?.sessionContext?.providerSettings?.chatProvider;
     const agentChatProvider = agent?.providerSettings?.chatProvider;
     // If agent uses 'system' provider, treat as if not set (fall through to system defaults)
-    const effectiveAgentProvider = (agentChatProvider as string) === 'system' ? null : agentChatProvider;
+    const effectiveAgentProvider =
+      (agentChatProvider as string) === 'system' ? null : agentChatProvider;
     const rawProvider =
-      sessionChatProvider ?? effectiveAgentProvider ??
+      sessionChatProvider ??
+      effectiveAgentProvider ??
       (systemDefaults ? normalizeProviderInput(systemDefaults.chatProvider) : null);
     const normalizedProvider =
       typeof rawProvider === 'string' ? normalizeProviderInput(rawProvider) : rawProvider;
@@ -2062,15 +2057,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       currentSession?.sessionContext?.providerSettings?.chatModel ??
       agentChatModel ??
       (normalizedProvider
-        ? getDefaultModelForProvider(normalizedProvider) ?? 'Not recorded'
+        ? (getDefaultModelForProvider(normalizedProvider) ?? 'Not recorded')
         : 'Not recorded');
 
     // Fall back to agent config, then system defaults for vision provider/model if session doesn't have it yet
     const sessionVisionProvider = currentSession?.sessionContext?.providerSettings?.visionProvider;
     const agentVisionProvider = agent?.providerSettings?.visionProvider;
-    const effectiveAgentVisionProvider = (agentVisionProvider as string) === 'system' ? null : agentVisionProvider;
+    const effectiveAgentVisionProvider =
+      (agentVisionProvider as string) === 'system' ? null : agentVisionProvider;
     const rawVisionProvider =
-      sessionVisionProvider ?? effectiveAgentVisionProvider ??
+      sessionVisionProvider ??
+      effectiveAgentVisionProvider ??
       (systemDefaults ? normalizeProviderInput(systemDefaults.visionProvider) : null);
     const normalizedVisionProvider =
       typeof rawVisionProvider === 'string'
@@ -2078,12 +2075,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         : rawVisionProvider;
     const visionProviderValue = providerDisplayLabel(normalizedVisionProvider ?? null);
     // Same logic for vision model: only use agent's model if agent specifies its own provider
-    const agentVisionModel = effectiveAgentVisionProvider ? agent?.providerSettings?.visionModel : null;
+    const agentVisionModel = effectiveAgentVisionProvider
+      ? agent?.providerSettings?.visionModel
+      : null;
     const visionModelValue =
       currentSession?.sessionContext?.providerSettings?.visionModel ??
       agentVisionModel ??
       (normalizedVisionProvider
-        ? getDefaultVisionModelForProvider(normalizedVisionProvider) ?? 'Not recorded'
+        ? (getDefaultVisionModelForProvider(normalizedVisionProvider) ?? 'Not recorded')
         : 'Not recorded');
 
     const rawAgentVersion = currentSession?.sessionContext?.agentVersion ?? agent?.version ?? null;
@@ -2099,13 +2098,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       agentVersion: agentVersionValue,
       agentName: agentNameValue,
     };
-  }, [
-    agent,
-    agentId,
-    currentSession,
-    sessionId,
-    systemDefaults,
-  ]);
+  }, [agent, agentId, currentSession, sessionId, systemDefaults]);
 
   const toolNames = useMemo(
     () => collectToolNames(currentSession?.toolExecutions),
@@ -2164,7 +2157,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       segments.push(`Tools:\n${toolNames.map(name => `• ${name}`).join('\n')}`);
     }
     return segments.length > 0 ? segments.join('\n\n') : null;
-  }, [agentVersion, currentSession?.sessionContext?.providerSettings?.chatModel, providerLabel, toolNames]);
+  }, [
+    agentVersion,
+    currentSession?.sessionContext?.providerSettings?.chatModel,
+    providerLabel,
+    toolNames,
+  ]);
 
   const latestFollowUp = useMemo(() => {
     let latest: { suggestions: string[]; timestamp: number } | null = null;
@@ -2403,36 +2401,42 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // Close browser resources for this session
       if (sessionProfileIds.browserProfileId) {
         closeTasks.push(
-          systemTools.closeBrowserProfileResources(
-            { profileId: sessionProfileIds.browserProfileId, sessionId: targetSessionId },
-            'Closing browser resources for session'
-          ).catch(error => {
-            console.warn('⚠️ Failed to close browser resources:', error);
-          })
+          systemTools
+            .closeBrowserProfileResources(
+              { profileId: sessionProfileIds.browserProfileId, sessionId: targetSessionId },
+              'Closing browser resources for session'
+            )
+            .catch(error => {
+              console.warn('⚠️ Failed to close browser resources:', error);
+            })
         );
       }
 
       // Close terminal resources for this session
       if (sessionProfileIds.terminalProfileId) {
         closeTasks.push(
-          systemTools.closeTerminalProfileResources(
-            { profileId: sessionProfileIds.terminalProfileId, sessionId: targetSessionId },
-            'Closing terminal resources for session'
-          ).catch(error => {
-            console.warn('⚠️ Failed to close terminal resources:', error);
-          })
+          systemTools
+            .closeTerminalProfileResources(
+              { profileId: sessionProfileIds.terminalProfileId, sessionId: targetSessionId },
+              'Closing terminal resources for session'
+            )
+            .catch(error => {
+              console.warn('⚠️ Failed to close terminal resources:', error);
+            })
         );
       }
 
       // Close desktop app resources for this session
       if (sessionProfileIds.desktopAppProfileId) {
         closeTasks.push(
-          systemTools.closeDesktopAppProfileResources(
-            { profileId: sessionProfileIds.desktopAppProfileId },
-            'Closing desktop app resources for session'
-          ).catch(error => {
-            console.warn('⚠️ Failed to close desktop app resources:', error);
-          })
+          systemTools
+            .closeDesktopAppProfileResources(
+              { profileId: sessionProfileIds.desktopAppProfileId },
+              'Closing desktop app resources for session'
+            )
+            .catch(error => {
+              console.warn('⚠️ Failed to close desktop app resources:', error);
+            })
         );
       }
 
@@ -4069,9 +4073,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ) : null;
 
   if (isPublicLayout) {
-  return (
-    <>
-      {dialogContent}
+    return (
+      <>
+        {dialogContent}
         {showPublicFloatingDock ? (
           <div
             className="pointer-events-none fixed right-4 bottom-4 z-[100000] hidden xl:flex"

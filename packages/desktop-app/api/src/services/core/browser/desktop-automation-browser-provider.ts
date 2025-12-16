@@ -115,13 +115,18 @@ const BROWSER_COMMANDS: Record<SupportedBrowserType, BrowserAppleScriptCommands>
             return title of active tab of theWindow
           end tell`
         : `tell application "Google Chrome" to get title of active tab of front window`,
-    executeJs: (code: string, windowId?: number) =>
-      windowId
+    executeJs: (code: string, windowId?: number) => {
+      // Use base64 encoding to avoid all escaping issues with AppleScript
+      // Base64 only contains A-Z, a-z, 0-9, +, /, = - no special characters to escape
+      const base64 = Buffer.from(code).toString('base64');
+      const evalCode = `eval(atob('${base64}'))`;
+      return windowId
         ? `tell application "Google Chrome"
             set theWindow to first window whose id is ${windowId}
-            tell active tab of theWindow to execute javascript "${code.replace(/"/g, '\\"')}"
+            tell active tab of theWindow to execute javascript "${evalCode}"
           end tell`
-        : `tell application "Google Chrome" to execute front window's active tab javascript "${code.replace(/"/g, '\\"')}"`,
+        : `tell application "Google Chrome" to execute front window's active tab javascript "${evalCode}"`;
+    },
     activate: () => `tell application "Google Chrome" to activate`,
     isLoading: (windowId?: number) =>
       windowId
@@ -216,13 +221,17 @@ const BROWSER_COMMANDS: Record<SupportedBrowserType, BrowserAppleScriptCommands>
             return name of current tab of theWindow
           end tell`
         : `tell application "Safari" to get name of current tab of front window`,
-    executeJs: (code: string, windowId?: number) =>
-      windowId
+    executeJs: (code: string, windowId?: number) => {
+      // Use base64 encoding to avoid all escaping issues with AppleScript
+      const base64 = Buffer.from(code).toString('base64');
+      const evalCode = `eval(atob('${base64}'))`;
+      return windowId
         ? `tell application "Safari"
             set theWindow to first window whose id is ${windowId}
-            do JavaScript "${code.replace(/"/g, '\\"')}" in current tab of theWindow
+            do JavaScript "${evalCode}" in current tab of theWindow
           end tell`
-        : `tell application "Safari" to do JavaScript "${code.replace(/"/g, '\\"')}" in current tab of front window`,
+        : `tell application "Safari" to do JavaScript "${evalCode}" in current tab of front window`;
+    },
     activate: () => `tell application "Safari" to activate`,
     isLoading: (windowId?: number) =>
       windowId
@@ -348,13 +357,17 @@ const BROWSER_COMMANDS: Record<SupportedBrowserType, BrowserAppleScriptCommands>
             return title of active tab of theWindow
           end tell`
         : `tell application "Microsoft Edge" to get title of active tab of front window`,
-    executeJs: (code: string, windowId?: number) =>
-      windowId
+    executeJs: (code: string, windowId?: number) => {
+      // Use base64 encoding to avoid all escaping issues with AppleScript
+      const base64 = Buffer.from(code).toString('base64');
+      const evalCode = `eval(atob('${base64}'))`;
+      return windowId
         ? `tell application "Microsoft Edge"
             set theWindow to first window whose id is ${windowId}
-            tell active tab of theWindow to execute javascript "${code.replace(/"/g, '\\"')}"
+            tell active tab of theWindow to execute javascript "${evalCode}"
           end tell`
-        : `tell application "Microsoft Edge" to execute front window's active tab javascript "${code.replace(/"/g, '\\"')}"`,
+        : `tell application "Microsoft Edge" to execute front window's active tab javascript "${evalCode}"`;
+    },
     activate: () => `tell application "Microsoft Edge" to activate`,
     isLoading: (windowId?: number) =>
       windowId
@@ -1139,18 +1152,6 @@ if result == .success {
       windowId: captureTarget.windowId,
       windowName: captureTarget.windowName ?? captureTarget.appName,
       status: 'running',
-    });
-
-    streamStateRepository.removeStreams(session.agentId, session.sessionId, (_id, entry) => {
-      if (!entry || typeof entry !== 'object') {
-        return false;
-      }
-      const entryAppId = typeof entry.appId === 'string' ? entry.appId : '';
-      const entryWindowId = typeof entry.windowId === 'string' ? entry.windowId.trim() : '';
-      if (!entryWindowId || entryWindowId === captureTarget.windowId) {
-        return false;
-      }
-      return Object.values(BROWSER_BUNDLE_IDS).includes(entryAppId);
     });
   }
 

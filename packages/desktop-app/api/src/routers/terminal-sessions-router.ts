@@ -1,6 +1,9 @@
 import { Request, Response } from 'express';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal/terminal-automation-service';
+import {
+  TerminalService,
+  TerminalSecurityOptions,
+} from '../services/core/terminal/terminal-automation-service';
 
 export interface TerminalSessionsRouterDependencies {
   terminalService: TerminalService;
@@ -203,28 +206,7 @@ export function createTerminalSessionsRouter(
     }
   };
 
-  // Get session history
-  const getSessionHistoryHandler = async (req: Request, res: Response) => {
-    try {
-      const { sessionId } = req.params;
-
-      const session = deps.terminalService.getSession(sessionId);
-      if (!session) {
-        return res.status(404).json({ error: 'Session not found' });
-      }
-
-      const history = deps.terminalService.getSessionHistory(sessionId);
-
-      res.json({
-        sessionId,
-        history,
-        count: history.length,
-      });
-    } catch (error) {
-      console.error('Get session history error:', error);
-      res.status(500).json({ error: 'Failed to get session history' });
-    }
-  };
+  // NOTE: Session history endpoint removed - use /terminal/sessions/:windowId/stream with replay instead
 
   // Close terminal session
   const closeSessionHandler = async (req: Request, res: Response) => {
@@ -413,11 +395,7 @@ export function createTerminalSessionsRouter(
       method: 'POST',
       handler: executeCommandHandler,
     },
-    {
-      path: '/:sessionId/history',
-      method: 'GET',
-      handler: getSessionHistoryHandler,
-    },
+    // NOTE: /:sessionId/history route removed - use /:windowId/stream with replay instead
     {
       path: '/:sessionId',
       method: 'DELETE',
