@@ -4068,6 +4068,7 @@ if (isElectronContext) {
       // Settings → Dependencies dialog instead of auto-installing at startup
       await ensureRuntime('electron');
       if (process.platform === 'darwin' && systemPreferences) {
+
         try {
           // Get app version for permission state tracking
           let appVersion = 'unknown';
@@ -4146,6 +4147,7 @@ if (isElectronContext) {
         } catch (error) {
           console.warn('⚠️ [Permissions] Failed to check accessibility access:', error);
         }
+
       }
       await initializeServices();
       servicesInitialized = true; // Mark as initialized for execution mode switching

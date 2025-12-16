@@ -1432,65 +1432,60 @@ export function AgentsPage() {
   }, []);
 
   // Preview handler - fetches and parses agent without importing
-  const handleFetchPreview = useCallback(
-    async (url: string) => {
-      const result = await executeTool({
-        toolName: 'p1_system_preview_agent',
-        args: { url },
-        agentId: current?.id,
-        reason: 'UI: Preview agent before import',
-      });
+  const handleFetchPreview = useCallback(async (url: string) => {
+    const result = await executeTool({
+      toolName: 'p1_system_preview_agent',
+      args: { url },
+      agentId: ROOT_AGENT_ID, // System tools must use root-agent
+      reason: 'UI: Preview agent before import',
+    });
 
-      if (result.isError || !result.data?.success) {
-        throw new Error(result.error || 'Failed to preview agent');
-      }
+    if (result.isError || !result.data?.success) {
+      throw new Error(result.error || 'Failed to preview agent');
+    }
 
-      const data = result.data as {
-        success: boolean;
-        agents: AgentConfig[];
-        profiles?: {
-          browserProfiles: Record<string, any>;
-          terminalProfiles: Record<string, any>;
-          desktopAppProfiles: Record<string, any>;
-        };
+    const data = result.data as {
+      success: boolean;
+      agents: AgentConfig[];
+      profiles?: {
+        browserProfiles: Record<string, any>;
+        terminalProfiles: Record<string, any>;
+        desktopAppProfiles: Record<string, any>;
       };
+    };
 
-      if (!data.agents || data.agents.length === 0) {
-        throw new Error('No agents found in the import package');
-      }
-      return {
-        agents: data.agents,
-        profiles: data.profiles ?? {
-          browserProfiles: {},
-          terminalProfiles: {},
-          desktopAppProfiles: {},
-        },
-      };
-    },
-    [current?.id]
-  );
+    if (!data.agents || data.agents.length === 0) {
+      throw new Error('No agents found in the import package');
+    }
+    return {
+      agents: data.agents,
+      profiles: data.profiles ?? {
+        browserProfiles: {},
+        terminalProfiles: {},
+        desktopAppProfiles: {},
+      },
+    };
+  }, []);
 
   // Import handler - actually imports the agent
-  const handleImportAgent = useCallback(
-    async (url: string): Promise<AgentConfig[]> => {
-      const result = await executeTool({
-        toolName: 'p1_system_import_agent',
-        args: { url },
-        agentId: current?.id,
-        reason: 'UI: Import agent from URL',
-      });
+  const handleImportAgent = useCallback(async (url: string): Promise<AgentConfig[]> => {
+    const result = await executeTool({
+      toolName: 'p1_system_import_agent',
+      args: { url },
+      agentId: ROOT_AGENT_ID, // System tools must use root-agent
+      reason: 'UI: Import agent from URL',
+    });
 
-      if (result.isError || !result.data?.success) {
-        throw new Error(result.error || 'Failed to import agent');
-      }
+    if (result.isError || !result.data?.success) {
+      throw new Error(result.error || 'Failed to import agent');
+    }
 
-      const data = result.data as { success: boolean; agents: AgentConfig[] };
-      if (!data.agents) {
-        throw new Error('Failed to import agent');
-      }
-      return data.agents;
-    },
-    [current?.id]
+    const data = result.data as { success: boolean; agents: AgentConfig[] };
+    if (!data.agents) {
+      throw new Error('Failed to import agent');
+    }
+    return data.agents;
+  }, []
   );
 
   // Callback when import succeeds
@@ -1596,7 +1591,7 @@ export function AgentsPage() {
         toolName: 'p1_system_publish_local_agent',
         args: { agentId },
         reason: 'UI: Publish local agent',
-        agentId,
+        agentId: ROOT_AGENT_ID, // System tools must use root-agent
       });
 
       if (!result.success || !result.data) {
@@ -1647,7 +1642,7 @@ export function AgentsPage() {
         toolName: 'p1_system_unpublish_local_agent',
         args: { agentId, publicAgentId },
         reason: 'UI: Unpublish local agent',
-        agentId,
+        agentId: ROOT_AGENT_ID, // System tools must use root-agent
       });
 
       if (!result.success) {
@@ -3298,33 +3293,29 @@ export function AgentsPage() {
                     }
 
                     // Parse the result to get the new agent config
-                    const toolResult = result.data as any;
-                    const metaResult = toolResult?._meta?.result;
-                    let clonedAgentConfig: AgentConfig | null = null;
-                    let clonedAgentId: string | null = null;
+                    // executeTool already extracts _meta.result into data
+                    const toolResult = result.data as {
+                      success?: boolean;
+                      operation?: string;
+                      agentId?: string;
+                      config?: AgentConfig;
+                    } | null;
 
-                    if (metaResult?.config && metaResult?.agentId) {
-                      clonedAgentConfig = metaResult.config as AgentConfig;
-                      clonedAgentId = metaResult.agentId as string;
+                    if (toolResult?.config && toolResult?.agentId) {
+                      // Update store and react-query cache
+                      upsertAgentFromConfig(toolResult.config);
+                      queryClient.setQueryData<AgentConfig[] | undefined>(agentKeys.lists(), oldList => {
+                        const existing = oldList ? [...oldList] : [];
+                        const byId = new Map(existing.map(agent => [agent.id, agent]));
+                        byId.set(toolResult.agentId!, toolResult.config!);
+                        return Array.from(byId.values());
+                      });
+                      setCurrentAgent(toolResult.agentId);
+                      // Refetch to ensure sync with backend
+                      void refetchAgents();
+                      toast.success(`Cloned "${current.name}" successfully`);
                     } else {
-                      const toolResultText = toolResult?.content?.[0]?.text ?? null;
-                      if (toolResultText) {
-                        try {
-                          const parsed = JSON.parse(toolResultText);
-                          if (parsed?.config && parsed?.agentId) {
-                            clonedAgentConfig = parsed.config;
-                            clonedAgentId = parsed.agentId;
-                          }
-                        } catch (parseError) {
-                          console.warn('Failed to parse clone agent response JSON:', parseError);
-                        }
-                      }
-                    }
-
-                    if (clonedAgentConfig && clonedAgentId) {
-                      upsertAgentFromConfig(clonedAgentConfig);
-                      setCurrentAgent(clonedAgentId);
-                    } else {
+                      console.warn('Clone response missing config or agentId:', toolResult);
                       toast.error('Agent cloned but response could not be parsed.');
                     }
                     setShowCloneModal(false);

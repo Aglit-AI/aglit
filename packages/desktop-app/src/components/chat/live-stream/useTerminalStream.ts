@@ -407,6 +407,10 @@ export function useTerminalStream({
                 contentRef.current = replayContent;
                 setLastChunk(null);
                 setLastChunkRevision(prev => prev + 1);
+                // Mark as no longer first message so subsequent output events APPEND to replay
+                // rather than replacing it. This prevents a race condition where the first
+                // live output chunk would overwrite the entire backlog.
+                isFirstMessageRef.current = false;
                 return;
               }
 

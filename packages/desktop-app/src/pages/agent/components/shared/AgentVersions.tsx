@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 
+import { ROOT_AGENT_ID } from '../../../../components/chat/dialog/types';
 import { executeTool } from '../../../../hooks/useToolsAPI';
 import { Agent } from '../../../../stores/agentStore';
 
@@ -41,7 +42,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
         const result = await executeTool({
           toolName: 'p1_system_get_agent_versions',
           args: { agentId: agent.id },
-          agentId: agent.id,
+          agentId: ROOT_AGENT_ID, // System tools must use root-agent
           reason: 'UI: Fetch agent version history',
         });
         if (aborted) return;
@@ -98,7 +99,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
         const result = await executeTool({
           toolName: 'p1_system_compare_agent_versions',
           args: { agentId: agent.id, fromVersion, toVersion },
-          agentId: agent.id,
+          agentId: ROOT_AGENT_ID, // System tools must use root-agent
           reason: 'UI: Compare agent versions',
         });
         if (aborted) return;

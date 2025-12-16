@@ -416,4 +416,307 @@ export class PermissionManager {
     console.warn('⚠️ [PermissionManager] Timed out waiting for accessibility permissions');
     return false;
   }
+
+  // =========================================================================
+  // Chrome JavaScript Access Permission Methods
+  // =========================================================================
+
+  private static readonly CHROME_JS_STATE_FILE = 'chrome-js-permission.json';
+  private static chromeJsStateFilePath: string | null = null;
+
+  /**
+   * Get the path to the Chrome JS permission state file
+   */
+  private static getChromeJsStateFilePath(): string {
+    if (!this.chromeJsStateFilePath) {
+      const userDataPath = PathManager.getUserDataPath();
+      this.chromeJsStateFilePath = path.join(userDataPath, this.CHROME_JS_STATE_FILE);
+    }
+    return this.chromeJsStateFilePath;
+  }
+
+  /**
+   * Load Chrome JS permission state from disk
+   */
+  private static loadChromeJsState(): PermissionState {
+    try {
+      const filePath = this.getChromeJsStateFilePath();
+      if (fs.existsSync(filePath)) {
+        const data = fs.readFileSync(filePath, 'utf8');
+        return JSON.parse(data);
+      }
+    } catch (error) {
+      console.warn('⚠️ [PermissionManager] Failed to load Chrome JS state:', error);
+    }
+    return {};
+  }
+
+  /**
+   * Save Chrome JS permission state to disk
+   */
+  private static saveChromeJsState(state: PermissionState): void {
+    try {
+      const filePath = this.getChromeJsStateFilePath();
+      fs.writeFileSync(filePath, JSON.stringify(state, null, 2), 'utf8');
+    } catch (error) {
+      console.warn('⚠️ [PermissionManager] Failed to save Chrome JS state:', error);
+    }
+  }
+
+  /**
+   * Check if Chrome is installed on the system.
+   */
+  static async isChromeInstalled(): Promise<boolean> {
+    if (process.platform !== 'darwin') {
+      return false;
+    }
+
+    try {
+      // Check if Chrome app exists
+      const { stdout } = await execAsync(
+        `test -d "/Applications/Google Chrome.app" && echo "yes" || echo "no"`,
+        { timeout: 5000 }
+      );
+
+      const isInstalled = stdout.trim() === 'yes';
+      console.log(`🔍 [PermissionManager] Chrome installed: ${isInstalled}`);
+      return isInstalled;
+    } catch (error) {
+      console.warn('⚠️ [PermissionManager] Failed to check if Chrome is installed:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Check if Chrome's "Allow JavaScript from Apple Events" is enabled.
+   * This launches Chrome if needed and tries to execute a simple JavaScript command.
+   * @returns 'granted' if JS access works, 'denied' if disabled, 'unknown' on error
+   */
+  static async checkChromeJavaScriptAccess(): Promise<'granted' | 'denied' | 'unknown'> {
+    if (process.platform !== 'darwin') {
+      return 'unknown';
+    }
+
+    try {
+      // Check if Chrome is running
+      const { stdout: processes } = await execAsync(
+        `osascript -e 'tell application "System Events" to get name of every process'`,
+        { timeout: 5000 }
+      );
+
+      const chromeWasRunning = processes.toLowerCase().includes('google chrome');
+
+      // Launch Chrome with about:blank if not running
+      if (!chromeWasRunning) {
+        console.log('ℹ️ [PermissionManager] Launching Chrome to check JS access...');
+        await execAsync(`open -a "Google Chrome" "about:blank"`, { timeout: 10000 });
+        // Wait for Chrome to fully launch
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+
+      // Try to execute JavaScript in Chrome
+      const testScript = `
+        tell application "Google Chrome"
+          tell front window's active tab
+            execute javascript "1+1"
+          end tell
+        end tell
+      `;
+
+      try {
+        const { stdout } = await execAsync(`osascript -e '${testScript.replace(/'/g, "'\"'\"'")}'`, {
+          timeout: 10000,
+        });
+
+        if (stdout.trim() === '2') {
+          console.log('✅ [PermissionManager] Chrome JavaScript access is enabled');
+          return 'granted';
+        }
+
+        return 'granted'; // Got some response, so it's working
+      } catch (jsError: any) {
+        const errorMessage = jsError?.stderr || jsError?.message || String(jsError);
+
+        if (errorMessage.includes('JavaScript through AppleScript is turned off')) {
+          console.log('❌ [PermissionManager] Chrome JavaScript from Apple Events is disabled');
+          return 'denied';
+        }
+
+        // Chrome might not have any windows open - try creating one
+        if (errorMessage.includes("Can't get window") || errorMessage.includes('get front window')) {
+          console.log('ℹ️ [PermissionManager] Chrome has no windows, creating one...');
+          await execAsync(`osascript -e 'tell application "Google Chrome" to make new window'`, {
+            timeout: 5000,
+          });
+          await new Promise(resolve => setTimeout(resolve, 1000));
+
+          // Retry the JS test
+          try {
+            const { stdout: retryStdout } = await execAsync(
+              `osascript -e '${testScript.replace(/'/g, "'\"'\"'")}'`,
+              { timeout: 10000 }
+            );
+            if (retryStdout.trim() === '2') {
+              return 'granted';
+            }
+            return 'granted';
+          } catch (retryError: any) {
+            const retryMsg = retryError?.stderr || retryError?.message || String(retryError);
+            if (retryMsg.includes('JavaScript through AppleScript is turned off')) {
+              return 'denied';
+            }
+          }
+        }
+
+        console.warn('⚠️ [PermissionManager] Failed to check Chrome JS access:', errorMessage);
+        return 'unknown';
+      }
+    } catch (error: any) {
+      console.warn('⚠️ [PermissionManager] Error in Chrome JS access check:', error);
+      return 'unknown';
+    }
+  }
+
+  /**
+   * Check if we should prompt for Chrome JavaScript access
+   * @param appVersion - Current app version
+   * @returns true if we should prompt
+   */
+  static shouldPromptForChromeJsAccess(appVersion: string): boolean {
+    const state = this.loadChromeJsState();
+
+    // If user dismissed for this version, don't prompt again
+    if (state.lastPromptedVersion === appVersion && state.userDismissed) {
+      console.log(
+        `ℹ️ [PermissionManager] User dismissed Chrome JS prompt for version ${appVersion}`
+      );
+      return false;
+    }
+
+    // If we already prompted within 24 hours for this version, skip
+    if (state.lastPromptedVersion === appVersion && state.lastPromptedTimestamp) {
+      const hoursSincePrompt = (Date.now() - state.lastPromptedTimestamp) / (1000 * 60 * 60);
+      if (hoursSincePrompt < 24) {
+        console.log(
+          `ℹ️ [PermissionManager] Already prompted for Chrome JS in last 24 hours, skipping`
+        );
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  /**
+   * Record that we prompted for Chrome JavaScript access
+   */
+  static recordChromeJsPrompt(appVersion: string, granted: boolean, userDismissed = false): void {
+    const state: PermissionState = {
+      lastPromptedVersion: appVersion,
+      lastPromptedTimestamp: Date.now(),
+      userDismissed,
+      permissionGranted: granted,
+    };
+    this.saveChromeJsState(state);
+    console.log(
+      `📝 [PermissionManager] Recorded Chrome JS prompt: granted=${granted}, dismissed=${userDismissed}`
+    );
+  }
+
+  /**
+   * Open Chrome's View > Developer menu and show a notification to enable JavaScript from Apple Events.
+   * @returns true if the menu was successfully opened
+   */
+  static async promptEnableChromeJavaScriptAccess(): Promise<boolean> {
+    if (process.platform !== 'darwin') {
+      return false;
+    }
+
+    try {
+      // First activate Chrome
+      await execAsync(`osascript -e 'tell application "Google Chrome" to activate'`, {
+        timeout: 5000,
+      });
+      await new Promise(resolve => setTimeout(resolve, 300));
+
+      // Open the View > Developer menu
+      const menuScript = `
+        tell application "System Events"
+          tell process "Google Chrome"
+            click menu bar item "View" of menu bar 1
+            delay 0.2
+            click menu item "Developer" of menu "View" of menu bar item "View" of menu bar 1
+            delay 0.1
+          end tell
+        end tell
+      `;
+
+      await execAsync(`osascript -e '${menuScript.replace(/'/g, "'\"'\"'")}'`, { timeout: 10000 });
+
+      // Show notification
+      const notificationScript = `
+        display notification "Click 'Allow JavaScript from Apple Events' in the menu to enable browser automation" with title "Aglit AI - Setup Required" sound name "Glass"
+      `;
+
+      await execAsync(`osascript -e '${notificationScript}'`, { timeout: 5000 });
+
+      console.log('✅ [PermissionManager] Opened Chrome Developer menu with notification');
+      return true;
+    } catch (error) {
+      console.warn('⚠️ [PermissionManager] Failed to open Chrome Developer menu:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Perform a complete Chrome JavaScript access check and prompt flow on startup.
+   * This should be called during app initialization on macOS.
+   * @param appVersion - Current app version for tracking prompts
+   * @returns The final status after any prompting
+   */
+  static async checkAndPromptChromeJsAccessOnStartup(
+    appVersion: string
+  ): Promise<'granted' | 'prompted' | 'skipped' | 'not_applicable'> {
+    if (process.platform !== 'darwin') {
+      return 'not_applicable';
+    }
+
+    // Check if Chrome is installed
+    const chromeInstalled = await this.isChromeInstalled();
+    if (!chromeInstalled) {
+      console.log('ℹ️ [PermissionManager] Chrome is not installed, skipping JS check');
+      return 'not_applicable';
+    }
+
+    // Check current status
+    const status = await this.checkChromeJavaScriptAccess();
+
+    if (status === 'granted') {
+      console.log('✅ [PermissionManager] Chrome JavaScript access already enabled');
+      return 'granted';
+    }
+
+    if (status === 'unknown') {
+      console.log(
+        `ℹ️ [PermissionManager] Chrome JS check inconclusive (status: ${status}), skipping prompt`
+      );
+      return 'skipped';
+    }
+
+    // Status is 'denied' - check if we should prompt
+    if (!this.shouldPromptForChromeJsAccess(appVersion)) {
+      return 'skipped';
+    }
+
+    // Prompt the user
+    console.log('🔔 [PermissionManager] Chrome JavaScript from Apple Events is disabled, prompting user...');
+    const prompted = await this.promptEnableChromeJavaScriptAccess();
+
+    if (prompted) {
+      this.recordChromeJsPrompt(appVersion, false, false);
+      return 'prompted';
+    }
+
+    return 'skipped';
+  }
 }

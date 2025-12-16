@@ -90,10 +90,10 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     const startTime = Date.now();
 
     console.log(
-      `🍎 [ExecuteJavaScript] Executing JavaScript via OSA (windowId: ${windowId})`
+      `🍎 [ExecuteJavaScript] Executing JavaScript via DevTools console (windowId: ${windowId})`
     );
 
-    // Execute JavaScript via OSA/AppleScript
+    // Execute JavaScript via DevTools console
     const jsResult = await this.browserService.executeJavaScript(windowId, code);
 
     const executionTime = Date.now() - startTime;

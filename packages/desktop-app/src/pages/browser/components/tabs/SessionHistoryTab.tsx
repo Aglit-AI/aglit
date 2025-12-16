@@ -4,7 +4,7 @@ import { Clock, Earth as Globe, PlayCircle, Timer, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
-import api from '../../../../hooks/api';
+import { systemTools } from '../../../../generated/tool-client';
 import { resolveSessionAssetSrc } from '../../../../utils/sessionAssetUtils';
 
 interface BrowserProfile {
@@ -148,20 +148,21 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
 
         console.log(`[SessionHistoryTab] Loading sessions for profile: ${item.id}`);
 
-        // Try to get real browser session data from the browser service
+        // Get browser session data using tools API
         try {
-          const response = await api.call<{ sessions: any[] }>({
-            method: 'GET',
-            path: `/browser-profiles/${item.id}/sessions`,
-          });
+          const result = await systemTools.getBrowserProfileSessions(
+            { profileId: item.id },
+            'UI: Get browser profile sessions for history tab'
+          );
 
           console.log(
             `[SessionHistoryTab] API response for ${item.id}:`,
-            response?.sessions?.length ?? 0,
+            result.data?.sessions?.length ?? 0,
             'sessions'
           );
 
-          if (response.sessions) {
+          if (result.success && result.data?.sessions) {
+            const response = result.data;
             const sessionEntries: SessionHistoryEntry[] = response.sessions.map((session: any) => {
               const rawStatus =
                 typeof session.status === 'string' ? session.status.toLowerCase() : undefined;
@@ -294,11 +295,11 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
       setIsClosingAll(true);
       console.log(`Closing all browser sessions for profile ${item.id}...`);
 
-      // Close browser resources for this profile
-      await api.call({
-        method: 'DELETE',
-        path: `/browser-profiles/${encodeURIComponent(item.id)}/resources`,
-      });
+      // Close browser resources for this profile using tools API
+      await systemTools.closeBrowserProfileResources(
+        { profileId: item.id },
+        'UI: Close all browser profile resources'
+      );
 
       console.log('✅ All browser sessions closed successfully');
 

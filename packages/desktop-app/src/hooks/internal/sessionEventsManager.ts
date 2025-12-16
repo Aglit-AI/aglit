@@ -750,8 +750,17 @@ class SessionEventsManager {
     this.trimEvents(store);
     store.lastEventTime = Date.now();
 
-    // Notify listeners
-    this.notifyListeners(sessionId);
+    // Notify listeners - use immediate notification for critical events that require user action
+    // paused_action_created requires immediate UI update to show approval dialog
+    // paused_action_resolved also needs immediate update to dismiss the dialog
+    if (
+      normalizedType === 'paused_action_created' ||
+      normalizedType === 'paused_action_resolved'
+    ) {
+      this.notifyListenersImmediate(sessionId);
+    } else {
+      this.notifyListeners(sessionId);
+    }
 
     if (normalizedType === 'session_end' || normalizedType === 'ended') {
       this.triggerRecentHistoryRefresh();

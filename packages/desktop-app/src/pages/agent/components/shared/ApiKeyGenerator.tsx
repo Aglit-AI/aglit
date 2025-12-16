@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom';
 
 import { AlertTriangle, Copy, Key, Plus } from 'lucide-react';
 
+import { ROOT_AGENT_ID } from '../../../../components/chat/dialog/types';
 import { executeTool } from '../../../../hooks/useToolsAPI';
 
 interface ApiKey {
@@ -61,7 +62,7 @@ export function ApiKeyGenerator({
           name: finalKeyName,
         },
         reason: 'UI: Create API key',
-        agentId,
+        agentId: ROOT_AGENT_ID, // System tools must use root-agent
       });
 
       if (!result.success || !result.data) {

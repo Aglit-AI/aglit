@@ -131,7 +131,7 @@ export async function executeTool<TToolId extends TypedToolId>(
   const {
     toolName,
     args,
-    agentId = 'root-agent',
+    agentId: _providedAgentId, // Intentionally ignored in remote mode for security
     userHidden = true,
     sessionId,
     reason,
@@ -140,6 +140,22 @@ export async function executeTool<TToolId extends TypedToolId>(
     terminalSessionId,
     hiddenFromConversation = true, // Default to true to hide UI tools from recents
   } = options;
+
+  // In remote chat modes (public/user), we MUST use the server-resolved agent ID from window.__AGENT_ID__
+  // This is set by the server based on subdomain resolution and CANNOT be overridden by client code
+  // to prevent agent injection attacks
+  const isRemoteChatMode =
+    typeof window !== 'undefined' &&
+    ((window as any).__CHAT_MODE__ === 'public' || (window as any).__CHAT_MODE__ === 'user');
+  const resolvedAgentId =
+    typeof window !== 'undefined' && typeof (window as any).__AGENT_ID__ === 'string'
+      ? ((window as any).__AGENT_ID__ as string).trim()
+      : null;
+
+  // For remote chat: ALWAYS use server-resolved agent ID (prevents injection attacks)
+  // For desktop: default to root-agent (custom agents don't have system tools)
+  // Note: providedAgentId is intentionally ignored in remote mode for security
+  const agentId = isRemoteChatMode && resolvedAgentId ? resolvedAgentId : 'root-agent';
 
   const requestId = `tool:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 

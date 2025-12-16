@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import type { LiveStream } from '@aglit-ai/types';
 import { Check, ChevronLeft, ChevronRight, Copy, Download, MoreVertical } from 'lucide-react';
 
-import api from '../../../hooks/api';
+import { systemTools } from '../../../generated/tool-client';
 import { useToast } from '../../../hooks/useToast';
 import { Dialog } from '../../Dialog';
 
@@ -26,11 +26,6 @@ interface LiveStreamDebuggerProps {
   browserProfileId?: string;
   isOpen: boolean;
   onClose: () => void;
-}
-
-interface LaunchBrowserProfileResponse {
-  success: boolean;
-  error?: string;
 }
 
 /**
@@ -425,20 +420,18 @@ const SettingsTab = memo(function SettingsTab({
     }
     setLaunching(true);
     try {
-      const response = await api.call<LaunchBrowserProfileResponse>({
-        method: 'POST',
-        path: '/browser-profiles/:profileId/launch',
-        params: { profileId: browserProfileId },
-        body: {
+      const result = await systemTools.launchBrowserProfile(
+        {
+          profileId: browserProfileId,
           headless: false,
-          forkProfile: false,
         },
-      });
+        'UI: Launch browser profile from live stream debugger'
+      );
 
-      if (response.success) {
+      if (result.success) {
         toast.success('Opening browser profile. Complete the login in the new window.');
       } else {
-        toast.error(response.error || 'Failed to open browser profile.');
+        toast.error(result.error || 'Failed to open browser profile.');
       }
     } catch (error) {
       console.error('Failed to open browser profile:', error);

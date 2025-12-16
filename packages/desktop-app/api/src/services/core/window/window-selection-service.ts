@@ -84,23 +84,64 @@ export class WindowSelectionService {
     return Array.from(identifiers);
   }
 
+  /**
+   * Calculate window area for comparison.
+   * Returns 0 for windows without valid bounds.
+   */
+  private getWindowArea(window: EnumeratedWindow): number {
+    const bounds = window.bounds;
+    if (!bounds) return 0;
+    const width = bounds.width ?? 0;
+    const height = bounds.height ?? 0;
+    return width * height;
+  }
+
+  /**
+   * Pick the best window from a list of candidates.
+   * When multiple windows match the same criteria (e.g., all frontmost),
+   * we pick the largest one to avoid capturing small UI elements like
+   * autocomplete dropdowns, tooltips, or floating bars.
+   */
   private pickBestWindow(
     windows: EnumeratedWindow[],
     preferredIds: string[]
   ): EnumeratedWindow | null {
+    // First try preferred IDs - pick the largest if multiple match
     if (preferredIds.length) {
-      const preferred = windows.find(window => preferredIds.includes(String(window.id)));
-      if (preferred) {
-        return preferred;
+      const preferredWindows = windows.filter(window =>
+        preferredIds.includes(String(window.id))
+      );
+      if (preferredWindows.length === 1) {
+        return preferredWindows[0];
+      }
+      if (preferredWindows.length > 1) {
+        // Multiple matches - pick the largest
+        return preferredWindows.reduce((best, current) =>
+          this.getWindowArea(current) > this.getWindowArea(best) ? current : best
+        );
       }
     }
 
-    const frontmost = windows.find(window => window.isFrontmost);
-    if (frontmost) {
-      return frontmost;
+    // Find frontmost windows - pick the largest if multiple
+    const frontmostWindows = windows.filter(window => window.isFrontmost);
+    if (frontmostWindows.length === 1) {
+      return frontmostWindows[0];
+    }
+    if (frontmostWindows.length > 1) {
+      // Multiple frontmost windows (same app) - pick the largest
+      // This avoids selecting small dropdowns, tooltips, or floating UI
+      return frontmostWindows.reduce((best, current) =>
+        this.getWindowArea(current) > this.getWindowArea(best) ? current : best
+      );
     }
 
-    return windows[0] ?? null;
+    // Fallback: pick the largest window overall
+    if (windows.length === 0) {
+      return null;
+    }
+    return windows.reduce((best, current) =>
+      this.getWindowArea(current) > this.getWindowArea(best) ? current : best
+    );
   }
 
   private toCaptureTarget(
