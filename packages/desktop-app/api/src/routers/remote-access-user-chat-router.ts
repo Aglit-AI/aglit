@@ -35,8 +35,7 @@ import {
 } from '../services/chat/chat-orchestrator-service.js';
 import { RemoteAccessChatPageService } from './remote-access-chat-page-service.js';
 import type { EncryptedPayloadEnvelope } from '../services/remote/remote-session-service.js';
-import { BrowserProfileService } from '../services/profile/browser-profile-service.js';
-import { TerminalProfileService } from '../services/profile/terminal-profile-service.js';
+// NOTE: BrowserProfileService and TerminalProfileService imports removed - use tools API instead
 
 const AUTH_ROUTE = '/chats/auth';
 const HEADER_REMOTE_SESSION = 'x-aglit-remote-session';
@@ -554,8 +553,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   const staticRouter = Router();
   const apiRouter = Router();
   const desktopAppProfileService = container.resolve(DesktopAppProfileService);
-  const browserProfileService = container.resolve(BrowserProfileService);
-  const terminalProfileService = container.resolve(TerminalProfileService);
+  // NOTE: browserProfileService and terminalProfileService removed - use tools API instead
 
   const withMetrics =
     (
@@ -599,81 +597,10 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     })
   );
 
-  // Expose terminal profiles (read-only)
-  apiRouter.get(
-    '/terminals/profiles',
-    userChatSecurity,
-    requireTwoFactorSession,
-    withMetrics('GET /terminals/profiles', async (_req, res) => {
-      try {
-        const profiles = await terminalProfileService.listProfiles();
-        return res.json({ profiles });
-      } catch (error) {
-        console.error('❌ [UserChat] Failed to list terminal profiles:', error);
-        return res.status(500).json({ error: 'Failed to list terminal profiles' });
-      }
-    })
-  );
-
-  apiRouter.get(
-    '/terminals/profiles/:profileId',
-    userChatSecurity,
-    requireTwoFactorSession,
-    withMetrics('GET /terminals/profiles/:profileId', async (req, res) => {
-      try {
-        const profileId = req.params?.profileId;
-        if (typeof profileId !== 'string' || profileId.trim().length === 0) {
-          return res.status(400).json({ error: 'profileId is required' });
-        }
-        const profile = await terminalProfileService.getProfile(profileId.trim());
-        if (!profile) {
-          return res.status(404).json({ error: 'Terminal profile not found' });
-        }
-        return res.json({ profile });
-      } catch (error) {
-        console.error('❌ [UserChat] Failed to fetch terminal profile:', error);
-        return res.status(500).json({ error: 'Failed to get terminal profile' });
-      }
-    })
-  );
-
-  // Expose browser profiles (read-only)
-  apiRouter.get(
-    '/browser-profiles',
-    userChatSecurity,
-    requireTwoFactorSession,
-    withMetrics('GET /browser-profiles', async (_req, res) => {
-      try {
-        const profiles = await browserProfileService.listProfiles();
-        return res.json({ profiles });
-      } catch (error) {
-        console.error('❌ [UserChat] Failed to list browser profiles:', error);
-        return res.status(500).json({ error: 'Failed to list browser profiles' });
-      }
-    })
-  );
-
-  apiRouter.get(
-    '/browser-profiles/:profileId',
-    userChatSecurity,
-    requireTwoFactorSession,
-    withMetrics('GET /browser-profiles/:profileId', async (req, res) => {
-      try {
-        const profileId = req.params?.profileId;
-        if (typeof profileId !== 'string' || profileId.trim().length === 0) {
-          return res.status(400).json({ error: 'profileId is required' });
-        }
-        const profile = await browserProfileService.getProfile(profileId.trim());
-        if (!profile) {
-          return res.status(404).json({ error: 'Browser profile not found' });
-        }
-        return res.json({ profile });
-      } catch (error) {
-        console.error('❌ [UserChat] Failed to fetch browser profile:', error);
-        return res.status(500).json({ error: 'Failed to get browser profile' });
-      }
-    })
-  );
+  // NOTE: Terminal and browser profile routes have been migrated to the tools API:
+  // - p1_system_list_terminal_profiles, p1_system_get_terminal_profile
+  // - p1_system_list_browser_profiles, p1_system_get_browser_profile
+  // Use systemTools.listTerminalProfiles(), systemTools.listBrowserProfiles(), etc.
 
   apiRouter.get(
     '/desktop-app-profiles/:profileId',

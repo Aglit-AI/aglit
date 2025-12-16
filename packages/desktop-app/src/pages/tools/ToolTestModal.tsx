@@ -8,6 +8,7 @@ import { Code, Eye, Earth as Globe, Play, Sparkles, Terminal, X } from 'lucide-r
 import { MarkdownRenderer, hasMarkdownMimeType } from '../../components/MarkdownRenderer';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '../../components/chat/dialog/types';
+import { systemTools } from '../../generated/tool-client';
 import { TabContent } from '../../components/layouts/TabContent';
 import api from '../../hooks/api';
 import { MCPTool } from '../../types/toolTypes';
@@ -566,8 +567,7 @@ interface ContainerProfile {
   isActive?: boolean;
 }
 
-type BrowserProfilesResponse = { profiles?: BrowserProfile[] };
-type ContainerProfilesResponse = { profiles?: ContainerProfile[] };
+// Profile list response types moved to tools API (p1_system_list_browser_profiles, p1_system_list_terminal_profiles)
 
 interface ToolTestModalProps {
   tool: MCPTool | null;
@@ -777,13 +777,17 @@ async function requestBrowserProfiles(): Promise<BrowserProfile[]> {
   }
 
   if (!browserProfilesPromise) {
-    browserProfilesPromise = api
-      .call<BrowserProfilesResponse>({
-        method: 'GET',
-        path: '/browser-profiles',
-      })
-      .then(response => {
-        const profiles: BrowserProfile[] = response?.profiles ?? [];
+    browserProfilesPromise = systemTools
+      .listBrowserProfiles('UI: List browser profiles for tool test modal')
+      .then(result => {
+        const profiles: BrowserProfile[] = result.success && result.data?.profiles
+          ? result.data.profiles.map(p => ({
+              id: p.id,
+              name: p.name,
+              description: p.description ?? '',
+              isActive: p.isActive ?? false,
+            }))
+          : [];
         cachedBrowserProfiles = profiles;
         return profiles;
       })
@@ -801,13 +805,17 @@ async function requestContainerProfiles(): Promise<ContainerProfile[]> {
   }
 
   if (!containerProfilesPromise) {
-    containerProfilesPromise = api
-      .call<ContainerProfilesResponse>({
-        method: 'GET',
-        path: '/terminals/profiles',
-      })
-      .then(response => {
-        const profiles: ContainerProfile[] = response?.profiles ?? [];
+    containerProfilesPromise = systemTools
+      .listTerminalProfiles('UI: List terminal profiles for tool test modal')
+      .then(result => {
+        const profiles: ContainerProfile[] = result.success && result.data?.profiles
+          ? result.data.profiles.map(p => ({
+              id: p.id,
+              name: p.name,
+              description: p.description ?? '',
+              isActive: p.isActive ?? false,
+            }))
+          : [];
         cachedContainerProfiles = profiles;
         return profiles;
       })

@@ -2890,6 +2890,81 @@ export function createSystemRouter(
     handler: debugLogHandler,
   });
 
+  // Chrome JavaScript from Apple Events access check (macOS only)
+  const chromeJsAccessStatusHandler = async (req: Request, res: Response) => {
+    if (process.platform !== 'darwin') {
+      return res.json({ chromeInstalled: false, jsAccessEnabled: true });
+    }
+
+    try {
+      // Check if Chrome is installed
+      const chromeInstalled = fs.existsSync('/Applications/Google Chrome.app');
+      if (!chromeInstalled) {
+        return res.json({ chromeInstalled: false, jsAccessEnabled: true });
+      }
+
+      // Check if JS access is enabled by trying to execute a simple script
+      // Use a wrapper that captures the error message
+      const result = execSync(
+        `osascript -e 'tell application "Google Chrome" to tell front window'"'"'s active tab to execute javascript "1+1"' 2>&1 || true`,
+        { timeout: 10000, encoding: 'utf-8' }
+      );
+
+      if (result.includes('AppleScript is turned off')) {
+        return res.json({ chromeInstalled: true, jsAccessEnabled: false });
+      }
+
+      return res.json({ chromeInstalled: true, jsAccessEnabled: true });
+    } catch (error) {
+      console.warn('⚠️ [SystemRouter] Chrome JS access check failed:', error);
+      return res.json({ chromeInstalled: false, jsAccessEnabled: true });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/chrome-js-access-status',
+    method: 'GET',
+    handler: chromeJsAccessStatusHandler,
+  });
+
+  // Chrome JavaScript from Apple Events setup - opens Chrome's Developer menu
+  const chromeJsAccessSetupHandler = async (req: Request, res: Response) => {
+    if (process.platform !== 'darwin') {
+      return res.json({ success: false, error: 'macOS only' });
+    }
+
+    try {
+      // Activate Chrome
+      execSync(`osascript -e 'tell application "Google Chrome" to activate'`, { timeout: 5000 });
+
+      // Wait a bit
+      await new Promise(resolve => setTimeout(resolve, 300));
+
+      // Open the View > Developer menu
+      const menuScript = `
+        tell application "System Events"
+          tell process "Google Chrome"
+            click menu bar item "View" of menu bar 1
+            delay 0.2
+            click menu item "Developer" of menu "View" of menu bar item "View" of menu bar 1
+          end tell
+        end tell
+      `;
+      execSync(`osascript -e '${menuScript.replace(/'/g, "'\"'\"'")}'`, { timeout: 10000 });
+
+      return res.json({ success: true });
+    } catch (error) {
+      console.warn('⚠️ [SystemRouter] Chrome JS setup failed:', error);
+      return res.json({ success: false, error: 'Failed to open Chrome Developer menu' });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/chrome-js-access-setup',
+    method: 'POST',
+    handler: chromeJsAccessSetupHandler,
+  });
+
   // Mount BaseRouter routes on the main router
   router.use(baseRouter.getRouter());
 

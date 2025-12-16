@@ -69,7 +69,14 @@ p1_terminal_type:
       exitCode:
         type: integer
         description: Command exit code (if available)
-    required: [windowId]
+      processStatus:
+        type: string
+        enum: [running, idle]
+        description: Whether a command is still running in the terminal. "running" means a process is active (e.g., dev server, watcher). "idle" means the shell is ready for new input.
+      isProcessRunning:
+        type: boolean
+        description: True if a command is still executing. Do NOT send additional commands when this is true unless intentionally stopping the process.
+    required: [windowId, processStatus]
 
 p1_terminal_view_terminal:
   displayName: View Terminal
@@ -101,6 +108,13 @@ p1_terminal_view_terminal:
       cols:
         type: integer
         description: Terminal columns
+      processStatus:
+        type: string
+        enum: [running, idle]
+        description: Whether a command is still running. "running" means wait or Ctrl+C before sending new commands.
+      isProcessRunning:
+        type: boolean
+        description: True if a process is actively running in this terminal
     required: [windowId, content]
 
 p1_terminal_close_terminal:

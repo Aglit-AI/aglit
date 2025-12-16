@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { BrowserSecurityCard } from '@aglit-ai/shared-ui';
 
-import api from '../../../../hooks/api';
+import { systemTools } from '../../../../generated/tool-client';
 import { SYSTEM_DEFAULT_TOOLTIP } from '../../../../utils/buildAction';
 
 interface BrowserSecuritySettings {
@@ -103,25 +103,22 @@ export function SecuritySettingsTab({
         .map(origin => origin.trim())
         .filter(origin => origin.length > 0);
 
-      const payload = {
-        settings: {
-          ...item.settings,
+      await systemTools.createOrUpdateBrowserProfile(
+        {
+          profileId: item.id,
           securitySettings: {
             ...(item.settings?.securitySettings || {}),
             allowedOrigins: sanitizedOrigins,
           },
-          sessionOptions: {
-            ...(item.settings?.sessionOptions || {}),
+          settings: {
+            ...(item.settings || {}),
+            sessionOptions: {
+              ...(item.settings?.sessionOptions || {}),
+            },
           },
         },
-      };
-
-      await api.call({
-        method: 'PUT',
-        path: '/browser-profiles/:profileId',
-        params: { profileId: item.id },
-        body: payload,
-      });
+        'UI: Update browser profile security settings'
+      );
 
       onUpdate?.();
     } catch (error) {

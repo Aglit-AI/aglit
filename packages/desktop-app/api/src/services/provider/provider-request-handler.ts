@@ -495,6 +495,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Use provided sessionId or generate one
       const actualSessionId = sessionId || crypto.randomUUID();
 
+      // Guard: Prevent duplicate providers if session already active (e.g., CF worker retry)
+      if (sessionId) {
+        const existing = getActiveProviderInvocations().find(i => i.sessionId === sessionId && i.status === 'active');
+        if (existing) {
+          console.warn(`⚠️ [ProviderInvocationRouter] Session ${sessionId} already active, redirecting to reconnect`);
+          if (await handleReconnection({ req, res, sessionId, agentId })) return;
+        }
+      }
+
       verboseLog('🚀 [ProviderInvocationRouter] Executing one-shot for agent:', agentId);
       verboseLog('🚀 [ProviderInvocationRouter] Provider (requested):', provider);
       if (model) {

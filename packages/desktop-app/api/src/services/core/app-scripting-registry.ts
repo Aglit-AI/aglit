@@ -227,8 +227,8 @@ export const KNOWN_APP_SCRIPTING: Record<string, Omit<AppScriptingInfo, 'appId'>
       },
     ],
     automationHints: [
-      'Enable "Allow JavaScript from Apple Events" in View > Developer menu',
-      'Can execute JavaScript in tabs via AppleScript',
+      'JavaScript execution via DevTools console',
+      'Supports tab navigation and page interaction',
     ],
   },
   'com.apple.Safari': {

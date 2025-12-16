@@ -132,6 +132,10 @@ export default function App() {
   const [showGeminiAutoSetupDialog, setShowGeminiAutoSetupDialog] = useState(false);
   const geminiAutoSetupTriggeredRef = useRef(false);
 
+  // Chrome JavaScript from Apple Events setup
+  const [showChromeJsSetupDialog, setShowChromeJsSetupDialog] = useState(false);
+  const chromeJsCheckDoneRef = useRef(false);
+
   // Authentication state
   const { isAuthenticated, isAuthResolved } = useAuth();
   // Don't block on auth resolution - show the app immediately after setup check
@@ -255,6 +259,35 @@ export default function App() {
     range.selectNodeContents(element);
     selection.removeAllRanges();
     selection.addRange(range);
+  }, []);
+
+  // Check Chrome JavaScript from Apple Events on startup (macOS only)
+  useEffect(() => {
+    if (chromeJsCheckDoneRef.current) return;
+    chromeJsCheckDoneRef.current = true;
+
+    const checkChromeJsAccess = async () => {
+      try {
+        const response = await api.call<{
+          chromeInstalled: boolean;
+          jsAccessEnabled: boolean;
+        }>({
+          method: 'GET',
+          path: '/system/chrome-js-access-status',
+        });
+
+        if (response.chromeInstalled && !response.jsAccessEnabled) {
+          setShowChromeJsSetupDialog(true);
+        }
+      } catch (error) {
+        // Silent failure - not critical
+        console.warn('⚠️ [App] Chrome JS access check failed:', error);
+      }
+    };
+
+    // Delay to not compete with critical startup
+    const timer = setTimeout(checkChromeJsAccess, 2000);
+    return () => clearTimeout(timer);
   }, []);
 
   // Trigger background dependency installation on app load
@@ -749,6 +782,22 @@ export default function App() {
     setShowGeminiAutoSetupDialog(false);
   }, []);
 
+  const handleChromeJsSetup = useCallback(async () => {
+    try {
+      await api.call({
+        method: 'POST',
+        path: '/system/chrome-js-access-setup',
+      });
+    } catch (error) {
+      console.warn('⚠️ [App] Chrome JS setup failed:', error);
+    }
+    setShowChromeJsSetupDialog(false);
+  }, []);
+
+  const handleCloseChromeJsSetup = useCallback(() => {
+    setShowChromeJsSetupDialog(false);
+  }, []);
+
   const handleGeminiAutoTerminalFinished = useCallback(async () => {
     try {
       const providerStatus = await fetchProviderSetupStatus();
@@ -1031,6 +1080,40 @@ export default function App() {
           confirmText="Leave Page"
           cancelText="Stay Here"
         />
+
+        {/* Chrome JavaScript from Apple Events Setup Dialog */}
+        <Dialog
+          isOpen={showChromeJsSetupDialog}
+          onClose={handleCloseChromeJsSetup}
+          title="Browser Automation Setup"
+          maxWidth="md"
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-blue-100/80 leading-relaxed">
+              Aglit AI needs permission to run JavaScript in Chrome for browser automation features.
+            </p>
+            <p className="text-sm text-blue-100/80 leading-relaxed">
+              After clicking <span className="font-semibold text-blue-50">"Setup"</span>, Chrome's Developer menu will open.
+              Click <span className="font-semibold text-blue-50">"Allow JavaScript from Apple Events"</span> to enable this feature.
+            </p>
+            <div className="flex justify-end gap-3 pt-4 border-t border-blue-400/20">
+              <button
+                type="button"
+                onClick={handleCloseChromeJsSetup}
+                className="inline-flex items-center justify-center rounded-full border border-slate-600/60 px-4 py-2 text-xs font-medium text-blue-100 transition hover:bg-slate-800/70"
+              >
+                Skip
+              </button>
+              <button
+                type="button"
+                onClick={handleChromeJsSetup}
+                className="inline-flex items-center justify-center rounded-full border border-blue-500/40 bg-blue-500/20 px-4 py-2 text-xs font-semibold text-blue-100 transition hover:border-blue-400/60 hover:bg-blue-500/30"
+              >
+                Setup
+              </button>
+            </div>
+          </div>
+        </Dialog>
       </div>
     </>
   );

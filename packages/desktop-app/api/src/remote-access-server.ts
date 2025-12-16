@@ -1817,10 +1817,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const path = req.path || '/';
       let normalizedPath = path.startsWith('/') ? path : `/${path}`;
 
-      // Translate public chat simplified paths to main server paths:
-      // - /current/stream -> /:agentId/stream (provider stream)
-      // - /send -> /:agentId/send (send message) - though this is typically not used
-      if (normalizedPath === '/current/stream') {
+      // Translate simplified paths to main server paths.
+      // Remote access resolves agentId from subdomain, so clients can use simplified paths.
+      // The main server expects /:agentId/stream and /:agentId/send.
+      if (normalizedPath === '/stream' || normalizedPath === '/current/stream') {
         normalizedPath = `/${agentId}/stream`;
       } else if (normalizedPath === '/send') {
         normalizedPath = `/${agentId}/send`;

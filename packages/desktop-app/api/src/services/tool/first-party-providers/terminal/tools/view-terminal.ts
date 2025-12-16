@@ -667,6 +667,10 @@ Run another command or wait for more output before calling \`view_terminal\` aga
 
     const isTruncated = fullTerminalBuffer.length > maxChars;
 
+    // Determine if a command is still running (no prompt returned yet)
+    const isProcessRunning = !!(session.activeCommandEntryId);
+    const processStatus = isProcessRunning ? 'running' : 'idle';
+
     // Build structured response
     const terminalState = {
       sessionId,
@@ -674,6 +678,9 @@ Run another command or wait for more output before calling \`view_terminal\` aga
       workingDirectory: session.workingDirectory,
       status: session.isActive ? 'active' : 'inactive',
       executionMode: session.executionMode,
+      // Process status - indicates if a command is still running
+      processStatus,
+      isProcessRunning,
       // Alternate screen mode (vim, emacs, less, htop, etc.)
       alternateScreenActive: session.alternateScreenActive || false,
       terminalTitle: session.terminalTitle || null,
@@ -687,9 +694,11 @@ Run another command or wait for more output before calling \`view_terminal\` aga
       timestamp: viewTimestamp.toISOString(),
     };
 
-    // Add warning hint for alternate screen mode
+    // Add warning hint for alternate screen mode or running process
     let hint: string | null = null;
-    if (session.alternateScreenActive) {
+    if (isProcessRunning && !session.alternateScreenActive) {
+      hint = '⚠️ A command is still running (e.g., dev server, watcher). Do NOT send additional commands until it completes or you stop it with Ctrl+C.';
+    } else if (session.alternateScreenActive) {
       const app = session.terminalTitle?.toLowerCase() || '';
       if (app.includes('vim') || app.includes('nvim')) {
         hint = 'Terminal is in vim. Press Escape then type :q! to quit without saving, or :wq to save and quit.';
@@ -728,6 +737,8 @@ Run another command or wait for more output before calling \`view_terminal\` aga
         bufferSource,
         delta: !isFirstView,
         newBytes: terminalBuffer.length,
+        processStatus,
+        isProcessRunning,
         alternateScreenActive: session.alternateScreenActive || false,
         terminalTitle: session.terminalTitle,
         ...workingDirectoryMeta,

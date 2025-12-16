@@ -85,6 +85,7 @@ const SAFE_COOKIE_NAMES = new Set([
   'aglit_refresh_token',
   'aglit_access_token_expires_at',
   'aglit_public_chat_session',
+  'aglit_remote_session', // 2FA session token for Anywhere Access
   'CF_Authorization',
 ]);
 
@@ -1602,7 +1603,7 @@ const createProxiedRequest = (
   original: Request,
   targetUrl: string,
   user: AuthenticatedUser,
-  agentId: string,
+  _agentId: string,
   bodyBuffer: ArrayBuffer | null = null
 ): Request => {
   const headers = new Headers(original.headers);
@@ -1930,20 +1931,41 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   }
 
   const userService = c.get('userService') as UserInformationService;
-  const user = await userService.getUserByEmail(authenticatedUser.email);
+  let user = await userService.getUserByEmail(authenticatedUser.email);
   if (!user) {
-    return respondWithError(
-      c,
-      {
-        status: 404,
-        code: 'user_not_found',
-        title: 'User not found',
-        message: 'We could not find an Aglit account for this Google email.',
-        hint: 'Sign in with the same Google account you used in the desktop app.',
-        actions: [{ label: 'Switch account', href: 'https://app.aglit.ai/', primary: true }],
-      },
-      nonce
-    );
+    // Auto-create user if not found (supports local dev where user registry is empty)
+    try {
+      const emailUsername = authenticatedUser.email.split('@')[0] || 'User';
+      // Extract raw ID from prefixed format (e.g., "google_123456" -> "123456")
+      // This is needed because authenticatedUser.id is already prefixed but createUser will prefix it again
+      const rawExternalId = (authenticatedUser.id || authenticatedUser.email).replace(/^google_/, '');
+      const createResult = await userService.createUser(
+        {
+          email: authenticatedUser.email,
+          firstName: emailUsername,
+          lastName: '',
+          provider: 'google',
+        },
+        'google',
+        rawExternalId
+      );
+      user = createResult.user;
+      console.log(`✅ [RemoteChatProxy] Auto-created user for ${authenticatedUser.email}`);
+    } catch (createError) {
+      console.error('[RemoteChatProxy] Failed to auto-create user:', createError);
+      return respondWithError(
+        c,
+        {
+          status: 404,
+          code: 'user_not_found',
+          title: 'User not found',
+          message: 'We could not find an Aglit account for this Google email.',
+          hint: 'Sign in with the same Google account you used in the desktop app.',
+          actions: [{ label: 'Switch account', href: 'https://app.aglit.ai/', primary: true }],
+        },
+        nonce
+      );
+    }
   }
 
   const agentBaseOrResponse = await resolveAgentBaseUrl(c, authenticatedUser, user, agentId, nonce);
@@ -2273,6 +2295,36 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       if (currentAgentBaseUrl) {
         mutableHeaders.set('x-aglit-proxied-origin', currentAgentBaseUrl);
       }
+
+      // Rewrite aglit_remote_session cookie domain from tunnel to app.aglit.ai
+      // The tunnel sets the cookie for its domain, but browser needs it for app.aglit.ai
+      // Note: Headers.getAll exists in Workers runtime for set-cookie specifically
+      const setCookieHeaders: string[] = [];
+      response.headers.forEach((value, key) => {
+        if (key.toLowerCase() === 'set-cookie') {
+          setCookieHeaders.push(value);
+        }
+      });
+      if (setCookieHeaders.length > 0) {
+        mutableHeaders.delete('set-cookie');
+        for (const cookie of setCookieHeaders) {
+          if (cookie.includes('aglit_remote_session')) {
+            // Rewrite the cookie: remove any Domain directive and set for app.aglit.ai
+            // Keep SameSite=Strict since requests come from same origin (app.aglit.ai)
+            let rewrittenCookie = cookie
+              .replace(/;\s*Domain=[^;]*/gi, ''); // Remove existing Domain
+            // Ensure Secure and proper SameSite
+            if (!rewrittenCookie.toLowerCase().includes('secure')) {
+              rewrittenCookie += '; Secure';
+            }
+            mutableHeaders.append('set-cookie', rewrittenCookie);
+            console.log('[RemoteChatProxy] Rewrote aglit_remote_session cookie (removed tunnel domain)');
+          } else {
+            mutableHeaders.append('set-cookie', cookie);
+          }
+        }
+      }
+
       console.log('[RemoteChatProxy] Upstream response', {
         status: response.status,
         statusText: response.statusText,

@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 
+import { systemTools } from '../../generated/tool-client';
 import api from '../../hooks/api';
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import { DetailSectionCard } from '../DetailSectionCard';
@@ -250,36 +251,47 @@ export function SessionHistoryTab({
           setLoading(true);
         }
 
-        let apiPath: string;
         let response: { sessions?: any[] } | null = null;
 
-        // Determine API path based on session type
-        switch (sessionType) {
-          case 'browser':
-            if (!profileId) {
-              setSessions([]);
-              return;
-            }
-            apiPath = `/browser-profiles/${profileId}/sessions`;
-            break;
-          case 'terminal':
-            if (!profileId) {
-              setSessions([]);
-              return;
-            }
-            apiPath = `/terminals/profiles/${profileId}/sessions`;
-            break;
-          case 'desktop':
-            // For desktop, we fetch all sessions and filter by appIds
-            apiPath = '/desktop-sessions';
-            break;
-        }
-
+        // Fetch sessions using tools API based on session type
         try {
-          response = await api.call<{ sessions: any[] }>({
-            method: 'GET',
-            path: apiPath,
-          });
+          switch (sessionType) {
+            case 'browser': {
+              if (!profileId) {
+                setSessions([]);
+                return;
+              }
+              const browserResult = await systemTools.getBrowserProfileSessions(
+                { profileId },
+                'UI: Get browser profile sessions for history tab'
+              );
+              if (browserResult.success && browserResult.data) {
+                response = { sessions: browserResult.data.sessions };
+              }
+              break;
+            }
+            case 'terminal': {
+              if (!profileId) {
+                setSessions([]);
+                return;
+              }
+              const terminalResult = await systemTools.getTerminalProfileSessions(
+                { profileId },
+                'UI: Get terminal profile sessions for history tab'
+              );
+              if (terminalResult.success && terminalResult.data) {
+                response = { sessions: terminalResult.data.sessions };
+              }
+              break;
+            }
+            case 'desktop':
+              // For desktop, we still use the direct API call as there's no tools API equivalent yet
+              response = await api.call<{ sessions: any[] }>({
+                method: 'GET',
+                path: '/desktop-sessions',
+              });
+              break;
+          }
         } catch (error) {
           console.error(`[SessionHistoryTab] API call failed for ${sessionType}:`, error);
         }
@@ -433,43 +445,33 @@ export function SessionHistoryTab({
     try {
       setIsClosingAll(true);
 
-      let apiPath: string;
       switch (sessionType) {
         case 'browser':
-          apiPath = `/browser-profiles/${encodeURIComponent(profileId || '')}/resources`;
+          if (profileId) {
+            await systemTools.closeBrowserProfileResources(
+              { profileId },
+              'UI: Close all browser profile resources'
+            );
+          }
           break;
         case 'terminal':
-          // Close each terminal session individually
-          for (const session of sessions.filter(s => s.isActive)) {
-            await api.call({
-              method: 'DELETE',
-              path: `/terminal/sessions/${session.id}`,
-            });
+          if (profileId) {
+            await systemTools.closeTerminalProfileResources(
+              { profileId },
+              'UI: Close all terminal profile resources'
+            );
           }
-          await loadSessionHistory({ silent: true });
-          if (onProfileStateChange) {
-            await onProfileStateChange();
-          }
-          return;
+          break;
         case 'desktop':
-          // Close each desktop session individually
+          // Close each desktop session individually (no profile-based close tool yet)
           for (const session of sessions.filter(s => s.isActive)) {
             await api.call({
               method: 'DELETE',
               path: `/desktop-sessions/${session.id}`,
             });
           }
-          await loadSessionHistory({ silent: true });
-          if (onProfileStateChange) {
-            await onProfileStateChange();
-          }
-          return;
+          break;
       }
-
-      await api.call({
-        method: 'DELETE',
-        path: apiPath,
-      });
 
       await loadSessionHistory({ silent: true });
       if (onProfileStateChange) {

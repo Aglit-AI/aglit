@@ -29,6 +29,7 @@ import {
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { GradientButton } from '../../components/GradientButton';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
+import { systemTools } from '../../generated/tool-client';
 import {
   ActionConfig,
   BaseListItem,
@@ -691,18 +692,19 @@ const SecurityTabContent = React.memo(
 
       void (async () => {
         try {
-          const response = await api.call<{ profiles: ShellProfileSummary[] }>({
-            method: 'GET',
-            path: '/terminals/profiles',
-          });
+          const result = await systemTools.listTerminalProfiles('UI: List terminal profiles for tool security');
 
           if (cancelled) return;
 
-          const profiles = (response.profiles || []).map(profile => ({
+          if (!result.success || !result.data?.profiles) {
+            throw new Error(result.error || 'Failed to list terminal profiles');
+          }
+
+          const profiles = result.data.profiles.map(profile => ({
             id: profile.id,
             name: profile.name,
-            description: profile.description,
-            categories: profile.categories,
+            description: profile.description ?? '',
+            categories: (profile.settings?.metadata?.categories as string[]) ?? [],
           }));
 
           profiles.sort((a, b) => a.name.localeCompare(b.name));

@@ -239,12 +239,73 @@ export class LocalTunnelProvider implements TunnelProvider {
   }
 
   private buildProxyScript(proxyPort: number, targetPort: number, agentId: string): string {
+    // Read OAuth token to register with local worker
+    const homeDir = os.homedir();
+    const devOauthPath = path.join(homeDir, '.aglit-ai-dev', 'oauth.json');
+    const prodOauthPath = path.join(homeDir, '.aglit-ai', 'oauth.json');
+    let accessToken = '';
+
+    for (const oauthPath of [devOauthPath, prodOauthPath]) {
+      try {
+        if (fs.existsSync(oauthPath)) {
+          const oauthData = JSON.parse(fs.readFileSync(oauthPath, 'utf-8'));
+          const sessions = oauthData?.sessions?.userSessions || {};
+          const firstSession = Object.values(sessions)[0] as any;
+          if (firstSession?.tokens?.accessToken) {
+            accessToken = firstSession.tokens.accessToken;
+            break;
+          }
+        }
+      } catch {
+        // Ignore
+      }
+    }
+
     return `
 const http = require('http');
 const proxyPort = ${proxyPort};
 const targetPort = ${targetPort};
 const agentId = ${JSON.stringify(agentId)};
+const accessToken = ${JSON.stringify(accessToken)};
 const tunnelUrl = 'http://localhost:' + proxyPort;
+const publicChatUrl = tunnelUrl + '/chats';
+const userChatUrl = 'http://localhost:8787/agents/' + agentId + '/chats';
+
+// Register tunnel with local worker for Anywhere Access (user chat)
+function registerWithWorker() {
+  if (!accessToken) {
+    console.error('[LocalTunnel] No OAuth token - user chat via worker will not work');
+    return;
+  }
+  const body = JSON.stringify({ tunnelUrl: tunnelUrl, enabled: true });
+  const req = http.request({
+    hostname: 'localhost',
+    port: 8787,
+    path: '/api/users/me/remote-access',
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Content-Length': Buffer.byteLength(body),
+      'Authorization': 'Bearer ' + accessToken,
+    },
+  }, (res) => {
+    let data = '';
+    res.on('data', (chunk) => { data += chunk; });
+    res.on('end', () => {
+      if (res.statusCode === 200) {
+        console.error('[LocalTunnel] Registered with local worker (port 8787)');
+      } else {
+        console.error('[LocalTunnel] Worker registration failed:', res.statusCode, data.substring(0, 200));
+      }
+    });
+  });
+  req.on('error', (err) => {
+    console.error('[LocalTunnel] Worker not running at localhost:8787 - user chat will not work');
+    console.error('[LocalTunnel] Start worker with: cd packages/public-api && pnpm run dev');
+  });
+  req.write(body);
+  req.end();
+}
 
 const server = http.createServer((req, res) => {
   const options = {
@@ -275,10 +336,13 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(proxyPort, () => {
+  registerWithWorker();
   setTimeout(() => {
     console.log('Your quick Tunnel has been created! Visit it at (for development):');
-    console.log(tunnelUrl);
-    console.error('[LocalTunnel] Proxy listening on ' + proxyPort + ' for agent: ' + agentId);
+    console.log(publicChatUrl);
+    console.error('[LocalTunnel] Public chat (direct): ' + publicChatUrl);
+    console.error('[LocalTunnel] User chat (via worker): ' + userChatUrl);
+    console.error('[LocalTunnel] Proxy ' + proxyPort + ' -> ' + targetPort + ' for agent: ' + agentId);
   }, 100);
 });
 

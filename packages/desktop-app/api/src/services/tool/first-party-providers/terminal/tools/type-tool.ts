@@ -223,6 +223,11 @@ Terminal-specific tips:
           ? stripAnsi(sendResult.output).trimEnd()
           : '';
 
+      // Re-fetch session to get updated state after command execution
+      const updatedSession = terminalService.getSession(resolvedTerminalId);
+      const isProcessRunning = !!(updatedSession?.activeCommandEntryId);
+      const processStatus = isProcessRunning ? 'running' : 'idle';
+
       let outputSection = '';
       if (waitForOutput) {
         if (normalizedOutput.length > 0) {
@@ -233,13 +238,19 @@ Terminal-specific tips:
         }
       }
 
+      // Add process status warning if still running
+      let processStatusSection = '';
+      if (isProcessRunning && waitForOutput) {
+        processStatusSection = `\n\n⚠️ **Process Status: RUNNING** - A command is still executing (e.g., dev server, watcher, long-running task). Do NOT send additional commands to this terminal until the process completes or you intentionally stop it with Ctrl+C.`;
+      }
+
       const message = `**Input Sent to Terminal**
 
 Session: \`${resolvedSessionId}\`
 Terminal: \`${resolvedTerminalId}\`
 Input: \`${rawText}\`
 Reason: ${reason}
-Duration: ${sendResult.duration}ms${outputSection}
+Duration: ${sendResult.duration}ms${outputSection}${processStatusSection}
 
 Live output continues in the terminal stream. Use \`view_terminal\` if you need the latest buffer.`;
 
@@ -262,9 +273,11 @@ Live output continues in the terminal stream. Use \`view_terminal\` if you need 
           inputLength: processedInput.length,
           reason,
           toolReason: reason,
+          processStatus,
+          isProcessRunning,
         },
       };
-      response.metadata = { toolReason: reason, appId: 'terminal', windowId: resolvedTerminalId };
+      response.metadata = { toolReason: reason, appId: 'terminal', windowId: resolvedTerminalId, processStatus };
 
       if (userInitiated) {
         response._meta = {
@@ -286,6 +299,8 @@ Live output continues in the terminal stream. Use \`view_terminal\` if you need 
         ...(targetMeta.terminal ?? {}),
         lastOutputPreview: normalizedOutput || null,
         lastOutputLength: normalizedOutput.length,
+        processStatus,
+        isProcessRunning,
       };
       if (!targetMeta.action) {
         targetMeta.action = 'type';

@@ -4,6 +4,7 @@ import { History as HistoryIcon, Terminal, Timer, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
+import { systemTools } from '../../../../generated/tool-client';
 import api from '../../../../hooks/api';
 
 interface ContainerProfile {
@@ -90,14 +91,15 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
           setLoading(true);
         }
 
-        // Try to get real container session data from the terminal service
+        // Get container session data from the terminal service using tools API
         try {
-          const response = await api.call<{ sessions: any[] }>({
-            method: 'GET',
-            path: `/terminals/profiles/${item.id}/sessions`,
-          });
+          const result = await systemTools.getTerminalProfileSessions(
+            { profileId: item.id },
+            'UI: Get terminal profile sessions for history tab'
+          );
 
-          if (response.sessions) {
+          if (result.success && result.data?.sessions) {
+            const response = result.data;
             const sessionEntries: SessionHistoryEntry[] = response.sessions
               .map((session: any) => {
                 const createdAt =
