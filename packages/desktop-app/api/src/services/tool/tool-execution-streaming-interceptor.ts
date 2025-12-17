@@ -618,7 +618,7 @@ export class ToolExecutionStreamingInterceptor {
 
   /**
    * Try to resolve window info for streaming.
-   * Uses resolveWindow which handles AppleScript ID to CGWindowNumber translation.
+   * Uses strict mode to prevent capturing the wrong window when the exact window ID isn't found.
    */
   private async resolveWindowInfo(
     target: StreamingTarget
@@ -628,8 +628,11 @@ export class ToolExecutionStreamingInterceptor {
     }
 
     try {
-      // Use resolveWindow which falls back to appId enumeration if direct lookup fails
-      const window = await this.windowManager.resolveWindow(target.windowId, target.appId);
+      // Use strict mode for streaming - never fall back to frontmost/any window
+      // This prevents capturing the wrong window (e.g., wrong Chrome window)
+      const window = await this.windowManager.resolveWindow(target.windowId, target.appId, {
+        strict: true,
+      });
       if (window) {
         return {
           appId: window.appId,
@@ -638,7 +641,7 @@ export class ToolExecutionStreamingInterceptor {
         };
       }
       console.warn(
-        `[ToolExecutionStreamingInterceptor] Could not resolve window for appId=${target.appId}, windowId=${target.windowId}`
+        `[ToolExecutionStreamingInterceptor] Could not resolve window for appId=${target.appId}, windowId=${target.windowId} (strict mode)`
       );
     } catch (error) {
       console.warn('[ToolExecutionStreamingInterceptor] Failed to resolve window:', error);

@@ -757,11 +757,12 @@ const sanitizeRemoteChatHtml = (
   const targetPath = buildRemoteChatPath(agentId, options);
   const targetUrl = `${CHAT_HOST_URL.replace(/\/$/, '')}${targetPath}`;
   const bootstrapScript = `\n<script>(function(){\n  try {\n    history.replaceState(null,'','${targetUrl.replace(/'/g, '\\u0027')}');\n    window.__AGLIT_EMBEDDED_REMOTE_CHAT__ = true;\n    var blockedPrefixes = ['devtools://', 'chrome://', 'intent://'];\n    var originalOpen = window.open;\n    window.open = function(url){\n      if (url && typeof url === 'string') {\n        for (var i = 0; i < blockedPrefixes.length; i += 1) {\n          if (url.startsWith(blockedPrefixes[i])) {\n            console.log('[mobile-remote-chat] blocked window.open for', url);\n            return null;\n          }\n        }\n      }\n      return originalOpen ? originalOpen.apply(this, arguments) : null;\n    };\n    if (typeof window.__AGLIT_OPEN_DEVTOOLS__ === 'function') {\n      window.__AGLIT_OPEN_DEVTOOLS__ = function(){\n        console.log('[mobile-remote-chat] suppressed devtools opener');\n      };\n    }\n  } catch (error) {\n    console.warn('remote chat bootstrap failed', error);\n  }\n})();</script>\n`;
+  const viewportPatch = `\n<style>html,body{width:100vw;max-width:100vw;height:100svh;min-height:100svh;} .remote-chat-page{width:100vw;max-width:100vw;min-height:100svh;height:100svh;max-height:100svh;}</style>\n`;
 
   if (stripped.includes('</head>')) {
-    return stripped.replace('</head>', `${bootstrapScript}</head>`);
+    return stripped.replace('</head>', `${bootstrapScript}${viewportPatch}</head>`);
   }
-  return `${bootstrapScript}${stripped}`;
+  return `${bootstrapScript}${viewportPatch}${stripped}`;
 };
 
 const SLIDE_OVER_ANIMATION_DURATION_MS = 240;

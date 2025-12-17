@@ -3,12 +3,14 @@
     "name": "Aglit AI",
     "slug": "aglit-mobile-app",
     "owner": "aglit-ai",
-    "version": "0.1.80",
+    "version": "0.1.81",
     "orientation": "default",
     "scheme": "aglit-ai",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
       "supportsTablet": true,
       "icon": "./assets/icon.png",

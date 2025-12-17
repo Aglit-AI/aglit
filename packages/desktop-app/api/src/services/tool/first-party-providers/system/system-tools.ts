@@ -18,12 +18,15 @@ import {
   P1SystemPreviewAgentInput,
   SessionBugReport,
   sanitizeBugReports,
+  TOOL_SCHEMAS,
 } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import { PathManager } from '../../../../utils/path-manager';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { AgentSyncService } from '../../../default/agent-sync-service';
 import { readAgentMemories, writeAgentMemories } from '../../../agent/agent-memory-storage';
+import * as appMemoryService from '../../../memory/app-memory-service';
+import * as websiteMemoryService from '../../../memory/website-memory-service';
 import { buildSystemPromptWithAssets } from '../../../agent/agent-system-prompt-service';
 import { EvaluationStorageService } from '../../../agent/evaluation-storage-service';
 import { ChatHistoryService } from '../../../chat/chat-history-service';
@@ -238,6 +241,8 @@ export class SystemToolsProvider {
       categories: ['Builder'],
     }));
 
+    // Get finalize tool schema from generated types (uses YAML as source of truth)
+    const finalizeSchema = TOOL_SCHEMAS['p1_system_finalize_message'];
     const finalizeTool: ProviderTool = {
       id: 'p1_system_finalize_message',
       name: 'p1_system_finalize_message',
@@ -248,93 +253,8 @@ export class SystemToolsProvider {
       providerId: 'p1',
       providerType: 'p1',
       providerName: 'system',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          finalMessage: {
-            type: 'string',
-            description:
-              'The final message to display to the user. This is the complete response that will be shown when the session ends. Should be a well-formatted summary of the work done, any results, and next steps.',
-          },
-          summary: {
-            type: 'string',
-            description:
-              'Brief summary of what was accomplished or attempted. If the task failed, summarize the blockers you encountered.',
-          },
-          feedback: {
-            type: 'string',
-            description:
-              'Detailed notes about what worked, what failed, and how the experience could improve.',
-          },
-          overallScore: {
-            type: 'number',
-            description:
-              'Overall score between 0-100 based on how well you were able to accomplish the task. If you did not have the sufficient tools, permissions, or had a constraint, mark the score lower.',
-          },
-          subscores: {
-            type: 'object',
-            description:
-              'Optional subscores (accuracy, completeness, etc.) with values between 0-1 or 0-100.',
-            additionalProperties: true,
-          },
-          memories: {
-            type: 'string',
-            description:
-              'Rewrite of the agent’s memory (max 5KB). Mention session IDs, reused assets, or lessons so future sessions can refer back to them. Ideally structure it by today, week, month, year, and lifetime.',
-          },
-          followUpSuggestions: {
-            type: 'array',
-            description:
-              'Optional list of follow-up questions (1-6 items) that the user can ask after finalization.',
-            minItems: 1,
-            maxItems: MAX_FOLLOW_UP_SUGGESTIONS,
-            items: {
-              type: 'string',
-              description: 'Short, actionable suggestion (e.g., "Open the PR for review").',
-            },
-          },
-          bugs: {
-            type: 'array',
-            description:
-              'Required bug reports array (supply [] when none). Each entry must include a name, description, ISO-8601 date string, and stacktrace pulled from the relevant system logs.',
-            items: {
-              type: 'object',
-              required: ['name', 'description', 'date', 'stacktrace'],
-              properties: {
-                name: {
-                  type: 'string',
-                  description: 'Short bug title (e.g., "Tool execution timeout").',
-                },
-                description: {
-                  type: 'string',
-                  description: 'Detailed explanation of the issue and observed impact.',
-                },
-                date: {
-                  type: 'string',
-                  description: 'ISO-8601 timestamp describing when the bug occurred.',
-                },
-                stacktrace: {
-                  type: 'string',
-                  description:
-                    'Captured stacktrace or relevant log snippet from system logs for debugging.',
-                },
-              },
-            },
-          },
-        },
-        required: [
-          'finalMessage',
-          'summary',
-          'feedback',
-          'overallScore',
-          'followUpSuggestions',
-          'bugs',
-        ],
-      },
-      outputSchema: {
-        type: 'object',
-        properties: {},
-      },
+      inputSchema: this.ensureObjectSchema(finalizeSchema.inputSchema as ExtendedJSONSchema),
+      outputSchema: this.ensureObjectSchema(finalizeSchema.outputSchema as ExtendedJSONSchema),
     };
 
     // Todo tools (system runtime)
@@ -367,6 +287,256 @@ export class SystemToolsProvider {
       { ...this.toProviderTool(this.compareAgentVersionsTool), categories: ['Builder', 'System'] },
     ];
 
+    // Entity memory tools (app and website memories)
+    const memoryTools: ProviderTool[] = [
+      // App memory tools
+      {
+        id: 'p1_system_list_app_memories',
+        name: 'p1_system_list_app_memories',
+        description: 'List all app memories, optionally filtered by app ID',
+        shortDescription: 'List app memories',
+        categories: ['System'],
+        providerId: 'p1',
+        providerType: 'p1',
+        providerName: 'system',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            appId: { type: 'string', description: 'Optional app bundle ID to filter by' },
+          },
+        },
+        outputSchema: {
+          type: 'object',
+          properties: {
+            memories: { type: 'object' },
+            total: { type: 'integer' },
+          },
+        },
+      },
+      {
+        id: 'p1_system_get_app_memories',
+        name: 'p1_system_get_app_memories',
+        description: 'Get all memories for a specific app',
+        shortDescription: 'Get app memories',
+        categories: ['System'],
+        providerId: 'p1',
+        providerType: 'p1',
+        providerName: 'system',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            appId: { type: 'string', description: 'Bundle ID of the application' },
+          },
+          required: ['appId'],
+        },
+        outputSchema: {
+          type: 'object',
+          properties: {
+            appId: { type: 'string' },
+            memories: { type: 'array' },
+          },
+        },
+      },
+      {
+        id: 'p1_system_create_app_memory',
+        name: 'p1_system_create_app_memory',
+        description: 'Create a new memory for an app',
+        shortDescription: 'Create app memory',
+        categories: ['System'],
+        providerId: 'p1',
+        providerType: 'p1',
+        providerName: 'system',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            appId: { type: 'string', description: 'Bundle ID of the application' },
+            content: { type: 'string', description: 'Memory content' },
+          },
+          required: ['appId', 'content'],
+        },
+        outputSchema: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean' },
+            memory: { type: 'object' },
+          },
+        },
+      },
+      {
+        id: 'p1_system_update_app_memory',
+        name: 'p1_system_update_app_memory',
+        description: 'Update an existing app memory',
+        shortDescription: 'Update app memory',
+        categories: ['System'],
+        providerId: 'p1',
+        providerType: 'p1',
+        providerName: 'system',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            appId: { type: 'string', description: 'Bundle ID of the application' },
+            memoryId: { type: 'string', description: 'ID of the memory to update' },
+            content: { type: 'string', description: 'New memory content' },
+          },
+          required: ['appId', 'memoryId', 'content'],
+        },
+        outputSchema: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean' },
+            memory: { type: 'object' },
+          },
+        },
+      },
+      {
+        id: 'p1_system_delete_app_memory',
+        name: 'p1_system_delete_app_memory',
+        description: 'Delete an app memory',
+        shortDescription: 'Delete app memory',
+        categories: ['System'],
+        providerId: 'p1',
+        providerType: 'p1',
+        providerName: 'system',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            appId: { type: 'string', description: 'Bundle ID of the application' },
+            memoryId: { type: 'string', description: 'ID of the memory to delete' },
+          },
+          required: ['appId', 'memoryId'],
+        },
+        outputSchema: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean' },
+          },
+        },
+      },
+      // Website memory tools
+      {
+        id: 'p1_system_list_website_memories',
+        name: 'p1_system_list_website_memories',
+        description: 'List all website memories, optionally filtered by domain',
+        shortDescription: 'List website memories',
+        categories: ['System'],
+        providerId: 'p1',
+        providerType: 'p1',
+        providerName: 'system',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            domain: { type: 'string', description: 'Optional domain to filter by' },
+          },
+        },
+        outputSchema: {
+          type: 'object',
+          properties: {
+            memories: { type: 'object' },
+            total: { type: 'integer' },
+          },
+        },
+      },
+      {
+        id: 'p1_system_get_website_memories',
+        name: 'p1_system_get_website_memories',
+        description: 'Get all memories for a specific website domain',
+        shortDescription: 'Get website memories',
+        categories: ['System'],
+        providerId: 'p1',
+        providerType: 'p1',
+        providerName: 'system',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            domain: { type: 'string', description: 'Domain name (e.g., "github.com")' },
+          },
+          required: ['domain'],
+        },
+        outputSchema: {
+          type: 'object',
+          properties: {
+            domain: { type: 'string' },
+            memories: { type: 'array' },
+          },
+        },
+      },
+      {
+        id: 'p1_system_create_website_memory',
+        name: 'p1_system_create_website_memory',
+        description: 'Create a new memory for a website domain',
+        shortDescription: 'Create website memory',
+        categories: ['System'],
+        providerId: 'p1',
+        providerType: 'p1',
+        providerName: 'system',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            domain: { type: 'string', description: 'Domain name' },
+            content: { type: 'string', description: 'Memory content' },
+          },
+          required: ['domain', 'content'],
+        },
+        outputSchema: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean' },
+            memory: { type: 'object' },
+          },
+        },
+      },
+      {
+        id: 'p1_system_update_website_memory',
+        name: 'p1_system_update_website_memory',
+        description: 'Update an existing website memory',
+        shortDescription: 'Update website memory',
+        categories: ['System'],
+        providerId: 'p1',
+        providerType: 'p1',
+        providerName: 'system',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            domain: { type: 'string', description: 'Domain name' },
+            memoryId: { type: 'string', description: 'ID of the memory to update' },
+            content: { type: 'string', description: 'New memory content' },
+          },
+          required: ['domain', 'memoryId', 'content'],
+        },
+        outputSchema: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean' },
+            memory: { type: 'object' },
+          },
+        },
+      },
+      {
+        id: 'p1_system_delete_website_memory',
+        name: 'p1_system_delete_website_memory',
+        description: 'Delete a website memory',
+        shortDescription: 'Delete website memory',
+        categories: ['System'],
+        providerId: 'p1',
+        providerType: 'p1',
+        providerName: 'system',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            domain: { type: 'string', description: 'Domain name' },
+            memoryId: { type: 'string', description: 'ID of the memory to delete' },
+          },
+          required: ['domain', 'memoryId'],
+        },
+        outputSchema: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean' },
+          },
+        },
+      },
+    ];
+
     const tools: ProviderTool[] = [
       // System runtime tools first
       ...systemRuntimeTools,
@@ -377,6 +547,8 @@ export class SystemToolsProvider {
       ...chatBuilderTools,
       ...remoteAccessTools,
       ...agentManagementTools,
+      // Entity memory tools
+      ...memoryTools,
     ];
 
     return tools.map(tool => {
@@ -517,6 +689,39 @@ export class SystemToolsProvider {
           args as P1SystemCompareAgentVersionsInput,
           context
         );
+
+      // ────────────────────────────────────────────
+      // ENTITY MEMORY TOOLS
+      // ────────────────────────────────────────────
+      case 'p1_system_list_app_memories':
+        return this.listAppMemories(args);
+
+      case 'p1_system_get_app_memories':
+        return this.getAppMemories(args);
+
+      case 'p1_system_create_app_memory':
+        return this.createAppMemory(args);
+
+      case 'p1_system_update_app_memory':
+        return this.updateAppMemory(args);
+
+      case 'p1_system_delete_app_memory':
+        return this.deleteAppMemory(args);
+
+      case 'p1_system_list_website_memories':
+        return this.listWebsiteMemories(args);
+
+      case 'p1_system_get_website_memories':
+        return this.getWebsiteMemories(args);
+
+      case 'p1_system_create_website_memory':
+        return this.createWebsiteMemory(args);
+
+      case 'p1_system_update_website_memory':
+        return this.updateWebsiteMemory(args);
+
+      case 'p1_system_delete_website_memory':
+        return this.deleteWebsiteMemory(args);
 
       // ────────────────────────────────────────────
       // REMOTE MCP ONLY TOOLS
@@ -804,6 +1009,8 @@ export class SystemToolsProvider {
         overallScore,
         subscores,
         memories: memoryInput,
+        appSpecificMemories,
+        websiteSpecificMemories,
         followUpSuggestions: camelFollowUpInput,
         follow_up_suggestions: legacyFollowUpInput,
         bugs: bugsInput,
@@ -1081,6 +1288,28 @@ export class SystemToolsProvider {
         }
       }
 
+      // Process app-specific memories
+      let appMemoriesProcessed = 0;
+      if (Array.isArray(appSpecificMemories) && memorySettingEnabled) {
+        try {
+          await appMemoryService.applyAppMemoryUpdates(appSpecificMemories);
+          appMemoriesProcessed = appSpecificMemories.length;
+        } catch (error) {
+          console.warn('⚠️ [SystemTools] Failed to apply app-specific memories:', error);
+        }
+      }
+
+      // Process website-specific memories
+      let websiteMemoriesProcessed = 0;
+      if (Array.isArray(websiteSpecificMemories) && memorySettingEnabled) {
+        try {
+          await websiteMemoryService.applyWebsiteMemoryUpdates(websiteSpecificMemories);
+          websiteMemoriesProcessed = websiteSpecificMemories.length;
+        } catch (error) {
+          console.warn('⚠️ [SystemTools] Failed to apply website-specific memories:', error);
+        }
+      }
+
       // Return empty response - the finalMessage is already emitted via session_finalized event
       return {
         content: [],
@@ -1104,6 +1333,8 @@ export class SystemToolsProvider {
           },
           memoriesStored,
           memoryNote,
+          appMemoriesProcessed,
+          websiteMemoriesProcessed,
           followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
           bugs,
         },
@@ -1359,6 +1590,232 @@ export class SystemToolsProvider {
       content: [{ type: 'text', text: 'MCP session ended' }],
       isError: false,
     };
+  }
+
+  // ────────────────────────────────────────────
+  // ENTITY MEMORY HANDLERS
+  // ────────────────────────────────────────────
+
+  private async listAppMemories(args: Record<string, any>): Promise<CallToolResult> {
+    try {
+      const { appId } = args;
+      if (appId) {
+        const memories = await appMemoryService.getAppMemories(appId);
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({ memories: { [appId]: memories }, total: memories.length }),
+            },
+          ],
+        };
+      }
+      const allMemories = await appMemoryService.getAllAppMemories();
+      const total = Object.values(allMemories).reduce((sum, arr) => sum + arr.length, 0);
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ memories: allMemories, total }) }],
+      };
+    } catch (error) {
+      return {
+        content: [{ type: 'text', text: `Failed to list app memories: ${error}` }],
+        isError: true,
+      };
+    }
+  }
+
+  private async getAppMemories(args: Record<string, any>): Promise<CallToolResult> {
+    try {
+      const { appId } = args;
+      if (!appId) {
+        return {
+          content: [{ type: 'text', text: 'appId is required' }],
+          isError: true,
+        };
+      }
+      const memories = await appMemoryService.getAppMemories(appId);
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ appId, memories }) }],
+      };
+    } catch (error) {
+      return {
+        content: [{ type: 'text', text: `Failed to get app memories: ${error}` }],
+        isError: true,
+      };
+    }
+  }
+
+  private async createAppMemory(args: Record<string, any>): Promise<CallToolResult> {
+    try {
+      const { appId, content } = args;
+      if (!appId || !content) {
+        return {
+          content: [{ type: 'text', text: 'appId and content are required' }],
+          isError: true,
+        };
+      }
+      const memory = await appMemoryService.createAppMemory(appId, content);
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ success: true, memory }) }],
+      };
+    } catch (error) {
+      return {
+        content: [{ type: 'text', text: `Failed to create app memory: ${error}` }],
+        isError: true,
+      };
+    }
+  }
+
+  private async updateAppMemory(args: Record<string, any>): Promise<CallToolResult> {
+    try {
+      const { appId, memoryId, content } = args;
+      if (!appId || !memoryId || !content) {
+        return {
+          content: [{ type: 'text', text: 'appId, memoryId, and content are required' }],
+          isError: true,
+        };
+      }
+      const memory = await appMemoryService.updateAppMemory(appId, memoryId, content);
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ success: !!memory, memory }) }],
+      };
+    } catch (error) {
+      return {
+        content: [{ type: 'text', text: `Failed to update app memory: ${error}` }],
+        isError: true,
+      };
+    }
+  }
+
+  private async deleteAppMemory(args: Record<string, any>): Promise<CallToolResult> {
+    try {
+      const { appId, memoryId } = args;
+      if (!appId || !memoryId) {
+        return {
+          content: [{ type: 'text', text: 'appId and memoryId are required' }],
+          isError: true,
+        };
+      }
+      const success = await appMemoryService.deleteAppMemory(appId, memoryId);
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ success }) }],
+      };
+    } catch (error) {
+      return {
+        content: [{ type: 'text', text: `Failed to delete app memory: ${error}` }],
+        isError: true,
+      };
+    }
+  }
+
+  private async listWebsiteMemories(args: Record<string, any>): Promise<CallToolResult> {
+    try {
+      const { domain } = args;
+      if (domain) {
+        const memories = await websiteMemoryService.getWebsiteMemories(domain);
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({ memories: { [domain]: memories }, total: memories.length }),
+            },
+          ],
+        };
+      }
+      const allMemories = await websiteMemoryService.getAllWebsiteMemories();
+      const total = Object.values(allMemories).reduce((sum, arr) => sum + arr.length, 0);
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ memories: allMemories, total }) }],
+      };
+    } catch (error) {
+      return {
+        content: [{ type: 'text', text: `Failed to list website memories: ${error}` }],
+        isError: true,
+      };
+    }
+  }
+
+  private async getWebsiteMemories(args: Record<string, any>): Promise<CallToolResult> {
+    try {
+      const { domain } = args;
+      if (!domain) {
+        return {
+          content: [{ type: 'text', text: 'domain is required' }],
+          isError: true,
+        };
+      }
+      const memories = await websiteMemoryService.getWebsiteMemories(domain);
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ domain, memories }) }],
+      };
+    } catch (error) {
+      return {
+        content: [{ type: 'text', text: `Failed to get website memories: ${error}` }],
+        isError: true,
+      };
+    }
+  }
+
+  private async createWebsiteMemory(args: Record<string, any>): Promise<CallToolResult> {
+    try {
+      const { domain, content } = args;
+      if (!domain || !content) {
+        return {
+          content: [{ type: 'text', text: 'domain and content are required' }],
+          isError: true,
+        };
+      }
+      const memory = await websiteMemoryService.createWebsiteMemory(domain, content);
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ success: true, memory }) }],
+      };
+    } catch (error) {
+      return {
+        content: [{ type: 'text', text: `Failed to create website memory: ${error}` }],
+        isError: true,
+      };
+    }
+  }
+
+  private async updateWebsiteMemory(args: Record<string, any>): Promise<CallToolResult> {
+    try {
+      const { domain, memoryId, content } = args;
+      if (!domain || !memoryId || !content) {
+        return {
+          content: [{ type: 'text', text: 'domain, memoryId, and content are required' }],
+          isError: true,
+        };
+      }
+      const memory = await websiteMemoryService.updateWebsiteMemory(domain, memoryId, content);
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ success: !!memory, memory }) }],
+      };
+    } catch (error) {
+      return {
+        content: [{ type: 'text', text: `Failed to update website memory: ${error}` }],
+        isError: true,
+      };
+    }
+  }
+
+  private async deleteWebsiteMemory(args: Record<string, any>): Promise<CallToolResult> {
+    try {
+      const { domain, memoryId } = args;
+      if (!domain || !memoryId) {
+        return {
+          content: [{ type: 'text', text: 'domain and memoryId are required' }],
+          isError: true,
+        };
+      }
+      const success = await websiteMemoryService.deleteWebsiteMemory(domain, memoryId);
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ success }) }],
+      };
+    } catch (error) {
+      return {
+        content: [{ type: 'text', text: `Failed to delete website memory: ${error}` }],
+        isError: true,
+      };
+    }
   }
 
   // System tools don't need setup - no setup methods implemented

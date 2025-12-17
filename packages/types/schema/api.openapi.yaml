@@ -2556,6 +2556,49 @@ paths:
                   command:
                     type: string
 
+  # --------------------------------------------------------------------------
+  # SYSTEM - Chrome AppleScript Setup (macOS)
+  # --------------------------------------------------------------------------
+  /system/chrome-js-access-status:
+    get:
+      operationId: getChromeJsAccessStatus
+      summary: Check if Chrome JavaScript from Apple Events is enabled
+      tags: [System]
+      responses:
+        '200':
+          description: Chrome JS access status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [chromeInstalled, jsAccessEnabled]
+                properties:
+                  chromeInstalled:
+                    type: boolean
+                    description: Whether Chrome is installed
+                  jsAccessEnabled:
+                    type: boolean
+                    description: Whether JavaScript from Apple Events is enabled
+
+  /system/chrome-js-access-setup:
+    post:
+      operationId: setupChromeJsAccess
+      summary: Open Chrome Developer menu to enable JavaScript from Apple Events
+      tags: [System]
+      responses:
+        '200':
+          description: Setup result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  error:
+                    type: string
+
 # Remote Access Public Chat API
 # Routes: /remote-access/public/*
 # These routes are exposed via subdomain routing for public-facing agent chat interfaces

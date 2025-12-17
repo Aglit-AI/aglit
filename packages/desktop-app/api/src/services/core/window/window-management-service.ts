@@ -66,23 +66,36 @@ export class WindowManagementService implements IWindowManagementService {
   }
 
   /**
-   * Resolve a window by ID, falling back to appId enumeration if direct lookup fails.
-   * Useful when the provided windowId may be from a different ID space (e.g., AppleScript
-   * window IDs vs CGWindowNumbers).
+   * Resolve a window by ID, optionally falling back to appId enumeration if direct lookup fails.
    *
    * @param windowId - The window ID to look up (optional)
-   * @param appId - If provided, falls back to enumerating windows by appId when direct lookup fails
+   * @param appId - If provided, may fall back to enumerating windows by appId when direct lookup fails
+   * @param options - Resolution options
+   * @param options.strict - If true, only return the exact window by ID, never fall back to
+   *                         frontmost/any window. Use this for streaming to prevent capturing
+   *                         the wrong window.
    */
   async resolveWindow(
     windowId: string | number | undefined,
-    appId?: string
+    appId?: string,
+    options?: { strict?: boolean }
   ): Promise<EnumeratedWindow | null> {
+    const strict = options?.strict ?? false;
+
     // Try direct lookup first
     if (windowId !== undefined && windowId !== null) {
       const direct = await this.impl.getWindowById(windowId);
       if (direct) {
         return direct;
       }
+    }
+
+    // In strict mode, don't fall back to other windows - this prevents capturing the wrong window
+    if (strict) {
+      console.warn(
+        `[WindowManagementService] Strict mode: window ${windowId} not found, not falling back`
+      );
+      return null;
     }
 
     // Fall back to enumerating windows by appId if provided

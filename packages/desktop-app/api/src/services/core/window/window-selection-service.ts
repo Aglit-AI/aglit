@@ -8,6 +8,12 @@ interface ResolveCaptureTargetParams {
   appName: string;
   candidateWindowIds?: Array<string | number | null | undefined>;
   forceRefresh?: boolean;
+  /**
+   * If true, only return a capture target if one of the candidate window IDs matches.
+   * Never fall back to picking any visible window. Use this for streaming to prevent
+   * capturing the wrong window.
+   */
+  strict?: boolean;
 }
 
 @singleton()
@@ -20,14 +26,15 @@ export class WindowSelectionService {
   /**
    * Resolve the most appropriate window to capture for a browser/app session.
    * Attempts preferred IDs first, then falls back to enumerating visible windows
-   * for the bundle ID.
+   * for the bundle ID (unless strict mode is enabled).
    */
   async resolveCaptureTarget(
     params: ResolveCaptureTargetParams
   ): Promise<DesktopCaptureTarget | null> {
-    const { appId, appName, candidateWindowIds = [], forceRefresh = false } = params;
+    const { appId, appName, candidateWindowIds = [], forceRefresh = false, strict = false } = params;
+    const expandedCandidates = this.expandWindowIdentifiers(candidateWindowIds);
 
-    for (const candidate of this.expandWindowIdentifiers(candidateWindowIds)) {
+    for (const candidate of expandedCandidates) {
       if (!candidate) {
         continue;
       }
@@ -46,15 +53,20 @@ export class WindowSelectionService {
       }
     }
 
+    // In strict mode, don't fall back to any window - this prevents capturing the wrong window
+    if (strict) {
+      console.warn(
+        `[WindowSelectionService] Strict mode: none of the candidate window IDs matched, not falling back. Candidates: ${expandedCandidates.join(', ')}`
+      );
+      return null;
+    }
+
     try {
       const windows = await this.windowManager.enumerateWindows({ appId });
       if (!windows.length) {
         return null;
       }
-      const preferred = this.pickBestWindow(
-        windows,
-        this.expandWindowIdentifiers(candidateWindowIds)
-      );
+      const preferred = this.pickBestWindow(windows, expandedCandidates);
       if (!preferred) {
         return null;
       }

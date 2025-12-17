@@ -14,6 +14,7 @@ import { ProviderSetupDialog, VisionProviderSetupDialog } from './components/set
 import { GeminiAutoSetupDialog } from './components/setup/GeminiAutoSetupDialog';
 import { getApiBaseUrl } from './config/api';
 import api from './hooks/api';
+import { typedApi } from './api/typed-api';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
@@ -25,6 +26,7 @@ import { AgentsPage } from './pages/agent/AgentsPage';
 import { AppsPage } from './pages/apps/AppsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
+import { MemoriesPage } from './pages/memories/MemoriesPage';
 import { SecuritySessionsPage } from './pages/security/SecuritySessionsPage';
 import { TasksPage } from './pages/task/TasksPage';
 import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/ToolsCategoryPage';
@@ -134,7 +136,9 @@ export default function App() {
 
   // Chrome JavaScript from Apple Events setup
   const [showChromeJsSetupDialog, setShowChromeJsSetupDialog] = useState(false);
+  const [chromeJsPolling, setChromeJsPolling] = useState(false);
   const chromeJsCheckDoneRef = useRef(false);
+  const chromeJsPollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Authentication state
   const { isAuthenticated, isAuthResolved } = useAuth();
@@ -152,6 +156,15 @@ export default function App() {
       }
     }
   }, [isBootstrapping]);
+
+  // Clean up Chrome JS polling on unmount
+  useEffect(() => {
+    return () => {
+      if (chromeJsPollingRef.current) {
+        clearInterval(chromeJsPollingRef.current);
+      }
+    };
+  }, []);
 
   const primeGeminiProviderDefaults = useCallback(async () => {
     await api.call<{ success: boolean }, UpdateUserSettingsRequest>({
@@ -268,13 +281,7 @@ export default function App() {
 
     const checkChromeJsAccess = async () => {
       try {
-        const response = await api.call<{
-          chromeInstalled: boolean;
-          jsAccessEnabled: boolean;
-        }>({
-          method: 'GET',
-          path: '/system/chrome-js-access-status',
-        });
+        const response = await typedApi.get('/system/chrome-js-access-status');
 
         if (response.chromeInstalled && !response.jsAccessEnabled) {
           setShowChromeJsSetupDialog(true);
@@ -704,9 +711,8 @@ export default function App() {
       return;
     }
     try {
-      await api.call({
-        method: 'DELETE',
-        path: `/system/security/remote-challenges/${encodeURIComponent(activeChallenge.challengeId)}`,
+      await typedApi.delete('/system/security/remote-challenges/{challengeId}', {
+        params: { challengeId: activeChallenge.challengeId },
       });
     } catch (error) {
       console.error('❌ [App] Failed to cancel remote challenge:', error);
@@ -784,17 +790,38 @@ export default function App() {
 
   const handleChromeJsSetup = useCallback(async () => {
     try {
-      await api.call({
-        method: 'POST',
-        path: '/system/chrome-js-access-setup',
-      });
+      await typedApi.post('/system/chrome-js-access-setup', undefined as never);
+      setChromeJsPolling(true);
+
+      // Start polling to check if the setting was enabled
+      chromeJsPollingRef.current = setInterval(async () => {
+        try {
+          const response = await typedApi.get('/system/chrome-js-access-status');
+          if (response.jsAccessEnabled) {
+            // Setting enabled - close dialog automatically
+            if (chromeJsPollingRef.current) {
+              clearInterval(chromeJsPollingRef.current);
+              chromeJsPollingRef.current = null;
+            }
+            setChromeJsPolling(false);
+            setShowChromeJsSetupDialog(false);
+          }
+        } catch (error) {
+          console.warn('⚠️ [App] Chrome JS polling check failed:', error);
+        }
+      }, 1500); // Poll every 1.5 seconds
     } catch (error) {
       console.warn('⚠️ [App] Chrome JS setup failed:', error);
     }
-    setShowChromeJsSetupDialog(false);
   }, []);
 
   const handleCloseChromeJsSetup = useCallback(() => {
+    // Clean up polling interval when dialog is closed
+    if (chromeJsPollingRef.current) {
+      clearInterval(chromeJsPollingRef.current);
+      chromeJsPollingRef.current = null;
+    }
+    setChromeJsPolling(false);
     setShowChromeJsSetupDialog(false);
   }, []);
 
@@ -925,6 +952,11 @@ export default function App() {
                     {currentView === 'tasks' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <TasksPage />
+                      </div>
+                    )}
+                    {currentView === 'memories' && (
+                      <div className="absolute inset-0 animate-page-transition">
+                        <MemoriesPage />
                       </div>
                     )}
                     {currentView === 'tools-builtin' && (
@@ -1086,30 +1118,35 @@ export default function App() {
           isOpen={showChromeJsSetupDialog}
           onClose={handleCloseChromeJsSetup}
           title="Browser Automation Setup"
-          maxWidth="md"
+          maxWidth="lg"
         >
           <div className="space-y-4">
             <p className="text-sm text-blue-100/80 leading-relaxed">
-              Aglit AI needs permission to run JavaScript in Chrome for browser automation features.
+              In Chrome, go to <span className="font-semibold text-blue-50">View → Developer</span> and click{' '}
+              <span className="font-semibold text-blue-50">"Allow JavaScript from Apple Events"</span> to enable it (checkmark should appear).
             </p>
             <p className="text-sm text-blue-100/80 leading-relaxed">
-              After clicking <span className="font-semibold text-blue-50">"Setup"</span>, Chrome's Developer menu will open.
-              Click <span className="font-semibold text-blue-50">"Allow JavaScript from Apple Events"</span> to enable this feature.
+              Press <span className="font-semibold text-blue-50">"Setup"</span> below to open Chrome and find this menu.
             </p>
-            <div className="flex justify-end gap-3 pt-4 border-t border-blue-400/20">
-              <button
-                type="button"
-                onClick={handleCloseChromeJsSetup}
-                className="inline-flex items-center justify-center rounded-full border border-slate-600/60 px-4 py-2 text-xs font-medium text-blue-100 transition hover:bg-slate-800/70"
-              >
-                Skip
-              </button>
+            <div className="rounded-lg overflow-hidden border border-blue-400/20">
+              <img
+                src="/chrome-js-apple-events.png"
+                alt="Chrome Developer menu showing 'Allow JavaScript from Apple Events' option"
+                className="w-full"
+              />
+            </div>
+            <div className="flex items-center justify-between pt-4 border-t border-blue-400/20">
+              {chromeJsPolling && (
+                <p className="text-xs text-blue-100/60">Waiting for setting to be enabled...</p>
+              )}
+              <div className="flex-1" />
               <button
                 type="button"
                 onClick={handleChromeJsSetup}
-                className="inline-flex items-center justify-center rounded-full border border-blue-500/40 bg-blue-500/20 px-4 py-2 text-xs font-semibold text-blue-100 transition hover:border-blue-400/60 hover:bg-blue-500/30"
+                disabled={chromeJsPolling}
+                className="inline-flex items-center justify-center rounded-full border border-blue-500/40 bg-blue-500/20 px-4 py-2 text-xs font-semibold text-blue-100 transition hover:border-blue-400/60 hover:bg-blue-500/30 disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Setup
+                {chromeJsPolling ? 'Checking...' : 'Setup'}
               </button>
             </div>
           </div>

@@ -9,6 +9,7 @@ import { enumerateWindows } from './window-management-service';
 import {
   ScreenCaptureKitWorker,
   type ScreenCaptureKitCaptureRequest,
+  type WindowCaptureStatus,
 } from '../screen-capture-kit-worker';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -316,16 +317,29 @@ export class WindowRecordingService {
 
   private async captureFramePreferred(session: CaptureSession): Promise<void> {
     const screenKitStart = Date.now();
-    const screenKitBuffer = await this.captureFrameViaScreenCaptureKit(session);
+    const screenKitResult = await this.captureFrameViaScreenCaptureKit(session);
     const screenKitDuration = Date.now() - screenKitStart;
-    if (screenKitBuffer) {
+    if (screenKitResult) {
       session.consecutiveFailures = 0;
       session.suspendedUntil = undefined;
+
+      // Skip emitting frames when window is minimized or off-screen
+      // This prevents black frames from polluting the live stream
+      if (screenKitResult.windowStatus === 'minimized' || screenKitResult.windowStatus === 'off_screen') {
+        this.updateCaptureHealth(session.sessionKey, 'degraded', `Window is ${screenKitResult.windowStatus}`);
+        this.logCaptureEvent(session, 'frame_skipped_window_hidden', {
+          durationMs: screenKitDuration,
+          windowStatus: screenKitResult.windowStatus,
+        });
+        return;
+      }
+
       this.updateCaptureHealth(session.sessionKey, 'healthy');
       this.logCaptureEvent(session, 'screen_capture_kit_success', {
         durationMs: screenKitDuration,
+        windowStatus: screenKitResult.windowStatus,
       });
-      this.emitFrameFromBuffer(session, screenKitBuffer);
+      this.emitFrameFromBuffer(session, screenKitResult.buffer);
       return;
     }
 
@@ -396,7 +410,7 @@ export class WindowRecordingService {
 
   private async captureFrameViaScreenCaptureKit(
     session: CaptureSession
-  ): Promise<Buffer | null> {
+  ): Promise<{ buffer: Buffer; windowStatus: WindowCaptureStatus } | null> {
     const worker = this.getScreenCaptureKitWorker();
     if (!worker) {
       return null;
@@ -406,7 +420,7 @@ export class WindowRecordingService {
       target: session.targetType,
       width: Math.round(session.thumbnailSize?.width ?? DEFAULT_WINDOW_CAPTURE_WIDTH),
       height: Math.round(session.thumbnailSize?.height ?? DEFAULT_WINDOW_CAPTURE_HEIGHT),
-      timeoutMs: 2000, // Fast timeout - stream should be warm after first frame
+      timeoutMs: 5000, // Reasonable timeout for stream capture
       sessionKey: session.sessionKey,
       keepAlive: true,
     };
@@ -436,11 +450,15 @@ export class WindowRecordingService {
           height: result.height,
         };
       }
-      return await this.convertRawBufferToPreferredFormat(
+      const buffer = await this.convertRawBufferToPreferredFormat(
         result.buffer,
         session.format,
         session.quality
       );
+      return {
+        buffer,
+        windowStatus: result.windowStatus,
+      };
     } catch (error) {
       console.warn('⚠️ [WindowRecordingService] ScreenCaptureKit capture failed:', error);
       return null;
@@ -1615,7 +1633,7 @@ export class WindowRecordingService {
         windowNumber: numericId,
         width,
         height,
-        timeoutMs: 2000, // Reduced from 6000ms - first frame should be fast with keepAlive
+        timeoutMs: 5000, // Reasonable timeout for window capture
         keepAlive: true,
         sessionKey,
       });
@@ -1698,7 +1716,7 @@ export class WindowRecordingService {
         displayId: normalizedDisplayId,
         width,
         height,
-        timeoutMs: 2000, // Reduced from 6000ms
+        timeoutMs: 5000, // Reasonable timeout for display capture
         keepAlive: true,
         sessionKey,
       });

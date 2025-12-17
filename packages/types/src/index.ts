@@ -122,6 +122,9 @@ export * from './security/cors';
 // Storage types
 export * from './storage-types';
 
+// Memory types (app and website memories)
+export * from './memory/entity-memory-types';
+
 // HTML templates
 export * from './html-templates';
 

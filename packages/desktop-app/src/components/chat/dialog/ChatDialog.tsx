@@ -2049,12 +2049,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const normalizedProvider =
       typeof rawProvider === 'string' ? normalizeProviderInput(rawProvider) : rawProvider;
     const providerValue = providerDisplayLabel(normalizedProvider ?? null);
+
+    // CRITICAL: Only use session's chatModel if we also used session's chatProvider.
+    // If provider came from agent or system defaults, ignore session's stale model to avoid
+    // mismatches like "Anthropic · gemini-3.0-pro" when user changed their system provider.
+    const sessionChatModel = sessionChatProvider
+      ? currentSession?.sessionContext?.providerSettings?.chatModel
+      : null;
     // Only use agent's chat model if the agent also specifies its own provider (not 'system').
     // If agent uses system provider, also use the default model for that provider to avoid
     // mismatches like "Anthropic · gemini-2.5-flash" when system provider changed.
     const agentChatModel = effectiveAgentProvider ? agent?.providerSettings?.chatModel : null;
     const modelValue =
-      currentSession?.sessionContext?.providerSettings?.chatModel ??
+      sessionChatModel ??
       agentChatModel ??
       (normalizedProvider
         ? (getDefaultModelForProvider(normalizedProvider) ?? 'Not recorded')
@@ -2074,12 +2081,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ? normalizeProviderInput(rawVisionProvider)
         : rawVisionProvider;
     const visionProviderValue = providerDisplayLabel(normalizedVisionProvider ?? null);
+
+    // CRITICAL: Same logic for vision - only use session's visionModel if we used session's visionProvider
+    const sessionVisionModel = sessionVisionProvider
+      ? currentSession?.sessionContext?.providerSettings?.visionModel
+      : null;
     // Same logic for vision model: only use agent's model if agent specifies its own provider
     const agentVisionModel = effectiveAgentVisionProvider
       ? agent?.providerSettings?.visionModel
       : null;
     const visionModelValue =
-      currentSession?.sessionContext?.providerSettings?.visionModel ??
+      sessionVisionModel ??
       agentVisionModel ??
       (normalizedVisionProvider
         ? (getDefaultVisionModelForProvider(normalizedVisionProvider) ?? 'Not recorded')
@@ -3079,8 +3091,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const dockStreamsAvailable = visibleStreams.length > 0;
   const hasMinimizedStreams = minimizedStreams.length > 0;
 
-  // Stop button uses the same logic as isSessionActiveFlag to keep UI elements in sync
-  const stopAvailable = isSessionActiveFlag;
+  // Stop button should match the recent conversations panel - use SSE session state directly
+  // isChatActive comes from the SSE store (storeSessionActiveStatus) which is the source of truth
+  // Also include pendingToolApproval since session is paused but still stoppable
+  const stopAvailable = isChatActive || Boolean(pendingToolApproval);
 
   // Log sidebar visibility changes
   useEffect(() => {

@@ -40,6 +40,7 @@ struct CaptureResult: Encodable {
     let width: Int
     let height: Int
     let data: String
+    let windowStatus: String? // "visible", "minimized", "off_screen"
 }
 
 struct AckResponse: Encodable {
@@ -127,7 +128,8 @@ final class FrameCollector: NSObject, SCStreamOutput {
         let payload = CapturePayload(
             data: pngData,
             width: Int(rect.width),
-            height: Int(rect.height)
+            height: Int(rect.height),
+            windowStatus: nil // Status is set at the capture level
         )
         continuation.resume(returning: payload)
     }
@@ -235,7 +237,8 @@ final class StreamFrameCollector: NSObject, SCStreamOutput {
         return CapturePayload(
             data: pngData,
             width: Int(rect.width),
-            height: Int(rect.height)
+            height: Int(rect.height),
+            windowStatus: nil // Status is set at the capture level
         )
     }
 }
@@ -246,16 +249,31 @@ final class StreamSession {
     let target: CaptureCommand.Target
     let stream: SCStream
     let collector: StreamFrameCollector
+    private var windowStatus: String? // Track current window visibility status
 
-    init(key: String, target: CaptureCommand.Target, stream: SCStream, collector: StreamFrameCollector) {
+    init(key: String, target: CaptureCommand.Target, stream: SCStream, collector: StreamFrameCollector, initialWindowStatus: String? = nil) {
         self.key = key
         self.target = target
         self.stream = stream
         self.collector = collector
+        self.windowStatus = initialWindowStatus
     }
 
     func nextFrame(timeoutMs: Int) async throws -> CapturePayload {
-        try await collector.nextFrame(timeoutMs: timeoutMs)
+        var payload = try await collector.nextFrame(timeoutMs: timeoutMs)
+        // Apply the tracked window status to the payload
+        payload = CapturePayload(
+            data: payload.data,
+            width: payload.width,
+            height: payload.height,
+            windowStatus: windowStatus
+        )
+        return payload
+    }
+
+    /// Update window status (called when window visibility changes)
+    func updateWindowStatus(_ status: String?) {
+        windowStatus = status
     }
 
     func stop() async {
@@ -277,6 +295,7 @@ struct CapturePayload {
     let data: Data
     let width: Int
     let height: Int
+    let windowStatus: String? // "visible", "minimized", "off_screen"
 }
 
 @available(macOS 13.0, *)
@@ -360,7 +379,8 @@ final class ScreenCaptureHelper {
                     format: "png",
                     width: payload.width,
                     height: payload.height,
-                    data: payload.data.base64EncodedString()
+                    data: payload.data.base64EncodedString(),
+                    windowStatus: payload.windowStatus
                 )
                 try write(response)
             case "release":
@@ -391,10 +411,27 @@ final class ScreenCaptureHelper {
                 throw HelperError.invalidCommand("sessionKey is required when keepAlive is enabled")
             }
             let session = try await getOrCreateStreamSession(key: sessionKey, command: command)
-            let timeout = command.timeoutMs ?? 2000 // Reduced default from 6000ms
+
+            // Refresh window status on each capture for window targets
+            if command.target == .window, let windowNumber = command.windowNumber {
+                let currentStatus = try await checkWindowStatus(windowNumber: windowNumber)
+                session.updateWindowStatus(currentStatus)
+            }
+
+            let timeout = command.timeoutMs ?? 5000
             return try await session.nextFrame(timeoutMs: timeout)
         }
         return try await singleFrameCapture(command: command)
+    }
+
+    /// Check the current visibility status of a window
+    private func checkWindowStatus(windowNumber: UInt32) async throws -> String {
+        let content = try await getShareableContent()
+        guard let window = content.windows.first(where: { $0.windowID == windowNumber }) else {
+            // Window no longer exists
+            return "off_screen"
+        }
+        return window.isOnScreen ? "visible" : "minimized"
     }
 
     private func singleFrameCapture(command: CaptureCommand) async throws -> CapturePayload {
@@ -406,18 +443,25 @@ final class ScreenCaptureHelper {
         configuration.showsCursor = true
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
 
-        let filter = try buildContentFilter(command: command, content: content)
+        let filterResult = try buildContentFilter(command: command, content: content)
 
-        let timeoutMs = max(500, command.timeoutMs ?? 2000) // Reduced default from 6000ms
+        let timeoutMs = max(500, command.timeoutMs ?? 5000)
         let collector = FrameCollector(timeoutMs: timeoutMs)
-        let stream = SCStream(filter: filter, configuration: configuration, delegate: nil)
+        let stream = SCStream(filter: filterResult.filter, configuration: configuration, delegate: nil)
         try stream.addStreamOutput(collector, type: .screen, sampleHandlerQueue: DispatchQueue.global())
         let frameTask = Task { try await collector.awaitFirstFrame() }
         try await stream.startCapture()
 
         do {
-            let payload = try await frameTask.value
+            var payload = try await frameTask.value
             try await stream.stopCapture()
+            // Apply window status from filter check
+            payload = CapturePayload(
+                data: payload.data,
+                width: payload.width,
+                height: payload.height,
+                windowStatus: filterResult.windowStatus
+            )
             return payload
         } catch {
             frameTask.cancel()
@@ -444,15 +488,20 @@ final class ScreenCaptureHelper {
         configuration.showsCursor = true
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
 
-        let filter = try buildContentFilter(command: command, content: content)
+        let filterResult = try buildContentFilter(command: command, content: content)
         let collector = StreamFrameCollector()
-        let stream = SCStream(filter: filter, configuration: configuration, delegate: nil)
+        let stream = SCStream(filter: filterResult.filter, configuration: configuration, delegate: nil)
         try stream.addStreamOutput(collector, type: .screen, sampleHandlerQueue: DispatchQueue.global())
         try await stream.startCapture()
-        return StreamSession(key: key, target: command.target, stream: stream, collector: collector)
+        return StreamSession(key: key, target: command.target, stream: stream, collector: collector, initialWindowStatus: filterResult.windowStatus)
     }
 
-    private func buildContentFilter(command: CaptureCommand, content: SCShareableContent) throws -> SCContentFilter {
+    private struct ContentFilterResult {
+        let filter: SCContentFilter
+        let windowStatus: String? // "visible", "minimized", "off_screen" for window targets; nil for display
+    }
+
+    private func buildContentFilter(command: CaptureCommand, content: SCShareableContent) throws -> ContentFilterResult {
         switch command.target {
         case .window:
             guard let windowNumber = command.windowNumber else {
@@ -461,7 +510,18 @@ final class ScreenCaptureHelper {
             guard let window = content.windows.first(where: { $0.windowID == windowNumber }) else {
                 throw HelperError.missingWindow(windowNumber)
             }
-            return SCContentFilter(desktopIndependentWindow: window)
+            // Check if window is visible on screen
+            let windowStatus: String
+            if window.isOnScreen {
+                windowStatus = "visible"
+            } else {
+                // Window exists but is not on screen (minimized or hidden)
+                windowStatus = "minimized"
+            }
+            return ContentFilterResult(
+                filter: SCContentFilter(desktopIndependentWindow: window),
+                windowStatus: windowStatus
+            )
         case .display:
             guard let displayId = command.displayId else {
                 throw HelperError.invalidCommand("displayId is required for display target")
@@ -469,7 +529,10 @@ final class ScreenCaptureHelper {
             guard let display = content.displays.first(where: { $0.displayID == displayId }) else {
                 throw HelperError.missingDisplay(displayId)
             }
-            return SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
+            return ContentFilterResult(
+                filter: SCContentFilter(display: display, excludingApplications: [], exceptingWindows: []),
+                windowStatus: nil
+            )
         }
     }
 

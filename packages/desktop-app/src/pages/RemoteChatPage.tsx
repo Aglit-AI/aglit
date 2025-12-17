@@ -796,6 +796,30 @@ export function RemoteChatPage() {
     };
   }, [runSessionValidation]);
 
+  // Handle visibility change when switching between apps on mobile
+  // This ensures the page refreshes its state when the user returns from another app
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return;
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        // Re-validate session and refresh data when page becomes visible again
+        if (isAuthenticated && !isInitializing) {
+          console.log('[RemoteChatPage] Page became visible, refreshing session state');
+          void runSessionValidation({ silent: true });
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [isAuthenticated, isInitializing, runSessionValidation]);
+
   const handleTwoFactorCodeChange = useCallback((value: string) => {
     const digits = value.replace(/\D/g, '').slice(0, TWO_FACTOR_CODE_LENGTH);
     setTwoFactorCode(digits);
