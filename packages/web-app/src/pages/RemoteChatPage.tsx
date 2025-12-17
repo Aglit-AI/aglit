@@ -76,10 +76,11 @@ const RemoteChatPage = () => {
       const stripped = normalizeLogoUrls(raw.replace(cspMetaPattern, ''));
       const targetUrl = `${APP_CHAT_BASE_URL.replace(/\/$/, '')}${targetPath}`;
       const bootstrapScript = `<script>(function(){try{history.replaceState(null,'','${targetUrl.replace(/'/g, '\\u0027')}');window.__AGLIT_EMBEDDED_REMOTE_CHAT__=true;}catch(e){console.warn('remote chat history shim failed',e);}})();</script>`;
+      const viewportPatch = `<style>html,body{width:100vw;max-width:100vw;height:100svh;min-height:100svh;} .remote-chat-page{width:100vw;max-width:100vw;min-height:100svh;height:100svh;max-height:100svh;}</style>`;
       if (stripped.includes('</head>')) {
-        return stripped.replace('</head>', `${bootstrapScript}</head>`);
+        return stripped.replace('</head>', `${bootstrapScript}${viewportPatch}</head>`);
       }
-      return `${bootstrapScript}${stripped}`;
+      return `${bootstrapScript}${viewportPatch}${stripped}`;
     };
   }, []);
 

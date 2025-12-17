@@ -22,6 +22,7 @@ import {
 import {
   AlertOctagon,
   Bot,
+  Brain,
   CalendarClock,
   CheckCircle,
   ChevronLeft,
@@ -955,6 +956,15 @@ export function Sidebar({
               title={collapsed ? 'Tasks' : undefined}
               active={isActiveView('tasks')}
               onClick={() => onNavigate?.('tasks')}
+              className="hover:-translate-y-[1px]"
+            />
+            <SidebarNavButton
+              collapsed={collapsed}
+              icon={Brain}
+              label="Memories"
+              title={collapsed ? 'Memories' : undefined}
+              active={isActiveView('memories')}
+              onClick={() => onNavigate?.('memories')}
               className="hover:-translate-y-[1px]"
             />
             <SidebarCollapsibleSection

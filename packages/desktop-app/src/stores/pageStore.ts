@@ -12,6 +12,7 @@ export type View =
   | 'browser'
   | 'container'
   | 'chat'
+  | 'memories'
   | 'settings';
 
 /** Pending agent import from deep link (aglit-ai://agents/{agentId}) */

@@ -1,4 +1,4 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { CallToolResult, EntityMemory } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
 import { container } from 'tsyringe';
@@ -9,6 +9,7 @@ import {
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { getAppIconBase64 } from '../../../../core/window';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
+import * as appMemoryService from '../../../../memory/app-memory-service';
 import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
 import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -48,6 +49,8 @@ interface AppViewResult {
   accessibilityTree?: any;
   /** Scripting capabilities and automation hints */
   scriptingInfo?: AppScriptingInfo;
+  /** App-specific memories (universal - available to all agents) */
+  memories?: EntityMemory[];
 }
 
 interface AppViewWindow {
@@ -332,9 +335,9 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         });
       }
 
-      // Fetch accessibility tree for the frontmost window (in parallel with scripting info)
+      // Fetch accessibility tree for the frontmost window (in parallel with scripting info and memories)
       const frontmostCapture = captures[0];
-      const [accessibilityResult, scriptingInfo] = await Promise.all([
+      const [accessibilityResult, scriptingInfo, appMemories] = await Promise.all([
         this.desktopService
           .getAccessibilityTree({
             appId,
@@ -349,6 +352,11 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         getFullAppScriptingInfo(appId).catch(err => {
           console.warn(`⚠️ [DesktopView] Failed to get scripting info:`, err?.message || err);
           return null;
+        }),
+        // Fetch app memories (universal - available to all agents)
+        appMemoryService.getAppMemories(appId).catch(err => {
+          console.warn(`⚠️ [DesktopView] Failed to fetch app memories:`, err?.message || err);
+          return [] as EntityMemory[];
         }),
       ]);
 
@@ -384,6 +392,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         failedWindows: failures,
         accessibilityTree: accessibilityResult?.success ? accessibilityResult.tree : undefined,
         scriptingInfo: scriptingInfo || undefined,
+        memories: appMemories.length > 0 ? appMemories : undefined,
       };
 
       // Annotate live streams

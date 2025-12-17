@@ -64,6 +64,20 @@ p1_desktop_view:
       scriptingInfo:
         type: object
         description: Available scripting languages
+      memories:
+        type: array
+        description: App memories for this application (if memoryEnabled)
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            content:
+              type: string
+            createdAt:
+              type: string
+            updatedAt:
+              type: string
     required: [appName, appId, windows]
 
 p1_desktop_click:
@@ -203,6 +217,20 @@ p1_desktop_open:
       pid:
         type: integer
         description: Process ID
+      memories:
+        type: array
+        description: App memories for this application (if memoryEnabled)
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            content:
+              type: string
+            createdAt:
+              type: string
+            updatedAt:
+              type: string
     required: [success, appId]
 
 p1_desktop_close:

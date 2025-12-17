@@ -623,34 +623,59 @@ export class AgentManagementService {
 
       // Clear existing and load from storage
       this.userCreatedAgents.clear();
-      const sanitizedAgents: AgentConfig[] = [];
 
-      let skippedSystemAgents = 0;
       agentsArray.forEach(agent => {
         const agentWithContext = {
           ...agent,
           toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
           assets: this.normalizeAgentAssets(agent.assets),
         };
-        if (this.isSystemAgent(agentWithContext) || this.isSystemAgentId(agentWithContext.id)) {
-          skippedSystemAgents += 1;
-          return;
-        }
+        // Load ALL persisted agents including system agents with overrides
         this.userCreatedAgents.set(agentWithContext.id, agentWithContext);
-        sanitizedAgents.push(agentWithContext);
       });
 
+      // Migrate legacy 'overrides' format to full agent configs
+      const legacyOverrides = await this.storageManager
+        .get<Record<string, Partial<AgentConfig>>>('agents', 'overrides')
+        .catch(() => null);
+      if (legacyOverrides && Object.keys(legacyOverrides).length > 0) {
+        verboseLog(
+          `🔄 [AgentManagement] Migrating ${Object.keys(legacyOverrides).length} legacy overrides...`
+        );
+        let migratedCount = 0;
+        for (const [agentId, overrides] of Object.entries(legacyOverrides)) {
+          // Skip if already loaded
+          if (this.userCreatedAgents.has(agentId)) {
+            continue;
+          }
+          // Get default agent and merge with overrides
+          const defaultAgent = this.getDefaultAgent(agentId);
+          if (defaultAgent) {
+            const mergedAgent: AgentConfig = {
+              ...defaultAgent,
+              ...overrides,
+              id: agentId,
+              toolIdToAgentSpecificToolContext:
+                overrides.toolIdToAgentSpecificToolContext ||
+                defaultAgent.toolIdToAgentSpecificToolContext ||
+                {},
+            };
+            this.userCreatedAgents.set(agentId, mergedAgent);
+            migratedCount++;
+          }
+        }
+        if (migratedCount > 0) {
+          verboseLog(`✅ [AgentManagement] Migrated ${migratedCount} legacy overrides`);
+          // Save migrated agents and remove legacy overrides
+          await this.saveAgentsToDisk();
+          await this.storageManager.delete('agents', 'overrides').catch(() => {});
+        }
+      }
+
       verboseLog(
-        `✅ [AgentManagement] Loaded ${agentsArray.length} user-created agents from storage`
+        `✅ [AgentManagement] Loaded ${agentsArray.length} agents from storage (including system agent overrides)`
       );
       verboseLog(`✅ [AgentManagement] userCreatedAgents Map size: ${this.userCreatedAgents.size}`);
-
-      if (skippedSystemAgents > 0) {
-        verboseLog(
-          `⚠️ [AgentManagement] Ignored ${skippedSystemAgents} persisted system agent override(s)`
-        );
-        await this.saveAgentsToDisk();
-      }
 
       await this.storageManager.delete('agents', 'deleted-defaults').catch(() => {
         /* Backwards compatibility cleanup */
@@ -662,18 +687,16 @@ export class AgentManagementService {
 
   private async saveAgentsToDisk(): Promise<void> {
     try {
-      // Convert Map to array for storage
-      const agentsArray = Array.from(this.userCreatedAgents.values())
-        .filter(agent => !this.isSystemAgent(agent) && !this.isSystemAgentId(agent.id))
-        .map(agent => ({
-          ...agent,
-          toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
-          assets: this.normalizeAgentAssets(agent.assets),
-        }));
+      // Convert Map to array for storage - include system agents with overrides
+      const agentsArray = Array.from(this.userCreatedAgents.values()).map(agent => ({
+        ...agent,
+        toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
+        assets: this.normalizeAgentAssets(agent.assets),
+      }));
 
       // Save to storage
       await this.storageManager.put('agents', 'list', agentsArray);
-      verboseLog(`💾 [AgentManagement] Saved ${agentsArray.length} user-created agents to storage`);
+      verboseLog(`💾 [AgentManagement] Saved ${agentsArray.length} agents to storage`);
     } catch (error) {
       console.error('⚠️ [AgentManagement] Failed to save agents to storage:', error);
     }
@@ -971,15 +994,20 @@ export class AgentManagementService {
     return DefaultAgentService.getAgentById(agentId);
   }
 
+  /**
+   * Only root-agent has update/delete restrictions.
+   * All other agents (including other default agents) are fully modifiable.
+   */
+  private isRootAgent(agentId: string): boolean {
+    return agentId === ROOT_AGENT_ID;
+  }
+
+  // Legacy aliases - redirect to isRootAgent for simplicity
   private isSystemAgent(agent: AgentConfig | null | undefined): boolean {
-    return !!agent?.categories?.includes?.('System');
+    return agent?.id === ROOT_AGENT_ID;
   }
 
   private isSystemAgentId(agentId: string): boolean {
-    const defaultAgent = this.getDefaultAgent(agentId);
-    if (defaultAgent) {
-      return this.isSystemAgent(defaultAgent);
-    }
     return agentId === ROOT_AGENT_ID;
   }
 
@@ -1676,16 +1704,18 @@ export class AgentManagementService {
       'toolTimeoutSeconds',
     ];
 
-    if (existingAgent.isDefault && this.isSystemAgent(existingAgent)) {
-      // Allow only specific overrides for default agents (remote access + limited defaults)
+    // Only root-agent has update restrictions - all other agents are fully modifiable
+    if (this.isRootAgent(agentId)) {
       const updateKeys = Object.keys(updates);
       const hasDisallowedUpdates = updateKeys.some(
         key => !allowedDefaultOverrideFields.includes(key)
       );
 
       if (hasDisallowedUpdates) {
+        const disallowedKeys = updateKeys.filter(key => !allowedDefaultOverrideFields.includes(key));
         throw new Error(
-          `Cannot update default agent: ${agentId}. Only remote access or provider/model/startDirectory overrides are allowed.`
+          `Cannot modify root-agent fields: ${disallowedKeys.join(', ')}. ` +
+            `Allowed fields: ${allowedDefaultOverrideFields.join(', ')}`
         );
       }
     }
@@ -1717,8 +1747,18 @@ export class AgentManagementService {
         : (existingAgent.toolIds as ToolId[] | undefined)
     );
 
+    // For root-agent, strip out any disallowed fields from existingAgent to prevent
+    // them from persisting across updates (fixes bug where providerSettings was preserved)
+    let baseAgent = existingAgent;
+    if (this.isRootAgent(agentId)) {
+      const disallowedFields = ['providerSettings', 'provider', 'model'];
+      baseAgent = Object.fromEntries(
+        Object.entries(existingAgent).filter(([key]) => !disallowedFields.includes(key))
+      ) as AgentConfig;
+    }
+
     const updatedAgent: AgentConfig = {
-      ...existingAgent,
+      ...baseAgent,
       ...updates,
       id: agentId, // Always preserve the original ID
       version: newVersion,
@@ -1753,43 +1793,24 @@ export class AgentManagementService {
       }
     }
 
-    // Save to user-created agents map - includes both user-created agents and default agents with custom updates
-    const isUserCreatedAgent = this.userCreatedAgents.has(agentId);
-    const allowsDefaultOverrides =
-      existingAgent.isDefault &&
-      Object.keys(updates).every(key => allowedDefaultOverrideFields.includes(key));
-    const isDefaultAgentWithAllowedUpdates = allowsDefaultOverrides;
-    const isMutableDefaultAgent = existingAgent.isDefault && !this.isSystemAgent(existingAgent);
+    // Always persist the updated agent (validation already passed above)
+    const normalizedAgent: AgentConfig = {
+      ...updatedAgent,
+      deletedAt: undefined,
+    };
 
-    verboseLog(`🔧 [AGENT-MANAGEMENT] Update conditions for ${agentId}:`, {
-      isUserCreatedAgent,
-      isDefaultAgent: existingAgent.isDefault,
-      isRemoteAccessOnlyUpdate,
-      isDefaultAgentWithAllowedUpdates,
-      isMutableDefaultAgent,
-      updateKeys: Object.keys(updates),
-    });
+    this.userCreatedAgents.set(agentId, normalizedAgent);
 
-    if (isUserCreatedAgent || isDefaultAgentWithAllowedUpdates || isMutableDefaultAgent) {
-      const normalizedAgent: AgentConfig = {
-        ...updatedAgent,
-        deletedAt: undefined,
-      };
-
-      this.userCreatedAgents.set(agentId, normalizedAgent);
-
-      // Create a new version
+    // Create a new version (skip for root-agent to avoid clutter)
+    if (!this.isRootAgent(agentId)) {
       const changelog = `Updated ${Object.keys(updates).join(', ')}`;
       const agentVersion = this.createVersionFromAgent(normalizedAgent, changelog, previousVersion);
       await this.addAgentVersion(agentId, agentVersion);
-
-      // Persist to storage
-      await this.saveAgentsToDisk();
-
-      if (isDefaultAgentWithAllowedUpdates || isMutableDefaultAgent) {
-        verboseLog(`🔧 [AGENT-MANAGEMENT] Default agent ${agentId} updated and persisted to disk`);
-      }
     }
+
+    // Persist to storage
+    await this.saveAgentsToDisk();
+    verboseLog(`🔧 [AGENT-MANAGEMENT] Agent ${agentId} updated and persisted to disk`);
     verboseLog('🔧 [AGENT-MANAGEMENT] Updated agent:', {
       agentId,
       updates: Object.keys(updates),
@@ -1801,11 +1822,13 @@ export class AgentManagementService {
 
   // Delete an agent configuration
   async deleteAgent(agentId: string): Promise<boolean> {
+    // root-agent cannot be deleted
+    if (this.isRootAgent(agentId)) {
+      throw new Error('Cannot delete root-agent');
+    }
+
     const defaultAgent = this.getDefaultAgent(agentId);
     if (defaultAgent) {
-      if (this.isSystemAgent(defaultAgent)) {
-        throw new Error(`Cannot delete system agent: ${agentId}`);
-      }
 
       const now = new Date().toISOString();
       const existingOverride = this.userCreatedAgents.get(agentId);

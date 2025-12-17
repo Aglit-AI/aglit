@@ -116,7 +116,15 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
     _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      const { agentId, cloneFrom, ...configFields } = args;
+      const { agentId, cloneFrom, ...rawConfigFields } = args;
+
+      // Filter out internal fields (x_aglit_ai_* prefixed) that shouldn't be passed to agent management
+      const configFields: Record<string, any> = {};
+      for (const [key, value] of Object.entries(rawConfigFields)) {
+        if (!key.startsWith('x_aglit_ai_')) {
+          configFields[key] = value;
+        }
+      }
 
       this.ensureAgentManagementService();
 

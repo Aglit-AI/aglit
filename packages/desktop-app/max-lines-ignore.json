@@ -2,6 +2,7 @@
   "src/generated/tool-client.ts",
   "src/components/chat/live-stream/VisualLiveStreamWindow.tsx",
   "api/src/services/core/desktop-automation-service.ts",
+  "api/src/services/tool/first-party-providers/system/system-tools.ts",
   "api/src/services/live-stream/live-stream-controller-service.ts",
   "api/src/services/live-stream/stream-state-repository.ts",
   "api/src/remote-access-server.ts",
@@ -37,5 +38,7 @@
   "src/pages/RemoteChatPage.tsx",
   "src/components/Sidebar.tsx",
   "api/src/services/remote/remote-session-service.ts",
-  "src/components/chat/FormattedToolRequestAndResponse.tsx"
+  "src/components/chat/FormattedToolRequestAndResponse.tsx",
+  "src/components/chat/tools/request/system/index.tsx",
+  "src/components/chat/tools/response/system/index.tsx"
 ]

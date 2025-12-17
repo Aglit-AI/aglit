@@ -4618,6 +4618,26 @@ export function useChatDialogController({
     return () => clearTimeout(timer);
   }, [errorBanner, isOpen, reconnectSession]);
 
+  // Reconnect when page becomes visible after being backgrounded
+  // Browsers throttle/pause SSE connections for background tabs
+  useEffect(() => {
+    if (typeof document === 'undefined' || !isOpen) {
+      return;
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && sessionIdRef.current) {
+        console.log('[ChatDialogController] Page became visible, reconnecting session');
+        void reconnectSession();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [isOpen, reconnectSession]);
+
   return {
     message,
     setMessage,

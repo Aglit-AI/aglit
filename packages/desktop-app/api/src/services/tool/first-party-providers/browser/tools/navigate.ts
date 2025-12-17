@@ -1,10 +1,11 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { CallToolResult, EntityMemory } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 
 import {
   type BrowserSecurityOptions,
   BrowserService,
 } from '../../../../core/browser/browser-automation-service';
+import * as websiteMemoryService from '../../../../memory/website-memory-service';
 import {
   getBrowserBundleId,
   type SupportedBrowserType,
@@ -347,6 +348,17 @@ export class NavigateTool extends BaseBrowserTool {
           ? `Navigate: ${navigationResult.url}`
           : 'Navigate';
 
+      // Fetch website memories (universal - available to all agents)
+      let websiteMemories: EntityMemory[] = [];
+      if (navigationResult.url) {
+        try {
+          const domain = websiteMemoryService.extractDomain(navigationResult.url);
+          websiteMemories = await websiteMemoryService.getWebsiteMemories(domain);
+        } catch (error) {
+          console.warn('[NavigateTool] Failed to fetch website memories:', error);
+        }
+      }
+
       const structuredResponse = {
         success: navigationResult.success,
         sessionId: resolvedSessionId,
@@ -357,6 +369,7 @@ export class NavigateTool extends BaseBrowserTool {
         traceZipPath: traceZipPath ?? null,
         consoleLogsPath: consoleLogsPath ?? null,
         networkRequestsPath: networkRequestsPath ?? null,
+        memories: websiteMemories.length > 0 ? websiteMemories : undefined,
       };
       const structuredResponseText = JSON.stringify(structuredResponse, null, 2);
 

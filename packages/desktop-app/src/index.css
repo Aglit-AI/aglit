@@ -322,18 +322,26 @@ html {
 /* iOS safe area support - extend backgrounds to fill safe areas */
 .safe-area-container {
   min-height: 100vh;
-  /* For iOS, ensure container fills the entire viewport including safe areas */
+  /* For iOS, ensure container fills the entire viewport including safe areas and responds to rotation */
+  min-height: 100svh;
   min-height: 100dvh;
+  width: 100vw;
+  max-width: 100vw;
 }
 
 /* Remote chat must always stay within the viewport so the header/streams/footer remain visible */
 .remote-chat-page {
   min-height: 100vh;
+  min-height: 100svh;
   min-height: 100dvh;
   height: 100vh;
+  height: 100svh;
   height: 100dvh;
   max-height: 100vh;
+  max-height: 100svh;
   max-height: 100dvh;
+  width: 100vw;
+  max-width: 100vw;
   overflow: hidden;
 }
 

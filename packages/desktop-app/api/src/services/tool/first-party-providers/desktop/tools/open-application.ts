@@ -1,10 +1,11 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { CallToolResult, EntityMemory } from '@aglit-ai/types';
 import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
 
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DesktopWindow } from '../../desktop/types';
+import * as appMemoryService from '../../../../memory/app-memory-service';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -517,6 +518,16 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       }
     }
 
+    // Fetch app memories (universal - available to all agents)
+    let appMemories: EntityMemory[] = [];
+    if (appId) {
+      try {
+        appMemories = await appMemoryService.getAppMemories(appId);
+      } catch (error) {
+        console.warn('[DesktopOpenApplicationTool] Failed to fetch app memories:', error);
+      }
+    }
+
     return {
       content,
       isError: false,
@@ -529,6 +540,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
         frontmost,
         launchConfirmed,
         screenshotPath: screenshotCapture?.screenshotPath,
+        memories: appMemories.length > 0 ? appMemories : undefined,
       },
     };
   }

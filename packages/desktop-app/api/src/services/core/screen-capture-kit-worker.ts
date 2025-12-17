@@ -25,11 +25,15 @@ export interface ScreenCaptureKitCaptureRequest {
   keepAlive?: boolean;
 }
 
+export type WindowCaptureStatus = 'visible' | 'minimized' | 'off_screen' | null;
+
 export interface ScreenCaptureKitCaptureResult {
   buffer: Buffer;
   width: number;
   height: number;
   format: 'png';
+  /** Window visibility status - only present for window captures, null for display captures */
+  windowStatus: WindowCaptureStatus;
 }
 
 type HelperResponse =
@@ -40,6 +44,7 @@ type HelperResponse =
       width: number;
       height: number;
       data: string;
+      windowStatus?: string | null; // "visible", "minimized", "off_screen", or null for display targets
     }
   | {
       type: 'ack';
@@ -129,7 +134,7 @@ export class ScreenCaptureKitWorker {
         return;
       }
 
-      const timeoutMs = Math.max(2000, (request.timeoutMs ?? 2000) + 2000);
+      const timeoutMs = Math.max(5000, (request.timeoutMs ?? 5000) + 2000);
       const timer = setTimeout(() => {
         this.rejectPendingRequest(
           requestId,
@@ -338,11 +343,17 @@ export class ScreenCaptureKitWorker {
 
     try {
       const buffer = Buffer.from(parsed.data, 'base64');
+      // Normalize windowStatus to our typed enum
+      let windowStatus: WindowCaptureStatus = null;
+      if (parsed.windowStatus === 'visible' || parsed.windowStatus === 'minimized' || parsed.windowStatus === 'off_screen') {
+        windowStatus = parsed.windowStatus;
+      }
       pending.resolve({
         buffer,
         width: parsed.width,
         height: parsed.height,
         format: parsed.format,
+        windowStatus,
       });
     } catch (error) {
       pending.reject(error instanceof Error ? error : new Error(String(error)));

@@ -3195,7 +3195,7 @@ This README is generated once per session and provides guidance for analyzing te
     if (!chunk || chunk.length === 0) {
       return session.terminalSequence ?? 0;
     }
-    
+
     const normalized = alreadyNormalized ? chunk : this.normalizeTerminalChunk(chunk);
     if (!normalized) {
       return null;
@@ -3203,7 +3203,21 @@ This README is generated once per session and provides guidance for analyzing te
     const existingBacklog = session.ptyBacklog ?? '';
     const combined =
       existingBacklog && existingBacklog.length > 0 ? existingBacklog + normalized : normalized;
-    return session.terminalSequence ?? null;
+
+    // BUGFIX: Actually assign the combined backlog back to the session!
+    // Without this, ptyBacklog stays empty and terminal streams are blank.
+    session.ptyBacklog =
+      combined.length > TerminalService.MAX_PTY_BACKLOG_CHARS
+        ? combined.slice(-TerminalService.MAX_PTY_BACKLOG_CHARS)
+        : combined;
+
+    // Increment sequence number for each chunk
+    session.terminalSequence = (session.terminalSequence ?? 0) + 1;
+
+    // Schedule backlog persistence
+    this.scheduleBacklogPersist(session);
+
+    return session.terminalSequence;
   }
 
   private appendRawBacklog(session: TerminalSession, chunk: string): void {
@@ -3409,8 +3423,20 @@ This README is generated once per session and provides guidance for analyzing te
     const agentId = session.agentId?.trim();
     const sessionId = session.sessionId?.trim();
     if (!agentId || !sessionId) {
+      // Log detailed session state to help debug why context is missing
       console.warn(
-        `⚠️ [TerminalService] getTerminalStreamContext returning null - missing context: agentId=${agentId || 'MISSING'}, sessionId=${sessionId || 'MISSING'}, windowId=${session.windowId}`
+        `⚠️ [TerminalService] getTerminalStreamContext returning null - missing context:`,
+        {
+          agentId: agentId || 'MISSING',
+          sessionId: sessionId || 'MISSING',
+          windowId: session.windowId,
+          isActive: session.isActive,
+          hasPty: !!session.pty,
+          executionMode: session.executionMode,
+          profileId: session.profileId,
+          createdAt: session.createdAt?.toISOString(),
+          shell: session.shell,
+        }
       );
       return null;
     }

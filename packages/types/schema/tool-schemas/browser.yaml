@@ -56,6 +56,20 @@ p1_browser_navigate:
       consoleLogsPath:
         type: string
         description: Browser console JSON
+      memories:
+        type: array
+        description: Website memories for this domain (if memoryEnabled)
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            content:
+              type: string
+            createdAt:
+              type: string
+            updatedAt:
+              type: string
     required: [windowId, url]
 
 p1_browser_navigate_with_network_logs:

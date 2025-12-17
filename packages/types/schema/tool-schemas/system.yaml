@@ -153,6 +153,56 @@ p1_system_finalize_message:
       memories:
         type: string
         description: Memory summary for future sessions
+      appSpecificMemories:
+        type: array
+        description: App-specific memories to create/update/delete
+        items:
+          type: object
+          properties:
+            appId:
+              type: string
+              description: Bundle ID of the application (e.g., "com.apple.reminders")
+            memories:
+              type: array
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    description: Memory ID (omit for new, include for update/delete)
+                  content:
+                    type: string
+                    description: Memory content
+                  delete:
+                    type: boolean
+                    description: Set true to delete this memory by ID
+                required: [content]
+          required: [appId, memories]
+      websiteSpecificMemories:
+        type: array
+        description: Website-specific memories to create/update/delete
+        items:
+          type: object
+          properties:
+            domain:
+              type: string
+              description: Domain (e.g., "github.com")
+            memories:
+              type: array
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    description: Memory ID (omit for new, include for update/delete)
+                  content:
+                    type: string
+                    description: Memory content
+                  delete:
+                    type: boolean
+                    description: Set true to delete this memory by ID
+                required: [content]
+          required: [domain, memories]
       subscores:
         type: object
         description: Optional subscores
@@ -2055,6 +2105,240 @@ p1_system_compare_agent_versions:
     required: [agentId, fromVersion, toVersion]
 
 # =============================================================================
+# Entity Memory Tools (App and Website Memories)
+# =============================================================================
+
+p1_system_list_app_memories:
+  displayName: List App Memories
+  inputSchema:
+    type: object
+    properties:
+      appId:
+        type: string
+        description: Optional app bundle ID to filter by (returns all if omitted)
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      memories:
+        type: object
+        description: Map of appId to array of memories
+        additionalProperties:
+          type: array
+          items:
+            $ref: '#/$defs/EntityMemory'
+      total:
+        type: integer
+        description: Total number of memories across all apps
+    required: [memories, total]
+
+p1_system_get_app_memories:
+  displayName: Get App Memories
+  inputSchema:
+    type: object
+    properties:
+      appId:
+        type: string
+        description: Bundle ID of the application
+    required: [appId]
+  outputSchema:
+    type: object
+    properties:
+      appId:
+        type: string
+        description: The app bundle ID
+      memories:
+        type: array
+        items:
+          $ref: '#/$defs/EntityMemory'
+        description: Array of memories for this app
+    required: [appId, memories]
+
+p1_system_create_app_memory:
+  displayName: Create App Memory
+  inputSchema:
+    type: object
+    properties:
+      appId:
+        type: string
+        description: Bundle ID of the application
+      content:
+        type: string
+        description: Memory content text
+    required: [appId, content]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the memory was created
+      memory:
+        $ref: '#/$defs/EntityMemory'
+        description: The created memory
+    required: [success, memory]
+
+p1_system_update_app_memory:
+  displayName: Update App Memory
+  inputSchema:
+    type: object
+    properties:
+      appId:
+        type: string
+        description: Bundle ID of the application
+      memoryId:
+        type: string
+        description: ID of the memory to update
+      content:
+        type: string
+        description: New memory content
+    required: [appId, memoryId, content]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the memory was updated
+      memory:
+        $ref: '#/$defs/EntityMemory'
+        description: The updated memory (null if not found)
+    required: [success]
+
+p1_system_delete_app_memory:
+  displayName: Delete App Memory
+  inputSchema:
+    type: object
+    properties:
+      appId:
+        type: string
+        description: Bundle ID of the application
+      memoryId:
+        type: string
+        description: ID of the memory to delete
+    required: [appId, memoryId]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the memory was deleted
+    required: [success]
+
+p1_system_list_website_memories:
+  displayName: List Website Memories
+  inputSchema:
+    type: object
+    properties:
+      domain:
+        type: string
+        description: Optional domain to filter by (returns all if omitted)
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      memories:
+        type: object
+        description: Map of domain to array of memories
+        additionalProperties:
+          type: array
+          items:
+            $ref: '#/$defs/EntityMemory'
+      total:
+        type: integer
+        description: Total number of memories across all domains
+    required: [memories, total]
+
+p1_system_get_website_memories:
+  displayName: Get Website Memories
+  inputSchema:
+    type: object
+    properties:
+      domain:
+        type: string
+        description: Domain name (e.g., "github.com")
+    required: [domain]
+  outputSchema:
+    type: object
+    properties:
+      domain:
+        type: string
+        description: The domain
+      memories:
+        type: array
+        items:
+          $ref: '#/$defs/EntityMemory'
+        description: Array of memories for this domain
+    required: [domain, memories]
+
+p1_system_create_website_memory:
+  displayName: Create Website Memory
+  inputSchema:
+    type: object
+    properties:
+      domain:
+        type: string
+        description: Domain name (e.g., "github.com")
+      content:
+        type: string
+        description: Memory content text
+    required: [domain, content]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the memory was created
+      memory:
+        $ref: '#/$defs/EntityMemory'
+        description: The created memory
+    required: [success, memory]
+
+p1_system_update_website_memory:
+  displayName: Update Website Memory
+  inputSchema:
+    type: object
+    properties:
+      domain:
+        type: string
+        description: Domain name
+      memoryId:
+        type: string
+        description: ID of the memory to update
+      content:
+        type: string
+        description: New memory content
+    required: [domain, memoryId, content]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the memory was updated
+      memory:
+        $ref: '#/$defs/EntityMemory'
+        description: The updated memory (null if not found)
+    required: [success]
+
+p1_system_delete_website_memory:
+  displayName: Delete Website Memory
+  inputSchema:
+    type: object
+    properties:
+      domain:
+        type: string
+        description: Domain name
+      memoryId:
+        type: string
+        description: ID of the memory to delete
+    required: [domain, memoryId]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the memory was deleted
+    required: [success]
+
+# =============================================================================
 # Shared Definitions
 # =============================================================================
 
@@ -2571,3 +2855,24 @@ $defs:
         type: number
         description: Registration timestamp (epoch ms)
     required: [sessionId, resourceId, agentId, appId, registeredAt]
+
+  # Entity Memory Definition
+  EntityMemory:
+    type: object
+    description: A single memory entry with unique ID and timestamps
+    properties:
+      id:
+        type: string
+        description: Unique identifier (UUID)
+      content:
+        type: string
+        description: Memory content text
+      createdAt:
+        type: string
+        format: date-time
+        description: ISO 8601 creation timestamp
+      updatedAt:
+        type: string
+        format: date-time
+        description: ISO 8601 last update timestamp
+    required: [id, content, createdAt, updatedAt]

@@ -21,6 +21,25 @@ const FINALIZE_MESSAGE_DESCRIPTION =
 const MEMORY_GUIDELINES =
   'Each agent can store a 5KB memory rewrite via p1_system_finalize_message. Mention session IDs, relevant files or assets, and the lessons you want the agent to recall in later sessions.';
 
+// App and website memory guidelines
+const ENTITY_MEMORY_GUIDELINES = `
+Entity-Specific Memories (Apps & Websites):
+In addition to agent-level memories, you can store memories specific to individual apps and websites using the appSpecificMemories and websiteSpecificMemories parameters in p1_system_finalize_message.
+
+When you navigate to a website or open an app, any existing memories for that entity will be included in the tool response. Use these memories to recall past learnings and preferences.
+
+To create/update/delete entity memories in p1_system_finalize_message:
+
+appSpecificMemories - for app-specific memories (keyed by bundle ID like "com.apple.reminders"):
+  [{ "appId": "com.apple.reminders", "memories": [{ "content": "User prefers task categories: Work, Personal, Shopping" }] }]
+
+websiteSpecificMemories - for website-specific memories (keyed by domain like "github.com"):
+  [{ "domain": "github.com", "memories": [{ "content": "User's GitHub username is johndoe, prefers dark theme" }] }]
+
+To update an existing memory, include the "id" field. To delete, include "id" and set "delete": true.
+Use entity memories for: user preferences, login info (not passwords), UI navigation patterns, successful automation strategies.
+`;
+
 const ASSET_TYPE_LABELS: Record<AgentAsset['type'], string> = {
   file: 'File',
   url: 'URL',
@@ -329,6 +348,7 @@ export function buildSystemPromptWithAssets(
   // Memory guidelines are always included when the agent allows memory rewrites
   if (memoryEnabled) {
     parts.push(`Memory Guidelines:\n${MEMORY_GUIDELINES}`);
+    parts.push(ENTITY_MEMORY_GUIDELINES.trim());
   }
 
   return parts.join('\n\n');

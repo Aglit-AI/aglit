@@ -25,20 +25,20 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
     { id: 'claude-haiku-4-5', name: 'claude-haiku-4-5', supportsVision: true },
   ],
   codex: [
-    { id: 'gpt-5.1-codex-max', name: 'gpt-5.1-codex-max', supportsVision: false },
+    { id: 'gpt-5.1-codex-max', name: 'gpt-5.1-codex-max', supportsVision: false, isDefault: true, },
     { id: 'gpt-5.1-codex', name: 'gpt-5.1-codex', supportsVision: false },
     {
       id: 'gpt-5.1-codex-mini',
       name: 'gpt-5.1-codex-mini',
       supportsVision: false,
-      isDefault: true,
+
     },
     { id: 'gpt-5.1', name: 'gpt-5.1', supportsVision: false },
   ],
   gemini: [
-    { id: 'gemini-2.5-flash', name: 'gemini-2.5-flash', supportsVision: true, isDefault: true },
-    { id: 'gemini-3.0-pro', name: 'gemini-3.0-pro', supportsVision: true },
-    { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro', supportsVision: true },
+    // { id: 'gemini-3-pro', name: 'gemini-3-pro', supportsVision: true, isDefault: true, },
+    { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro', supportsVision: true, isDefault: true,  },
+    { id: 'gemini-2.5-flash', name: 'gemini-2.5-flash', supportsVision: true},
     { id: 'gemini-2.5-flash-lite', name: 'gemini-2.5-flash-lite', supportsVision: true },
   ],
   qwen: [

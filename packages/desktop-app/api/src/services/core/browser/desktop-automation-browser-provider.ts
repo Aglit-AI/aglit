@@ -960,6 +960,38 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
   }
 
   /**
+   * Ensure window is not minimized before capture.
+   * ScreenCaptureKit cannot capture minimized windows (returns black/empty frames).
+   */
+  private async ensureWindowNotMinimized(
+    browserType: OSABrowserType,
+    windowId?: number
+  ): Promise<void> {
+    if (!windowId) return;
+
+    try {
+      const appName = BROWSER_APP_NAMES[browserType];
+      // Check if window is miniaturized and unminimize if so
+      const script = `tell application "${appName}"
+        try
+          set theWindow to first window whose id is ${windowId}
+          if miniaturized of theWindow then
+            set miniaturized of theWindow to false
+            delay 0.3
+          end if
+        end try
+      end tell`;
+      await this.runAppleScript(script, 5000);
+    } catch (error) {
+      // Ignore errors - window might not exist or app doesn't support miniaturized property
+      console.warn(
+        `⚠️ [DesktopAutomationBrowserProvider] Could not check/unminimize window:`,
+        error instanceof Error ? error.message : error
+      );
+    }
+  }
+
+  /**
    * Wait for page load
    */
   private async waitForPageLoad(
@@ -1034,9 +1066,12 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
    * - CGWindowNumbers are system-wide (e.g., 120974)
    *
    * The translation works by:
-   * 1. Finding the window's index in AppleScript (1-based)
-   * 2. Getting the AXUIElement at that index (0-based) via Accessibility API
+   * 1. Getting the target window's bounds from AppleScript (bounds are reliable identifiers)
+   * 2. Iterating through all AX windows and finding the one with matching bounds
    * 3. Calling _AXUIElementGetWindow to get the CGWindowID
+   *
+   * NOTE: We match by bounds instead of by index because AppleScript window order
+   * and AX API (kAXWindowsAttribute) window order are NOT guaranteed to be the same!
    */
   private async getCGWindowIdFromAppleScriptId(
     appleScriptWindowId: number,
@@ -1045,29 +1080,42 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
     // Get the app name from bundle ID (e.g., "com.google.Chrome" -> "Google Chrome")
     const appName = this.getAppNameFromBundleId(bundleId);
 
-    // Step 1: Get the window index from AppleScript
-    const indexScript = `tell application "${appName}"
+    // Step 1: Get the window bounds from AppleScript (more reliable than index)
+    const boundsScript = `tell application "${appName}"
       set windowCount to count of windows
       repeat with i from 1 to windowCount
         set wid to id of window i as integer
         if wid is ${appleScriptWindowId} then
-          return i
+          set b to bounds of window i
+          return (item 1 of b as string) & "," & (item 2 of b as string) & "," & (item 3 of b as string) & "," & (item 4 of b as string)
         end if
       end repeat
-      return 0
+      return ""
     end tell`;
 
-    const indexStr = await this.runAppleScript(indexScript);
-    const windowIndex = parseInt(indexStr, 10);
-    if (isNaN(windowIndex) || windowIndex < 1) {
+    const boundsStr = await this.runAppleScript(boundsScript);
+    if (!boundsStr || boundsStr.trim() === '') {
       console.warn(
-        `[DesktopAutomationBrowserProvider] Could not find AppleScript window index for ID ${appleScriptWindowId}`
+        `[DesktopAutomationBrowserProvider] Could not find AppleScript window bounds for ID ${appleScriptWindowId}`
       );
       return null;
     }
 
-    // Step 2 & 3: Use Swift + Accessibility API to get CGWindowID at that index
-    const axIndex = windowIndex - 1; // Convert to 0-based
+    const [x1, y1, x2, y2] = boundsStr.split(',').map(s => parseInt(s.trim(), 10));
+    if ([x1, y1, x2, y2].some(v => isNaN(v))) {
+      console.warn(
+        `[DesktopAutomationBrowserProvider] Invalid bounds from AppleScript: ${boundsStr}`
+      );
+      return null;
+    }
+
+    // AppleScript bounds are [left, top, right, bottom], convert to [x, y, width, height]
+    const targetX = x1;
+    const targetY = y1;
+    const targetWidth = x2 - x1;
+    const targetHeight = y2 - y1;
+
+    // Step 2: Use Swift + Accessibility API to find the window by bounds and get its CGWindowID
     const swiftScript = `
 import Cocoa
 import ApplicationServices
@@ -1085,20 +1133,53 @@ let appRef = AXUIElementCreateApplication(app.processIdentifier)
 var windowsValue: CFTypeRef?
 AXUIElementCopyAttributeValue(appRef, kAXWindowsAttribute as CFString, &windowsValue)
 
-guard let windows = windowsValue as? [AXUIElement], ${axIndex} < windows.count else {
-    print("ERROR:Window index out of range")
+guard let windows = windowsValue as? [AXUIElement] else {
+    print("ERROR:Could not get windows")
     exit(1)
 }
 
-let window = windows[${axIndex}]
-var cgWindowId: CGWindowID = 0
-let result = _AXUIElementGetWindow(window, &cgWindowId)
-if result == .success {
-    print(cgWindowId)
-} else {
-    print("ERROR:AXUIElementGetWindow failed")
-    exit(1)
+// Target bounds to match (with tolerance for minor differences)
+let targetX = ${targetX}
+let targetY = ${targetY}
+let targetWidth = ${targetWidth}
+let targetHeight = ${targetHeight}
+let tolerance = 5  // Allow 5 pixel tolerance for rounding differences
+
+for window in windows {
+    var positionValue: CFTypeRef?
+    var sizeValue: CFTypeRef?
+
+    AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &positionValue)
+    AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &sizeValue)
+
+    guard let positionVal = positionValue,
+          let sizeVal = sizeValue else {
+        continue
+    }
+
+    var point = CGPoint.zero
+    var size = CGSize.zero
+    AXValueGetValue(positionVal as! AXValue, .cgPoint, &point)
+    AXValueGetValue(sizeVal as! AXValue, .cgSize, &size)
+
+    // Check if bounds match within tolerance
+    let xMatch = abs(Int(point.x) - targetX) <= tolerance
+    let yMatch = abs(Int(point.y) - targetY) <= tolerance
+    let wMatch = abs(Int(size.width) - targetWidth) <= tolerance
+    let hMatch = abs(Int(size.height) - targetHeight) <= tolerance
+
+    if xMatch && yMatch && wMatch && hMatch {
+        var cgWindowId: CGWindowID = 0
+        let result = _AXUIElementGetWindow(window, &cgWindowId)
+        if result == .success && cgWindowId > 0 {
+            print(cgWindowId)
+            exit(0)
+        }
+    }
 }
+
+print("ERROR:No matching window found")
+exit(1)
 `;
 
     try {
@@ -1134,8 +1215,14 @@ if result == .success {
     if (!session.agentId || session.agentId === 'unknown') {
       return;
     }
-    const captureTarget = await this.resolveCaptureTarget(session, true);
+    // Use strict mode for streaming - never fall back to a different window
+    // This prevents capturing the wrong window when multiple browser windows exist
+    const captureTarget = await this.resolveCaptureTarget(session, true, true);
     if (!captureTarget) {
+      console.warn(
+        `[DesktopAutomationBrowserProvider] Could not resolve capture target for session ${session.sessionId}. ` +
+          `Expected windowId=${session.windowId}, osaWindowId=${session.osaWindowId}`
+      );
       return;
     }
 
@@ -1167,6 +1254,63 @@ if result == .success {
   }
 
   /**
+   * Generate unique window bounds to ensure reliable window identification.
+   * Uses a base size with random offsets so each window has distinct bounds.
+   */
+  private generateUniqueBounds(): { x: number; y: number; width: number; height: number } {
+    // Base position and size
+    const baseX = 100;
+    const baseY = 100;
+    const baseWidth = 1200;
+    const baseHeight = 800;
+
+    // Add random offsets (0-99 pixels) to make bounds unique
+    const randomX = Math.floor(Math.random() * 100);
+    const randomY = Math.floor(Math.random() * 100);
+    const randomWidth = Math.floor(Math.random() * 100);
+    const randomHeight = Math.floor(Math.random() * 100);
+
+    return {
+      x: baseX + randomX,
+      y: baseY + randomY,
+      width: baseWidth + randomWidth,
+      height: baseHeight + randomHeight,
+    };
+  }
+
+  /**
+   * Set window bounds using AppleScript.
+   * This ensures each window has unique bounds for reliable CGWindowNumber identification.
+   */
+  private async setWindowBounds(
+    windowId: number,
+    bounds: { x: number; y: number; width: number; height: number },
+    browserType: OSABrowserType
+  ): Promise<void> {
+    const appName = this.getAppNameFromBundleId(this.getBrowserBundleId(browserType));
+    const { x, y, width, height } = bounds;
+
+    // AppleScript bounds are {left, top, right, bottom}
+    const script = `tell application "${appName}"
+      set theWindow to first window whose id is ${windowId}
+      set bounds of theWindow to {${x}, ${y}, ${x + width}, ${y + height}}
+    end tell`;
+
+    try {
+      await this.runAppleScript(script);
+      console.log(
+        `🍎 [DesktopAutomationBrowserProvider] Set unique bounds for window ${windowId}: ${JSON.stringify(bounds)}`
+      );
+    } catch (error) {
+      console.warn(
+        `[DesktopAutomationBrowserProvider] Failed to set window bounds:`,
+        error
+      );
+      // Non-fatal - continue with window creation
+    }
+  }
+
+  /**
    * Create a new session with a dedicated browser window
    */
   private async createSessionWithWindow(
@@ -1193,7 +1337,12 @@ if result == .success {
       `🍎 [DesktopAutomationBrowserProvider] Created new ${browserType} window with ID ${windowId}`
     );
 
-    // Wait a moment for the window to appear in the system window list
+    // Set unique bounds BEFORE resolving CGWindowNumber
+    // This ensures reliable window identification when multiple windows exist
+    const uniqueBounds = this.generateUniqueBounds();
+    await this.setWindowBounds(windowId, uniqueBounds, browserType);
+
+    // Wait a moment for the window to appear in the system window list with updated bounds
     await new Promise(resolve => setTimeout(resolve, 500));
 
     // Create new session - resolve the CGWindowNumber from the AppleScript window ID
@@ -1218,7 +1367,7 @@ if result == .success {
 
     this.sessions.set(sessionId, session);
     console.log(
-      `🍎 [DesktopAutomationBrowserProvider] Created session ${sessionId} with window ${windowId} for ${browserType}`
+      `🍎 [DesktopAutomationBrowserProvider] Created session ${sessionId} with window ${windowId} (CGWindowNumber: ${browserIdentity}) for ${browserType}`
     );
 
     return { session, windowId };
@@ -1687,6 +1836,10 @@ for _ in 1...${clickCount} {
 
       const targetWindowId = captureTarget.windowId ?? session.windowId ?? undefined;
       const numericId = this.parseWindowNumericId(targetWindowId);
+
+      // Ensure window is not minimized before capture (ScreenCaptureKit can't capture minimized windows)
+      await this.ensureWindowNotMinimized(session.browserType, session.osaWindowId);
+
       await this.desktopCapturer.captureWindowScreenshot(
         {
           id: targetWindowId,
@@ -1718,9 +1871,18 @@ for _ in 1...${clickCount} {
     }
   }
 
+  /**
+   * Resolve the capture target for a browser session.
+   *
+   * @param session - The browser session
+   * @param forceRefresh - Force refresh of window enumeration
+   * @param strict - If true, only match candidate window IDs, never fall back to any window.
+   *                 Use strict=true for streaming to prevent capturing the wrong window.
+   */
   private async resolveCaptureTarget(
     session: DesktopAutomationBrowserSession,
-    forceRefresh = false
+    forceRefresh = false,
+    strict = false
   ): Promise<DesktopCaptureTarget | null> {
     const target = await this.windowSelection.resolveCaptureTarget({
       appId: this.getBrowserBundleId(session.browserType),
@@ -1730,6 +1892,7 @@ for _ in 1...${clickCount} {
         session.osaWindowId ? String(session.osaWindowId) : undefined,
       ],
       forceRefresh,
+      strict,
     });
     if (target) {
       session.windowId = target.windowId;
@@ -2312,6 +2475,9 @@ for _ in 1...${clickCount} {
 
       const timestamp = Date.now();
       const capturePath = path.join(captureDir, `capture-${timestamp}.png`);
+
+      // Ensure window is not minimized before capture (ScreenCaptureKit can't capture minimized windows)
+      await this.ensureWindowNotMinimized(session.browserType, session.osaWindowId);
 
       await this.desktopCapturer.captureWindowScreenshot(
         {
