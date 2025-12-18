@@ -6,6 +6,7 @@ import { memo } from 'react';
 import { CheckCircle2, Clock, Loader2, Play, XCircle } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../../../utils/sessionAssetUtils';
+import { SecureImage } from '../../../shared/SecureMedia';
 
 interface BaseRequestProps {
   icon: React.ReactNode;
@@ -52,10 +53,11 @@ export const BaseResponsePreview = memo(
         {children}
         {frameUrl && (
           <div className="rounded-lg overflow-hidden border border-slate-700/60">
-            <img
+            <SecureImage
               src={frameUrl}
               alt={`${title} result`}
               className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+              loading="lazy"
             />
           </div>
         )}

@@ -108,6 +108,26 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   }
 
   /**
+   * Send a key code with optional modifiers to the frontmost application.
+   * Uses Swift/CoreGraphics to post key events globally.
+   */
+  async sendKey(
+    keyCode: number,
+    modifiers?: { shift?: boolean; control?: boolean; option?: boolean; command?: boolean }
+  ): Promise<void> {
+    this.ensureMacPlatform();
+    await this.prewarm();
+    try {
+      await this.runSwift(buildKeyPressStatements(keyCode, modifiers), 2000);
+    } catch (error) {
+      console.error(
+        `❌ [MacOSDesktopAutomation] sendKey failed (keyCode: ${keyCode}):`,
+        error
+      );
+    }
+  }
+
+  /**
    * Move the mouse cursor to a specific coordinate.
    */
   async moveCursor(x: number, y: number): Promise<void> {
@@ -1949,6 +1969,32 @@ function buildTypingStatements(text: string, delayMs: number): SwiftStatement[] 
     '  if delay > 0 {',
     '    usleep(delay)',
     '  }',
+    '}',
+  ];
+}
+
+function buildKeyPressStatements(
+  keyCode: number,
+  modifiers?: { shift?: boolean; control?: boolean; option?: boolean; command?: boolean }
+): SwiftStatement[] {
+  // Build the modifier flags
+  let flags = 0;
+  if (modifiers?.shift) flags |= 0x00020000; // kCGEventFlagMaskShift
+  if (modifiers?.control) flags |= 0x00040000; // kCGEventFlagMaskControl
+  if (modifiers?.option) flags |= 0x00080000; // kCGEventFlagMaskAlternate
+  if (modifiers?.command) flags |= 0x00100000; // kCGEventFlagMaskCommand
+
+  return [
+    `let keyCode: CGKeyCode = ${keyCode}`,
+    `let flags: CGEventFlags = CGEventFlags(rawValue: ${flags})`,
+    'if let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true) {',
+    '  keyDown.flags = flags',
+    '  keyDown.post(tap: CGEventTapLocation.cghidEventTap)',
+    '}',
+    'usleep(50000)', // 50ms delay between down and up
+    'if let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: false) {',
+    '  keyUp.flags = flags',
+    '  keyUp.post(tap: CGEventTapLocation.cghidEventTap)',
     '}',
   ];
 }

@@ -1175,6 +1175,8 @@ type ChatDialogController = {
   queuedPendingCount: number;
   queueing: boolean;
   wasManuallyStoppedSession: boolean;
+  hydratingSession: boolean;
+  stopLatchActive: boolean;
 };
 
 export function useChatDialogController({
@@ -1240,6 +1242,33 @@ export function useChatDialogController({
   const liveStreamHydrationStateRef = useRef<
     Record<string, { inflight: boolean; lastHydratedAt: number; hydratedOnce: boolean }>
   >({});
+  const [hydratingSession, setHydratingSession] = useState(false);
+  const [stopLatchActive, setStopLatchActive] = useState(false);
+  const stopLatchTimerRef = useRef<number | null>(null);
+
+  const activateStopLatch = useCallback(
+    (durationMs = 12000) => {
+      setStopLatchActive(true);
+      if (stopLatchTimerRef.current) {
+        clearTimeout(stopLatchTimerRef.current);
+      }
+      stopLatchTimerRef.current = window.setTimeout(() => {
+        setStopLatchActive(false);
+        stopLatchTimerRef.current = null;
+      }, durationMs);
+    },
+    []
+  );
+
+  useEffect(
+    () => () => {
+      if (stopLatchTimerRef.current) {
+        clearTimeout(stopLatchTimerRef.current);
+        stopLatchTimerRef.current = null;
+      }
+    },
+    []
+  );
   const pruneToolStreams = useCallback((_targetSessionId: string) => {
     // No-op: All streams should persist after session ends
   }, []);
@@ -1374,6 +1403,66 @@ export function useChatDialogController({
         return;
       }
 
+      const normalizeTodos = (items: SessionTodoItem[] | any[]): SessionTodoItem[] => {
+        const nowIso = new Date().toISOString();
+        return (items ?? []).map(item => {
+          const createdAt =
+            typeof item?.createdAt === 'string' && item.createdAt.trim()
+              ? item.createdAt
+              : nowIso;
+          const updatedAt =
+            typeof item?.updatedAt === 'string' && item.updatedAt.trim()
+              ? item.updatedAt
+              : createdAt;
+          return {
+            id: item.id ?? crypto.randomUUID(),
+            content: item.content ?? '',
+            status: item.status ?? 'pending',
+            proof: item.proof,
+            cancelledReason: item.cancelledReason,
+            cancelledType: item.cancelledType,
+            reasonNotPossible: item.reasonNotPossible,
+            type: item.type,
+            createdAt,
+            updatedAt,
+            order: item.order,
+            metadata: item.metadata,
+          } as SessionTodoItem;
+        });
+      };
+
+      const updateFromResult = (items: SessionTodoItem[], pendingCountOverride?: number) => {
+        const pendingCount =
+          typeof pendingCountOverride === 'number'
+            ? pendingCountOverride
+            : items.filter(item => item.status === 'pending' || item.status === 'in_progress')
+                .length;
+        setQueuedMessages(items);
+        setQueuedPendingCount(pendingCount);
+      };
+
+      const loadViaTool = async () => {
+        try {
+          const result = await systemTools.viewTodos({}, 'UI: Load session todos', {
+            agentId,
+            sessionId: activeSessionId,
+            source: 'user',
+            userInitiated: true,
+          });
+          if (result.success && result.data) {
+            const todos = normalizeTodos(
+              Array.isArray(result.data.todos) ? result.data.todos : []
+            );
+            const pendingCount = typeof result.data.pending === 'number' ? result.data.pending : undefined;
+            updateFromResult(todos, pendingCount);
+            return true;
+          }
+        } catch (toolError) {
+          console.warn('⚠️ [ChatDialog] Tool fallback failed to load todos:', toolError);
+        }
+        return false;
+      };
+
       try {
         // Use context-aware path: IPC routes don't have remote-access prefix
         const context = chatAPI.getContext();
@@ -1404,18 +1493,28 @@ export function useChatDialogController({
 
         const items =
           response && Array.isArray((response as any).queued)
-            ? ((response as any).queued as SessionTodoItem[])
+            ? normalizeTodos((response as any).queued as SessionTodoItem[])
             : [];
+
+        // If the HTTP path is unavailable (e.g., remote contexts), fall back to tool execution
+        if (!items.length) {
+          const loaded = await loadViaTool();
+          if (loaded) {
+            return;
+          }
+        }
+
         const pendingCount =
           typeof response?.pendingCount === 'number'
             ? response.pendingCount
             : items.filter(item => item.status === 'pending' || item.status === 'in_progress')
                 .length;
 
-        setQueuedMessages(items);
-        setQueuedPendingCount(pendingCount);
+        updateFromResult(items, pendingCount);
       } catch (error) {
         console.warn('⚠️ [ChatDialog] Failed to refresh todos:', error);
+        // Last-resort fallback via tool execution to populate dialog
+        void loadViaTool();
       }
     },
     [agentId, api]
@@ -1432,6 +1531,19 @@ export function useChatDialogController({
   const storeSessionActiveStatus =
     Boolean(storeActiveSession && (storeActiveSession.status ?? 'active') === 'active') &&
     !storeSessionEnded;
+
+  useEffect(() => {
+    if (!stopLatchActive) {
+      return;
+    }
+    if (storeSessionEnded || storeSessionStopped) {
+      setStopLatchActive(false);
+      if (stopLatchTimerRef.current) {
+        clearTimeout(stopLatchTimerRef.current);
+        stopLatchTimerRef.current = null;
+      }
+    }
+  }, [stopLatchActive, storeSessionEnded, storeSessionStopped]);
 
   const lastLiveStreamMapRef = useRef<SessionStreamMap | null>(null);
   const liveStreamMap = useMemo(() => {
@@ -1502,7 +1614,7 @@ export function useChatDialogController({
     liveStreamsRunning,
   ]);
 
-  const effectiveLoading = loading || isStoreStreaming;
+  const effectiveLoading = loading || isStoreStreaming || hydratingSession || stopLatchActive;
 
   const streamPreferences = useMemo<StreamPreferences>(() => {
     const defaults: StreamPreferences = {
@@ -2391,6 +2503,8 @@ export function useChatDialogController({
 
       // Mark as inflight
       hydrationInflightRef.current[targetSessionId] = true;
+      setHydratingSession(true);
+      activateStopLatch();
 
       try {
         const result = await api.call<{
@@ -2439,6 +2553,8 @@ export function useChatDialogController({
       } finally {
         // Always clear inflight flag when request completes
         hydrationInflightRef.current[targetSessionId] = false;
+        const anyHydrating = Object.values(hydrationInflightRef.current).some(Boolean);
+        setHydratingSession(anyHydrating);
       }
     },
     [agentId, resolveGetSessionPath, hydrateSessionLiveStreams, initializeSessionFromConversation]
@@ -3933,6 +4049,7 @@ export function useChatDialogController({
       const messageWithSystemPrompt = trimmed;
 
       const shouldRecordUser = recordUserMessage !== false;
+      activateStopLatch();
       setLoading(true);
       setErrorBanner(null);
 
@@ -4440,13 +4557,6 @@ export function useChatDialogController({
       return;
     }
 
-    if (!storeSessionActiveStatus && (storeSessionEnded || storeSessionStopped)) {
-      if (sessionEventsManager.isTracking(targetSessionId)) {
-        sessionEventsManager.unsubscribeFromSession(targetSessionId);
-      }
-      return;
-    }
-
     let unsubscribed = false;
 
     const ensureSubscription = () => {
@@ -4488,6 +4598,7 @@ export function useChatDialogController({
     storeSessionEnded,
     storeSessionStopped,
     storeSessionActiveStatus,
+    pendingToolApproval?.id,
   ]);
 
   // Subscribe to session events from sessionEventsManager
@@ -4662,6 +4773,11 @@ export function useChatDialogController({
     // Reset local UI state only - session active state comes from SSE stream
     setLoading(false);
     setStreamingOutput('');
+    setStopLatchActive(false);
+    if (stopLatchTimerRef.current) {
+      clearTimeout(stopLatchTimerRef.current);
+      stopLatchTimerRef.current = null;
+    }
   }, [
     api,
     resolveStopChatPath,
@@ -4709,8 +4825,16 @@ export function useChatDialogController({
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible' && sessionIdRef.current) {
-        console.log('[ChatDialogController] Page became visible, reconnecting session');
+        console.log('[ChatDialogController] Page became visible, reconnecting session and SSE');
         void reconnectSession();
+        const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
+        if (targetAgentId) {
+          void sessionEventsManager
+            .subscribeToSession(sessionIdRef.current!, targetAgentId)
+            .catch(err => {
+              console.warn('[ChatDialogController] Failed to resubscribe on visibility change', err);
+            });
+        }
       }
     };
 
@@ -4718,7 +4842,7 @@ export function useChatDialogController({
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [isOpen, reconnectSession]);
+  }, [agentId, currentSession?.agentId, isOpen, reconnectSession, resolvedAgent?.id]);
 
   return {
     message,
@@ -4753,5 +4877,7 @@ export function useChatDialogController({
     queuedPendingCount,
     queueing: queueSubmitting,
     wasManuallyStoppedSession,
+    hydratingSession,
+    stopLatchActive,
   };
 }

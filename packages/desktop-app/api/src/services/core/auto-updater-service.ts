@@ -32,6 +32,7 @@ export class AutoUpdaterService extends EventEmitter {
   private autoUpdaterEnabled = false;
   private autoUpdaterEventsRegistered = false;
   private autoInstallAfterDownload = false;
+  private availableVersion: string | null = null;
   private readonly GITHUB_REPO_URL =
     process.env.GITHUB_REPO_URL || 'https://github.com/Aglit-AI/desktop-app-release/releases';
 
@@ -140,6 +141,9 @@ export class AutoUpdaterService extends EventEmitter {
     autoUpdater.on('checking-for-update', () => {
       console.log('🔍 Checking for updates...');
       this.isChecking = true;
+      // Clear stale state so callers don't see old availability results during a fresh check
+      this.availableVersion = null;
+      this.updateDownloaded = false;
       this.emit('checking-for-update');
       this.sendToRenderer('update-checking');
     });
@@ -147,6 +151,8 @@ export class AutoUpdaterService extends EventEmitter {
     autoUpdater.on('update-available', info => {
       console.log('✅ Update available:', info.version);
       this.isChecking = false;
+      this.availableVersion = info.version;
+      this.updateDownloaded = false;
       this.emit('update-available', info);
       this.sendToRenderer('update-available', {
         version: info.version,
@@ -159,6 +165,8 @@ export class AutoUpdaterService extends EventEmitter {
     autoUpdater.on('update-not-available', info => {
       console.log('✅ App is up to date:', info.version);
       this.isChecking = false;
+      this.availableVersion = null;
+      this.updateDownloaded = false;
       this.emit('update-not-available', info);
       this.sendToRenderer('update-not-available');
     });
@@ -185,6 +193,7 @@ export class AutoUpdaterService extends EventEmitter {
       console.log('✅ Update downloaded, ready to install:', info.version);
       console.log(`📋 Auto-install setting: ${this.autoInstallAfterDownload}`);
       this.updateDownloaded = true;
+      this.availableVersion = info.version ?? this.availableVersion;
       this.emit('update-downloaded', info);
       this.sendToRenderer('update-downloaded', {
         version: info.version,
@@ -529,6 +538,7 @@ export class AutoUpdaterService extends EventEmitter {
     return {
       isChecking: this.isChecking,
       updateDownloaded: this.updateDownloaded,
+      version: this.availableVersion ?? undefined,
     };
   }
 

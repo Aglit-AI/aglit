@@ -675,6 +675,7 @@ export function useSignedUrl(url: string | undefined): {
 } {
   const [signedUrl, setSignedUrl] = useState<string | undefined>(undefined);
   const [isLoading, setIsLoading] = useState(true);
+  const lastResolvedUrlRef = useRef<string | undefined>(undefined);
 
   // Track the URL we're currently processing to avoid duplicate fetches
   const currentUrlRef = useRef<string | undefined>(undefined);
@@ -720,6 +721,7 @@ export function useSignedUrl(url: string | undefined): {
         // Only update state if we're still processing this URL and component is mounted
         if (mountedRef.current && currentUrlRef.current === processingUrl) {
           setSignedUrl(dataUrl);
+          lastResolvedUrlRef.current = dataUrl;
           setIsLoading(false);
         }
         // Data URLs don't need cleanup like blob URLs
@@ -727,8 +729,8 @@ export function useSignedUrl(url: string | undefined): {
       .catch(error => {
         console.warn('[useSignedUrl] fetch failed:', error);
         if (mountedRef.current && currentUrlRef.current === processingUrl) {
-          // Fall back to unsigned URL (will likely fail, but shows error)
-          setSignedUrl(url);
+          // Fall back to previously resolved URL to avoid flicker while retrying
+          setSignedUrl(lastResolvedUrlRef.current ?? url);
           setIsLoading(false);
         }
       });

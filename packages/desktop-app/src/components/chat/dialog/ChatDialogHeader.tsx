@@ -47,7 +47,7 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
   const iconSize = isPublicChat ? 'h-8 w-8' : 'h-12 w-12';
   const iconInnerSize = isPublicChat ? 'h-4 w-4' : 'h-5 w-5';
   const iconRounding = 'rounded-xl';
-  const headerPadding = isPublicChat ? 'px-3 py-2' : 'px-6 py-4';
+  const headerPadding = isPublicChat ? 'px-3 sm:px-5 py-2 sm:py-3' : 'px-6 py-4';
   const textSize = isPublicChat ? 'text-base' : 'text-xl';
   const stackSpacing = isPublicChat ? 'space-y-0' : 'space-y-1';
   const showBackButton = isPublicChat && typeof onBack === 'function';

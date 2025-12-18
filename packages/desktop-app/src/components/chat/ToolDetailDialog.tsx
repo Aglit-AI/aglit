@@ -4,6 +4,7 @@ import { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/
 import { Clock, FileText, Terminal, Timer, Tv } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
+import { SecureImage } from '../shared/SecureMedia';
 import { FormattedToolRequestAndResponse, hasFormattedView } from './FormattedToolRequestAndResponse';
 import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
 
@@ -446,6 +447,15 @@ function ToolDetailDialogComponent({
                   emptyLabel="Before frame will appear after tool executes"
                   hideHeader
                 />
+              ) : viewMode === 'stream' && beforeFrameSrc ? (
+                <div className="relative w-full">
+                  <SecureImage
+                    src={beforeFrameSrc}
+                    alt="Before"
+                    className="w-full max-h-[50vh] rounded-lg object-contain bg-slate-950"
+                    loading="lazy"
+                  />
+                </div>
               ) : viewMode === 'curl' ? (
                 <pre className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 max-h-[50vh] overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
                   {memoizedCurlCommand}
@@ -491,6 +501,15 @@ function ToolDetailDialogComponent({
                   emptyLabel="After frame not available"
                   hideHeader
                 />
+              ) : viewMode === 'stream' && afterFrameSrc ? (
+                <div className="relative w-full">
+                  <SecureImage
+                    src={afterFrameSrc}
+                    alt="After"
+                    className="w-full max-h-[50vh] rounded-lg object-contain bg-slate-950"
+                    loading="lazy"
+                  />
+                </div>
               ) : viewMode === 'curl' ? (
                 <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
                   {memoizedResultJson ?? '{}'}

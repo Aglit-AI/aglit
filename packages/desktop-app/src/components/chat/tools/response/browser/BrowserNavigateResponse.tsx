@@ -3,6 +3,7 @@ import { memo } from 'react';
 import { CheckCircle, ExternalLink, XCircle } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
+import { SecureImage } from '../../../../shared/SecureMedia';
 import { ToolResponseProps } from '../../shared';
 
 /** Frame captured by the streaming interceptor */
@@ -61,10 +62,11 @@ export const BrowserNavigateResponse = memo(({ args, isError, _meta }: ToolRespo
       </div>
       {screenshotUrl && (
         <div className="rounded-lg overflow-hidden border border-slate-700/60">
-          <img
+          <SecureImage
             src={screenshotUrl}
             alt={title || 'Page screenshot'}
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+            loading="lazy"
           />
         </div>
       )}
