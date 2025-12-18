@@ -307,6 +307,13 @@ trust_level = "trusted"
       SERVER_PORT: serverPort,
     };
 
+    // Pass AGLIT_USER_DATA_PATH so MCP stdio server uses correct dev/prod path.
+    // Without this, the MCP server defaults to ~/.aglit-ai even in dev mode,
+    // which causes tool executions to be logged to the wrong location.
+    if (process.env.AGLIT_USER_DATA_PATH) {
+      env.AGLIT_USER_DATA_PATH = process.env.AGLIT_USER_DATA_PATH;
+    }
+
     if (context.terminalProfileSummary) {
       env.AGLIT_TERMINAL_PROFILE_SUMMARY = context.terminalProfileSummary;
     }

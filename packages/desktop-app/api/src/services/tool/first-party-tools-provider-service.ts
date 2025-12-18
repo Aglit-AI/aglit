@@ -1,4 +1,4 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { CallToolResult, getToolSchema } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import { incrementToolsUsedCount } from '../chat/chat-orchestrator-service';
 import {
@@ -170,9 +170,15 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         throw new Error(`Duplicate tool registration detected for ${toolId}`);
       }
 
-      const shortDescription = tool.shortDescription || tool.description?.slice(0, 100) || '';
-      const displayName = tool.displayName || this.deriveDisplayName(toolId, provider.name);
-      const categories = this.buildCategoriesForTool(providerKey, tool);
+      // Prefer spec-backed metadata when available to avoid drift between runtime
+      // tool implementations and the generated schemas in @aglit-ai/types.
+      const specSchema = getToolSchema(toolId);
+
+      const description = specSchema?.description || tool.description || '';
+      const displayName =
+        specSchema?.displayName || tool.displayName || this.deriveDisplayName(toolId, provider.name);
+      const shortDescription = this.deriveShortDescription(description);
+      const categories = specSchema?.categories || this.buildCategoriesForTool(providerKey, tool);
 
       const derivedMetadata = deriveProviderMetadata(toolId);
       const providerType = tool.providerType ?? derivedMetadata.providerType;
@@ -184,6 +190,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         id: toolId,
         name: toolId,
         displayName,
+        description,
         providerType,
         providerName,
         providerId,
@@ -191,6 +198,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         browserStreamLabel: (tool as any).browserStreamLabel,
         requiresAuth: tool.requiresAuth ?? provider.requiresAuth,
         categories,
+        inputSchema: (specSchema?.inputSchema ?? tool.inputSchema) as any,
+        outputSchema: (specSchema?.outputSchema ?? tool.outputSchema) as any,
         execute: async (args: Record<string, any>, context: ToolExecutionContext) => {
           let finalArgs = args;
 
@@ -283,6 +292,18 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       this.tools.set(registered.id, registered);
       this.toolToProviderId.set(registered.id, providerKey);
     }
+  }
+
+  private deriveShortDescription(description: string): string {
+    if (typeof description !== 'string') {
+      return '';
+    }
+
+    const lines = description
+      .split(/\r?\n/g)
+      .map(line => line.trim())
+      .filter(Boolean);
+    return lines[0] || description.trim() || '';
   }
 
   async getProviderDescriptors(): Promise<ProviderDescriptor[]> {

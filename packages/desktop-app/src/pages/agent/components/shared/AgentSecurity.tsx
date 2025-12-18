@@ -212,7 +212,6 @@ export function AgentSecurity({
         title="Browser Profile"
         description="Select which browser profile to use for web automation tasks."
         titleIcon={<Globe className="w-4 h-4 text-blue-500" />}
-        className="h-full"
       >
         <div className="space-y-3">
           <select
@@ -249,7 +248,6 @@ export function AgentSecurity({
         title="Terminal Profile"
         description="Select which terminal profile to use for command execution."
         titleIcon={<Terminal className="w-4 h-4 text-green-500" />}
-        className="h-full"
       >
         <div className="space-y-3">
           <select
@@ -292,7 +290,6 @@ export function AgentSecurity({
         title="Desktop & Apps"
         description="Choose which desktop/app profile this agent uses. Profiles control the bundle IDs the computer agent can automate."
         titleIcon={<Monitor className="w-4 h-4 text-indigo-400" />}
-        className="h-full"
       >
         <div className="text-xs text-slate-400 mb-3">
           Include <code className="text-slate-200">desktop</code> in a profile to allow clicks on

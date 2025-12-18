@@ -21,57 +21,8 @@ export class CloseTerminalTool {
     return 'p1_terminal_close_terminal';
   }
 
-  get displayName(): string {
-    return 'Close Terminal';
-  }
-
-  get description(): string {
-    return 'Close a terminal session and clean up its resources. This will terminate the PTY process and remove the session from memory.';
-  }
-
-  get shortDescription(): string {
-    return 'Close terminal sessions';
-  }
-
-  get categories(): string[] {
-    return ['Terminal', 'Command Line', 'System'];
-  }
-
-  get providerId(): string {
-    return 'system';
-  }
-
   get autoExecute(): boolean {
     return false;
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        reason: {
-          type: 'string',
-          description:
-            'Brief explanation for why this terminal is being closed. Displayed in the live stream footer.',
-        },
-        windowId: {
-          type: 'string',
-          description:
-            'Target terminal ID. Provide the windowId returned by `open_terminal`. If omitted, the most recently opened terminal for this conversation is used.',
-        },
-        close_all_for_session: {
-          type: 'boolean',
-          description: 'If true, close all terminals associated with the provided session_id.',
-          default: false,
-        },
-        session_id: {
-          type: 'string',
-          description:
-            'Session ID whose terminals should be closed when close_all_for_session is true.',
-        },
-      },
-      required: [],
-    };
   }
 
   validateArgs(args: any): void {

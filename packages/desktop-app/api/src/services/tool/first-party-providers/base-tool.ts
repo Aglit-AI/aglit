@@ -1,4 +1,4 @@
-import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
+import { CallToolResult, ExtendedJSONSchema, getToolSchema } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../tool-provider-types';
 
 /**
@@ -12,12 +12,35 @@ export abstract class BaseTool {
 
   // Abstract getters that each tool must implement
   abstract get id(): string;
-  abstract get description(): string;
-  abstract get inputSchema(): ExtendedJSONSchema;
+  /**
+   * Tool description shown in the UI and sent to providers.
+   *
+   * Defaults to the generated schema description in `@aglit-ai/types` when available,
+   * so tool implementations don't need to duplicate descriptions in code.
+   */
+  get description(): string {
+    const schema = getToolSchema(this.id) as any;
+    if (typeof schema?.description === 'string' && schema.description.trim().length > 0) {
+      return schema.description.trim();
+    }
+    return 'No description provided.';
+  }
+
+  /**
+   * Input schema for this tool.
+   *
+   * Defaults to the generated schema in `@aglit-ai/types` when available.
+   */
+  get inputSchema(): ExtendedJSONSchema {
+    return (getToolSchema(this.id)?.inputSchema as ExtendedJSONSchema | null) ?? {
+      type: 'object',
+      properties: {},
+    };
+  }
 
   // Optional getters with default implementations
   get outputSchema(): ExtendedJSONSchema | undefined {
-    return undefined;
+    return (getToolSchema(this.id)?.outputSchema as ExtendedJSONSchema | null) ?? undefined;
   }
 
   /**
@@ -32,7 +55,7 @@ export abstract class BaseTool {
    * for custom branding if desired.
    */
   get displayName(): string {
-    return BaseTool.formatDisplayName(this.id);
+    return getToolSchema(this.id)?.displayName ?? BaseTool.formatDisplayName(this.id);
   }
 
   /**

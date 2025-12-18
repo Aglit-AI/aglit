@@ -1300,6 +1300,16 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         const sessionsService = container.resolve(ChatHistoryService);
         let conversation = await sessionsService.getConversationById(trimmedSessionId, agentId);
 
+        // DEBUG: Log tool execution count from getConversationById
+        console.log('[DEBUG GET /chats/:sessionId]', {
+          sessionId: trimmedSessionId,
+          agentId,
+          hasConversation: Boolean(conversation),
+          toolCount: conversation?.toolExecutions?.length ?? 0,
+          messageCount: conversation?.messages?.length ?? 0,
+          sessionPath: conversation?.sessionPath,
+        });
+
         if (!conversation) {
           // Fallback to main server in case local reconstruction fails (e.g., tunnel timing or fs access)
           try {

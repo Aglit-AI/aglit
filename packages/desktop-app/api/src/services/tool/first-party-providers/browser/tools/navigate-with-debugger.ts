@@ -25,23 +25,6 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
     return 'p1_browser_navigate_with_debugger';
   }
 
-  get description(): string {
-    return [
-      'Navigate to a URL with JavaScript debugging enabled via Chrome DevTools Protocol.',
-      '',
-      '⚠️ **SANDBOXED ENVIRONMENT**: This opens a fresh browser profile without your',
-      'cookies or logged-in sessions. This is required for debugging - Chrome blocks',
-      'remote debugging on profiles with user data for security reasons.',
-      '',
-      'Features enabled after navigation:',
-      '- Chrome DevTools Protocol debugging enabled',
-      '- Use p1_browser_view_logs to view console output',
-      '- Use p1_browser_execute_javascript to evaluate expressions',
-      '',
-      'Note: The debugger session persists for the browser session.',
-    ].join('\n');
-  }
-
   get shortDescription(): string {
     return 'Navigate with JS debugging enabled (sandboxed profile)';
   }
@@ -57,43 +40,6 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
   get autoExecute(): boolean {
     // Requires approval because it opens a sandboxed browser
     return false;
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        windowId: {
-          type: 'string',
-          description:
-            'Optional identifier for the browser instance. When omitted, a new windowId is generated automatically. Reuse to keep working with the same debugging session.',
-        },
-        url: {
-          type: 'string',
-          description: 'The URL to navigate to',
-        },
-        displayNumber: {
-          type: 'number',
-          description:
-            'Which display/screen to open the browser on (0 = primary, 1 = secondary, etc.)',
-          default: 0,
-        },
-        pauseOnStart: {
-          type: 'boolean',
-          description:
-            'When true, pauses execution at the first statement of the page. Useful for debugging page initialization.',
-          default: false,
-        },
-        pauseOnExceptions: {
-          type: 'string',
-          enum: ['none', 'uncaught', 'all'],
-          description:
-            'Configure when to pause on exceptions: none (default), uncaught (pause on unhandled exceptions), or all (pause on any exception)',
-          default: 'none',
-        },
-      },
-      required: ['url'],
-    };
   }
 
   /**

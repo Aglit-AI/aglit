@@ -32,14 +32,6 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
     return 'p1_browser_view_logs';
   }
 
-  get displayName(): string {
-    return 'View Browser Console';
-  }
-
-  get description(): string {
-    return 'Review browser console output with pagination and stream the live developer console window. Ideal for triaging JavaScript errors, warnings, and debug statements without leaving the chat.';
-  }
-
   get shortDescription(): string {
     return 'Paginated browser console viewer';
   }
@@ -54,54 +46,6 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
 
   get autoExecute(): boolean {
     return true; // Read-only diagnostic tool
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        sessionId: {
-          type: 'string',
-          description:
-            'Existing browser session to inspect (defaults to the active session for the agent).',
-        },
-        page: {
-          type: 'number',
-          description: 'Page number (1-indexed) to display.',
-          default: 1,
-        },
-        pageSize: {
-          type: 'number',
-          description: 'Number of log entries per page (between 5 and 200).',
-          default: 25,
-        },
-        levels: {
-          type: 'array',
-          description:
-            'Optional list of console levels to include (e.g., ["error","warn","info"]). Leave empty to show all levels.',
-          items: {
-            type: 'string',
-          },
-        },
-        search: {
-          type: 'string',
-          description:
-            'Optional case-insensitive search term applied to message text, arguments, and source location.',
-        },
-        includeArguments: {
-          type: 'boolean',
-          description:
-            'Include serialized console arguments in the response (may increase output size).',
-          default: false,
-        },
-        forceOpenConsole: {
-          type: 'boolean',
-          description:
-            'Toggle the developer console before streaming to guarantee the panel is visible. Disable if the console is already docked.',
-          default: true,
-        },
-      },
-    };
   }
 
   validateArgs(args: Record<string, any>): void {

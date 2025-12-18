@@ -7,6 +7,9 @@
 //
 
 import UserNotifications
+import os.log
+
+private let logger = OSLog(subsystem: "ai.aglit.mobile.NotificationService", category: "RichNotification")
 
 class NotificationService: UNNotificationServiceExtension {
 
@@ -14,25 +17,36 @@ class NotificationService: UNNotificationServiceExtension {
     var bestAttemptContent: UNMutableNotificationContent?
 
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
+        os_log("NotificationService didReceive called", log: logger, type: .info)
+
         self.contentHandler = contentHandler
         bestAttemptContent = (request.content.mutableCopy() as? UNMutableNotificationContent)
 
         guard let bestAttemptContent = bestAttemptContent else {
+            os_log("Failed to get mutable content", log: logger, type: .error)
             contentHandler(request.content)
             return
         }
 
+        // Log the full userInfo for debugging
+        os_log("userInfo keys: %{public}@", log: logger, type: .info, request.content.userInfo.keys.map { String(describing: $0) }.joined(separator: ", "))
+
         // Check for image URL in the notification payload
         if let imageUrlString = request.content.userInfo["imageUrl"] as? String,
            let imageUrl = URL(string: imageUrlString) {
+            os_log("Found imageUrl: %{public}@", log: logger, type: .info, imageUrlString)
             // Download and attach the image
             downloadImage(from: imageUrl) { [weak self] attachment in
                 if let attachment = attachment {
+                    os_log("Successfully created attachment", log: logger, type: .info)
                     bestAttemptContent.attachments = [attachment]
+                } else {
+                    os_log("Failed to create attachment", log: logger, type: .error)
                 }
                 contentHandler(bestAttemptContent)
             }
         } else {
+            os_log("No imageUrl found in payload", log: logger, type: .info)
             // No image URL, deliver notification as-is
             contentHandler(bestAttemptContent)
         }
@@ -49,11 +63,23 @@ class NotificationService: UNNotificationServiceExtension {
 
     /// Downloads an image from a URL and creates a notification attachment
     private func downloadImage(from url: URL, completion: @escaping (UNNotificationAttachment?) -> Void) {
+        os_log("Starting download from: %{public}@", log: logger, type: .info, url.absoluteString)
+
         let task = URLSession.shared.downloadTask(with: url) { localUrl, response, error in
-            guard let localUrl = localUrl, error == nil else {
-                print("[NotificationService] Failed to download image: \(error?.localizedDescription ?? "unknown error")")
+            if let error = error {
+                os_log("Download failed: %{public}@", log: logger, type: .error, error.localizedDescription)
                 completion(nil)
                 return
+            }
+
+            guard let localUrl = localUrl else {
+                os_log("Download succeeded but no local URL", log: logger, type: .error)
+                completion(nil)
+                return
+            }
+
+            if let httpResponse = response as? HTTPURLResponse {
+                os_log("HTTP status: %d, content-type: %{public}@", log: logger, type: .info, httpResponse.statusCode, httpResponse.mimeType ?? "unknown")
             }
 
             // Determine file extension from URL or response
@@ -83,9 +109,10 @@ class NotificationService: UNNotificationServiceExtension {
                     url: destinationUrl,
                     options: nil
                 )
+                os_log("Attachment created successfully at: %{public}@", log: logger, type: .info, destinationUrl.path)
                 completion(attachment)
             } catch {
-                print("[NotificationService] Failed to create attachment: \(error.localizedDescription)")
+                os_log("Failed to create attachment: %{public}@", log: logger, type: .error, error.localizedDescription)
                 completion(nil)
             }
         }

@@ -28,11 +28,11 @@ export interface AppMemoryUpdate {
 
 /**
  * Website-specific memory update for finalize tool.
- * Used to create, update, or delete memories for a specific domain.
+ * Used to create, update, or delete memories for a specific URL path.
  */
 export interface WebsiteMemoryUpdate {
-  /** Domain name (e.g., "github.com") */
-  domain: string;
+  /** URL key: domain + path (e.g., "github.com/user/repo" or just "github.com") */
+  urlKey: string;
   /** Array of memory operations to apply */
   memories: Array<{
     /** Memory ID - include to update existing, omit to create new */
@@ -62,7 +62,8 @@ export interface AppMemoriesStorage {
  * EntityMemory is imported from @aglit-ai/types (generated from YAML).
  */
 export interface WebsiteMemoriesStorage {
-  [domain: string]: Array<{
+  /** Key is URL path (domain + path, e.g., "github.com/user/repo") */
+  [urlKey: string]: Array<{
     id: string;
     content: string;
     createdAt: string;

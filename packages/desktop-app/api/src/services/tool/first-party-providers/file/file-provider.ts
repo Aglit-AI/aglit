@@ -1,5 +1,5 @@
 import type { FileFrame, LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
-import { CallToolResult } from '@aglit-ai/types';
+import { CallToolResult, getToolSchema } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { TerminalService } from '../../../core/terminal/terminal-automation-service';
@@ -24,12 +24,13 @@ export interface FileTool {
   id: string;
   name: string;
   displayName?: string;
-  description: string;
+  description?: string;
   shortDescription?: string;
   categories?: string[];
-  providerId: string;
+  providerId?: string;
   autoExecute?: boolean;
-  inputSchema: Record<string, unknown>;
+  inputSchema?: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
   execute(
     terminalService: TerminalService,
     args: any,
@@ -89,8 +90,6 @@ export class FileProvider implements FirstPartyToolProvider {
         if (
           !tool.id ||
           !tool.name ||
-          !tool.description ||
-          !tool.inputSchema ||
           typeof tool.execute !== 'function'
         ) {
           throw new Error(
@@ -115,24 +114,27 @@ export class FileProvider implements FirstPartyToolProvider {
   getTools(): ProviderTool[] {
     return Array.from(this.tools.values()).map(tool => {
       const { providerType, providerName } = deriveProviderMetadata(tool.id);
+      const spec = getToolSchema(tool.id);
+      const description = spec?.description || tool.description || '';
+      const shortDescription = description
+        .split(/\r?\n/g)
+        .map(line => line.trim())
+        .filter(Boolean)[0] || '';
 
       return {
         id: tool.id,
         name: tool.name,
-        displayName: tool.displayName,
-        description: tool.description,
-        shortDescription:
-          tool.shortDescription ||
-          (tool.description.length > 100
-            ? `${tool.description.substring(0, 97)}...`
-            : tool.description),
+        displayName: spec?.displayName || tool.displayName,
+        description,
+        shortDescription,
         categories: tool.categories || ['Shell'],
         providerId: providerType,
         providerType,
         providerName,
         requiresAuth: this.requiresAuth,
         autoExecute: tool.autoExecute,
-        inputSchema: tool.inputSchema as any,
+        inputSchema: (spec?.inputSchema ?? tool.inputSchema) as any,
+        outputSchema: (spec?.outputSchema ?? tool.outputSchema) as any,
       };
     });
   }

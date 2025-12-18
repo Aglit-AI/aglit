@@ -1670,8 +1670,8 @@ export class WindowRecordingService {
   ): Promise<void> {
     const format = options?.format ?? 'webp';
     const quality = format === 'png' ? 100 : (options?.quality ?? 85);
-    const width = options?.width && options.width > 0 ? Math.round(options.width) : 0;
-    const height = options?.height && options.height > 0 ? Math.round(options.height) : 0;
+    const width = options?.width && options.width > 0 ? Math.round(options.width) : undefined;
+    const height = options?.height && options.height > 0 ? Math.round(options.height) : undefined;
 
     const logDisplayLabel =
       typeof displayId === 'string'

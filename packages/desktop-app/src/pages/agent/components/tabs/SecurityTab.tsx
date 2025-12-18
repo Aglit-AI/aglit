@@ -26,7 +26,7 @@ export function SecurityTab({
   const isSystemAgent = item?.categories?.includes('System') ?? false;
   return (
     <div className="py-6">
-      <div className="grid gap-6 grid-cols-1 sm:grid-cols-2 auto-rows-fr">
+      <div className="space-y-6">
         <AgentSecurity
           agent={item}
           onSecurityConfigChange={onSecurityConfigChange}
@@ -40,7 +40,6 @@ export function SecurityTab({
         <DetailSectionCard
           title="API Keys"
           description="Generate and manage API keys for accessing this agent from external systems."
-          className="h-full"
           titleIcon={<KeyRound className="w-4 h-4 text-amber-300" />}
         >
           <ApiKeysPanel agent={item} />

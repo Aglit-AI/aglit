@@ -12,6 +12,7 @@
 
 p1_app_execute_applescript:
   displayName: Execute AppleScript
+  description: Run custom AppleScript with optional return type and timeout.
   inputSchema:
     type: object
     properties:
@@ -46,6 +47,7 @@ p1_app_execute_applescript:
 
 p1_app_calendar:
   displayName: Calendar
+  description: Manage calendar events (list/create/update/delete) via the Calendar app.
   inputSchema:
     type: object
     properties:
@@ -100,6 +102,7 @@ p1_app_calendar:
 
 p1_app_reminders:
   displayName: Reminders
+  description: Manage reminders (list/create/complete/delete) in the Reminders app.
   inputSchema:
     type: object
     properties:
@@ -151,6 +154,7 @@ p1_app_reminders:
 
 p1_app_notes:
   displayName: Notes
+  description: Manage Notes entries and folders (list/create/update/delete/search).
   inputSchema:
     type: object
     properties:
@@ -196,6 +200,7 @@ p1_app_notes:
 
 p1_app_mail:
   displayName: Mail
+  description: Read/search/send email and list mailboxes in the Mail app.
   inputSchema:
     type: object
     properties:
@@ -259,6 +264,7 @@ p1_app_mail:
 
 p1_app_messages:
   displayName: Messages
+  description: Send and list messages via the Messages app.
   inputSchema:
     type: object
     properties:
@@ -302,6 +308,7 @@ p1_app_messages:
 
 p1_app_contacts:
   displayName: Contacts
+  description: Read and manage contacts using the Contacts app.
   inputSchema:
     type: object
     properties:
@@ -351,6 +358,7 @@ p1_app_contacts:
 
 p1_app_photos:
   displayName: Photos
+  description: Interact with the Photos app (albums, search, metadata).
   inputSchema:
     type: object
     properties:
@@ -406,6 +414,7 @@ p1_app_photos:
 
 p1_app_maps:
   displayName: Maps
+  description: Search locations or get directions using the Maps app.
   inputSchema:
     type: object
     properties:
@@ -467,6 +476,7 @@ p1_app_maps:
 
 p1_app_make_call:
   displayName: Make Call
+  description: Place a phone or FaceTime call via the macOS Phone/FaceTime apps.
   inputSchema:
     type: object
     properties:

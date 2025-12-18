@@ -21,21 +21,6 @@ export class ListBrowsersTool extends BaseBrowserTool {
     return 'p1_browser_list_browsers';
   }
 
-  get description(): string {
-    return [
-      'List all open browser sessions for the current agent, showing their browser IDs, URLs, and status.',
-      'This helps you identify which browsers are available for interaction and their unique browser IDs.',
-      '',
-      'Each browser session has:',
-      '- Browser ID: Unique identifier to target specific browser instances',
-      '- Current URL: The page currently loaded in the browser',
-      '- Title: The page title',
-      "- Browser Type: Whether it's Playwright (sandboxed) or OSA (native macOS browser)",
-      '',
-      'Use the browser ID from this list when calling other browser tools to target a specific browser instance.',
-    ].join('\n');
-  }
-
   get shortDescription(): string {
     return 'List all open browser sessions';
   }
@@ -50,14 +35,6 @@ export class ListBrowsersTool extends BaseBrowserTool {
 
   get autoExecute(): boolean {
     return true; // Safe read-only operation
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {},
-      required: [],
-    };
   }
 
   validateArgs(_args: any): void {

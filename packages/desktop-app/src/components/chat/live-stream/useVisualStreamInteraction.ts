@@ -131,7 +131,7 @@ export function useVisualStreamInteraction({
       case 'desktop':
         return true;
       case 'app':
-        return Boolean(appId && windowId != null);
+        return Boolean(appId && typeof windowId === 'string' && windowId.trim().length > 0);
       default:
         return false;
     }
@@ -234,7 +234,6 @@ export function useVisualStreamInteraction({
       executeBrowserInteraction,
       appId,
       windowId,
-      windowId,
       hideUserActionsFromAgent,
     ]
   );
@@ -294,7 +293,6 @@ export function useVisualStreamInteraction({
       executeBrowserInteraction,
       appId,
       windowId,
-      windowId,
       hideUserActionsFromAgent,
     ]
   );
@@ -330,7 +328,6 @@ export function useVisualStreamInteraction({
       executeDesktopInteraction,
       executeBrowserInteraction,
       appId,
-      windowId,
       windowId,
       hideUserActionsFromAgent,
     ]

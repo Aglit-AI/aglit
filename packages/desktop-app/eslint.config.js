@@ -168,6 +168,7 @@ module.exports = [
       '*.config.js',
       '*.config.ts',
       '**/__tests__/**', // Test files use different tsconfig
+      'src/api/chat-api.auth.test.ts', // excluded from TS project; lint with jest config instead
     ],
   },
 ];

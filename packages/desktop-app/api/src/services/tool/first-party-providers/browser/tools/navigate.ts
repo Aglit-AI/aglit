@@ -29,14 +29,6 @@ export class NavigateTool extends BaseBrowserTool {
     return 'p1_browser_navigate';
   }
 
-  get displayName(): string {
-    return 'Navigate to URL';
-  }
-
-  get description(): string {
-    return 'Navigate to a URL and capture page data. Creates a new browser session if needed. Captures Playwright trace (network, console, DOM) and HTML. Use p1_desktop_view after to get vision-indexed screenshot with clickable element coordinates.';
-  }
-
   get shortDescription(): string {
     return 'Navigate to websites and collect traces';
   }
@@ -51,59 +43,6 @@ export class NavigateTool extends BaseBrowserTool {
 
   get autoExecute(): boolean {
     return false; // Requires user approval
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        windowId: {
-          type: 'string',
-          description:
-            'Optional identifier for the browser instance. When omitted, a new windowId is generated automatically. Reuse the returned windowId to keep working with the same browser session.',
-        },
-        url: {
-          type: 'string',
-          description: 'The URL to navigate to',
-        },
-        browserType: {
-          type: 'string',
-          enum: ['chrome', 'safari', 'firefox', 'edge'],
-          description:
-            "Optional browser to use. Defaults to Chrome. Only applies when creating a new browser session (no existing windowId). Options: 'chrome' (Google Chrome), 'safari' (Safari), 'firefox' (Firefox), 'edge' (Microsoft Edge).",
-        },
-        displayNumber: {
-          type: 'number',
-          description:
-            'Which display/screen to open the browser on (0 = primary, 1 = secondary, etc.)',
-          default: 0,
-        },
-        initialCookies: {
-          type: 'array',
-          description:
-            'Optional cookies to pre-load before navigation (useful for bypassing MFA or CAPTCHA challenges). Each cookie must include at least a name, value, and either a domain or URL.',
-          items: {
-            type: 'object',
-            properties: {
-              name: { type: 'string' },
-              value: { type: 'string' },
-              domain: { type: 'string' },
-              path: { type: 'string' },
-              url: { type: 'string' },
-              expires: { type: 'number' },
-              httpOnly: { type: 'boolean' },
-              secure: { type: 'boolean' },
-              sameSite: {
-                type: 'string',
-                enum: ['Strict', 'Lax', 'None'],
-              },
-            },
-            required: ['name', 'value'],
-          },
-        },
-      },
-      required: ['url'],
-    };
   }
 
   validateArgs(args: any): void {
@@ -332,12 +271,12 @@ export class NavigateTool extends BaseBrowserTool {
           ? `Navigate: ${navigationResult.url}`
           : 'Navigate';
 
-      // Fetch website memories for this agent
+      // Fetch website memories for this agent (keyed by domain + path)
       let websiteMemories: EntityMemory[] = [];
       if (navigationResult.url && agentId) {
         try {
-          const domain = websiteMemoryService.extractDomain(navigationResult.url);
-          websiteMemories = await websiteMemoryService.getWebsiteMemories(agentId, domain);
+          const urlKey = websiteMemoryService.extractUrlKey(navigationResult.url);
+          websiteMemories = await websiteMemoryService.getWebsiteMemories(agentId, urlKey);
         } catch (error) {
           console.warn('[NavigateTool] Failed to fetch website memories:', error);
         }

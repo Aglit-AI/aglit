@@ -26,10 +26,6 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
     return 'p1_browser_navigate_with_network_logs';
   }
 
-  get description(): string {
-    return 'Navigate with full network logging (macOS Chrome). WARNING: Closes all Chrome windows! Use for debugging API requests, auth flows, network analysis.';
-  }
-
   get shortDescription(): string {
     return 'Navigate with full network logging (closes Chrome!)';
   }
@@ -45,24 +41,6 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
   get autoExecute(): boolean {
     // NEVER auto-execute - this closes all Chrome windows!
     return false;
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        windowId: {
-          type: 'string',
-          description:
-            'Optional identifier for the browser instance. When omitted, a new windowId is generated automatically.',
-        },
-        url: {
-          type: 'string',
-          description: 'The URL to navigate to',
-        },
-      },
-      required: ['url'],
-    };
   }
 
   /**

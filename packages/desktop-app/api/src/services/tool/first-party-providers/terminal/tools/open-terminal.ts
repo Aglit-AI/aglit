@@ -27,71 +27,8 @@ export class OpenTerminalTool {
     return 'p1_terminal_open_terminal';
   }
 
-  get displayName(): string {
-    return 'Open Terminal';
-  }
-
-  get description(): string {
-    return 'Create a new terminal session. Returns windowId for use with other terminal tools.';
-  }
-
-  get shortDescription(): string {
-    return 'Open new terminal sessions';
-  }
-
-  get categories(): string[] {
-    return ['Terminal'];
-  }
-
-  get providerId(): string {
-    return 'system';
-  }
-
   get autoExecute(): boolean {
     return true;
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        reason: {
-          type: 'string',
-          description:
-            'Brief explanation for why this terminal is being opened (e.g., "start build", "new debugging session"). Displayed in the live stream footer.',
-        },
-      },
-      required: [],
-    };
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        windowId: {
-          type: 'string',
-          description: 'Terminal session ID for subsequent operations',
-        },
-        sessionId: {
-          type: 'string',
-          description: 'Session identifier for log grouping',
-        },
-        shell: {
-          type: 'string',
-          description: 'Shell type (bash, zsh, etc.)',
-        },
-        workingDirectory: {
-          type: 'string',
-          description: 'Current working directory',
-        },
-        executionMode: {
-          type: 'string',
-          description: 'Execution mode (native, container)',
-        },
-      },
-      required: ['windowId', 'sessionId'],
-    };
   }
 
   validateArgs(args: any): void {

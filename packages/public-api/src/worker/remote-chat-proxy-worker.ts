@@ -944,7 +944,7 @@ const buildErrorHtml = (content: ErrorPageContent): string => {
       }
       .back-link {
         position: fixed;
-        top: 24px;
+        top: calc(24px + env(safe-area-inset-top, 0px));
         left: 24px;
         display: inline-flex;
         align-items: center;
@@ -978,7 +978,7 @@ const buildErrorHtml = (content: ErrorPageContent): string => {
           padding: 24px 20px;
         }
         .back-link {
-          top: 16px;
+          top: calc(16px + env(safe-area-inset-top, 0px));
           left: 16px;
           padding: 8px 12px;
         }

@@ -1,4 +1,4 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 
 /**
  * Apple Script execution context
@@ -70,6 +70,7 @@ export interface AppleTool {
     properties: Record<string, any>;
     required?: string[];
   };
+  readonly outputSchema?: ExtendedJSONSchema;
   readonly requiredAppleBundleId: string | undefined; // macOS app bundle ID to auto-open and for desktop streaming (e.g., "com.apple.Mail"), or undefined if none
   readonly desktopAppleBundleId: string | undefined; // macOS app bundle ID for desktop streaming (e.g., "com.apple.Mail"), or undefined if not a desktop tool
   readonly autoExecute: boolean; // Whether to auto-execute without user approval (true for read, false for write)

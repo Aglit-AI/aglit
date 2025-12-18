@@ -12,6 +12,7 @@
 
 p1_terminal_open_terminal:
   displayName: Open Terminal
+  description: Open a new PTY terminal session and return IDs for follow-up commands.
   inputSchema:
     type: object
     properties:
@@ -41,6 +42,7 @@ p1_terminal_open_terminal:
 
 p1_terminal_type:
   displayName: Type in Terminal
+  description: Send text/keystrokes to a terminal session and optionally press Enter.
   inputSchema:
     type: object
     properties:
@@ -80,6 +82,7 @@ p1_terminal_type:
 
 p1_terminal_view_terminal:
   displayName: View Terminal
+  description: Show the latest terminal buffer or list active terminal sessions.
   inputSchema:
     type: object
     properties:
@@ -119,6 +122,7 @@ p1_terminal_view_terminal:
 
 p1_terminal_close_terminal:
   displayName: Close Terminal
+  description: Close a terminal session (or all sessions for a chat) and clean up PTY resources.
   inputSchema:
     type: object
     properties:

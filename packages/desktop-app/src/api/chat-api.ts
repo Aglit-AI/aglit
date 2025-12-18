@@ -699,7 +699,10 @@ export class ChatAPI {
     try {
       return await makeRequest<AuthCheckResponse>(this.context, 'GET', path);
     } catch (err: any) {
-      if (err.status === 401) {
+      // Public remote chat uses 401 to indicate the API key is missing/invalid.
+      // In user-remote/desktop contexts, a 401 usually means "sign-in required" or
+      // "2FA/session required" and should not trigger the API key dialog.
+      if (err.status === 401 && this.context === 'public-remote') {
         return { authenticated: false, requiresApiKey: true };
       }
       throw err;

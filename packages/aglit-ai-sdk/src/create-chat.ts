@@ -1,0 +1,62 @@
+import type { ToolExecutionResponse } from '@aglit-ai/types/generated/tool-builder-input';
+
+import { executeTool } from './tools-execute';
+
+export type CreateChatAttachment = {
+  path: string;
+  label?: string;
+  mimeType?: string;
+};
+
+export type CreateChatInput = {
+  baseUrl: string;
+  /**
+   * Agent that executes the `p1_system_create_chat` tool (usually `root-agent`).
+   */
+  executorAgentId: string;
+  /**
+   * Agent that the new chat session runs as. Defaults to `executorAgentId`.
+   */
+  targetAgentId?: string;
+  initialText: string;
+  context?: string;
+  provider?: 'claude' | 'codex' | 'gemini' | 'qwen' | string;
+  enableAgentMode?: boolean;
+  attachments?: CreateChatAttachment[];
+  sessionId?: string;
+  reason?: string;
+};
+
+export async function createChat(params: CreateChatInput): Promise<{
+  response: Response;
+  data: ToolExecutionResponse | null;
+  sessionId: string | null;
+}> {
+  const requestId = `create-chat-${Date.now()}`;
+  const sessionIdForLogs = params.sessionId ?? `sdk-${requestId}`;
+
+  const result = await executeTool({
+    baseUrl: params.baseUrl,
+    agentId: params.executorAgentId,
+    request: {
+      jsonrpc: '2.0',
+      id: requestId,
+      params: {
+        name: 'p1_system_create_chat',
+        arguments: {
+          initial_text: params.initialText,
+          agent_id: params.targetAgentId ?? params.executorAgentId,
+          provider: params.provider,
+          context: params.context,
+          enable_agent_mode: params.enableAgentMode ?? false,
+          attachments: params.attachments,
+          x_aglit_ai_tool_reason: params.reason ?? 'SDK: createChat',
+        },
+      },
+      context: { sessionId: sessionIdForLogs, agentId: params.executorAgentId },
+    },
+  });
+
+  const toolSessionId = (result.data as any)?._meta?.sessionId ?? null;
+  return { ...result, sessionId: typeof toolSessionId === 'string' ? toolSessionId : null };
+}

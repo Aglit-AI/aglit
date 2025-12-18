@@ -2,7 +2,7 @@
  * Website Memory Service
  *
  * CRUD operations for website-specific memories. These memories are stored per-agent
- * and are associated with domain names (e.g., "github.com").
+ * and are associated with URL keys (domain + path, e.g., "github.com/user/repo").
  *
  * Storage path: ~/.aglit-ai/agents/{agentId}/memories/website-memories.json
  */
@@ -19,7 +19,7 @@ const MEMORY_DIR_NAME = 'memories';
 const MEMORY_FILE_NAME = 'website-memories.json';
 
 /**
- * Extract the domain from a URL.
+ * Extract the domain from a URL (without path).
  * Examples:
  *   "https://github.com/user/repo" -> "github.com"
  *   "http://www.example.com:8080/path" -> "example.com"
@@ -47,6 +47,55 @@ export function extractDomain(url: string): string {
     const match = url.match(/(?:https?:\/\/)?(?:www\.)?([^/:]+)/i);
     if (match && match[1]) {
       return match[1].toLowerCase();
+    }
+    return url.toLowerCase();
+  }
+}
+
+/**
+ * Extract a URL key (domain + path) from a URL.
+ * This is used to key memories by the full URL path, not just domain.
+ * Examples:
+ *   "https://github.com/user/repo" -> "github.com/user/repo"
+ *   "http://www.example.com:8080/path/to/page" -> "example.com/path/to/page"
+ *   "github.com" -> "github.com"
+ *   "github.com/org/repo/issues/123" -> "github.com/org/repo/issues/123"
+ */
+export function extractUrlKey(url: string): string {
+  try {
+    // Handle URLs without protocol
+    let urlToParse = url;
+    if (!url.includes('://')) {
+      urlToParse = `https://${url}`;
+    }
+
+    const parsed = new URL(urlToParse);
+    let hostname = parsed.hostname;
+
+    // Remove www. prefix if present
+    if (hostname.startsWith('www.')) {
+      hostname = hostname.slice(4);
+    }
+
+    // Combine hostname with pathname (remove trailing slash)
+    let pathname = parsed.pathname;
+    if (pathname === '/') {
+      pathname = '';
+    } else if (pathname.endsWith('/')) {
+      pathname = pathname.slice(0, -1);
+    }
+
+    return `${hostname.toLowerCase()}${pathname}`;
+  } catch {
+    // If URL parsing fails, try to extract manually
+    const match = url.match(/(?:https?:\/\/)?(?:www\.)?(.+)/i);
+    if (match && match[1]) {
+      let key = match[1].toLowerCase();
+      // Remove trailing slash
+      if (key.endsWith('/')) {
+        key = key.slice(0, -1);
+      }
+      return key;
     }
     return url.toLowerCase();
   }
@@ -210,7 +259,7 @@ export async function deleteWebsiteMemory(
 }
 
 /**
- * Apply a batch of memory updates for multiple domains within an agent.
+ * Apply a batch of memory updates for multiple URL keys within an agent.
  * Used by the finalize tool to create/update/delete memories in one operation.
  */
 export async function applyWebsiteMemoryUpdates(
@@ -225,27 +274,28 @@ export async function applyWebsiteMemoryUpdates(
   const now = new Date().toISOString();
 
   for (const update of updates) {
-    const domain = update.domain.toLowerCase();
+    // Normalize the URL key (domain + path)
+    const urlKey = extractUrlKey(update.urlKey);
     const { memories } = update;
 
-    if (!storage[domain]) {
-      storage[domain] = [];
+    if (!storage[urlKey]) {
+      storage[urlKey] = [];
     }
 
     for (const memoryOp of memories) {
       if (memoryOp.delete && memoryOp.id) {
         // Delete operation
-        storage[domain] = storage[domain].filter(m => m.id !== memoryOp.id);
+        storage[urlKey] = storage[urlKey].filter(m => m.id !== memoryOp.id);
       } else if (memoryOp.id) {
         // Update operation
-        const existingIndex = storage[domain].findIndex(m => m.id === memoryOp.id);
+        const existingIndex = storage[urlKey].findIndex(m => m.id === memoryOp.id);
         if (existingIndex !== -1) {
-          storage[domain][existingIndex].content = memoryOp.content;
-          storage[domain][existingIndex].updatedAt = now;
+          storage[urlKey][existingIndex].content = memoryOp.content;
+          storage[urlKey][existingIndex].updatedAt = now;
         }
         // If not found, treat as create with specified ID
         else {
-          storage[domain].push({
+          storage[urlKey].push({
             id: memoryOp.id,
             content: memoryOp.content,
             createdAt: now,
@@ -254,7 +304,7 @@ export async function applyWebsiteMemoryUpdates(
         }
       } else {
         // Create operation
-        storage[domain].push({
+        storage[urlKey].push({
           id: randomUUID(),
           content: memoryOp.content,
           createdAt: now,
@@ -264,8 +314,8 @@ export async function applyWebsiteMemoryUpdates(
     }
 
     // Clean up empty arrays
-    if (storage[domain].length === 0) {
-      delete storage[domain];
+    if (storage[urlKey].length === 0) {
+      delete storage[urlKey];
     }
   }
 

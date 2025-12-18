@@ -246,6 +246,14 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return container.resolve<ToolsProviderService>('ToolsProviderService');
   }
 
+  private async refreshToolsCacheSafely(reason: string): Promise<void> {
+    try {
+      await this.getToolsProvider().refreshToolCache();
+    } catch (error) {
+      console.warn(`[USER-TOOLS] Failed to refresh tool cache (${reason}):`, error);
+    }
+  }
+
   private ensureDirectory(targetPath: string): void {
     try {
       if (!fs.existsSync(targetPath)) {
@@ -1303,6 +1311,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const apiModel = this.toApiModel(record);
     console.log(`💾 [USER-TOOLS] Returning API model:`, JSON.stringify(apiModel, null, 2));
 
+    await this.refreshToolsCacheSafely('saveCustomTool');
     return apiModel;
   }
 
@@ -1394,6 +1403,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     console.log(
       `🛠️ [USER-TOOLS] Updated custom tool: ${record.tool.name} (${toolId}) to version ${newVersion}`
     );
+    await this.refreshToolsCacheSafely('updateCustomTool');
     return this.toApiModel(record);
   }
 
@@ -1471,11 +1481,13 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         );
       }
 
+      await this.refreshToolsCacheSafely('deleteCustomTool');
       return true;
     } else {
       const toolDir = this.getToolDirectory(toolId);
       await this.deleteDirectory(toolDir);
       console.log(`🗑️ [USER-TOOLS] Deleted entire custom tool directory: ${toolId}`);
+      await this.refreshToolsCacheSafely('deleteCustomTool');
       return true;
     }
   }
@@ -1542,6 +1554,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     console.log(
       `🔄 [USER-TOOLS] Rolled back custom tool: ${targetRecord.tool.name} (${toolId}) to version ${targetVersion}`
     );
+    await this.refreshToolsCacheSafely('rollbackToVersion');
     return this.toApiModel(targetRecord);
   }
 }

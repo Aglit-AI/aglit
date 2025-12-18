@@ -11,6 +11,7 @@ import {
     SetupResult,
     SetupStatus,
     ToolExecutionOptions,
+    getToolSchema,
 } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
@@ -100,18 +101,12 @@ export class TerminalProvider {
 
         // Validate that tool implements the terminal tool interface properly
         if (
-          !tool.name ||
           !tool.id ||
-          !tool.description ||
-          !tool.inputSchema ||
           typeof tool.execute !== 'function'
         ) {
           throw new Error(
             `Tool ${ToolClass.name} does not implement terminal tool interface properly. Missing: ${[
-              !tool.name && 'name',
               !tool.id && 'id',
-              !tool.description && 'description',
-              !tool.inputSchema && 'inputSchema',
               typeof tool.execute !== 'function' && 'execute method',
             ]
               .filter(Boolean)
@@ -387,23 +382,27 @@ export class TerminalProvider {
   getTools(): ProviderTool[] {
     return Array.from(this.tools.values()).map(tool => {
       const { providerType, providerName } = deriveProviderMetadata(tool.id);
+      const spec = getToolSchema(tool.id);
+      const description = spec?.description || tool.description || '';
+      const shortDescription = description
+        .split(/\r?\n/g)
+        .map((line: string) => line.trim())
+        .filter(Boolean)[0] || '';
 
       return {
         id: tool.id,
-        name: tool.name,
-        displayName: tool.displayName,
-        description: tool.description,
-        shortDescription:
-          tool.description.length > 100
-            ? `${tool.description.substring(0, 97)}...`
-            : tool.description,
+        name: tool.name || tool.id,
+        displayName: spec?.displayName || tool.displayName,
+        description,
+        shortDescription,
         categories: ['Shell'],
         providerId: providerType,
         providerType,
         providerName,
         requiresAuth: false,
         autoExecute: typeof tool.autoExecute === 'boolean' ? tool.autoExecute : undefined,
-        inputSchema: tool.inputSchema as any,
+        inputSchema: (spec?.inputSchema ?? tool.inputSchema) as any,
+        outputSchema: (spec?.outputSchema ?? tool.outputSchema) as any,
       };
     });
   }

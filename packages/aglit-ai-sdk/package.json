@@ -1,0 +1,29 @@
+{
+  "name": "aglit-ai-sdk",
+  "version": "0.1.0",
+  "description": "Aglit AI SDK helpers + OpenAPI-driven client generation entrypoints",
+  "author": "Aglit AI <support@aglit.ai>",
+  "license": "Proprietary",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "type": "commonjs",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "type-check": "tsc --noEmit",
+    "clean": "rm -rf dist",
+    "generate:clients": "node scripts/generate-openapi-client.js",
+    "generate:all": "node scripts/generate-all-clients.js"
+  },
+  "dependencies": {
+    "@aglit-ai/types": "workspace:*"
+  },
+  "devDependencies": {
+    "prettier": "^3.6.2",
+    "typescript": "^5.5.4"
+  }
+}

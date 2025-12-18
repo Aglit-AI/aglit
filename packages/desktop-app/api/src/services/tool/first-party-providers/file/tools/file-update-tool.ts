@@ -34,76 +34,8 @@ export class FileUpdateTool {
     return 'p1_file_update';
   }
 
-  get displayName(): string {
-    return 'Update File';
-  }
-
-  get description(): string {
-    return `Update file lines. Use start_line/end_line (1-indexed) or line_numbers:[start,end]. Mode: "replace" (default), "delete", "insert_after". No line numbers = replace entire file.`;
-  }
-
-  get shortDescription(): string {
-    return 'Update, delete, or insert lines in a file and show a diff';
-  }
-
-  get categories(): string[] {
-    return ['File', 'File System', 'Edit'];
-  }
-
-  get providerId(): string {
-    return 'file';
-  }
-
   get autoExecute(): boolean {
     return false;
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        file_path: {
-          type: 'string',
-          description: 'Absolute or relative path to the file to update.',
-        },
-        content: {
-          type: 'string',
-          description:
-            'Text to apply to the selected range. Required for "replace" and "insert_after" modes; optional for "delete".',
-        },
-        mode: {
-          type: 'string',
-          description:
-            'How to apply content to the selected range: "replace" (default), "delete", or "insert_after".',
-          enum: ['replace', 'delete', 'insert_after'],
-        },
-        line_numbers: {
-          type: 'array',
-          description:
-            'Two-element array: [startLine, endLine]. If a single value is provided, endLine defaults to startLine.',
-          items: {
-            type: 'number',
-          },
-          minItems: 1,
-          maxItems: 2,
-        },
-        start_line: {
-          type: 'number',
-          description:
-            '1-indexed start line. Use along with end_line when you prefer named fields.',
-        },
-        end_line: {
-          type: 'number',
-          description: '1-indexed end line (inclusive). Defaults to start_line when omitted.',
-        },
-        windowId: {
-          type: 'string',
-          description:
-            'Optional terminal session ID for resolving relative paths. Defaults to the latest active terminal.',
-        },
-      },
-      required: ['file_path'],
-    };
   }
 
   private validateArgs(args: any): asserts args is FileUpdateArgs {

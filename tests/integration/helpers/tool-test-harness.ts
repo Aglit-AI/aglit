@@ -13,6 +13,8 @@
  *   const result = await harness.executeTool('p1_browser_navigate', { url: 'https://example.com' }, agent.id);
  */
 
+import type { paths } from '@aglit-ai/types';
+
 export interface ToolExecutionResult {
   success: boolean;
   response: string;
@@ -30,6 +32,7 @@ export interface TestAgentConfig {
   toolIds: string[];
   systemPrompt?: string;
   hidden?: boolean;
+  memoryEnabled?: boolean;
 }
 
 export interface TestAgent {
@@ -46,13 +49,28 @@ export interface ExecuteToolOptions {
   timeout?: number;
 }
 
+export interface CreateCustomToolPayload {
+  tool: Record<string, any>;
+  testCases?: any[];
+}
+
+export type GetChatResponse =
+  paths['/chats/{sessionId}']['get']['responses']['200']['content']['application/json'];
+export type DeleteChatResponse =
+  paths['/chats/{sessionId}']['delete']['responses']['200']['content']['application/json'];
+
 export class TestHarness {
   private serverUrl: string;
   private createdAgents: string[] = [];
+  private createdCustomTools: Array<{ toolId: string; version?: number }> = [];
 
   constructor(options: { port?: number | string } = {}) {
     const port = options.port || process.env.SERVER_PORT || '49117';
     this.serverUrl = `http://localhost:${port}`;
+  }
+
+  get baseUrl(): string {
+    return this.serverUrl;
   }
 
   /**
@@ -102,6 +120,7 @@ export class TestHarness {
       toolIdToAgentSpecificToolContext,
       systemPrompt: config.systemPrompt || 'You are a test agent. Keep responses concise.',
       hidden: config.hidden ?? true,
+      memoryEnabled: config.memoryEnabled,
     };
 
     const createResponse = await fetch(`${this.serverUrl}/agents`, {
@@ -150,6 +169,158 @@ export class TestHarness {
       await this.deleteAgent(agentId);
     }
     this.createdAgents = [];
+
+    for (const tool of this.createdCustomTools) {
+      await this.deleteCustomTool(tool.toolId, tool.version);
+    }
+    this.createdCustomTools = [];
+  }
+
+  /**
+   * Fetch the /user/tools API response (includes first-party tool summaries + custom tools).
+   */
+  async getUserTools(): Promise<any> {
+    const response = await fetch(`${this.serverUrl}/user/tools`, { method: 'GET' });
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`Failed to get user tools: HTTP ${response.status}: ${text}`);
+    }
+    return await response.json();
+  }
+
+  /**
+   * Fetch chat payload via GET /chats/:chatId.
+   */
+  async getChat(chatId: string): Promise<GetChatResponse> {
+    const response = await fetch(`${this.serverUrl}/chats/${encodeURIComponent(chatId)}`, {
+      method: 'GET',
+    });
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`Failed to get chat: HTTP ${response.status}: ${text}`);
+    }
+    return (await response.json()) as GetChatResponse;
+  }
+
+  /**
+   * Delete chat via DELETE /chats/:chatId.
+   */
+  async deleteChat(chatId: string): Promise<boolean> {
+    try {
+      const response = await fetch(`${this.serverUrl}/chats/${encodeURIComponent(chatId)}`, {
+        method: 'DELETE',
+      });
+      return response.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Approve a pending tool execution (used by chat-based flows when approvals are enabled).
+   */
+  async approvePendingTool(params: {
+    agentId: string;
+    toolExecutionId: string;
+    toolName: string;
+    arguments?: Record<string, any>;
+    sessionId?: string;
+  }): Promise<any> {
+    const response = await fetch(
+      `${this.serverUrl}/agents/${encodeURIComponent(params.agentId)}/tools/approval/${encodeURIComponent(params.toolExecutionId)}/approve`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tool: {
+            name: params.toolName,
+            resolvedId: params.toolName,
+            arguments: params.arguments ?? {},
+          },
+          sessionId: params.sessionId,
+        }),
+      }
+    );
+
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`Failed to approve pending tool: HTTP ${response.status}: ${text}`);
+    }
+
+    return await response.json();
+  }
+
+  /**
+   * Create a custom tool via POST /user/tools. This creates metadata + initializes the tool directory.
+   */
+  async createCustomTool(payload: CreateCustomToolPayload): Promise<any> {
+    const response = await fetch(`${this.serverUrl}/user/tools`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`Failed to create custom tool: HTTP ${response.status}: ${text}`);
+    }
+
+    const tool: any = await response.json();
+    const toolId = (tool as any)?.id;
+    if (typeof toolId === 'string' && toolId.trim()) {
+      this.createdCustomTools.push({ toolId, version: 0 });
+    }
+    return tool;
+  }
+
+  /**
+   * Write/update a file inside a tool directory via POST /system/write-tool-file.
+   */
+  async writeToolFile(params: {
+    toolId: string;
+    filePath: string;
+    content: string;
+    makeExecutable?: boolean;
+  }): Promise<any> {
+    const response = await fetch(`${this.serverUrl}/system/write-tool-file`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        toolId: params.toolId,
+        filePath: params.filePath,
+        content: params.content,
+        makeExecutable: params.makeExecutable ?? false,
+      }),
+    });
+
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`Failed to write tool file: HTTP ${response.status}: ${text}`);
+    }
+
+    return await response.json();
+  }
+
+  /**
+   * Delete a custom tool (or a specific version) via DELETE /user/tools/:toolId?version=.
+   * When version is provided and it's the last version, this removes metadata + directory.
+   */
+  async deleteCustomTool(toolId: string, version?: number): Promise<boolean> {
+    try {
+      const url = new URL(`${this.serverUrl}/user/tools/${encodeURIComponent(toolId)}`);
+      if (version !== undefined) {
+        url.searchParams.set('version', String(version));
+      }
+
+      const response = await fetch(url.toString(), { method: 'DELETE' });
+      if (!response.ok) {
+        return false;
+      }
+      const payload: any = await response.json().catch(() => null);
+      return payload?.success === true;
+    } catch {
+      return false;
+    }
   }
 
   /**

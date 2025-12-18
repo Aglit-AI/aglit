@@ -268,6 +268,8 @@ interface APNsPayload {
   type?: string;
   /** Whether this is an actionable notification with full details */
   actionable?: boolean;
+  /** URL to image for rich notifications (processed by Notification Service Extension) */
+  imageUrl?: string;
   /** Agent ID for handling actions */
   agentId?: string;
   /** Agent display name */
@@ -308,6 +310,8 @@ function buildAPNsPayload(payload: PushNotificationPayload): APNsPayload {
     // Include top-level fields
     type: payload.type,
     ...(payload.actionable !== undefined ? { actionable: payload.actionable } : {}),
+    // Include image URL for rich notifications (processed by Notification Service Extension)
+    ...(payload.imageUrl ? { imageUrl: payload.imageUrl } : {}),
   };
 }
 

@@ -32,7 +32,46 @@ import {
   PREVIEW_HEIGHT_SIDE,
   PREVIEW_HEIGHT_SIDE_COMPACT,
 } from './live-stream-props';
+import { useBufferedImageSwap } from './useBufferedImageSwap';
 import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
+
+const extractNumericId = (
+  id: string | null | undefined,
+  options?: { prefix?: string }
+): number | null => {
+  if (typeof id !== 'string') return null;
+  const trimmed = id.trim();
+  if (!trimmed) return null;
+
+  if (/^\d+$/.test(trimmed)) {
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  if (options?.prefix) {
+    const match = trimmed.match(new RegExp(`${options.prefix}:(\\d+)(?::|$)`, 'i'));
+    if (match?.[1]) {
+      const parsed = Number(match[1]);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+  }
+
+  // Common window identifier format: "window:<cgWindowNumber>:0"
+  const windowMatch = trimmed.match(/window:(\d+)(?::|$)/i);
+  if (windowMatch?.[1]) {
+    const parsed = Number(windowMatch[1]);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  // Common display identifier format: "display:<n>"
+  const displayMatch = trimmed.match(/display:(\d+)(?::|$)/i);
+  if (displayMatch?.[1]) {
+    const parsed = Number(displayMatch[1]);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  return null;
+};
 
 /**
  * Extract visual frames from the event's frames array.
@@ -228,21 +267,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Determine stream type for tool mapping
   const streamType = useMemo(() => getVisualStreamType(appId), [appId]);
 
-  // Parse windowId as number for app streams (it's stored as string in LiveStream)
-  const windowIdNum = useMemo(() => {
-    if (streamType === 'app' && windowId) {
-      const parsed = parseInt(windowId, 10);
-      return Number.isNaN(parsed) ? undefined : parsed;
-    }
-    return undefined;
-  }, [streamType, windowId]);
-
   const desktopDisplayId = useMemo(() => {
     if (streamType !== 'desktop' || !windowId) {
       return undefined;
     }
-    const parsed = parseInt(windowId, 10);
-    return Number.isNaN(parsed) ? undefined : parsed;
+    const parsed = extractNumericId(windowId, { prefix: 'display' });
+    return parsed == null ? undefined : parsed;
   }, [streamType, windowId]);
 
   // Check if we have the required context for interactive mode
@@ -250,17 +280,19 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // even if the session has stopped. The backend will return an error if the resource is gone.
   const hasInteractionContext = useMemo(() => {
     if (!sessionId || !agentId) return false;
+    const hasWindowId = typeof windowId === 'string' && windowId.trim().length > 0;
     switch (streamType) {
       case 'browser':
-        return Boolean(windowId); // windowId
+        return hasWindowId; // windowId
       case 'desktop':
         return true; // displayId is optional
       case 'app':
-        return Boolean(appId && windowIdNum != null);
+        // windowId is an opaque identifier (often "window:<id>:0") and should not be parsed here.
+        return Boolean(appId && hasWindowId);
       default:
         return false;
     }
-  }, [sessionId, agentId, streamType, windowId, appId, windowIdNum]);
+  }, [sessionId, agentId, streamType, windowId, appId]);
 
   // Use visual stream interaction hook for click/scroll/type
   // Only enable when we have all required context
@@ -269,13 +301,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     agentId: agentId ?? '',
     streamType,
     // windowId is unified: for browser it's the browser context ID (string),
-    // for app it's the window number (pass as string), for desktop it's displayId
-    windowId:
-      streamType === 'browser'
-        ? windowId
-        : streamType === 'app'
-          ? String(windowIdNum ?? '')
-          : windowId,
+    // for app it's the platform window identifier, for desktop it's displayId
+    windowId,
     appId: streamType === 'app' ? appId : undefined,
     displayId: desktopDisplayId,
     enabled: isInteractive && hasInteractionContext,
@@ -480,21 +507,27 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     setCurrentFrameIndex(filteredFrames.length - 1);
   }, [filteredFrames, pinnedFrameTimestamp]);
 
-  // Current frame for display
-  const currentFrame = useMemo(() => {
+  // Selected frame (from scrubber/pin/startFrame)
+  const selectedFrame = useMemo(() => {
     if (filteredFrames.length === 0) return null;
     const index = Math.min(currentFrameIndex, filteredFrames.length - 1);
     return filteredFrames[index] ?? null;
   }, [filteredFrames, currentFrameIndex]);
 
-  // Resolve current frame source URL
+  // Resolve selected frame source URL
   const rawFrameSrc = useMemo(() => {
-    if (!currentFrame?.path) return null;
-    return resolveSessionAssetSrc([currentFrame.path]) ?? null;
-  }, [currentFrame]);
+    if (!selectedFrame?.path) return null;
+    return resolveSessionAssetSrc([selectedFrame.path]) ?? null;
+  }, [selectedFrame]);
 
   // Sign the URL for remote session requests
-  const { signedUrl: frameSrc } = useSignedUrl(rawFrameSrc ?? undefined);
+  const { signedUrl: desiredFrameSrc } = useSignedUrl(rawFrameSrc ?? undefined);
+
+  // Double-buffer <img src> updates to avoid black flashes while the new frame decodes.
+  const { src: frameSrc, value: currentFrame } = useBufferedImageSwap(
+    desiredFrameSrc,
+    selectedFrame
+  );
 
   // Get current action for the selected frame
   const currentAction = useMemo(() => {
@@ -1031,14 +1064,14 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
               err
             );
           });
-      } else if (streamType === 'app' && appId && windowIdNum != null) {
-        // For app: start interactive capture (bypasses session-active check)
+      } else if (streamType === 'app' && appId && windowId) {
+        // For app: attempt to start interactive capture for smoother feedback.
         const startPath = `/chats/${sessionId}/live-streams/app/start-interactive-capture`;
         await api
           .call({
             method: 'POST',
             path: startPath,
-            body: { appId: appId, windowId: windowIdNum, agentId, intervalMs: 500 },
+            body: { appId: appId, windowId, agentId, intervalMs: 500 },
           })
           .catch(err => {
             console.warn('[VisualLiveStreamWindow] Failed to start app interactive capture:', err);
@@ -1073,7 +1106,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     agentId,
     desktopDisplayId,
     appId,
-    windowIdNum,
   ]);
 
   // ============================================================================
@@ -1248,6 +1280,17 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Show timeline in full variant with multiple frames
   const showTimeline = !isPreview && hasMultipleFrames;
 
+  const interactUnavailableMessage = useMemo(() => {
+    if (hasInteractionContext) return null;
+    if (!sessionId || !agentId) {
+      return 'Waiting for session context. Ensure the stream is associated with an active chat session.';
+    }
+    if (streamType === 'app' && !windowId) {
+      return 'Waiting for window id. Interact becomes available once the stream has a valid window target.';
+    }
+    return 'Waiting for interaction context. Ensure the stream has a valid target.';
+  }, [agentId, hasInteractionContext, sessionId, streamType, windowId]);
+
   return (
     <div
       className={`${containerClasses} ${className ?? ''}`}
@@ -1277,7 +1320,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         <div className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] uppercase tracking-[0.12em] text-amber-200">
           <span className="font-semibold">Interact unavailable</span>
           <span className="text-amber-100/80 normal-case tracking-normal">
-            Waiting for live session context. Ensure the stream is active.
+            {interactUnavailableMessage}
           </span>
         </div>
       )}

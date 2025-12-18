@@ -21,14 +21,6 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
     return 'p1_browser_check_download_progress';
   }
 
-  get displayName(): string {
-    return 'Check Download Progress';
-  }
-
-  get description(): string {
-    return 'Checks the progress of a file download started by p1_browser_download_file. Monitors the download until it is copied into the session downloads folder.';
-  }
-
   get shortDescription(): string {
     return 'Check download progress';
   }
@@ -43,19 +35,6 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
 
   get autoExecute(): boolean {
     return true;
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        streamId: {
-          type: 'string',
-          description: 'The stream ID returned by the p1_browser_download_file tool.',
-        },
-      },
-      required: ['streamId'],
-    };
   }
 
   validateArgs(args: any): void {

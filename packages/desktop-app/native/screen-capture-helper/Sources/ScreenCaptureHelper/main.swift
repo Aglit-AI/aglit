@@ -546,7 +546,7 @@ final class ScreenCaptureHelper {
             guard let displayId = command.displayId else {
                 throw HelperError.invalidCommand("displayId is required for display target")
             }
-            guard let display = content.displays.first(where: { $0.displayID == displayId }) else {
+            guard let display = resolveDisplay(commandDisplayId: displayId, content: content) else {
                 throw HelperError.missingDisplay(displayId)
             }
             return ContentFilterResult(
@@ -554,6 +554,52 @@ final class ScreenCaptureHelper {
                 windowStatus: nil
             )
         }
+    }
+
+    private func resolveDisplay(commandDisplayId: UInt32, content: SCShareableContent) -> SCDisplay? {
+        if let direct = content.displays.first(where: { $0.displayID == commandDisplayId }) {
+            return direct
+        }
+
+        // If callers pass a 1-based "display index" (e.g. 1 = main display), fall back
+        // to selecting by position in the shareable content list (with main display first).
+        let displays = content.displays
+        guard !displays.isEmpty else {
+            return nil
+        }
+
+        let index = Int(commandDisplayId) - 1
+        guard index >= 0 && index < displays.count else {
+            return nil
+        }
+
+        let ordered = orderDisplaysMainFirst(displays)
+        return ordered[index]
+    }
+
+    private func orderDisplaysMainFirst(_ displays: [SCDisplay]) -> [SCDisplay] {
+        guard let mainId = resolveMainDisplayId(),
+              let mainIndex = displays.firstIndex(where: { $0.displayID == mainId }) else {
+            return displays
+        }
+
+        if mainIndex == 0 {
+            return displays
+        }
+
+        var ordered: [SCDisplay] = [displays[mainIndex]]
+        for (index, display) in displays.enumerated() where index != mainIndex {
+            ordered.append(display)
+        }
+        return ordered
+    }
+
+    private func resolveMainDisplayId() -> UInt32? {
+        let key = NSDeviceDescriptionKey("NSScreenNumber")
+        guard let number = NSScreen.main?.deviceDescription[key] as? NSNumber else {
+            return nil
+        }
+        return number.uint32Value
     }
 
     private func releaseStream(command: ReleaseCommand) async throws {

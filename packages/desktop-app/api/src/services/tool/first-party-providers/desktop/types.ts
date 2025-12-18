@@ -1,4 +1,4 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../tool-provider-types';
 
 /**
@@ -21,6 +21,7 @@ export interface DesktopTool {
     properties: Record<string, any>;
     required?: string[];
   };
+  outputSchema?: ExtendedJSONSchema;
   validateArgs?: (args: any) => void;
   execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult>;
 }

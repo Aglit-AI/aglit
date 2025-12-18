@@ -35,56 +35,8 @@ export class ViewFileTool {
     return 'p1_file_view';
   }
 
-  get displayName(): string {
-    return 'View File';
-  }
-
-  get description(): string {
-    return `View file contents (first ${MAX_CONTENT_LENGTH} chars). Supports absolute/relative paths, optional line_range_start/end (0-indexed) for partial reads.`;
-  }
-
-  get shortDescription(): string {
-    return 'View file contents';
-  }
-
-  get categories(): string[] {
-    return ['File', 'File System', 'Read'];
-  }
-
-  get providerId(): string {
-    return 'file';
-  }
-
   get autoExecute(): boolean {
     return true;
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        file_path: {
-          type: 'string',
-          description: 'Absolute or relative path to the file to view.',
-        },
-        windowId: {
-          type: 'string',
-          description:
-            'Optional terminal session ID for resolving relative paths. Defaults to the latest active terminal.',
-        },
-        line_range_start: {
-          type: 'number',
-          description:
-            'Optional starting line number (0-indexed) to read from the file. If omitted, starts from the beginning.',
-        },
-        line_range_end: {
-          type: 'number',
-          description:
-            'Optional ending line number (0-indexed) to read to in the file. If omitted, reads to the end.',
-        },
-      },
-      required: ['file_path'],
-    };
   }
 
   private validateArgs(args: any): asserts args is ViewFileArgs {

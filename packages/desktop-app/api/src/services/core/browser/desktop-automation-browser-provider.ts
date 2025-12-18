@@ -1925,17 +1925,26 @@ for _ in 1...${clickCount} {
     windowId: string,
     code: string
   ): Promise<BrowserProviderJavaScriptResult> {
-    // Find the session to get browser type and OSA window ID
+    const targetNumericId = this.parseWindowNumericId(windowId);
+
+    // Find the session to get browser type and OSA window ID (support multiple windowId formats)
     let session: DesktopAutomationBrowserSession | undefined;
     for (const s of this.sessions.values()) {
       if (s.windowId === windowId) {
         session = s;
         break;
       }
+      if (targetNumericId !== null) {
+        const candidateNumeric = this.parseWindowNumericId(s.windowId);
+        if (candidateNumeric !== null && candidateNumeric === targetNumericId) {
+          session = s;
+          break;
+        }
+      }
     }
 
     const browserType = session?.browserType || (await this.detectRunningBrowser());
-    const osaWindowId = session?.osaWindowId;
+    let osaWindowId = session?.osaWindowId;
 
     // Normalize the code to ensure it returns a value
     const normalized = ensureFinalExpressionReturns(code);
@@ -1952,6 +1961,15 @@ for _ in 1...${clickCount} {
 
     try {
       const commands = BROWSER_COMMANDS[browserType];
+
+      // If we don't have a known AppleScript id for this window yet, try to resolve it from
+      // a CGWindowNumber/unified window identifier (windowId) by enumerating browser windows.
+      if (!osaWindowId && targetNumericId !== null) {
+        const resolved = await this.resolveOsaWindowIdFromCgWindowNumber(targetNumericId, browserType);
+        if (resolved) {
+          osaWindowId = resolved;
+        }
+      }
 
       // Wrap user code to capture result as JSON
       const wrappedCode = `(function() {
@@ -2006,6 +2024,50 @@ for _ in 1...${clickCount} {
 
       return { success: false, error: `JavaScript execution failed: ${errorMessage}` };
     }
+  }
+
+  private parseAppleScriptWindowIdList(raw: string): number[] {
+    const ids = raw
+      .split(',')
+      .map(entry => entry.trim())
+      .filter(Boolean)
+      .map(entry => Number.parseInt(entry, 10))
+      .filter(n => Number.isFinite(n) && n > 0);
+    return Array.from(new Set(ids));
+  }
+
+  private async listAppleScriptWindowIds(browserType: OSABrowserType): Promise<number[]> {
+    const bundleId = this.getBrowserBundleId(browserType);
+    const appName = this.getAppNameFromBundleId(bundleId);
+    const raw = await this.runAppleScript(`tell application "${appName}" to get id of every window`);
+    if (!raw || raw === 'missing value') {
+      return [];
+    }
+    return this.parseAppleScriptWindowIdList(raw);
+  }
+
+  private async resolveOsaWindowIdFromCgWindowNumber(
+    cgWindowNumber: number,
+    browserType: OSABrowserType
+  ): Promise<number | undefined> {
+    const bundleId = this.getBrowserBundleId(browserType);
+    const appleScriptWindowIds = await this.listAppleScriptWindowIds(browserType);
+    if (appleScriptWindowIds.length === 0) {
+      return undefined;
+    }
+
+    for (const appleScriptWindowId of appleScriptWindowIds) {
+      const resolvedCg = await this.getCGWindowIdFromAppleScriptId(appleScriptWindowId, bundleId);
+      if (!resolvedCg) {
+        continue;
+      }
+      const resolvedNumeric = Number.parseInt(resolvedCg, 10);
+      if (Number.isFinite(resolvedNumeric) && resolvedNumeric === cgWindowNumber) {
+        return appleScriptWindowId;
+      }
+    }
+
+    return undefined;
   }
 
   /**

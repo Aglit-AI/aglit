@@ -12,6 +12,7 @@
 
 p1_file_view:
   displayName: View File
+  description: Read a file (optionally a line range) and return a truncated preview with metadata.
   inputSchema:
     type: object
     properties:
@@ -50,6 +51,7 @@ p1_file_view:
 
 p1_file_write:
   displayName: Write File
+  description: Create or overwrite a file with provided content (UTF-8).
   inputSchema:
     type: object
     properties:
@@ -79,6 +81,7 @@ p1_file_write:
 
 p1_file_update:
   displayName: Update File
+  description: Update an existing file by replacing/deleting/inserting text in a line range.
   inputSchema:
     type: object
     properties:
@@ -126,6 +129,7 @@ p1_file_update:
 
 p1_file_delete:
   displayName: Delete File
+  description: Delete a file at the given path.
   inputSchema:
     type: object
     properties:
@@ -149,6 +153,7 @@ p1_file_delete:
 
 p1_file_image_analyze:
   displayName: Analyze Image
+  description: Answer a question about an image file using the configured vision model.
   inputSchema:
     type: object
     properties:
@@ -192,6 +197,7 @@ p1_file_image_analyze:
 
 p1_file_annotate:
   displayName: Annotate File
+  description: Attach annotations to an asset by highlighting regions or text spans.
   inputSchema:
     type: object
     properties:
@@ -227,6 +233,7 @@ p1_file_annotate:
 
 p1_file_search:
   displayName: Search Files
+  description: Search file contents or names using ripgrep/fd with optional filters.
   inputSchema:
     type: object
     properties:

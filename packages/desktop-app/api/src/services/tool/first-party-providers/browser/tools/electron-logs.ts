@@ -21,10 +21,6 @@ export class ElectronLogsTool extends BaseBrowserTool {
     return 'p1_browser_electron_logs';
   }
 
-  get description(): string {
-    return 'Inspect Electron main-process stdout/stderr emitted during an automated session. Use after `open_electron` to review backend logging alongside renderer console output.';
-  }
-
   get shortDescription(): string {
     return 'Fetch Electron main-process logs';
   }
@@ -35,34 +31,6 @@ export class ElectronLogsTool extends BaseBrowserTool {
 
   get providerId(): string {
     return 'system';
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        windowId: {
-          type: 'string',
-          description:
-            'Optional identifier for the browser instance. Provide a unique value to control multiple Electron sessions concurrently.',
-          default: 'default',
-        },
-        stream: {
-          type: 'string',
-          enum: ['stdout', 'stderr', 'both'],
-          description: 'Which Electron log stream to include.',
-          default: 'both',
-        },
-        limit: {
-          type: 'number',
-          description: 'Maximum number of log entries to include (most recent first).',
-          default: 100,
-          minimum: 1,
-          maximum: 500,
-        },
-      },
-      required: [],
-    };
   }
 
   private formatLogs(entries: ElectronLogEntry[]): string {
