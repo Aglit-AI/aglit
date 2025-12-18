@@ -2,10 +2,7 @@ import { CallToolResult, EntityMemory } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
 import { container } from 'tsyringe';
-import {
-  AppScriptingInfo,
-  getFullAppScriptingInfo
-} from '../../../../core/app-scripting-registry';
+import { AppScriptingInfo, getFullAppScriptingInfo } from '../../../../core/app-scripting-registry';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { getAppIconBase64 } from '../../../../core/window';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
@@ -24,10 +21,7 @@ import {
 } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, DEFAULT_PATHS, ERROR_MESSAGES } from '../../desktop/constants';
 import type { DisplayInfo } from '../../desktop/types';
-import {
-  ScreenVisionPayload,
-  ScreenVisionService,
-} from '../../../../vision/screen-vision-service';
+import { ScreenVisionPayload, ScreenVisionService } from '../../../../vision/screen-vision-service';
 
 type WindowScreenshotCapture = Awaited<ReturnType<BaseDesktopTool['captureWindowScreenshot']>>;
 type ScreenVisionAttachment = {
@@ -86,15 +80,7 @@ export class DesktopViewTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return `Capture screenshots of macOS app windows and return structured JSON with window data, screenshot paths, accessibility tree, and scripting capabilities.
-
-Returns:
-- **Screenshots**: Visual captures of app windows
-- **Accessibility tree**: UI element hierarchy (buttons, text fields, menus) for automation
-- **Scripting info**: Available scripting languages (AppleScript, Python, VBA) with example code
-- **Vision index**: Each capture writes an \`index.json\` next to the screenshot with OCR/detector hits. Use MCP shell tools (for example, open a terminal with \`p1_terminal_open_terminal\`, run commands via \`p1_terminal_type\`, and read output with \`p1_terminal_view_terminal\`) to inspect that file and pull the \`bbox\` center coordinates for the UI element you want to click (such as File -> Open Recent). Always rely on the JSON rather than estimating offsets.
-
-Note: System-level dialogs (file pickers, permission prompts, system preferences) may not be captured by app tools. For these, use desktop tools (p1_desktop_view) which capture the entire screen.`;
+    return "Capture app window screenshots with vision index (OCR/element detection), accessibility tree, and scripting info. Returns index.json with bbox coordinates for clicking. Use appId='desktop' for full screen capture.";
   }
 
   get shortDescription(): string {
@@ -353,8 +339,8 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
           console.warn(`⚠️ [DesktopView] Failed to get scripting info:`, err?.message || err);
           return null;
         }),
-        // Fetch app memories (universal - available to all agents)
-        appMemoryService.getAppMemories(appId).catch(err => {
+        // Fetch app memories for this agent
+        appMemoryService.getAppMemories(context.agentId, appId).catch(err => {
           console.warn(`⚠️ [DesktopView] Failed to fetch app memories:`, err?.message || err);
           return [] as EntityMemory[];
         }),
@@ -808,11 +794,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
 
       const extension = path.extname(localPath).replace('.', '').toLowerCase();
       const normalizedFormat: 'webp' | 'png' | 'jpg' =
-        extension === 'png'
-          ? 'png'
-          : extension === 'jpg' || extension === 'jpeg'
-            ? 'jpg'
-            : 'webp';
+        extension === 'png' ? 'png' : extension === 'jpg' || extension === 'jpeg' ? 'jpg' : 'webp';
 
       const bundleSegment = this.sanitizePathSegment(appId || 'app') || 'app';
       const windowSegment =
@@ -1117,18 +1099,18 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
   }: {
     appId: string;
     appName?: string | null;
-    window: { id: number; ownerName?: string; bounds?: { x: number; y: number; width: number; height: number } };
+    window: {
+      id: number;
+      ownerName?: string;
+      bounds?: { x: number; y: number; width: number; height: number };
+    };
   }): Promise<void> {
     if (!window || typeof window.id !== 'number') {
       return;
     }
 
     try {
-      await this.desktopService.focusWindow(
-        appId,
-        window.id,
-        window.ownerName || appName || appId
-      );
+      await this.desktopService.focusWindow(appId, window.id, window.ownerName || appName || appId);
     } catch (error: any) {
       console.warn(
         `⚠️ [DesktopView] Failed to focus window ${window.id} for ${appId}:`,
@@ -1275,8 +1257,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
         : undefined;
 
     if (frameCacheKey) {
-      const cachedPayload =
-        DesktopViewTool.getVisionPayloadFromFrameCache(frameCacheKey);
+      const cachedPayload = DesktopViewTool.getVisionPayloadFromFrameCache(frameCacheKey);
       if (cachedPayload) {
         const merged = this.mergeVisionMetadata(
           { ...cachedPayload, imagePath: params.screenshotPath },
@@ -1303,10 +1284,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
           return null;
         }
         if (frameCacheKey) {
-          DesktopViewTool.storeVisionPayloadInFrameCache(
-            frameCacheKey,
-            result.payload
-          );
+          DesktopViewTool.storeVisionPayloadInFrameCache(frameCacheKey, result.payload);
         }
         return {
           indexPath: result.indexPath,
@@ -1381,9 +1359,7 @@ Note: System-level dialogs (file pickers, permission prompts, system preferences
     return JSON.parse(JSON.stringify(payload));
   }
 
-  private static getVisionPayloadFromFrameCache(
-    frameUri: string
-  ): ScreenVisionPayload | null {
+  private static getVisionPayloadFromFrameCache(frameUri: string): ScreenVisionPayload | null {
     const cached = this.frameVisionCache.get(frameUri);
     if (!cached) {
       return null;

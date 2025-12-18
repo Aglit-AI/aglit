@@ -29,9 +29,6 @@ interface ToolsTabProps {
   onRequireReasonChange: (value: boolean) => void;
   toolTimeoutSeconds: number | null;
   onToolTimeoutChange: (value: number | null) => void;
-  memoryEnabled: boolean;
-  onMemoryEnabledChange: (value: boolean) => void;
-  onViewMemories: () => void;
 }
 
 const MIN_TOOL_TIMEOUT_SECONDS = 5;
@@ -57,9 +54,6 @@ export function ToolsTab({
   onRequireReasonChange,
   toolTimeoutSeconds,
   onToolTimeoutChange,
-  memoryEnabled,
-  onMemoryEnabledChange,
-  onViewMemories,
 }: ToolsTabProps) {
   const isSystemAgent = item?.categories?.includes('System') ?? false;
 
@@ -164,38 +158,6 @@ export function ToolsTab({
                       <span
                         className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
                           requireReason ? 'translate-x-5' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-700/70 bg-slate-950/60 px-3 py-2">
-                    <div className="flex-1">
-                      <p className="text-sm font-medium text-slate-100">Enable memory</p>
-                      <p className="text-xs text-slate-400">
-                        Each session can save or reuse up to 5KB of learnings (session IDs, asset
-                        references, or lessons) so future runs can reference what happened.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={onViewMemories}
-                        className="mt-2 text-xs font-semibold text-sky-400 hover:text-sky-300 transition-colors underline-offset-2 hover:underline"
-                      >
-                        Click here to view memories
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={memoryEnabled}
-                      onClick={() => onMemoryEnabledChange(!memoryEnabled)}
-                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
-                        memoryEnabled ? 'bg-emerald-500' : 'bg-slate-700'
-                      } cursor-pointer`}
-                    >
-                      <span
-                        className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-                          memoryEnabled ? 'translate-x-5' : 'translate-x-1'
                         }`}
                       />
                     </button>

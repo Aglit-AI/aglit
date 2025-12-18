@@ -79,7 +79,7 @@ export class CreateOrUpdateToolTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Create a new custom tool or update an existing one. If toolId is provided and exists, updates that tool. If cloneFrom is provided, creates a new tool based on the source tool. Custom tools are main.sh scripts under ~/.aglit-ai/tools/ that can invoke other tools via the execute API.';
+    return 'Create/update custom tool. Provide toolId to update, cloneFrom to clone. Tools are shell scripts under ~/.aglit-ai/tools/.';
   }
 
   get shortDescription(): string {
@@ -109,7 +109,8 @@ export class CreateOrUpdateToolTool extends BaseAgentBuilderTool {
         },
         cloneFrom: {
           type: 'string',
-          description: 'ID of a tool to clone from. The new tool will inherit settings from this tool with your overrides applied.',
+          description:
+            'ID of a tool to clone from. The new tool will inherit settings from this tool with your overrides applied.',
         },
         name: {
           type: 'string',
@@ -143,7 +144,10 @@ export class CreateOrUpdateToolTool extends BaseAgentBuilderTool {
       type: 'object' as const,
       properties: {
         success: { type: 'boolean', description: 'Operation success status' },
-        operation: { type: 'string', description: 'Operation performed: "created", "updated", or "cloned"' },
+        operation: {
+          type: 'string',
+          description: 'Operation performed: "created", "updated", or "cloned"',
+        },
         toolId: { type: 'string', description: 'Tool ID' },
         toolPath: { type: 'string', description: 'Absolute path where the tool files are' },
         entryPoint: { type: 'string', description: 'Primary script (main.sh)' },
@@ -289,13 +293,16 @@ export class CreateOrUpdateToolTool extends BaseAgentBuilderTool {
         const existingRecord = await this.userToolsService.getCustomTool?.('default-user', toolId);
         if (existingRecord?.tool) {
           const updatePayload = {
-            tool: deepMergeWithNull({ ...existingRecord.tool }, {
-              name: updates.name,
-              description: updates.description,
-              categories: updates.categories,
-              inputSchema: updates.inputSchema,
-              outputSchema: updates.outputSchema,
-            }),
+            tool: deepMergeWithNull(
+              { ...existingRecord.tool },
+              {
+                name: updates.name,
+                description: updates.description,
+                categories: updates.categories,
+                inputSchema: updates.inputSchema,
+                outputSchema: updates.outputSchema,
+              }
+            ),
             testCases: existingRecord.testCases || [],
           };
           await this.userToolsService.updateCustomTool('default-user', toolId, updatePayload);
@@ -310,7 +317,10 @@ export class CreateOrUpdateToolTool extends BaseAgentBuilderTool {
     let commitId: string | undefined;
     if (this.userToolsService?.getCustomToolMetadata) {
       try {
-        const toolMetadata = await this.userToolsService.getCustomToolMetadata('default-user', toolId);
+        const toolMetadata = await this.userToolsService.getCustomToolMetadata(
+          'default-user',
+          toolId
+        );
         version = toolMetadata?.latestVersion ?? 0;
       } catch {}
     }

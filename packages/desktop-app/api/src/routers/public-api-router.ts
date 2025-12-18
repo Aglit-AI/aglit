@@ -228,12 +228,18 @@ export function createPublicApiRouter(
 
       const result = await sessionsService.getRecentConversations(query);
 
-      // Get active sessions to determine status
+      // Get active sessions (SSOT for status and hasPendingApproval)
       const activeSessions = getActiveProviderInvocations();
-      const activeSessionMap = new Map<string, 'active' | 'stopped' | 'ended'>();
+      const activeSessionMap = new Map<
+        string,
+        { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }
+      >();
       for (const session of activeSessions) {
         if (session.sessionId) {
-          activeSessionMap.set(session.sessionId, session.status ?? 'active');
+          activeSessionMap.set(session.sessionId, {
+            status: session.status ?? 'active',
+            hasPendingApproval: session.hasPendingApproval ?? false,
+          });
         }
       }
 
@@ -242,20 +248,14 @@ export function createPublicApiRouter(
       const conversationsWithStatus: ConversationSummary[] = conversations.map(
         (conv: SessionConversation | ConversationSummary) => {
           const fullConv = conv as any;
-          // Check multiple sources for pending approval status (matching chats-router logic)
-          const hasPendingApproval = Boolean(
-            fullConv?.sessionContext?.hasPendingApproval ||
-              ('hasPendingApproval' in conv && conv.hasPendingApproval) ||
-              fullConv?.pausedAction
-          );
+          // hasPendingApproval from active sessions (SSOT), not from disk
+          const activeEntry = activeSessionMap.get(conv.id);
+          const hasPendingApproval = activeEntry?.hasPendingApproval ?? false;
 
-          // Determine status based on active sessions and pending approvals
+          // Determine status based on active sessions
           let status: 'active' | 'paused' | 'completed' = 'completed';
-          const activeStatus = activeSessionMap.get(conv.id);
-          if (activeStatus === 'active') {
+          if (activeEntry?.status === 'active') {
             status = hasPendingApproval ? 'paused' : 'active';
-          } else if (hasPendingApproval) {
-            status = 'paused';
           }
 
           // Build summary with status

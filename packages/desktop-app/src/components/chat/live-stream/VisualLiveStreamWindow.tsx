@@ -26,7 +26,12 @@ import { SecureImage, useSignedUrl } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { LiveStreamInteractionMode, VisualStreamWindowProps } from './live-stream-props';
-import { PREVIEW_HEADER_HEIGHT, PREVIEW_HEIGHT, PREVIEW_HEIGHT_SIDE } from './live-stream-props';
+import {
+  PREVIEW_HEADER_HEIGHT,
+  PREVIEW_HEIGHT,
+  PREVIEW_HEIGHT_SIDE,
+  PREVIEW_HEIGHT_SIDE_COMPACT,
+} from './live-stream-props';
 import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
 
 /**
@@ -187,6 +192,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   className,
   startFrame,
   zIndex,
+  compact,
 }: VisualLiveStreamWindowProps) {
   const {
     streamId,
@@ -203,7 +209,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   const isPreview = variant === 'preview';
   const isSidePlacement = placement === 'side' || placement === 'bottom';
-  const previewHeight = isSidePlacement ? PREVIEW_HEIGHT_SIDE : PREVIEW_HEIGHT;
+  const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
+  const previewHeight = isSidePlacement ? sideHeight : PREVIEW_HEIGHT;
   const previewBodyHeight = previewHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
 
   // Internal mode state - only used in full variant

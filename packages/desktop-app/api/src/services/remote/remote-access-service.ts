@@ -830,6 +830,24 @@ export class RemoteAccessService extends EventEmitter {
         this.agentTunnelCooldowns.clear();
         this.userTunnelCooldownUntil = null;
         void this.setWorkerModeEnabled(true);
+
+        // Also trigger immediate monitor runs for any agents that already have heartbeats
+        // registered but deferred their initial run because gateway wasn't ready.
+        // This handles the race condition where loadMappingsFromDisk() started heartbeats
+        // before gateway was ready, causing them to defer and wait 60s for next run.
+        for (const agentId of this.agentHeartbeats.keys()) {
+          if (!this.agentHeartbeatInFlight.has(agentId)) {
+            this.log(`🔄 [RemoteAccess] Triggering immediate tunnel check for ${agentId}`);
+            this.agentHeartbeatInFlight.add(agentId);
+            void this.monitorAgentTunnel(agentId)
+              .catch(error => {
+                console.error(`❌ [Heartbeat] Deferred monitor failed for ${agentId}:`, error);
+              })
+              .finally(() => {
+                this.agentHeartbeatInFlight.delete(agentId);
+              });
+          }
+        }
       }
     }
   }

@@ -22,7 +22,7 @@ export class OpenElectronTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'Open a new Electron-based browser session using a bundled Electron main script. Ideal for exercising the desktop application in an automated environment. CDP debugging is automatically enabled, so all debugger tools (breakpoints, stepping, variable inspection) work out of the box. Pair with `electron_logs` to retrieve main-process stdout/stderr and `view_logs` for renderer console output.';
+    return 'Launch Electron app from main script. CDP debugging enabled. Use electron_logs for main-process output.';
   }
 
   get shortDescription(): string {

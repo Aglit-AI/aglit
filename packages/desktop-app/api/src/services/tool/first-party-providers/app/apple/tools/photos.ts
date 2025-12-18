@@ -20,7 +20,7 @@ export class PhotosTool extends BaseAppleTool {
   }
 
   get description(): string {
-    return 'Browse, search, and manage photos using the macOS Photos app. Can search by keywords, dates, and organize in albums.';
+    return 'Search and manage photos. Search by keywords, dates, or organize in albums.';
   }
 
   get shortDescription(): string {

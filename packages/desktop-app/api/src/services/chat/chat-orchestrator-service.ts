@@ -151,9 +151,73 @@ export type ActiveSessionsChangeReason = 'session-start' | 'session-end' | 'sess
 
 const activeSessionsChangeListeners = new Set<(reason: ActiveSessionsChangeReason) => void>();
 
+/**
+ * Global session event subscribers - these receive ALL session events (not just session-specific).
+ * Used by /chats/active/stream to broadcast events like tool approvals to all connected clients.
+ * This makes the active sessions stream the SSOT for all session events.
+ */
+export type GlobalSessionEventSubscriber = (
+  sessionId: string,
+  agentId: string | undefined,
+  event: Record<string, unknown>
+) => void;
+
+const globalSessionEventSubscribers = new Set<GlobalSessionEventSubscriber>();
+
+/**
+ * Subscribe to all session events globally (used by active sessions stream).
+ */
+export function subscribeToGlobalSessionEvents(subscriber: GlobalSessionEventSubscriber): void {
+  globalSessionEventSubscribers.add(subscriber);
+}
+
+/**
+ * Unsubscribe from global session events.
+ */
+export function unsubscribeFromGlobalSessionEvents(subscriber: GlobalSessionEventSubscriber): void {
+  globalSessionEventSubscribers.delete(subscriber);
+}
+
+/**
+ * Broadcast a session event to all global subscribers.
+ * Only broadcasts "important" events that clients need to know about.
+ */
+function broadcastSessionEventGlobally(
+  sessionId: string,
+  agentId: string | undefined,
+  event: Record<string, unknown>
+): void {
+  // Only broadcast certain event types that are important for global listeners
+  const broadcastableEventTypes = new Set([
+    'paused_action_created',
+    'paused_action_resolved',
+    'session_stop',
+    'session_finalized',
+    'todos_updated',
+    'tool_started',
+    'tool_complete',
+    'tool_error',
+  ]);
+
+  if (!event.type || !broadcastableEventTypes.has(event.type as string)) {
+    return;
+  }
+
+  for (const subscriber of globalSessionEventSubscribers) {
+    try {
+      subscriber(sessionId, agentId, event);
+    } catch (error) {
+      console.error('[GlobalSessionEvent] Subscriber error:', error);
+    }
+  }
+}
+
 type ElectronNotificationConstructor = typeof import('electron').Notification;
+type ElectronNativeImageConstructor = typeof import('electron').nativeImage;
 let cachedNotificationCtor: ElectronNotificationConstructor | null | false = null;
-const showSessionNotification = (title: string, body: string, silent = true) => {
+let cachedNativeImage: ElectronNativeImageConstructor | null = null;
+
+const showSessionNotification = (title: string, body: string, silent = true, imageUrl?: string) => {
   if (cachedNotificationCtor === false) {
     return;
   }
@@ -162,6 +226,7 @@ const showSessionNotification = (title: string, body: string, silent = true) => 
     try {
       const electron = require('electron') as typeof import('electron');
       cachedNotificationCtor = electron.Notification;
+      cachedNativeImage = electron.nativeImage;
     } catch (error) {
       console.warn('⚠️ [ChatOrchestratorService] Native notifications unavailable:', error);
       cachedNotificationCtor = false;
@@ -181,12 +246,43 @@ const showSessionNotification = (title: string, body: string, silent = true) => 
     const normalizedBody =
       typeof body === 'string' && body.trim().length > 0 ? body : 'Message completed';
 
-    const notification = new NotificationCtor({
+    // Build notification options
+    const notificationOptions: Electron.NotificationConstructorOptions = {
       title: normalizedTitle,
       body: normalizedBody,
       silent,
       timeoutType: 'default',
-    });
+    };
+
+    // On macOS, we can use icon for the notification image
+    // For local file URLs, convert to native image
+    if (imageUrl && cachedNativeImage) {
+      try {
+        // If it's a local file path (starts with /), create native image from path
+        if (imageUrl.startsWith('/') && require('fs').existsSync(imageUrl)) {
+          const icon = cachedNativeImage.createFromPath(imageUrl);
+          if (!icon.isEmpty()) {
+            notificationOptions.icon = icon;
+            console.log(
+              `📸 [ChatOrchestratorService] Added image to notification from path: ${imageUrl}`
+            );
+          }
+        } else if (imageUrl.startsWith('http')) {
+          // For remote URLs, we can't easily add them to Electron notifications
+          // The image would need to be downloaded first
+          console.log(
+            `📸 [ChatOrchestratorService] Remote image URL (not yet supported for desktop): ${imageUrl}`
+          );
+        }
+      } catch (imageError) {
+        console.warn(
+          '⚠️ [ChatOrchestratorService] Failed to add image to notification:',
+          imageError
+        );
+      }
+    }
+
+    const notification = new NotificationCtor(notificationOptions);
     notification.show();
   } catch (error) {
     console.warn('⚠️ [ChatOrchestratorService] Failed to display notification:', error);
@@ -1216,6 +1312,8 @@ export function emitEventToSession(
   // Try direct lookup by sessionId as key first
   const directEntry = activeProviderInvocations.get(sessionId);
   if (directEntry) {
+    // Also broadcast to global subscribers (active sessions stream)
+    broadcastSessionEventGlobally(sessionId, directEntry.agentId, event);
     return emitEventToProcess(sessionId, event);
   }
 
@@ -1224,6 +1322,8 @@ export function emitEventToSession(
   // if there are multiple stream entries for the same session
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
     if (entry.sessionId === sessionId) {
+      // Also broadcast to global subscribers (active sessions stream)
+      broadcastSessionEventGlobally(sessionId, entry.agentId, event);
       return emitEventToProcess(streamId, event);
     }
   }
@@ -1336,7 +1436,8 @@ export function clearFinalizedFlag(sessionId: string): void {
 export function sendDesktopSessionCompletedNotification(
   agentName: string | undefined,
   initialUserMessage: string,
-  finalMessage: string
+  finalMessage: string,
+  imageUrl?: string
 ): void {
   const safeAgentName = agentName?.trim() || 'Agent';
   const truncatedPrompt = truncateForNotification(initialUserMessage, 80);
@@ -1345,7 +1446,7 @@ export function sendDesktopSessionCompletedNotification(
       ? `${safeAgentName} responded to "${truncatedPrompt}"`
       : `${safeAgentName} finished a task`;
   const body = truncateForNotification(finalMessage, 200) || 'Task completed.';
-  showSessionNotification(title, body, true);
+  showSessionNotification(title, body, true, imageUrl);
 }
 
 /**
@@ -1621,7 +1722,9 @@ export class ChatOrchestratorService {
     const agentConfig = request.agentConfig ?? (await this.safeFetchAgent(agentId));
     endFetchAgent();
 
-    const agentProvider = agentConfig?.providerSettings?.chatProvider as ProviderIdentifier | undefined;
+    const agentProvider = agentConfig?.providerSettings?.chatProvider as
+      | ProviderIdentifier
+      | undefined;
 
     if (agentProvider && agentProvider !== request.provider) {
       console.log(
@@ -2143,15 +2246,15 @@ export class ChatOrchestratorService {
         !wasSessionUserCancelled(sessionId) &&
         shouldRestartForFinalization(sessionId);
 
-      // Only unregister the session if we're NOT going to restart
-      // This keeps the session marked as active during recovery so the frontend shows the correct state
-      if (!shouldRestart) {
+      // Helper to unregister the session from activeProviderInvocations
+      // IMPORTANT: Call this AFTER emitting session_stop so the global broadcast works
+      const doUnregister = () => {
         for (const [streamId, entry] of activeProviderInvocations.entries()) {
           if (entry.sessionId === sessionId || (handle.pid && entry.pid === handle.pid)) {
             unregisterProviderInvocation(streamId);
           }
         }
-      }
+      };
 
       if (shouldRestart) {
         const attemptNumber = getAndIncrementRestartAttempts(sessionId);
@@ -2172,15 +2275,6 @@ export class ChatOrchestratorService {
         // Restart the invocation asynchronously
         setImmediate(async () => {
           try {
-            // Unregister the OLD session entry now, right before starting the new one
-            // This ensures the session appears continuously active from the frontend's perspective
-            // (we kept it registered until now to avoid a gap where the session looked inactive)
-            for (const [streamId, entry] of activeProviderInvocations.entries()) {
-              if (entry.sessionId === sessionId || (handle.pid && entry.pid === handle.pid)) {
-                unregisterProviderInvocation(streamId);
-              }
-            }
-
             // Load and format conversation history so the agent has context
             const history = loadConversationHistory({ agentId, sessionId, limit: 50 });
             const historyText = formatConversationHistory(history);
@@ -2210,6 +2304,10 @@ export class ChatOrchestratorService {
               throw new Error('Recovery invocation failed');
             }
 
+            // Unregister the OLD session entry AFTER successful recovery
+            // The new session has already registered itself via invokeSession
+            doUnregister();
+
             console.log(
               `✅ [ChatOrchestratorService] Restarted session ${sessionId} for finalization steering`
             );
@@ -2218,7 +2316,7 @@ export class ChatOrchestratorService {
               `❌ [ChatOrchestratorService] Failed to restart session ${sessionId} for finalization:`,
               error
             );
-            // Emit session_stop since we couldn't restart
+            // Emit session_stop BEFORE unregistering so global broadcast works
             emitEventToSession(sessionId, {
               type: 'session_stop',
               success: false,
@@ -2226,6 +2324,7 @@ export class ChatOrchestratorService {
               sessionId,
               agentId,
             });
+            doUnregister();
             clearFinalizedFlag(sessionId);
           }
         });
@@ -2234,7 +2333,7 @@ export class ChatOrchestratorService {
           `⚠️ [ChatOrchestratorService] Session ${sessionId} exited without finalizing ` +
             `(max restart attempts reached)`
         );
-        // Emit session_stop since we've exhausted restart attempts
+        // Emit session_stop BEFORE unregistering so global broadcast works
         emitEventToSession(sessionId, {
           type: 'session_stop',
           success: false,
@@ -2242,35 +2341,41 @@ export class ChatOrchestratorService {
           sessionId,
           agentId,
         });
+        doUnregister();
       } else if (code === 0 && isFinalized) {
         // Session properly finalized - emit session_stop to close the UI.
         // IMPORTANT: do NOT clear the finalized flag here; the provider may emit multiple exits
         // (e.g., expected SIGTERM after finalize_message) and we must not restart finalization steering.
         console.log(`✅ [ChatOrchestratorService] Session ${sessionId} properly finalized`);
+        // Emit session_stop BEFORE unregistering so global broadcast works
         emitEventToSession(sessionId, {
           type: 'session_stop',
           success: true,
           sessionId,
           agentId,
         });
+        doUnregister();
       } else if (code !== 0 || signal) {
         if (isFinalized) {
           // Treat post-finalize termination (often SIGTERM) as expected and avoid restarting.
           console.log(
             `✅ [ChatOrchestratorService] Session ${sessionId} already finalized; ignoring exit (code=${code}, signal=${signal})`
           );
+          // Emit session_stop BEFORE unregistering so global broadcast works
           emitEventToSession(sessionId, {
             type: 'session_stop',
             success: true,
             sessionId,
             agentId,
           });
+          doUnregister();
         } else {
           // Abnormal exit (non-zero code or killed by signal) - emit session_stop
           console.warn(
             `⚠️ [ChatOrchestratorService] Session ${sessionId} exited abnormally ` +
               `(code=${code}, signal=${signal})`
           );
+          // Emit session_stop BEFORE unregistering so global broadcast works
           emitEventToSession(sessionId, {
             type: 'session_stop',
             success: false,
@@ -2280,6 +2385,7 @@ export class ChatOrchestratorService {
             agentId,
             reason: signal ? `Terminated by signal: ${signal}` : `Exited with code: ${code}`,
           });
+          doUnregister();
           clearFinalizedFlag(sessionId);
         }
       }

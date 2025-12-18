@@ -297,6 +297,28 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     next();
   });
 
+  const applyBrowserCorsHeaders = (req: any, res: any) => {
+    const originHeader = req?.headers?.origin;
+    if (typeof originHeader === 'string' && originHeader.trim().length > 0) {
+      res.setHeader('Access-Control-Allow-Origin', originHeader);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+    } else {
+      // Non-browser clients (no Origin header)
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Credentials', 'false');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      `Cache-Control, ${REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE}`
+    );
+    res.setHeader(
+      'Access-Control-Expose-Headers',
+      'Mcp-Session-Id, mcp-protocol-version, X-Aglit-Encrypted'
+    );
+  };
+
   // Handle HEAD / health check probes from Cloudflare tunnel BEFORE any other middleware
   // This prevents the tunnel from restarting due to failed agent resolution on health checks
   app.head('/', (_req, res) => {
@@ -1670,6 +1692,23 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
   // Register session-live-streams routes with proper middleware for each scope
+  // Explicit OPTIONS handler to ensure browser preflights succeed even if upstream/proxy behavior changes.
+  // Some clients attach custom headers (signing / remote auth) which triggers preflight.
+  // Note: Using {*splat} syntax for path-to-regexp v8+ compatibility (/* is no longer valid)
+  app.options(
+    `${REMOTE_ACCESS_ROUTES.public.apiPrefix}/session-live-streams{/*splat}`,
+    (req: any, res: any) => {
+      applyBrowserCorsHeaders(req, res);
+      res.sendStatus(200);
+    }
+  );
+  app.options(
+    `${REMOTE_ACCESS_ROUTES.user.apiPrefix}/session-live-streams{/*splat}`,
+    (req: any, res: any) => {
+      applyBrowserCorsHeaders(req, res);
+      res.sendStatus(200);
+    }
+  );
   app.use(
     `${REMOTE_ACCESS_ROUTES.public.apiPrefix}/session-live-streams`,
     requireApiKey,

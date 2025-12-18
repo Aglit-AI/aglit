@@ -39,13 +39,22 @@ export { TodoListSnapshot, type TodoItem } from './TodoListSnapshot';
 export { WaitResponse } from './WaitResponse';
 
 // p1_system_finalize_message
-export const FinalizeMessageResponse = memo(({ isError }: ToolResponseProps) => {
+export const FinalizeMessageResponse = memo(({ args, isError }: ToolResponseProps) => {
+  const finalMessage = args.finalMessage as string | undefined;
+  const summary = args.summary as string | undefined;
+  const displayText = finalMessage || summary;
   return (
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
         <span className="font-medium">{isError ? 'Finalize Failed' : 'Session Finalized'}</span>
       </div>
+      {displayText && (
+        <div className="text-xs text-slate-400 line-clamp-3">
+          {displayText.slice(0, 200)}
+          {displayText.length > 200 ? '...' : ''}
+        </div>
+      )}
     </div>
   );
 });

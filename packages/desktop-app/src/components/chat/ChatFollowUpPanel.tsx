@@ -347,7 +347,6 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   onSendClick,
   followUpDisabled,
   followUpHelperText,
-  layout = 'default',
   suggestedFollowUps,
   onSuggestionClick,
   onQueueClick,
@@ -479,11 +478,12 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   };
 
   const textareaBaseClasses =
-    'w-full bg-slate-700/40 border border-slate-500/50 rounded-xl text-sm text-slate-50 placeholder-slate-200/80 focus:outline-none focus:border-sky-400/70 focus:ring-2 focus:ring-sky-500/30 resize-none shadow-inner transition-colors pointer-events-auto';
-  const textareaSizeClasses =
-    layout === 'inline'
-      ? 'min-h-[6rem] sm:min-h-[7rem] px-3 sm:px-4 pt-3 pb-14'
-      : 'h-16 sm:h-20 px-3 sm:px-4 pt-2.5 pb-10';
+    'flex-1 bg-slate-700/40 border border-slate-500/50 rounded-xl text-sm text-slate-50 placeholder-slate-200/80 focus:outline-none focus:border-sky-400/70 focus:ring-2 focus:ring-sky-500/30 resize-none shadow-inner transition-colors pointer-events-auto';
+  // Single-line by default, expand as user types (messenger-style)
+  const hasContent = followUpMessage.trim().length > 0;
+  const textareaSizeClasses = hasContent
+    ? 'min-h-[2rem] max-h-[6rem] px-3 py-1.5 overflow-y-auto'
+    : 'h-8 px-3 py-1.5 overflow-hidden';
 
   const trimmedMessage = followUpMessage.trim();
   const hasSuggestedFollowUps = Array.isArray(suggestedFollowUps) && suggestedFollowUps.length > 0;
@@ -728,31 +728,15 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
             </p>
           </div>
         )}
-        <div className="relative">
-          <PastedContentInput
-            value={followUpMessage}
-            onChange={onMessageChange}
-            onKeyDown={handleKeyDown}
-            placeholder={placeholder}
-            className={`${textareaBaseClasses} ${textareaSizeClasses}`}
-          />
-          <input
-            ref={fileInputRef}
-            type="file"
-            onChange={onFileSelect}
-            className="hidden"
-            accept="*/*"
-          />
-
-          {/* Invisible blocker to prevent textarea from capturing clicks in button area */}
-          <div className="pointer-events-auto absolute bottom-0 left-0 h-16 z-40" />
-
-          <div className="pointer-events-none absolute bottom-3 left-3 z-50 flex items-center gap-2">
+        {/* Messenger-style input bar with buttons alongside */}
+        <div className="flex items-end gap-2">
+          {/* Left buttons */}
+          <div className="flex items-center gap-1">
             <div ref={attachmentMenuRef} className="relative">
               <button
                 onClick={handleAttachmentButtonClick}
                 disabled={isSending || isStreaming}
-                className={`pointer-events-auto relative inline-flex h-9 w-9 items-center justify-center rounded-full border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+                className={`relative inline-flex h-8 w-8 items-center justify-center rounded-full border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                   hasAttachment || attachmentMenuOpen
                     ? 'border-sky-400/70 bg-sky-500/20 text-sky-100 shadow-[0_0_14px_rgba(56,189,248,0.35)] hover:bg-sky-500/30 hover:text-white'
                     : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
@@ -761,15 +745,15 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                 aria-label="Attach content"
                 title="Attach content"
               >
-                <Paperclip size={16} />
+                <Paperclip size={14} />
                 {hasAttachment ? (
-                  <span className="absolute -right-1 -top-1 inline-flex h-2.5 w-2.5 rounded-full bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.55)]" />
+                  <span className="absolute -right-1 -top-1 inline-flex h-2 w-2 rounded-full bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.55)]" />
                 ) : null}
               </button>
 
               {/* Attachment dropdown menu */}
               {attachmentMenuOpen && onSelectAppClick && (
-                <div className="pointer-events-auto absolute bottom-full left-0 mb-2 w-48 rounded-lg border border-slate-600/60 bg-slate-800/95 shadow-[0_0_20px_rgba(0,0,0,0.4)] backdrop-blur-sm overflow-hidden">
+                <div className="absolute bottom-full left-0 mb-2 w-48 rounded-lg border border-slate-600/60 bg-slate-800/95 shadow-[0_0_20px_rgba(0,0,0,0.4)] backdrop-blur-sm overflow-hidden z-50">
                   <button
                     type="button"
                     onClick={handleUploadFileClick}
@@ -792,7 +776,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
             <button
               onClick={onMicrophoneClick}
               disabled={isSending || isStreaming || recordingState === 'processing'}
-              className={`pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-600/60 transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-600/60 transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                 recordingState === 'recording'
                   ? 'bg-red-600 text-white animate-pulse shadow-[0_0_20px_rgba(220,38,38,0.5)]'
                   : 'bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
@@ -801,29 +785,46 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
               aria-label={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
               title={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
             >
-              {recordingState === 'recording' ? <Square size={16} /> : <Mic size={16} />}
+              {recordingState === 'recording' ? <Square size={14} /> : <Mic size={14} />}
             </button>
           </div>
 
-          <div className="pointer-events-none absolute bottom-4 right-3 flex items-center gap-2">
+          {/* Input */}
+          <PastedContentInput
+            value={followUpMessage}
+            onChange={onMessageChange}
+            onKeyDown={handleKeyDown}
+            placeholder={placeholder}
+            className={`${textareaBaseClasses} ${textareaSizeClasses}`}
+          />
+          <input
+            ref={fileInputRef}
+            type="file"
+            onChange={onFileSelect}
+            className="hidden"
+            accept="*/*"
+          />
+
+          {/* Right buttons */}
+          <div className="flex items-center gap-1">
             {/* + button to enqueue message (only when session is active) */}
             {isSessionActive && onEnqueueClick && (
               <button
                 onClick={onEnqueueClick}
                 disabled={queueDisabled || !followUpMessage?.trim()}
-                className="pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full border border-sky-400/60 bg-sky-500/20 text-sky-300 transition-all hover:bg-sky-500/30 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/60 bg-sky-500/20 text-sky-300 transition-all hover:bg-sky-500/30 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-60"
                 type="button"
                 aria-label="Add to queue"
                 title="Add message to queue"
               >
-                <Plus size={16} />
+                <Plus size={14} />
               </button>
             )}
             {/* Todo list button (always visible) */}
             <button
               onClick={onQueueClick ? handleQueueButton : undefined}
               disabled={queueing || !onQueueClick}
-              className={`pointer-events-auto relative inline-flex h-9 w-9 items-center justify-center rounded-full border transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
+              className={`relative inline-flex h-8 w-8 items-center justify-center rounded-full border transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
                 queuedPendingCount > 0
                   ? 'border-sky-400/60 bg-sky-500/20 text-sky-300 animate-pulse shadow-[0_0_20px_rgba(56,189,248,0.4)]'
                   : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
@@ -832,9 +833,9 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
               aria-label="View checklist"
               title="View checklist"
             >
-              {queueing ? <Loader2 className="h-4 w-4 animate-spin" /> : <ListChecks size={16} />}
+              {queueing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ListChecks size={14} />}
               {queuedPendingCount > 0 ? (
-                <span className="absolute -right-1 -top-1 inline-flex min-h-[18px] min-w-[18px] items-center justify-center rounded-full bg-sky-400 px-1 text-[11px] font-semibold text-slate-900 shadow-[0_0_8px_rgba(56,189,248,0.45)]">
+                <span className="absolute -right-1 -top-1 inline-flex min-h-[16px] min-w-[16px] items-center justify-center rounded-full bg-sky-400 px-0.5 text-[10px] font-semibold text-slate-900 shadow-[0_0_8px_rgba(56,189,248,0.45)]">
                   {queuedPendingCount}
                 </span>
               ) : null}
@@ -843,17 +844,17 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
             {onAbort ? (
               <button
                 onClick={onAbort}
-                className="pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
                 type="button"
                 aria-label="Terminate request"
               >
-                <span className="h-3 w-3 rounded-sm bg-white" />
+                <span className="h-2.5 w-2.5 rounded-sm bg-white" />
               </button>
             ) : (
               <button
                 onClick={onSendClick}
                 disabled={followUpDisabled}
-                className={`pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
                   followUpDisabled
                     ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
                     : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-950 ring-sky-300/60 animate-pulse-glow'
@@ -861,7 +862,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                 type="button"
                 aria-label="Send follow-up"
               >
-                <Send size={16} />
+                <Send size={14} />
               </button>
             )}
           </div>

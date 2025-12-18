@@ -19,7 +19,7 @@ export class GetEvaluationTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Retrieve evaluation for an agent or tool. Returns all evaluation entries including suggestions, issues, and improvement ideas. You can filter to show only unaddressed evaluation. Use this before updating an agent or tool to incorporate user evaluation.';
+    return 'Retrieve evaluation entries (suggestions, issues) for an agent or tool. Filter by targetType (agent/tool) and targetId.';
   }
 
   get shortDescription(): string {

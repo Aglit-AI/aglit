@@ -467,25 +467,12 @@ export class WindowRecordingService {
 
   private async convertRawBufferToPreferredFormat(
     buffer: Buffer,
-    format: 'webp' | 'jpeg' | 'png',
-    quality: number
+    _format: 'webp' | 'jpeg' | 'png',
+    _quality: number
   ): Promise<Buffer> {
-    if (format === 'png') {
-      return buffer;
-    }
-    try {
-      const sharp = require('sharp');
-      if (format === 'webp') {
-        return await sharp(buffer).webp({ quality, effort: 4 }).toBuffer();
-      }
-      return await sharp(buffer).jpeg({ quality, mozjpeg: true }).toBuffer();
-    } catch (error) {
-      console.warn(
-        `⚠️ [WindowRecordingService] Failed to convert ScreenCaptureKit buffer to ${format}:`,
-        error
-      );
-      return buffer;
-    }
+    // Skip Sharp conversion - it adds 2+ seconds of latency
+    // The Swift helper outputs PNG which is fast and good enough for live streaming
+    return buffer;
   }
 
   private async disposeScreenCaptureKitWorker(): Promise<void> {

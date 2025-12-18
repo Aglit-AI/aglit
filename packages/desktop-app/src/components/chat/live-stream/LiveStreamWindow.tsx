@@ -40,6 +40,7 @@ export function LiveStreamWindow({
   className,
   startFrame,
   zIndex,
+  compact,
 }: LiveStreamWindowProps) {
   const { appId } = event;
 
@@ -62,6 +63,7 @@ export function LiveStreamWindow({
           hideUserActionsFromAgent={hideUserActionsFromAgent}
           startFrame={startFrame}
           zIndex={zIndex}
+          compact={compact}
         />
       );
 
@@ -81,6 +83,7 @@ export function LiveStreamWindow({
           hideUserActionsFromAgent={hideUserActionsFromAgent}
           startFrame={startFrame}
           zIndex={zIndex}
+          compact={compact}
         />
       );
 
@@ -102,6 +105,7 @@ export function LiveStreamWindow({
           className={className}
           startFrame={startFrame}
           zIndex={zIndex}
+          compact={compact}
         />
       );
   }

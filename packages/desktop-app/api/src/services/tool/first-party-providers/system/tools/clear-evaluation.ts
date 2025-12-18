@@ -19,7 +19,7 @@ export class ClearEvaluationTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Mark evaluation entries as addressed. Use this after incorporating evaluation into an agent or tool update. The evaluation will be marked as addressed but not deleted, so you can still view it in the Evaluations tab for historical reference.';
+    return 'Mark evaluation entries as addressed after incorporating into agent/tool updates.';
   }
 
   get shortDescription(): string {

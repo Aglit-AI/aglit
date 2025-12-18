@@ -51,7 +51,7 @@ export class ImageAnalysisTool {
   }
 
   get description(): string {
-    return `Ask the active agent a question about an image by embedding its contents directly into a temporary provider invocation. Images are sent at their original resolution (no resizing) so the provider can inspect fine details. Pass the image file path plus a query describing what you need to know about the image. Only supports common image formats (JPEG, PNG, GIF, BMP, WebP, etc.).`;
+    return `Ask a question about an image file. Pass file_path and query. Supports JPEG, PNG, GIF, BMP, WebP.`;
   }
 
   get shortDescription(): string {
@@ -269,7 +269,8 @@ export class ImageAnalysisTool {
       let systemProvider: Provider | null = null;
       try {
         const settings = await container.resolve(SystemSettingsService).getSettings();
-        systemProvider = normalizeProviderInput(settings.providerSettings?.chatProvider ?? undefined) ?? null;
+        systemProvider =
+          normalizeProviderInput(settings.providerSettings?.chatProvider ?? undefined) ?? null;
         systemVisionProvider =
           normalizeProviderInput(settings.providerSettings?.visionProvider ?? undefined) ??
           systemProvider ??
@@ -290,7 +291,7 @@ export class ImageAnalysisTool {
       const normalizedRequestedProvider =
         requestedProvider === 'default'
           ? null
-          : normalizeProviderInput(requestedProvider) ?? null;
+          : (normalizeProviderInput(requestedProvider) ?? null);
 
       const requestedModel =
         typeof rawArgs.model === 'string' && rawArgs.model.trim().length > 0
@@ -300,7 +301,7 @@ export class ImageAnalysisTool {
       const contextVisionProvider =
         (context?.visionProvider as Provider | undefined) ??
         (sessionConfig?.visionProvider
-          ? normalizeProviderInput(sessionConfig.visionProvider as string) ?? undefined
+          ? (normalizeProviderInput(sessionConfig.visionProvider as string) ?? undefined)
           : undefined);
       const provider =
         normalizedRequestedProvider ??
@@ -312,14 +313,14 @@ export class ImageAnalysisTool {
         'claude';
       const model =
         requestedModel === 'default' || requestedModel.length === 0
-          ? context?.visionModel ??
+          ? (context?.visionModel ??
             (typeof sessionConfig?.visionModel === 'string'
               ? sessionConfig.visionModel
               : sessionConfig?.visionModel === null
                 ? null
                 : null) ??
             systemVisionModel ??
-            (await resolveModelForSession(agentConfig, sessionPath))
+            (await resolveModelForSession(agentConfig, sessionPath)))
           : requestedModel;
 
       // Prepare the image without resizing or compression so the provider sees full detail
@@ -481,16 +482,16 @@ export class ImageAnalysisTool {
     sections.push(`User query:\n${params.query}`);
     sections.push(
       [
-      'Image info:',
-      `• Path: ${params.displayPath}`,
-      `• Size: ${params.sizeLabel} (${params.sizeBytes} bytes)`,
-      params.mimeType ? `• MIME: ${params.mimeType}` : null,
-      params.originalWidth && params.originalHeight
-        ? `• Dimensions: ${params.originalWidth}×${params.originalHeight}`
-        : null,
-    ]
-      .filter(Boolean)
-      .join('\n')
+        'Image info:',
+        `• Path: ${params.displayPath}`,
+        `• Size: ${params.sizeLabel} (${params.sizeBytes} bytes)`,
+        params.mimeType ? `• MIME: ${params.mimeType}` : null,
+        params.originalWidth && params.originalHeight
+          ? `• Dimensions: ${params.originalWidth}×${params.originalHeight}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join('\n')
     );
 
     if (params.isBinary) {
@@ -795,7 +796,11 @@ export class ImageAnalysisTool {
     return /^https?:\/\//i.test(value.trim());
   }
 
-  private async downloadUrlToSession(url: string, sessionPath: string, prefix: string): Promise<string> {
+  private async downloadUrlToSession(
+    url: string,
+    sessionPath: string,
+    prefix: string
+  ): Promise<string> {
     const parsed = new URL(url);
     const extFromUrl = path.extname(parsed.pathname) || '.jpg';
     const fileName = `${Date.now()}-${prefix}${extFromUrl}`;

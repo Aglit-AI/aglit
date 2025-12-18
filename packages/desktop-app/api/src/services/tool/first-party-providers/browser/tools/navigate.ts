@@ -34,23 +34,7 @@ export class NavigateTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return [
-      "Navigate to a URL and capture page data. Creates a new browser session if one doesn't exist. This forks the browser profile and storage it has. If the user needs to persist a login, hint to the user to open the browser profile under the security tab and have the user login.",
-      '',
-      'This tool automatically captures:',
-      '- Complete Playwright trace (network traffic, console logs, DOM snapshots, user actions)',
-      '- Page HTML and metadata',
-      '',
-      'The response includes paths to captured data:',
-      '- capturePath: Directory containing all capture files',
-      '- consoleLogsPath: Browser console output (JSON file)',
-      '- traceZipPath: Complete Playwright trace ZIP (when available)',
-      'IMPORTANT: To extract network requests or other data from the page:',
-      '1. Look for `trace-*.zip` files in the capturePath directory',
-      '2. Use terminal commands to extract data: `unzip -p trace-*.zip trace.network | jq \' .events[] | select(.method == \\"GET\\") \'`',
-      '3. The trace ZIP contains: network requests/responses, console logs, DOM snapshots, screenshots, and user action timeline',
-      '4. This is more reliable than using execute_javascript to scrape the rendered page.',
-    ].join('\n');
+    return 'Navigate to a URL and capture page data. Creates a new browser session if needed. Captures Playwright trace (network, console, DOM) and HTML. Use p1_desktop_view after to get vision-indexed screenshot with clickable element coordinates.';
   }
 
   get shortDescription(): string {
@@ -348,12 +332,12 @@ export class NavigateTool extends BaseBrowserTool {
           ? `Navigate: ${navigationResult.url}`
           : 'Navigate';
 
-      // Fetch website memories (universal - available to all agents)
+      // Fetch website memories for this agent
       let websiteMemories: EntityMemory[] = [];
-      if (navigationResult.url) {
+      if (navigationResult.url && agentId) {
         try {
           const domain = websiteMemoryService.extractDomain(navigationResult.url);
-          websiteMemories = await websiteMemoryService.getWebsiteMemories(domain);
+          websiteMemories = await websiteMemoryService.getWebsiteMemories(agentId, domain);
         } catch (error) {
           console.warn('[NavigateTool] Failed to fetch website memories:', error);
         }

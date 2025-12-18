@@ -39,7 +39,9 @@ export { WaitRequest } from './WaitRequest';
 
 // p1_system_finalize_message
 export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
+  const finalMessage = args.finalMessage as string | undefined;
   const summary = args.summary as string | undefined;
+  const displayText = finalMessage || summary;
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
     <div className="space-y-2">
@@ -48,10 +50,10 @@ export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
         <span className="font-medium text-sm">Finalize Message</span>
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
-      {summary && (
-        <div className="text-xs text-slate-400">
-          {summary.slice(0, 100)}
-          {summary.length > 100 ? '...' : ''}
+      {displayText && (
+        <div className="text-xs text-slate-400 line-clamp-3">
+          {displayText.slice(0, 150)}
+          {displayText.length > 150 ? '...' : ''}
         </div>
       )}
     </div>

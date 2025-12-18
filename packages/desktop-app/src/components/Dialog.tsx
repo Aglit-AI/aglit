@@ -118,7 +118,7 @@ export function Dialog({
         <button
           type="button"
           onClick={onClose}
-          className="fixed top-4 right-4 z-[100003] p-2 rounded-full bg-slate-800/90 hover:bg-slate-700/90 transition-colors duration-200 border border-slate-600/50"
+          className="fixed top-[calc(1rem+env(safe-area-inset-top))] right-[calc(1rem+env(safe-area-inset-right))] z-[100003] p-2 rounded-full bg-slate-800/90 hover:bg-slate-700/90 transition-colors duration-200 border border-slate-600/50"
           aria-label="Close dialog"
         >
           <X className="h-5 w-5 sm:h-6 sm:w-6 text-slate-300" />

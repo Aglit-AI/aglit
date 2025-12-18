@@ -41,6 +41,7 @@ import {
 } from '../../../chat/chat-orchestrator-service';
 import { SessionTodoService } from '../../../chat/session-todo-service';
 import { SessionManager } from '../../../core/session-manager';
+import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
 import { TaskService } from '../../../task/task-service';
 import {
@@ -156,7 +157,9 @@ export class SystemToolsProvider {
     @inject(SessionTodoService) private readonly sessionTodoService: SessionTodoService,
     @inject('RemoteAccessService') private readonly remoteAccessService: RemoteAccessService,
     @inject(ApiKeyService) private readonly apiKeyService: ApiKeyService,
-    @inject(AgentSyncService) private readonly agentSyncService: AgentSyncService
+    @inject(AgentSyncService) private readonly agentSyncService: AgentSyncService,
+    @inject(LiveStreamControllerService)
+    private readonly liveStreamService: LiveStreamControllerService
   ) {
     // System runtime tools
     this.listToolsTool = new ListToolNamesTool();
@@ -287,13 +290,13 @@ export class SystemToolsProvider {
       { ...this.toProviderTool(this.compareAgentVersionsTool), categories: ['Builder', 'System'] },
     ];
 
-    // Entity memory tools (app and website memories)
+    // Entity memory tools (app and website memories) - agent-scoped
     const memoryTools: ProviderTool[] = [
       // App memory tools
       {
         id: 'p1_system_list_app_memories',
         name: 'p1_system_list_app_memories',
-        description: 'List all app memories, optionally filtered by app ID',
+        description: 'List all app memories for an agent, optionally filtered by app ID',
         shortDescription: 'List app memories',
         categories: ['System'],
         providerId: 'p1',
@@ -302,8 +305,10 @@ export class SystemToolsProvider {
         inputSchema: {
           type: 'object',
           properties: {
+            agentId: { type: 'string', description: 'Agent ID to list memories for' },
             appId: { type: 'string', description: 'Optional app bundle ID to filter by' },
           },
+          required: ['agentId'],
         },
         outputSchema: {
           type: 'object',
@@ -316,7 +321,7 @@ export class SystemToolsProvider {
       {
         id: 'p1_system_get_app_memories',
         name: 'p1_system_get_app_memories',
-        description: 'Get all memories for a specific app',
+        description: 'Get all memories for a specific app within an agent',
         shortDescription: 'Get app memories',
         categories: ['System'],
         providerId: 'p1',
@@ -325,9 +330,10 @@ export class SystemToolsProvider {
         inputSchema: {
           type: 'object',
           properties: {
+            agentId: { type: 'string', description: 'Agent ID' },
             appId: { type: 'string', description: 'Bundle ID of the application' },
           },
-          required: ['appId'],
+          required: ['agentId', 'appId'],
         },
         outputSchema: {
           type: 'object',
@@ -340,7 +346,7 @@ export class SystemToolsProvider {
       {
         id: 'p1_system_create_app_memory',
         name: 'p1_system_create_app_memory',
-        description: 'Create a new memory for an app',
+        description: 'Create a new memory for an app within an agent',
         shortDescription: 'Create app memory',
         categories: ['System'],
         providerId: 'p1',
@@ -349,10 +355,11 @@ export class SystemToolsProvider {
         inputSchema: {
           type: 'object',
           properties: {
+            agentId: { type: 'string', description: 'Agent ID' },
             appId: { type: 'string', description: 'Bundle ID of the application' },
             content: { type: 'string', description: 'Memory content' },
           },
-          required: ['appId', 'content'],
+          required: ['agentId', 'appId', 'content'],
         },
         outputSchema: {
           type: 'object',
@@ -365,7 +372,7 @@ export class SystemToolsProvider {
       {
         id: 'p1_system_update_app_memory',
         name: 'p1_system_update_app_memory',
-        description: 'Update an existing app memory',
+        description: 'Update an existing app memory within an agent',
         shortDescription: 'Update app memory',
         categories: ['System'],
         providerId: 'p1',
@@ -374,11 +381,12 @@ export class SystemToolsProvider {
         inputSchema: {
           type: 'object',
           properties: {
+            agentId: { type: 'string', description: 'Agent ID' },
             appId: { type: 'string', description: 'Bundle ID of the application' },
             memoryId: { type: 'string', description: 'ID of the memory to update' },
             content: { type: 'string', description: 'New memory content' },
           },
-          required: ['appId', 'memoryId', 'content'],
+          required: ['agentId', 'appId', 'memoryId', 'content'],
         },
         outputSchema: {
           type: 'object',
@@ -391,7 +399,7 @@ export class SystemToolsProvider {
       {
         id: 'p1_system_delete_app_memory',
         name: 'p1_system_delete_app_memory',
-        description: 'Delete an app memory',
+        description: 'Delete an app memory within an agent',
         shortDescription: 'Delete app memory',
         categories: ['System'],
         providerId: 'p1',
@@ -400,10 +408,11 @@ export class SystemToolsProvider {
         inputSchema: {
           type: 'object',
           properties: {
+            agentId: { type: 'string', description: 'Agent ID' },
             appId: { type: 'string', description: 'Bundle ID of the application' },
             memoryId: { type: 'string', description: 'ID of the memory to delete' },
           },
-          required: ['appId', 'memoryId'],
+          required: ['agentId', 'appId', 'memoryId'],
         },
         outputSchema: {
           type: 'object',
@@ -416,7 +425,7 @@ export class SystemToolsProvider {
       {
         id: 'p1_system_list_website_memories',
         name: 'p1_system_list_website_memories',
-        description: 'List all website memories, optionally filtered by domain',
+        description: 'List all website memories for an agent, optionally filtered by domain',
         shortDescription: 'List website memories',
         categories: ['System'],
         providerId: 'p1',
@@ -425,8 +434,10 @@ export class SystemToolsProvider {
         inputSchema: {
           type: 'object',
           properties: {
+            agentId: { type: 'string', description: 'Agent ID to list memories for' },
             domain: { type: 'string', description: 'Optional domain to filter by' },
           },
+          required: ['agentId'],
         },
         outputSchema: {
           type: 'object',
@@ -439,7 +450,7 @@ export class SystemToolsProvider {
       {
         id: 'p1_system_get_website_memories',
         name: 'p1_system_get_website_memories',
-        description: 'Get all memories for a specific website domain',
+        description: 'Get all memories for a specific website domain within an agent',
         shortDescription: 'Get website memories',
         categories: ['System'],
         providerId: 'p1',
@@ -448,9 +459,10 @@ export class SystemToolsProvider {
         inputSchema: {
           type: 'object',
           properties: {
+            agentId: { type: 'string', description: 'Agent ID' },
             domain: { type: 'string', description: 'Domain name (e.g., "github.com")' },
           },
-          required: ['domain'],
+          required: ['agentId', 'domain'],
         },
         outputSchema: {
           type: 'object',
@@ -463,7 +475,7 @@ export class SystemToolsProvider {
       {
         id: 'p1_system_create_website_memory',
         name: 'p1_system_create_website_memory',
-        description: 'Create a new memory for a website domain',
+        description: 'Create a new memory for a website domain within an agent',
         shortDescription: 'Create website memory',
         categories: ['System'],
         providerId: 'p1',
@@ -472,10 +484,11 @@ export class SystemToolsProvider {
         inputSchema: {
           type: 'object',
           properties: {
+            agentId: { type: 'string', description: 'Agent ID' },
             domain: { type: 'string', description: 'Domain name' },
             content: { type: 'string', description: 'Memory content' },
           },
-          required: ['domain', 'content'],
+          required: ['agentId', 'domain', 'content'],
         },
         outputSchema: {
           type: 'object',
@@ -488,7 +501,7 @@ export class SystemToolsProvider {
       {
         id: 'p1_system_update_website_memory',
         name: 'p1_system_update_website_memory',
-        description: 'Update an existing website memory',
+        description: 'Update an existing website memory within an agent',
         shortDescription: 'Update website memory',
         categories: ['System'],
         providerId: 'p1',
@@ -497,11 +510,12 @@ export class SystemToolsProvider {
         inputSchema: {
           type: 'object',
           properties: {
+            agentId: { type: 'string', description: 'Agent ID' },
             domain: { type: 'string', description: 'Domain name' },
             memoryId: { type: 'string', description: 'ID of the memory to update' },
             content: { type: 'string', description: 'New memory content' },
           },
-          required: ['domain', 'memoryId', 'content'],
+          required: ['agentId', 'domain', 'memoryId', 'content'],
         },
         outputSchema: {
           type: 'object',
@@ -514,7 +528,7 @@ export class SystemToolsProvider {
       {
         id: 'p1_system_delete_website_memory',
         name: 'p1_system_delete_website_memory',
-        description: 'Delete a website memory',
+        description: 'Delete a website memory within an agent',
         shortDescription: 'Delete website memory',
         categories: ['System'],
         providerId: 'p1',
@@ -523,10 +537,11 @@ export class SystemToolsProvider {
         inputSchema: {
           type: 'object',
           properties: {
+            agentId: { type: 'string', description: 'Agent ID' },
             domain: { type: 'string', description: 'Domain name' },
             memoryId: { type: 'string', description: 'ID of the memory to delete' },
           },
-          required: ['domain', 'memoryId'],
+          required: ['agentId', 'domain', 'memoryId'],
         },
         outputSchema: {
           type: 'object',
@@ -1184,10 +1199,55 @@ export class SystemToolsProvider {
         }
         // Only send notification if we have the user message
         if (initialUserMessage) {
+          // Try to get a proof image URL for rich notifications
+          let proofImageUrl: string | undefined; // HTTP URL for iOS push notifications
+          let proofImagePath: string | undefined; // Local file path for desktop notifications
+          try {
+            const todos = await this.sessionTodoService.list(targetAgentId, context.sessionId);
+            // Find the first completed todo with a visual proof that has a streamId
+            const todoWithProof = todos.find(t => t.status === 'completed' && t.proof?.streamId);
+            if (todoWithProof?.proof?.streamId) {
+              const streamId = todoWithProof.proof.streamId;
+              // Use the LiveStreamControllerService helper to find the latest visual frame
+              const { frame } = await this.liveStreamService.getLatestVisualFrameForIdentity({
+                agentId: targetAgentId,
+                sessionId: context.sessionId,
+                streamId,
+              });
+              if (frame?.path) {
+                // Frame path is a session-assets:// URL like /session-assets/root-agent/sessionId/app/windowId/frame.png
+                // Convert to absolute path for desktop notification
+                const relativeFramePath = frame.path.replace(/^\/session-assets\//, '');
+                proofImagePath = path.join(
+                  PathManager.getUserDataPath(),
+                  'agents',
+                  relativeFramePath
+                );
+                console.log(`📸 [SystemTools] Found proof image path: ${proofImagePath}`);
+
+                // Verify file exists
+                if (fs.existsSync(proofImagePath)) {
+                  // Check if remote access is enabled to get the tunnel URL for iOS push
+                  const remoteInfo = await this.remoteAccessService.getUserRemoteAccessInfo();
+                  if (remoteInfo.enabled && remoteInfo.tunnelUrl) {
+                    proofImageUrl = `${remoteInfo.tunnelUrl}${frame.path}`;
+                    console.log(`📸 [SystemTools] Found proof image URL: ${proofImageUrl}`);
+                  }
+                } else {
+                  console.warn(`📸 [SystemTools] Proof image file not found: ${proofImagePath}`);
+                  proofImagePath = undefined;
+                }
+              }
+            }
+          } catch (proofError) {
+            console.warn('[SystemTools] Failed to extract proof image URL:', proofError);
+          }
+
           sendDesktopSessionCompletedNotification(
             agentName,
             initialUserMessage,
-            finalMessage.trim()
+            finalMessage.trim(),
+            proofImagePath // Use local path for desktop notification
           );
           void this.agentService.sendSessionCompletedPushNotification(
             targetAgentId,
@@ -1195,7 +1255,8 @@ export class SystemToolsProvider {
             context.sessionId,
             finalMessage.trim(),
             initialUserMessage,
-            followUpSuggestions.length > 0 ? followUpSuggestions : undefined
+            followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
+            proofImageUrl // Use HTTP URL for iOS push notification
           );
         }
       }
@@ -1288,23 +1349,43 @@ export class SystemToolsProvider {
         }
       }
 
-      // Process app-specific memories
+      // Process app-specific memories (agent-scoped)
       let appMemoriesProcessed = 0;
+      console.log(
+        `🧠 [SystemTools] Entity memories received - agent: ${targetAgentId}, apps: ${Array.isArray(appSpecificMemories) ? appSpecificMemories.length : 'none'}, websites: ${Array.isArray(websiteSpecificMemories) ? websiteSpecificMemories.length : 'none'}, memoryEnabled: ${memorySettingEnabled}`
+      );
       if (Array.isArray(appSpecificMemories) && memorySettingEnabled) {
         try {
-          await appMemoryService.applyAppMemoryUpdates(appSpecificMemories);
+          console.log(
+            `🧠 [SystemTools] Processing ${appSpecificMemories.length} app memory updates for agent ${targetAgentId}:`,
+            JSON.stringify(appSpecificMemories, null, 2)
+          );
+          await appMemoryService.applyAppMemoryUpdates(targetAgentId, appSpecificMemories);
           appMemoriesProcessed = appSpecificMemories.length;
+          console.log(
+            `✅ [SystemTools] Successfully processed ${appMemoriesProcessed} app memory updates for agent ${targetAgentId}`
+          );
         } catch (error) {
           console.warn('⚠️ [SystemTools] Failed to apply app-specific memories:', error);
         }
       }
 
-      // Process website-specific memories
+      // Process website-specific memories (agent-scoped)
       let websiteMemoriesProcessed = 0;
       if (Array.isArray(websiteSpecificMemories) && memorySettingEnabled) {
         try {
-          await websiteMemoryService.applyWebsiteMemoryUpdates(websiteSpecificMemories);
+          console.log(
+            `🧠 [SystemTools] Processing ${websiteSpecificMemories.length} website memory updates for agent ${targetAgentId}:`,
+            JSON.stringify(websiteSpecificMemories, null, 2)
+          );
+          await websiteMemoryService.applyWebsiteMemoryUpdates(
+            targetAgentId,
+            websiteSpecificMemories
+          );
           websiteMemoriesProcessed = websiteSpecificMemories.length;
+          console.log(
+            `✅ [SystemTools] Successfully processed ${websiteMemoriesProcessed} website memory updates for agent ${targetAgentId}`
+          );
         } catch (error) {
           console.warn('⚠️ [SystemTools] Failed to apply website-specific memories:', error);
         }
@@ -1598,9 +1679,15 @@ export class SystemToolsProvider {
 
   private async listAppMemories(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { appId } = args;
+      const { agentId, appId } = args;
+      if (!agentId) {
+        return {
+          content: [{ type: 'text', text: 'agentId is required' }],
+          isError: true,
+        };
+      }
       if (appId) {
-        const memories = await appMemoryService.getAppMemories(appId);
+        const memories = await appMemoryService.getAppMemories(agentId, appId);
         return {
           content: [
             {
@@ -1610,7 +1697,7 @@ export class SystemToolsProvider {
           ],
         };
       }
-      const allMemories = await appMemoryService.getAllAppMemories();
+      const allMemories = await appMemoryService.getAllAppMemories(agentId);
       const total = Object.values(allMemories).reduce((sum, arr) => sum + arr.length, 0);
       return {
         content: [{ type: 'text', text: JSON.stringify({ memories: allMemories, total }) }],
@@ -1625,14 +1712,20 @@ export class SystemToolsProvider {
 
   private async getAppMemories(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { appId } = args;
+      const { agentId, appId } = args;
+      if (!agentId) {
+        return {
+          content: [{ type: 'text', text: 'agentId is required' }],
+          isError: true,
+        };
+      }
       if (!appId) {
         return {
           content: [{ type: 'text', text: 'appId is required' }],
           isError: true,
         };
       }
-      const memories = await appMemoryService.getAppMemories(appId);
+      const memories = await appMemoryService.getAppMemories(agentId, appId);
       return {
         content: [{ type: 'text', text: JSON.stringify({ appId, memories }) }],
       };
@@ -1646,14 +1739,20 @@ export class SystemToolsProvider {
 
   private async createAppMemory(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { appId, content } = args;
+      const { agentId, appId, content } = args;
+      if (!agentId) {
+        return {
+          content: [{ type: 'text', text: 'agentId is required' }],
+          isError: true,
+        };
+      }
       if (!appId || !content) {
         return {
           content: [{ type: 'text', text: 'appId and content are required' }],
           isError: true,
         };
       }
-      const memory = await appMemoryService.createAppMemory(appId, content);
+      const memory = await appMemoryService.createAppMemory(agentId, appId, content);
       return {
         content: [{ type: 'text', text: JSON.stringify({ success: true, memory }) }],
       };
@@ -1667,14 +1766,20 @@ export class SystemToolsProvider {
 
   private async updateAppMemory(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { appId, memoryId, content } = args;
+      const { agentId, appId, memoryId, content } = args;
+      if (!agentId) {
+        return {
+          content: [{ type: 'text', text: 'agentId is required' }],
+          isError: true,
+        };
+      }
       if (!appId || !memoryId || !content) {
         return {
           content: [{ type: 'text', text: 'appId, memoryId, and content are required' }],
           isError: true,
         };
       }
-      const memory = await appMemoryService.updateAppMemory(appId, memoryId, content);
+      const memory = await appMemoryService.updateAppMemory(agentId, appId, memoryId, content);
       return {
         content: [{ type: 'text', text: JSON.stringify({ success: !!memory, memory }) }],
       };
@@ -1688,14 +1793,20 @@ export class SystemToolsProvider {
 
   private async deleteAppMemory(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { appId, memoryId } = args;
+      const { agentId, appId, memoryId } = args;
+      if (!agentId) {
+        return {
+          content: [{ type: 'text', text: 'agentId is required' }],
+          isError: true,
+        };
+      }
       if (!appId || !memoryId) {
         return {
           content: [{ type: 'text', text: 'appId and memoryId are required' }],
           isError: true,
         };
       }
-      const success = await appMemoryService.deleteAppMemory(appId, memoryId);
+      const success = await appMemoryService.deleteAppMemory(agentId, appId, memoryId);
       return {
         content: [{ type: 'text', text: JSON.stringify({ success }) }],
       };
@@ -1709,9 +1820,15 @@ export class SystemToolsProvider {
 
   private async listWebsiteMemories(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { domain } = args;
+      const { agentId, domain } = args;
+      if (!agentId) {
+        return {
+          content: [{ type: 'text', text: 'agentId is required' }],
+          isError: true,
+        };
+      }
       if (domain) {
-        const memories = await websiteMemoryService.getWebsiteMemories(domain);
+        const memories = await websiteMemoryService.getWebsiteMemories(agentId, domain);
         return {
           content: [
             {
@@ -1721,7 +1838,7 @@ export class SystemToolsProvider {
           ],
         };
       }
-      const allMemories = await websiteMemoryService.getAllWebsiteMemories();
+      const allMemories = await websiteMemoryService.getAllWebsiteMemories(agentId);
       const total = Object.values(allMemories).reduce((sum, arr) => sum + arr.length, 0);
       return {
         content: [{ type: 'text', text: JSON.stringify({ memories: allMemories, total }) }],
@@ -1736,14 +1853,20 @@ export class SystemToolsProvider {
 
   private async getWebsiteMemories(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { domain } = args;
+      const { agentId, domain } = args;
+      if (!agentId) {
+        return {
+          content: [{ type: 'text', text: 'agentId is required' }],
+          isError: true,
+        };
+      }
       if (!domain) {
         return {
           content: [{ type: 'text', text: 'domain is required' }],
           isError: true,
         };
       }
-      const memories = await websiteMemoryService.getWebsiteMemories(domain);
+      const memories = await websiteMemoryService.getWebsiteMemories(agentId, domain);
       return {
         content: [{ type: 'text', text: JSON.stringify({ domain, memories }) }],
       };
@@ -1757,14 +1880,20 @@ export class SystemToolsProvider {
 
   private async createWebsiteMemory(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { domain, content } = args;
+      const { agentId, domain, content } = args;
+      if (!agentId) {
+        return {
+          content: [{ type: 'text', text: 'agentId is required' }],
+          isError: true,
+        };
+      }
       if (!domain || !content) {
         return {
           content: [{ type: 'text', text: 'domain and content are required' }],
           isError: true,
         };
       }
-      const memory = await websiteMemoryService.createWebsiteMemory(domain, content);
+      const memory = await websiteMemoryService.createWebsiteMemory(agentId, domain, content);
       return {
         content: [{ type: 'text', text: JSON.stringify({ success: true, memory }) }],
       };
@@ -1778,14 +1907,25 @@ export class SystemToolsProvider {
 
   private async updateWebsiteMemory(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { domain, memoryId, content } = args;
+      const { agentId, domain, memoryId, content } = args;
+      if (!agentId) {
+        return {
+          content: [{ type: 'text', text: 'agentId is required' }],
+          isError: true,
+        };
+      }
       if (!domain || !memoryId || !content) {
         return {
           content: [{ type: 'text', text: 'domain, memoryId, and content are required' }],
           isError: true,
         };
       }
-      const memory = await websiteMemoryService.updateWebsiteMemory(domain, memoryId, content);
+      const memory = await websiteMemoryService.updateWebsiteMemory(
+        agentId,
+        domain,
+        memoryId,
+        content
+      );
       return {
         content: [{ type: 'text', text: JSON.stringify({ success: !!memory, memory }) }],
       };
@@ -1799,14 +1939,20 @@ export class SystemToolsProvider {
 
   private async deleteWebsiteMemory(args: Record<string, any>): Promise<CallToolResult> {
     try {
-      const { domain, memoryId } = args;
+      const { agentId, domain, memoryId } = args;
+      if (!agentId) {
+        return {
+          content: [{ type: 'text', text: 'agentId is required' }],
+          isError: true,
+        };
+      }
       if (!domain || !memoryId) {
         return {
           content: [{ type: 'text', text: 'domain and memoryId are required' }],
           isError: true,
         };
       }
-      const success = await websiteMemoryService.deleteWebsiteMemory(domain, memoryId);
+      const success = await websiteMemoryService.deleteWebsiteMemory(agentId, domain, memoryId);
       return {
         content: [{ type: 'text', text: JSON.stringify({ success }) }],
       };

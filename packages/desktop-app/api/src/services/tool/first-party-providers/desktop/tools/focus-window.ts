@@ -34,7 +34,7 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Bring any visible application window to the foreground. Provide a bundle ID, app name, or window metadata (title/id) to resolve the target. Useful when automation loses focus or when an app requires user attention.';
+    return 'Bring a window to the foreground by appId, appName, windowTitle, or windowId.';
   }
 
   get shortDescription(): string {
@@ -90,7 +90,8 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
   validateArgs(args: any): void {
     const hasBundleId = typeof args.appId === 'string' && args.appId.trim().length > 0;
     const hasAppName = typeof args.appName === 'string' && args.appName.trim().length > 0;
-    const hasWindowTitle = typeof args.windowTitle === 'string' && args.windowTitle.trim().length > 0;
+    const hasWindowTitle =
+      typeof args.windowTitle === 'string' && args.windowTitle.trim().length > 0;
     const normalizedWindowId = this.normalizeWindowId(args.windowId);
 
     if (!hasBundleId && !hasAppName && !hasWindowTitle && normalizedWindowId === undefined) {
@@ -147,11 +148,7 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
         windowId: targetWindow.id,
         appName: targetWindow.ownerName || targetWindow.appId,
         windowName: targetWindow.title,
-        label: formatAppStreamLabel(
-          targetWindow.ownerName,
-          targetWindow.title,
-          targetWindow.appId
-        ),
+        label: formatAppStreamLabel(targetWindow.ownerName, targetWindow.title, targetWindow.appId),
       });
 
       const summary =

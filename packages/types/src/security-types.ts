@@ -216,6 +216,12 @@ export interface PushNotificationPayload {
   actionable?: boolean;
   /** Category identifier for action buttons (e.g., 'tool_approval', 'session_reply') */
   category?: PushNotificationCategory;
+  /**
+   * URL to an image to display in the notification (rich notification).
+   * On iOS, requires a Notification Service Extension to download and attach.
+   * On macOS, displayed as the notification icon.
+   */
+  imageUrl?: string;
   data?: {
     agentId?: string;
     agentName?: string;

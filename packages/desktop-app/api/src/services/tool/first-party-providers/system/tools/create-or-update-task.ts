@@ -1,4 +1,10 @@
-import { CallToolResult, CreateTaskRequest, ExtendedJSONSchema, TaskStatus, UpdateTaskRequest } from '@aglit-ai/types';
+import {
+  CallToolResult,
+  CreateTaskRequest,
+  ExtendedJSONSchema,
+  TaskStatus,
+  UpdateTaskRequest,
+} from '@aglit-ai/types';
 import taskConfigSchema from '@aglit-ai/types/schema/task-config.schema.json';
 
 import { TaskService } from '../../../../task/task-service';
@@ -57,7 +63,8 @@ export class CreateOrUpdateTaskTool extends BaseTool {
     // Add cloneFrom field
     (clone.properties as Record<string, any>).cloneFrom = {
       type: 'string',
-      description: 'ID of a task to clone from. The new task will inherit settings from this task with your overrides applied.',
+      description:
+        'ID of a task to clone from. The new task will inherit settings from this task with your overrides applied.',
     };
     clone.required = [];
     return clone;
@@ -68,7 +75,7 @@ export class CreateOrUpdateTaskTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Create a new automation task or update an existing one. If taskId is provided and exists, updates that task. If cloneFrom is provided, creates a new task based on the source task. Uses deep merge: nested objects are merged recursively, null removes fields.';
+    return 'Create/update automation task. Provide taskId to update, cloneFrom to clone. Deep merge: null removes fields.';
   }
 
   get shortDescription(): string {
@@ -143,7 +150,8 @@ export class CreateOrUpdateTaskTool extends BaseTool {
 
     if (updates.name !== undefined) updateRequest.name = String(updates.name);
     if (updates.description !== undefined) updateRequest.description = String(updates.description);
-    if (Array.isArray(updates.categories)) updateRequest.categories = updates.categories.map(String);
+    if (Array.isArray(updates.categories))
+      updateRequest.categories = updates.categories.map(String);
     if (updates.status !== undefined) updateRequest.status = updates.status as TaskStatus;
     if (updates.trigger !== undefined) updateRequest.trigger = updates.trigger;
     if (updates.sequence !== undefined) updateRequest.sequence = updates.sequence;
@@ -162,7 +170,10 @@ export class CreateOrUpdateTaskTool extends BaseTool {
     );
   }
 
-  private async cloneTask(sourceTaskId: string, overrides: Record<string, any>): Promise<CallToolResult> {
+  private async cloneTask(
+    sourceTaskId: string,
+    overrides: Record<string, any>
+  ): Promise<CallToolResult> {
     const sourceTask = await this.taskService.getTask(sourceTaskId);
     if (!sourceTask) {
       return this.createErrorResult(`Source task not found: ${sourceTaskId}`);
@@ -187,7 +198,9 @@ export class CreateOrUpdateTaskTool extends BaseTool {
     const payload: CreateTaskRequest = {
       name: String(mergedConfig.name),
       description: mergedConfig.description ? String(mergedConfig.description) : undefined,
-      categories: Array.isArray(mergedConfig.categories) ? mergedConfig.categories.map(String) : undefined,
+      categories: Array.isArray(mergedConfig.categories)
+        ? mergedConfig.categories.map(String)
+        : undefined,
       status: (overrides.status ?? sourceTask.status) as TaskStatus | undefined,
       trigger: mergedConfig.trigger,
       sequence: mergedConfig.sequence,

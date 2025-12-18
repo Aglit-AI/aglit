@@ -20,7 +20,7 @@ export class SendMessageTool extends BaseMessageTool {
   }
 
   get description(): string {
-    return 'Sendddd an iMessage or SMS to a contact using the macOS Messages app. You must use the contacts tool to get a phone number or email address before using this.';
+    return 'Send iMessage or SMS via Messages app. Requires phone number or email.';
   }
 
   get shortDescription(): string {

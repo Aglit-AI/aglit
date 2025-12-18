@@ -13,23 +13,7 @@
 /**
  * Shared tool description template for all type tools
  */
-export const TYPING_TOOL_DESCRIPTION_TEMPLATE = `Text input escape sequences (UNIVERSAL):
-- \\r = Enter/Return key (execute/submit)
-- \\n = Newline (line separator, for multi-line content)
-- \\t = Tab key
-- \\\\ = Literal backslash
-- <Escape> = Escape key (dismiss autocomplete/popups)
-- <Ctrl+C> = Control+C (cancel, terminal only)
-
-Examples:
-- Execute command: "ls -la\\r"
-- Multi-line input: "line1\\nline2\\r"
-- Dismiss autocomplete: "<Escape>Part.makeCylinder(5,25)\\r"
-
-Framework notes:
-- Terminal: Hex codes supported (\\xNN)
-- Desktop: No hex codes (AppleScript limitation)
-- Autocomplete apps (CAD/IDEs): Use <Escape> or dismissAutocomplete option`;
+export const TYPING_TOOL_DESCRIPTION_TEMPLATE = `Escape sequences: \\r=Enter, \\n=Newline, \\t=Tab, \\\\=Backslash, <Escape>=Esc key. Example: "ls -la\\r" executes command.`;
 
 /**
  * Base text input processor with common escape sequence handling
@@ -41,9 +25,9 @@ export class TextInputProcessor {
    */
   processEscapeSequences(text: string): string {
     return text
-      .replace(/\\r/g, '\r')   // \r = Enter/Return (ALL tools)
-      .replace(/\\n/g, '\n')   // \n = Newline (line separator)
-      .replace(/\\t/g, '\t')   // \t = Tab
+      .replace(/\\r/g, '\r') // \r = Enter/Return (ALL tools)
+      .replace(/\\n/g, '\n') // \n = Newline (line separator)
+      .replace(/\\t/g, '\t') // \t = Tab
       .replace(/\\\\/g, '\\'); // \\ = literal backslash
   }
 
@@ -127,8 +111,15 @@ export class AppleScriptTextProcessor extends TextInputProcessor {
    * Split text into segments of regular text and special keys
    * Returns array of {type: 'text' | 'key', value: string}
    */
-  splitTextWithSpecialKeys(text: string): Array<{ type: 'text' | 'key'; value: string; keyCode?: number; modifiers?: string[] }> {
-    const segments: Array<{ type: 'text' | 'key'; value: string; keyCode?: number; modifiers?: string[] }> = [];
+  splitTextWithSpecialKeys(
+    text: string
+  ): Array<{ type: 'text' | 'key'; value: string; keyCode?: number; modifiers?: string[] }> {
+    const segments: Array<{
+      type: 'text' | 'key';
+      value: string;
+      keyCode?: number;
+      modifiers?: string[];
+    }> = [];
 
     // First, process basic escape sequences
     const processed = this.processEscapeSequences(text);
@@ -150,7 +141,7 @@ export class AppleScriptTextProcessor extends TextInputProcessor {
 
       // Parse modifiers and key
       const modifierPart = match[1]; // e.g., "Cmd+" or "Shift+"
-      const keyPart = match[2];      // e.g., "Enter" or "S"
+      const keyPart = match[2]; // e.g., "Enter" or "S"
 
       const modifiers: string[] = [];
       if (modifierPart) {
@@ -190,18 +181,18 @@ export class AppleScriptTextProcessor extends TextInputProcessor {
    */
   private getKeyCode(keyName: string): number {
     const keyMap: Record<string, number> = {
-      'return': 36,
-      'enter': 36,
-      'tab': 48,
-      'escape': 53,
-      'esc': 53,
-      'delete': 51,
-      'backspace': 51,
-      'space': 49,
-      'left': 123,
-      'right': 124,
-      'down': 125,
-      'up': 126,
+      return: 36,
+      enter: 36,
+      tab: 48,
+      escape: 53,
+      esc: 53,
+      delete: 51,
+      backspace: 51,
+      space: 49,
+      left: 123,
+      right: 124,
+      down: 125,
+      up: 126,
     };
 
     const normalized = keyName.toLowerCase();
@@ -293,9 +284,7 @@ export class MobileTextProcessor extends TextInputProcessor {
    * Expand special keys for mobile platforms
    */
   expandSpecialKeys(text: string): string {
-    return text
-      .replace(/<Enter>/gi, '\r')
-      .replace(/<Return>/gi, '\r');
+    return text.replace(/<Enter>/gi, '\r').replace(/<Return>/gi, '\r');
   }
 
   /**

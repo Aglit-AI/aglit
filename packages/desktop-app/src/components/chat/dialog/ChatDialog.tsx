@@ -143,19 +143,7 @@ const FINALIZE_TOOL_ID = 'p1_system_finalize_message';
 
 const TRUNCATION_MARKER = '... [Output truncated';
 
-const CHAT_INPUT_PLACEHOLDER_HINTS: readonly string[] = [
-  'Queue requests via the checklist button.',
-  'Enable session auto-approve in header settings.',
-  'Build custom agents and tools with Aglit Assistant.',
-  'Limit terminal commands with custom agents.',
-  'Restrict websites with browser profiles.',
-  'Restrict folders with container profiles.',
-  'Publish chats so teammates can reuse the workflow.',
-  'Publish agent configs so others can run the same setup.',
-  'Use Anywhere Access to control your laptop remotely.',
-  'Publish remote MCP servers that any LLM can use.',
-  'Check agent performance in the Agents page Evaluations tab.',
-];
+const CHAT_INPUT_PLACEHOLDER_HINTS: readonly string[] = ['Aa'];
 
 const stripTruncationNotice = (value: string): string => {
   if (typeof value !== 'string') {
@@ -2343,7 +2331,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       try {
         const result = await systemTools.markTodoDone(
-          { todoId, reasonCannotBeDone: 'Cancelled by user' },
+          { todoId, cancelledType: 'other', cancelledReason: 'Cancelled by user' },
           'User cancelled todo item',
           {
             agentId: targetAgentId,
@@ -3127,33 +3115,45 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Detect if dialog width is too small for side dock - show at top instead
   const [isCompactDialog, setIsCompactDialog] = useState(false);
+  const [isWidePublicLayout, setIsWidePublicLayout] = useState(false);
+  const [isLandscapeLayout, setIsLandscapeLayout] = useState(false);
   useEffect(() => {
     const checkSize = () => {
+      // Use compact layout (top dock) when width is small
       const compact = window.innerWidth <= 1024;
       setIsCompactDialog(compact);
+
+      // Wide layout for large screens
+      setIsWidePublicLayout(window.innerWidth >= 1280);
+
+      // Landscape layout when width > height (mobile landscape)
+      // More generous check: just width > height and height under 700px (covers most phones)
+      const isLandscape = window.innerWidth > window.innerHeight && window.innerHeight < 700;
+      setIsLandscapeLayout(isLandscape);
     };
+
     checkSize();
     window.addEventListener('resize', checkSize);
-    return () => window.removeEventListener('resize', checkSize);
-  }, []);
-
-  const [isWidePublicLayout, setIsWidePublicLayout] = useState(false);
-  useEffect(() => {
-    const checkWidth = () => {
-      setIsWidePublicLayout(window.innerWidth >= 1280);
+    // Also listen for orientation changes (mobile)
+    window.addEventListener('orientationchange', () => {
+      // Delay to allow dimensions to update after orientation change
+      setTimeout(checkSize, 100);
+      setTimeout(checkSize, 300);
+    });
+    return () => {
+      window.removeEventListener('resize', checkSize);
     };
-
-    checkWidth();
-    window.addEventListener('resize', checkWidth);
-    return () => window.removeEventListener('resize', checkWidth);
   }, []);
 
   // Don't hide dock when tool dialog opens - this causes layout reflow that messes with scroll position
   const showInlineDock = dockStreamsAvailable;
+  // Show side dock for: desktop layout, wide public layout, or landscape public layout (small height)
+  // In landscape mode, override the compact check since we want side dock to save vertical space
   const showSideDock =
     showInlineDock &&
-    !isCompactDialog &&
-    (isDesktopLayout || (isPublicLayout && isWidePublicLayout));
+    (isDesktopLayout
+      ? !isCompactDialog
+      : isPublicLayout && (isWidePublicLayout || isLandscapeLayout));
   const showDesktopFloatingDock = showSideDock && isDesktopLayout;
   const showPublicFloatingDock = showSideDock && isPublicLayout;
   const showTopLiveStreamDock = showInlineLiveStreamDock && showInlineDock && !showSideDock;
@@ -3384,10 +3384,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       </div>
 
       <footer
-        className={`flex-none border-t border-slate-800/60 bg-slate-900/80 px-3 sm:px-4 ${
-          isPublicLayout
-            ? 'py-2 sm:py-3 min-h-[10vh] flex flex-col justify-center gap-2'
-            : 'py-3 sm:py-4'
+        className={`flex-none border-t border-slate-800/60 bg-slate-900/80 px-3 sm:px-4 pb-[env(safe-area-inset-bottom)] ${
+          isPublicLayout ? 'py-2 flex flex-col justify-center gap-1' : 'py-3 sm:py-4'
         }`}
       >
         {hasMinimizedStreams ? (
@@ -3501,7 +3499,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const dialogMaxHeightClass = isPublicLayout ? 'max-h-full' : 'max-h-[calc(100vh-64px)]';
   const baseDialogContentClass = `relative flex h-full flex-1 min-h-0 min-w-0 overflow-visible ${dialogMaxHeightClass}`;
   const desktopSidePaddingClass = showDesktopFloatingDock ? 'lg:pr-[420px]' : '';
-  const publicSidePaddingClass = showPublicFloatingDock ? 'xl:pr-[420px]' : '';
+  const publicSidePaddingClass = showPublicFloatingDock
+    ? isLandscapeLayout
+      ? 'pr-[33vw]'
+      : 'pr-[290px]'
+    : '';
   const dialogWidthPaddingClass = isPublicLayout
     ? 'w-full'
     : 'max-w-[1100px] w-full mx-auto px-6 sm:px-8';
@@ -4092,20 +4094,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {dialogContent}
         {showPublicFloatingDock ? (
           <div
-            className="pointer-events-none fixed right-4 bottom-4 z-[100000] hidden xl:flex"
-            style={{ top: `${publicDockTop}px` }}
+            className="pointer-events-none fixed right-0 bottom-0 z-[100000] flex"
+            style={{ top: isLandscapeLayout ? 0 : `${publicDockTop}px` }}
           >
-            <div className="pointer-events-auto flex">
+            <div className="pointer-events-auto flex pl-3">
               <LiveStreamDock
                 streams={dockStreams}
                 placement="side"
                 onOpenStream={handleOpenLiveStream}
                 onMinimizeStream={handleMinimizeStream}
                 onCloseStream={handleCloseStream}
-                className="flex w-[360px]"
+                className={`flex ${isLandscapeLayout ? 'w-[32vw]' : 'w-[280px]'}`}
                 stickyClassName="top-0 max-h-full overflow-y-auto pr-0"
                 forceVisible
                 hideUserActionsFromAgent={hideUserActionsFromAgent}
+                compact={isLandscapeLayout}
               />
             </div>
           </div>

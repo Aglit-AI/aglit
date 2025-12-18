@@ -325,36 +325,68 @@ export function ChatSessionSettingsDialog({
         </div>
       </div>
 
-      {/* Debug: Show hidden messages */}
-      <div
-        className={`rounded-lg border overflow-hidden transition-all ${
-          showHiddenMessages
-            ? 'border-amber-400/40 bg-gradient-to-br from-amber-950/50 to-slate-900/70'
-            : 'border-slate-800/70 bg-slate-900/70'
-        }`}
-      >
-        <div className="px-3 py-3 flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <p className="text-sm font-semibold text-slate-100">Show hidden messages</p>
-            <Switch
-              checked={showHiddenMessages}
-              onChange={handleShowHiddenMessagesChange}
-              className={`relative inline-flex h-5 w-10 items-center rounded-full transition ${
-                showHiddenMessages ? 'bg-amber-500/80' : 'bg-slate-600/80'
-              }`}
-            >
-              <span className="sr-only">Show hidden messages</span>
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                  showHiddenMessages ? 'translate-x-5' : 'translate-x-1'
+      {/* Debug: Show hidden messages + Close Resources - side by side cards */}
+      <div className="grid grid-cols-2 gap-3">
+        {/* Show hidden messages Card */}
+        <div
+          className={`rounded-lg border overflow-hidden transition-all ${
+            showHiddenMessages
+              ? 'border-amber-400/40 bg-gradient-to-br from-amber-950/50 to-slate-900/70'
+              : 'border-slate-800/70 bg-slate-900/70'
+          }`}
+        >
+          <div className="px-3 py-3 flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-semibold text-slate-100">Show hidden messages</p>
+              <Switch
+                checked={showHiddenMessages}
+                onChange={handleShowHiddenMessagesChange}
+                className={`relative inline-flex h-5 w-10 items-center rounded-full transition ${
+                  showHiddenMessages ? 'bg-amber-500/80' : 'bg-slate-600/80'
                 }`}
-              />
-            </Switch>
+              >
+                <span className="sr-only">Show hidden messages</span>
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                    showHiddenMessages ? 'translate-x-5' : 'translate-x-1'
+                  }`}
+                />
+              </Switch>
+            </div>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Expand thought/internal messages for debugging
+            </p>
           </div>
-          <p className="text-xs text-slate-400 leading-relaxed">
-            Expand thought/internal messages for debugging
-          </p>
         </div>
+
+        {/* Close Resources Card */}
+        {onCloseResources ? (
+          <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 overflow-hidden">
+            <div className="px-3 py-3 flex flex-col gap-2 h-full">
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-semibold text-slate-100">Close resources</p>
+                <button
+                  type="button"
+                  onClick={onCloseResources}
+                  disabled={closeResourcesLoading}
+                  className="rounded-md border border-slate-600/70 bg-slate-800/70 px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:border-sky-400/40 hover:bg-slate-700/70 disabled:opacity-60"
+                >
+                  {closeResourcesLoading ? 'Closing…' : 'Close'}
+                </button>
+              </div>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Close browsers, terminals, and other session resources
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 overflow-hidden opacity-50">
+            <div className="px-3 py-3 flex flex-col gap-2 h-full">
+              <p className="text-sm font-semibold text-slate-100">Close resources</p>
+              <p className="text-xs text-slate-400 leading-relaxed">No active resources to close</p>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Compact session info */}
@@ -446,18 +478,31 @@ export function ChatSessionSettingsDialog({
           </div>
         </div>
       </div>
-      {exportJson ? (
-        <button
-          type="button"
-          onClick={onDownloadExport}
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-white w-full justify-center mt-1"
-        >
-          <Download size={16} />
-          Download Transcript
-        </button>
-      ) : (
-        <p className="text-sm text-slate-400 mt-1">Session data is not available to export.</p>
-      )}
+      {/* Download and Delete buttons */}
+      <div className="flex gap-2 mt-1">
+        {exportJson ? (
+          <button
+            type="button"
+            onClick={onDownloadExport}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-white flex-1 justify-center"
+          >
+            <Download size={16} />
+            Download Transcript
+          </button>
+        ) : (
+          <p className="text-sm text-slate-400 flex-1">Session data is not available to export.</p>
+        )}
+        {onDeleteChat ? (
+          <button
+            type="button"
+            onClick={onDeleteChat}
+            disabled={deleteDisabled}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-500/10 px-4 py-2 text-sm font-semibold text-rose-100 transition hover:bg-rose-500/20 disabled:opacity-60"
+          >
+            Delete
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 
@@ -466,7 +511,6 @@ export function ChatSessionSettingsDialog({
       <ToolSummaryList tools={toolSummary} filterInternal />
     </div>
   );
-
 
   const renderSecurityTab = () => {
     // Use full profile data if available, otherwise fall back to managed profile lookup
@@ -539,28 +583,6 @@ export function ChatSessionSettingsDialog({
       <h2 className="text-lg sm:text-xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
         Settings
       </h2>
-      <div className="flex items-center gap-2">
-        {onCloseResources ? (
-          <button
-            type="button"
-            onClick={onCloseResources}
-            disabled={closeResourcesLoading}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700/70 bg-slate-900/70 px-2.5 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-white disabled:opacity-60"
-          >
-            {closeResourcesLoading ? 'Closing…' : 'Close Resources'}
-          </button>
-        ) : null}
-        {onDeleteChat ? (
-          <button
-            type="button"
-            onClick={onDeleteChat}
-            disabled={deleteDisabled}
-            className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/50 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/20 disabled:opacity-60"
-          >
-            Delete
-          </button>
-        ) : null}
-      </div>
     </div>
   );
 

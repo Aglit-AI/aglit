@@ -29,7 +29,7 @@ export class TestToolTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Test a custom tool by executing its entry script. Supports four modes: (1) Test specific git commit version using toolId + commitId (uses worktree at versions/v<commit-id>/), (2) Test raw tool definition immediately after creation, (3) Test current version with just toolId, (4) Stage a proposed update (metadata + file overrides) before publishing. Captures stdout, stderr, and exit code.';
+    return 'Test a custom tool by executing its entry script. Provide toolId, or toolId+commitId for versioned test; captures stdout/stderr/exit code.';
   }
 
   get shortDescription(): string {

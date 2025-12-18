@@ -325,8 +325,9 @@ html {
   /* For iOS, ensure container fills the entire viewport including safe areas and responds to rotation */
   min-height: 100svh;
   min-height: 100dvh;
-  width: 100vw;
-  max-width: 100vw;
+  /* Use 100% instead of 100vw to respect safe area insets when embedded in iOS WebView */
+  width: 100%;
+  max-width: 100%;
 }
 
 /* Remote chat must always stay within the viewport so the header/streams/footer remain visible */
@@ -340,8 +341,9 @@ html {
   max-height: 100vh;
   max-height: 100svh;
   max-height: 100dvh;
-  width: 100vw;
-  max-width: 100vw;
+  /* Use 100% instead of 100vw to respect safe area insets when embedded in iOS WebView */
+  width: 100%;
+  max-width: 100%;
   overflow: hidden;
 }
 

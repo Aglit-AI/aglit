@@ -20,7 +20,7 @@ export class MapsTool extends BaseAppleTool {
   }
 
   get description(): string {
-    return 'Search locations, get directions, and manage maps using the macOS Maps app. Can search for places, businesses, and addresses.';
+    return 'Search locations, get directions via Maps app. Search places, businesses, addresses.';
   }
 
   get shortDescription(): string {

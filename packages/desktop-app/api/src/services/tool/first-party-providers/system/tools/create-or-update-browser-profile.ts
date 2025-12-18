@@ -1,6 +1,9 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import browserProfileSchema from '@aglit-ai/types/schema/browser-profile-config.schema.json';
-import { CreateProfileRequest, UpdateProfileRequest } from '../../../../profile/browser-profile-service';
+import {
+  CreateProfileRequest,
+  UpdateProfileRequest,
+} from '../../../../profile/browser-profile-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserProfileBuilderTool } from '../base-browser-profile-builder-tool';
 
@@ -56,7 +59,7 @@ export class CreateOrUpdateBrowserProfileTool extends BaseBrowserProfileBuilderT
   }
 
   get description(): string {
-    return 'Create a new browser profile or update an existing one. If profileId is provided and exists, updates that profile. If cloneFrom is provided, creates a new profile based on the source profile. Uses deep merge: nested objects are merged recursively, null removes fields.';
+    return 'Create/update browser profile. Provide profileId to update, cloneFrom to clone. Deep merge: null removes fields.';
   }
 
   get shortDescription(): string {
@@ -79,7 +82,8 @@ export class CreateOrUpdateBrowserProfileTool extends BaseBrowserProfileBuilderT
     const schema = JSON.parse(JSON.stringify(browserProfileSchema)) as ExtendedJSONSchema;
     (schema.properties as Record<string, any>).cloneFrom = {
       type: 'string',
-      description: 'ID of a browser profile to clone from. The new profile will inherit settings from this profile with your overrides applied.',
+      description:
+        'ID of a browser profile to clone from. The new profile will inherit settings from this profile with your overrides applied.',
     };
     schema.required = [];
     return schema;
@@ -90,7 +94,10 @@ export class CreateOrUpdateBrowserProfileTool extends BaseBrowserProfileBuilderT
       type: 'object',
       properties: {
         success: { type: 'boolean', description: 'Operation success status' },
-        operation: { type: 'string', description: 'Operation performed: "created", "updated", or "cloned"' },
+        operation: {
+          type: 'string',
+          description: 'Operation performed: "created", "updated", or "cloned"',
+        },
         profile: {
           type: 'object',
           description: 'Profile serialized with ISO timestamps',
@@ -158,7 +165,10 @@ export class CreateOrUpdateBrowserProfileTool extends BaseBrowserProfileBuilderT
     );
   }
 
-  private async updateProfile(profileId: string, updates: Record<string, any>): Promise<CallToolResult> {
+  private async updateProfile(
+    profileId: string,
+    updates: Record<string, any>
+  ): Promise<CallToolResult> {
     const { name, description, securitySettings, settings } = updates;
 
     if (
@@ -215,7 +225,10 @@ export class CreateOrUpdateBrowserProfileTool extends BaseBrowserProfileBuilderT
     );
   }
 
-  private async cloneProfile(sourceProfileId: string, overrides: Record<string, any>): Promise<CallToolResult> {
+  private async cloneProfile(
+    sourceProfileId: string,
+    overrides: Record<string, any>
+  ): Promise<CallToolResult> {
     const service = this.ensureService();
     const sourceProfile = await service.getProfile(sourceProfileId);
 
