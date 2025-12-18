@@ -234,6 +234,14 @@ export class ChatHistoryService {
       sessionId,
     ]);
 
+    // DEBUG: Log session path resolution
+    console.log('[DEBUG getConversationById] resolving path', {
+      sessionId,
+      agentId,
+      sessionPath,
+      exists: fs.existsSync(sessionPath),
+    });
+
     if (!fs.existsSync(sessionPath)) {
       console.warn(`⚠️  [SessionHistoryService] Session not found: ${sessionPath}`);
       return null;
@@ -243,6 +251,14 @@ export class ChatHistoryService {
     const conversation = await this.reconstructConversation(metadata, {
       includeMessages: true,
       includeToolExecutions: true,
+    });
+
+    // DEBUG: Log conversation result
+    console.log('[DEBUG getConversationById] result', {
+      sessionId,
+      hasConversation: Boolean(conversation),
+      toolCount: conversation?.toolExecutions?.length ?? 0,
+      messageCount: conversation?.messages?.length ?? 0,
     });
 
     // For direct session lookups, return an empty conversation if the session exists but has no data yet

@@ -922,11 +922,31 @@ const snapshotToLiveStreamEvent = (
 
   // Note: Don't require frames to exist - they arrive via SSE events after initial hydration
 
-  // Ensure streamId exists
+  // streamId must be windowId - never generate random IDs
   const streamId =
-    typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
+    (typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
       ? snapshot.streamId.trim()
-      : `${snapshot.appId}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+      : null) ??
+    (typeof snapshot.windowId === 'string' && snapshot.windowId.trim().length > 0
+      ? snapshot.windowId.trim()
+      : null);
+
+  if (!streamId) {
+    // Skip snapshots without valid streamId or windowId
+    console.error(
+      `[snapshotToLiveStreamEvent] Snapshot missing streamId and windowId - skipping:`,
+      {
+        sessionId,
+        agentId,
+        appId: snapshot.appId,
+        appName: snapshot.appName,
+        windowName: snapshot.windowName,
+        status: snapshot.status,
+        timestamp: snapshot.timestamp,
+      }
+    );
+    return null;
+  }
 
   // Normalize status
   const rawStatus = typeof snapshot.status === 'string' ? snapshot.status : 'ended';
@@ -1669,14 +1689,49 @@ export function useChatDialogController({
         // Merge tool executions: preserve existing local tools that may not have been persisted yet
         // This prevents tool pills from disappearing when session is stopped before tools are fully persisted
         setCurrentSession(prev => {
+          // DEBUG: Log merge inputs
+          console.log('[DEBUG rebuildConversation] setCurrentSession', {
+            sessionId: targetSessionId,
+            hasPrev: Boolean(prev),
+            prevId: prev?.id,
+            prevToolCount: prev?.toolExecutions?.length ?? 0,
+            conversationToolCount: conversation.toolExecutions?.length ?? 0,
+            match: prev?.id === targetSessionId,
+          });
+
           if (!prev || prev.id !== targetSessionId) {
+            console.log('[DEBUG rebuildConversation] returning conversation directly (no prev match)');
             return conversation;
           }
           const existingTools = prev.toolExecutions ?? [];
           const newTools = conversation.toolExecutions ?? [];
+
+          // If server returned empty tools but we have existing tools, preserve them
+          // This handles the case when rebuilding from events loses tools (e.g., old sessions)
+          if (newTools.length === 0 && existingTools.length > 0) {
+            console.log('[DEBUG rebuildConversation] preserving existing tools (new is empty)', {
+              existingCount: existingTools.length,
+            });
+            return {
+              ...conversation,
+              toolExecutions: existingTools,
+            };
+          }
+
           const newToolIds = new Set(newTools.map(t => t.id));
           // Keep existing tools that are not in the new list (weren't persisted yet)
-          const preservedTools = existingTools.filter(t => t.id && !newToolIds.has(t.id));
+          // Use fallback key for tools without IDs to avoid filtering them out
+          const preservedTools = existingTools.filter(t => {
+            const toolId = t.id || `${t.toolName}-${t.timestamp}`;
+            return !newToolIds.has(toolId);
+          });
+
+          console.log('[DEBUG rebuildConversation] merge result', {
+            existingCount: existingTools.length,
+            newCount: newTools.length,
+            preservedCount: preservedTools.length,
+          });
+
           if (preservedTools.length === 0) {
             return conversation;
           }
@@ -1836,6 +1891,20 @@ export function useChatDialogController({
       const normalized = sanitizeConversationUserMessages(
         dedupeSessionToolExecutions(conversation)
       );
+
+      // DEBUG: Log tool executions during initialization
+      console.log('[DEBUG initializeSession]', {
+        sessionId: normalized.id,
+        fromServer: options?.fromServer,
+        inputToolCount: conversation.toolExecutions?.length ?? 0,
+        normalizedToolCount: normalized.toolExecutions?.length ?? 0,
+        toolIds: normalized.toolExecutions?.slice(0, 5).map(t => ({
+          id: t.id,
+          name: t.toolName,
+          hasId: Boolean(t.id),
+        })),
+      });
+
       sessionContextRef.current[normalized.id] = {
         sessionId: normalized.id,
         agentId: normalized.agentId,
@@ -1846,7 +1915,14 @@ export function useChatDialogController({
         title: normalized.title,
         liveStreamSnapshots: normalized.liveStreamSnapshots,
       };
-      sessionEventsRef.current[normalized.id] = conversationToEvents(normalized);
+      const events = conversationToEvents(normalized);
+      const toolSnapshotEvents = events.filter(e => e.kind === 'tool_snapshot');
+      console.log('[DEBUG initializeSession] events created', {
+        sessionId: normalized.id,
+        totalEvents: events.length,
+        toolSnapshotCount: toolSnapshotEvents.length,
+      });
+      sessionEventsRef.current[normalized.id] = events;
       // Only append and consume pending messages when data comes from server.
       // Local initialization (handleStream) already includes the user message in
       // the conversation, so appending would mark it as consumed prematurely.

@@ -25,46 +25,8 @@ export class FileDeleteTool {
     return 'p1_file_delete';
   }
 
-  get displayName(): string {
-    return 'Delete File';
-  }
-
-  get description(): string {
-    return `Delete a file. Provide absolute or relative path.`;
-  }
-
-  get shortDescription(): string {
-    return 'Delete a file';
-  }
-
-  get categories(): string[] {
-    return ['File', 'File System', 'Delete'];
-  }
-
-  get providerId(): string {
-    return 'file';
-  }
-
   get autoExecute(): boolean {
     return false;
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        file_path: {
-          type: 'string',
-          description: 'Absolute or relative path to the file to delete.',
-        },
-        windowId: {
-          type: 'string',
-          description:
-            'Optional terminal session ID for resolving relative paths. Defaults to the latest active terminal.',
-        },
-      },
-      required: ['file_path'],
-    };
   }
 
   private validateArgs(args: any): asserts args is FileDeleteArgs {

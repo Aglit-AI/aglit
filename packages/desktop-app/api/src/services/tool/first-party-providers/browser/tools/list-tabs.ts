@@ -21,14 +21,6 @@ export class ListTabsTool extends BaseBrowserTool {
     return 'p1_browser_list_tabs';
   }
 
-  get displayName(): string {
-    return 'List Browser Tabs';
-  }
-
-  get description(): string {
-    return 'List all open tabs in a browser session with their titles, URLs, and active status. Shows which tab is currently active for interaction.';
-  }
-
   get shortDescription(): string {
     return 'List all open browser tabs';
   }
@@ -39,21 +31,6 @@ export class ListTabsTool extends BaseBrowserTool {
 
   get providerId(): string {
     return 'system';
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        windowId: {
-          type: 'string',
-          description:
-            'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
-          default: 'default',
-        },
-      },
-      required: [],
-    };
   }
 
   validateArgs(_args: any): void {

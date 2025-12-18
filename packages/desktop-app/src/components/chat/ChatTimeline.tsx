@@ -377,7 +377,20 @@ const buildAssistantDialogChain = (message: AssistantChainMessage): AssistantCha
     ? ((message as AssistantMessageWithChain).__assistantChain as AssistantChainMessage[])
     : [message];
   const normalized = chainSource.length > 0 ? chainSource : [message];
-  return cloneAssistantChainMessages(normalized);
+  const result = cloneAssistantChainMessages(normalized);
+
+  // DEBUG: Log dialog chain tools
+  console.log('[DEBUG buildAssistantDialogChain]', {
+    hasChain: Array.isArray((message as AssistantMessageWithChain).__assistantChain),
+    chainLength: normalized.length,
+    toolsPerMessage: result.map(m => ({
+      content: (m.content as string)?.slice(0, 50),
+      toolCount: Array.isArray(m.tools) ? m.tools.length : 0,
+      toolNames: Array.isArray(m.tools) ? (m.tools as ToolExecutionRecord[]).map(t => t.toolName) : [],
+    })),
+  });
+
+  return result;
 };
 
 const createToolKey = (tool: ToolExecutionRecord | null | undefined, fallback: string): string => {
@@ -483,6 +496,15 @@ const sanitizeAssistantToolAssignments = (timelineItems: ChatTimelineItem[]): vo
     if (item.type === 'tool' && item.data) {
       standaloneTools.push(item.data as ToolExecutionRecord);
     }
+  });
+
+  // DEBUG: Log tool assignment inputs
+  console.log('[DEBUG sanitizeToolAssignments]', {
+    totalItems: timelineItems.length,
+    standaloneToolCount: standaloneTools.length,
+    assistantCount: timelineItems.filter(i => i.type === 'message' && i.data?.role === 'assistant')
+      .length,
+    standaloneToolNames: standaloneTools.slice(0, 5).map(t => t.toolName),
   });
 
   const assistantEntries: AssistantEntry[] = [];

@@ -21,14 +21,6 @@ export class SwitchTabTool extends BaseBrowserTool {
     return 'p1_browser_switch_tab';
   }
 
-  get displayName(): string {
-    return 'Switch Browser Tab';
-  }
-
-  get description(): string {
-    return 'Switch to a specific tab by its index in a browser session. The tab becomes active for subsequent browser actions.';
-  }
-
   get shortDescription(): string {
     return 'Switch to different browser tabs';
   }
@@ -39,26 +31,6 @@ export class SwitchTabTool extends BaseBrowserTool {
 
   get providerId(): string {
     return 'system';
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        windowId: {
-          type: 'string',
-          description:
-            'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
-          default: 'default',
-        },
-        tabIndex: {
-          type: 'number',
-          description:
-            'Tab index to switch to (0-based). Use list_tabs to see available tab indices.',
-        },
-      },
-      required: ['tabIndex'],
-    };
   }
 
   validateArgs(args: any): void {

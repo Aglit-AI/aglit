@@ -4,6 +4,7 @@ import {
   SetupContext,
   SetupResult,
   SetupStatus,
+  getToolSchema,
 } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../../utils/mcp-logger';
@@ -275,23 +276,28 @@ export class AppleProvider {
 
     return Array.from(this.tools.values()).map(tool => {
       const { providerType, providerName } = deriveProviderMetadata(tool.id);
+      const spec = getToolSchema(tool.id);
+      const description = spec?.description || tool.description || '';
+      const shortDescription =
+        description
+          .split(/\r?\n/g)
+          .map(line => line.trim())
+          .filter(Boolean)[0] || '';
 
       return {
         id: tool.id,
         name: tool.name,
-        displayName: tool.displayName,
-        description: tool.description,
-        shortDescription:
-          tool.description.length > 100
-            ? `${tool.description.substring(0, 97)}...`
-            : tool.description,
+        displayName: spec?.displayName || tool.displayName,
+        description,
+        shortDescription,
         categories: tool.categories || ['Apple'],
         providerId: providerType,
         providerType,
         providerName,
         requiresAuth: this.requiresAuth,
         autoExecute: tool.autoExecute,
-        inputSchema: tool.inputSchema as any,
+        inputSchema: (spec?.inputSchema ?? tool.inputSchema) as any,
+        outputSchema: (spec?.outputSchema ?? tool.outputSchema) as any,
         desktopAppleBundleId: tool.desktopAppleBundleId,
       };
     });

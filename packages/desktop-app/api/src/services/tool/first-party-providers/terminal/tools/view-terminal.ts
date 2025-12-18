@@ -62,58 +62,8 @@ export class ViewTerminalTool {
     return 'p1_terminal_view_terminal';
   }
 
-  get displayName(): string {
-    return 'View Terminal';
-  }
-
-  get description(): string {
-    return 'View terminal output for PTY sessions opened via open_terminal. For iTerm/Terminal apps, use p1_desktop_view.';
-  }
-
-  get shortDescription(): string {
-    return 'View terminal session content and history';
-  }
-
-  get categories(): string[] {
-    return ['Terminal', 'Command Line', 'System'];
-  }
-
-  get providerId(): string {
-    return 'system';
-  }
-
   get autoExecute(): boolean {
     return true;
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        reason: {
-          type: 'string',
-          description:
-            'Brief explanation for why you are viewing the terminal (e.g., "Review test logs"). Displayed in the live stream footer.',
-        },
-        listSessions: {
-          type: 'boolean',
-          description:
-            'Set to true to list all active terminal sessions instead of viewing a specific one.',
-          default: false,
-        },
-        windowId: {
-          type: 'string',
-          description:
-            'Optional terminal ID to inspect. Defaults to the most recently used terminal for this session context.',
-        },
-        terminalProfileId: {
-          type: 'string',
-          description:
-            'Terminal profile ID used for this session. Required for external (OSA) terminal operations.',
-        },
-      },
-      required: [],
-    };
   }
 
   validateArgs(args: any): void {

@@ -524,9 +524,9 @@ export function RemoteChatPage() {
   }, []);
 
   const remoteChatApiBasePath = useMemo(() => {
-    const isPublicChat =
+    const isPublicChatMode =
       typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
-    const defaultApiBase = isPublicChat
+    const defaultApiBase = isPublicChatMode
       ? REMOTE_ACCESS_ROUTES.public.apiPrefix
       : REMOTE_ACCESS_ROUTES.user.apiPrefix;
     if (typeof window === 'undefined') {
@@ -538,6 +538,11 @@ export function RemoteChatPage() {
     }
     return defaultApiBase;
   }, []);
+
+  const isPublicChat = useMemo(
+    () => typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public',
+    []
+  );
 
   const remoteChatAuthPath = useMemo(
     () => `${remoteChatApiBasePath}/chats/auth`,
@@ -616,6 +621,43 @@ export function RemoteChatPage() {
           payload = null;
         }
 
+        const proxyErrorCode =
+          payload && typeof payload === 'object' && typeof payload.error === 'string'
+            ? String(payload.error)
+            : null;
+        const proxyErrorMessage =
+          payload && typeof payload === 'object' && typeof payload.message === 'string'
+            ? String(payload.message)
+            : null;
+        const proxyErrorHint =
+          payload && typeof payload === 'object' && typeof payload.hint === 'string'
+            ? String(payload.hint)
+            : null;
+        const looksLikeProxyError =
+          Boolean(proxyErrorCode) && Boolean(proxyErrorMessage) && payload?.authenticated !== true;
+
+        if (looksLikeProxyError) {
+          const normalizedCode = proxyErrorCode?.toLowerCase() ?? '';
+          if (
+            normalizedCode === 'auth_required' ||
+            response.status === 401 ||
+            response.status === 403
+          ) {
+            setError('Sign in required. Open app.aglit.ai, sign in again, then reload this page.');
+          } else if (normalizedCode.includes('tunnel')) {
+            const errorInfo = REMOTE_ACCESS_ERRORS.TUNNEL_UNREACHABLE;
+            setError(
+              `${errorInfo.title} ${errorInfo.message}${proxyErrorHint ? ` ${proxyErrorHint}` : ''}`
+            );
+          } else {
+            setError(`${proxyErrorMessage}${proxyErrorHint ? ` ${proxyErrorHint}` : ''}`);
+          }
+          setRequiresTwoFactor(false);
+          setIsAuthenticated(false);
+          setShowLoginDialog(false);
+          return;
+        }
+
         // Check for desktop unavailable / tunnel not registered errors
         // These should show a clear error instead of the 2FA verification screen
         const isDesktopUnavailable =
@@ -630,6 +672,33 @@ export function RemoteChatPage() {
             response.status >= 500
               ? REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE
               : REMOTE_ACCESS_ERRORS.TUNNEL_UNREACHABLE;
+          setError(`${errorInfo.title} ${errorInfo.message}`);
+          setRequiresTwoFactor(false);
+          setIsAuthenticated(false);
+          setShowLoginDialog(false);
+          return;
+        }
+
+        // If the response wasn't JSON, prefer showing a connectivity/auth message over the
+        // public-chat API key prompt (which is not applicable in user-remote mode).
+        if (!response.ok && payload === null) {
+          if (response.status === 401 || response.status === 403) {
+            setError('Sign in required. Open app.aglit.ai, sign in again, then reload this page.');
+          } else {
+            const errorInfo =
+              response.status >= 500
+                ? REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE
+                : REMOTE_ACCESS_ERRORS.TUNNEL_UNREACHABLE;
+            setError(`${errorInfo.title} ${errorInfo.message}`);
+          }
+          setRequiresTwoFactor(false);
+          setIsAuthenticated(false);
+          setShowLoginDialog(false);
+          return;
+        }
+
+        if (response.ok && payload === null) {
+          const errorInfo = REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE;
           setError(`${errorInfo.title} ${errorInfo.message}`);
           setRequiresTwoFactor(false);
           setIsAuthenticated(false);
@@ -744,6 +813,14 @@ export function RemoteChatPage() {
         }
 
         if (payload?.requiresApiKey === true) {
+          if (!isPublicChat) {
+            const errorInfo = REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE;
+            setError(`${errorInfo.title} ${errorInfo.message}`);
+            setRequiresTwoFactor(false);
+            setIsAuthenticated(false);
+            setShowLoginDialog(false);
+            return;
+          }
           // Clear stale session ID when API key auth is required but failed
           // This prevents using a cached session ID that doesn't exist on the server
           clearRemoteSessionToken();
@@ -760,7 +837,13 @@ export function RemoteChatPage() {
         }
 
         setIsAuthenticated(false);
-        setShowLoginDialog(true);
+        if (isPublicChat) {
+          setShowLoginDialog(true);
+        } else {
+          const errorInfo = REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE;
+          setError(`${errorInfo.title} ${errorInfo.message}`);
+          setShowLoginDialog(false);
+        }
       } catch (validationError) {
         console.error('Failed to validate remote chat session:', validationError);
         const isTimeout = validationError instanceof Error && validationError.name === 'AbortError';
@@ -782,7 +865,13 @@ export function RemoteChatPage() {
           // Default behavior: show login dialog
           setIsAuthenticated(false);
           setRequiresTwoFactor(false);
-          setShowLoginDialog(true);
+          if (isPublicChat) {
+            setShowLoginDialog(true);
+          } else {
+            const errorInfo = REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE;
+            setError(`${errorInfo.title} ${errorInfo.message}`);
+            setShowLoginDialog(false);
+          }
         }
       } finally {
         if (!options?.silent) {
@@ -790,7 +879,7 @@ export function RemoteChatPage() {
         }
       }
     },
-    [remoteChatAuthPath, requiresTwoFactor, twoFactorDeviceLabel]
+    [remoteChatAuthPath, requiresTwoFactor, twoFactorDeviceLabel, isPublicChat]
   );
 
   useEffect(() => {

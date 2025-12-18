@@ -413,6 +413,8 @@ const generateToolSchemas = () => {
 
       allTools[toolId] = {
         displayName: toolDef.displayName || toolId,
+        description: toolDef.description || undefined,
+        categories: toolDef.categories || undefined,
         inputSchema: toolDef.inputSchema || null,
         outputSchema: toolDef.outputSchema || null,
         provider: providerName
@@ -507,6 +509,8 @@ const generateToolSchemas = () => {
     '',
     'export interface ToolSchemaDefinition {',
     '  displayName: string;',
+    '  description?: string;',
+    '  categories?: string[];',
     '  inputSchema: Record<string, any> | null;',
     '  outputSchema: Record<string, any> | null;',
     '  provider: string;',

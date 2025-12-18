@@ -47,57 +47,8 @@ export class TypeTool {
     return 'p1_terminal_type';
   }
 
-  get displayName(): string {
-    return 'Execute Command in Terminal';
-  }
-
-  get description(): string {
-    return `Send keystrokes to terminal. ${TYPING_TOOL_DESCRIPTION_TEMPLATE} Use submit_command=true to execute.`;
-  }
-
-  get shortDescription(): string {
-    return 'Send keystrokes to an existing terminal session';
-  }
-
-  get categories(): string[] {
-    return ['Terminal', 'Command Line', 'System'];
-  }
-
-  get providerId(): string {
-    return 'system';
-  }
-
   get autoExecute(): boolean {
     return false;
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        text: {
-          type: 'string',
-          description:
-            'The command or keystrokes to send. Supports angle-bracket chords like "<Ctrl+C>" and arrow keys (<Up>, <Down>).',
-        },
-        submit_command: {
-          type: 'boolean',
-          description:
-            'Set to true to execute the command (presses Enter after typing). Set to false for partial input or when using tab completion.',
-        },
-        reason: {
-          type: 'string',
-          description:
-            'Brief explanation for why this command is being sent (e.g., "install dependencies", "list repo"). Displayed in the live stream footer.',
-        },
-        windowId: {
-          type: 'string',
-          description:
-            'Target terminal ID. Provide the windowId returned by `open_terminal`. If omitted, the most recently opened terminal for this conversation is used.',
-        },
-      },
-      required: ['text', 'submit_command'],
-    };
   }
 
   private validateArgs(args: any): void {

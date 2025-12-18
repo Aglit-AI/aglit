@@ -21,14 +21,6 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     return 'p1_browser_execute_javascript';
   }
 
-  get displayName(): string {
-    return 'Execute JavaScript in Browser';
-  }
-
-  get description(): string {
-    return 'Execute JavaScript in browser to inspect page state, find element coordinates (getBoundingClientRect), or extract data. Returns console output and return values. Some sites block automation - use click/type with coordinates instead.';
-  }
-
   get shortDescription(): string {
     return 'Execute JavaScript code in browser pages';
   }
@@ -43,36 +35,6 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
 
   get autoExecute(): boolean {
     return false; // Write operation requires user approval
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        windowId: {
-          type: 'string',
-          description: 'Required identifier for the browser instance to run javascript on.',
-        },
-        reason: {
-          type: 'string',
-          description:
-            'Brief explanation of why you are executing this JavaScript (e.g., "extract product data", "find button coordinates", "check page state")',
-        },
-        code: { type: 'string', description: 'JavaScript code to execute in the browser context' },
-        context: {
-          type: 'object',
-          description: 'Optional context variables to make available in the execution environment',
-        },
-        timeout: {
-          type: 'number',
-          description: 'Execution timeout in milliseconds (1000-60000)',
-          default: 10000,
-          minimum: 1000,
-          maximum: 60000,
-        },
-      },
-      required: ['code', 'windowId'],
-    };
   }
 
   validateArgs(args: any): void {

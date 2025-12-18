@@ -46,7 +46,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
     return (
       <div className="flex-1 min-h-0 flex flex-col">
         <div className="flex items-center justify-center py-16">
-          <div className="text-sm text-neutral-600 dark:text-neutral-400">No agent selected</div>
+          <div className="text-sm text-slate-400">No agent selected</div>
         </div>
       </div>
     );
@@ -170,7 +170,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
   if (loading) {
     return (
       <div className="flex-1 min-h-0 flex items-center justify-center">
-        <div className="text-gray-500">Loading API keys...</div>
+        <div className="text-slate-500">Loading API keys...</div>
       </div>
     );
   }
@@ -214,17 +214,17 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
             <button
               onClick={() => goToPage(currentPage - 1)}
               disabled={currentPage === 1}
-              className="p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 disabled:cursor-not-allowed disabled:opacity-50"
+              className="p-1 text-slate-500 hover:text-slate-300 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <ChevronLeft size={14} />
             </button>
-            <span className="px-2 text-xs text-neutral-600 dark:text-neutral-400">
+            <span className="px-2 text-xs text-slate-400">
               {currentPage} of {totalPages}
             </span>
             <button
               onClick={() => goToPage(currentPage + 1)}
               disabled={currentPage === totalPages}
-              className="p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 disabled:cursor-not-allowed disabled:opacity-50"
+              className="p-1 text-slate-500 hover:text-slate-300 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <ChevronRight size={14} />
             </button>
@@ -240,12 +240,12 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
             return (
               <div
                 key={apiKey.id}
-                className="bg-neutral-50 dark:bg-neutral-800 rounded-lg p-3 border border-neutral-200 dark:border-neutral-700"
+                className="bg-slate-900/50 rounded-lg p-3 border border-slate-700/60"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-1">
-                      <h5 className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                      <h5 className="text-sm font-medium text-slate-100 truncate">
                         {apiKey.name}
                       </h5>
                       {keyTruncated && (
@@ -256,13 +256,13 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
                     </div>
 
                     <div className="flex items-center gap-2 mb-2">
-                      <code className="bg-neutral-100 dark:bg-neutral-900 px-2 py-1 rounded text-xs font-mono text-neutral-800 dark:text-neutral-200 flex-1 min-w-0 truncate">
+                      <code className="bg-slate-950/60 px-2 py-1 rounded text-xs font-mono text-slate-200 flex-1 min-w-0 truncate">
                         {keyTruncated ? apiKey.key : isVisible ? apiKey.key : maskKey(apiKey.key)}
                       </code>
                       {!keyTruncated && (
                         <button
                           onClick={() => toggleKeyVisibility(apiKey.id)}
-                          className="p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
+                          className="p-1 text-slate-400 hover:text-slate-200"
                           title={isVisible ? 'Hide key' : 'Show key'}
                         >
                           {isVisible ? <EyeOff size={12} /> : <Eye size={12} />}
@@ -271,7 +271,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
                       {!keyTruncated && (
                         <button
                           onClick={() => handleCopyKey(apiKey.id, apiKey.key)}
-                          className="p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
+                          className="p-1 text-slate-400 hover:text-slate-200"
                           title="Copy to clipboard"
                         >
                           <Copy size={12} />
@@ -283,7 +283,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
                     </div>
 
                     <div className="flex items-center justify-between">
-                      <div className="text-xs text-neutral-500 dark:text-neutral-400">
+                      <div className="text-xs text-slate-400">
                         Created {formatDate(apiKey.createdAt)}
                         {apiKey.lastUsed && ` • Last used ${formatDate(apiKey.lastUsed)}`}
                       </div>
@@ -293,7 +293,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
                   <button
                     onClick={() => deleteApiKey(apiKey.id)}
                     disabled={saving}
-                    className="p-1.5 text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-200 hover:bg-red-50 dark:hover:bg-red-900/20 rounded transition-colors"
+                    className="p-1.5 text-red-400 hover:text-red-200 hover:bg-red-900/20 rounded transition-colors"
                     title="Delete API key"
                   >
                     <Trash2 size={12} />
@@ -304,10 +304,10 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
           })}
 
           {config.keys.length === 0 && (
-            <div className="text-center py-6 text-neutral-500 dark:text-neutral-400">
+            <div className="text-center py-6 text-slate-400">
               <Key size={24} className="mx-auto mb-2 opacity-50" />
               <p className="text-sm">No API keys generated yet</p>
-              <p className="text-xs">
+              <p className="text-xs text-slate-500">
                 Generate your first API key above to get started with integrations
               </p>
             </div>

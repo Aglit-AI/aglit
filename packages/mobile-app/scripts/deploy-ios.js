@@ -145,6 +145,15 @@ function incrementBuildNumber() {
   );
   fs.writeFileSync(INFO_PLIST_PATH, infoPlist);
 
+  // Update CURRENT_PROJECT_VERSION in project.pbxproj for all targets (including NotificationService extension)
+  // This ensures extension build number matches app build number (required by Apple)
+  let pbxproj = fs.readFileSync(PBXPROJ_PATH, 'utf8');
+  pbxproj = pbxproj.replace(
+    /CURRENT_PROJECT_VERSION = \d+;/g,
+    `CURRENT_PROJECT_VERSION = ${newBuild};`
+  );
+  fs.writeFileSync(PBXPROJ_PATH, pbxproj);
+
   success(`Build number incremented to ${newBuild}`);
   return newBuild;
 }
@@ -283,6 +292,217 @@ function uploadToAppStore(ipaPath) {
   success('Go to https://appstoreconnect.apple.com to submit for review.');
 }
 
+async function maybeTriggerAgenticAppStoreSubmit(params) {
+  const { enabled, ipaPath, version, build } = params;
+  if (!enabled) return null;
+
+  if (typeof globalThis.fetch !== 'function') {
+    error('Agentic submit requires Node.js with global fetch (Node 18+).');
+    error('Upgrade Node or disable --agentic-submit.');
+    return null;
+  }
+
+  const baseUrl =
+    process.env.AGLIT_API_URL ||
+    `http://127.0.0.1:${process.env.SERVER_PORT || process.env.PORT || '49117'}`;
+
+  const executorAgentId = process.env.AGLIT_DEPLOY_AGENT_ID || 'root-agent';
+  const targetAgentId = process.env.AGLIT_DEPLOY_TARGET_AGENT_ID || executorAgentId;
+
+  const whatsNew =
+    process.env.IOS_WHATS_NEW ||
+    (process.env.IOS_WHATS_NEW_FILE && fs.existsSync(process.env.IOS_WHATS_NEW_FILE)
+      ? fs.readFileSync(process.env.IOS_WHATS_NEW_FILE, 'utf8')
+      : null);
+
+  const notesBlock = whatsNew
+    ? `\n\nWhat's New text to apply:\n---\n${whatsNew.trim()}\n---\n`
+    : '\n\nWhat\'s New text: (not provided) — ask me for the release notes if needed.\n';
+
+  const initialText = [
+    'Go to https://appstoreconnect.apple.com/, sign in, and submit the latest iOS build for review.',
+    '',
+    `App details:`,
+    `- Version: ${version}`,
+    `- Build: ${build ?? 'unknown'}`,
+    `- IPA path (already built): ${ipaPath}`,
+    '',
+    'Steps:',
+    '1) Navigate to My Apps → Aglit AI → iOS.',
+    '2) Confirm the latest build is available for this version.',
+    '   - If it is NOT available, upload the IPA (you may use Transporter or terminal upload).',
+    '3) Update the "What\'s New" section for this version.',
+    '4) Select the latest build, save changes, and submit for App Review.',
+    '',
+    'Constraints:',
+    '- Do not paste or request passwords in chat. Use the signed-in browser session / OS keychain.',
+    '- If you hit 2FA or a permission gate, stop and ask me for the next manual step.',
+    '',
+    notesBlock,
+    'When submission is complete, reply with EXACTLY this line (case-sensitive):',
+    'App has been submitted',
+    '',
+    'If you cannot complete submission, reply with EXACTLY this line:',
+    'App submission blocked',
+    '',
+    'Then include a short explanation + where you got blocked.',
+  ].join('\n');
+
+  const sessionId = `mobile-deploy-ios-${Date.now()}`;
+  const requestBody = {
+    jsonrpc: '2.0',
+    id: `deploy-ios-agentic-${Date.now()}`,
+    params: {
+      name: 'p1_system_create_chat',
+      arguments: {
+        initial_text: initialText,
+        agent_id: targetAgentId,
+        enable_agent_mode: true,
+        x_aglit_ai_tool_reason: 'CI: App Store Connect submit for review',
+      },
+    },
+    context: { sessionId, agentId: executorAgentId },
+  };
+
+  log(`Starting agentic App Store submission chat via ${baseUrl} (executor=${executorAgentId})...`);
+
+  const response = await fetch(`${baseUrl}/agents/${encodeURIComponent(executorAgentId)}/tools/execute`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(requestBody),
+  });
+
+  const text = await response.text();
+  let parsed;
+  try {
+    parsed = text ? JSON.parse(text) : null;
+  } catch {
+    parsed = { raw: text };
+  }
+
+  if (!response.ok) {
+    error(`Agentic submit failed: HTTP ${response.status} ${response.statusText}`);
+    error(typeof parsed === 'string' ? parsed : JSON.stringify(parsed, null, 2));
+    return null;
+  }
+
+  const createdSessionId = parsed?.result?._meta?.sessionId || null;
+  success(
+    `Agentic App Store submission started${createdSessionId ? ` (sessionId=${createdSessionId})` : ''}`
+  );
+  if (!createdSessionId) {
+    error('Agentic submit did not return a sessionId. Cannot verify submission status.');
+    return null;
+  }
+
+  const timeoutMs = process.env.AGLIT_AGENTIC_SUBMIT_TIMEOUT_MS
+    ? Number(process.env.AGLIT_AGENTIC_SUBMIT_TIMEOUT_MS)
+    : 30 * 60 * 1000;
+  const pollIntervalMs = process.env.AGLIT_AGENTIC_SUBMIT_POLL_MS
+    ? Number(process.env.AGLIT_AGENTIC_SUBMIT_POLL_MS)
+    : 15 * 1000;
+
+  const confirmed = await waitForAgenticSubmissionConfirmation({
+    baseUrl,
+    executorAgentId,
+    targetAgentId,
+    createdSessionId,
+    timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : 30 * 60 * 1000,
+    pollIntervalMs: Number.isFinite(pollIntervalMs) ? pollIntervalMs : 15 * 1000,
+  });
+
+  if (!confirmed) {
+    throw new Error(
+      'Agentic submission did not confirm "App has been submitted" before timeout. Failing deploy.'
+    );
+  }
+
+  return createdSessionId;
+}
+
+async function waitForAgenticSubmissionConfirmation(params) {
+  const {
+    baseUrl,
+    executorAgentId,
+    targetAgentId,
+    createdSessionId,
+    timeoutMs = 30 * 60 * 1000,
+    pollIntervalMs = 15 * 1000,
+  } = params;
+
+  const deadline = Date.now() + timeoutMs;
+  const confirmationText = 'App has been submitted';
+  const failureText = 'App submission blocked';
+
+  async function viewChat() {
+    const requestBody = {
+      jsonrpc: '2.0',
+      id: `deploy-ios-view-chat-${Date.now()}`,
+      params: {
+        name: 'p1_system_view_chat',
+        arguments: {
+          agent_id: targetAgentId,
+          session_id: createdSessionId,
+          limit: 50,
+          x_aglit_ai_tool_reason: 'CI: verify App Store Connect submission status',
+        },
+      },
+      context: { sessionId: `deploy-ios-poll-${createdSessionId}`, agentId: executorAgentId },
+    };
+
+    const response = await fetch(
+      `${baseUrl}/agents/${encodeURIComponent(executorAgentId)}/tools/execute`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(requestBody),
+      }
+    );
+
+    const text = await response.text();
+    let parsed;
+    try {
+      parsed = text ? JSON.parse(text) : null;
+    } catch {
+      parsed = { raw: text };
+    }
+
+    if (!response.ok) {
+      throw new Error(`Polling view_chat failed: HTTP ${response.status} ${response.statusText}`);
+    }
+
+    return parsed?.result ?? null;
+  }
+
+  while (Date.now() < deadline) {
+    const result = await viewChat();
+    const summaryText = (result?.content || [])
+      .map(block => (block && block.type === 'text' ? block.text : ''))
+      .filter(Boolean)
+      .join('\n');
+
+    const entries = Array.isArray(result?._meta?.entries) ? result._meta.entries : [];
+    const combined = [
+      summaryText,
+      ...entries.map(e => (e && typeof e.content === 'string' ? e.content : '')).filter(Boolean),
+    ].join('\n');
+
+    if (combined.includes(confirmationText)) {
+      success(`Agent confirmed: "${confirmationText}"`);
+      return true;
+    }
+
+    if (combined.includes(failureText)) {
+      error(`Agent reported: "${failureText}"`);
+      return false;
+    }
+
+    await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
+  }
+
+  return false;
+}
+
 function commitAndTag(version, build) {
   log('Committing version bump...');
 
@@ -317,12 +537,15 @@ Options:
   --dry-run, -n      - Show what would happen without making changes
   --build-only       - Build without uploading to App Store
   --upload-only      - Upload latest build without building
+  --agentic-submit   - Force-start agentic App Store submission (default behavior)
+  --no-agentic-submit- Skip agentic App Store submission chat
 
 Examples:
   pnpm run deploy:ios                 # Build and upload to App Store
   pnpm run deploy:ios minor           # Minor version bump
   pnpm run deploy:ios -- --build-only # Build IPA without uploading
   pnpm run deploy:ios -- --dry-run    # Test without changes
+  pnpm run deploy:ios -- --agentic-submit # Upload + start agentic App Store submission
 
 This command will:
 1. Bump the version in package.json and app.json
@@ -330,7 +553,8 @@ This command will:
 3. Clean and build iOS archive with Xcode
 4. Export IPA for App Store distribution
 5. Upload to App Store Connect (unless --build-only)
-6. Commit and push the version bump
+6. Optionally start an agentic App Store Connect submission chat (--agentic-submit)
+7. Commit and push the version bump
 
 Requirements:
 - Xcode installed (with command line tools)
@@ -340,10 +564,11 @@ Requirements:
   * APPLE_APP_SPECIFIC_PASSWORD - App-specific password from appleid.apple.com
 - Valid signing certificates in Keychain
 - Provisioning profiles configured in Xcode
+- For --agentic-submit: Aglit desktop app running locally (or set AGLIT_API_URL)
 `);
 }
 
-function main() {
+async function main() {
   const args = process.argv.slice(2);
 
   if (args.includes('--help') || args.includes('-h')) {
@@ -354,6 +579,9 @@ function main() {
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
   const buildOnly = args.includes('--build-only');
   const uploadOnly = args.includes('--upload-only');
+  const forceAgenticSubmit = args.includes('--agentic-submit');
+  const disableAgenticSubmit = args.includes('--no-agentic-submit');
+  const agenticSubmit = forceAgenticSubmit || !disableAgenticSubmit;
   const versionType =
     args.filter(arg => !arg.startsWith('--') && !arg.startsWith('-'))[0] || 'patch';
 
@@ -375,6 +603,11 @@ function main() {
   if (uploadOnly) {
     log('📤 Upload only - using latest build');
   }
+  log(
+    agenticSubmit
+      ? '🤖 Agentic submit enabled (default) - will start an App Store Connect submission chat'
+      : '🤖 Agentic submit disabled (pass --agentic-submit to re-enable)'
+  );
 
   // Check if we're in the right directory
   if (!fs.existsSync(PACKAGE_JSON_PATH)) {
@@ -466,6 +699,21 @@ function main() {
       log('To upload later, run with --upload-only');
     }
 
+    // 3.5. Optionally start an agentic chat to submit the build for review
+    if (!buildOnly) {
+      try {
+        await maybeTriggerAgenticAppStoreSubmit({
+          enabled: agenticSubmit,
+          ipaPath,
+          version: newVersion,
+          build: newBuild,
+        });
+      } catch (e) {
+        error(e instanceof Error ? e.message : String(e));
+        process.exit(1);
+      }
+    }
+
     // 4. Commit and push (unless upload-only)
     if (!uploadOnly) {
       commitAndTag(newVersion, newBuild);
@@ -484,7 +732,7 @@ function main() {
 }
 
 if (require.main === module) {
-  main();
+  void main();
 }
 
 module.exports = { main, bumpVersion, buildArchive, exportArchive, uploadToAppStore };

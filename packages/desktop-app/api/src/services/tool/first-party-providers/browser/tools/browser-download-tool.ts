@@ -26,14 +26,6 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     return 'p1_browser_download_file';
   }
 
-  get displayName(): string {
-    return 'Download File';
-  }
-
-  get description(): string {
-    return 'Navigates to a given URL in the browser to start a file download. The file will be saved inside the active session folder (downloads/). Use p1_browser_check_download_progress with the returned stream ID to monitor status.';
-  }
-
   get shortDescription(): string {
     return 'Download file via browser';
   }
@@ -44,40 +36,6 @@ export class BrowserDownloadTool extends BaseBrowserTool {
 
   get providerId(): string {
     return 'browser';
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        url: {
-          type: 'string',
-          description: 'HTTP or HTTPS URL to download.',
-        },
-        file_name: {
-          type: 'string',
-          description:
-            'Optional filename hint. The browser may use a different name based on the server response.',
-        },
-        windowId: {
-          type: 'string',
-          description: 'Required browser window id to reuse an existing browser.',
-        },
-        sessionId: {
-          type: 'string',
-          description: 'Optional session to target; defaults to the active session.',
-        },
-        reason: {
-          type: 'string',
-          description: 'Reason for the download (used for logging/annotations).',
-        },
-        x_aglit_ai_tool_reason: {
-          type: 'string',
-          description: 'Structured reason override (preferred).',
-        },
-      },
-      required: ['url', 'windowId'],
-    };
   }
 
   validateArgs(args: any): void {
@@ -101,11 +59,23 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
     this.validateArgs(args);
-    const { agentId, windowId, session } = this.resolveSession(args, context, { required: true });
-    const sessionId = session?.sessionId ?? context?.sessionId;
-    if (!sessionId) {
-      throw new Error('Browser download requires a session context.');
-    }
+    const agentId = this.resolveAgentId(args, context);
+    const windowId = this.getBrowserId(args, context);
+
+    const preferredSessionId =
+      (typeof args.sessionId === 'string' && args.sessionId.trim().length > 0
+        ? args.sessionId.trim()
+        : undefined) ?? context?.sessionId;
+    const resolvedSessionId = this.browserService.resolveSessionIdForAgent(
+      agentId,
+      preferredSessionId,
+      windowId
+    );
+
+    const sessionId = resolvedSessionId ?? this.browserService.generateSessionId();
+    const session = resolvedSessionId
+      ? this.browserService.getSessionForAgent(agentId, resolvedSessionId, windowId)
+      : this.browserService.getSessionForAgent(agentId, undefined, windowId);
 
     const downloadReason = extractReasonFromArgs(args);
 
@@ -129,18 +99,17 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       this.downloadManager.updateExpectedSize(streamId, probedSize, 'head');
     }
 
-    const isOSASession = this.browserService.isOSASession(sessionId, agentId, windowId);
     const page = session?.page;
 
     try {
-      const savedFile = isOSASession
-        ? await this.downloadViaBrowserFetch(windowId, streamId, args.url, expectedFileName)
-        : page
+      const savedFile = page
         ? await this.processPlaywrightDownload(page, args.url, streamId, expectedFileName)
-        : null;
+        : await this.downloadViaBrowserFetch(windowId, streamId, args.url, expectedFileName);
 
       if (!savedFile) {
-        throw new Error('Browser did not produce a downloadable file. No eligible browser context available.');
+        throw new Error(
+          'Browser did not produce a downloadable file. No eligible browser context available for this windowId.'
+        );
       }
 
       this.downloadManager.finalizeSessionDownload(
@@ -243,8 +212,11 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     `;
 
     const jsResult = await this.browserService.executeJavaScript(windowId, script);
-    if (!jsResult.success || !jsResult.returnValue) {
-      return null;
+    if (!jsResult.success) {
+      throw new Error(jsResult.error || 'Browser JavaScript execution failed.');
+    }
+    if (!jsResult.returnValue) {
+      throw new Error('Browser JavaScript did not return a download payload.');
     }
 
     const payload = jsResult.returnValue as {
@@ -259,15 +231,12 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     };
 
     if (!payload.ok || !payload.base64) {
-      if (payload?.error) {
-        console.warn(
-          '⚠️ [BrowserDownloadTool] Browser fetch payload error:',
-          payload.error,
-          payload.status,
-          payload.statusText
-        );
-      }
-      return null;
+      const details =
+        payload?.error ||
+        (typeof payload?.status === 'number'
+          ? `HTTP ${payload.status}${payload.statusText ? ` (${payload.statusText})` : ''}`
+          : 'Unknown error');
+      throw new Error(`Browser fetch failed: ${details}`);
     }
 
     const resolvedFileName =

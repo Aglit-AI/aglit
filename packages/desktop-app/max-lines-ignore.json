@@ -7,6 +7,7 @@
   "api/src/services/live-stream/stream-state-repository.ts",
   "api/src/remote-access-server.ts",
   "api/src/routers/agent-router.ts",
+  "api/src/routers/chats-router.ts",
   "api/src/routers/system-router.ts",
   "api/src/routers/remote-access-user-chat-router.ts",
   "api/src/services/agent/agent-management-service.ts",

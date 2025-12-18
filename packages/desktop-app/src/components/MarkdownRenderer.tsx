@@ -302,7 +302,8 @@ const extractNodeText = (node: any): string => {
  * Session assets are served via the backend at /session-assets/:agentId/:sessionId/*assetPath
  */
 const resolveImageSrc = (src: string | undefined): string | undefined => {
-  if (!src) return src;
+  // Handle empty strings and undefined
+  if (!src || src.trim() === '') return undefined;
 
   // Handle session-assets:// protocol
   // Format: session-assets://agentId/sessionId/path/to/asset.png
@@ -314,6 +315,11 @@ const resolveImageSrc = (src: string | undefined): string | undefined => {
     return `/session-assets/${pathPart}`;
   }
 
+  // Already a relative path starting with /session-assets/ - use as-is
+  if (src.startsWith('/session-assets/')) {
+    return src;
+  }
+
   return src;
 };
 
@@ -321,6 +327,10 @@ const baseComponents: Components = {
   // Custom image component to handle session-assets:// URLs
   img: ({ src, alt, className, ...props }) => {
     const resolvedSrc = resolveImageSrc(src);
+    // Don't render the img tag if src is empty/undefined to avoid browser warnings
+    if (!resolvedSrc) {
+      return null;
+    }
     return (
       <img
         src={resolvedSrc}

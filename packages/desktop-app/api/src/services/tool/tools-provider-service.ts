@@ -344,7 +344,19 @@ export class ToolsProviderService {
       await this.refreshToolCache();
     }
 
-    return this.toolCache?.get(toolId);
+    const direct = this.toolCache?.get(toolId);
+    if (direct) {
+      return direct;
+    }
+
+    // Cache can get stale when new custom tools are created/updated via /user/tools.
+    // Refresh-on-miss keeps cache behavior correct without requiring routers to poke it.
+    if (this.toolCache) {
+      await this.refreshToolCache();
+      return this.toolCache?.get(toolId);
+    }
+
+    return undefined;
   }
 
   /**
@@ -365,58 +377,69 @@ export class ToolsProviderService {
   }
 
   async findTool(identifier: string): Promise<ProviderTool | undefined> {
-    if (!identifier) {
-      return undefined;
-    }
-
-    const direct = await this.getTool(identifier);
-    if (direct) {
-      return direct;
-    }
-
-    const normalizedCandidate = this.safeNormalizeToolName(identifier);
-    const lowerCandidate = identifier.toLowerCase();
-    const allTools = await this.getAllProviderTools();
-
-    for (const tool of allTools) {
-      if (tool.name === identifier) {
-        return tool;
+    const resolveOnce = async (): Promise<ProviderTool | undefined> => {
+      if (!identifier) {
+        return undefined;
       }
 
-      if (tool.displayName?.toLowerCase() === lowerCandidate) {
-        return tool;
+      const direct = await this.getTool(identifier);
+      if (direct) {
+        return direct;
       }
 
-      const humanReadable = (tool as any).humanReadableName;
-      if (typeof humanReadable === 'string' && humanReadable.toLowerCase() === lowerCandidate) {
-        return tool;
-      }
+      const normalizedCandidate = this.safeNormalizeToolName(identifier);
+      const lowerCandidate = identifier.toLowerCase();
+      const allTools = await this.getAllProviderTools();
 
-      if (!normalizedCandidate) {
-        continue;
-      }
+      for (const tool of allTools) {
+        if (tool.name === identifier) {
+          return tool;
+        }
 
-      if (tool.normalizedName === normalizedCandidate) {
-        return tool;
-      }
+        if (tool.displayName?.toLowerCase() === lowerCandidate) {
+          return tool;
+        }
 
-      if (tool.name?.endsWith(`:${normalizedCandidate}`)) {
-        return tool;
-      }
+        const humanReadable = (tool as any).humanReadableName;
+        if (typeof humanReadable === 'string' && humanReadable.toLowerCase() === lowerCandidate) {
+          return tool;
+        }
 
-      if (tool.providerId) {
-        try {
-          const derivedId = buildToolId(tool.providerId, normalizedCandidate);
-          if (tool.name === derivedId) {
-            return tool;
+        if (!normalizedCandidate) {
+          continue;
+        }
+
+        if (tool.normalizedName === normalizedCandidate) {
+          return tool;
+        }
+
+        if (tool.name?.endsWith(`:${normalizedCandidate}`)) {
+          return tool;
+        }
+
+        if (tool.providerId) {
+          try {
+            const derivedId = buildToolId(tool.providerId, normalizedCandidate);
+            if (tool.name === derivedId) {
+              return tool;
+            }
+          } catch {
+            // Ignore invalid derived ids
           }
-        } catch {
-          // Ignore invalid derived ids
         }
       }
+
+      return undefined;
+    };
+
+    // Resolve once using the current cache. If we miss, refresh and retry once.
+    const initial = await resolveOnce();
+    if (initial) {
+      return initial;
     }
 
-    return undefined;
+    await this.refreshToolCache();
+    return await resolveOnce();
   }
 
   async refreshToolCache(): Promise<void> {

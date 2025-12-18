@@ -46,64 +46,8 @@ export class ImageAnalysisTool {
     return 'p1_file_image_analyze';
   }
 
-  get displayName(): string {
-    return 'Analyze Image';
-  }
-
-  get description(): string {
-    return `Ask a question about an image file. Pass file_path and query. Supports JPEG, PNG, GIF, BMP, WebP.`;
-  }
-
-  get shortDescription(): string {
-    return 'Ask a question about an image (no resizing applied)';
-  }
-
-  get categories(): string[] {
-    return ['File', 'Vision', 'Images', 'Analysis'];
-  }
-
-  get providerId(): string {
-    return 'file';
-  }
-
   get autoExecute(): boolean {
     return true;
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        file_path: {
-          type: 'string',
-          description:
-            'Absolute or relative path to the image file to analyze. Only supports common image formats (JPEG, PNG, GIF, BMP, WebP, etc.).',
-        },
-        query: {
-          type: 'string',
-          description: 'Question or instructions for the agent when analyzing this image.',
-        },
-        provider: {
-          type: 'string',
-          description:
-            'LLM provider to use for analysis. Use "default" to inherit the agent/system default vision provider.',
-          enum: ['default', 'claude', 'gemini', 'qwen', 'codex'],
-          default: 'default',
-        },
-        model: {
-          type: 'string',
-          description:
-            'Model to use for analysis. Use "default" to inherit the default for the selected provider.',
-          default: 'default',
-        },
-        windowId: {
-          type: 'string',
-          description:
-            'Target a specific terminal session for working directory resolution. If omitted, uses the most recently opened terminal.',
-        },
-      },
-      required: ['file_path', 'query'],
-    };
   }
 
   private validateArgs(args: any): asserts args is ImageAnalysisArgs {

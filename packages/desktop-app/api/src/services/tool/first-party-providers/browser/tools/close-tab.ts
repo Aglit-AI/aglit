@@ -21,14 +21,6 @@ export class CloseTabTool extends BaseBrowserTool {
     return 'p1_browser_close_tab';
   }
 
-  get displayName(): string {
-    return 'Close Browser Tab';
-  }
-
-  get description(): string {
-    return 'Close a specific tab by its index in a browser session. Lists remaining tabs after closing.';
-  }
-
   get shortDescription(): string {
     return 'Close specific browser tabs';
   }
@@ -43,25 +35,6 @@ export class CloseTabTool extends BaseBrowserTool {
 
   get autoExecute(): boolean {
     return false; // Write operation requires user approval
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        windowId: {
-          type: 'string',
-          description:
-            'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
-          default: 'default',
-        },
-        tabIndex: {
-          type: 'number',
-          description: 'Tab index to close (0-based). Use list_tabs to see available tab indices.',
-        },
-      },
-      required: ['tabIndex'],
-    };
   }
 
   validateArgs(args: any): void {

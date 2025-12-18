@@ -19,6 +19,7 @@ import {
   SessionBugReport,
   sanitizeBugReports,
   TOOL_SCHEMAS,
+  getToolSchema,
 } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import { PathManager } from '../../../../utils/path-manager';
@@ -915,17 +916,30 @@ export class SystemToolsProvider {
   }
 
   private toProviderTool(tool: BaseTool): ProviderTool {
-    const inputSchema = this.ensureObjectSchema(tool.inputSchema);
-    const outputSchema = tool.outputSchema ? this.ensureObjectSchema(tool.outputSchema) : undefined;
+    const spec = getToolSchema(tool.id);
+    const inputSchema = this.ensureObjectSchema(
+      (spec?.inputSchema as ExtendedJSONSchema | undefined) ?? tool.inputSchema
+    );
+    const outputSchema = spec?.outputSchema
+      ? this.ensureObjectSchema(spec.outputSchema as ExtendedJSONSchema)
+      : tool.outputSchema
+        ? this.ensureObjectSchema(tool.outputSchema)
+        : undefined;
 
     const { providerType, providerName } = deriveProviderMetadata(tool.id);
+    const description = spec?.description || tool.description || '';
+    const shortDescription =
+      description
+        .split(/\r?\n/g)
+        .map(line => line.trim())
+        .filter(Boolean)[0] || '';
 
     return {
       id: tool.id,
       name: tool.name,
-      displayName: tool.displayName,
-      description: tool.description,
-      shortDescription: (tool as any).shortDescription || tool.description,
+      displayName: spec?.displayName || tool.displayName,
+      description,
+      shortDescription,
       categories: (tool as any).categories || ['System'],
       providerId: providerType,
       providerType,
@@ -1215,27 +1229,47 @@ export class SystemToolsProvider {
                 streamId,
               });
               if (frame?.path) {
-                // Frame path is a session-assets:// URL like /session-assets/root-agent/sessionId/app/windowId/frame.png
-                // Convert to absolute path for desktop notification
-                const relativeFramePath = frame.path.replace(/^\/session-assets\//, '');
-                proofImagePath = path.join(
-                  PathManager.getUserDataPath(),
-                  'agents',
-                  relativeFramePath
-                );
-                console.log(`📸 [SystemTools] Found proof image path: ${proofImagePath}`);
+                // Frame paths can be in multiple formats:
+                // 1. aglit-ai://session/agents/{agentId}/sessions/{sessionId}/... (internal URI)
+                // 2. /session-assets/{agentId}/{sessionId}/... (HTTP URL format)
+                // We need to extract the local file path from either format
 
-                // Verify file exists
-                if (fs.existsSync(proofImagePath)) {
-                  // Check if remote access is enabled to get the tunnel URL for iOS push
-                  const remoteInfo = await this.remoteAccessService.getUserRemoteAccessInfo();
-                  if (remoteInfo.enabled && remoteInfo.tunnelUrl) {
-                    proofImageUrl = `${remoteInfo.tunnelUrl}${frame.path}`;
-                    console.log(`📸 [SystemTools] Found proof image URL: ${proofImageUrl}`);
+                // Try aglit-ai:// URI format first (most common for live stream frames)
+                const aglitMatch = frame.path.match(
+                  /^aglit-ai:\/\/session\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/
+                );
+                // Fallback to /session-assets/ URL format
+                const sessionAssetsMatch = frame.path.match(
+                  /^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/
+                );
+
+                const pathMatch = aglitMatch || sessionAssetsMatch;
+                if (pathMatch) {
+                  const [, agentId, sessionId, restOfPath] = pathMatch;
+                  proofImagePath = path.join(
+                    PathManager.getUserDataPath(),
+                    'agents',
+                    agentId,
+                    'sessions',
+                    sessionId,
+                    restOfPath
+                  );
+                  console.log(`📸 [SystemTools] Found proof image path: ${proofImagePath}`);
+
+                  // Verify file exists
+                  if (fs.existsSync(proofImagePath)) {
+                    // Check if remote access is enabled to get the tunnel URL for iOS push
+                    const remoteInfo = await this.remoteAccessService.getUserRemoteAccessInfo();
+                    if (remoteInfo.enabled && remoteInfo.tunnelUrl) {
+                      // Convert to session-assets URL format for the mobile client
+                      const sessionAssetsPath = `/session-assets/${agentId}/${sessionId}/${restOfPath}`;
+                      proofImageUrl = `${remoteInfo.tunnelUrl}${sessionAssetsPath}`;
+                      console.log(`📸 [SystemTools] Found proof image URL: ${proofImageUrl}`);
+                    }
+                  } else {
+                    console.warn(`📸 [SystemTools] Proof image file not found: ${proofImagePath}`);
+                    proofImagePath = undefined;
                   }
-                } else {
-                  console.warn(`📸 [SystemTools] Proof image file not found: ${proofImagePath}`);
-                  proofImagePath = undefined;
                 }
               }
             }

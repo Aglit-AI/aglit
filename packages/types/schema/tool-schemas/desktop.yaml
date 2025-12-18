@@ -12,6 +12,7 @@
 
 p1_desktop_view:
   displayName: View Application
+  description: Capture the current application windows (screenshots, titles, bounds) and UI metadata.
   inputSchema:
     type: object
     properties:
@@ -82,6 +83,7 @@ p1_desktop_view:
 
 p1_desktop_click:
   displayName: Click
+  description: Click at screen or app-relative coordinates using the latest screenshot for alignment.
   inputSchema:
     type: object
     properties:
@@ -121,6 +123,7 @@ p1_desktop_click:
 
 p1_desktop_type:
   displayName: Type Text
+  description: Type text into an app window and optionally press Enter, using coordinates/window context.
   inputSchema:
     type: object
     properties:
@@ -156,6 +159,7 @@ p1_desktop_type:
 
 p1_desktop_scroll:
   displayName: Scroll
+  description: Scroll within an application or screen at given coordinates/direction.
   inputSchema:
     type: object
     properties:
@@ -195,6 +199,7 @@ p1_desktop_scroll:
 
 p1_desktop_open:
   displayName: Open Application
+  description: Launch a desktop application by bundle ID.
   inputSchema:
     type: object
     properties:
@@ -235,6 +240,7 @@ p1_desktop_open:
 
 p1_desktop_close:
   displayName: Close Application
+  description: Quit a desktop application by bundle ID.
   inputSchema:
     type: object
     properties:
@@ -258,6 +264,7 @@ p1_desktop_close:
 
 p1_desktop_screenshot:
   displayName: Take Screenshot
+  description: Capture a screenshot of a specific app window.
   inputSchema:
     type: object
     properties:
@@ -291,6 +298,7 @@ p1_desktop_screenshot:
 
 p1_desktop_drag:
   displayName: Drag
+  description: Drag from one coordinate to another within the desktop or app window.
   inputSchema:
     type: object
     properties:
@@ -328,6 +336,7 @@ p1_desktop_drag:
 
 p1_desktop_focus_window:
   displayName: Focus Window
+  description: Bring an app window to the foreground by bundle ID, title, or window ID.
   inputSchema:
     type: object
     properties:
@@ -363,6 +372,7 @@ p1_desktop_focus_window:
 
 p1_desktop_get_cursor_position:
   displayName: Get Cursor Position
+  description: Return the current cursor coordinates on the screen.
   inputSchema:
     type: object
     properties: {}
@@ -380,6 +390,7 @@ p1_desktop_get_cursor_position:
 
 p1_desktop_move_cursor:
   displayName: Move Cursor
+  description: Move the cursor to specific screen coordinates.
   inputSchema:
     type: object
     properties:
@@ -406,6 +417,7 @@ p1_desktop_move_cursor:
 
 p1_desktop_get_displays:
   displayName: Get Displays
+  description: List connected displays with bounds and primary display info.
   inputSchema:
     type: object
     properties: {}
@@ -441,6 +453,7 @@ p1_desktop_get_displays:
 
 p1_desktop_list_open_applications:
   displayName: List Open Applications
+  description: List open apps and their windows (IDs, titles, PIDs).
   inputSchema:
     type: object
     properties: {}
@@ -476,6 +489,7 @@ p1_desktop_list_open_applications:
 
 p1_desktop_menu_structure:
   displayName: Get Menu Structure
+  description: Retrieve the menu tree for a macOS app (titles and hierarchy).
   inputSchema:
     type: object
     properties:
@@ -515,6 +529,7 @@ p1_desktop_menu_structure:
 
 p1_desktop_select_menu:
   displayName: Select Menu Item
+  description: Choose a menu item in a macOS app by menu path (e.g., File → New).
   inputSchema:
     type: object
     properties:
@@ -551,6 +566,7 @@ p1_desktop_select_menu:
 
 p1_desktop_select_file:
   displayName: Select File in Picker
+  description: Fill and confirm a native file picker dialog with a given file path/name.
   inputSchema:
     type: object
     properties:
@@ -583,6 +599,7 @@ p1_desktop_select_file:
 
 p1_desktop_set_bounds:
   displayName: Set Window Bounds
+  description: Move and resize an application window to specific coordinates and dimensions.
   inputSchema:
     type: object
     properties:
@@ -630,6 +647,7 @@ p1_desktop_set_bounds:
 
 p1_desktop_start_recording:
   displayName: Start Screen Recording
+  description: Begin recording a display and return a recording ID for later stop.
   inputSchema:
     type: object
     properties:
@@ -659,6 +677,7 @@ p1_desktop_start_recording:
 
 p1_desktop_stop_recording:
   displayName: Stop Screen Recording
+  description: Stop an active screen recording and return the saved video path.
   inputSchema:
     type: object
     properties:

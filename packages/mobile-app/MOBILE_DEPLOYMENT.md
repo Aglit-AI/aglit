@@ -165,7 +165,37 @@ pnpm run deploy:ios -- --upload-only
 
 # Dry run (test without changes)
 pnpm run deploy:ios -- --dry-run
+
+# Upload + start an agentic chat to finish App Store Connect steps (default)
+IOS_WHATS_NEW_FILE=./release-notes.txt pnpm run deploy:ios
+
+# Skip agentic submission if you want to handle App Store Connect manually
+pnpm run deploy:ios -- --no-agentic-submit
 ```
+
+### Agentic App Store Connect Submission (Optional)
+
+If you want Aglit to handle the App Store Connect web steps (selecting the latest build, updating
+"What's New", and submitting for review), pass `--agentic-submit` to the iOS deploy script.
+
+Requirements:
+
+- Aglit desktop app is running locally (or set `AGLIT_API_URL` to a reachable server).
+- You can sign into App Store Connect in a browser profile on that machine (2FA may require manual
+  intervention).
+
+Configuration (env vars):
+
+- `AGLIT_API_URL` (optional): default is `http://127.0.0.1:${SERVER_PORT:-49117}`
+- `AGLIT_DEPLOY_AGENT_ID` (optional): executor agent for tool calls (default `root-agent`)
+- `AGLIT_DEPLOY_TARGET_AGENT_ID` (optional): agent that the new chat runs as (defaults to executor)
+- `IOS_WHATS_NEW` or `IOS_WHATS_NEW_FILE`: release notes text for the "What's New" field
+- `AGLIT_AGENTIC_SUBMIT_TIMEOUT_MS` (optional): how long to wait for confirmation (default 30 minutes)
+- `AGLIT_AGENTIC_SUBMIT_POLL_MS` (optional): polling interval for status checks (default 15 seconds)
+
+`--agentic-submit` fails the deploy unless the agent replies with the exact line:
+
+`App has been submitted`
 
 ### Android Deployment (EAS Cloud Build)
 

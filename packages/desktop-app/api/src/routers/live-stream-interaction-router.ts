@@ -34,6 +34,45 @@ const isDesktopMissingMessage = (message: string): boolean => {
   );
 };
 
+const resolveNumericIdentifier = (
+  input: unknown,
+  options?: { prefix?: string }
+): number | null => {
+  if (typeof input === 'number') {
+    return Number.isFinite(input) ? input : null;
+  }
+
+  if (typeof input !== 'string') {
+    return null;
+  }
+
+  const trimmed = input.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  if (/^\d+$/.test(trimmed)) {
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  if (options?.prefix) {
+    const match = trimmed.match(new RegExp(`${options.prefix}:(\\d+)(?::|$)`, 'i'));
+    if (match?.[1]) {
+      const parsed = Number(match[1]);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+  }
+
+  const windowMatch = trimmed.match(/window:(\d+)(?::|$)/i);
+  if (windowMatch?.[1]) {
+    const parsed = Number(windowMatch[1]);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  return null;
+};
+
 export interface LiveStreamInteractionRouterDependencies {
   browserService: BrowserService;
   desktopService?: DesktopService;
@@ -563,7 +602,7 @@ export function createLiveStreamInteractionRouter(
         const sessionId = getSessionId(req);
         const { appId, windowId, agentId, intervalMs } = req.body as {
           appId: string;
-          windowId: number;
+          windowId: number | string;
           agentId: string;
           intervalMs?: number;
         };
@@ -571,8 +610,13 @@ export function createLiveStreamInteractionRouter(
         if (!appId || typeof appId !== 'string') {
           return res.status(400).json({ success: false, error: 'appId is required' });
         }
-        if (typeof windowId !== 'number') {
-          return res.status(400).json({ success: false, error: 'windowId is required' });
+        const numericWindowId = resolveNumericIdentifier(windowId, { prefix: 'window' });
+        if (numericWindowId == null) {
+          return res.status(400).json({
+            success: false,
+            error: 'windowId is required',
+            message: 'windowId must be a number or a "window:<id>" identifier',
+          });
         }
         if (!sessionId) {
           return res.status(400).json({ success: false, error: 'sessionId is required' });
@@ -581,7 +625,7 @@ export function createLiveStreamInteractionRouter(
           return res.status(400).json({ success: false, error: 'agentId is required' });
         }
 
-        const streamId = `app-${appId}-${windowId}`;
+        const streamId = `app-${appId}-${numericWindowId}`;
 
         try {
           const result = await desktopService.startInteractiveCapture({
@@ -589,7 +633,7 @@ export function createLiveStreamInteractionRouter(
             sessionId,
             streamId,
             streamType: 'app',
-            captureTarget: { type: 'app', appId, windowId },
+            captureTarget: { type: 'app', appId, windowId: numericWindowId },
             intervalMs,
           });
 

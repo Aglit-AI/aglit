@@ -21,10 +21,6 @@ export class OpenElectronTool extends BaseBrowserTool {
     return 'p1_browser_open_electron';
   }
 
-  get description(): string {
-    return 'Launch Electron app from main script. CDP debugging enabled. Use electron_logs for main-process output.';
-  }
-
   get shortDescription(): string {
     return 'Launch Electron desktop bundles';
   }
@@ -35,43 +31,6 @@ export class OpenElectronTool extends BaseBrowserTool {
 
   get providerId(): string {
     return 'system';
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        agentId: {
-          type: 'string',
-          description:
-            'Agent identifier used for session ownership. When omitted, the current session context must provide one.',
-        },
-        windowId: {
-          type: 'string',
-          description:
-            'Optional identifier for the browser instance. Provide a unique value to control multiple Electron sessions concurrently.',
-          default: 'default',
-        },
-        mainEntryPath: {
-          type: 'string',
-          description:
-            'Absolute or workspace-relative path to the Electron main bundle (e.g. packages/desktop-app/dist-electron/desktop-app/electron/main.js). This file must exist on disk.',
-        },
-        enableStream: {
-          type: 'boolean',
-          description:
-            'Automatically start a live browser stream for this Electron session so users can watch the desktop app in real time.',
-          default: false,
-        },
-        showDebugger: {
-          type: 'boolean',
-          description:
-            'Open the Electron developer tools and stream console output for this session. Defaults to false.',
-          default: false,
-        },
-      },
-      required: ['mainEntryPath'],
-    };
   }
 
   validateArgs(args: any): void {

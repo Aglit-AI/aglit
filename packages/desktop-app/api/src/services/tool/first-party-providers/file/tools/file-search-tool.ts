@@ -38,82 +38,8 @@ export class FileSearchTool {
     return 'p1_file_search';
   }
 
-  get displayName(): string {
-    return 'Search Files';
-  }
-
-  get description(): string {
-    return `Search files using ripgrep/fd. Use \`pattern\` for content search (regex in files) or \`file_pattern\` for file name search (glob). Options: path, glob, type, case_sensitive, max_results (default ${MAX_RESULTS_DEFAULT}).`;
-  }
-
-  get shortDescription(): string {
-    return 'Search files and content with ripgrep/fd';
-  }
-
-  get categories(): string[] {
-    return ['File', 'Search', 'Code'];
-  }
-
-  get providerId(): string {
-    return 'file';
-  }
-
   get autoExecute(): boolean {
     return true;
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        pattern: {
-          type: 'string',
-          description: 'Regex pattern to search for in file contents. Use this for content search.',
-        },
-        file_pattern: {
-          type: 'string',
-          description:
-            'Glob pattern to find files by name (e.g., "*.ts", "package.json"). Use this for file search.',
-        },
-        path: {
-          type: 'string',
-          description:
-            'Directory to search in. Defaults to current working directory if not specified.',
-        },
-        glob: {
-          type: 'string',
-          description:
-            'Glob pattern to filter files when doing content search (e.g., "*.ts"). Maps to rg --glob.',
-        },
-        type: {
-          type: 'string',
-          description:
-            'File type filter for content search (e.g., "ts", "py", "js"). Maps to rg --type.',
-        },
-        case_sensitive: {
-          type: 'boolean',
-          description: 'Whether search is case-sensitive. Default: true.',
-        },
-        max_results: {
-          type: 'number',
-          description: `Maximum number of results. Default: ${MAX_RESULTS_DEFAULT}, max: ${MAX_RESULTS_CAP}.`,
-        },
-        context_lines: {
-          type: 'number',
-          description: `Context lines before/after matches (content search only). Default: ${CONTEXT_LINES_DEFAULT}.`,
-        },
-        hidden: {
-          type: 'boolean',
-          description: 'Include hidden files. Default: false.',
-        },
-        windowId: {
-          type: 'string',
-          description:
-            'Optional terminal session ID for resolving relative paths. Defaults to the latest active terminal.',
-        },
-      },
-      required: [],
-    };
   }
 
   private validateArgs(args: any): asserts args is FileSearchArgs {

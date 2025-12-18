@@ -11,7 +11,8 @@
 # =============================================================================
 
 p1_browser_navigate:
-  displayName: Navigate Browser
+  displayName: Navigate to URL
+  description: Navigate to a URL and capture page data. Creates a new browser session if needed. Captures Playwright trace (network, console, DOM) and HTML. Use p1_desktop_view after to get vision-indexed screenshot with clickable element coordinates.
   inputSchema:
     type: object
     properties:
@@ -30,7 +31,7 @@ p1_browser_navigate:
         description: Which display to open browser on (0 = primary)
       initialCookies:
         type: array
-        description: Cookies to pre-load before navigation
+        description: Optional cookies to pre-load before navigation
     required: [url]
   outputSchema:
     type: object
@@ -74,6 +75,7 @@ p1_browser_navigate:
 
 p1_browser_navigate_with_network_logs:
   displayName: Navigate with Network Logs
+  description: "Navigate with full network logging (macOS Chrome). WARNING: Closes all Chrome windows! Use for debugging API requests, auth flows, network analysis."
   inputSchema:
     type: object
     properties:
@@ -98,8 +100,68 @@ p1_browser_navigate_with_network_logs:
         description: Path to network log file
     required: [windowId, url]
 
+p1_browser_navigate_with_debugger:
+  displayName: Navigate with Debugger
+  description: |
+    Navigate to a URL with JavaScript debugging enabled via Chrome DevTools Protocol.
+
+    ⚠️ **SANDBOXED ENVIRONMENT**: This opens a fresh browser profile without your
+    cookies or logged-in sessions. This is required for debugging - Chrome blocks
+    remote debugging on profiles with user data for security reasons.
+
+    Features enabled after navigation:
+    - Chrome DevTools Protocol debugging enabled
+    - Use p1_browser_view_logs to view console output
+    - Use p1_browser_execute_javascript to evaluate expressions
+
+    Note: The debugger session persists for the browser session.
+  inputSchema:
+    type: object
+    properties:
+      url:
+        type: string
+        description: The URL to navigate to
+      windowId:
+        type: string
+        description: Browser instance ID (creates new if omitted)
+      displayNumber:
+        type: number
+        description: Which display to open browser on (0 = primary)
+      pauseOnStart:
+        type: boolean
+        description: When true, pauses execution at the first statement of the page.
+      pauseOnExceptions:
+        type: string
+        enum: [none, uncaught, all]
+        description: Configure when to pause on exceptions (none, uncaught, all).
+    required: [url]
+  outputSchema:
+    type: object
+    properties:
+      windowId:
+        type: string
+        description: Browser session ID for subsequent operations
+      url:
+        type: string
+        description: Current page URL
+      title:
+        type: string
+        description: Page title
+      debuggerEnabled:
+        type: boolean
+        description: Whether the debugger was successfully initialized
+      scriptCount:
+        type: integer
+        description: Number of scripts detected by the debugger
+      pauseOnExceptions:
+        type: string
+        enum: [none, uncaught, all]
+        description: Current pause-on-exceptions mode
+    required: [windowId, url]
+
 p1_browser_execute_javascript:
   displayName: Execute JavaScript
+  description: Execute JavaScript in the browser context (Playwright). Useful for querying state, extracting data, or evaluating expressions during debugging.
   inputSchema:
     type: object
     properties:
@@ -112,9 +174,14 @@ p1_browser_execute_javascript:
       reason:
         type: string
         description: Brief explanation of why you are executing this JavaScript
+      context:
+        type: object
+        description: Optional context variables to make available in the execution environment
       timeout:
         type: number
         description: Execution timeout in milliseconds (1000-60000)
+        minimum: 1000
+        maximum: 60000
     required: [code, windowId]
   outputSchema:
     type: object
@@ -132,7 +199,8 @@ p1_browser_execute_javascript:
     required: [result]
 
 p1_browser_list_tabs:
-  displayName: List Tabs
+  displayName: List Browser Tabs
+  description: List all open tabs in a browser session with their titles, URLs, and active status. Shows which tab is currently active for interaction.
   inputSchema:
     type: object
     properties:
@@ -164,6 +232,7 @@ p1_browser_list_tabs:
 
 p1_browser_open_tab:
   displayName: Open Tab
+  description: Open a new tab in an existing browser session (or the default session) and navigate to a URL.
   inputSchema:
     type: object
     properties:
@@ -190,6 +259,7 @@ p1_browser_open_tab:
 
 p1_browser_close_tab:
   displayName: Close Tab
+  description: Close a tab by index in the current browser session.
   inputSchema:
     type: object
     properties:
@@ -213,6 +283,7 @@ p1_browser_close_tab:
 
 p1_browser_switch_tab:
   displayName: Switch Tab
+  description: Switch the active tab by index and return the active tab URL/title.
   inputSchema:
     type: object
     properties:
@@ -242,6 +313,7 @@ p1_browser_switch_tab:
 
 p1_browser_list_browsers:
   displayName: List Browsers
+  description: List all active browser sessions/windows that Aglit is currently controlling.
   inputSchema:
     type: object
     properties: {}
@@ -270,6 +342,7 @@ p1_browser_list_browsers:
 
 p1_browser_view_logs:
   displayName: View Logs
+  description: View browser console logs for a session, with filtering and pagination support.
   inputSchema:
     type: object
     properties:
@@ -290,6 +363,9 @@ p1_browser_view_logs:
       search:
         type: string
         description: Case-insensitive search term
+      includeArguments:
+        type: boolean
+        description: Include serialized console arguments in the response (may increase output size).
       forceOpenConsole:
         type: boolean
         description: Toggle developer console before streaming
@@ -319,9 +395,13 @@ p1_browser_view_logs:
 
 p1_browser_open_electron:
   displayName: Open Electron
+  description: Open an Electron app entrypoint and optionally start a live browser stream for it.
   inputSchema:
     type: object
     properties:
+      agentId:
+        type: string
+        description: Optional agent identifier for session ownership (inferred from context when omitted).
       mainEntryPath:
         type: string
         description: Path to the Electron main bundle
@@ -351,6 +431,7 @@ p1_browser_open_electron:
 
 p1_browser_electron_logs:
   displayName: Electron Logs
+  description: Fetch captured Electron main-process logs for an Electron session.
   inputSchema:
     type: object
     properties:
@@ -387,6 +468,7 @@ p1_browser_electron_logs:
 
 p1_browser_download_file:
   displayName: Download File
+  description: Download a file from the current browser session and stream progress updates.
   inputSchema:
     type: object
     properties:
@@ -399,9 +481,15 @@ p1_browser_download_file:
       file_name:
         type: string
         description: Optional filename hint
+      sessionId:
+        type: string
+        description: Optional chat session ID (inferred when omitted)
       reason:
         type: string
         description: Reason for the download
+      x_aglit_ai_tool_reason:
+        type: string
+        description: Structured reason override (preferred)
     required: [url, windowId]
   outputSchema:
     type: object
@@ -416,6 +504,7 @@ p1_browser_download_file:
 
 p1_browser_check_download_progress:
   displayName: Check Download Progress
+  description: Poll the progress of a browser download started by p1_browser_download_file.
   inputSchema:
     type: object
     properties:

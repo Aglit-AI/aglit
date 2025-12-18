@@ -4,7 +4,7 @@ import { EntityMemory } from '@aglit-ai/types';
 import { Edit2, Globe, Package, Plus, RefreshCcw, Save, Trash2 } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
-import { ConfirmDialog } from '../../../../components/Dialog';
+import { ConfirmDialog, Dialog } from '../../../../components/Dialog';
 import {
   useAppMemories,
   useCreateAppMemory,
@@ -37,26 +37,63 @@ interface MemoriesTabProps {
 }
 
 // =============================================================================
-// Memory Card Component
+// Entity Card Component (for 2x3 grid)
 // =============================================================================
 
-interface MemoryCardProps {
+interface EntityCardProps {
+  entityId: string;
+  entityType: 'app' | 'website';
+  memoryCount: number;
+  onClick: () => void;
+}
+
+function EntityCard({ entityId, entityType, memoryCount, onClick }: EntityCardProps) {
+  const Icon = entityType === 'app' ? Package : Globe;
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex flex-col items-start gap-2 p-4 rounded-xl border border-slate-700/60 bg-slate-900/50 hover:bg-slate-800/50 hover:border-slate-600 transition-all text-left group"
+    >
+      <div className="flex items-center gap-2 w-full">
+        <div className="p-2 rounded-lg bg-slate-800/60 group-hover:bg-slate-700/60 transition-colors">
+          <Icon size={16} className="text-slate-400 group-hover:text-slate-300" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-medium text-slate-200 truncate" title={entityId}>
+            {entityId}
+          </p>
+          <p className="text-xs text-slate-500">
+            {memoryCount} {memoryCount === 1 ? 'memory' : 'memories'}
+          </p>
+        </div>
+      </div>
+    </button>
+  );
+}
+
+// =============================================================================
+// Memory Dialog Component
+// =============================================================================
+
+interface MemoryDialogProps {
+  isOpen: boolean;
+  onClose: () => void;
   entityId: string;
   entityType: 'app' | 'website';
   memories: EntityMemory[];
   agentId: string;
-  isExpanded: boolean;
-  onToggleExpand: () => void;
 }
 
-function MemoryCard({
+function MemoryDialog({
+  isOpen,
+  onClose,
   entityId,
   entityType,
   memories,
   agentId,
-  isExpanded,
-  onToggleExpand,
-}: MemoryCardProps) {
+}: MemoryDialogProps) {
   const toast = useToast();
   const [isCreating, setIsCreating] = useState(false);
   const [newContent, setNewContent] = useState('');
@@ -139,158 +176,163 @@ function MemoryCard({
     }
   }, [agentId, entityId, entityType, memoryToDelete, deleteAppMemory, deleteWebsiteMemory, toast]);
 
-  const Icon = entityType === 'app' ? Package : Globe;
   const isPending =
     createAppMemory.isPending ||
     updateAppMemory.isPending ||
     createWebsiteMemory.isPending ||
     updateWebsiteMemory.isPending;
 
+  const Icon = entityType === 'app' ? Package : Globe;
+  const typeLabel = entityType === 'app' ? 'App' : 'Website';
+
+  // Reset state when dialog closes
+  const handleClose = useCallback(() => {
+    setIsCreating(false);
+    setNewContent('');
+    setEditingId(null);
+    setEditingContent('');
+    onClose();
+  }, [onClose]);
+
   return (
     <>
-      <div className="rounded-xl border border-slate-700/60 bg-slate-900/50 overflow-hidden">
-        {/* Card header - clickable to expand */}
-        <button
-          type="button"
-          onClick={onToggleExpand}
-          className="w-full flex items-center justify-between p-4 hover:bg-slate-800/30 transition-colors text-left"
-        >
-          <div className="flex items-center gap-3">
-            <Icon size={18} className="text-slate-400" />
+      <Dialog isOpen={isOpen} onClose={handleClose} maxWidth="2xl" showCloseButton>
+        <div className="p-6">
+          {/* Header */}
+          <div className="flex items-center gap-3 mb-6">
+            <div className="p-2.5 rounded-xl bg-slate-800/60">
+              <Icon size={20} className="text-slate-300" />
+            </div>
             <div>
-              <p className="text-sm font-medium text-slate-200">{entityId}</p>
-              <p className="text-xs text-slate-500">
-                {memories.length} {memories.length === 1 ? 'memory' : 'memories'}
+              <h2 className="text-lg font-semibold text-white">{entityId}</h2>
+              <p className="text-sm text-slate-400">
+                {typeLabel} memories ({memories.length})
               </p>
             </div>
           </div>
-          <span className="text-xs text-slate-500">{isExpanded ? '▼' : '▶'}</span>
-        </button>
 
-        {/* Expanded content */}
-        {isExpanded && (
-          <div className="border-t border-slate-700/60 p-4 space-y-3">
-            {/* Add memory button */}
-            {!isCreating && (
-              <button
-                type="button"
-                onClick={() => setIsCreating(true)}
-                className="inline-flex items-center gap-2 text-xs text-sky-400 hover:text-sky-300 transition-colors"
-              >
-                <Plus size={14} /> Add Memory
-              </button>
-            )}
+          {/* Add Memory Button */}
+          {!isCreating && (
+            <button
+              type="button"
+              onClick={() => setIsCreating(true)}
+              className="mb-4 inline-flex items-center gap-2 px-3 py-2 text-sm text-sky-400 hover:text-sky-300 border border-sky-500/30 rounded-lg hover:bg-sky-500/10 transition-colors"
+            >
+              <Plus size={16} /> Add Memory
+            </button>
+          )}
 
-            {/* New memory form */}
-            {isCreating && (
-              <div className="p-3 border border-slate-700/60 rounded-lg bg-slate-950/50 space-y-2">
-                <textarea
-                  value={newContent}
-                  onChange={e => setNewContent(e.target.value)}
-                  placeholder="Enter memory content..."
-                  className="w-full p-2 text-sm border border-slate-700/60 rounded-lg min-h-[80px] resize-none bg-slate-950 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-400/50"
-                  autoFocus
-                />
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsCreating(false);
-                      setNewContent('');
-                    }}
-                    className="px-2 py-1 text-xs border border-slate-700/60 rounded text-slate-300 hover:bg-slate-800"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleCreate}
-                    disabled={!newContent.trim() || isPending}
-                    className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-sky-400/30 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30 disabled:opacity-50"
-                  >
-                    <Save size={12} /> Save
-                  </button>
-                </div>
+          {/* New Memory Form */}
+          {isCreating && (
+            <div className="mb-4 p-4 border border-slate-700/60 rounded-xl bg-slate-950/50 space-y-3">
+              <textarea
+                value={newContent}
+                onChange={e => setNewContent(e.target.value)}
+                placeholder="Enter memory content..."
+                className="w-full p-3 text-sm border border-slate-700/60 rounded-lg min-h-[100px] resize-none bg-slate-950 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-400/50"
+                autoFocus
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsCreating(false);
+                    setNewContent('');
+                  }}
+                  className="px-3 py-1.5 text-sm border border-slate-700/60 rounded-lg text-slate-300 hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCreate}
+                  disabled={!newContent.trim() || isPending}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg border border-sky-400/30 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30 disabled:opacity-50"
+                >
+                  <Save size={14} /> Save
+                </button>
               </div>
-            )}
+            </div>
+          )}
 
-            {/* Existing memories */}
+          {/* Memory List */}
+          <div className="space-y-3 max-h-[400px] overflow-y-auto">
             {memories.length === 0 && !isCreating ? (
-              <p className="text-xs text-slate-500 text-center py-2">No memories yet</p>
+              <div className="flex flex-col items-center justify-center py-12 text-slate-500">
+                <Icon className="h-10 w-10 mb-3 opacity-40" />
+                <p className="text-sm">No memories yet</p>
+                <p className="text-xs mt-1">Click "Add Memory" to create one</p>
+              </div>
             ) : (
-              <div className="space-y-2">
-                {memories.map(memory => (
-                  <div
-                    key={memory.id}
-                    className="p-3 border border-slate-700/40 rounded-lg bg-slate-950/30"
-                  >
-                    {editingId === memory.id ? (
-                      <div className="space-y-2">
-                        <textarea
-                          value={editingContent}
-                          onChange={e => setEditingContent(e.target.value)}
-                          className="w-full p-2 text-sm border border-slate-700/60 rounded-lg min-h-[80px] resize-none bg-slate-950 text-slate-200 focus:outline-none focus:border-sky-400/50"
-                          autoFocus
-                        />
-                        <div className="flex justify-end gap-2">
+              memories.map(memory => (
+                <div
+                  key={memory.id}
+                  className="p-4 border border-slate-700/40 rounded-xl bg-slate-950/30"
+                >
+                  {editingId === memory.id ? (
+                    <div className="space-y-3">
+                      <textarea
+                        value={editingContent}
+                        onChange={e => setEditingContent(e.target.value)}
+                        className="w-full p-3 text-sm border border-slate-700/60 rounded-lg min-h-[100px] resize-none bg-slate-950 text-slate-200 focus:outline-none focus:border-sky-400/50"
+                        autoFocus
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingId(null);
+                            setEditingContent('');
+                          }}
+                          className="px-3 py-1.5 text-sm border border-slate-700/60 rounded-lg text-slate-300 hover:bg-slate-800"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleUpdate(memory.id)}
+                          disabled={!editingContent.trim() || isPending}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg border border-sky-400/30 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30 disabled:opacity-50"
+                        >
+                          <Save size={14} /> Save
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <p className="text-sm text-slate-300 whitespace-pre-wrap">{memory.content}</p>
+                      <div className="flex items-center justify-between mt-3 pt-3 border-t border-slate-700/40 text-xs text-slate-500">
+                        <span>Updated {new Date(memory.updatedAt).toLocaleDateString()}</span>
+                        <div className="flex gap-1">
                           <button
                             type="button"
                             onClick={() => {
-                              setEditingId(null);
-                              setEditingContent('');
+                              setEditingId(memory.id);
+                              setEditingContent(memory.content);
                             }}
-                            className="px-2 py-1 text-xs border border-slate-700/60 rounded text-slate-300 hover:bg-slate-800"
+                            className="p-1.5 hover:bg-slate-800 rounded-lg transition-colors"
+                            title="Edit"
                           >
-                            Cancel
+                            <Edit2 size={14} />
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleUpdate(memory.id)}
-                            disabled={!editingContent.trim() || isPending}
-                            className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-sky-400/30 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30 disabled:opacity-50"
+                            onClick={() => setMemoryToDelete(memory.id)}
+                            className="p-1.5 hover:bg-red-500/20 hover:text-red-400 rounded-lg transition-colors"
+                            title="Delete"
                           >
-                            <Save size={12} /> Save
+                            <Trash2 size={14} />
                           </button>
                         </div>
                       </div>
-                    ) : (
-                      <>
-                        <p className="text-sm text-slate-300 whitespace-pre-wrap">
-                          {memory.content}
-                        </p>
-                        <div className="flex items-center justify-between mt-2 text-xs text-slate-500">
-                          <span>Updated {new Date(memory.updatedAt).toLocaleDateString()}</span>
-                          <div className="flex gap-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingId(memory.id);
-                                setEditingContent(memory.content);
-                              }}
-                              className="p-1 hover:bg-slate-800 rounded transition-colors"
-                              title="Edit"
-                            >
-                              <Edit2 size={12} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setMemoryToDelete(memory.id)}
-                              className="p-1 hover:bg-red-500/20 hover:text-red-400 rounded transition-colors"
-                              title="Delete"
-                            >
-                              <Trash2 size={12} />
-                            </button>
-                          </div>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                ))}
-              </div>
+                    </>
+                  )}
+                </div>
+              ))
             )}
           </div>
-        )}
-      </div>
+        </div>
+      </Dialog>
 
       <ConfirmDialog
         isOpen={!!memoryToDelete}
@@ -340,20 +382,11 @@ export function MemoriesTab({
     refetch: refetchWebsites,
   } = useWebsiteMemories(agentId);
 
-  // Expanded cards state
-  const [expandedCards, setExpandedCards] = useState<Set<string>>(new Set());
-
-  const toggleCard = useCallback((cardId: string) => {
-    setExpandedCards(prev => {
-      const next = new Set(prev);
-      if (next.has(cardId)) {
-        next.delete(cardId);
-      } else {
-        next.add(cardId);
-      }
-      return next;
-    });
-  }, []);
+  // Selected entity for dialog
+  const [selectedEntity, setSelectedEntity] = useState<{
+    entityId: string;
+    entityType: 'app' | 'website';
+  } | null>(null);
 
   // Transform app memories to list
   const appMemoriesList = useMemo(() => {
@@ -373,13 +406,21 @@ export function MemoriesTab({
     }));
   }, [websiteMemoriesData]);
 
+  // Get memories for selected entity
+  const selectedMemories = useMemo(() => {
+    if (!selectedEntity) return [];
+    if (selectedEntity.entityType === 'app') {
+      return appMemoriesList.find(a => a.entityId === selectedEntity.entityId)?.memories || [];
+    }
+    return websiteMemoriesList.find(w => w.entityId === selectedEntity.entityId)?.memories || [];
+  }, [selectedEntity, appMemoriesList, websiteMemoriesList]);
+
   const handleRefresh = useCallback(() => {
     refetchApps();
     refetchWebsites();
   }, [refetchApps, refetchWebsites]);
 
   const isRefreshing = isLoadingApps || isLoadingWebsites;
-
   const agentMemoriesActionInProgress = agentMemoriesSaving || agentMemoriesDeleting;
 
   return (
@@ -476,7 +517,7 @@ export function MemoriesTab({
       {/* App-Specific Memories */}
       <DetailSectionCard
         title="App Memories"
-        description="Memories associated with specific applications (by bundle ID). These help the agent learn about app-specific behaviors."
+        description="Memories associated with specific applications (by bundle ID)."
         headerRight={
           <button
             type="button"
@@ -501,18 +542,21 @@ export function MemoriesTab({
             </p>
           </div>
         ) : (
-          <div className="space-y-3">
-            {appMemoriesList.map(({ entityId, memories }) => (
-              <MemoryCard
+          <div className="grid grid-cols-2 gap-3">
+            {appMemoriesList.slice(0, 6).map(({ entityId, memories }) => (
+              <EntityCard
                 key={entityId}
                 entityId={entityId}
                 entityType="app"
-                memories={memories}
-                agentId={agentId}
-                isExpanded={expandedCards.has(`app:${entityId}`)}
-                onToggleExpand={() => toggleCard(`app:${entityId}`)}
+                memoryCount={memories.length}
+                onClick={() => setSelectedEntity({ entityId, entityType: 'app' })}
               />
             ))}
+            {appMemoriesList.length > 6 && (
+              <div className="col-span-2 text-center text-xs text-slate-500 pt-2">
+                +{appMemoriesList.length - 6} more apps
+              </div>
+            )}
           </div>
         )}
       </DetailSectionCard>
@@ -520,7 +564,7 @@ export function MemoriesTab({
       {/* Website-Specific Memories */}
       <DetailSectionCard
         title="Website Memories"
-        description="Memories associated with specific websites (by domain). These help the agent remember website-specific patterns."
+        description="Memories associated with specific websites (by domain)."
       >
         {isLoadingWebsites ? (
           <div className="flex items-center justify-center py-8">
@@ -535,21 +579,36 @@ export function MemoriesTab({
             </p>
           </div>
         ) : (
-          <div className="space-y-3">
-            {websiteMemoriesList.map(({ entityId, memories }) => (
-              <MemoryCard
+          <div className="grid grid-cols-2 gap-3">
+            {websiteMemoriesList.slice(0, 6).map(({ entityId, memories }) => (
+              <EntityCard
                 key={entityId}
                 entityId={entityId}
                 entityType="website"
-                memories={memories}
-                agentId={agentId}
-                isExpanded={expandedCards.has(`website:${entityId}`)}
-                onToggleExpand={() => toggleCard(`website:${entityId}`)}
+                memoryCount={memories.length}
+                onClick={() => setSelectedEntity({ entityId, entityType: 'website' })}
               />
             ))}
+            {websiteMemoriesList.length > 6 && (
+              <div className="col-span-2 text-center text-xs text-slate-500 pt-2">
+                +{websiteMemoriesList.length - 6} more websites
+              </div>
+            )}
           </div>
         )}
       </DetailSectionCard>
+
+      {/* Memory Dialog */}
+      {selectedEntity && (
+        <MemoryDialog
+          isOpen={!!selectedEntity}
+          onClose={() => setSelectedEntity(null)}
+          entityId={selectedEntity.entityId}
+          entityType={selectedEntity.entityType}
+          memories={selectedMemories}
+          agentId={agentId}
+        />
+      )}
     </div>
   );
 }

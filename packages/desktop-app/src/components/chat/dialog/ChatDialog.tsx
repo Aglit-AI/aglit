@@ -721,6 +721,16 @@ function buildTimelineItems(
   hideToolEvents: boolean
 ): ChatTimelineItem[] {
   if (!session) return [];
+
+  // DEBUG: Log session tool executions
+  console.log('[DEBUG buildTimelineItems]', {
+    sessionId: session.id,
+    hideToolEvents,
+    toolExecutionsCount: session.toolExecutions?.length ?? 0,
+    messagesCount: session.messages?.length ?? 0,
+    firstTools: session.toolExecutions?.slice(0, 3).map(t => ({ id: t.id, name: t.toolName })),
+  });
+
   const items: ChatTimelineItem[] = [];
 
   if (session.messages) {

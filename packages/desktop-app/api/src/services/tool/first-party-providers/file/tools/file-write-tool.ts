@@ -28,51 +28,8 @@ export class FileWriteTool {
     return 'p1_file_write';
   }
 
-  get displayName(): string {
-    return 'Write File';
-  }
-
-  get description(): string {
-    return `Create new file with content (UTF-8). Errors if file exists - use update or delete first.`;
-  }
-
-  get shortDescription(): string {
-    return 'Create a new file (errors if exists)';
-  }
-
-  get categories(): string[] {
-    return ['File', 'File System', 'Write'];
-  }
-
-  get providerId(): string {
-    return 'file';
-  }
-
   get autoExecute(): boolean {
     return false;
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        file_path: {
-          type: 'string',
-          description:
-            'Absolute or relative path to the file to write. Creates intermediate directories as needed.',
-        },
-        content: {
-          type: 'string',
-          description: 'Complete file contents to write using UTF-8 encoding.',
-        },
-        windowId: {
-          type: 'string',
-          description:
-            'Optional terminal session ID for resolving relative paths. Defaults to the latest active terminal.',
-        },
-      },
-      required: ['file_path', 'content'],
-    };
   }
 
   private validateArgs(args: any): asserts args is FileWriteArgs {

@@ -835,7 +835,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
     : 'Unable to resolve packaged path automatically. Use the fallback command below to print it.';
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+    <div className="space-y-6">
       {/* MCP Card */}
       <DetailSectionCard
         title="MCP"
