@@ -1389,6 +1389,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     resetAndClose,
     abortStreaming,
     isChatActive,
+    hydratingSession,
+    stopLatchActive,
     reconnectSession,
     handleQueueMessage,
     queuedMessages,
@@ -3089,10 +3091,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const dockStreamsAvailable = visibleStreams.length > 0;
   const hasMinimizedStreams = minimizedStreams.length > 0;
 
-  // Stop button should match the recent conversations panel - use SSE session state directly
-  // isChatActive comes from the SSE store (storeSessionActiveStatus) which is the source of truth
-  // Also include pendingToolApproval since session is paused but still stoppable
-  const stopAvailable = isChatActive || Boolean(pendingToolApproval);
+  // Stop button should match the recent conversations panel - use SSE session state directly.
+  // Also show immediately when a stream is in-flight (loading) even before SSE hydration.
+  const stopAvailable =
+    isChatActive || loading || hydratingSession || stopLatchActive || Boolean(pendingToolApproval);
 
   // Log sidebar visibility changes
   useEffect(() => {
@@ -3394,8 +3396,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       </div>
 
       <footer
-        className={`flex-none border-t border-slate-800/60 bg-slate-900/80 px-3 sm:px-4 pb-[env(safe-area-inset-bottom)] ${
-          isPublicLayout ? 'py-2 flex flex-col justify-center gap-1' : 'py-3 sm:py-4'
+        className={`flex-none border-t border-slate-800/60 bg-slate-900/80 px-3 sm:px-5 pb-[env(safe-area-inset-bottom)] ${
+          isPublicLayout ? 'py-2 sm:py-3 flex flex-col justify-center gap-1' : 'py-3 sm:py-4'
         }`}
       >
         {hasMinimizedStreams ? (
@@ -3434,8 +3436,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           providerOptions={[]}
           currentProvider={undefined}
           onProviderChange={undefined}
-          isSending={loading}
-          isStreaming={loading}
+          isSending={loading || hydratingSession}
+          isStreaming={loading || hydratingSession}
           showUnsafeWarning={false}
           followUpMessage={message}
           placeholder={placeholder}
@@ -3460,7 +3462,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           queueing={queueing}
           queuedMessages={queuedMessages}
           queuedPendingCount={queuedPendingCount}
-          isSessionActive={loading || isChatActive || Boolean(pendingToolApproval)}
+          isSessionActive={loading || hydratingSession || isChatActive || Boolean(pendingToolApproval)}
           toolExecutions={currentSession?.toolExecutions}
           liveStreams={liveStreams}
           resolveStreamById={timelineStreamResolver ?? undefined}

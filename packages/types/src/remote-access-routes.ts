@@ -121,7 +121,7 @@ export const CHAT_ROUTE_PATTERNS = {
     [ChatEndpoint.DELETE_CHAT]: '/chats/:sessionId',
     [ChatEndpoint.UPDATE_CHAT_TITLE]: '/chats/:sessionId/title',
     [ChatEndpoint.SEND_MESSAGE]: '/chats/send', // Simplified - agentId from subdomain
-    [ChatEndpoint.GET_QUEUE]: null, // Queue is for user-remote only
+    [ChatEndpoint.GET_QUEUE]: '/chats/:sessionId/queue',
     [ChatEndpoint.GET_TODOS]: '/chats/:sessionId/todos',
     [ChatEndpoint.ACTIVE_CHATS_STREAM]: '/chats/active/stream',
     [ChatEndpoint.SESSION_EVENTS_STREAM]: '/chats/:sessionId/events/stream',

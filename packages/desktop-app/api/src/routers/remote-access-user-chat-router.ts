@@ -1070,19 +1070,54 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     userChatSecurity,
     requireTwoFactorSession,
     withMetrics('GET /chats/:sessionId/queue', async (req, res) => {
-      const { sessionId } = req.params ?? {};
-      if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
-        return res.status(400).json({
+      try {
+        const { sessionId } = req.params ?? {};
+        const agentId = req.agentId;
+
+        if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0 || !agentId) {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId and agentId are required',
+          });
+        }
+
+        const trimmedSessionId = sessionId.trim();
+        const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+        const targetUrl = `http://localhost:${mainServerPort}/chats/${encodeURIComponent(trimmedSessionId)}/queue?agentId=${encodeURIComponent(agentId)}`;
+
+        const response = await fetch(targetUrl, {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+          },
+        });
+
+        const contentType = response.headers.get('content-type') ?? '';
+        let data: any;
+
+        if (contentType.includes('application/json')) {
+          data = await response.json().catch(() => ({}));
+        } else {
+          const text = await response.text().catch(() => '');
+          data = text ? { error: text } : {};
+        }
+
+        if (!response.ok) {
+          console.error(
+            `❌ [UserChat] Queue proxy failed: ${response.status} ${response.statusText}`,
+            data
+          );
+          return res.status(response.status).json(data);
+        }
+
+        res.json(data);
+      } catch (error: any) {
+        console.error('❌ [UserChat] Failed to proxy queue fetch:', error);
+        res.status(500).json({
           success: false,
-          error: 'sessionId parameter is required',
+          error: error?.message || 'Failed to load queued messages',
         });
       }
-
-      res.json({
-        success: true,
-        queued: [],
-        pendingCount: 0,
-      });
     })
   );
 

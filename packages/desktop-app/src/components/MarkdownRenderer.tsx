@@ -14,6 +14,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 
 import { Dialog } from './Dialog';
+import { SecureImage } from './shared/SecureMedia';
 import { cn } from './layouts/typography';
 
 interface MarkdownRendererProps {
@@ -327,12 +328,11 @@ const baseComponents: Components = {
   // Custom image component to handle session-assets:// URLs
   img: ({ src, alt, className, ...props }) => {
     const resolvedSrc = resolveImageSrc(src);
-    // Don't render the img tag if src is empty/undefined to avoid browser warnings
     if (!resolvedSrc) {
       return null;
     }
     return (
-      <img
+      <SecureImage
         src={resolvedSrc}
         alt={alt}
         className={cn('max-w-full h-auto rounded-lg my-2', className)}

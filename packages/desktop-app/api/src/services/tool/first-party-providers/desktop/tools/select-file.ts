@@ -1,15 +1,16 @@
 import { CallToolResult } from '@aglit-ai/types';
 import * as path from 'path';
 import { promises as fs } from 'fs';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { DESKTOP_CATEGORIES } from '../constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 
-const execFileAsync = promisify(execFile);
+// macOS key codes
+const KEY_RETURN = 36;
+const KEY_G = 5;
+const KEY_O = 31;
 
 interface RunScriptOptions {
   folderPath: string;
@@ -283,7 +284,16 @@ export class DesktopSelectFileTool extends BaseDesktopTool {
     return Math.min(Math.max(seconds, minSeconds), maxSeconds);
   }
 
-  private buildJxaScript(options: RunScriptOptions): string {
+  private sleep(ms: number): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  /**
+   * Run the file selection using the desktop service's Swift-based keyboard methods.
+   * This avoids the System Events accessibility permission issues that occur when
+   * spawning osascript from Electron.
+   */
+  private async runSelectionScript(options: RunScriptOptions): Promise<void> {
     const {
       folderPath,
       fileName,
@@ -296,80 +306,54 @@ export class DesktopSelectFileTool extends BaseDesktopTool {
       postSelectionDelaySeconds,
     } = options;
 
-    const script = `
-const targetBundleId = ${JSON.stringify(targetBundleId ?? '')};
-const targetAppName = ${JSON.stringify(targetAppName ?? '')};
-const folderPath = ${JSON.stringify(folderPath)};
-const fileName = ${JSON.stringify(fileName)};
-const preDialogDelay = ${preDialogDelaySeconds};
-const postNavigateDelay = ${postNavigateDelaySeconds};
-const shouldConfirm = ${confirmSelection ? 'true' : 'false'};
-const reactivateWithShortcut = ${reactivateWithShortcut ? 'true' : 'false'};
-const postSelectionDelay = ${postSelectionDelaySeconds};
-
-function activateTargetApp() {
-  if (targetBundleId) {
-    try {
-      const target = Application(targetBundleId);
-      target.activate();
-      delay(0.4);
-      return true;
-    } catch (error) {}
-  }
-
-  if (targetAppName) {
-    try {
-      const namedTarget = Application(targetAppName);
-      namedTarget.activate();
-      delay(0.4);
-      return true;
-    } catch (error) {}
-  }
-  return false;
-}
-
-function run() {
-  const systemEvents = Application('System Events');
-
-  if (preDialogDelay > 0) {
-    delay(preDialogDelay);
-  }
-
-  activateTargetApp();
-  delay(0.1);
-
-  if (reactivateWithShortcut) {
-    systemEvents.keystroke('o', { using: ['command down'] });
-    delay(0.25);
-  }
-
-  systemEvents.keystroke('G', { using: ['shift down', 'command down'] });
-  delay(0.4);
-  systemEvents.keystroke(folderPath);
-  delay(0.2);
-  systemEvents.keyCode(36);
-
-  delay(postNavigateDelay + 0.2);
-
-  systemEvents.keystroke(fileName);
-  delay(0.25);
-
-  if (shouldConfirm) {
-    systemEvents.keyCode(36);
-    if (postSelectionDelay > 0) {
-      delay(postSelectionDelay);
+    // Wait for dialog to appear
+    if (preDialogDelaySeconds > 0) {
+      await this.sleep(preDialogDelaySeconds * 1000);
     }
-  }
-}
-`;
-    return script;
-  }
 
-  private async runSelectionScript(options: RunScriptOptions): Promise<void> {
-    const script = this.buildJxaScript(options);
-    await execFileAsync('osascript', ['-l', 'JavaScript', '-e', script], {
-      timeout: 15000,
-      maxBuffer: 1024 * 1024,
-    });
+    // Activate target app if specified
+    if (targetBundleId || targetAppName) {
+      try {
+        await this.desktopService.openApplication({
+          appId: targetBundleId,
+          appName: targetAppName,
+        });
+        await this.sleep(400);
+      } catch {
+        // Continue even if activation fails
+      }
+    }
+
+    await this.sleep(100);
+
+    // Send Cmd+O to reactivate dialog if requested
+    if (reactivateWithShortcut) {
+      await this.desktopService.sendKey(KEY_O, { command: true });
+      await this.sleep(250);
+    }
+
+    // Send Cmd+Shift+G to open "Go to folder" dialog
+    await this.desktopService.sendKey(KEY_G, { command: true, shift: true });
+    await this.sleep(400);
+
+    // Type the folder path
+    await this.desktopService.type(folderPath);
+    await this.sleep(200);
+
+    // Press Return to navigate to folder
+    await this.desktopService.sendKey(KEY_RETURN);
+    await this.sleep((postNavigateDelaySeconds + 0.2) * 1000);
+
+    // Type the filename
+    await this.desktopService.type(fileName);
+    await this.sleep(250);
+
+    // Confirm selection if requested
+    if (confirmSelection) {
+      await this.desktopService.sendKey(KEY_RETURN);
+      if (postSelectionDelaySeconds > 0) {
+        await this.sleep(postSelectionDelaySeconds * 1000);
+      }
+    }
   }
 }

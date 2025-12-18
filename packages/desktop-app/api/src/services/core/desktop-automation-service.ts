@@ -2344,6 +2344,23 @@ export class DesktopService {
     return await this.automation.type(text, delay);
   }
 
+  /**
+   * Send a key code with optional modifiers to the frontmost application.
+   * Uses Swift/CoreGraphics on macOS.
+   * @param keyCode - The virtual key code (e.g., 36 for Return, 5 for G)
+   * @param modifiers - Optional modifier keys
+   */
+  async sendKey(
+    keyCode: number,
+    modifiers?: { shift?: boolean; control?: boolean; option?: boolean; command?: boolean }
+  ): Promise<void> {
+    const macAutomation = this.getMacAutomation();
+    if (!macAutomation || typeof macAutomation.sendKey !== 'function') {
+      throw new Error('sendKey is only supported on macOS');
+    }
+    return await macAutomation.sendKey(keyCode, modifiers);
+  }
+
   // =============================================================================
   // Background Input Methods (macOS only)
   // These methods use CGEventPostToPid to send input directly to a process

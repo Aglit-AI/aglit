@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
+import { SecureImage } from '../../../../shared/SecureMedia';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 export { BrowserNavigateResponse } from './BrowserNavigateResponse';
@@ -42,10 +43,11 @@ export const BrowserNavigateWithNetworkLogsResponse = memo(
         <div className="text-xs text-slate-500 break-all">{url}</div>
         {screenshotUrl && (
           <div className="rounded-lg overflow-hidden border border-slate-700/60">
-            <img
+            <SecureImage
               src={screenshotUrl}
               alt="Page screenshot"
               className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+              loading="lazy"
             />
           </div>
         )}

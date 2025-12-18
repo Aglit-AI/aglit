@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
+import { SecureImage } from '../../../../shared/SecureMedia';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 interface CapturedFrame {
@@ -56,10 +57,11 @@ export const DesktopViewResponse = memo(({ isError, _meta }: ToolResponseProps) 
       </div>
       {frameUrl && (
         <div className="rounded-lg overflow-hidden border border-slate-700/60">
-          <img
+          <SecureImage
             src={frameUrl}
             alt="Desktop view"
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+            loading="lazy"
           />
         </div>
       )}
@@ -84,10 +86,11 @@ export const DesktopClickResponse = memo(({ args, isError, _meta }: ToolResponse
       </div>
       {frameUrl && (
         <div className="rounded-lg overflow-hidden border border-slate-700/60">
-          <img
+          <SecureImage
             src={frameUrl}
             alt="Click location"
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+            loading="lazy"
           />
         </div>
       )}
@@ -111,10 +114,11 @@ export const DesktopTypeResponse = memo(({ args, isError, _meta }: ToolResponseP
       </div>
       {frameUrl && (
         <div className="rounded-lg overflow-hidden border border-slate-700/60">
-          <img
+          <SecureImage
             src={frameUrl}
             alt="Typing result"
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+            loading="lazy"
           />
         </div>
       )}
@@ -136,10 +140,11 @@ export const DesktopScrollResponse = memo(({ args, isError, _meta }: ToolRespons
       </div>
       {frameUrl && (
         <div className="rounded-lg overflow-hidden border border-slate-700/60">
-          <img
+          <SecureImage
             src={frameUrl}
             alt="Scroll location"
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+            loading="lazy"
           />
         </div>
       )}
@@ -163,10 +168,11 @@ export const DesktopOpenResponse = memo(({ args, isError, _meta }: ToolResponseP
       </div>
       {frameUrl && (
         <div className="rounded-lg overflow-hidden border border-slate-700/60">
-          <img
+          <SecureImage
             src={frameUrl}
             alt="App opened"
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+            loading="lazy"
           />
         </div>
       )}
@@ -203,10 +209,11 @@ export const DesktopScreenshotResponse = memo(({ isError, _meta }: ToolResponseP
       </div>
       {frameUrl && (
         <div className="rounded-lg overflow-hidden border border-slate-700/60">
-          <img
+          <SecureImage
             src={frameUrl}
             alt="Screenshot"
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+            loading="lazy"
           />
         </div>
       )}
@@ -233,10 +240,11 @@ export const DesktopDragResponse = memo(({ args, isError, _meta }: ToolResponseP
       </div>
       {frameUrl && (
         <div className="rounded-lg overflow-hidden border border-slate-700/60">
-          <img
+          <SecureImage
             src={frameUrl}
             alt="Drag result"
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+            loading="lazy"
           />
         </div>
       )}

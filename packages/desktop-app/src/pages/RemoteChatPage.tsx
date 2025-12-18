@@ -296,6 +296,7 @@ export function RemoteChatPage() {
   );
   const clientInstanceIdRef = useRef<string>(getRemoteSessionClientId());
   const deviceLabelRef = useRef(twoFactorDeviceLabel);
+  const retryTimerRef = useRef<number | null>(null);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const sessionStatusRef = useRef<Record<string, string | undefined>>({});
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
@@ -732,6 +733,11 @@ export function RemoteChatPage() {
               }
             );
           }
+          setError(null);
+          if (retryTimerRef.current !== null) {
+            clearTimeout(retryTimerRef.current);
+            retryTimerRef.current = null;
+          }
           encryptionRepairAttemptedRef.current = false;
           setIsAuthenticated(true);
           setShowLoginDialog(false);
@@ -831,6 +837,11 @@ export function RemoteChatPage() {
         }
 
         if (payload?.requiresApiKey === false) {
+          setError(null);
+          if (retryTimerRef.current !== null) {
+            clearTimeout(retryTimerRef.current);
+            retryTimerRef.current = null;
+          }
           setIsAuthenticated(true);
           setShowLoginDialog(false);
           return;
@@ -850,6 +861,15 @@ export function RemoteChatPage() {
         const isNetworkError =
           isTimeout ||
           (validationError instanceof TypeError && /fetch|network/i.test(validationError.message));
+        const scheduleRetry = () => {
+          if (retryTimerRef.current !== null) {
+            return;
+          }
+          retryTimerRef.current = window.setTimeout(() => {
+            retryTimerRef.current = null;
+            void runSessionValidation({ silent: true });
+          }, 5000);
+        };
 
         // On network error while on 2FA screen, stay on 2FA and show error + schedule retry
         if (isNetworkError && requiresTwoFactor) {
@@ -858,9 +878,7 @@ export function RemoteChatPage() {
             isTimeout ? 'Connection timed out. Retrying...' : 'Connection lost. Retrying...'
           );
           // Auto-retry after 5 seconds
-          setTimeout(() => {
-            void runSessionValidation({ silent: true });
-          }, 5000);
+          scheduleRetry();
         } else {
           // Default behavior: show login dialog
           setIsAuthenticated(false);
@@ -871,6 +889,9 @@ export function RemoteChatPage() {
             const errorInfo = REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE;
             setError(`${errorInfo.title} ${errorInfo.message}`);
             setShowLoginDialog(false);
+          }
+          if (isNetworkError) {
+            scheduleRetry();
           }
         }
       } finally {
@@ -1886,7 +1907,8 @@ export function RemoteChatPage() {
   const showBackground = !isEmbedded || hasMainContent;
 
   // Show loading screen while fetching an existing session
-  const showSessionLoading = isLoadingSession && sessionIdParam && hasMainContent;
+  const showSessionLoading =
+    isLoadingSession && sessionIdParam && hasMainContent && !initialSessionSnapshot;
 
   return (
     <div

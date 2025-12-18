@@ -1114,9 +1114,10 @@ const renderToolContentBlocks = (
         ...item,
         _meta: meta,
       });
+      const signedUri = typeof resolvedUri === 'string' ? resolvedUri : undefined;
 
       if (subtype === 'image') {
-        if (!resolvedUri) {
+        if (!signedUri) {
           return;
         }
         const annotationMetadata = extractAnnotationMetadata(meta);
@@ -1138,7 +1139,7 @@ const renderToolContentBlocks = (
           >
             <div className="relative">
               <SecureImage
-                src={resolvedUri}
+                src={signedUri}
                 alt={displayLabel}
                 referrerPolicy="no-referrer"
                 className="max-h-[28rem] w-full rounded border border-slate-800 bg-slate-900 object-contain"
@@ -1161,11 +1162,13 @@ const renderToolContentBlocks = (
               ) : null}
             </div>
             <a
-              href={resolvedUri}
+              href={signedUri}
               className="text-[11px] text-slate-300 underline underline-offset-2 break-all"
+              target="_blank"
+              rel="noreferrer"
             >
               {formatSessionAssetDisplay(meta.sessionAssetUri, meta.screenshotPath, item.uri) ||
-                resolvedUri}
+                signedUri}
             </a>
           </div>
         );
@@ -1179,9 +1182,12 @@ const renderToolContentBlocks = (
         >
           <span className="font-semibold">{displayLabel}</span>
           {resolvedUri ? (
-            <a href={resolvedUri} className="text-blue-300 underline underline-offset-2 break-all">
+            <a
+              href={signedUri ?? resolvedUri}
+              className="text-blue-300 underline underline-offset-2 break-all"
+            >
               {formatSessionAssetDisplay(meta.sessionAssetUri, meta.screenshotPath, item.uri) ||
-                resolvedUri}
+                (signedUri ?? resolvedUri)}
             </a>
           ) : (
             <span className="text-slate-400 break-all">

@@ -753,11 +753,16 @@ class SessionEventsManager {
     // Notify listeners - use immediate notification for critical events that require user action
     // paused_action_created requires immediate UI update to show approval dialog
     // paused_action_resolved also needs immediate update to dismiss the dialog
-    if (
-      normalizedType === 'paused_action_created' ||
-      normalizedType === 'paused_action_resolved'
-    ) {
+    // To avoid dropping approvals due to debounce/visibility races, also explicitly
+    // nudge the per-session subscription to process events immediately.
+    if (normalizedType === 'paused_action_created' || normalizedType === 'paused_action_resolved') {
       this.notifyListenersImmediate(sessionId);
+      // If throttled notification is pending, flush it so UI state catches up
+      const existingTimer = this.notifyTimers.get(sessionId);
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+        this.notifyTimers.delete(sessionId);
+      }
     } else {
       this.notifyListeners(sessionId);
     }
