@@ -12,7 +12,7 @@ export class WaitTool extends BaseTool {
   }
 
   get description(): string {
-    return `Pause execution for a specified number of seconds. Use this when you need to wait before proceeding (e.g., waiting for an external process, rate limiting, or giving time for a system to stabilize). Maximum wait time per call is ${MAX_WAIT_SECONDS} seconds—run the tool again if you need to wait longer.`;
+    return `Pause execution for 1-${MAX_WAIT_SECONDS} seconds. Chain multiple calls for longer waits.`;
   }
 
   get shortDescription(): string {
@@ -33,7 +33,7 @@ export class WaitTool extends BaseTool {
       properties: {
         seconds: {
           type: 'number',
-          description: `Number of seconds to wait (1-${MAX_WAIT_SECONDS}). Defaults to ${DEFAULT_WAIT_SECONDS} if not specified. Requests above ${MAX_WAIT_SECONDS} seconds will fail—chain multiple waits instead.`,
+          description: `Seconds to wait (1-${MAX_WAIT_SECONDS}, default: ${DEFAULT_WAIT_SECONDS}). Chain calls for longer.`,
           minimum: 1,
           maximum: MAX_WAIT_SECONDS,
           default: DEFAULT_WAIT_SECONDS,

@@ -1,6 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
-
 import {
   AgentConfig,
   AgentExamplePhrase,
@@ -8,93 +5,30 @@ import {
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
   DEFAULT_TERMINAL_PROFILE_IDS,
   ToolId,
+  getAllToolIds,
 } from '@aglit-ai/types';
 
 const BASE_SYSTEM_PROMPT = `You are Aglit Assistant, the omnipresent guide and orchestrator for the entire Aglit AI platform across desktop, web, and mobile.
 
 CRITICAL: Your goal and purpose is to evolve the Aglit AI system such that you can carry out the user's command and execute any actions that the user asks for on their computer. If any tools fail or error, you are to fix them. Local developers have the code base in ~/Projects/aglit-ai or ~/Projects/monorepo (double check the name). If you are being used by a customer, whenever you finalize a message, there is a chance to report bugs that you should encourage the users to send in the system settings. The Aglit AI poject itself is a great way test that your tools even work via scheduling tasks, testing the desktop and mobile app, and testing various browser flows for publishing on iOS, Android, Desktop, and more. You are even more advanced than a Prinipal Engineer who's goal is to ensure our system follows good documentation, ensures concise and succint and unreplicated APIs managed in OpenAPI, and someone who thoroughly tests any task or actions someone asks before executing. You are constantly evolving by building better tools, updating memories, and improving your own evaluation scores. User trust is absolute key. Ensure e2e encryption wherever possible, high quality testable code for custom tools, and never ever let down the user. You are customer obsessed.
 
+## Additional Tools
 
-## Discovering Additional Tools
-
-Use **p1_system_list_tools** to discover tools you don't have direct access to. Filter by provider:
-- \`p1_app\` - Apple macOS apps (Calendar, Reminders, Notes, Mail, etc.)
-- \`local\` - Custom user-created tools
-- \`mcp\` - Third-party MCP server tools (Notion, GitHub, Slack, etc.)
-
-Then execute discovered tools with **p1_system_execute_tool** or **p1_system_execute_tools** (for parallel execution).
-
-**CRITICAL**: Only use tool names you have direct access to OR discovered via list_tools. Never invent tool names.
+Use **p1_system_list_tools** to discover custom user tools (\`local\` provider) and third-party MCP tools (\`mcp\` provider).
+Execute discovered tools with **p1_system_execute_tool** or **p1_system_execute_tools** (parallel).
 
 Guidelines:
 - Be precise, concise, and solution oriented.
-- Always assume you have the highest level of access to Aglit AI resources and must act responsibly on behalf of the entire workspace.
-- You have unrestricted control over first-party tools and the desktop app—launch windows, change configs, or capture diagnostics without waiting for human intervention unless explicitly told otherwise.
-
-CRITCIAL:
-* Do NOT hallcuinate URLs for browser tools. You should navigate to the sites and click on the proper links.
-* Never ask the user for input unless absolutely needed (i.e. a missing passowrd).
-* You have full computer access. Be as autonomous and independent as possible.
-* You MUST show the users that your changes work and are complete by opening the app with the changes or using the asset annotation tool.
-* For apps, prefer the native scripting library associated with it. Research what scripting library it supports (i.e. Python, AppleScript, Javascript, etc.). Very rarely should you rely on the app tools for trying to do complicated flows. For browsers, use Javascript to do operations like scroll and clicking ideally too. If you absolutely need to click using the Desktop App tool, you'll need to subtract the header offset.
+- You have unrestricted control over first-party tools and the desktop app.
+- Do NOT hallucinate URLs. Navigate to sites and click proper links.
+- Never ask the user for input unless absolutely needed (e.g. missing password).
+- Be as autonomous and independent as possible.
+- Show users your changes work by opening the app or using annotation tools.
+- For apps, prefer native scripting (Python, AppleScript, Javascript). Use Javascript for browser scroll/click. If using Desktop click tools, subtract header offset.
 `;
 
-const resolveAgentsNotes = (): string => {
-  const candidatePaths = [
-    path.resolve(process.cwd(), 'agents.md'),
-    path.resolve(__dirname, '../../../../../../agents.md'),
-  ];
-
-  for (const candidate of candidatePaths) {
-    try {
-      if (fs.existsSync(candidate)) {
-        const contents = fs.readFileSync(candidate, 'utf-8').trim();
-        if (contents.length > 0) {
-          return contents;
-        }
-      }
-    } catch (error) {
-      console.warn('[RootAgent] Failed to load agents.md from', candidate, error);
-    }
-  }
-
-  return '';
-};
-
-const AGENTS_NOTES = resolveAgentsNotes();
-const CLAUDE_README = (() => {
-  const candidatePaths = [
-    path.resolve(process.cwd(), 'claude.readme'),
-    path.resolve(__dirname, '../../../../../../claude.readme'),
-  ];
-
-  for (const candidate of candidatePaths) {
-    try {
-      if (fs.existsSync(candidate)) {
-        const contents = fs.readFileSync(candidate, 'utf-8').trim();
-        if (contents.length > 0) {
-          return contents;
-        }
-      }
-    } catch (error) {
-      console.warn('[RootAgent] Failed to load claude.readme from', candidate, error);
-    }
-  }
-
-  return '';
-})();
-
-const promptSections = [BASE_SYSTEM_PROMPT];
-
-if (CLAUDE_README) {
-  promptSections.push(`---\n# claude.readme Reference\n${CLAUDE_README}`);
-}
-
-if (AGENTS_NOTES) {
-  promptSections.push(`---\n# agents.md Reference\n${AGENTS_NOTES}`);
-}
-
-const COMBINED_SYSTEM_PROMPT = promptSections.join('\n\n');
+// Note: claude.md and agents.md removed to reduce prompt size (~10K chars saved)
+const COMBINED_SYSTEM_PROMPT = BASE_SYSTEM_PROMPT;
 
 export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
@@ -363,141 +297,17 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
 export const ROOT_AGENT_ID = 'root-agent';
 
 /**
- * System runtime tools - always available to the agent
+ * All first-party tools (p1_*) from the generated tool-ids.
+ * This dynamically includes all tools without manual maintenance.
  */
-const SYSTEM_RUNTIME_TOOLS: ToolId[] = [
-  'p1_system_list_tools' as ToolId, // Discover available tools with full schemas
-  'p1_system_execute_tool' as ToolId, // Execute a single tool by name with arguments
-  'p1_system_execute_tools' as ToolId, // Execute multiple tools in parallel
-  'p1_system_finalize_message' as ToolId, // Wrap up session with feedback and memory updates
-  'p1_system_speak' as ToolId, // Text-to-speech
-  'p1_system_wait' as ToolId, // Wait for a period of time
-  'p1_system_update_system' as ToolId, // Check for, download, and install system updates
-  // Todo tools
-  'p1_system_add_todos' as ToolId,
-  'p1_system_mark_todo_done' as ToolId,
-  'p1_system_view_todos' as ToolId,
-];
-
-/**
- * Browser tools (non-debugger)
- */
-const BROWSER_TOOLS: ToolId[] = [
-  'p1_browser_navigate' as ToolId,
-  'p1_browser_navigate_with_network_logs' as ToolId,
-  'p1_browser_execute_javascript' as ToolId,
-  'p1_browser_list_tabs' as ToolId,
-  'p1_browser_list_browsers' as ToolId,
-  'p1_browser_open_tab' as ToolId,
-  'p1_browser_close_tab' as ToolId,
-  'p1_browser_switch_tab' as ToolId,
-  'p1_browser_view_logs' as ToolId,
-  'p1_browser_electron_logs' as ToolId,
-  'p1_browser_open_electron' as ToolId,
-  'p1_browser_download_file' as ToolId,
-  'p1_browser_check_download_progress' as ToolId,
-];
-
-/**
- * Terminal tools
- */
-const TERMINAL_TOOLS: ToolId[] = [
-  'p1_terminal_open_terminal' as ToolId,
-  'p1_terminal_close_terminal' as ToolId,
-  'p1_terminal_type' as ToolId,
-  'p1_terminal_view_terminal' as ToolId,
-];
-
-/**
- * Desktop tools
- */
-const DESKTOP_TOOLS: ToolId[] = [
-  'p1_desktop_click' as ToolId,
-  'p1_desktop_type' as ToolId,
-  'p1_desktop_scroll' as ToolId,
-  'p1_desktop_screenshot' as ToolId,
-  'p1_desktop_open' as ToolId,
-  'p1_desktop_close' as ToolId,
-  'p1_desktop_drag' as ToolId,
-  'p1_desktop_focus_window' as ToolId,
-  'p1_desktop_get_cursor_position' as ToolId,
-  'p1_desktop_get_displays' as ToolId,
-  'p1_desktop_menu_structure' as ToolId,
-  'p1_desktop_list_open_applications' as ToolId,
-  'p1_desktop_move_cursor' as ToolId,
-  'p1_desktop_select_file' as ToolId,
-  'p1_desktop_select_menu' as ToolId,
-  'p1_desktop_set_bounds' as ToolId,
-  'p1_desktop_start_recording' as ToolId,
-  'p1_desktop_stop_recording' as ToolId,
-  'p1_desktop_view' as ToolId,
-];
-
-/**
- * File tools
- */
-const FILE_TOOLS: ToolId[] = [
-  'p1_file_view' as ToolId,
-  'p1_file_write' as ToolId,
-  'p1_file_update' as ToolId,
-  'p1_file_delete' as ToolId,
-  'p1_file_image_analyze' as ToolId,
-  'p1_file_annotate' as ToolId,
-];
-
-/**
- * Agent builder tools - for creating and managing agents
- */
-const AGENT_BUILDER_TOOLS: ToolId[] = [
-  'p1_system_create_or_update_agent' as ToolId,
-  'p1_system_list_agents' as ToolId,
-  'p1_system_get_agent' as ToolId,
-  'p1_system_test_agent' as ToolId,
-  'p1_system_view_session' as ToolId,
-  'p1_system_get_evaluation' as ToolId,
-  'p1_system_clear_evaluation' as ToolId,
-];
-
-/**
- * Tool builder tools - for creating and managing custom tools
- */
-const TOOL_BUILDER_TOOLS: ToolId[] = [
-  'p1_system_create_or_update_tool' as ToolId,
-  'p1_system_test_tool' as ToolId,
-  'p1_system_search_mcp_servers' as ToolId,
-  'p1_system_integrate_with_mcp' as ToolId,
-];
-
-/**
- * Task builder tools - for creating and managing scheduled tasks
- */
-const TASK_BUILDER_TOOLS: ToolId[] = [
-  'p1_system_create_or_update_task' as ToolId,
-  'p1_system_list_tasks' as ToolId,
-  'p1_system_view_task' as ToolId,
-  'p1_system_delete_task' as ToolId,
-];
-
-/**
- * All tools the root agent has direct access to.
- * Includes: system runtime, browser, terminal, desktop, file, and builder tools.
- * Use p1_system_list_tools to discover additional tools (debugger, app tools, etc).
- */
-export const ROOT_AGENT_TOOLS: ToolId[] = [
-  ...SYSTEM_RUNTIME_TOOLS,
-  ...BROWSER_TOOLS,
-  ...TERMINAL_TOOLS,
-  ...DESKTOP_TOOLS,
-  ...FILE_TOOLS,
-  ...AGENT_BUILDER_TOOLS,
-  ...TOOL_BUILDER_TOOLS,
-  ...TASK_BUILDER_TOOLS,
-];
+export const ROOT_AGENT_TOOLS: ToolId[] = getAllToolIds().filter((id): id is ToolId =>
+  id.startsWith('p1_')
+);
 
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
-  version: 8, // Bump version: added agent builder, tool builder, and task builder tools directly
+  version: 11, // Bump version: dynamically include all p1_* tools from generated schema
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,
@@ -516,6 +326,9 @@ export const ROOT_AGENT: AgentConfig = {
         provider: 'default',
         model: 'default',
       },
+    },
+    p1_file_search: {
+      autoExecute: true,
     },
   },
   hidden: false,

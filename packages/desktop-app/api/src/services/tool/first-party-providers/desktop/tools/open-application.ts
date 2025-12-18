@@ -61,7 +61,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
             'Bundle ID of the application (e.g., "com.apple.reminders", "com.apple.mail"). Preferred method as it\'s more reliable.',
         },
       },
-      required: ['appId']
+      required: ['appId'],
     };
   }
 
@@ -89,7 +89,6 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
     };
   }
 
-
   async execute(
     rawArgs: Record<string, any>,
     context?: ToolExecutionContext
@@ -101,7 +100,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       this.validateArgs(rawArgs);
 
       const { appId, appName, waitForLaunch = true, activateApp = false } = rawArgs;
-    const timeoutMs = waitForLaunch ? 15000 : 2000;
+      const timeoutMs = waitForLaunch ? 15000 : 2000;
 
       let resolvedBundleId: string | null = appId ?? null;
       let resolvedAppName: string | null = appName ?? null;
@@ -411,8 +410,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
     message?: string;
     cachedWindows?: DesktopWindow[] | null;
   }): Promise<CallToolResult> {
-    const { appId, appName, activateApp, launchConfirmed, frontmost, context, message } =
-      options;
+    const { appId, appName, activateApp, launchConfirmed, frontmost, context, message } = options;
 
     const identifier = appName || appId || 'Application';
 
@@ -518,11 +516,11 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       }
     }
 
-    // Fetch app memories (universal - available to all agents)
+    // Fetch app memories for this agent
     let appMemories: EntityMemory[] = [];
-    if (appId) {
+    if (appId && context?.agentId) {
       try {
-        appMemories = await appMemoryService.getAppMemories(appId);
+        appMemories = await appMemoryService.getAppMemories(context.agentId, appId);
       } catch (error) {
         console.warn('[DesktopOpenApplicationTool] Failed to fetch app memories:', error);
       }

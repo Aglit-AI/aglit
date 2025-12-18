@@ -1,11 +1,7 @@
 import { ActiveSessionSnapshot } from '@aglit-ai/types';
 
 import { chatAPI } from '../../api/chat-api';
-import {
-  clearRemoteSessionToken,
-  getRemoteSessionId,
-  setRemoteSessionId,
-} from '../../config/api';
+import { clearRemoteSessionToken, getRemoteSessionId, setRemoteSessionId } from '../../config/api';
 import {
   decryptPayloadForSession,
   isEncryptedEnvelope,
@@ -404,6 +400,8 @@ class SSESubscriptionManager {
           this.updateSessions(event.sessions);
         } else if (event.type === 'history_refresh') {
           this.requestRecentHistoryRefresh();
+        } else if (event.type === 'session_event' && event.event) {
+          this.handleGlobalSessionEvent(event.sessionId, event.event);
         }
       } catch (error) {
         debugWarn('⚠️ [SSEManager] Failed to process Electron event:', error);
@@ -531,6 +529,8 @@ class SSESubscriptionManager {
                 this.updateSessions(event.sessions);
               } else if (event.type === 'history_refresh') {
                 this.requestRecentHistoryRefresh();
+              } else if (event.type === 'session_event' && event.event) {
+                this.handleGlobalSessionEvent(event.sessionId, event.event);
               }
             } catch (error) {
               debugWarn('⚠️ [SSEManager] Failed to parse SSE event:', error);
@@ -550,6 +550,47 @@ class SSESubscriptionManager {
     };
 
     void connectToStream();
+  }
+
+  /**
+   * Handle global session events broadcast via the active sessions stream.
+   * Events like session_stop, paused_action_created/resolved are sent here
+   * so the frontend can update state without waiting for the next full snapshot.
+   */
+  private handleGlobalSessionEvent(sessionId: string | undefined, event: any): void {
+    if (!sessionId || !event?.type) {
+      return;
+    }
+
+    const eventType = event.type as string;
+    debugLog(`📣 [SSEManager] Global session event: ${eventType} for session ${sessionId}`);
+
+    const session = this.sessions.get(sessionId);
+
+    if (eventType === 'session_stop' || eventType === 'session_finalized') {
+      // Session ended - mark as ended and remove from active sessions
+      if (session) {
+        session.status = 'ended';
+        session.messageStreamActive = false;
+        this.sessions.delete(sessionId);
+        this.recentlyEndedSessions.set(sessionId, Date.now());
+        debugLog(`🏁 [SSEManager] Session ${sessionId} ended via global event`);
+      }
+      // Notify with immediate=true to bypass debounce for stop events
+      this.notifyListeners(true);
+    } else if (eventType === 'paused_action_created') {
+      // Tool approval needed
+      if (session) {
+        session.hasPendingApproval = true;
+        this.notifyListeners();
+      }
+    } else if (eventType === 'paused_action_resolved') {
+      // Tool approval resolved
+      if (session) {
+        session.hasPendingApproval = false;
+        this.notifyListeners();
+      }
+    }
   }
 
   /**

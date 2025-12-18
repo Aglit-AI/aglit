@@ -5,10 +5,10 @@ import { TerminalService } from '../../../../core/terminal/terminal-automation-s
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
-    ensureTerminalSessionForFileOps,
-    formatFileSize,
-    normalizeInputPath,
-    resolveAbsoluteFilePath,
+  ensureTerminalSessionForFileOps,
+  formatFileSize,
+  normalizeInputPath,
+  resolveAbsoluteFilePath,
 } from '../file-tool-service';
 
 interface FileDeleteArgs {
@@ -30,12 +30,7 @@ export class FileDeleteTool {
   }
 
   get description(): string {
-    return `Delete a file from the filesystem.
-
-Usage:
-- Provide \`file_path\` as an absolute path or a path relative to the active terminal's working directory.
-- The file is permanently deleted.
-- If you need to target a specific terminal session for path resolution, include \`windowId\`.`;
+    return `Delete a file. Provide absolute or relative path.`;
   }
 
   get shortDescription(): string {

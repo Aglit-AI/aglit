@@ -282,9 +282,49 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       rows: 30, // Start with reasonable default, FitAddon will adjust
     });
 
-    // GPU-accelerated renderer
-    const webglAddon = new WebglAddon();
-    terminal.loadAddon(webglAddon);
+    // Avoid WebGL renderer for compact previews: WebGL canvases can intermittently disappear
+    // when embedded in complex compositing contexts (e.g., backdrop filters in the dock).
+    if (isCompact) {
+      try {
+        (terminal.options as any).rendererType = 'canvas';
+      } catch {
+        // Ignore if not supported by this xterm build
+      }
+    }
+
+    // GPU-accelerated renderer (full view only).
+    // In compact previews we intentionally stick to the canvas renderer for stability.
+    let webglAddon: WebglAddon | null = null;
+    let webglContextLossDisposable: { dispose: () => void } | null = null;
+    if (!isCompact) {
+      try {
+        webglAddon = new WebglAddon();
+        terminal.loadAddon(webglAddon);
+        // If the WebGL context is lost (can happen on resize/visibility changes), fall back to canvas.
+        webglContextLossDisposable = webglAddon.onContextLoss?.(() => {
+          console.warn('[TerminalStreamView] WebGL context lost; falling back to canvas renderer', {
+            streamId: resolvedStreamId,
+          });
+          try {
+            webglAddon?.dispose();
+            // If supported by xterm, explicitly switch renderer.
+            (terminal.options as any).rendererType = 'canvas';
+          } catch (error) {
+            console.warn('[TerminalStreamView] Failed to dispose WebGL addon after context loss', {
+              streamId: resolvedStreamId,
+              error,
+            });
+          }
+        }) as { dispose: () => void } | null;
+      } catch (error) {
+        console.warn('[TerminalStreamView] Failed to initialize WebGL addon; using canvas renderer', {
+          streamId: resolvedStreamId,
+          error,
+        });
+        webglAddon = null;
+        webglContextLossDisposable = null;
+      }
+    }
 
     // Load Unicode 11 addon for better support of box-drawing chars
     const unicode11Addon = new Unicode11Addon();
@@ -401,6 +441,8 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       }
       scrollDisposableRef.current?.dispose();
       scrollDisposableRef.current = null;
+      webglContextLossDisposable?.dispose();
+      webglContextLossDisposable = null;
       if (rafHandleRef.current) {
         window.cancelAnimationFrame(rafHandleRef.current);
         rafHandleRef.current = null;
@@ -411,6 +453,8 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       inputDisposableRef.current?.dispose();
       inputDisposableRef.current = null;
       terminalRef.current = null;
+      webglAddon?.dispose();
+      webglAddon = null;
       terminal.dispose();
     };
   }, [variant, resolvedStreamId, isCompact, syncHostSizeFromParent]);

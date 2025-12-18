@@ -18,37 +18,7 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return `Execute any available tool by name. This is the primary way to invoke tools like browser, terminal, desktop, file, and all other first-party tools.
-
-Usage:
-1. Use p1_system_list_tools to discover available tools (returns full schemas)
-2. Call this tool with toolName and parameters matching the tool's inputSchema
-
-Example - Navigate browser:
-{
-  "toolName": "p1_browser_navigate",
-  "parameters": {
-    "url": "https://example.com"
-  }
-}
-
-Example - Open terminal and run command:
-{
-  "toolName": "p1_terminal_open_terminal",
-  "parameters": {
-    "x_aglit_ai_tool_reason": "Open terminal to run script."
-  }
-}
-Then:
-{
-  "toolName": "p1_terminal_type",
-  "parameters": {
-    "text": "ls -la\\r"
-    "x_aglit_ai_tool_reason": "Listing files"
-  }
-}
-
-IMPORTANT: The toolName goes at the TOP level, NOT inside parameters.`;
+    return `Execute any tool by name. Pass toolName at top level with parameters object matching tool's inputSchema.`;
   }
 
   get shortDescription(): string {
@@ -238,7 +208,9 @@ IMPORTANT: The toolName goes at the TOP level, NOT inside parameters.`;
       // Return the verbatim response from the nested tool
       return result as CallToolResult;
     } catch (error: any) {
-      return this.createErrorResult(`Failed to execute tool: ${error.message || error}`, { windowId: 'system' });
+      return this.createErrorResult(`Failed to execute tool: ${error.message || error}`, {
+        windowId: 'system',
+      });
     }
   }
 }

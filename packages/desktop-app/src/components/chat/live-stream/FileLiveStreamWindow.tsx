@@ -11,7 +11,12 @@ import { CodePreview } from './CodePreview';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { FileStreamWindowProps, LiveStreamInteractionMode } from './live-stream-props';
-import { PREVIEW_HEADER_HEIGHT, PREVIEW_HEIGHT, PREVIEW_HEIGHT_SIDE } from './live-stream-props';
+import {
+  PREVIEW_HEADER_HEIGHT,
+  PREVIEW_HEIGHT,
+  PREVIEW_HEIGHT_SIDE,
+  PREVIEW_HEIGHT_SIDE_COMPACT,
+} from './live-stream-props';
 
 /** File type categories for rendering */
 type FileCategory = 'image' | 'video' | 'pdf' | 'code' | 'unknown';
@@ -463,12 +468,14 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   hideUserActionsFromAgent,
   startFrame,
   zIndex,
+  compact,
 }: FileLiveStreamWindowProps) {
   const { sessionId, agentId, appName, windowId, windowName, frames, annotations, status } = event;
 
   const isPreview = variant === 'preview';
   const isSidePlacement = placement === 'side' || placement === 'bottom';
-  const previewHeight = isSidePlacement ? PREVIEW_HEIGHT_SIDE : PREVIEW_HEIGHT;
+  const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
+  const previewHeight = isSidePlacement ? sideHeight : PREVIEW_HEIGHT;
   const previewBodyHeight = previewHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
 
   // Internal mode state - only used in full variant

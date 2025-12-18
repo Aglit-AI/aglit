@@ -63,15 +63,12 @@ p1_system_mark_todo_done:
       cancelledReason:
         type: string
         description: Reason for cancellation
-      reasonCannotBeDone:
-        type: string
-        description: Reason the task cannot be done (alternative to cancelledReason)
       notes:
         type: string
         description: Additional notes about completion
       windowId:
         type: string
-        description: Window ID from tool execution proof
+        description: "IMPORTANT: Window ID from the tool execution result._meta.windowId. This is REQUIRED for push notifications to include visual proof images. Without it, notifications will not show screenshots. Extract this from any tool result that captures visuals (desktop_view, screenshot, navigate, etc)."
     required: [todoId]
   outputSchema:
     type: object
@@ -132,7 +129,7 @@ p1_system_finalize_message:
     properties:
       finalMessage:
         type: string
-        description: Final message to display
+        description: "Final message to display. When visual proof exists (screenshots, images), include the image in the finalMessage using markdown format: ![description](session-assets://path/to/image.png). This makes it easier for the user to see the proof directly in the chat."
       summary:
         type: string
         description: Brief summary of what was accomplished
@@ -149,7 +146,23 @@ p1_system_finalize_message:
         description: List of follow-up questions
       bugs:
         type: array
-        description: Bug reports array
+        description: "Bug reports array. Use [] if no bugs. Each item MUST be an object, NOT a string."
+        items:
+          type: object
+          properties:
+            name:
+              type: string
+              description: Short bug title (e.g., "Tool execution timeout")
+            description:
+              type: string
+              description: Detailed explanation of the issue and observed impact
+            date:
+              type: string
+              description: ISO-8601 timestamp when the bug occurred
+            stacktrace:
+              type: string
+              description: Captured stacktrace or relevant log snippet from system logs
+          required: [name, description, date, stacktrace]
       memories:
         type: string
         description: Memory summary for future sessions
@@ -2113,10 +2126,13 @@ p1_system_list_app_memories:
   inputSchema:
     type: object
     properties:
+      agentId:
+        type: string
+        description: ID of the agent to list memories for
       appId:
         type: string
         description: Optional app bundle ID to filter by (returns all if omitted)
-    required: []
+    required: [agentId]
   outputSchema:
     type: object
     properties:
@@ -2137,10 +2153,13 @@ p1_system_get_app_memories:
   inputSchema:
     type: object
     properties:
+      agentId:
+        type: string
+        description: ID of the agent to get memories for
       appId:
         type: string
         description: Bundle ID of the application
-    required: [appId]
+    required: [agentId, appId]
   outputSchema:
     type: object
     properties:
@@ -2159,13 +2178,16 @@ p1_system_create_app_memory:
   inputSchema:
     type: object
     properties:
+      agentId:
+        type: string
+        description: ID of the agent to create memory for
       appId:
         type: string
         description: Bundle ID of the application
       content:
         type: string
         description: Memory content text
-    required: [appId, content]
+    required: [agentId, appId, content]
   outputSchema:
     type: object
     properties:
@@ -2182,6 +2204,9 @@ p1_system_update_app_memory:
   inputSchema:
     type: object
     properties:
+      agentId:
+        type: string
+        description: ID of the agent
       appId:
         type: string
         description: Bundle ID of the application
@@ -2191,7 +2216,7 @@ p1_system_update_app_memory:
       content:
         type: string
         description: New memory content
-    required: [appId, memoryId, content]
+    required: [agentId, appId, memoryId, content]
   outputSchema:
     type: object
     properties:
@@ -2208,13 +2233,16 @@ p1_system_delete_app_memory:
   inputSchema:
     type: object
     properties:
+      agentId:
+        type: string
+        description: ID of the agent
       appId:
         type: string
         description: Bundle ID of the application
       memoryId:
         type: string
         description: ID of the memory to delete
-    required: [appId, memoryId]
+    required: [agentId, appId, memoryId]
   outputSchema:
     type: object
     properties:
@@ -2228,10 +2256,13 @@ p1_system_list_website_memories:
   inputSchema:
     type: object
     properties:
+      agentId:
+        type: string
+        description: ID of the agent to list memories for
       domain:
         type: string
         description: Optional domain to filter by (returns all if omitted)
-    required: []
+    required: [agentId]
   outputSchema:
     type: object
     properties:
@@ -2252,10 +2283,13 @@ p1_system_get_website_memories:
   inputSchema:
     type: object
     properties:
+      agentId:
+        type: string
+        description: ID of the agent to get memories for
       domain:
         type: string
         description: Domain name (e.g., "github.com")
-    required: [domain]
+    required: [agentId, domain]
   outputSchema:
     type: object
     properties:
@@ -2274,13 +2308,16 @@ p1_system_create_website_memory:
   inputSchema:
     type: object
     properties:
+      agentId:
+        type: string
+        description: ID of the agent to create memory for
       domain:
         type: string
         description: Domain name (e.g., "github.com")
       content:
         type: string
         description: Memory content text
-    required: [domain, content]
+    required: [agentId, domain, content]
   outputSchema:
     type: object
     properties:
@@ -2297,6 +2334,9 @@ p1_system_update_website_memory:
   inputSchema:
     type: object
     properties:
+      agentId:
+        type: string
+        description: ID of the agent
       domain:
         type: string
         description: Domain name
@@ -2306,7 +2346,7 @@ p1_system_update_website_memory:
       content:
         type: string
         description: New memory content
-    required: [domain, memoryId, content]
+    required: [agentId, domain, memoryId, content]
   outputSchema:
     type: object
     properties:
@@ -2323,13 +2363,16 @@ p1_system_delete_website_memory:
   inputSchema:
     type: object
     properties:
+      agentId:
+        type: string
+        description: ID of the agent
       domain:
         type: string
         description: Domain name
       memoryId:
         type: string
         description: ID of the memory to delete
-    required: [domain, memoryId]
+    required: [agentId, domain, memoryId]
   outputSchema:
     type: object
     properties:

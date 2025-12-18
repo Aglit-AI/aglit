@@ -25,7 +25,7 @@ export class GetDisplaysTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Get information about all connected displays including resolution, bounds, and coordinate space. Useful for determining valid coordinates for click and screenshot operations.';
+    return 'Get connected displays with resolution and bounds. Use for coordinate validation.';
   }
 
   get shortDescription(): string {

@@ -1856,7 +1856,7 @@ export class DesktopService {
     );
 
     const timestamp = Date.now();
-    const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.webp`;
+    const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.png`;
     const hostPath = path.join(framesDir, filename);
     let windowInfoForMetadata: {
       title?: string;
@@ -1871,8 +1871,8 @@ export class DesktopService {
         params.captureTarget.displayId,
         hostPath,
         {
-          format: 'webp',
-          quality: 60,
+          format: 'png',
+          quality: 100,
         }
       );
     } else {
@@ -1883,8 +1883,8 @@ export class DesktopService {
       }
       windowInfoForMetadata = windowInfo;
       await this.desktopCapturerService.captureWindowScreenshot(windowInfo, hostPath, {
-        format: 'webp',
-        quality: 60,
+        format: 'png',
+        quality: 100,
         allowFocus: false,
       });
     }
@@ -1949,7 +1949,7 @@ export class DesktopService {
       }
     }
 
-    void this.cacheCaptureFrame(params.captureTarget, hostPath, metadataForPublish, 'webp');
+    void this.cacheCaptureFrame(params.captureTarget, hostPath, metadataForPublish, 'png');
 
     await this.publishDesktopFrame({
       agentId: params.agentId,

@@ -24,7 +24,7 @@ export class MoveCursorTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Move the mouse cursor to specific x,y coordinates without clicking. Works across all displays in the unified coordinate space. Use get_displays to see display bounds.';
+    return 'Move cursor to x,y coordinates without clicking. Use get_displays for bounds.';
   }
 
   get shortDescription(): string {

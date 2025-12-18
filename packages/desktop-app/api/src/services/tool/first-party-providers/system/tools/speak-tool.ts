@@ -27,8 +27,7 @@ export class SpeakTool extends BaseTool {
   }
 
   get description(): string {
-    const voices = Object.keys(AVAILABLE_VOICES).join(', ');
-    return `Convert text to speech and play it aloud using high-quality neural TTS (Piper). Supports multiple languages (English, Spanish, French, German), genders (male/female), and accents (US, GB, ES, FR, DE). Available voices: ${voices}. Useful for reading notifications, announcements, or providing audio feedback.`;
+    return `Text-to-speech via Piper TTS. Supports en/es/fr/de, male/female voices, US/GB/ES/FR/DE accents.`;
   }
 
   get shortDescription(): string {
@@ -116,7 +115,9 @@ export class SpeakTool extends BaseTool {
       }
 
       if (text.length > 5000) {
-        return this.createErrorResult('Text is too long (max 5000 characters)', { windowId: 'system' });
+        return this.createErrorResult('Text is too long (max 5000 characters)', {
+          windowId: 'system',
+        });
       }
 
       // Determine voice to use
@@ -155,7 +156,9 @@ export class SpeakTool extends BaseTool {
       }
     } catch (error: any) {
       console.error('❌ [SpeakTool] Error:', error);
-      return this.createErrorResult(error.message || 'Failed to generate speech', { windowId: 'system' });
+      return this.createErrorResult(error.message || 'Failed to generate speech', {
+        windowId: 'system',
+      });
     }
   }
 }

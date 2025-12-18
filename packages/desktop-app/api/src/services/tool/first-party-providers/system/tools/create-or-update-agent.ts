@@ -58,7 +58,7 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return `Create a new agent or update an existing one. If agentId is provided and exists, updates that agent. If cloneFrom is provided, creates a new agent based on the source agent's configuration with your overrides applied. Uses deep merge: nested objects are merged recursively, and setting a field to null explicitly removes it.`;
+    return `Create/update agent. Provide agentId to update, cloneFrom to clone. Deep merge: null removes fields.`;
   }
 
   get shortDescription(): string {
@@ -87,7 +87,8 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
         },
         cloneFrom: {
           type: 'string',
-          description: 'ID of an agent to clone from. The new agent will inherit all settings from this agent, with your overrides applied via deep merge.',
+          description:
+            'ID of an agent to clone from. The new agent will inherit all settings from this agent, with your overrides applied via deep merge.',
         },
         ...agentConfigSchema.properties,
       },
@@ -102,7 +103,10 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
       type: 'object' as const,
       properties: {
         success: { type: 'boolean', description: 'Whether the operation was successful' },
-        operation: { type: 'string', description: 'Operation performed: "created", "updated", or "cloned"' },
+        operation: {
+          type: 'string',
+          description: 'Operation performed: "created", "updated", or "cloned"',
+        },
         agentId: { type: 'string', description: 'ID of the agent' },
         config: { type: 'object', description: 'Full agent configuration' },
         changes: { type: 'array', description: 'Summary of changes made (for updates)' },
@@ -140,7 +144,9 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
         return await this.createAgent(configFields);
       }
     } catch (error) {
-      return this.createErrorResult(`Failed to create/update agent: ${error}`, { windowId: 'system' });
+      return this.createErrorResult(`Failed to create/update agent: ${error}`, {
+        windowId: 'system',
+      });
     }
   }
 
@@ -186,7 +192,10 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
     );
   }
 
-  private async updateAgent(agentId: string, updates: Record<string, any>): Promise<CallToolResult> {
+  private async updateAgent(
+    agentId: string,
+    updates: Record<string, any>
+  ): Promise<CallToolResult> {
     // Get existing agent
     const existingAgent = await this.agentManagementService!.getAgent(agentId);
     if (!existingAgent) {
@@ -208,7 +217,9 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
         }
       }
       if (invalidTools.length > 0) {
-        return this.createErrorResult(`Invalid tool IDs: ${invalidTools.join(', ')}`, { windowId: 'system' });
+        return this.createErrorResult(`Invalid tool IDs: ${invalidTools.join(', ')}`, {
+          windowId: 'system',
+        });
       }
     }
 
@@ -249,11 +260,16 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
     );
   }
 
-  private async cloneAgent(sourceAgentId: string, overrides: Record<string, any>): Promise<CallToolResult> {
+  private async cloneAgent(
+    sourceAgentId: string,
+    overrides: Record<string, any>
+  ): Promise<CallToolResult> {
     // Get the source agent
     const sourceAgent = await this.agentManagementService!.getAgent(sourceAgentId);
     if (!sourceAgent) {
-      return this.createErrorResult(`Source agent not found: ${sourceAgentId}`, { windowId: 'system' });
+      return this.createErrorResult(`Source agent not found: ${sourceAgentId}`, {
+        windowId: 'system',
+      });
     }
 
     this.logExecution('Cloning agent', {
@@ -266,11 +282,14 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
     const agentId = `custom-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
 
     // Deep merge source config with overrides
-    const clonedConfig = deepMergeWithNull({ ...sourceAgent }, {
-      ...overrides,
-      id: agentId,
-      name: overrides.name ?? `${sourceAgent.name} (Copy)`,
-    });
+    const clonedConfig = deepMergeWithNull(
+      { ...sourceAgent },
+      {
+        ...overrides,
+        id: agentId,
+        name: overrides.name ?? `${sourceAgent.name} (Copy)`,
+      }
+    );
 
     // Create the new agent
     const savedAgent = await this.agentManagementService!.createAgent(clonedConfig);

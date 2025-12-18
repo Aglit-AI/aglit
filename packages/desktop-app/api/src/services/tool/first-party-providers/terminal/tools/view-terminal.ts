@@ -1,6 +1,9 @@
 import { CallToolResult, DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 import type { DesktopAutomationTerminalProvider } from '../../../../core/terminal/desktop-automation-terminal-provider';
-import type { CommandHistoryEntry, TerminalSession } from '../../../../core/terminal/terminal-automation-service';
+import type {
+  CommandHistoryEntry,
+  TerminalSession,
+} from '../../../../core/terminal/terminal-automation-service';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import type { TerminalEvent } from '../terminal-events';
@@ -64,7 +67,7 @@ export class ViewTerminalTool {
   }
 
   get description(): string {
-    return 'View the current terminal output by session ID using the recorded headless stream. This is only for terminals that were opened via the open-terminal tool that result in pty instances. If trying to view apps like iterm ot terminal, use the desktop view app tool.';
+    return 'View terminal output for PTY sessions opened via open_terminal. For iTerm/Terminal apps, use p1_desktop_view.';
   }
 
   get shortDescription(): string {
@@ -668,7 +671,7 @@ Run another command or wait for more output before calling \`view_terminal\` aga
     const isTruncated = fullTerminalBuffer.length > maxChars;
 
     // Determine if a command is still running (no prompt returned yet)
-    const isProcessRunning = !!(session.activeCommandEntryId);
+    const isProcessRunning = !!session.activeCommandEntryId;
     const processStatus = isProcessRunning ? 'running' : 'idle';
 
     // Build structured response
@@ -697,11 +700,13 @@ Run another command or wait for more output before calling \`view_terminal\` aga
     // Add warning hint for alternate screen mode or running process
     let hint: string | null = null;
     if (isProcessRunning && !session.alternateScreenActive) {
-      hint = '⚠️ A command is still running (e.g., dev server, watcher). Do NOT send additional commands until it completes or you stop it with Ctrl+C.';
+      hint =
+        '⚠️ A command is still running (e.g., dev server, watcher). Do NOT send additional commands until it completes or you stop it with Ctrl+C.';
     } else if (session.alternateScreenActive) {
       const app = session.terminalTitle?.toLowerCase() || '';
       if (app.includes('vim') || app.includes('nvim')) {
-        hint = 'Terminal is in vim. Press Escape then type :q! to quit without saving, or :wq to save and quit.';
+        hint =
+          'Terminal is in vim. Press Escape then type :q! to quit without saving, or :wq to save and quit.';
       } else if (app.includes('emacs')) {
         hint = 'Terminal is in emacs. Press Ctrl+X then Ctrl+C to exit.';
       } else if (app.includes('nano')) {
@@ -711,7 +716,8 @@ Run another command or wait for more output before calling \`view_terminal\` aga
       } else if (app.includes('htop') || app.includes('top')) {
         hint = 'Terminal is in htop/top. Press q to exit.';
       } else {
-        hint = 'Terminal is in alternate screen mode (full-screen app). Common exits: q, :q, Ctrl+C, Ctrl+X, Escape.';
+        hint =
+          'Terminal is in alternate screen mode (full-screen app). Common exits: q, :q, Ctrl+C, Ctrl+X, Escape.';
       }
     }
 

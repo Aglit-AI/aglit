@@ -32,7 +32,7 @@ export class OpenTerminalTool {
   }
 
   get description(): string {
-    return 'Create a new terminal session with a dedicated windowId for command execution. Supports terminal app selection and profile-based security controls. Always capture the returned windowId and pass it to other terminal tools when you want multiple terminals in the same conversation.';
+    return 'Create a new terminal session. Returns windowId for use with other terminal tools.';
   }
 
   get shortDescription(): string {

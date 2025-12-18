@@ -5,12 +5,12 @@ import { TerminalService } from '../../../../core/terminal/terminal-automation-s
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
-    createTextAssetEventMetadata,
-    ensureParentDirectoryExists,
-    ensureTerminalSessionForFileOps,
-    inferTextFormatFromPath,
-    normalizeInputPath,
-    resolveAbsoluteFilePath,
+  createTextAssetEventMetadata,
+  ensureParentDirectoryExists,
+  ensureTerminalSessionForFileOps,
+  inferTextFormatFromPath,
+  normalizeInputPath,
+  resolveAbsoluteFilePath,
 } from '../file-tool-service';
 
 interface FileWriteArgs {
@@ -33,13 +33,7 @@ export class FileWriteTool {
   }
 
   get description(): string {
-    return `Create a new file with the provided content. Errors if file already exists.
-
-Usage:
-- Provide \`file_path\` as an absolute path or a path relative to the active terminal's working directory.
-- Pass the full file body via \`content\`. The file is created atomically using UTF-8 encoding.
-- If the file already exists, use \`p1_file_update\` to modify it or \`p1_file_delete\` to remove it first.
-- If you need to target a specific terminal session for path resolution, include \`windowId\`.`;
+    return `Create new file with content (UTF-8). Errors if file exists - use update or delete first.`;
   }
 
   get shortDescription(): string {

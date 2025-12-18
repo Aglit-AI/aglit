@@ -22,20 +22,7 @@ export class MarkTodoDoneTool extends BaseTool {
   }
 
   get description(): string {
-    return `Mark a todo item as completed with proof, or as cancelled with a reason.
-
-To mark as COMPLETED, provide proofViaTool with a reference to a tool execution that proves the task was done. The tool execution contains any frames/screenshots captured during execution.
-
-IMPORTANT: For todos that require visual proof, you MUST use the p1_file_image_analyze tool on the image before you can mark a task as complete to get bounding boxes and the p1_file_annotate tool to draw the boxes on the image. For text files, you should use the p1_file_annotate to highlight the lines that are proof.
-
-To mark as CANCELLED, provide cancelledType and cancelledReason. Types:
-- "not_possible": Task cannot be done (missing permissions, external blocker, etc.)
-- "no_longer_needed": Task is obsolete or superseded
-- "blocked": Blocked by another task or dependency
-- "error": Failed due to an error
-- "other": Other reason
-
-All todos must be resolved before the session can be finalized.`;
+    return `Mark todo as completed (with proofViaTool reference) or cancelled (with cancelledType: not_possible|no_longer_needed|blocked|error|other). Use p1_file_annotate for visual proof.`;
   }
 
   get shortDescription(): string {
@@ -81,7 +68,7 @@ All todos must be resolved before the session can be finalized.`;
         windowId: {
           type: 'string',
           description:
-            'Window ID from the tool execution result._meta.windowId. Required for proof to display the associated live stream. Extract this from the tool result that proves completion.',
+            'IMPORTANT: Window ID from the tool execution result._meta.windowId. This is REQUIRED for push notifications to include visual proof images. Without it, notifications will not show screenshots. Extract this from any tool result that captures visuals (desktop_view, screenshot, navigate, etc).',
         },
         cancelledType: {
           type: 'string',
@@ -115,7 +102,9 @@ All todos must be resolved before the session can be finalized.`;
     const sessionId = context?.sessionId;
 
     if (!agentId || !sessionId) {
-      return this.createErrorResult('Missing agentId or sessionId in context', { windowId: 'system' });
+      return this.createErrorResult('Missing agentId or sessionId in context', {
+        windowId: 'system',
+      });
     }
 
     const todoId = args.todoId;
@@ -143,12 +132,16 @@ All todos must be resolved before the session can be finalized.`;
     }
 
     if (actionCount > 1) {
-      return this.createErrorResult('Provide only ONE of: proofViaTool or cancelledType', { windowId: 'system' });
+      return this.createErrorResult('Provide only ONE of: proofViaTool or cancelledType', {
+        windowId: 'system',
+      });
     }
 
     // Validate cancellation reason is provided when cancelling
     if (hasCancellation && (!cancelledReason || cancelledReason.trim().length === 0)) {
-      return this.createErrorResult('cancelledReason is required when cancelledType is provided', { windowId: 'system' });
+      return this.createErrorResult('cancelledReason is required when cancelledType is provided', {
+        windowId: 'system',
+      });
     }
 
     try {
@@ -168,9 +161,15 @@ All todos must be resolved before the session can be finalized.`;
 
       // Handle cancellation case
       if (hasCancellation) {
-        const validTypes = ['not_possible', 'no_longer_needed', 'blocked', 'error', 'other'] as const;
-        const typedCancelledType = validTypes.includes(cancelledType as typeof validTypes[number])
-          ? (cancelledType as typeof validTypes[number])
+        const validTypes = [
+          'not_possible',
+          'no_longer_needed',
+          'blocked',
+          'error',
+          'other',
+        ] as const;
+        const typedCancelledType = validTypes.includes(cancelledType as (typeof validTypes)[number])
+          ? (cancelledType as (typeof validTypes)[number])
           : 'other';
 
         const updatedItem = await this.todoService.markCancelled(
@@ -183,7 +182,9 @@ All todos must be resolved before the session can be finalized.`;
         );
 
         if (!updatedItem) {
-          return this.createErrorResult(`Failed to update todo '${todoId}'`, { windowId: 'system' });
+          return this.createErrorResult(`Failed to update todo '${todoId}'`, {
+            windowId: 'system',
+          });
         }
 
         const typeLabel = {
@@ -214,7 +215,9 @@ All todos must be resolved before the session can be finalized.`;
       const description = proofViaTool!.description as string | undefined;
 
       if (!id || !toolName) {
-        return this.createErrorResult('proofViaTool requires id and toolName', { windowId: 'system' });
+        return this.createErrorResult('proofViaTool requires id and toolName', {
+          windowId: 'system',
+        });
       }
 
       const proof: SessionTodoProof = {
@@ -258,7 +261,9 @@ All todos must be resolved before the session can be finalized.`;
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Failed to mark todo as done: ${errorMessage}`, { windowId: 'system' });
+      return this.createErrorResult(`Failed to mark todo as done: ${errorMessage}`, {
+        windowId: 'system',
+      });
     }
   }
 }

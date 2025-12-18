@@ -1,20 +1,27 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
-import { RemoteSessionSummary, RemoteTwoFactorChallenge, UpdateUserSettingsRequest } from '@aglit-ai/types';
+import {
+  RemoteSessionSummary,
+  RemoteTwoFactorChallenge,
+  UpdateUserSettingsRequest,
+} from '@aglit-ai/types';
 import { Copy } from 'lucide-react';
 
 // Load debug tools
 import analyticsService from './analytics';
+import { typedApi } from './api/typed-api';
 import { ConfirmDialog, Dialog } from './components/Dialog';
 import { ErrorToastContainer } from './components/ErrorToast';
 import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
-import { ProviderSetupDialog, VisionProviderSetupDialog } from './components/setup/ProviderSetupDialog';
 import { GeminiAutoSetupDialog } from './components/setup/GeminiAutoSetupDialog';
+import {
+  ProviderSetupDialog,
+  VisionProviderSetupDialog,
+} from './components/setup/ProviderSetupDialog';
 import { getApiBaseUrl } from './config/api';
 import api from './hooks/api';
-import { typedApi } from './api/typed-api';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
@@ -26,19 +33,18 @@ import { AgentsPage } from './pages/agent/AgentsPage';
 import { AppsPage } from './pages/apps/AppsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
-import { MemoriesPage } from './pages/memories/MemoriesPage';
 import { SecuritySessionsPage } from './pages/security/SecuritySessionsPage';
 import { TasksPage } from './pages/task/TasksPage';
 import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/ToolsCategoryPage';
 import { View, usePageStore } from './stores/pageStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import './utils/debugHelpers';
-import { type SetupStepKey, fetchProviderSetupStatus } from './utils/setupChecks';
 import {
   getDefaultModelForProvider,
   getDefaultVisionModelForProvider,
   providerSupportsVision,
 } from './utils/providerSettings';
+import { type SetupStepKey, fetchProviderSetupStatus } from './utils/setupChecks';
 
 const resolveSkipSetupFlag = (): boolean => {
   if (
@@ -376,7 +382,8 @@ export default function App() {
             !providerStatus.providerConfigured || !providerStatus.providerAuthenticated;
           const needsVisionProvider =
             providerSupportsVision(chatProvider) &&
-            (!providerStatus.visionProviderConfigured || !providerStatus.visionProviderAuthenticated);
+            (!providerStatus.visionProviderConfigured ||
+              !providerStatus.visionProviderAuthenticated);
 
           if (needsChatProvider || needsVisionProvider) {
             setShowProviderSetupDialog(false);
@@ -954,11 +961,6 @@ export default function App() {
                         <TasksPage />
                       </div>
                     )}
-                    {currentView === 'memories' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <MemoriesPage />
-                      </div>
-                    )}
                     {currentView === 'tools-builtin' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <BuiltInToolsPage />
@@ -1122,11 +1124,16 @@ export default function App() {
         >
           <div className="space-y-4">
             <p className="text-sm text-blue-100/80 leading-relaxed">
-              In Chrome, go to <span className="font-semibold text-blue-50">View → Developer</span> and click{' '}
-              <span className="font-semibold text-blue-50">"Allow JavaScript from Apple Events"</span> to enable it (checkmark should appear).
+              In Chrome, go to <span className="font-semibold text-blue-50">View → Developer</span>{' '}
+              and click{' '}
+              <span className="font-semibold text-blue-50">
+                "Allow JavaScript from Apple Events"
+              </span>{' '}
+              to enable it (checkmark should appear).
             </p>
             <p className="text-sm text-blue-100/80 leading-relaxed">
-              Press <span className="font-semibold text-blue-50">"Setup"</span> below to open Chrome and find this menu.
+              Press <span className="font-semibold text-blue-50">"Setup"</span> below to open Chrome
+              and find this menu.
             </p>
             <div className="rounded-lg overflow-hidden border border-blue-400/20">
               <img

@@ -9,7 +9,12 @@ import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindo
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import { TerminalStreamView } from './TerminalStreamView';
 import type { LiveStreamInteractionMode, TerminalStreamWindowProps } from './live-stream-props';
-import { PREVIEW_HEADER_HEIGHT, PREVIEW_HEIGHT, PREVIEW_HEIGHT_SIDE } from './live-stream-props';
+import {
+  PREVIEW_HEADER_HEIGHT,
+  PREVIEW_HEIGHT,
+  PREVIEW_HEIGHT_SIDE,
+  PREVIEW_HEIGHT_SIDE_COMPACT,
+} from './live-stream-props';
 import { useTerminalStream } from './useTerminalStream';
 
 /**
@@ -160,6 +165,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   startFrame,
   zIndex,
   fitPreviewToContent = false,
+  compact,
 }: TerminalLiveStreamWindowProps) {
   const {
     streamId,
@@ -175,7 +181,8 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
 
   const isPreview = variant === 'preview';
   const isSidePlacement = placement === 'side' || placement === 'bottom';
-  const previewHeight = isSidePlacement ? PREVIEW_HEIGHT_SIDE : PREVIEW_HEIGHT;
+  const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
+  const previewHeight = isSidePlacement ? sideHeight : PREVIEW_HEIGHT;
   const previewBodyHeight = previewHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
 
   // Internal mode state - only used in full variant

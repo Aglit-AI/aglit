@@ -564,7 +564,17 @@ export class LiveStreamControllerService implements LiveStreamController {
         ) ?? normalizeManagedStreamType(finalEvent.type as LiveStreamType | string | undefined);
 
       if (streamType === 'terminal') {
-        await this.persistTerminalBacklogContinuously(agentId, sessionId, finalEvent.streamId);
+        // Only persist backlog if the event doesn't already have terminal frames.
+        // publishTerminalEvent already writes the asset file and includes frames;
+        // calling persistTerminalBacklogContinuously again would create duplicate
+        // frame files with slightly different timestamps, causing the UI to show
+        // the terminal prompt/content twice.
+        const hasTerminalFrames =
+          Array.isArray(finalEvent.frames) &&
+          finalEvent.frames.some(f => f.type === 'terminal' && f.path);
+        if (!hasTerminalFrames) {
+          await this.persistTerminalBacklogContinuously(agentId, sessionId, finalEvent.streamId);
+        }
         this.ensureSessionStateManifest(agentId, sessionId);
       }
     }
@@ -603,9 +613,13 @@ export class LiveStreamControllerService implements LiveStreamController {
         };
         const fallbackEmitted = emitEventToSession(sessionId, fallbackPayload);
         if (fallbackEmitted) {
-          console.log(`[LiveStreamControllerService] Fallback terminal broadcast succeeded for sessionId=${sessionId}`);
+          console.log(
+            `[LiveStreamControllerService] Fallback terminal broadcast succeeded for sessionId=${sessionId}`
+          );
         } else {
-          console.log(`[LiveStreamControllerService] Fallback terminal broadcast failed - no active connection for sessionId=${sessionId}`);
+          console.log(
+            `[LiveStreamControllerService] Fallback terminal broadcast failed - no active connection for sessionId=${sessionId}`
+          );
         }
       }
 
@@ -625,7 +639,11 @@ export class LiveStreamControllerService implements LiveStreamController {
             streamId: session.streamId,
             subscriberCount: entry?.subscribers?.size ?? 0,
             hasWriteEvent: !!entry?.writeEvent,
-            willBroadcast: hasSubscribers ? 'subscribers' : entry?.writeEvent ? 'writeEvent' : 'none',
+            willBroadcast: hasSubscribers
+              ? 'subscribers'
+              : entry?.writeEvent
+                ? 'writeEvent'
+                : 'none',
           });
         }
 
@@ -1858,13 +1876,7 @@ export class LiveStreamControllerService implements LiveStreamController {
   private async performFullSessionFinalization(
     options: FinalizeSessionBeforeCancelOptions & { agentId: string }
   ): Promise<void> {
-    const {
-      sessionId,
-      agentId,
-      desktopService,
-      desktopCapturerService,
-      terminalService,
-    } = options;
+    const { sessionId, agentId, desktopService, desktopCapturerService, terminalService } = options;
 
     // Skip if already finalized
     if (this.finalizedSessions.has(sessionId) || this.backgroundFinalizationJobs.has(sessionId)) {

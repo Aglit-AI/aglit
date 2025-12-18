@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
-import type { LiveStream } from '@aglit-ai/types';
+import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import {
   AgentConfig,
   Provider,
@@ -40,6 +40,7 @@ import {
   isEd25519Supported,
   storeKeyPair,
 } from '../utils/requestSigning';
+import { buildSessionAssetUrl } from '../utils/sessionAssetUtils';
 
 // Use LiveStream directly - unified type with required identity fields
 type PersistedStreamSnapshot = LiveStream;
@@ -309,6 +310,7 @@ export function RemoteChatPage() {
   const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
     null
   );
+  const [isLoadingSession, setIsLoadingSession] = useState(false);
   // Track whether signing key restoration from React Native is complete
   // This prevents session validation from racing ahead before keys are available
   const [signingKeysRestored, setSigningKeysRestored] = useState(() => {
@@ -591,11 +593,21 @@ export function RemoteChatPage() {
             ? `${remoteChatAuthPath}${remoteChatAuthPath.includes('?') ? '&' : '?'}resetChallenge=1`
             : remoteChatAuthPath;
 
-        const response = await fetch(authUrl, {
-          method: 'GET',
-          credentials: 'include',
-          headers,
-        });
+        // Add timeout to prevent hanging on network issues
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+        let response: Response;
+        try {
+          response = await fetch(authUrl, {
+            method: 'GET',
+            credentials: 'include',
+            headers,
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timeoutId);
+        }
 
         let payload: any = null;
         try {
@@ -751,16 +763,34 @@ export function RemoteChatPage() {
         setShowLoginDialog(true);
       } catch (validationError) {
         console.error('Failed to validate remote chat session:', validationError);
-        setIsAuthenticated(false);
-        setRequiresTwoFactor(false);
-        setShowLoginDialog(true);
+        const isTimeout = validationError instanceof Error && validationError.name === 'AbortError';
+        const isNetworkError =
+          isTimeout ||
+          (validationError instanceof TypeError && /fetch|network/i.test(validationError.message));
+
+        // On network error while on 2FA screen, stay on 2FA and show error + schedule retry
+        if (isNetworkError && requiresTwoFactor) {
+          console.log('[RemoteChat] Network error on 2FA screen, will auto-retry in 5s');
+          setTwoFactorError(
+            isTimeout ? 'Connection timed out. Retrying...' : 'Connection lost. Retrying...'
+          );
+          // Auto-retry after 5 seconds
+          setTimeout(() => {
+            void runSessionValidation({ silent: true });
+          }, 5000);
+        } else {
+          // Default behavior: show login dialog
+          setIsAuthenticated(false);
+          setRequiresTwoFactor(false);
+          setShowLoginDialog(true);
+        }
       } finally {
         if (!options?.silent) {
           setIsInitializing(false);
         }
       }
     },
-    [remoteChatAuthPath, twoFactorDeviceLabel]
+    [remoteChatAuthPath, requiresTwoFactor, twoFactorDeviceLabel]
   );
 
   useEffect(() => {
@@ -806,7 +836,8 @@ export function RemoteChatPage() {
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         // Re-validate session and refresh data when page becomes visible again
-        if (isAuthenticated && !isInitializing) {
+        // Also retry if stuck on 2FA screen (requiresTwoFactor=true) to recover from transient errors
+        if ((isAuthenticated || requiresTwoFactor) && !isInitializing) {
           console.log('[RemoteChatPage] Page became visible, refreshing session state');
           void runSessionValidation({ silent: true });
         }
@@ -818,7 +849,7 @@ export function RemoteChatPage() {
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [isAuthenticated, isInitializing, runSessionValidation]);
+  }, [isAuthenticated, isInitializing, requiresTwoFactor, runSessionValidation]);
 
   const handleTwoFactorCodeChange = useCallback((value: string) => {
     const digits = value.replace(/\D/g, '').slice(0, TWO_FACTOR_CODE_LENGTH);
@@ -940,12 +971,22 @@ export function RemoteChatPage() {
           encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
         };
 
-        const response = await fetch(remoteChatAuthPath, {
-          method: 'POST',
-          credentials: 'include',
-          headers,
-          body: JSON.stringify(requestBody),
-        });
+        // Add timeout to prevent hanging on network issues
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+        let response: Response;
+        try {
+          response = await fetch(remoteChatAuthPath, {
+            method: 'POST',
+            credentials: 'include',
+            headers,
+            body: JSON.stringify(requestBody),
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timeoutId);
+        }
 
         let payload: any = null;
         try {
@@ -1071,7 +1112,12 @@ export function RemoteChatPage() {
         }
       } catch (error) {
         console.error('Failed to verify two-factor code:', error);
-        setTwoFactorError('Unable to verify the code. Check your connection and try again.');
+        const isTimeout = error instanceof Error && error.name === 'AbortError';
+        setTwoFactorError(
+          isTimeout
+            ? 'Request timed out. Check your connection and try again.'
+            : 'Unable to verify the code. Check your connection and try again.'
+        );
       } finally {
         setVerifyingTwoFactor(false);
       }
@@ -1375,6 +1421,7 @@ export function RemoteChatPage() {
   useEffect(() => {
     if (!sessionIdParam || !agentId) {
       setInitialSessionSnapshot(null);
+      setIsLoadingSession(false);
       return;
     }
     if (!isAuthenticated) {
@@ -1382,6 +1429,8 @@ export function RemoteChatPage() {
     }
 
     let cancelled = false;
+    setIsLoadingSession(true);
+
     const fetchConversation = async () => {
       try {
         // Use the unified ChatAPI which handles signing headers automatically
@@ -1396,15 +1445,19 @@ export function RemoteChatPage() {
         const conversation = (result as any)?.conversation as SessionConversation | undefined;
         if (conversation) {
           setInitialSessionSnapshot(conversation);
-          return;
+        } else {
+          setInitialSessionSnapshot(null);
         }
-        setInitialSessionSnapshot(null);
       } catch (error) {
         if (cancelled) {
           return;
         }
         console.warn('[RemoteChatPage] Failed to preload session conversation:', error);
         setInitialSessionSnapshot(null);
+      } finally {
+        if (!cancelled) {
+          setIsLoadingSession(false);
+        }
       }
     };
 
@@ -1414,46 +1467,6 @@ export function RemoteChatPage() {
       cancelled = true;
     };
   }, [sessionIdParam, agentId, isAuthenticated]);
-
-  useEffect(() => {
-    const bridge = (window as any).ReactNativeWebView;
-    if (!bridge || !activeSessions) {
-      return;
-    }
-
-    const previousStatuses = sessionStatusRef.current;
-    const nextStatuses: Record<string, string | undefined> = {};
-
-    Object.entries(activeSessions).forEach(([sessionId, session]) => {
-      const currentStatus = session?.status;
-      const previousStatus = previousStatuses[sessionId];
-      nextStatuses[sessionId] = currentStatus;
-
-      if (currentStatus !== 'ended' || previousStatus === 'ended') {
-        return;
-      }
-
-      const message = {
-        type: 'publicChatSessionStatus',
-        payload: {
-          sessionId,
-          status: currentStatus,
-          agentId: session?.agentId ?? null,
-          agentName: session?.agentName ?? null,
-          title: session?.title ?? null,
-          completedAt: new Date().toISOString(),
-        },
-      };
-
-      try {
-        bridge.postMessage(JSON.stringify(message));
-      } catch (error) {
-        console.error('Failed to post session status message to ReactNative WebView bridge', error);
-      }
-    });
-
-    sessionStatusRef.current = nextStatuses;
-  }, [activeSessions]);
 
   // Load agent info from API if not injected (fallback)
   useEffect(() => {
@@ -1524,7 +1537,7 @@ export function RemoteChatPage() {
   }, [isAuthenticated, agent, hasInjectedAgent]);
 
   // Get live streams for the current session (subscribe directly to the store)
-  const [_liveStreamMap, setLiveStreamMap] = useState<Record<string, LiveStream> | null>(() => {
+  const [liveStreamMap, setLiveStreamMap] = useState<Record<string, LiveStream> | null>(() => {
     if (!sessionIdParam) {
       return null;
     }
@@ -1551,6 +1564,86 @@ export function RemoteChatPage() {
     setShowLoginDialog(false);
     setIsAuthenticated(true);
   };
+
+  const getLatestVisualFrameUrl = useCallback(
+    (targetSessionId: string | null | undefined): string | null => {
+      if (!targetSessionId || targetSessionId !== sessionIdParam) {
+        return null;
+      }
+      if (!liveStreamMap) {
+        return null;
+      }
+
+      const frames = Object.values(liveStreamMap)
+        .flatMap(stream => stream?.frames ?? [])
+        .filter(
+          (frame): frame is VisualFrame =>
+            Boolean(frame) &&
+            typeof frame === 'object' &&
+            (frame as { type?: string }).type === 'visual' &&
+            typeof (frame as { path?: string }).path === 'string'
+        );
+
+      if (frames.length === 0) {
+        return null;
+      }
+
+      frames.sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0));
+      const normalizedPath = buildSessionAssetUrl(frames[0].path);
+      if (!normalizedPath) {
+        return null;
+      }
+      try {
+        return new URL(normalizedPath, window.location.origin).toString();
+      } catch {
+        return normalizedPath;
+      }
+    },
+    [liveStreamMap, sessionIdParam]
+  );
+
+  useEffect(() => {
+    const bridge = (window as any).ReactNativeWebView;
+    if (!bridge || !activeSessions) {
+      return;
+    }
+
+    const previousStatuses = sessionStatusRef.current;
+    const nextStatuses: Record<string, string | undefined> = {};
+
+    Object.entries(activeSessions).forEach(([sessionId, session]) => {
+      const currentStatus = session?.status;
+      const previousStatus = previousStatuses[sessionId];
+      nextStatuses[sessionId] = currentStatus;
+
+      if (currentStatus !== 'ended' || previousStatus === 'ended') {
+        return;
+      }
+
+      const thumbnailUrl = getLatestVisualFrameUrl(sessionId);
+
+      const message = {
+        type: 'publicChatSessionStatus',
+        payload: {
+          sessionId,
+          status: currentStatus,
+          agentId: session?.agentId ?? null,
+          agentName: session?.agentName ?? null,
+          title: session?.title ?? null,
+          completedAt: new Date().toISOString(),
+          thumbnailUrl,
+        },
+      };
+
+      try {
+        bridge.postMessage(JSON.stringify(message));
+      } catch (error) {
+        console.error('Failed to post session status message to ReactNative WebView bridge', error);
+      }
+    });
+
+    sessionStatusRef.current = nextStatuses;
+  }, [activeSessions, getLatestVisualFrameUrl]);
 
   if (requiresTwoFactor) {
     const challenge = twoFactorChallenge;
@@ -1703,13 +1796,23 @@ export function RemoteChatPage() {
   const hasMainContent = isAuthenticated && agent && agentId;
   const showBackground = !isEmbedded || hasMainContent;
 
+  // Show loading screen while fetching an existing session
+  const showSessionLoading = isLoadingSession && sessionIdParam && hasMainContent;
+
   return (
     <div
       className={`remote-chat-page safe-area-container flex min-h-screen w-full flex-col ${showBackground ? 'bg-slate-950' : 'bg-transparent'}`}
     >
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
 
-      {hasMainContent ? (
+      {showSessionLoading ? (
+        <div className="flex flex-1 items-center justify-center">
+          <div className="flex flex-col items-center gap-3">
+            <Loader2 className="h-8 w-8 animate-spin text-blue-400" />
+            <p className="text-sm text-slate-400">Loading conversation...</p>
+          </div>
+        </div>
+      ) : hasMainContent ? (
         <main className="flex flex-1 min-h-0 max-h-full flex-col overflow-hidden">
           <ChatDialog
             isOpen={true}

@@ -69,11 +69,7 @@ export class ListToolNamesTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return `Discover available tools with full schemas, optionally filtered by provider.
-
-Use the \`provider\` parameter to filter tools by type. Call this to find additional tools you may need to complete a task.
-
-Returns complete tool information including inputSchema so you can immediately call p1_system_execute_tool with the correct parameters.`;
+    return `List available tools with schemas. Filter by provider. Returns inputSchema for calling execute_tool.`;
   }
 
   get shortDescription(): string {
@@ -103,7 +99,9 @@ Returns complete tool information including inputSchema so you can immediately c
         provider: {
           type: 'string',
           enum: Object.keys(PROVIDER_DEFINITIONS),
-          description: `Filter by provider. Available providers:\n${Object.entries(PROVIDER_DEFINITIONS)
+          description: `Filter by provider. Available providers:\n${Object.entries(
+            PROVIDER_DEFINITIONS
+          )
             .map(([key, val]) => `• ${key}: ${val.description}`)
             .join('\n')}`,
         },

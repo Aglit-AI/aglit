@@ -1,7 +1,9 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, singleton } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
+import { DesktopService } from '../../../../core/desktop-automation-service';
+import { getWindowById } from '../../../../core/window/jxa-window-management-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
 
@@ -24,7 +26,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'This is the recommended way to explore a browser. Prefer this tool over the terminal read file tool to parse screenshots. Execute JavaScript code in the browser context to inspect page state, find element coordinates, or extract data. Returns console output and return values.\n\nCommon use cases:\n1. Find element coordinates for clicking: document.querySelector("button").getBoundingClientRect() returns {x, y, width, height}\n2. Extract page data: document.querySelectorAll(".item").map(el => ({text: el.textContent, href: el.href}))\n3. Check page state: window.location.href, document.title, etc.\n4. Find data in page variables: window.dataLayer, window.__INITIAL_STATE__, etc.\n\nNOTE: Some websites block automated JavaScript execution. If you encounter "You can\'t perform that action" errors, the site is blocking automation - use click and type tools with coordinates from screenshots instead.\n\nIMPORTANT: For data extraction, prefer extracting network requests from Playwright trace ZIPs over scraping HTML. Use terminal commands to extract from `trace-*.zip` files in the capture directory - they contain raw API responses that are more reliable. Use JavaScript when:\n- Finding element coordinates for clicking/typing\n- Data is embedded in the page HTML/JS (not from API)\n- No trace ZIP files available';
+    return 'Execute JavaScript in browser to inspect page state, find element coordinates (getBoundingClientRect), or extract data. Returns console output and return values. Some sites block automation - use click/type with coordinates instead.';
   }
 
   get shortDescription(): string {
@@ -49,8 +51,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       properties: {
         windowId: {
           type: 'string',
-          description:
-            'Required identifier for the browser instance to run javascript on.',
+          description: 'Required identifier for the browser instance to run javascript on.',
         },
         reason: {
           type: 'string',
@@ -80,12 +81,58 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     }
   }
 
+  /**
+   * Trigger a live stream frame capture after JavaScript execution.
+   * This ensures the UI shows the updated state after the action.
+   */
+  private triggerLiveStreamFrameCapture(
+    windowId: string,
+    agentId: string,
+    sessionId?: string
+  ): void {
+    if (!sessionId) {
+      return;
+    }
+
+    // Fire-and-forget frame capture - run in background
+    (async () => {
+      try {
+        // Look up window info to get appId
+        const windowInfo = await getWindowById(windowId);
+        if (!windowInfo?.appId) {
+          console.log(
+            `[ExecuteJavaScript] Skipping frame capture - could not resolve appId for windowId ${windowId}`
+          );
+          return;
+        }
+
+        const desktopService = container.resolve(DesktopService);
+        const streamId = windowId;
+
+        await desktopService.captureAppFrame({
+          agentId,
+          sessionId,
+          streamId,
+          appId: windowInfo.appId,
+          windowId,
+        });
+
+        console.log(
+          `✅ [ExecuteJavaScript] Live stream frame captured after action (windowId: ${windowId})`
+        );
+      } catch (error) {
+        console.warn(`⚠️ [ExecuteJavaScript] Failed to capture live stream frame:`, error);
+      }
+    })();
+  }
+
   protected async executeWithBrowser(
     args: any,
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
     const windowId = this.getBrowserId(args, context);
     const agentId = this.resolveAgentId(args, context);
+    const sessionId = context?.sessionId;
     const code = args.code;
     const startTime = Date.now();
 
@@ -99,6 +146,9 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     const executionTime = Date.now() - startTime;
 
     if (!jsResult.success) {
+      // Trigger frame capture even on error - the page state may have changed
+      this.triggerLiveStreamFrameCapture(windowId, agentId, sessionId);
+
       const result: CallToolResult = {
         content: [
           {
@@ -157,6 +207,9 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       const truncated = responseText.slice(0, MAX_RESPONSE_LENGTH);
       responseText = `${truncated}\n... [Output truncated due to size.]`;
     }
+
+    // Trigger frame capture after successful JavaScript execution
+    this.triggerLiveStreamFrameCapture(windowId, agentId, sessionId);
 
     const result: CallToolResult = {
       content: [

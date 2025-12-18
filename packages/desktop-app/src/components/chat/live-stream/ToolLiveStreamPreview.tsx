@@ -7,6 +7,17 @@ import { TerminalStreamView } from './TerminalStreamView';
 
 export type ClickOverlay = { xPercent: number; yPercent: number };
 
+const hasVisibleTerminalText = (value: string): boolean => {
+  if (!value) return false;
+  // Strip ANSI CSI sequences, OSC sequences, and low ASCII control characters.
+  // This helps detect frames that "exist" but render blank (e.g., clear-screen only).
+  const withoutOsc = value.replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, '');
+  const withoutCsi = withoutOsc.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '');
+  const withoutEsc = withoutCsi.replace(/\u001b[@-Z\\-_]/g, '');
+  const withoutControls = withoutEsc.replace(/[\u0000-\u001f\u007f]/g, '');
+  return withoutControls.trim().length > 0;
+};
+
 interface ToolLiveStreamPreviewProps {
   title?: string;
   frameSrc?: string | null;
@@ -44,6 +55,19 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   resolveStreamById,
   resolveAssetUrl,
 }: ToolLiveStreamPreviewProps) {
+  // Reset cached preview state when switching streams.
+  // In public chat, stream hydration can temporarily return null/empty frames between updates;
+  // we keep the last stable frame to avoid flicker/blanking.
+  const [stableTerminalFramePath, setStableTerminalFramePath] = useState<string | null>(null);
+  const [stableVisualFrameSrc, setStableVisualFrameSrc] = useState<string | null>(null);
+
+  useEffect(() => {
+    setStableTerminalFramePath(null);
+    setStableVisualFrameSrc(null);
+    setTerminalContent(null);
+    setTerminalLoading(false);
+  }, [streamId]);
+
   // Try to resolve frame from stream if frameSrc not provided
   const resolvedFrame = useMemo(() => {
     if (frameSrc) return { type: 'visual' as const, src: frameSrc, terminalPath: null };
@@ -84,40 +108,84 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   const effectiveFrameSrc = resolvedFrame?.type === 'visual' ? resolvedFrame.src : null;
   const terminalFramePath = resolvedFrame?.type === 'terminal' ? resolvedFrame.terminalPath : null;
 
+  // Cache last known good frame pointers to avoid flicker when resolveStreamById briefly returns
+  // null or a stream with empty frames during hydration.
+  useEffect(() => {
+    if (terminalFramePath) {
+      setStableTerminalFramePath(terminalFramePath);
+    }
+  }, [terminalFramePath]);
+
+  useEffect(() => {
+    if (effectiveFrameSrc) {
+      setStableVisualFrameSrc(effectiveFrameSrc);
+    }
+  }, [effectiveFrameSrc]);
+
+  const displayFrameSrc = effectiveFrameSrc ?? stableVisualFrameSrc;
+  const displayTerminalFramePath = terminalFramePath ?? stableTerminalFramePath;
+
+  const terminalUrl = displayTerminalFramePath
+    ? resolveAssetUrl
+      ? resolveAssetUrl(displayTerminalFramePath) || null
+      : displayTerminalFramePath
+    : null;
+
   // Load terminal ANSI content
   const [terminalContent, setTerminalContent] = useState<string | null>(null);
   const [terminalLoading, setTerminalLoading] = useState(false);
 
   useEffect(() => {
-    if (!terminalFramePath) {
-      setTerminalContent(null);
+    if (!displayTerminalFramePath) {
+      // Stream may be temporarily unavailable; keep last content to avoid flicker.
+      setTerminalLoading(false);
       return;
     }
 
-    const url = resolveAssetUrl ? resolveAssetUrl(terminalFramePath) : terminalFramePath;
-    if (!url) {
-      setTerminalContent(null);
+    if (!terminalUrl) {
+      setTerminalLoading(false);
+      // Keep last content to avoid flicker.
       return;
     }
 
+    const controller = new AbortController();
     setTerminalLoading(true);
-    fetch(url)
+    fetch(terminalUrl, { signal: controller.signal })
       .then(res => {
         if (!res.ok) throw new Error(`Failed to load terminal content: ${res.status}`);
         return res.text();
       })
       .then(content => {
-        setTerminalContent(content);
+        if (controller.signal.aborted) {
+          return;
+        }
+        // Avoid flicker/blanking: keep prior content if the latest frame is empty (can happen while
+        // the .ansi asset is still being written), or if it contains only control codes (renders blank).
+        // Also don't clear on transient fetch issues.
+        setTerminalContent(prev => {
+          const normalized = typeof content === 'string' ? content : '';
+          if (!hasVisibleTerminalText(normalized)) {
+            return prev && hasVisibleTerminalText(prev) ? prev : null;
+          }
+          return normalized;
+        });
         setTerminalLoading(false);
       })
       .catch(err => {
+        if ((err as any)?.name === 'AbortError') {
+          return;
+        }
         console.warn('[ToolLiveStreamPreview] Failed to load terminal content:', err);
-        setTerminalContent(null);
+        // Keep the last successfully loaded terminal content to prevent the preview from going blank.
         setTerminalLoading(false);
       });
-  }, [terminalFramePath, resolveAssetUrl]);
 
-  const hasTerminalContent = Boolean(terminalFramePath);
+    return () => {
+      controller.abort();
+    };
+  }, [displayTerminalFramePath, terminalUrl]);
+
+  const hasTerminalContent = Boolean(displayTerminalFramePath) || terminalContent !== null;
 
   const emptyLabel =
     typeof rawEmptyLabel === 'string'
@@ -152,10 +220,10 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
         </div>
       ) : null}
       <div className="relative bg-slate-950">
-        {effectiveFrameSrc ? (
+        {displayFrameSrc ? (
           <div className="relative w-full overflow-hidden bg-black">
             <img
-              src={effectiveFrameSrc}
+              src={displayFrameSrc}
               alt="Live stream preview"
               className="h-auto w-full select-none object-contain"
               style={maxHeight ? { maxHeight } : undefined}
@@ -176,13 +244,13 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           </div>
         ) : hasTerminalContent ? (
           <div className="w-full">
-            {terminalLoading ? (
+            {terminalLoading && terminalContent === null ? (
               <div className="flex items-center justify-center gap-2 py-8">
                 <Loader2 size={16} className="animate-spin text-slate-400" />
                 <span className="text-sm text-slate-400">Loading terminal content...</span>
               </div>
-            ) : terminalContent ? (
-              <div className="h-48 min-h-[12rem]">
+            ) : terminalContent !== null ? (
+              <div className="relative h-48 min-h-[12rem]">
                 <TerminalStreamView
                   content={terminalContent}
                   variant="compact"
@@ -190,6 +258,14 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
                   showHeader={!hideHeader}
                   autoScroll={false}
                 />
+                {terminalLoading ? (
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/30 backdrop-blur-[1px]">
+                    <div className="flex items-center gap-2 rounded-md border border-slate-700/60 bg-slate-900/70 px-2.5 py-1.5 text-xs text-slate-200">
+                      <Loader2 size={14} className="animate-spin text-slate-200/80" />
+                      <span>Updating…</span>
+                    </div>
+                  </div>
+                ) : null}
               </div>
             ) : (
               <div className="px-4 py-4">

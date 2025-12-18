@@ -28,21 +28,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return `Execute multiple tools in parallel for faster task completion. Each tool goes through the full execution pipeline.
-
-Usage:
-1. Use p1_system_list_tools to discover available tools (returns full schemas)
-2. Pass an array of {toolName, parameters} objects to execute concurrently
-
-Example - Open browser and terminal simultaneously:
-{
-  "tools": [
-    {"toolName": "p1_browser_navigate", "parameters": {"url": "https://example.com"}},
-    {"toolName": "p1_terminal_open_terminal", "parameters": {}}
-  ]
-}
-
-IMPORTANT: Each tool object needs toolName and parameters. The tools array goes at the TOP level.`;
+    return `Execute multiple tools in parallel. Pass array of {toolName, parameters} objects.`;
   }
 
   get shortDescription(): string {
@@ -195,7 +181,9 @@ IMPORTANT: Each tool object needs toolName and parameters. The tools array goes 
       const { tools } = args;
 
       if (!Array.isArray(tools) || tools.length === 0) {
-        return this.createErrorResult('tools array is required and must not be empty', { windowId: 'system' });
+        return this.createErrorResult('tools array is required and must not be empty', {
+          windowId: 'system',
+        });
       }
 
       const sessionId = context?.sessionId || `execute-tools-${Date.now()}`;
@@ -228,9 +216,7 @@ IMPORTANT: Each tool object needs toolName and parameters. The tools array goes 
         // Support x_aglit_ai_tool_reason at top level OR inside parameters
         // Some models incorrectly put the reason inside parameters
         const effectiveReason =
-          x_aglit_ai_tool_reason ||
-          parameters.x_aglit_ai_tool_reason ||
-          parameters.reason;
+          x_aglit_ai_tool_reason || parameters.x_aglit_ai_tool_reason || parameters.reason;
 
         // Clean up meta fields from parameters before passing to the inner tool
         const cleanedParameters = { ...parameters };
@@ -278,7 +264,9 @@ IMPORTANT: Each tool object needs toolName and parameters. The tools array goes 
         `Executed ${results.length} tools: ${successCount} succeeded, ${errorCount} failed`
       );
     } catch (error: any) {
-      return this.createErrorResult(`Failed to execute tools: ${error.message || error}`, { windowId: 'system' });
+      return this.createErrorResult(`Failed to execute tools: ${error.message || error}`, {
+        windowId: 'system',
+      });
     }
   }
 }

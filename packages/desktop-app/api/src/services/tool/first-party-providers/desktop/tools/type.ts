@@ -31,17 +31,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return `Type text into a specific application window. Requires appId to scope typing to a particular app and optionally accepts a windowId to ensure typing targets dialogs or secondary windows. Executes in the background without bringing the window to the front.
-
-${TYPING_TOOL_DESCRIPTION_TEMPLATE}
-
-App-specific notes:
-- Hex escape sequences (\\xNN) are NOT supported (AppleScript limitation)
-- For autocomplete-heavy apps (FreeCAD, Xcode, VS Code): Use dismissAutocomplete parameter or <Escape> in text
-- Increase delay parameter (50-100ms) to slow typing and reduce autocomplete triggers
-- Set submit_command=true to automatically press Enter after typing (for commands/forms)
-
-Example: {"appId": "com.apple.Terminal", "text": "ls -la", "submit_command": true}`;
+    return `Type text into app window by bundle ID. ${TYPING_TOOL_DESCRIPTION_TEMPLATE} Use dismissAutocomplete=true for IDEs, submit_command=true to press Enter.`;
   }
 
   get shortDescription(): string {
@@ -153,9 +143,10 @@ Example: {"appId": "com.apple.Terminal", "text": "ls -la", "submit_command": tru
       const appId: string = args.appId;
       const submitCommand = args.submit_command === true;
       // Append \r to execute the command when submit_command is true
-      const text = submitCommand && !args.text.endsWith('\\r') && !args.text.endsWith('\r')
-        ? args.text + '\r'
-        : args.text;
+      const text =
+        submitCommand && !args.text.endsWith('\\r') && !args.text.endsWith('\r')
+          ? args.text + '\r'
+          : args.text;
       const reason = extractReasonFromArgs(args, '');
       const delay = args.delay || 0;
       const dismissAutocomplete = args.dismissAutocomplete ?? false;
@@ -454,9 +445,10 @@ Example: {"appId": "com.apple.Terminal", "text": "ls -la", "submit_command": tru
   /**
    * Send Escape key to dismiss autocomplete popups
    */
-  private async sendEscapeKey(options: { appId?: string | null; pid?: number | null }): Promise<
-    void
-  > {
+  private async sendEscapeKey(options: {
+    appId?: string | null;
+    pid?: number | null;
+  }): Promise<void> {
     const { appId, pid } = options;
 
     if (pid) {

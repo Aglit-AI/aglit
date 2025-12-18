@@ -6,15 +6,15 @@ import { TerminalService } from '../../../../core/terminal/terminal-automation-s
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
-    createTextAssetEventMetadata,
-    ensureTerminalSessionForFileOps,
-    formatFileSize,
-    inferMimeTypeFromPath,
-    inferTextFormatFromPath,
-    isBinaryFilePath,
-    normalizeInputPath,
-    persistFilePreviewAsset,
-    resolveAbsoluteFilePath,
+  createTextAssetEventMetadata,
+  ensureTerminalSessionForFileOps,
+  formatFileSize,
+  inferMimeTypeFromPath,
+  inferTextFormatFromPath,
+  isBinaryFilePath,
+  normalizeInputPath,
+  persistFilePreviewAsset,
+  resolveAbsoluteFilePath,
 } from '../file-tool-service';
 
 interface ViewFileArgs {
@@ -40,18 +40,7 @@ export class ViewFileTool {
   }
 
   get description(): string {
-    return `View the contents of a file. Returns first ${MAX_CONTENT_LENGTH} characters in response, with full content in the file stream.
-
-Usage:
-- Provide \`file_path\` as an absolute path or a path relative to the active terminal's working directory.
-- Returns first ${MAX_CONTENT_LENGTH} characters
-- Sets isTruncated=true if file has more content
-- Full content always available in the file stream
-- If you need to target a specific terminal session for path resolution, include \`windowId\`.
-- To read a specific line range, provide \`line_range_start\` and/or \`line_range_end\` (0-indexed).
-  If only \`line_range_start\` is provided, reads from that line to the end of the file.
-  If only \`line_range_end\` is provided, reads from the beginning to that line.
-  If both are provided, reads the range between them inclusive.`;
+    return `View file contents (first ${MAX_CONTENT_LENGTH} chars). Supports absolute/relative paths, optional line_range_start/end (0-indexed) for partial reads.`;
   }
 
   get shortDescription(): string {

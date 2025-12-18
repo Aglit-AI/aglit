@@ -1,5 +1,6 @@
 import { type Ref, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+
 import type {
   LiveStream,
   SessionConversation,
@@ -7,16 +8,19 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-
-import MarkdownRenderer from '../MarkdownRenderer';
 import { AlertCircle, Clock, ExternalLink, Wrench } from 'lucide-react';
-import { FormattedToolRequestAndResponse, hasFormattedView } from './FormattedToolRequestAndResponse';
+
+import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
+import MarkdownRenderer from '../MarkdownRenderer';
+import {
+  FormattedToolRequestAndResponse,
+  hasFormattedView,
+} from './FormattedToolRequestAndResponse';
 import { stripPastedTags } from './PastedContentInput';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from './toolIdentifiers';
-import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
-import { resolveToolReason } from './utils/toolReason';
-import { resolveToolPreviewFrame, computeClickOverlay } from './utils/toolPreview';
 import { resolveToolAppIcon, resolveToolDisplayName } from './utils/toolDisplay';
+import { computeClickOverlay, resolveToolPreviewFrame } from './utils/toolPreview';
+import { resolveToolReason } from './utils/toolReason';
 
 const LazyPreview = ({
   children,
@@ -223,7 +227,9 @@ export const AssistantReasoningTimeline = memo(
         liveStreams
           .map(stream => {
             const frameCount = Array.isArray(stream.frames) ? stream.frames.length : 0;
-            const annotationCount = Array.isArray(stream.annotations) ? stream.annotations.length : 0;
+            const annotationCount = Array.isArray(stream.annotations)
+              ? stream.annotations.length
+              : 0;
             return `${stream.streamId ?? ''}:${frameCount}:${annotationCount}`;
           })
           .join('|'),
@@ -338,7 +344,7 @@ export const AssistantReasoningTimeline = memo(
               : null;
           const frameSrc =
             preview.frame && typeof preview.frame.path === 'string'
-              ? resolveSessionAssetSrc([preview.frame.path]) ?? preview.frame.path
+              ? (resolveSessionAssetSrc([preview.frame.path]) ?? preview.frame.path)
               : null;
           const overlay =
             preview.frame && normalizedToolId.includes('click')
@@ -486,7 +492,10 @@ export const AssistantReasoningTimeline = memo(
                 ? `${toolRow.toolDisplayName.slice(0, 23)}…`
                 : toolRow.toolDisplayName;
             const toolIcon =
-              resolveToolAppIcon(toolRow.tool) || toolRow.streamIcon || toolRow.stream?.appIcon || null;
+              resolveToolAppIcon(toolRow.tool) ||
+              toolRow.streamIcon ||
+              toolRow.stream?.appIcon ||
+              null;
 
             // Determine pill styling based on error/timeout state
             const getPillStyleClass = (): string => {
@@ -600,25 +609,25 @@ export const AssistantReasoningTimeline = memo(
                 <span className="pointer-events-none absolute left-0 top-3 -translate-y-1/2 inline-flex h-4 w-4 items-center justify-center">
                   <span className={`h-2.5 w-2.5 rounded-full border-2 ${dotColorClass}`} />
                 </span>
-                <div className="ml-6 flex flex-col gap-3 text-sm text-slate-300">
+                <div className="ml-6 flex flex-col gap-2 text-sm text-slate-300">
+                  {/* Reasoning text row with timestamp */}
                   <div className="flex items-start gap-3">
-                    <div className="basis-3/4 min-w-0 flex items-start gap-2">
-                      <p className="flex-1 text-sm text-slate-100 leading-relaxed">{toolRow.text}</p>
-                      {interactive ? (
-                        <button
-                          type="button"
-                          onClick={handleToolClick}
-                          className={`${pillClass} mt-0.5 shrink-0`}
-                        >
-                          {pillContent}
-                        </button>
-                      ) : (
-                        <span className={`${pillClass} mt-0.5 shrink-0`}>{pillContent}</span>
-                      )}
-                    </div>
-                    <span className="basis-1/4 text-right text-xs text-slate-500 whitespace-nowrap">
+                    <p className="flex-1 min-w-0 text-sm text-slate-100 leading-relaxed">
+                      {toolRow.text}
+                    </p>
+                    <span className="shrink-0 text-right text-xs text-slate-500 whitespace-nowrap">
                       {timestampLabel}
                     </span>
+                  </div>
+                  {/* Tool pill row - below timestamp */}
+                  <div className="flex items-center">
+                    {interactive ? (
+                      <button type="button" onClick={handleToolClick} className={pillClass}>
+                        {pillContent}
+                      </button>
+                    ) : (
+                      <span className={pillClass}>{pillContent}</span>
+                    )}
                   </div>
                   {previewNode}
                 </div>

@@ -3761,6 +3761,12 @@ export function useChatDialogController({
           updateStreamingOutput(() => '');
         }
 
+        // Skip empty messages to avoid rendering empty lines in the chat
+        // This can happen during race conditions when session ends before content is generated
+        if (!normalizedContent.trim()) {
+          return;
+        }
+
         // Add message to current conversation via sessionEventsRef to avoid duplicates.
         // Using the ref as source of truth prevents race conditions with React state batching.
         const newMessage: SessionMessage = {

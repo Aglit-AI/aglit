@@ -20,6 +20,8 @@ interface LiveStreamDockProps {
   stickyClassName?: string;
   forceVisible?: boolean;
   hideUserActionsFromAgent?: boolean;
+  /** Use smaller previews for mobile landscape */
+  compact?: boolean;
 }
 
 const mergeClasses = (...classes: (string | undefined)[]) => classes.filter(Boolean).join(' ');
@@ -35,6 +37,7 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
   onMinimize,
   onClose,
   hideUserActionsFromAgent,
+  compact = false,
 }: {
   sessionId: string;
   streamId: string;
@@ -43,6 +46,7 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
   onMinimize?: () => void;
   onClose?: () => void;
   hideUserActionsFromAgent?: boolean;
+  compact?: boolean;
 }) {
   const liveEntry = useLiveStreamStore(
     useCallback(state => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
@@ -53,12 +57,33 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
     return null;
   }
 
-  const isCompact = placement === 'top';
+  const isTopPlacement = placement === 'top';
+
+  if (compact && !isTopPlacement) {
+    // Compact mode: full height, size controlled by parent dock width
+    return (
+      <div className="w-full">
+        <LiveStreamWindow
+          event={deferredEntry}
+          variant="preview"
+          placement={placement}
+          showControls={true}
+          onClose={onClose}
+          onMinimize={onMinimize}
+          onExpand={onOpen}
+          hideUserActionsFromAgent={hideUserActionsFromAgent}
+          compact={compact}
+        />
+      </div>
+    );
+  }
 
   return (
     <div
       className={
-        isCompact ? 'flex-none w-[min(280px,80vw)] sm:w-[min(320px,50vw)] lg:w-[320px]' : 'w-full'
+        isTopPlacement
+          ? 'flex-none w-[min(280px,80vw)] sm:w-[min(320px,50vw)] lg:w-[320px]'
+          : 'w-full'
       }
     >
       <LiveStreamWindow
@@ -70,6 +95,7 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
         onMinimize={onMinimize}
         onExpand={onOpen}
         hideUserActionsFromAgent={hideUserActionsFromAgent}
+        compact={compact}
       />
     </div>
   );
@@ -85,6 +111,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
   stickyClassName,
   forceVisible = false,
   hideUserActionsFromAgent = false,
+  compact = false,
 }: LiveStreamDockProps) {
   const deferredStreams = useDeferredValue(streams);
   const validStreams = deferredStreams.filter(s => Boolean(s?.sessionId) && Boolean(s?.streamId));
@@ -142,6 +169,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
       onMinimize={onMinimizeStream ? () => onMinimizeStream(s.streamId) : undefined}
       onClose={onCloseStream ? () => onCloseStream(s.streamId) : undefined}
       hideUserActionsFromAgent={hideUserActionsFromAgent}
+      compact={compact}
     />
   ));
 
@@ -162,9 +190,11 @@ export const LiveStreamDock = memo(function LiveStreamDock({
   }
 
   // Side/bottom placement
+  // When className is provided (e.g., with custom width), don't include default width
+  const hasCustomWidth = className && /\bw-\[/.test(className);
   const baseSideClasses = forceVisible
-    ? 'flex h-full w-[384px]'
-    : 'hidden shrink-0 lg:flex lg:w-[384px]';
+    ? `flex h-full${hasCustomWidth ? '' : ' w-[384px]'}`
+    : `hidden shrink-0 lg:flex${hasCustomWidth ? '' : ' lg:w-[384px]'}`;
   const outerClassName = mergeClasses(baseSideClasses, className);
   const stickyClasses = mergeClasses(
     forceVisible ? 'sticky top-0 w-full h-full' : 'sticky top-0 w-full',
@@ -178,7 +208,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
         <div className={`relative ${maxHeightClass}`}>
           <div
             ref={sideScrollContainerRef}
-            className={`flex ${maxHeightClass} flex-col gap-3 overflow-y-auto pr-1 pb-5 pt-3`}
+            className={`flex ${maxHeightClass} flex-col overflow-y-auto pr-1 ${compact ? 'gap-2 pb-2 pt-0' : 'gap-3 pb-5 pt-3'}`}
           >
             {streamItems}
           </div>

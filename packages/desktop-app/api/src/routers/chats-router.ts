@@ -15,11 +15,14 @@ import {
   addSubscriber,
   emitEventToSession,
   getActiveProviderInvocations,
+  GlobalSessionEventSubscriber,
   killProcessBySessionId,
   removePersistedInvocationsForSession,
   removeSubscriber,
   setActiveSessionsChangeCallback,
   setSessionAutoApproveTools,
+  subscribeToGlobalSessionEvents,
+  unsubscribeFromGlobalSessionEvents,
   waitForSessionCompletion,
   type ActiveSessionsChangeReason,
 } from '../services/chat/chat-orchestrator-service';
@@ -291,7 +294,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const broadcastActiveSessions = (reason: ActiveSessionsChangeReason = 'session-refresh') => {
     const sessions = getActiveProviderInvocations();
     verboseLog(
-      `📡 [ActiveSessionsStream] Broadcasting to ${activeSessionsStreamSubscribers.size} subscribers, ${sessions.length} sessions`
+      `📡 [ActiveSessionsStream] Broadcasting to ${activeSessionsStreamSubscribers.size} subscribers`
     );
     for (const subscriber of activeSessionsStreamSubscribers) {
       try {
@@ -628,31 +631,34 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       const result = await sessionHistoryService.getRecentConversations(query);
 
-      // Get active sessions to determine status
+      // Get active sessions to determine status (SSOT for hasPendingApproval)
       const activeSessions = getActiveProviderInvocations();
-      const activeSessionMap = new Map<string, 'active' | 'stopped' | 'ended'>();
+      const activeSessionMap = new Map<
+        string,
+        { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }
+      >();
       for (const session of activeSessions) {
         if (session.sessionId) {
-          activeSessionMap.set(session.sessionId, session.status ?? 'active');
+          activeSessionMap.set(session.sessionId, {
+            status: session.status ?? 'active',
+            hasPendingApproval: session.hasPendingApproval ?? false,
+          });
         }
       }
 
       // Transform to summaries (lighter weight)
       const summaries = result.conversations.map(conv => {
         const fullConv = conv as any;
-        const hasPendingApproval = Boolean(
-          (fullConv?.sessionContext && fullConv.sessionContext.hasPendingApproval) || false
-        );
         const pausedAction = fullConv?.pausedAction ?? null;
         const sessionContext = fullConv?.sessionContext ?? undefined;
+        // hasPendingApproval comes from active sessions (SSOT), not from disk
+        const activeEntry = activeSessionMap.get(conv.id);
+        const hasPendingApproval = activeEntry?.hasPendingApproval ?? false;
 
         // Determine status: 'active' if running, 'paused' if pending approval, 'completed' otherwise
         let status: 'active' | 'paused' | 'completed' = 'completed';
-        const activeStatus = activeSessionMap.get(conv.id);
-        if (activeStatus === 'active') {
+        if (activeEntry?.status === 'active') {
           status = hasPendingApproval ? 'paused' : 'active';
-        } else if (hasPendingApproval) {
-          status = 'paused';
         }
         const sanitizedTitle =
           stripPastedTags(conv.title || '').trim() ||
@@ -1017,9 +1023,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       // Get agent ID from query param for remote chat mode filtering
       const filterAgentId = req.query?.agentId as string | undefined;
-      if (filterAgentId) {
-        verboseLog(`🔍 [ActiveSessionsStream] Filtering sessions for agent: ${filterAgentId}`);
-      }
 
       // Helper to safely write to the response with error handling and backpressure support
       const safeWrite = (data: string): boolean => {
@@ -1067,29 +1070,33 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       };
 
       activeSessionsStreamSubscribers.add(subscriber);
-
-      // Keep-alive mechanism to prevent Cloudflare 100-second timeout
-      // Send SSE comment every 30 seconds to keep connection alive
-      const keepAliveInterval = setInterval(() => {
-        if (!res.writableEnded) {
-          if (!safeWrite(': keep-alive\n\n')) {
-            console.error('❌ [ActiveSessionsStream] Keep-alive write failed, disconnecting');
-            clearInterval(keepAliveInterval);
-            activeSessionsStreamSubscribers.delete(subscriber);
-          } else {
-            verboseLog('💓 [ActiveSessionsStream] Sent keep-alive');
-          }
-        } else {
-          clearInterval(keepAliveInterval);
-          activeSessionsStreamSubscribers.delete(subscriber);
-        }
-      }, 30000); // 30 seconds
-
-      // Handle client disconnect
-      req.on('close', () => {
-        verboseLog('🔌 [ActiveSessionsStream] Client disconnected');
-        clearInterval(keepAliveInterval);
+      // Global session events (tool approvals, stops, etc.) - makes active stream the SSOT
+      const globalSub: GlobalSessionEventSubscriber = (sid, aid, evt) => {
+        if (filterAgentId && aid !== filterAgentId) return;
+        safeWrite(
+          `data: ${JSON.stringify({ type: 'session_event', sessionId: sid, agentId: aid, event: evt })}\n\n`
+        );
+      };
+      subscribeToGlobalSessionEvents(globalSub);
+      const cleanup = () => {
         activeSessionsStreamSubscribers.delete(subscriber);
+        unsubscribeFromGlobalSessionEvents(globalSub);
+      };
+      // Keep-alive (30s) to prevent Cloudflare 100s timeout
+      const keepAlive = setInterval(() => {
+        if (res.writableEnded) {
+          clearInterval(keepAlive);
+          cleanup();
+          return;
+        }
+        if (!safeWrite(': keep-alive\n\n')) {
+          clearInterval(keepAlive);
+          cleanup();
+        }
+      }, 30000);
+      req.on('close', () => {
+        clearInterval(keepAlive);
+        cleanup();
       });
     }
   );
@@ -1249,15 +1256,22 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         }
       }
 
-      // Handle client disconnect
+      // Keep-alive mechanism to prevent Cloudflare 100-second timeout (30s interval)
       let clientDisconnected = false;
+      const keepAliveInterval = setInterval(() => {
+        if (res.writableEnded) return clearInterval(keepAliveInterval);
+        if (!safeWrite(': keep-alive\n\n')) {
+          clearInterval(keepAliveInterval);
+          handleDisconnect();
+        }
+      }, 30000);
+
       function handleDisconnect() {
         if (clientDisconnected) return;
         clientDisconnected = true;
-        verboseLog(`🔌 [SessionEventsStream] Client disconnected from session: ${sessionId}`);
+        clearInterval(keepAliveInterval);
         removeSubscriber(targetStreamId, sessionEventSubscriber);
       }
-
       req.on('close', handleDisconnect);
       req.on('aborted', handleDisconnect);
       res.on('close', handleDisconnect);

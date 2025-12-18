@@ -31,7 +31,10 @@ import {
 import {
   ActiveSessionsChangeReason,
   getActiveProviderInvocations,
+  GlobalSessionEventSubscriber,
   setActiveSessionsChangeCallback,
+  subscribeToGlobalSessionEvents,
+  unsubscribeFromGlobalSessionEvents,
 } from '../services/chat/chat-orchestrator-service.js';
 import { RemoteAccessChatPageService } from './remote-access-chat-page-service.js';
 import type { EncryptedPayloadEnvelope } from '../services/remote/remote-session-service.js';
@@ -1390,9 +1393,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       (typeof req.agentId === 'string' && req.agentId.trim().length > 0
         ? req.agentId.trim()
         : null) ||
-      (typeof req.query?.agentId === 'string'
-        ? (req.query.agentId as string).trim()
-        : null);
+      (typeof req.query?.agentId === 'string' ? (req.query.agentId as string).trim() : null);
 
     if (res.headersSent) {
       console.warn(
@@ -1479,16 +1480,39 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
     activeSessionsStreamSubscribers.add(subscriber);
 
+    // Subscribe to global session events (tool approvals, session stops, etc.)
+    // This makes the active sessions stream the SSOT for all session events
+    const globalEventSubscriber: GlobalSessionEventSubscriber = (
+      sessionId: string,
+      agentId: string | undefined,
+      event: Record<string, unknown>
+    ) => {
+      // Only forward events for sessions matching the filter (if any)
+      if (filterAgentId && agentId !== filterAgentId) {
+        return;
+      }
+      const eventPayload = serializeEvent({
+        type: 'session_event',
+        sessionId,
+        agentId,
+        event,
+      });
+      safeWrite(`data: ${JSON.stringify(eventPayload)}\n\n`);
+    };
+    subscribeToGlobalSessionEvents(globalEventSubscriber);
+
     const keepAlive = setInterval(() => {
       if (!safeWrite(': keep-alive\n\n')) {
         clearInterval(keepAlive);
         activeSessionsStreamSubscribers.delete(subscriber);
+        unsubscribeFromGlobalSessionEvents(globalEventSubscriber);
       }
     }, 30000);
 
     req.on('close', () => {
       clearInterval(keepAlive);
       activeSessionsStreamSubscribers.delete(subscriber);
+      unsubscribeFromGlobalSessionEvents(globalEventSubscriber);
       console.log('🔌 [UserChat] Active sessions stream disconnected');
     });
   };
@@ -1542,21 +1566,26 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         const sessionHistoryService = container.resolve(ChatHistoryService);
         const result = await sessionHistoryService.getRecentConversations(query);
 
+        // Get active sessions (SSOT for hasPendingApproval)
+        const activeSessions = getActiveProviderInvocations();
+        const activeSessionMap = new Map<string, boolean>();
+        for (const session of activeSessions) {
+          if (session.sessionId) {
+            activeSessionMap.set(session.sessionId, session.hasPendingApproval ?? false);
+          }
+        }
+
         const summaries: RemoteConversationSummary[] = result.conversations.map(conv => {
           const fullConv = conv as any;
           const sessionContext = fullConv?.sessionContext;
-          const pausedAction = fullConv?.pausedAction ?? null;
-          const hasPendingApproval = Boolean(
-            sessionContext?.hasPendingApproval ||
-              (pausedAction && pausedAction.status === 'pending')
-          );
+          // hasPendingApproval from active sessions (SSOT), not from disk
+          const hasPendingApproval = activeSessionMap.get(conv.id) ?? false;
 
           // Strip sensitive data from sessionContext for list view
-          // Only include non-sensitive operational metadata
           const sanitizedSessionContext: SanitizedSessionContext | undefined = sessionContext
             ? {
                 providerSettings: sessionContext.providerSettings,
-                hasPendingApproval: sessionContext.hasPendingApproval,
+                hasPendingApproval, // Use active sessions value
                 hasError: sessionContext.hasError,
                 channel: sessionContext.channel,
               }

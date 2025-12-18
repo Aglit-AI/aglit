@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  BackHandler,
   Dimensions,
   Easing,
   Image,
@@ -767,6 +768,21 @@ const sanitizeRemoteChatHtml = (
 
 const SLIDE_OVER_ANIMATION_DURATION_MS = 240;
 
+const toAbsoluteUrl = (value?: string | null): string | null => {
+  if (!value || typeof value !== 'string') {
+    return null;
+  }
+  try {
+    return new URL(value, CHAT_HOST_URL).toString();
+  } catch {
+    try {
+      return new URL(value, `${CHAT_HOST_URL}/`).toString();
+    } catch {
+      return null;
+    }
+  }
+};
+
 type SlideOverSide = 'left' | 'right' | 'bottom';
 
 type SlideOverProps = {
@@ -979,6 +995,7 @@ export default function App(): JSX.Element {
   const mainScrollViewRef = useRef<ScrollViewType | null>(null);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [webViewReloadKey, setWebViewReloadKey] = useState(0);
+  const chatWebViewRef = useRef<any>(null);
   const webViewRetryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 2FA remote session token received from WebView after successful verification
   const remoteSessionTokenRef = useRef<string | null>(null);
@@ -996,6 +1013,37 @@ export default function App(): JSX.Element {
   );
   const handledSessionNotificationsRef = useRef<Set<string>>(new Set());
   const loaderProgress = useRef(new Animated.Value(0)).current;
+  const lastChatViewportRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+
+  // Force a WebView reflow on device rotation (iOS can get "stuck" in portrait layout).
+  useEffect(() => {
+    if (Platform.OS !== 'ios') {
+      return;
+    }
+    if (!activeChat) {
+      lastChatViewportRef.current = { width: 0, height: 0 };
+      return;
+    }
+
+    const prev = lastChatViewportRef.current;
+    if (prev.width === windowWidth && prev.height === windowHeight) {
+      return;
+    }
+    lastChatViewportRef.current = { width: windowWidth, height: windowHeight };
+
+    const js = `
+      try {
+        if (window.__aglitMobileBridgeApply) window.__aglitMobileBridgeApply();
+        if (window.dispatchEvent) window.dispatchEvent(new Event('resize'));
+      } catch (e) {}
+      true;
+    `;
+    try {
+      chatWebViewRef.current &&
+        chatWebViewRef.current.injectJavaScript &&
+        chatWebViewRef.current.injectJavaScript(js);
+    } catch {}
+  }, [activeChat?.agentId, activeChat?.sessionId, windowWidth, windowHeight]);
 
   useEffect(() => {
     loaderProgress.setValue(0);
@@ -2229,7 +2277,10 @@ export default function App(): JSX.Element {
         viewport.setAttribute('name', 'viewport');
         document.head.appendChild(viewport);
       }
-      viewport.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no');
+      viewport.setAttribute(
+        'content',
+        'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'
+      );
       const prevent = event => {
         if (event && typeof event.preventDefault === 'function') {
           event.preventDefault();
@@ -2249,6 +2300,65 @@ export default function App(): JSX.Element {
       );
     } catch (error) {
       console.warn('aglit-mobile-bridge-disable-zoom-error', error);
+    }
+
+    // iOS WKWebView sometimes fails to reflow vh/vw on rotation inside a WebView.
+    // Use a JS-driven viewport unit and apply it to the main chat container.
+    try {
+      var setVhVar = function () {
+        try {
+          var w = window.innerWidth;
+          var h = window.innerHeight;
+          var vh = window.innerHeight * 0.01;
+          document.documentElement && document.documentElement.style.setProperty('--aglit-vh', vh + 'px');
+          if (
+            !window.__aglitLastViewport ||
+            window.__aglitLastViewport.w !== w ||
+            window.__aglitLastViewport.h !== h
+          ) {
+            window.__aglitLastViewport = { w: w, h: h };
+            console.log('[aglit-mobile] viewport resize', w, h);
+          }
+        } catch {}
+      };
+
+      var ensureViewportStyle = function () {
+        try {
+          // Only add once - don't remove and recreate to avoid layout thrashing
+          if (document.getElementById('aglit-mobile-viewport-style')) {
+            return;
+          }
+          var style = document.createElement('style');
+          style.id = 'aglit-mobile-viewport-style';
+          // Override safe area insets - use less aggressive approach to avoid reload loops
+          style.textContent =
+            ':root{--safe-area-inset-top:0px;--safe-area-inset-right:0px;--safe-area-inset-bottom:0px;--safe-area-inset-left:0px;}' +
+            'html,body{width:100%!important;max-width:100%!important;margin:0!important;padding:0!important;overflow-x:hidden!important;}' +
+            '.remote-chat-page,.safe-area-container{width:100%!important;max-width:100%!important;padding:0!important;margin:0!important;}' +
+            '#root{width:100%!important;padding:0!important;margin:0!important;}' +
+            '.safe-area-inset-top,.safe-area-inset-bottom,.safe-area-inset-left,.safe-area-inset-right{padding:0!important;}' +
+            '.min-h-screen{min-height:100%!important;}';
+          (document.head || document.documentElement)?.appendChild(style);
+        } catch {}
+      };
+
+      ensureViewportStyle();
+      setVhVar();
+
+      if (!window.__aglitViewportHandlersInstalled) {
+        window.__aglitViewportHandlersInstalled = true;
+        window.addEventListener('resize', setVhVar, { passive: true });
+        window.addEventListener(
+          'orientationchange',
+          function () {
+            setTimeout(setVhVar, 50);
+            setTimeout(setVhVar, 250);
+          },
+          { passive: true }
+        );
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-viewport-resize-error', error);
     }
 
     try {
@@ -2363,6 +2473,21 @@ true;
       mainScrollViewRef.current?.scrollTo({ y: 0, animated: false });
     }, 100);
   }, []);
+
+  // Handle Android back button for chat overlay
+  useEffect(() => {
+    if (Platform.OS !== 'android') {
+      return;
+    }
+    if (!activeChat) {
+      return;
+    }
+    const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
+      closeChatModal();
+      return true; // Prevent default back behavior
+    });
+    return () => backHandler.remove();
+  }, [activeChat, closeChatModal]);
 
   const handleWebViewMessage = useCallback(
     async (event: WebViewMessageEvent) => {
@@ -2504,6 +2629,14 @@ true;
             ? `${agentName} finished responding.`
             : 'Chat session finished. Tap to review the answer.';
 
+        const thumbnailUrl =
+          typeof payload.thumbnailUrl === 'string' ? payload.thumbnailUrl.trim() : null;
+        const absoluteThumbnailUrl = toAbsoluteUrl(thumbnailUrl);
+        const attachments =
+          absoluteThumbnailUrl && Platform.OS === 'ios'
+            ? [{ identifier: 'preview', url: absoluteThumbnailUrl }]
+            : undefined;
+
         await Notifications.scheduleNotificationAsync({
           content: {
             title,
@@ -2512,7 +2645,9 @@ true;
               sessionId,
               agentId: payload.agentId ?? null,
               status: payload.status,
+              thumbnailUrl: absoluteThumbnailUrl ?? null,
             },
+            attachments,
           },
           trigger: null,
         });
@@ -3656,7 +3791,7 @@ true;
     clearSearch();
   }, [clearSearch]);
 
-  // Computed values for Stop All and Approvals
+  // Computed values for Stop All and Approvals (SSOT from active sessions stream)
   const hasActiveSessions = activeSessions.size > 0;
   const pendingApprovals = useMemo(() => {
     const approvals: Array<{
@@ -3665,18 +3800,18 @@ true;
       agentName: string;
       title: string;
     }> = [];
-    for (const chat of chats) {
-      if (chat.hasPendingApproval) {
+    for (const [sessionId, session] of activeSessions) {
+      if (session.hasPendingApproval) {
         approvals.push({
-          sessionId: chat.id,
-          agentId: chat.agentId,
-          agentName: chat.agentName,
-          title: chat.title || chat.agentName || 'Untitled',
+          sessionId,
+          agentId: session.agentId,
+          agentName: session.agentName ?? 'Unknown Agent',
+          title: session.title || session.agentName || 'Untitled',
         });
       }
     }
     return approvals;
-  }, [chats]);
+  }, [activeSessions]);
   const hasPendingApprovals = pendingApprovals.length > 0;
 
   // Stop All Sessions handler
@@ -3802,9 +3937,46 @@ true;
                   agentName: snapshot.agentName,
                   title: snapshot.title,
                   provider: snapshot.provider,
+                  hasPendingApproval: snapshot.hasPendingApproval ?? false,
                 });
               }
               setActiveSessions(newSessions);
+            } else if (event.type === 'session_event' && event.event) {
+              // Handle global session events (tool approvals, session stops, etc.)
+              const innerEvent = event.event as Record<string, unknown>;
+              const sessionId = event.sessionId as string;
+              if (innerEvent.type === 'paused_action_created') {
+                // Tool approval needed - update active session's hasPendingApproval (SSOT)
+                setActiveSessions(prev => {
+                  const updated = new Map(prev);
+                  const session = updated.get(sessionId);
+                  if (session) {
+                    updated.set(sessionId, { ...session, hasPendingApproval: true });
+                  }
+                  return updated;
+                });
+              } else if (innerEvent.type === 'paused_action_resolved') {
+                // Tool approval resolved - clear hasPendingApproval
+                setActiveSessions(prev => {
+                  const updated = new Map(prev);
+                  const session = updated.get(sessionId);
+                  if (session) {
+                    updated.set(sessionId, { ...session, hasPendingApproval: false });
+                  }
+                  return updated;
+                });
+              } else if (
+                innerEvent.type === 'session_stop' ||
+                innerEvent.type === 'session_finalized'
+              ) {
+                // Session ended - remove from active sessions and refresh chat list
+                setActiveSessions(prev => {
+                  const updated = new Map(prev);
+                  updated.delete(sessionId);
+                  return updated;
+                });
+                void loadChats(chatFetchLimit);
+              }
             }
           } catch {
             // Ignore parse errors
@@ -3819,7 +3991,7 @@ true;
         }, 15000);
       }
     }
-  }, [activeChat?.agentId, buildAuthHeaders, hasSession]);
+  }, [activeChat?.agentId, buildAuthHeaders, chatFetchLimit, hasSession, loadChats]);
 
   // Connect to SSE when nav drawer opens, disconnect when it closes
   useEffect(() => {
@@ -4411,10 +4583,10 @@ true;
                 <>
                   <View style={styles.menuItems}>
                     {paginatedChats.map(conversation => {
-                      // Use status from API, with SSE as a real-time fallback
+                      // Use SSE active sessions as SSOT for real-time state
                       const sseSession = activeSessions.get(conversation.id);
                       const isPaused =
-                        conversation.status === 'paused' || conversation.hasPendingApproval;
+                        conversation.status === 'paused' || sseSession?.hasPendingApproval;
                       const isActive =
                         conversation.status === 'active' || sseSession?.status === 'active';
                       return (
@@ -4710,18 +4882,28 @@ true;
     );
   };
 
-  const renderChatModal = () => (
-    <Modal
-      visible={!!activeChat && !!chatSource}
-      animationType="slide"
-      onRequestClose={closeChatModal}
-    >
-      <SafeAreaView style={styles.chatSafeArea}>
+  // Render chat as overlay instead of Modal to avoid iOS orientation issues
+  const renderChatOverlay = () => {
+    if (!activeChat || !chatSource) {
+      return null;
+    }
+    // Use reactive window dimensions to update on rotation
+    return (
+      <View
+        style={[
+          styles.chatOverlay,
+          {
+            width: windowWidth,
+            height: windowHeight,
+          },
+        ]}
+      >
         <View style={styles.chatContent}>
           {chatSource ? (
             <>
               <WebView
                 key={`chat-webview-${webViewReloadKey}`}
+                ref={chatWebViewRef}
                 source={chatSource}
                 startInLoadingState={false}
                 style={styles.chatWebView}
@@ -4804,12 +4986,23 @@ true;
             renderChatLoadingScreen()
           )}
         </View>
-      </SafeAreaView>
-    </Modal>
-  );
+      </View>
+    );
+  };
 
   const renderInfoModal = () => (
-    <Modal visible={!!infoModal} animationType="slide" onRequestClose={() => setInfoModal(null)}>
+    <Modal
+      visible={!!infoModal}
+      animationType="slide"
+      onRequestClose={() => setInfoModal(null)}
+      supportedOrientations={[
+        'portrait',
+        'portrait-upside-down',
+        'landscape',
+        'landscape-left',
+        'landscape-right',
+      ]}
+    >
       <SafeAreaView style={styles.chatSafeArea}>
         <View style={styles.chatHeader}>
           <TouchableOpacity style={styles.chatBackButton} onPress={() => setInfoModal(null)}>
@@ -4855,8 +5048,8 @@ true;
     return () => clearTimeout(timer);
   }, [chatReady]);
 
-  return (
-    <SafeAreaView style={styles.safeArea}>
+  const appContent = (
+    <>
       <StatusBar style="light" />
       {/* Gradient background */}
       <View style={styles.gradientBackground} />
@@ -5242,11 +5435,18 @@ true;
 
       {renderNavigationDrawer()}
       {renderAccountDrawer()}
-      {renderChatModal()}
       {renderInfoModal()}
       {renderStopAllConfirmDialog()}
       {renderApprovalDialog()}
-    </SafeAreaView>
+    </>
+  );
+
+  // Render chat overlay outside SafeAreaView for full-screen coverage
+  return (
+    <View style={styles.safeArea}>
+      <SafeAreaView style={styles.safeArea}>{appContent}</SafeAreaView>
+      {renderChatOverlay()}
+    </View>
   );
 }
 
@@ -6534,6 +6734,15 @@ const styles = StyleSheet.create({
   activeDot1: {},
   activeDot2: {},
   activeDot3: {},
+  chatModalContainer: {
+    flex: 1,
+    backgroundColor: '#020617',
+  },
+  chatOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#020617',
+    zIndex: 9999,
+  },
   chatSafeArea: {
     flex: 1,
     backgroundColor: '#020617',
@@ -6569,7 +6778,6 @@ const styles = StyleSheet.create({
   },
   chatContent: {
     flex: 1,
-    position: 'relative',
   },
   chatLoader: {
     flex: 1,

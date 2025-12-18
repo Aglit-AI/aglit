@@ -106,6 +106,8 @@ function sendSimulatorPush(
       type: payload.type,
       // Include actionable flag
       ...(payload.actionable !== undefined ? { actionable: payload.actionable } : {}),
+      // Include image URL for rich notifications (processed by Notification Service Extension)
+      ...(payload.imageUrl ? { imageUrl: payload.imageUrl } : {}),
     };
 
     // Write payload to temp file (simctl push requires a file)
@@ -486,6 +488,7 @@ export class PushNotificationService {
    * @param actionable - When true, sends rich notification with full details and reply capability.
    *                     WARNING: Rich notifications are NOT end-to-end encrypted.
    * @param followUpSuggestions - Optional array of follow-up suggestions to include in actionable notifications.
+   * @param imageUrl - Optional URL to an image to display in the notification (visual proof).
    */
   async sendSessionCompletedNotification(
     accessToken: string,
@@ -495,7 +498,8 @@ export class PushNotificationService {
     finalMessage: string,
     initialUserMessage: string,
     actionable: boolean = false,
-    followUpSuggestions?: string[]
+    followUpSuggestions?: string[],
+    imageUrl?: string
   ): Promise<PushNotificationDeliveryResult[]> {
     let title: string;
     let body: string;
@@ -542,6 +546,8 @@ export class PushNotificationService {
       body,
       actionable,
       category,
+      // Include image URL for rich notifications (visual proof)
+      ...(actionable && imageUrl ? { imageUrl } : {}),
       data: {
         agentId,
         agentName,

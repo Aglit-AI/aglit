@@ -297,7 +297,40 @@ const extractNodeText = (node: any): string => {
   return '';
 };
 
+/**
+ * Convert session-assets:// URLs to HTTP URLs that can be loaded by the browser.
+ * Session assets are served via the backend at /session-assets/:agentId/:sessionId/*assetPath
+ */
+const resolveImageSrc = (src: string | undefined): string | undefined => {
+  if (!src) return src;
+
+  // Handle session-assets:// protocol
+  // Format: session-assets://agentId/sessionId/path/to/asset.png
+  // Or: session-assets:///agentId/sessionId/path/to/asset.png (triple slash variant)
+  if (src.startsWith('session-assets://')) {
+    // Strip the protocol, handling both // and /// variants
+    const pathPart = src.replace(/^session-assets:\/\/\/?/, '');
+    // The backend serves these at /session-assets/...
+    return `/session-assets/${pathPart}`;
+  }
+
+  return src;
+};
+
 const baseComponents: Components = {
+  // Custom image component to handle session-assets:// URLs
+  img: ({ src, alt, className, ...props }) => {
+    const resolvedSrc = resolveImageSrc(src);
+    return (
+      <img
+        src={resolvedSrc}
+        alt={alt}
+        className={cn('max-w-full h-auto rounded-lg my-2', className)}
+        loading="lazy"
+        {...props}
+      />
+    );
+  },
   p: ({ className, children, ...props }) => (
     <p className={cn('leading-relaxed', className)} {...props}>
       {children}

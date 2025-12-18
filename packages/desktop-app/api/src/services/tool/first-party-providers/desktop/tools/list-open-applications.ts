@@ -25,7 +25,7 @@ export class ListOpenApplicationsTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'See every app that is already open (with bundle IDs and window titles) so you can reuse an existing window before launching or creating a new application.';
+    return 'List running apps with bundle IDs and window titles.';
   }
 
   get shortDescription(): string {
@@ -82,9 +82,7 @@ export class ListOpenApplicationsTool extends BaseDesktopTool {
       const message = [
         '### Running Applications',
         frontmost
-          ? `Frontmost app: **${frontmost.name}**${
-              frontmost.appId ? ` (${frontmost.appId})` : ''
-            }`
+          ? `Frontmost app: **${frontmost.name}**${frontmost.appId ? ` (${frontmost.appId})` : ''}`
           : '',
         '',
         ...lines,

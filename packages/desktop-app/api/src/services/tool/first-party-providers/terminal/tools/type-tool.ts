@@ -52,12 +52,7 @@ export class TypeTool {
   }
 
   get description(): string {
-    return `Send raw keystrokes to the active terminal session. ${TYPING_TOOL_DESCRIPTION_TEMPLATE}
-
-Terminal-specific tips:
-- Set submit_command=true to execute the command (automatically presses Enter after typing).
-- Set submit_command=false when you want to type text without executing (e.g., partial input, tab completion).
-- For multi-step edits, send the exact keystrokes you would type manually.`;
+    return `Send keystrokes to terminal. ${TYPING_TOOL_DESCRIPTION_TEMPLATE} Use submit_command=true to execute.`;
   }
 
   get shortDescription(): string {
@@ -225,7 +220,7 @@ Terminal-specific tips:
 
       // Re-fetch session to get updated state after command execution
       const updatedSession = terminalService.getSession(resolvedTerminalId);
-      const isProcessRunning = !!(updatedSession?.activeCommandEntryId);
+      const isProcessRunning = !!updatedSession?.activeCommandEntryId;
       const processStatus = isProcessRunning ? 'running' : 'idle';
 
       let outputSection = '';
@@ -277,7 +272,12 @@ Live output continues in the terminal stream. Use \`view_terminal\` if you need 
           isProcessRunning,
         },
       };
-      response.metadata = { toolReason: reason, appId: 'terminal', windowId: resolvedTerminalId, processStatus };
+      response.metadata = {
+        toolReason: reason,
+        appId: 'terminal',
+        windowId: resolvedTerminalId,
+        processStatus,
+      };
 
       if (userInitiated) {
         response._meta = {
@@ -516,7 +516,10 @@ Keystrokes have been sent via AppleScript. Use \`view_terminal\` to see the term
         const sessionManager = container.resolve<SessionManager>(SessionManager);
         resolvedWorkingDirectory = sessionManager.getSessionPath(agentId, sessionId);
       } catch (error) {
-        console.warn('⚠️ [TypeTool] Failed to resolve session path for auto-created terminal:', error);
+        console.warn(
+          '⚠️ [TypeTool] Failed to resolve session path for auto-created terminal:',
+          error
+        );
       }
     }
 

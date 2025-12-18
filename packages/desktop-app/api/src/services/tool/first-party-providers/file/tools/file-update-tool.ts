@@ -5,12 +5,12 @@ import { TerminalService } from '../../../../core/terminal/terminal-automation-s
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
-    buildSessionPath,
-    createTextAssetEventMetadata,
-    ensureTerminalSessionForFileOps,
-    inferTextFormatFromPath,
-    normalizeInputPath,
-    resolveAbsoluteFilePath,
+  buildSessionPath,
+  createTextAssetEventMetadata,
+  ensureTerminalSessionForFileOps,
+  inferTextFormatFromPath,
+  normalizeInputPath,
+  resolveAbsoluteFilePath,
 } from '../file-tool-service';
 
 type FileUpdateMode = 'replace' | 'delete' | 'insert_after';
@@ -39,17 +39,7 @@ export class FileUpdateTool {
   }
 
   get description(): string {
-    return `Update, delete, or insert lines inside an existing file.
-
-Usage:
-- Provide \`file_path\` (absolute or relative to the terminal working directory).
-- Identify the target span with either \`start_line\`/\`end_line\` or \`line_numbers: [start, end]\` (1-indexed, inclusive).
-- **If no line numbers are specified, the entire file will be replaced** with the provided \`content\`.
-- Control behavior via optional \`mode\`:
-  - Omit or set to \`"replace"\` to overwrite the range (or entire file) with \`content\`.
-  - Use \`"delete"\` to remove the selected range without providing \`content\`.
-  - Use \`"insert_after"\` to insert \`content\` immediately after the selected range.
-- The tool rewrites only the affected block and returns a unified diff for quick review.`;
+    return `Update file lines. Use start_line/end_line (1-indexed) or line_numbers:[start,end]. Mode: "replace" (default), "delete", "insert_after". No line numbers = replace entire file.`;
   }
 
   get shortDescription(): string {
@@ -431,7 +421,12 @@ Usage:
 
       // Build session path as fallback for relative path resolution
       const sessionPath = sessionId ? buildSessionPath('root-agent', sessionId) : undefined;
-      const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, args.windowId, sessionPath);
+      const absolutePath = resolveAbsoluteFilePath(
+        normalizedPath,
+        terminalService,
+        args.windowId,
+        sessionPath
+      );
       if (!fs.existsSync(absolutePath)) return null;
 
       const stats = fs.statSync(absolutePath);
@@ -458,7 +453,8 @@ Usage:
       let addedForDiff: string[] = [];
 
       const replacementNormalized = (args.content ?? '').replace(/\r\n/g, '\n');
-      const replacementLines = replacementNormalized.length === 0 ? [] : replacementNormalized.split('\n');
+      const replacementLines =
+        replacementNormalized.length === 0 ? [] : replacementNormalized.split('\n');
 
       if (mode === 'delete') {
         removedForDiff = replaced;

@@ -3,6 +3,7 @@
  *
  * React Query hooks for managing app and website memories.
  * Uses executeTool to interact with the system memory tools.
+ * Memories are agent-scoped.
  */
 
 import { EntityMemory } from '@aglit-ai/types';
@@ -10,15 +11,18 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { executeTool } from './useToolsAPI';
 
-// Query Keys
+// Query Keys - now include agentId for proper cache invalidation
 const memoryKeys = {
   all: ['memories'] as const,
-  apps: () => [...memoryKeys.all, 'apps'] as const,
-  appList: () => [...memoryKeys.apps(), 'list'] as const,
-  appDetail: (appId: string) => [...memoryKeys.apps(), 'detail', appId] as const,
-  websites: () => [...memoryKeys.all, 'websites'] as const,
-  websiteList: () => [...memoryKeys.websites(), 'list'] as const,
-  websiteDetail: (domain: string) => [...memoryKeys.websites(), 'detail', domain] as const,
+  agent: (agentId: string) => [...memoryKeys.all, 'agent', agentId] as const,
+  apps: (agentId: string) => [...memoryKeys.agent(agentId), 'apps'] as const,
+  appList: (agentId: string) => [...memoryKeys.apps(agentId), 'list'] as const,
+  appDetail: (agentId: string, appId: string) =>
+    [...memoryKeys.apps(agentId), 'detail', appId] as const,
+  websites: (agentId: string) => [...memoryKeys.agent(agentId), 'websites'] as const,
+  websiteList: (agentId: string) => [...memoryKeys.websites(agentId), 'list'] as const,
+  websiteDetail: (agentId: string, domain: string) =>
+    [...memoryKeys.websites(agentId), 'detail', domain] as const,
 };
 
 // =============================================================================
@@ -54,15 +58,20 @@ export interface WebsiteMemoryDetailResponse {
 // =============================================================================
 
 /**
- * Hook to list all app memories
+ * Hook to list all app memories for an agent
  */
-export function useAppMemories() {
+export function useAppMemories(agentId: string | null) {
   return useQuery({
-    queryKey: memoryKeys.appList(),
+    queryKey: agentId ? memoryKeys.appList(agentId) : ['memories', 'disabled'],
     queryFn: async (): Promise<AppMemoriesResponse> => {
+      if (!agentId) {
+        return { memories: {}, total: 0 };
+      }
+
       const result = await executeTool({
         toolName: 'p1_system_list_app_memories',
-        reason: 'UI: List all app memories',
+        args: { agentId },
+        reason: `UI: List all app memories for agent ${agentId}`,
       });
 
       if (!result.success || !result.data) {
@@ -71,24 +80,25 @@ export function useAppMemories() {
 
       return result.data as AppMemoriesResponse;
     },
+    enabled: !!agentId,
     staleTime: 30 * 1000,
   });
 }
 
 /**
- * Hook to get memories for a specific app
+ * Hook to get memories for a specific app within an agent
  */
-export function useAppMemoriesForApp(appId: string | null) {
+export function useAppMemoriesForApp(agentId: string | null, appId: string | null) {
   return useQuery({
-    queryKey: appId ? memoryKeys.appDetail(appId) : memoryKeys.apps(),
+    queryKey: agentId && appId ? memoryKeys.appDetail(agentId, appId) : ['memories', 'disabled'],
     queryFn: async (): Promise<AppMemoryDetailResponse> => {
-      if (!appId) {
+      if (!agentId || !appId) {
         return { appId: '', memories: [] };
       }
 
       const result = await executeTool({
         toolName: 'p1_system_get_app_memories',
-        args: { appId },
+        args: { agentId, appId },
         reason: `UI: Get memories for app ${appId}`,
       });
 
@@ -98,28 +108,30 @@ export function useAppMemoriesForApp(appId: string | null) {
 
       return result.data as AppMemoryDetailResponse;
     },
-    enabled: !!appId,
+    enabled: !!agentId && !!appId,
     staleTime: 30 * 1000,
   });
 }
 
 /**
- * Hook to create a new app memory
+ * Hook to create a new app memory within an agent
  */
 export function useCreateAppMemory() {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async ({
+      agentId,
       appId,
       content,
     }: {
+      agentId: string;
       appId: string;
       content: string;
     }): Promise<EntityMemory> => {
       const result = await executeTool({
         toolName: 'p1_system_create_app_memory',
-        args: { appId, content },
+        args: { agentId, appId, content },
         reason: `UI: Create memory for app ${appId}`,
       });
 
@@ -131,31 +143,35 @@ export function useCreateAppMemory() {
       return data.memory;
     },
     onSuccess: (_memory, variables) => {
-      queryClient.invalidateQueries({ queryKey: memoryKeys.appList() });
-      queryClient.invalidateQueries({ queryKey: memoryKeys.appDetail(variables.appId) });
+      queryClient.invalidateQueries({ queryKey: memoryKeys.appList(variables.agentId) });
+      queryClient.invalidateQueries({
+        queryKey: memoryKeys.appDetail(variables.agentId, variables.appId),
+      });
     },
   });
 }
 
 /**
- * Hook to update an app memory
+ * Hook to update an app memory within an agent
  */
 export function useUpdateAppMemory() {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async ({
+      agentId,
       appId,
       memoryId,
       content,
     }: {
+      agentId: string;
       appId: string;
       memoryId: string;
       content: string;
     }): Promise<EntityMemory | null> => {
       const result = await executeTool({
         toolName: 'p1_system_update_app_memory',
-        args: { appId, memoryId, content },
+        args: { agentId, appId, memoryId, content },
         reason: `UI: Update memory ${memoryId} for app ${appId}`,
       });
 
@@ -167,29 +183,33 @@ export function useUpdateAppMemory() {
       return data.memory || null;
     },
     onSuccess: (_memory, variables) => {
-      queryClient.invalidateQueries({ queryKey: memoryKeys.appList() });
-      queryClient.invalidateQueries({ queryKey: memoryKeys.appDetail(variables.appId) });
+      queryClient.invalidateQueries({ queryKey: memoryKeys.appList(variables.agentId) });
+      queryClient.invalidateQueries({
+        queryKey: memoryKeys.appDetail(variables.agentId, variables.appId),
+      });
     },
   });
 }
 
 /**
- * Hook to delete an app memory
+ * Hook to delete an app memory within an agent
  */
 export function useDeleteAppMemory() {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async ({
+      agentId,
       appId,
       memoryId,
     }: {
+      agentId: string;
       appId: string;
       memoryId: string;
     }): Promise<boolean> => {
       const result = await executeTool({
         toolName: 'p1_system_delete_app_memory',
-        args: { appId, memoryId },
+        args: { agentId, appId, memoryId },
         reason: `UI: Delete memory ${memoryId} for app ${appId}`,
       });
 
@@ -201,8 +221,10 @@ export function useDeleteAppMemory() {
       return data.success;
     },
     onSuccess: (_success, variables) => {
-      queryClient.invalidateQueries({ queryKey: memoryKeys.appList() });
-      queryClient.invalidateQueries({ queryKey: memoryKeys.appDetail(variables.appId) });
+      queryClient.invalidateQueries({ queryKey: memoryKeys.appList(variables.agentId) });
+      queryClient.invalidateQueries({
+        queryKey: memoryKeys.appDetail(variables.agentId, variables.appId),
+      });
     },
   });
 }
@@ -212,15 +234,20 @@ export function useDeleteAppMemory() {
 // =============================================================================
 
 /**
- * Hook to list all website memories
+ * Hook to list all website memories for an agent
  */
-export function useWebsiteMemories() {
+export function useWebsiteMemories(agentId: string | null) {
   return useQuery({
-    queryKey: memoryKeys.websiteList(),
+    queryKey: agentId ? memoryKeys.websiteList(agentId) : ['memories', 'disabled'],
     queryFn: async (): Promise<WebsiteMemoriesResponse> => {
+      if (!agentId) {
+        return { memories: {}, total: 0 };
+      }
+
       const result = await executeTool({
         toolName: 'p1_system_list_website_memories',
-        reason: 'UI: List all website memories',
+        args: { agentId },
+        reason: `UI: List all website memories for agent ${agentId}`,
       });
 
       if (!result.success || !result.data) {
@@ -229,24 +256,26 @@ export function useWebsiteMemories() {
 
       return result.data as WebsiteMemoriesResponse;
     },
+    enabled: !!agentId,
     staleTime: 30 * 1000,
   });
 }
 
 /**
- * Hook to get memories for a specific website domain
+ * Hook to get memories for a specific website domain within an agent
  */
-export function useWebsiteMemoriesForDomain(domain: string | null) {
+export function useWebsiteMemoriesForDomain(agentId: string | null, domain: string | null) {
   return useQuery({
-    queryKey: domain ? memoryKeys.websiteDetail(domain) : memoryKeys.websites(),
+    queryKey:
+      agentId && domain ? memoryKeys.websiteDetail(agentId, domain) : ['memories', 'disabled'],
     queryFn: async (): Promise<WebsiteMemoryDetailResponse> => {
-      if (!domain) {
+      if (!agentId || !domain) {
         return { domain: '', memories: [] };
       }
 
       const result = await executeTool({
         toolName: 'p1_system_get_website_memories',
-        args: { domain },
+        args: { agentId, domain },
         reason: `UI: Get memories for domain ${domain}`,
       });
 
@@ -256,28 +285,30 @@ export function useWebsiteMemoriesForDomain(domain: string | null) {
 
       return result.data as WebsiteMemoryDetailResponse;
     },
-    enabled: !!domain,
+    enabled: !!agentId && !!domain,
     staleTime: 30 * 1000,
   });
 }
 
 /**
- * Hook to create a new website memory
+ * Hook to create a new website memory within an agent
  */
 export function useCreateWebsiteMemory() {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async ({
+      agentId,
       domain,
       content,
     }: {
+      agentId: string;
       domain: string;
       content: string;
     }): Promise<EntityMemory> => {
       const result = await executeTool({
         toolName: 'p1_system_create_website_memory',
-        args: { domain, content },
+        args: { agentId, domain, content },
         reason: `UI: Create memory for domain ${domain}`,
       });
 
@@ -289,31 +320,35 @@ export function useCreateWebsiteMemory() {
       return data.memory;
     },
     onSuccess: (_memory, variables) => {
-      queryClient.invalidateQueries({ queryKey: memoryKeys.websiteList() });
-      queryClient.invalidateQueries({ queryKey: memoryKeys.websiteDetail(variables.domain) });
+      queryClient.invalidateQueries({ queryKey: memoryKeys.websiteList(variables.agentId) });
+      queryClient.invalidateQueries({
+        queryKey: memoryKeys.websiteDetail(variables.agentId, variables.domain),
+      });
     },
   });
 }
 
 /**
- * Hook to update a website memory
+ * Hook to update a website memory within an agent
  */
 export function useUpdateWebsiteMemory() {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async ({
+      agentId,
       domain,
       memoryId,
       content,
     }: {
+      agentId: string;
       domain: string;
       memoryId: string;
       content: string;
     }): Promise<EntityMemory | null> => {
       const result = await executeTool({
         toolName: 'p1_system_update_website_memory',
-        args: { domain, memoryId, content },
+        args: { agentId, domain, memoryId, content },
         reason: `UI: Update memory ${memoryId} for domain ${domain}`,
       });
 
@@ -325,29 +360,33 @@ export function useUpdateWebsiteMemory() {
       return data.memory || null;
     },
     onSuccess: (_memory, variables) => {
-      queryClient.invalidateQueries({ queryKey: memoryKeys.websiteList() });
-      queryClient.invalidateQueries({ queryKey: memoryKeys.websiteDetail(variables.domain) });
+      queryClient.invalidateQueries({ queryKey: memoryKeys.websiteList(variables.agentId) });
+      queryClient.invalidateQueries({
+        queryKey: memoryKeys.websiteDetail(variables.agentId, variables.domain),
+      });
     },
   });
 }
 
 /**
- * Hook to delete a website memory
+ * Hook to delete a website memory within an agent
  */
 export function useDeleteWebsiteMemory() {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async ({
+      agentId,
       domain,
       memoryId,
     }: {
+      agentId: string;
       domain: string;
       memoryId: string;
     }): Promise<boolean> => {
       const result = await executeTool({
         toolName: 'p1_system_delete_website_memory',
-        args: { domain, memoryId },
+        args: { agentId, domain, memoryId },
         reason: `UI: Delete memory ${memoryId} for domain ${domain}`,
       });
 
@@ -359,8 +398,10 @@ export function useDeleteWebsiteMemory() {
       return data.success;
     },
     onSuccess: (_success, variables) => {
-      queryClient.invalidateQueries({ queryKey: memoryKeys.websiteList() });
-      queryClient.invalidateQueries({ queryKey: memoryKeys.websiteDetail(variables.domain) });
+      queryClient.invalidateQueries({ queryKey: memoryKeys.websiteList(variables.agentId) });
+      queryClient.invalidateQueries({
+        queryKey: memoryKeys.websiteDetail(variables.agentId, variables.domain),
+      });
     },
   });
 }

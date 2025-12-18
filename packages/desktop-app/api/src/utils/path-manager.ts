@@ -501,12 +501,41 @@ export class PathManager {
     return env;
   }
 
+  static getScreenCaptureHelperPath(): string {
+    if (this.isDevMode()) {
+      // Dev: use locally built helper from native source
+      const workspaceRoot = this.findWorkspaceRoot();
+      if (!workspaceRoot) {
+        throw new Error('Cannot find workspace root for dev screen-capture-helper');
+      }
+      return path.join(
+        workspaceRoot,
+        'packages',
+        'desktop-app',
+        'native',
+        'screen-capture-helper',
+        '.build',
+        'debug',
+        'screen-capture-helper'
+      );
+    }
+
+    // Prod: use bundled helper from app resources
+    if (!process.resourcesPath) {
+      throw new Error('process.resourcesPath not available for prod screen-capture-helper');
+    }
+    return path.join(
+      process.resourcesPath,
+      'app.asar.unpacked',
+      'dist-electron',
+      'desktop-app',
+      'bin',
+      'screen-capture-helper'
+    );
+  }
+
   static getScreenCaptureHelperCandidates(): string[] {
-    return this.getBundledResourceCandidates([
-      ['dist-electron', 'desktop-app', 'bin', 'screen-capture-helper'],
-      ['dist-electron', 'desktop-app', 'bin', 'screen-capture-helper.app', 'Contents', 'MacOS', 'screen-capture-helper'],
-      ['desktop-app', 'native', 'screen-capture-helper', '.build', 'release', 'screen-capture-helper'],
-      ['desktop-app', 'native', 'screen-capture-helper', '.build', 'debug', 'screen-capture-helper'],
-    ]);
+    // Single path, no fallbacks
+    return [this.getScreenCaptureHelperPath()];
   }
 }

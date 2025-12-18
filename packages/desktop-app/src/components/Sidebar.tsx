@@ -22,7 +22,6 @@ import {
 import {
   AlertOctagon,
   Bot,
-  Brain,
   CalendarClock,
   CheckCircle,
   ChevronLeft,
@@ -41,6 +40,7 @@ import {
 } from 'lucide-react';
 
 import { getApiUrl } from '../config/api';
+import { systemTools } from '../generated/tool-client';
 import api from '../hooks/api';
 import { useAutoUpdater } from '../hooks/useAutoUpdater';
 import { useUserContext } from '../hooks/useUser';
@@ -49,7 +49,6 @@ import { useAgentStore } from '../stores/agentStore';
 import { View } from '../stores/pageStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSettingsStore } from '../stores/settingsStore';
-import { systemTools } from '../generated/tool-client';
 import { getAssetPath } from '../utils/assets';
 import { usePerformanceMonitor } from '../utils/performanceMonitor';
 import { useWhyDidYouUpdate } from '../utils/useWhyDidYouUpdate';
@@ -958,15 +957,6 @@ export function Sidebar({
               onClick={() => onNavigate?.('tasks')}
               className="hover:-translate-y-[1px]"
             />
-            <SidebarNavButton
-              collapsed={collapsed}
-              icon={Brain}
-              label="Memories"
-              title={collapsed ? 'Memories' : undefined}
-              active={isActiveView('memories')}
-              onClick={() => onNavigate?.('memories')}
-              className="hover:-translate-y-[1px]"
-            />
             <SidebarCollapsibleSection
               collapsed={collapsed}
               label="Security"
@@ -1612,7 +1602,10 @@ export function Sidebar({
                               ? async () => {
                                   // Use the tool flow for downloading updates
                                   // Progress tracking still works via electron events in useAutoUpdater
-                                  await systemTools.updateSystem({ action: 'download' }, 'User clicked download update button');
+                                  await systemTools.updateSystem(
+                                    { action: 'download' },
+                                    'User clicked download update button'
+                                  );
                                 }
                               : handleCheckForUpdates
                           }

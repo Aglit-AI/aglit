@@ -27,27 +27,7 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return [
-      'Navigate to a URL using your native Chrome browser with full network traffic logging enabled.',
-      '',
-      '⚠️ **WARNING: This will close ALL existing Chrome windows and tabs! Avoid using this if the user has any windows open.**',
-      '',
-      'This tool is designed for OSA (AppleScript) browser sessions on macOS where you need',
-      'complete network request/response data. It works by:',
-      '1. Quitting Chrome completely (closing all windows)',
-      '2. Relaunching Chrome with --log-net-log to capture all network traffic',
-      '3. Navigating to your requested URL',
-      '',
-      'Use this when you need to:',
-      '- Debug API requests and responses',
-      '- Capture authentication flows',
-      '- Analyze network performance',
-      '- See full request/response headers and bodies',
-      '',
-      'Network logs are saved to the session directory and can be retrieved via getNetworkLogs().',
-      '',
-      'For regular browsing without network capture, use the standard navigate tool instead.',
-    ].join('\n');
+    return 'Navigate with full network logging (macOS Chrome). WARNING: Closes all Chrome windows! Use for debugging API requests, auth flows, network analysis.';
   }
 
   get shortDescription(): string {

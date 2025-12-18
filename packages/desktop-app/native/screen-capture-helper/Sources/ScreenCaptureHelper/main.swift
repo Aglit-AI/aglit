@@ -306,7 +306,9 @@ final class ScreenCaptureHelper {
     private let streamSessionsQueue = DispatchQueue(label: "ai.aglit.screen-capture-helper.stream-sessions", attributes: .concurrent)
     private var cachedContent: SCShareableContent?
     private var contentCacheTime: Date?
-    private let contentCacheTTL: TimeInterval = 5.0 // Cache for 5 seconds
+    private let contentCacheTTL: TimeInterval = 120.0 // Cache valid for 2 minutes
+    private let backgroundRefreshInterval: TimeInterval = 30.0 // Refresh every 30 seconds
+    private var backgroundRefreshTask: Task<Void, Never>?
 
     /// Get shareable content with caching to avoid repeated slow enumeration
     private func getShareableContent() async throws -> SCShareableContent {
@@ -321,12 +323,32 @@ final class ScreenCaptureHelper {
         return content
     }
 
-    /// Pre-warm the content cache at startup
+    /// Pre-warm the content cache at startup and start background refresh
     func warmup() async {
         do {
             _ = try await getShareableContent()
         } catch {
             // Ignore warmup errors - will retry on first capture
+        }
+        startBackgroundRefresh()
+    }
+
+    /// Start background task to keep the SCShareableContent cache warm
+    /// This prevents the slow enumeration from blocking actual captures
+    private func startBackgroundRefresh() {
+        backgroundRefreshTask?.cancel()
+        backgroundRefreshTask = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(backgroundRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                do {
+                    let content = try await SCShareableContent.current
+                    cachedContent = content
+                    contentCacheTime = Date()
+                } catch {
+                    // Ignore refresh errors - cache remains valid until TTL
+                }
+            }
         }
     }
 
@@ -412,11 +434,9 @@ final class ScreenCaptureHelper {
             }
             let session = try await getOrCreateStreamSession(key: sessionKey, command: command)
 
-            // Refresh window status on each capture for window targets
-            if command.target == .window, let windowNumber = command.windowNumber {
-                let currentStatus = try await checkWindowStatus(windowNumber: windowNumber)
-                session.updateWindowStatus(currentStatus)
-            }
+            // Window status is already set during session creation and updated when
+            // the underlying stream detects visibility changes. Skip the expensive
+            // checkWindowStatus call on every frame to improve capture performance.
 
             let timeout = command.timeoutMs ?? 5000
             return try await session.nextFrame(timeoutMs: timeout)

@@ -25,6 +25,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   BookOpen,
   Bot,
+  Brain,
   Copy,
   DownloadCloud,
   MessageSquare,
@@ -85,6 +86,7 @@ import { PublishConfiguratorDialog } from './components/shared/PublishConfigurat
 import { PublishModal } from './components/shared/PublishModal';
 import { AgentEvaluation } from './components/tabs/AgentEvaluationTab';
 import { DetailsTab } from './components/tabs/DetailsTab';
+import { MemoriesTab } from './components/tabs/MemoriesTab';
 import { PublishingTab } from './components/tabs/PublishingTab';
 import { SecurityTab } from './components/tabs/SecurityTab';
 import { ToolsTab } from './components/tabs/ToolsTab';
@@ -108,21 +110,6 @@ const DEFAULT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   { phrase: 'Create a summary of recent changes', tags: ['create'] },
   { phrase: 'What should I focus on today?', tags: ['create'] },
 ];
-
-const formatBytes = (bytes: number): string => {
-  if (!Number.isFinite(bytes) || bytes <= 0) {
-    return '0 B';
-  }
-  const units = ['B', 'KB', 'MB', 'GB'];
-  let value = bytes;
-  let unitIndex = 0;
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024;
-    unitIndex += 1;
-  }
-  const formatted = value % 1 === 0 ? value.toFixed(0) : value.toFixed(1);
-  return `${formatted} ${units[unitIndex]}`;
-};
 
 const isEvaluationToolId = (toolId: string): toolId is (typeof EVALUATION_TOOL_IDS)[number] =>
   (EVALUATION_TOOL_IDS as readonly string[]).includes(toolId);
@@ -318,9 +305,6 @@ interface ToolsTabContentProps {
   onRequireReasonChange: (value: boolean) => void;
   toolTimeoutSeconds: number | null;
   onToolTimeoutChange: (value: number | null) => void;
-  memoryEnabled: boolean;
-  onMemoryEnabledChange: (value: boolean) => void;
-  onViewMemories: () => void;
 }
 
 const ToolsTabContent = ({
@@ -343,9 +327,6 @@ const ToolsTabContent = ({
   onRequireReasonChange,
   toolTimeoutSeconds,
   onToolTimeoutChange,
-  memoryEnabled,
-  onMemoryEnabledChange,
-  onViewMemories,
 }: ToolsTabContentProps) => (
   <ToolsTab
     item={item}
@@ -367,9 +348,57 @@ const ToolsTabContent = ({
     onRequireReasonChange={onRequireReasonChange}
     toolTimeoutSeconds={toolTimeoutSeconds}
     onToolTimeoutChange={onToolTimeoutChange}
+  />
+);
+
+interface MemoriesTabContentProps {
+  item: Agent;
+  memoryEnabled: boolean;
+  onMemoryEnabledChange: (value: boolean) => void;
+  agentMemoriesText: string;
+  onAgentMemoriesTextChange: (text: string) => void;
+  agentMemoriesLoading: boolean;
+  agentMemoriesSaving: boolean;
+  agentMemoriesUpdatedAt: string | null;
+  agentMemoriesSize: number;
+  agentMemoriesByteLimit: number | null;
+  onSaveAgentMemories: () => void;
+  onDeleteAgentMemories: () => void;
+  agentMemoriesDeleting: boolean;
+  agentMemoriesError: string | null;
+}
+
+const MemoriesTabContent = ({
+  item,
+  memoryEnabled,
+  onMemoryEnabledChange,
+  agentMemoriesText,
+  onAgentMemoriesTextChange,
+  agentMemoriesLoading,
+  agentMemoriesSaving,
+  agentMemoriesUpdatedAt,
+  agentMemoriesSize,
+  agentMemoriesByteLimit,
+  onSaveAgentMemories,
+  onDeleteAgentMemories,
+  agentMemoriesDeleting,
+  agentMemoriesError,
+}: MemoriesTabContentProps) => (
+  <MemoriesTab
+    item={item}
     memoryEnabled={memoryEnabled}
     onMemoryEnabledChange={onMemoryEnabledChange}
-    onViewMemories={onViewMemories}
+    agentMemoriesText={agentMemoriesText}
+    onAgentMemoriesTextChange={onAgentMemoriesTextChange}
+    agentMemoriesLoading={agentMemoriesLoading}
+    agentMemoriesSaving={agentMemoriesSaving}
+    agentMemoriesUpdatedAt={agentMemoriesUpdatedAt}
+    agentMemoriesSize={agentMemoriesSize}
+    agentMemoriesByteLimit={agentMemoriesByteLimit}
+    onSaveAgentMemories={onSaveAgentMemories}
+    onDeleteAgentMemories={onDeleteAgentMemories}
+    agentMemoriesDeleting={agentMemoriesDeleting}
+    agentMemoriesError={agentMemoriesError}
   />
 );
 
@@ -856,7 +885,6 @@ export function AgentsPage() {
     DEFAULT_TOOL_TIMEOUT_SECONDS
   );
   const [memoryEnabled, setMemoryEnabled] = useState<boolean>(true);
-  const [memoryDialogOpen, setMemoryDialogOpen] = useState(false);
   const [memoryDialogLoading, setMemoryDialogLoading] = useState(false);
   const [memoryDialogSaving, setMemoryDialogSaving] = useState(false);
   const [memoryDialogDeleting, setMemoryDialogDeleting] = useState(false);
@@ -871,7 +899,7 @@ export function AgentsPage() {
     setMemoryDialogSize(data?.sizeBytes ?? 0);
     setMemoryDialogByteLimit(data?.byteLimit ?? null);
   }, []);
-  const loadMemoriesForDialog = useCallback(async () => {
+  const loadAgentMemories = useCallback(async () => {
     if (!current?.id) {
       return;
     }
@@ -888,18 +916,6 @@ export function AgentsPage() {
       setMemoryDialogLoading(false);
     }
   }, [applyMemoriesResponse, current?.id]);
-  const handleOpenMemoryDialog = useCallback(() => {
-    if (!current?.id) {
-      toast.error('Select an agent to view memories.');
-      return;
-    }
-    setMemoryDialogOpen(true);
-    void loadMemoriesForDialog();
-  }, [current?.id, loadMemoriesForDialog, toast]);
-  const handleCloseMemoryDialog = useCallback(() => {
-    setMemoryDialogOpen(false);
-    setMemoryDialogError(null);
-  }, []);
   const handleSaveMemories = useCallback(async () => {
     if (!current?.id) {
       return;
@@ -945,25 +961,6 @@ export function AgentsPage() {
 
   // Derived state for save-related variables
   const saveLoading = saveStatus === 'saving';
-  const memoryDialogActionInProgress = memoryDialogSaving || memoryDialogDeleting;
-  const formattedMemoryUpdatedAt = useMemo(() => {
-    if (!memoryDialogUpdatedAt) {
-      return null;
-    }
-    try {
-      return new Date(memoryDialogUpdatedAt).toLocaleString();
-    } catch {
-      return memoryDialogUpdatedAt;
-    }
-  }, [memoryDialogUpdatedAt]);
-  const formattedMemoryLimit = useMemo(
-    () => formatBytes(memoryDialogByteLimit ?? 5 * 1024),
-    [memoryDialogByteLimit]
-  );
-  const formattedMemoryUsage = useMemo(
-    () => `${formatBytes(memoryDialogSize)} / ${formattedMemoryLimit}`,
-    [formattedMemoryLimit, memoryDialogSize]
-  );
 
   const { updateAgentTools } = useUpdateAgentTools();
   const {
@@ -1485,8 +1482,7 @@ export function AgentsPage() {
       throw new Error('Failed to import agent');
     }
     return data.agents;
-  }, []
-  );
+  }, []);
 
   // Callback when import succeeds
   const handleImportSuccess = useCallback(
@@ -3083,9 +3079,27 @@ export function AgentsPage() {
           onRequireReasonChange: handleRequireReasonSettingChange,
           toolTimeoutSeconds,
           onToolTimeoutChange: handleToolTimeoutChange,
+        },
+      },
+      {
+        id: 'memories',
+        label: 'Memories',
+        icon: <Brain size={16} />,
+        component: MemoriesTabContent,
+        additionalProps: {
           memoryEnabled,
           onMemoryEnabledChange: setMemoryEnabled,
-          onViewMemories: handleOpenMemoryDialog,
+          agentMemoriesText: memoryDialogText,
+          onAgentMemoriesTextChange: setMemoryDialogText,
+          agentMemoriesLoading: memoryDialogLoading,
+          agentMemoriesSaving: memoryDialogSaving,
+          agentMemoriesUpdatedAt: memoryDialogUpdatedAt,
+          agentMemoriesSize: memoryDialogSize,
+          agentMemoriesByteLimit: memoryDialogByteLimit,
+          onSaveAgentMemories: handleSaveMemories,
+          onDeleteAgentMemories: handleDeleteMemories,
+          agentMemoriesDeleting: memoryDialogDeleting,
+          agentMemoriesError: memoryDialogError,
         },
       },
       {
@@ -3186,6 +3200,17 @@ export function AgentsPage() {
       handleOpenUrl,
       copiedUrl,
       localPublishStates,
+      memoryEnabled,
+      memoryDialogText,
+      memoryDialogLoading,
+      memoryDialogSaving,
+      memoryDialogUpdatedAt,
+      memoryDialogSize,
+      memoryDialogByteLimit,
+      handleSaveMemories,
+      handleDeleteMemories,
+      memoryDialogDeleting,
+      memoryDialogError,
     ]
   );
 
@@ -3197,6 +3222,13 @@ export function AgentsPage() {
       setDetailActiveTab(null);
     }
   }, [detailActiveTab, tabs]);
+
+  // Load agent memories when the Memories tab is active and agent changes
+  useEffect(() => {
+    if (detailActiveTab === 'memories' && current?.id) {
+      void loadAgentMemories();
+    }
+  }, [detailActiveTab, current?.id, loadAgentMemories]);
 
   // Handle selecting an agent
   const handleSelectAgent = React.useCallback(
@@ -3304,12 +3336,15 @@ export function AgentsPage() {
                     if (toolResult?.config && toolResult?.agentId) {
                       // Update store and react-query cache
                       upsertAgentFromConfig(toolResult.config);
-                      queryClient.setQueryData<AgentConfig[] | undefined>(agentKeys.lists(), oldList => {
-                        const existing = oldList ? [...oldList] : [];
-                        const byId = new Map(existing.map(agent => [agent.id, agent]));
-                        byId.set(toolResult.agentId!, toolResult.config!);
-                        return Array.from(byId.values());
-                      });
+                      queryClient.setQueryData<AgentConfig[] | undefined>(
+                        agentKeys.lists(),
+                        oldList => {
+                          const existing = oldList ? [...oldList] : [];
+                          const byId = new Map(existing.map(agent => [agent.id, agent]));
+                          byId.set(toolResult.agentId!, toolResult.config!);
+                          return Array.from(byId.values());
+                        }
+                      );
                       setCurrentAgent(toolResult.agentId);
                       // Refetch to ensure sync with backend
                       void refetchAgents();
@@ -3358,90 +3393,6 @@ export function AgentsPage() {
           examplePhraseTagFilter={enhanceExampleTagFilter || undefined}
         />
       )}
-
-      <Dialog
-        isOpen={memoryDialogOpen}
-        onClose={handleCloseMemoryDialog}
-        title="Agent Memories"
-        maxWidth="4xl"
-        showCloseButton={true}
-      >
-        <div className="space-y-4">
-          <p className="text-sm text-slate-200">
-            Review everything this agent has stored between runs. Memories should summarize the most
-            important IDs, assets, or lessons so future sessions can pick up quickly.
-          </p>
-          <div className="flex flex-wrap gap-4 text-xs text-slate-400">
-            <span>
-              <span className="text-slate-300">Usage:</span> {formattedMemoryUsage}
-            </span>
-            <span>
-              <span className="text-slate-300">Last updated:</span>{' '}
-              {formattedMemoryUpdatedAt ?? 'No memories saved yet'}
-            </span>
-          </div>
-          {!memoryEnabled && (
-            <div className="rounded-lg border border-amber-300/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-              Memory is currently disabled for this agent. You can still edit the stored text, but
-              it will not load during sessions until memory is enabled.
-            </div>
-          )}
-          {memoryDialogError && (
-            <div className="rounded-lg border border-red-400/40 bg-red-500/10 px-4 py-3 text-xs text-red-200">
-              {memoryDialogError}
-            </div>
-          )}
-          {memoryDialogLoading ? (
-            <div className="rounded-lg border border-slate-700/70 bg-slate-900/70 px-4 py-12 text-center text-sm text-slate-300">
-              Loading memories…
-            </div>
-          ) : (
-            <textarea
-              className="min-h-[320px] w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-4 py-3 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
-              value={memoryDialogText}
-              onChange={event => setMemoryDialogText(event.target.value)}
-              placeholder="Summaries, IDs, and lessons go here..."
-              disabled={memoryDialogLoading || memoryDialogActionInProgress}
-            />
-          )}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/60 pt-4">
-            <button
-              type="button"
-              onClick={handleDeleteMemories}
-              disabled={memoryDialogLoading || memoryDialogActionInProgress}
-              className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition ${
-                memoryDialogLoading || memoryDialogActionInProgress
-                  ? 'cursor-not-allowed border-slate-700/50 text-slate-500'
-                  : 'border-red-500/40 text-red-200 hover:border-red-400/70 hover:text-red-100'
-              }`}
-            >
-              <Trash2 size={16} />
-              Delete all memories
-            </button>
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={handleCloseMemoryDialog}
-                className="rounded-lg border border-slate-700/70 px-4 py-2 text-sm font-semibold text-slate-200 hover:border-slate-500 hover:text-white"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveMemories}
-                disabled={memoryDialogLoading || memoryDialogActionInProgress}
-                className={`rounded-lg px-5 py-2 text-sm font-semibold text-white transition ${
-                  memoryDialogLoading || memoryDialogActionInProgress
-                    ? 'cursor-not-allowed bg-slate-700/70'
-                    : 'bg-sky-600 hover:bg-sky-500'
-                }`}
-              >
-                {memoryDialogSaving ? 'Updating…' : 'Update memories'}
-              </button>
-            </div>
-          </div>
-        </div>
-      </Dialog>
 
       {/* Agent Documentation Dialog */}
       {showAgentDocs && (

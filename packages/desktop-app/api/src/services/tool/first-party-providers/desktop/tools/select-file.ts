@@ -41,7 +41,7 @@ export class DesktopSelectFileTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return `Selects a file in the currently open macOS file picker (NSOpenPanel) by typing the absolute path directly into the dialog. Use this immediately after a website or native app opens the system file picker so the agent can choose attachments without relying on the browser-only upload tool. Works on macOS only.`;
+    return `Select a file in macOS NSOpenPanel by typing the path. Use after a file picker dialog opens.`;
   }
 
   get shortDescription(): string {
@@ -221,7 +221,11 @@ export class DesktopSelectFileTool extends BaseDesktopTool {
       });
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : typeof error === 'string' ? error : 'Unknown error';
+        error instanceof Error
+          ? error.message
+          : typeof error === 'string'
+            ? error
+            : 'Unknown error';
       return {
         content: [
           {

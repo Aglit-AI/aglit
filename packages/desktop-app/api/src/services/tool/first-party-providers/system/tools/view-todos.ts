@@ -21,9 +21,7 @@ export class ViewTodosTool extends BaseTool {
   }
 
   get description(): string {
-    return `View the current session todo list with status and proof of completion. Shows all todos in FIFO order. Completed items remain visible with their proof (tool execution reference).
-
-Use this to check what tasks remain before calling p1_system_finalize_message.`;
+    return `View session todo list with status and proofs. Check before calling finalize_message.`;
   }
 
   get shortDescription(): string {

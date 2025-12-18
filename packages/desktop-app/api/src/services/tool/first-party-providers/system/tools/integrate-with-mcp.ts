@@ -16,7 +16,7 @@ export class IntegrateWithMcpTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Integrate with an MCP (Model Context Protocol) server. Automatically handles OAuth authentication (opens browser if needed), waits for authentication to complete, registers the provider, and discovers available tools. Use this to connect to third-party MCP servers like Notion, GitHub, or custom MCP implementations.\n\nBehavior:\n- For servers requiring OAuth: Opens browser window and WAITS (up to 3 minutes) for user to complete authentication\n- Returns complete list of discovered tools once OAuth succeeds\n- For servers without auth: Connects immediately and returns tool list\n\nIMPORTANT: After calling this tool:\n1. If successful, you will receive the full list of available tools from the MCP server\n2. You can immediately use these tools in the same session - no need to wait or send follow-up message\n3. Tell the user what tools were successfully integrated and suggest trying one\n4. If OAuth times out, the user may need to complete authentication and you can check status later';
+    return 'Connect to an MCP server. Handles OAuth (waits up to 3min), registers provider, discovers tools. Returns tool list on success.';
   }
 
   get shortDescription(): string {

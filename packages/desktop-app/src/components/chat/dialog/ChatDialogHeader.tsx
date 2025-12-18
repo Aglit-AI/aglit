@@ -44,20 +44,22 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
   const showDocsButton = !isPublicChat && typeof onDocsClick === 'function';
   const showPublishButton = !isPublicChat;
   const publishDisabled = publishLoading || !allowSessionActions;
-  const iconSize = isPublicChat ? 'h-10 w-10' : 'h-12 w-12';
-  const iconInnerSize = 'h-5 w-5';
-  const iconRounding = 'rounded-2xl';
-  const headerPadding = isPublicChat ? 'px-4 py-2.5' : 'px-6 py-4';
-  const textSize = isPublicChat ? 'text-lg' : 'text-xl';
+  const iconSize = isPublicChat ? 'h-8 w-8' : 'h-12 w-12';
+  const iconInnerSize = isPublicChat ? 'h-4 w-4' : 'h-5 w-5';
+  const iconRounding = 'rounded-xl';
+  const headerPadding = isPublicChat ? 'px-3 py-2' : 'px-6 py-4';
+  const textSize = isPublicChat ? 'text-base' : 'text-xl';
   const stackSpacing = isPublicChat ? 'space-y-0' : 'space-y-1';
   const showBackButton = isPublicChat && typeof onBack === 'function';
-  const headerContentGap = isPublicChat ? (showBackButton ? 'gap-3' : 'gap-2.5') : 'gap-3';
+  const headerContentGap = isPublicChat ? (showBackButton ? 'gap-2' : 'gap-2') : 'gap-3';
 
-  const headerHeightClass = isPublicChat ? 'min-h-[10vh] flex items-center' : '';
+  const headerHeightClass = isPublicChat ? 'flex items-center' : '';
+  // Add safe area padding for phone island/notch on public chat
+  const safeAreaClass = isPublicChat ? 'pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)]' : '';
 
   return (
     <header
-      className={`flex-none border-b border-slate-800/60 bg-slate-900/70 transition-all duration-300 ${headerPadding} ${headerHeightClass}`.trim()}
+      className={`flex-none border-b border-slate-800/60 bg-slate-900/70 transition-all duration-300 ${headerPadding} ${headerHeightClass} ${safeAreaClass}`.trim()}
       data-chat-dialog-header="true"
     >
       <div className="flex items-center justify-between gap-4">
@@ -66,7 +68,7 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
             <button
               type="button"
               onClick={onBack!}
-              className="inline-flex items-center justify-center text-slate-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 text-2xl leading-none -ml-1 px-4 py-2"
+              className="inline-flex items-center justify-center text-slate-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 text-xl leading-none px-3 py-1"
               aria-label="Go back"
             >
               ‹
@@ -85,22 +87,22 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
               <Bot className={`transition-all duration-300 ${iconInnerSize}`} />
             </div>
           )}
-          <div className={`min-w-0 ${stackSpacing}`}>
+          <div className={`min-w-0 flex-1 ${stackSpacing}`}>
             <>
               <div className="flex items-center gap-2 min-w-0">
                 {onAgentClick ? (
                   <button
                     type="button"
                     onClick={onAgentClick}
-                    className={`text-left font-semibold text-sky-100 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400/60 transition-all duration-300 ${textSize} break-words`}
-                    title={metadataTooltip ?? undefined}
+                    className={`text-left font-semibold text-sky-100 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400/60 transition-all duration-300 ${textSize} truncate`}
+                    title={metadataTooltip ?? agentDisplayName}
                   >
                     {agentDisplayName}
                   </button>
                 ) : (
                   <span
-                    className={`text-left font-semibold text-sky-100 transition-all duration-300 ${textSize} break-words`}
-                    title={metadataTooltip ?? undefined}
+                    className={`text-left font-semibold text-sky-100 transition-all duration-300 ${textSize} truncate`}
+                    title={metadataTooltip ?? agentDisplayName}
                   >
                     {agentDisplayName}
                   </span>
@@ -109,15 +111,18 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
                   <button
                     type="button"
                     onClick={onOpenSettings}
-                    className="inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-2 text-slate-300 transition hover:border-sky-400/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+                    className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-sky-400/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
                     title={settingsLabel}
                     aria-label={settingsLabel}
                   >
-                    <MoreVertical className="h-4 w-4" />
+                    <MoreVertical className="h-3.5 w-3.5" />
                   </button>
                 ) : null}
               </div>
-              <p className="text-xs text-slate-400 leading-tight whitespace-normal break-words">
+              <p
+                className={`leading-tight truncate ${isPublicChat ? 'text-[10px] text-slate-400/80' : 'text-xs text-slate-400'}`}
+                title={subtitleText}
+              >
                 {subtitleText}
               </p>
             </>

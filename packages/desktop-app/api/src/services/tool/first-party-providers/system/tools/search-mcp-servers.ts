@@ -16,7 +16,7 @@ export class SearchMcpServersTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Search for MCP (Model Context Protocol) servers across popular registries like Claude MCP Registry, Rube.dev, and GitHub. Returns a list of available MCP servers with their URLs, descriptions, and connection details. Use this to discover third-party integrations before using integrate_with_mcp to connect them.';
+    return 'Search MCP server registries (Claude, Rube.dev, GitHub). Returns servers with URLs and connection details.';
   }
 
   get shortDescription(): string {

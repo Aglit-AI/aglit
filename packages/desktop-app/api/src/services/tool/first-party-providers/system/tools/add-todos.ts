@@ -22,12 +22,7 @@ export class AddTodosTool extends BaseTool {
   }
 
   get description(): string {
-    return `Add one or more todo items to the session task list. Call this FIRST at the start of every task to break down what you will do.
-
-USAGE: Pass an array of strings in the "items" field.
-Example: { "items": ["Step 1: Search for information", "Step 2: Analyze results", "Step 3: Provide summary"] }
-
-The todos are visible to the user and must all be marked as done (with proof) or not possible before the session can be finalized.`;
+    return `Add todo items to session task list. Pass items as string array. Todos must be marked done before session finishes.`;
   }
 
   get shortDescription(): string {
@@ -69,12 +64,16 @@ The todos are visible to the user and must all be marked as done (with proof) or
     const sessionId = context?.sessionId;
 
     if (!agentId || !sessionId) {
-      return this.createErrorResult('Missing agentId or sessionId in context', { windowId: 'system' });
+      return this.createErrorResult('Missing agentId or sessionId in context', {
+        windowId: 'system',
+      });
     }
 
     const items = args.items;
     if (!Array.isArray(items) || items.length === 0) {
-      return this.createErrorResult('items must be a non-empty array of strings', { windowId: 'system' });
+      return this.createErrorResult('items must be a non-empty array of strings', {
+        windowId: 'system',
+      });
     }
 
     // Filter and validate items

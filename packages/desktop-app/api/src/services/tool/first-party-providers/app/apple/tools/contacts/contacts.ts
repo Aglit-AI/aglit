@@ -21,7 +21,7 @@ export class ContactsTool extends BaseAppleTool {
   }
 
   get description(): string {
-    return 'Search, create, and manage contacts using the macOS Contacts app. Can search by name, phone, email, or other contact fields.';
+    return 'Search and manage contacts. Search by name, phone, email, or other fields.';
   }
 
   get shortDescription(): string {

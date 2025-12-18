@@ -15,6 +15,7 @@ import {
 import { ImageAnalysisTool } from './tools/file-image-analysis-tool';
 import { FileAnnotateTool } from './tools/file-annotate-tool';
 import { FileDeleteTool } from './tools/file-delete';
+import { FileSearchTool } from './tools/file-search-tool';
 import { FileUpdateTool } from './tools/file-update-tool';
 import { FileWriteTool } from './tools/file-write-tool';
 import { ViewFileTool } from './tools/view-file';
@@ -63,6 +64,7 @@ export class FileProvider implements FirstPartyToolProvider {
       FileUpdateTool,
       ViewFileTool,
       FileDeleteTool,
+      FileSearchTool,
       ImageAnalysisTool,
       FileAnnotateTool,
     ]);

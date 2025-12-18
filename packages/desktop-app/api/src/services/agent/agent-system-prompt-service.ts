@@ -1,4 +1,5 @@
 import type { AgentAsset, AgentConfig, SessionTodoItem } from '@aglit-ai/types';
+import { TOOL_SCHEMAS } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -39,6 +40,54 @@ websiteSpecificMemories - for website-specific memories (keyed by domain like "g
 To update an existing memory, include the "id" field. To delete, include "id" and set "delete": true.
 Use entity memories for: user preferences, login info (not passwords), UI navigation patterns, successful automation strategies.
 `;
+
+/**
+ * Generate schema guidance for p1_system_finalize_message from TOOL_SCHEMAS
+ * This ensures the system prompt stays in sync with the YAML schema definitions
+ */
+function generateFinalizeSchemaGuidance(): string {
+  const schema = TOOL_SCHEMAS['p1_system_finalize_message'];
+  if (!schema?.inputSchema?.properties) {
+    return '';
+  }
+
+  const props = schema.inputSchema.properties as Record<string, any>;
+  const required = (schema.inputSchema.required as string[]) || [];
+
+  const lines: string[] = ['p1_system_finalize_message Schema Requirements:'];
+
+  for (const [key, prop] of Object.entries(props)) {
+    const isRequired = required.includes(key);
+    const reqLabel = isRequired ? ', required' : '';
+    const type = prop.type || 'any';
+    const desc = prop.description || '';
+
+    // For arrays with object items, show the item structure
+    if (type === 'array' && prop.items?.type === 'object' && prop.items?.properties) {
+      const itemProps = prop.items.properties as Record<string, any>;
+      const itemRequired = (prop.items.required as string[]) || [];
+      const itemFields = Object.keys(itemProps)
+        .map(k => `"${k}": "${itemProps[k]?.description || k}"`)
+        .join(', ');
+
+      lines.push(`- ${key} (array of objects${reqLabel}): ${desc}`);
+      lines.push(`  Each item: { ${itemFields} }`);
+
+      // Special warning for bugs field
+      if (key === 'bugs') {
+        lines.push(`  WRONG: ["string"] - this will FAIL validation!`);
+        lines.push(`  RIGHT: [{ ${itemRequired.map(k => `"${k}": "..."`).join(', ')} }] or []`);
+      }
+    } else if (type === 'array') {
+      const itemType = prop.items?.type || 'any';
+      lines.push(`- ${key} (array of ${itemType}s${reqLabel}): ${desc}`);
+    } else {
+      lines.push(`- ${key} (${type}${reqLabel}): ${desc}`);
+    }
+  }
+
+  return lines.join('\n');
+}
 
 const ASSET_TYPE_LABELS: Record<AgentAsset['type'], string> = {
   file: 'File',
@@ -349,6 +398,7 @@ export function buildSystemPromptWithAssets(
   if (memoryEnabled) {
     parts.push(`Memory Guidelines:\n${MEMORY_GUIDELINES}`);
     parts.push(ENTITY_MEMORY_GUIDELINES.trim());
+    parts.push(generateFinalizeSchemaGuidance());
   }
 
   return parts.join('\n\n');
