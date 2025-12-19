@@ -12,6 +12,7 @@ import {
   normalizeInputPath,
   resolveAbsoluteFilePath,
   createFileBackup,
+  assertPathAllowedForWrite,
 } from '../file-tool-service';
 
 interface FileWriteArgs {
@@ -75,6 +76,7 @@ export class FileWriteTool {
       }
 
       const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, windowId);
+      assertPathAllowedForWrite(terminalService, windowId, absolutePath);
 
       const overwrite = args.overwrite === true;
       const existing = fs.existsSync(absolutePath);

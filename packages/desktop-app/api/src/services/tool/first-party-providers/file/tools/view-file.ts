@@ -15,6 +15,7 @@ import {
   normalizeInputPath,
   persistFilePreviewAsset,
   resolveAbsoluteFilePath,
+  assertPathAllowedForRead,
 } from '../file-tool-service';
 
 interface ViewFileArgs {
@@ -93,6 +94,7 @@ export class ViewFileTool {
       }
 
       const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, windowId);
+      assertPathAllowedForRead(terminalService, windowId, absolutePath);
 
       if (!fs.existsSync(absolutePath)) {
         throw new Error(`File not found: ${absolutePath}`);
