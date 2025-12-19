@@ -9,6 +9,7 @@ import {
   formatFileSize,
   normalizeInputPath,
   resolveAbsoluteFilePath,
+  assertPathAllowedForWrite,
 } from '../file-tool-service';
 
 interface FileDeleteArgs {
@@ -64,6 +65,7 @@ export class FileDeleteTool {
       }
 
       const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, windowId);
+      assertPathAllowedForWrite(terminalService, windowId, absolutePath);
 
       if (!fs.existsSync(absolutePath)) {
         throw new Error(`File not found: ${absolutePath}`);

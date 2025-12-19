@@ -9,6 +9,8 @@ import { TerminalSecurityOptions, TerminalService } from '../../../core/terminal
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { resolveTerminalIdSelection } from '../terminal/terminal-history-service';
 
+type PermissionKind = 'read' | 'write';
+
 export interface TerminalResolutionResult {
   sessionId: string;
   windowId: string;
@@ -286,6 +288,68 @@ export function buildSessionPath(agentId: string, sessionId: string): string {
 export function ensureParentDirectoryExists(targetPath: string): void {
   const parentDir = path.dirname(targetPath);
   fs.mkdirSync(parentDir, { recursive: true });
+}
+
+function isPathWithinAllowed(targetPath: string, allowedDirectories: string[]): boolean {
+  if (!allowedDirectories || allowedDirectories.length === 0) {
+    return true; // No restrictions
+  }
+
+  const normalizedTarget = path.resolve(targetPath);
+
+  for (const dir of allowedDirectories) {
+    if (dir === '*') {
+      return true; // Explicit allow-all
+    }
+    const normalizedDir = path.resolve(dir);
+    const relative = path.relative(normalizedDir, normalizedTarget);
+    if (!relative.startsWith('..') && !path.isAbsolute(relative)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function assertPathAllowed(
+  kind: PermissionKind,
+  terminalService: TerminalService,
+  windowId: string | undefined,
+  absolutePath: string
+): void {
+  if (!windowId) {
+    return;
+  }
+  const session = terminalService.getSession(windowId);
+  if (!session) {
+    return;
+  }
+
+  const allowed = kind === 'write' ? session.allowedWriteDirectories : session.allowedReadDirectories;
+  if (isPathWithinAllowed(absolutePath, allowed || [])) {
+    return;
+  }
+
+  const label = kind === 'write' ? 'write' : 'read';
+  const allowListText = (allowed ?? []).length ? allowed!.join(', ') : 'none';
+  throw new Error(
+    `Insufficient ${label} permissions for ${absolutePath}. Allowed ${label} directories: ${allowListText}`
+  );
+}
+
+export function assertPathAllowedForWrite(
+  terminalService: TerminalService,
+  windowId: string | undefined,
+  absolutePath: string
+): void {
+  assertPathAllowed('write', terminalService, windowId, absolutePath);
+}
+
+export function assertPathAllowedForRead(
+  terminalService: TerminalService,
+  windowId: string | undefined,
+  absolutePath: string
+): void {
+  assertPathAllowed('read', terminalService, windowId, absolutePath);
 }
 
 export function createFileBackup(sourcePath: string): string | null {

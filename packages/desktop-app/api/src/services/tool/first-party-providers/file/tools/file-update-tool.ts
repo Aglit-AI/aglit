@@ -11,6 +11,8 @@ import {
   inferTextFormatFromPath,
   normalizeInputPath,
   resolveAbsoluteFilePath,
+  assertPathAllowedForRead,
+  assertPathAllowedForWrite,
 } from '../file-tool-service';
 
 type FileUpdateMode = 'replace' | 'delete' | 'insert_after';
@@ -99,6 +101,8 @@ export class FileUpdateTool {
       if (!fs.existsSync(absolutePath)) {
         throw new Error(`Cannot update missing file: ${absolutePath}`);
       }
+      assertPathAllowedForRead(terminalService, windowId, absolutePath);
+      assertPathAllowedForWrite(terminalService, windowId, absolutePath);
 
       const stats = fs.statSync(absolutePath);
       if (stats.isDirectory()) {
