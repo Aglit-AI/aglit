@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { LiveStream, TerminalFrame, ToolAnnotation } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
@@ -105,10 +105,6 @@ async function loadTerminalContent(path: string): Promise<string> {
   // Check cache first
   const cached = terminalContentCache.get(path);
   if (cached !== undefined) {
-    console.log('[TerminalLiveStreamWindow] Using cached terminal frame', {
-      path,
-      length: cached.length,
-    });
     return cached;
   }
 
@@ -119,13 +115,8 @@ async function loadTerminalContent(path: string): Promise<string> {
       return '';
     }
 
-    console.log('[TerminalLiveStreamWindow] Fetching terminal frame', { path, url });
     // Use secure fetch with signed headers for remote session requests
     const content = await fetchTextWithSignedHeaders(url);
-    console.log('[TerminalLiveStreamWindow] Loaded terminal frame content', {
-      path,
-      length: content?.length ?? 0,
-    });
     // Cache the content
     terminalContentCache.set(path, content);
     return content;
@@ -201,7 +192,8 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   // even if the session has stopped. The backend will return an error if the resource is gone.
   const hasInteractionContext = Boolean(sessionId && agentId && windowId);
   const isStreamStatusRunning = status === 'running' || typeof status !== 'string';
-  const shouldStreamLiveTerminal = hasInteractionContext && (isInteractive || isStreamStatusRunning);
+  const shouldStreamLiveTerminal =
+    hasInteractionContext && (isInteractive || isStreamStatusRunning);
 
   // Use terminal stream hook for interactive mode
   // Only enable when we have all required context
@@ -217,49 +209,6 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
 
   // Derive display title
   const title = useMemo(() => deriveStreamTitle(appName, windowName), [appName, windowName]);
-
-  useEffect(() => {
-    if (isPreview) {
-      return;
-    }
-    console.log('[TerminalLiveStreamWindow] Fullscreen render/update', {
-      streamId,
-      sessionId,
-      windowId,
-      mode,
-      hasInteractionContext,
-      frameCount: frames?.length ?? 0,
-    });
-    return () => {
-      if (!isPreview) {
-        console.log('[TerminalLiveStreamWindow] Fullscreen cleanup', { streamId });
-      }
-    };
-  }, [isPreview, streamId, sessionId, windowId, mode, hasInteractionContext, frames?.length]);
-
-  useEffect(() => {
-    if (isPreview) {
-      return;
-    }
-    console.log('[TerminalLiveStreamWindow] Mode changed', {
-      streamId,
-      sessionId,
-      windowId,
-      mode,
-      hasInteractionContext,
-    });
-  }, [isPreview, streamId, sessionId, windowId, mode, hasInteractionContext]);
-
-  useEffect(() => {
-    if (isPreview || !isInteractive) {
-      return;
-    }
-    console.log('[TerminalLiveStreamWindow] Terminal stream status update', {
-      streamId,
-      status: terminalStream.status,
-      lastChunkRevision: terminalStream.lastChunkRevision,
-    });
-  }, [isPreview, isInteractive, streamId, terminalStream.status, terminalStream.lastChunkRevision]);
 
   useEffect(() => {
     if (!isPreview && mode === 'interact' && !hasInteractionContext) {
@@ -517,14 +466,6 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     if (isPreview) {
       return;
     }
-    console.log('[TerminalLiveStreamWindow] Content state', {
-      streamId,
-      isInteractive,
-      terminalContentLength: terminalContent?.length ?? 0,
-      loadedFrameLength: loadedFrameContent?.length ?? 0,
-      framePath: currentFrame?.path,
-      frameTimestamp: currentFrame?.timestamp,
-    });
   }, [
     isPreview,
     streamId,
@@ -537,14 +478,6 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
 
   const handleInput = useCallback(
     (data: string) => {
-      if (!isPreview) {
-        console.log('[TerminalLiveStreamWindow] User input captured', {
-          streamId,
-          mode,
-          isInteractive,
-          length: data?.length ?? 0,
-        });
-      }
       if (isInteractive) {
         terminalStream.sendInput(data);
       }
@@ -572,7 +505,9 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     : 'flex flex-col overflow-hidden rounded-2xl bg-slate-950/95 border border-slate-800/70';
 
   const containerStyle: CSSProperties = {
-    ...(isPreview ? { height: `${previewHeight - 10}px`, minHeight: `${previewHeight - 10}px` } : {}),
+    ...(isPreview
+      ? { height: `${previewHeight - 10}px`, minHeight: `${previewHeight - 10}px` }
+      : {}),
     ...(fitPreviewToContent && isPreview
       ? { width: 'fit-content', maxWidth: '100%' }
       : { width: '100%' }),

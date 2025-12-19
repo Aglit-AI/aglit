@@ -424,6 +424,14 @@ const SESSION_SYNC_PUBLIC_PATH = REMOTE_ACCESS_ROUTES.public.sessionSync;
 const SESSION_SYNC_USER_PATH = REMOTE_ACCESS_ROUTES.user.sessionSync;
 const SESSION_SYNC_LEGACY_PATH = '/session/sync';
 const SESSION_SYNC_PATHS = [SESSION_SYNC_PUBLIC_PATH, SESSION_SYNC_USER_PATH];
+const REMOTE_AGENT_CACHE_TTL_MS = 10_000;
+const agentListCache = new Map<
+  string,
+  {
+    timestamp: number;
+    agentIds: string[];
+  }
+>();
 
 const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
 const REFRESH_TOKEN_COOKIE = 'aglit_refresh_token';
@@ -1507,75 +1515,88 @@ const resolveAgentBaseUrl = async (
     );
   }
 
-  let agentVerified = false;
-  console.info('[RemoteChatProxy] Resolving agent metadata via tunnel', {
-    agentId,
-    userId: user.id,
-    tunnelOrigin,
-  });
-  try {
-    const headers = new Headers();
-    headers.set('Accept', 'application/json');
-    headers.set('X-Cloudflare-OAuth-Email', authenticatedUser.email);
-    if (authenticatedUser.accessToken) {
-      headers.set('Authorization', `Bearer ${authenticatedUser.accessToken}`);
-    } else {
-      const safeCookies = filterSafeCookies(c.req.header('cookie') ?? c.req.header('Cookie'));
-      if (safeCookies) {
-        headers.set('Cookie', safeCookies);
-      }
-    }
-    const agentsUrl = `${tunnelOrigin.replace(/\/$/, '')}/public/agents`;
-    console.debug('[RemoteChatProxy] Fetching remote agent list', {
-      agentId,
-      agentsUrl,
-      userEmail: authenticatedUser.email,
-    });
-    const agentResponse = await fetch(agentsUrl, {
-      method: 'GET',
-      headers,
-    });
-    if (!agentResponse.ok) {
-      console.warn('[RemoteChatProxy] Failed to load agent metadata', {
-        status: agentResponse.status,
-        statusText: agentResponse.statusText,
-        agentId,
-      });
-      agentVerified = true;
-    } else {
-      const payload = (await agentResponse.json()) as {
-        agents?: Array<{
-          id: string;
-        }>;
-      };
-      const targetAgent = payload.agents?.find(a => a.id === agentId);
-      if (!targetAgent) {
-        const availableAgents = (payload.agents ?? []).map(agent => agent.id);
-        console.warn('[RemoteChatProxy] Agent not found in metadata response', {
-          requestedAgentId: agentId,
-          availableAgentIds: availableAgents.slice(0, 25),
-          totalRemoteAgents: availableAgents.length,
-        });
-        return respondWithError(
-          c,
-          {
-            status: 404,
-            code: 'agent_not_found',
-            title: 'Agent Not Found',
-            message: 'The requested agent could not be found.',
-            hint: 'Verify the agent exists in your desktop app.',
-            actions: [{ label: 'Retry', href: c.req.url }],
-          },
-          nonce
-        );
-      }
+  const cachedAgents = agentListCache.get(tunnelOrigin);
+  const cacheFresh =
+    cachedAgents && Date.now() - cachedAgents.timestamp < REMOTE_AGENT_CACHE_TTL_MS;
 
-      // With user-level anywhere access, if the user authenticated and agent exists, access is granted
+  let agentVerified = false;
+
+  if (cacheFresh && cachedAgents.agentIds.includes(agentId)) {
+    agentVerified = true;
+  } else {
+    if (!cacheFresh) {
+      agentListCache.delete(tunnelOrigin);
+    }
+    console.info('[RemoteChatProxy] Resolving agent metadata via tunnel', {
+      agentId,
+      userId: user.id,
+      tunnelOrigin,
+    });
+    try {
+      const headers = new Headers();
+      headers.set('Accept', 'application/json');
+      headers.set('X-Cloudflare-OAuth-Email', authenticatedUser.email);
+      if (authenticatedUser.accessToken) {
+        headers.set('Authorization', `Bearer ${authenticatedUser.accessToken}`);
+      } else {
+        const safeCookies = filterSafeCookies(c.req.header('cookie') ?? c.req.header('Cookie'));
+        if (safeCookies) {
+          headers.set('Cookie', safeCookies);
+        }
+      }
+      const agentsUrl = `${tunnelOrigin.replace(/\/$/, '')}/public/agents`;
+      console.debug('[RemoteChatProxy] Fetching remote agent list', {
+        agentId,
+        agentsUrl,
+        userEmail: authenticatedUser.email,
+      });
+      const agentResponse = await fetch(agentsUrl, {
+        method: 'GET',
+        headers,
+      });
+      if (!agentResponse.ok) {
+        console.warn('[RemoteChatProxy] Failed to load agent metadata', {
+          status: agentResponse.status,
+          statusText: agentResponse.statusText,
+          agentId,
+        });
+        agentVerified = true;
+      } else {
+        const payload = (await agentResponse.json()) as {
+          agents?: Array<{
+            id: string;
+          }>;
+        };
+        const agentIds = (payload.agents ?? []).map(agent => agent.id);
+        agentListCache.set(tunnelOrigin, { agentIds, timestamp: Date.now() });
+        const targetAgent = agentIds.includes(agentId);
+        if (!targetAgent) {
+          console.warn('[RemoteChatProxy] Agent not found in metadata response', {
+            requestedAgentId: agentId,
+            availableAgentIds: agentIds.slice(0, 25),
+            totalRemoteAgents: agentIds.length,
+          });
+          return respondWithError(
+            c,
+            {
+              status: 404,
+              code: 'agent_not_found',
+              title: 'Agent Not Found',
+              message: 'The requested agent could not be found.',
+              hint: 'Verify the agent exists in your desktop app.',
+              actions: [{ label: 'Retry', href: c.req.url }],
+            },
+            nonce
+          );
+        }
+
+        // With user-level anywhere access, if the user authenticated and agent exists, access is granted
+        agentVerified = true;
+      }
+    } catch (error) {
+      console.warn('[RemoteChatProxy] Error retrieving agent metadata', error);
       agentVerified = true;
     }
-  } catch (error) {
-    console.warn('[RemoteChatProxy] Error retrieving agent metadata', error);
-    agentVerified = true;
   }
 
   if (!agentVerified) {
@@ -1939,7 +1960,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       const emailUsername = authenticatedUser.email.split('@')[0] || 'User';
       // Extract raw ID from prefixed format (e.g., "google_123456" -> "123456")
       // This is needed because authenticatedUser.id is already prefixed but createUser will prefix it again
-      const rawExternalId = (authenticatedUser.id || authenticatedUser.email).replace(/^google_/, '');
+      const rawExternalId = (authenticatedUser.id || authenticatedUser.email).replace(
+        /^google_/,
+        ''
+      );
       const createResult = await userService.createUser(
         {
           email: authenticatedUser.email,
@@ -2312,14 +2336,15 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           if (cookie.includes('aglit_remote_session')) {
             // Rewrite the cookie: remove any Domain directive and set for app.aglit.ai
             // Keep SameSite=Strict since requests come from same origin (app.aglit.ai)
-            let rewrittenCookie = cookie
-              .replace(/;\s*Domain=[^;]*/gi, ''); // Remove existing Domain
+            let rewrittenCookie = cookie.replace(/;\s*Domain=[^;]*/gi, ''); // Remove existing Domain
             // Ensure Secure and proper SameSite
             if (!rewrittenCookie.toLowerCase().includes('secure')) {
               rewrittenCookie += '; Secure';
             }
             mutableHeaders.append('set-cookie', rewrittenCookie);
-            console.log('[RemoteChatProxy] Rewrote aglit_remote_session cookie (removed tunnel domain)');
+            console.log(
+              '[RemoteChatProxy] Rewrote aglit_remote_session cookie (removed tunnel domain)'
+            );
           } else {
             mutableHeaders.append('set-cookie', cookie);
           }

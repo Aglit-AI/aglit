@@ -82,6 +82,9 @@ const chatDialogStreamLog = (...args: unknown[]): void => {
   }
 };
 
+const clampNumber = (value: number, min: number, max: number): number =>
+  Math.min(max, Math.max(min, value));
+
 type PendingAttachmentState = SessionMessageAttachment & {
   file: File;
   previewUrl: string | null;
@@ -721,15 +724,6 @@ function buildTimelineItems(
   hideToolEvents: boolean
 ): ChatTimelineItem[] {
   if (!session) return [];
-
-  // DEBUG: Log session tool executions
-  console.log('[DEBUG buildTimelineItems]', {
-    sessionId: session.id,
-    hideToolEvents,
-    toolExecutionsCount: session.toolExecutions?.length ?? 0,
-    messagesCount: session.messages?.length ?? 0,
-    firstTools: session.toolExecutions?.slice(0, 3).map(t => ({ id: t.id, name: t.toolName })),
-  });
 
   const items: ChatTimelineItem[] = [];
 
@@ -1417,6 +1411,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
   const [autoApproveTools, setAutoApproveTools] = useState(false);
+  const autoApproveOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
   const [shareUserActionsWithAgent, setShareUserActionsWithAgent] = useState(true);
   const [showHiddenMessages, setShowHiddenMessages] = useState(false);
   const [showRejectReasonDialog, setShowRejectReasonDialog] = useState(false);
@@ -1685,14 +1680,31 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   useEffect(() => {
     const activeSessionId = currentSession?.id ?? null;
     const previousSessionId = prevSessionIdRef.current;
-    if (previousSessionId && previousSessionId !== activeSessionId) {
-      // Load autoApproveTools from session context if available, otherwise default to false
-      const savedAutoApprove = currentSession?.sessionContext?.autoApproveTools;
-      setAutoApproveTools(savedAutoApprove === true);
-      setShareUserActionsWithAgent(true);
+    const savedAutoApprove = currentSession?.sessionContext?.autoApproveTools;
+    const override = autoApproveOverrideRef.current;
+
+    // Prefer recent override (e.g., just toggled) to avoid UI flicker
+    if (override && Date.now() - override.timestamp < 10_000) {
+      if (autoApproveTools !== override.value) {
+        setAutoApproveTools(override.value);
+      }
+    } else {
+      autoApproveOverrideRef.current = null;
+      if (typeof savedAutoApprove === 'boolean' && savedAutoApprove !== autoApproveTools) {
+        setAutoApproveTools(savedAutoApprove);
+      } else if (
+        previousSessionId &&
+        previousSessionId !== activeSessionId &&
+        typeof savedAutoApprove !== 'boolean'
+      ) {
+        // Default to false when switching sessions without an explicit value
+        setAutoApproveTools(false);
+      }
     }
+
+    setShareUserActionsWithAgent(true);
     prevSessionIdRef.current = activeSessionId;
-  }, [currentSession?.id, currentSession?.sessionContext?.autoApproveTools]);
+  }, [autoApproveTools, currentSession?.id, currentSession?.sessionContext?.autoApproveTools]);
   const docsServerPort = useMemo(() => {
     if (typeof window !== 'undefined') {
       const fromWindow = (window as any).AGLIT_SERVER_PORT;
@@ -2509,9 +2521,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const handleAutoApproveChange = useCallback(
     async (enabled: boolean) => {
       const targetSessionId = currentSession?.id ?? sessionId ?? null;
+      const previous = autoApproveTools;
+      // Optimistically update local state to avoid UI lag/flicker
+      setAutoApproveTools(enabled);
+      autoApproveOverrideRef.current = { value: enabled, timestamp: Date.now() };
+
       if (!targetSessionId) {
         // No session yet, just update local state (will be synced when session starts)
-        setAutoApproveTools(enabled);
         return;
       }
 
@@ -2523,27 +2539,29 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           path: `/chats/${encodedSessionId}/agent-mode?agentId=${encodedAgentId}`,
           body: { autoApproveTools: enabled },
         });
-        // Only update local state AFTER successful backend update
-        // This prevents the UI from showing agent mode ON when the backend failed to persist it
-        setAutoApproveTools(enabled);
+        // Keep the override fresh so session context hydration doesn't flip the UI mid-flight
+        autoApproveOverrideRef.current = { value: enabled, timestamp: Date.now() };
 
         // If enabling agent mode and there's a pending tool approval, approve it automatically
         // This handles the case where the backend might not consume the pending approval immediately
         if (enabled && pendingToolApproval) {
-          console.log(
-            '🤖 [ChatDialog] Agent mode enabled with pending approval, auto-approving:',
-            pendingToolApproval.tool?.displayName ||
-              pendingToolApproval.tool?.name ||
-              pendingToolApproval.id
-          );
           void handleApproveTool(pendingToolApproval.id);
         }
       } catch (error) {
         console.error('❌ Failed to update agent mode:', error);
-        // Don't update local state on error - keep it in sync with backend
+        // Roll back optimistic local change
+        setAutoApproveTools(previous);
+        autoApproveOverrideRef.current = { value: previous, timestamp: Date.now() };
       }
     },
-    [agentId, currentSession?.id, sessionId, pendingToolApproval, handleApproveTool]
+    [
+      agentId,
+      autoApproveTools,
+      currentSession?.id,
+      sessionId,
+      pendingToolApproval,
+      handleApproveTool,
+    ]
   );
 
   const handleDeleteChat = useCallback(async () => {
@@ -3125,47 +3143,49 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     orderedStreams,
   ]);
 
-  // Detect if dialog width is too small for side dock - show at top instead
-  const [isCompactDialog, setIsCompactDialog] = useState(false);
-  const [isWidePublicLayout, setIsWidePublicLayout] = useState(false);
-  const [isLandscapeLayout, setIsLandscapeLayout] = useState(false);
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   useEffect(() => {
-    const checkSize = () => {
-      // Use compact layout (top dock) when width is small
-      const compact = window.innerWidth <= 1024;
-      setIsCompactDialog(compact);
-
-      // Wide layout for large screens
-      setIsWidePublicLayout(window.innerWidth >= 1280);
-
-      // Landscape layout when width > height (mobile landscape)
-      // More generous check: just width > height and height under 700px (covers most phones)
-      const isLandscape = window.innerWidth > window.innerHeight && window.innerHeight < 700;
-      setIsLandscapeLayout(isLandscape);
+    const updateViewport = () => {
+      if (typeof window === 'undefined') {
+        return;
+      }
+      setViewportSize({ width: window.innerWidth, height: window.innerHeight });
     };
 
-    checkSize();
-    window.addEventListener('resize', checkSize);
-    // Also listen for orientation changes (mobile)
-    window.addEventListener('orientationchange', () => {
+    const handleOrientationChange = () => {
       // Delay to allow dimensions to update after orientation change
-      setTimeout(checkSize, 100);
-      setTimeout(checkSize, 300);
-    });
+      setTimeout(updateViewport, 100);
+      setTimeout(updateViewport, 300);
+    };
+
+    updateViewport();
+    window.addEventListener('resize', updateViewport);
+    // Also listen for orientation changes (mobile)
+    window.addEventListener('orientationchange', handleOrientationChange);
     return () => {
-      window.removeEventListener('resize', checkSize);
+      window.removeEventListener('resize', updateViewport);
+      window.removeEventListener('orientationchange', handleOrientationChange);
     };
   }, []);
 
+  const viewportWidth = viewportSize.width;
+  const viewportHeight = viewportSize.height;
+  const isLandscapeLayout =
+    viewportWidth > viewportHeight && viewportHeight > 0 && viewportHeight < 820;
+  const isWidthConstrained = viewportWidth > 0 && viewportWidth < 900;
+  const isVeryWideViewport = viewportWidth >= 1500;
+  const isComfortablyWide = viewportWidth >= 1100;
+  const isHeightConstrained = viewportHeight > 0 && viewportHeight < 860;
+
   // Don't hide dock when tool dialog opens - this causes layout reflow that messes with scroll position
   const showInlineDock = dockStreamsAvailable;
-  // Show side dock for: desktop layout, wide public layout, or landscape public layout (small height)
-  // In landscape mode, override the compact check since we want side dock to save vertical space
+  // Placement is driven by viewport affordances instead of layout presets:
+  // - Short height → move dock to the side to preserve vertical space
+  // - Very wide → side dock to better match desktop UI
+  // - Width constrained → keep dock on top to avoid squishing chat
   const showSideDock =
     showInlineDock &&
-    (isDesktopLayout
-      ? !isCompactDialog
-      : isPublicLayout && (isWidePublicLayout || isLandscapeLayout));
+    (isComfortablyWide || isVeryWideViewport || (isHeightConstrained && !isWidthConstrained));
   const showDesktopFloatingDock = showSideDock && isDesktopLayout;
   const showPublicFloatingDock = showSideDock && isPublicLayout;
   const showTopLiveStreamDock = showInlineLiveStreamDock && showInlineDock && !showSideDock;
@@ -3462,7 +3482,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           queueing={queueing}
           queuedMessages={queuedMessages}
           queuedPendingCount={queuedPendingCount}
-          isSessionActive={loading || hydratingSession || isChatActive || Boolean(pendingToolApproval)}
+          isSessionActive={
+            loading || hydratingSession || isChatActive || Boolean(pendingToolApproval)
+          }
           toolExecutions={currentSession?.toolExecutions}
           liveStreams={liveStreams}
           resolveStreamById={timelineStreamResolver ?? undefined}
@@ -3508,17 +3530,29 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const publicDockTop = Math.max(dockTopOffset, 0);
 
+  const publicDockWidthPx = useMemo(() => {
+    if (!showPublicFloatingDock) {
+      return 0;
+    }
+    const widthRatio =
+      viewportWidth >= 1800 ? 0.32 : viewportWidth >= 1400 ? 0.3 : isLandscapeLayout ? 0.34 : 0.27;
+    const estimatedWidth = (viewportWidth || 0) * widthRatio;
+    return Math.round(clampNumber(estimatedWidth, 320, 560));
+  }, [showPublicFloatingDock, isLandscapeLayout, viewportWidth]);
+  const publicDockPadding =
+    showPublicFloatingDock && publicDockWidthPx > 0 ? publicDockWidthPx + 24 : 0;
+
   const dialogMaxHeightClass = isPublicLayout ? 'max-h-full' : 'max-h-[calc(100vh-64px)]';
   const baseDialogContentClass = `relative flex h-full flex-1 min-h-0 min-w-0 overflow-visible ${dialogMaxHeightClass}`;
   const desktopSidePaddingClass = showDesktopFloatingDock ? 'lg:pr-[420px]' : '';
-  const publicSidePaddingClass = showPublicFloatingDock
-    ? isLandscapeLayout
-      ? 'pr-[33vw]'
-      : 'pr-[290px]'
-    : '';
+  const publicSidePaddingClass = '';
   const dialogWidthPaddingClass = isPublicLayout
     ? 'w-full'
     : 'max-w-[1100px] w-full mx-auto px-6 sm:px-8';
+  const dialogContentStyle =
+    isPublicLayout && publicDockPadding > 0
+      ? { paddingRight: `${publicDockPadding}px` }
+      : undefined;
   const dialogContentClassName = [
     baseDialogContentClass,
     desktopSidePaddingClass,
@@ -3530,7 +3564,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     .trim();
 
   const dialogContent = (
-    <div ref={dialogContentRef} className={dialogContentClassName}>
+    <div ref={dialogContentRef} className={dialogContentClassName} style={dialogContentStyle}>
       {mainPanel}
     </div>
   );
@@ -4109,14 +4143,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             className="pointer-events-none fixed right-0 bottom-0 z-[100000] flex"
             style={{ top: isLandscapeLayout ? 0 : `${publicDockTop}px` }}
           >
-            <div className="pointer-events-auto flex pl-3">
+            <div
+              className="pointer-events-auto flex pl-3"
+              style={publicDockWidthPx ? { width: `${publicDockWidthPx}px` } : undefined}
+            >
               <LiveStreamDock
                 streams={dockStreams}
                 placement="side"
                 onOpenStream={handleOpenLiveStream}
                 onMinimizeStream={handleMinimizeStream}
                 onCloseStream={handleCloseStream}
-                className={`flex ${isLandscapeLayout ? 'w-[32vw]' : 'w-[280px]'}`}
+                className="flex w-full"
                 stickyClassName="top-0 max-h-full overflow-y-auto pr-0"
                 forceVisible
                 hideUserActionsFromAgent={hideUserActionsFromAgent}

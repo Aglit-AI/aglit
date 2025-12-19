@@ -192,6 +192,13 @@ final class StreamFrameCollector: NSObject, SCStreamOutput {
             return
         }
         processingQueue.async {
+            let shouldProcess = self.queue.sync {
+                // Only process frames when a request is waiting or we don't have a cached payload
+                !self.pending.isEmpty || self.latestPayload == nil
+            }
+            guard shouldProcess else {
+                return
+            }
             guard let payload = self.convert(sampleBuffer: sampleBuffer) else {
                 return
             }
@@ -506,7 +513,9 @@ final class ScreenCaptureHelper {
         configuration.width = command.width ?? 1280
         configuration.height = command.height ?? 720
         configuration.showsCursor = true
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+        // Match the ~2 FPS capture cadence used by the Node-side service so the helper
+        // doesn't render unnecessary frames while idle or between consumer polls.
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 2)
 
         let filterResult = try buildContentFilter(command: command, content: content)
         let collector = StreamFrameCollector()

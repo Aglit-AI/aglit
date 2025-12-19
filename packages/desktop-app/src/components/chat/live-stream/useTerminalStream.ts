@@ -14,6 +14,7 @@ import {
   type EncryptedPayloadEnvelope,
 } from '../../../utils/requestEncryption';
 import { getSigningHeaders } from '../../../utils/requestSigning';
+import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
 
 /** Internal status for SSE connection state */
 type InternalStreamStatus = 'connecting' | 'live' | 'replay' | 'ended' | 'error';
@@ -286,7 +287,9 @@ export function useTerminalStream({
       const separator = baseUrl.includes('?') ? '&' : '?';
       const url = query.size > 0 ? `${baseUrl}${separator}${query.toString()}` : baseUrl;
 
-      console.log('[useTerminalStream] Connecting to SSE:', url);
+      if (ENABLE_SESSION_DEBUG_LOGS) {
+        console.log('[useTerminalStream] Connecting to SSE:', url);
+      }
 
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -390,7 +393,9 @@ export function useTerminalStream({
               if (parsed.type === 'ended' || parsed.ended === true) {
                 receivedTerminalEnd = true;
                 setStatus('ended');
-                console.log('[useTerminalStream] Stream ended:', parsed.reason);
+                if (ENABLE_SESSION_DEBUG_LOGS) {
+                  console.log('[useTerminalStream] Stream ended:', parsed.reason);
+                }
                 return;
               }
 
@@ -603,24 +608,26 @@ export function useTerminalStream({
         queueUserInputMessage(data);
       }
 
-      void terminalTools.type(
-        {
-          text: data,
-          submit_command: false,
-          windowId: resolvedTerminalSessionId,
-        },
-        'User typed in terminal',
-        {
-          agentId: trimmedAgentId,
-          sessionId: conversationSessionId,
-          source: 'user',
-          terminalSessionId: resolvedTerminalSessionId,
-          hiddenFromConversation: hideUserActionsFromAgent === true,
-          userInitiated: true,
-        }
-      ).catch(error => {
-        console.warn('[TerminalStream] Failed to send terminal input:', error);
-      });
+      void terminalTools
+        .type(
+          {
+            text: data,
+            submit_command: false,
+            windowId: resolvedTerminalSessionId,
+          },
+          'User typed in terminal',
+          {
+            agentId: trimmedAgentId,
+            sessionId: conversationSessionId,
+            source: 'user',
+            terminalSessionId: resolvedTerminalSessionId,
+            hiddenFromConversation: hideUserActionsFromAgent === true,
+            userInitiated: true,
+          }
+        )
+        .catch(error => {
+          console.warn('[TerminalStream] Failed to send terminal input:', error);
+        });
     },
     [
       apiClient,

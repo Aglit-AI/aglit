@@ -326,6 +326,57 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     }
   });
 
+  const deleteAgentHandler = createTypedHandler<'/agents/{agentId}', 'delete'>(async (req, res) => {
+    const { agentId } = req.params;
+
+    try {
+      let cleanedUpRemoteAccess = false;
+
+      try {
+        const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
+        if (remoteMapping) {
+          try {
+            const dnsResult = await remoteAccessService.unregisterAgentDNS(
+              agentId,
+              remoteMapping.subdomainHash
+            );
+            if (!dnsResult.success) {
+              console.warn(
+                '[AgentRouter] Failed to unregister DNS for agent',
+                agentId,
+                dnsResult.error
+              );
+            }
+          } catch (dnsError) {
+            console.warn('[AgentRouter] DNS unregistration error for agent', agentId, dnsError);
+          }
+
+          await remoteAccessService.disableRemoteAccess(agentId, true);
+          cleanedUpRemoteAccess = true;
+        }
+      } catch (remoteError) {
+        console.warn('[AgentRouter] Failed remote access cleanup for agent', agentId, remoteError);
+      }
+
+      const deleted = await agentManagementService.deleteAgent(agentId);
+      if (!deleted) {
+        return res.status(404).json({ error: 'Agent not found' });
+      }
+
+      return res.json({
+        success: true,
+        message: cleanedUpRemoteAccess
+          ? 'Agent deleted and remote access cleaned up'
+          : 'Agent deleted',
+      });
+    } catch (error) {
+      console.error('Delete agent error:', error);
+      const message = error instanceof Error ? error.message : 'Failed to delete agent';
+      const status = message.includes('root-agent') ? 400 : 500;
+      return res.status(status).json({ error: message });
+    }
+  });
+
   const getAgentMemoriesHandler = createTypedHandler<'/agents/{agentId}/memories', 'get'>(
     async (req, res) => {
       const { agentId } = req.params;
@@ -1673,6 +1724,12 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       method: 'GET',
       handler: getAgentHandler,
     },
+    {
+      path: '/:agentId',
+      method: 'DELETE',
+      handler: deleteAgentHandler,
+    },
+
     {
       path: '/:agentId',
       method: 'PUT',

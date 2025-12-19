@@ -707,7 +707,12 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         const { sessionId } = req.params ?? {};
         const agentId = req.agentId;
 
-        if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0 || !agentId) {
+        if (
+          !sessionId ||
+          typeof sessionId !== 'string' ||
+          sessionId.trim().length === 0 ||
+          !agentId
+        ) {
           return res.status(400).json({
             success: false,
             error: 'sessionId and agentId are required',
@@ -779,6 +784,93 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         });
       }
     })
+  );
+
+  // Session events stream proxy - forwards SSE to main server's chats router.
+  // Required for tool approvals and other live session events in public chat.
+  apiRouter.get(
+    '/chats/:sessionId/events/stream',
+    remoteChatSecurity,
+    publicChatCryptoMiddleware,
+    async (req: RemoteAccessRequest, res: Response) => {
+      const { sessionId } = req.params ?? {};
+      if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'sessionId parameter is required',
+        });
+      }
+
+      const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+      const targetUrl = `http://localhost:${mainServerPort}/chats/${encodeURIComponent(sessionId)}/events/stream`;
+
+      try {
+        const response = await fetch(targetUrl, {
+          method: 'GET',
+          headers: {
+            Accept: 'text/event-stream',
+            'Cache-Control': 'no-cache',
+            ...(req.headers['x-api-key']
+              ? { 'x-api-key': req.headers['x-api-key'] as string }
+              : {}),
+          },
+        });
+
+        if (!response.ok) {
+          const errorText = await response.text().catch(() => 'Unknown error');
+          console.error(
+            `❌ [PublicChat] Session events stream upstream error: ${response.status} - ${errorText}`
+          );
+          return res.status(response.status).json({
+            success: false,
+            error: `Upstream error: ${response.status}`,
+          });
+        }
+
+        // Set SSE headers
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.flushHeaders?.();
+
+        const reader = response.body?.getReader();
+        if (!reader) {
+          return res.status(502).json({ success: false, error: 'No response body' });
+        }
+
+        const decoder = new TextDecoder();
+        const pump = async () => {
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) {
+                res.end();
+                break;
+              }
+              if (value) {
+                res.write(decoder.decode(value, { stream: true }));
+              }
+            }
+          } catch (error) {
+            console.error('❌ [PublicChat] Session events stream proxy error:', error);
+            try {
+              res.end();
+            } catch {
+              /* ignore */
+            }
+          }
+        };
+
+        void pump();
+      } catch (error) {
+        console.error('❌ [PublicChat] Failed to proxy session events stream:', error);
+        res.status(500).json({
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to proxy session events stream',
+        });
+      }
+    }
   );
 
   // NOTE: /agents/:agentId and /agents/:agentId/chat-config routes are registered
