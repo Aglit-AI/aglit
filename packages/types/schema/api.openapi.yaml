@@ -81,6 +81,18 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/CreateAgentRequest'
+            example:
+              name: "Incident Response Helper"
+              description: "Triages incident tickets and summarizes next steps."
+              shortDescription: "Incident triage assistant."
+              systemPrompt: "You are an incident response assistant."
+              toolIds:
+                - p1_system_list_agents
+                - p1_system_get_agent
+              categories:
+                - Operations
+              examplePhrases:
+                - phrase: "Summarize today's incidents"
       responses:
         '200':
           description: Created agent
@@ -336,7 +348,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SuccessResponse'
-
 
   /chats:
     get:
@@ -810,6 +821,14 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/CreateBrowserProfileRequest'
+            example:
+              name: "Docs Browser Profile"
+              description: "Profile for documentation examples."
+              settings:
+                securitySettings:
+                  allowedOrigins:
+                    - "https://example.com"
+                headless: false
       responses:
         '201':
           description: Created profile
@@ -869,6 +888,15 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/UpdateBrowserProfileRequest'
+            example:
+              name: "Docs Browser Profile (Updated)"
+              description: "Updated profile for documentation examples."
+              settings:
+                securitySettings:
+                  allowedOrigins:
+                    - "https://example.com"
+                    - "https://aglit.ai"
+                headless: true
       responses:
         '200':
           description: Updated profile
@@ -1052,7 +1080,6 @@ paths:
                         error:
                           type: string
 
-
   /terminals/profiles:
     get:
       operationId: listTerminalProfiles
@@ -1093,6 +1120,14 @@ paths:
                   additionalProperties: true
                 defaultWorkingDirectory:
                   type: string
+            example:
+              name: "Docs Terminal Profile"
+              description: "Profile used for docs examples."
+              defaultWorkingDirectory: "/Users/allen"
+              settings:
+                allowlist:
+                  - "ls"
+                  - "pwd"
       responses:
         '201':
           description: Created terminal profile
@@ -1161,6 +1196,15 @@ paths:
                   additionalProperties: true
                 defaultWorkingDirectory:
                   type: string
+            example:
+              name: "Docs Terminal Profile (Updated)"
+              description: "Updated profile used for docs examples."
+              defaultWorkingDirectory: "/Users/allen/Projects"
+              settings:
+                allowlist:
+                  - "ls"
+                  - "pwd"
+                  - "cat"
       responses:
         '200':
           description: Updated terminal profile
@@ -1356,7 +1400,6 @@ paths:
                           type: string
                         error:
                           type: string
-
 
   # --------------------------------------------------------------------------
   # DESKTOP APP PROFILES
@@ -2091,6 +2134,7 @@ paths:
           required: true
           schema:
             type: string
+          example: "{{sessionId}}"
       responses:
         '200':
           description: Revocation result
@@ -2130,6 +2174,7 @@ paths:
           required: true
           schema:
             type: string
+          example: "{{challengeId}}"
       responses:
         '200':
           description: Cancellation result
@@ -3352,6 +3397,7 @@ components:
       schema:
         type: string
       description: Unique agent identifier
+      example: "root-agent"
 
     SessionId:
       name: sessionId
@@ -3360,6 +3406,7 @@ components:
       schema:
         type: string
       description: Chat session identifier
+      example: "{{sessionId}}"
 
     ToolId:
       name: toolId
@@ -3368,6 +3415,7 @@ components:
       schema:
         type: string
       description: Tool identifier
+      example: "{{toolId}}"
 
     ProfileId:
       name: profileId
@@ -3376,6 +3424,7 @@ components:
       schema:
         type: string
       description: Profile identifier
+      example: "{{profileId}}"
 
   # --------------------------------------------------------------------------
   # RESPONSES

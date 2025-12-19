@@ -133,7 +133,7 @@ p1_system_finalize_message:
     properties:
       finalMessage:
         type: string
-        description: "Final message to display. When visual proof exists (screenshots, images), include the image in the finalMessage using markdown format: ![description](session-assets://path/to/image.png). This makes it easier for the user to see the proof directly in the chat."
+        description: "Final message to display. When visual proof exists (screenshots, images), include the image in the finalMessage using markdown format: ![description](aglit-ai://session/agents/{agentId}/sessions/{sessionId}/path/to/image.png). This makes it easier for the user to see the proof directly in the chat."
       summary:
         type: string
         description: Brief summary of what was accomplished
@@ -531,6 +531,7 @@ p1_system_get_agent:
       agentId:
         type: string
         description: Agent ID to retrieve
+        example: root-agent
     required: [agentId]
   outputSchema:
     type: object
@@ -548,13 +549,64 @@ p1_system_create_or_update_agent:
   description: Create a new agent or update an existing agent configuration.
   inputSchema:
     type: object
+    required: []
     properties:
+      agentId:
+        type: string
+        description: Agent ID to update (omit to create new)
       agent:
         type: object
         description: Agent configuration
       cloneFrom:
         type: string
         description: Agent ID to clone from (creates a new agent based on existing one)
+      name:
+        type: string
+        description: Agent name
+        example: CLI bootstrap agent
+      description:
+        type: string
+        description: Agent description
+        example: CLI-managed helper agent.
+      shortDescription:
+        type: string
+        description: Short agent summary
+        example: Bootstrap automation assistant.
+      systemPrompt:
+        type: string
+        description: System prompt for the agent
+        example: You are the automation bootstrapper.
+      toolIds:
+        type: array
+        description: Tool IDs enabled for the agent
+        items:
+          type: string
+        example:
+          - p1_system_list_agents
+          - p1_system_get_agent
+      categories:
+        type: array
+        description: Agent categories
+        items:
+          type: string
+        example:
+          - Automation
+      examplePhrases:
+        type: array
+        description: Example phrases used by the agent
+        items:
+          type: object
+          properties:
+            phrase:
+              type: string
+              description: Example user phrase
+          required: [phrase]
+        example:
+          - phrase: Prepare my dev shell
+      toolTimeoutSeconds:
+        type: number
+        description: Tool timeout in seconds
+        example: 90
   outputSchema:
     type: object
     properties:
@@ -568,6 +620,136 @@ p1_system_create_or_update_agent:
         type: boolean
         description: True if created, false if updated
     required: [success, agentId]
+
+p1_system_create_chat:
+  displayName: Create Chat
+  description: Start a new chat session with an initial message and optional attachments.
+  inputSchema:
+    type: object
+    properties:
+      initial_text:
+        type: string
+        description: The first user message
+        example: Spin up a chat that triages my PagerDuty incidents.
+      attachments:
+        type: array
+        description: Optional attachments to include
+        items:
+          type: object
+          properties:
+            path:
+              type: string
+              description: Local file path
+            label:
+              type: string
+              description: Attachment label
+          required: [path]
+      image_attachment:
+        type: object
+        description: Optional image attachment
+        properties:
+          path:
+            type: string
+            description: Local image path
+          mime_type:
+            type: string
+            description: MIME type of the image
+      agent_id:
+        type: string
+        description: Agent ID to handle the chat
+        example: root-agent
+      provider:
+        type: string
+        description: Provider override for the chat
+      context:
+        type: string
+        description: Hidden context injected into the session
+        example: You are the hidden incident orchestration guide.
+      enable_agent_mode:
+        type: boolean
+        description: Enable agent mode automatically for this session
+        example: false
+    required: [initial_text]
+  outputSchema:
+    type: object
+    properties:
+      content:
+        type: array
+        description: Result content
+        items:
+          type: object
+      isError:
+        type: boolean
+        description: Whether the call failed
+      _meta:
+        type: object
+        description: Session metadata
+    required: [content, isError]
+
+p1_system_send_follow_up_chat:
+  displayName: Send Follow-Up Chat
+  description: Send a follow-up message to an existing chat session.
+  inputSchema:
+    type: object
+    properties:
+      follow_up_text:
+        type: string
+        description: Follow-up user message
+        example: Summarize any open incidents.
+      attachments:
+        type: array
+        description: Optional attachments to include
+        items:
+          type: object
+          properties:
+            path:
+              type: string
+              description: Local file path
+            label:
+              type: string
+              description: Attachment label
+          required: [path]
+      image_attachment:
+        type: object
+        description: Optional image attachment
+        properties:
+          path:
+            type: string
+            description: Local image path
+          mime_type:
+            type: string
+            description: MIME type of the image
+      agent_id:
+        type: string
+        description: Agent ID that owns the session
+        example: root-agent
+      session_id:
+        type: string
+        description: Session ID to continue
+        example: session-from-create-chat
+      provider:
+        type: string
+        description: Provider override for the chat
+      history_limit:
+        type: number
+        description: How many history entries to include
+        example: 20
+    required: [follow_up_text, session_id]
+  outputSchema:
+    type: object
+    properties:
+      content:
+        type: array
+        description: Result content
+        items:
+          type: object
+      isError:
+        type: boolean
+        description: Whether the call failed
+      _meta:
+        type: object
+        description: Session metadata
+    required: [content, isError]
 
 p1_system_update_system:
   displayName: Update System
@@ -660,12 +842,18 @@ p1_system_create_or_update_browser_profile:
       name:
         type: string
         description: Profile name
+        example: Docs demo browser
       description:
         type: string
         description: Profile description
+        example: Profile for vendor portals with strict origin limits.
       securitySettings:
         $ref: '#/$defs/BrowserSecuritySettings'
         description: Security settings for the profile
+        example:
+          allowedOrigins:
+            - https://console.aws.amazon.com
+            - https://status.example.com
       settings:
         type: object
         description: Additional profile settings
@@ -904,12 +1092,28 @@ p1_system_create_or_update_terminal_profile:
       name:
         type: string
         description: Profile name
+        example: Docs demo terminal
       description:
         type: string
         description: Profile description
+        example: Locked-down terminal for documentation workflows.
       securitySettings:
         $ref: '#/$defs/TerminalSecuritySettings'
         description: Security settings for the profile
+        example:
+          allowedCommands:
+            - git
+            - pnpm
+            - npm
+            - ls
+            - cat
+          allowedReadDirectories:
+            - ${session}
+          allowedWriteDirectories:
+            - ${session}
+          workingDirectory: ${session}
+          environmentVariables:
+            NODE_ENV: development
       settings:
         type: object
         description: Additional profile settings

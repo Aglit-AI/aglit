@@ -405,8 +405,24 @@ function FormattedToolRequestAndResponseComponent({
     return normalizeToolIdentifier(rawId);
   }, [execution.metadata, execution.toolName]);
   const previewMeta = useMemo(() => {
-    const meta = (execution as Record<string, unknown>)._meta;
-    return meta && typeof meta === 'object' ? (meta as Record<string, any>) : undefined;
+    // Try direct _meta first
+    const directMeta = (execution as Record<string, unknown>)._meta;
+    if (directMeta && typeof directMeta === 'object') {
+      return directMeta as Record<string, any>;
+    }
+    // Fallback to fullToolData.response._meta (the stored JSON file structure)
+    const fullToolData = (execution as Record<string, unknown>).fullToolData as
+      | Record<string, unknown>
+      | undefined;
+    const responseMeta =
+      fullToolData?.response && typeof fullToolData.response === 'object'
+        ? ((fullToolData.response as Record<string, unknown>)._meta as
+            | Record<string, unknown>
+            | undefined)
+        : undefined;
+    return responseMeta && typeof responseMeta === 'object'
+      ? (responseMeta as Record<string, any>)
+      : undefined;
   }, [execution]);
   const previewResolution = useMemo(() => {
     if (!normalizedToolId) {

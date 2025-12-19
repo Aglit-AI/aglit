@@ -501,7 +501,10 @@ p1_browser_electron_logs:
 
 p1_browser_download_file:
   displayName: Download File
-  description: Download a file from the current browser session and stream progress updates.
+  description: |
+    Download a file from the current browser session and stream progress updates.
+
+    **Note:** Files are saved to the session's downloads directory. The returned filePath will be an absolute path you can use with file tools.
   inputSchema:
     type: object
     properties:

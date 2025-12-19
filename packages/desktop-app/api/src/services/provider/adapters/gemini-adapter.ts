@@ -1,5 +1,6 @@
 import type { AgentConfig } from '@aglit-ai/types';
 
+import { spawn } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -1170,6 +1171,10 @@ export class GeminiAdapter implements ProviderAdapter {
       // This prevents the doubled path issue when HOME is set to .gemini-home
       AGLIT_SESSION_PATH: context.sessionPath,
       AGLIT_USER_DATA_PATH: realUserDataPath,
+      // Force the `open` npm package to use the system browser on macOS.
+      // Without this, OAuth flows may spawn new Electron windows instead of
+      // opening in the default system browser.
+      ...(process.platform === 'darwin' ? { BROWSER: 'open' } : {}),
     };
 
     if (context.terminalProfileSummary) {

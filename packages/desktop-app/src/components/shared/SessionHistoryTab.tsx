@@ -13,7 +13,7 @@ import {
 
 import { systemTools } from '../../generated/tool-client';
 import api from '../../hooks/api';
-import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
+import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import { DetailSectionCard } from '../DetailSectionCard';
 import { Dialog } from '../Dialog';
 import { SecureImage, SecureVideo } from './SecureMedia';
@@ -83,7 +83,7 @@ const sanitizeStreamId = (value: string): string => value.replace(/[^a-zA-Z0-9_-
 /**
  * Generate a thumbnail path for an active session based on its streamId.
  * For active streams, the latest frame is available at the session asset path:
- * aglit-ai://session/agents/{agentId}/sessions/{sessionId}/live-streams/{sanitizedStreamId}/latest.webp
+ * {scheme}://session/agents/{agentId}/sessions/{sessionId}/live-streams/{sanitizedStreamId}/latest.webp
  */
 const generateLiveStreamThumbnailPath = (
   streamId?: string | null,
@@ -102,7 +102,7 @@ const generateLiveStreamThumbnailPath = (
   // Sanitize streamId to match the format used in frame storage
   const sanitized = sanitizeStreamId(streamId.trim());
   // Return the proper session asset URI format
-  return `aglit-ai://session/agents/${encodeURIComponent(agentId)}/sessions/${encodeURIComponent(sessionId)}/live-streams/${sanitized}/latest.webp`;
+  return `${SESSION_ASSET_SCHEME}agents/${encodeURIComponent(agentId)}/sessions/${encodeURIComponent(sessionId)}/live-streams/${sanitized}/latest.webp`;
 };
 
 function formatRelativeTime(dateString: string): string {

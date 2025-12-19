@@ -12,13 +12,19 @@
 
 p1_file_view:
   displayName: View File
-  description: Read a file (optionally a line range) and return a truncated preview with metadata.
+  description: |
+    Read a file (optionally a line range) and return a truncated preview with metadata.
+
+    **Path Resolution:**
+    - Relative paths (e.g., "myfile.txt", "./data/file.json") resolve from the session's working directory
+    - Use absolute paths starting with "/" for files outside the session directory (e.g., "/Users/name/Documents/file.txt")
+    - The session directory is your workspace - use "./" prefix for clarity when creating/reading session files
   inputSchema:
     type: object
     properties:
       file_path:
         type: string
-        description: Absolute or relative path to the file
+        description: Path to the file. Use "./" for session-relative files or "/" prefix for absolute paths
       line_range_start:
         type: number
         description: Starting line number (0-indexed)
@@ -51,13 +57,20 @@ p1_file_view:
 
 p1_file_write:
   displayName: Write File
-  description: Create or overwrite a file with provided content (UTF-8).
+  description: |
+    Create or overwrite a file with provided content (UTF-8).
+
+    **Path Resolution:**
+    - Files are created relative to the session working directory by default
+    - Use "./" prefix (e.g., "./script.py") to explicitly create files in the session directory
+    - Use absolute paths with "/" (e.g., "/tmp/output.txt") for locations outside the session
+    - Avoid using "~" as it may not expand correctly in all contexts
   inputSchema:
     type: object
     properties:
       file_path:
         type: string
-        description: Absolute or relative path to the file
+        description: Path to create the file. Use "./" for session directory or "/" prefix for absolute paths
       content:
         type: string
         description: Complete file contents to write
@@ -84,13 +97,16 @@ p1_file_write:
 
 p1_file_update:
   displayName: Update File
-  description: Update an existing file by replacing/deleting/inserting text in a line range.
+  description: |
+    Update an existing file by replacing/deleting/inserting text in a line range.
+
+    **Path Resolution:** Use "./" for session files or "/" prefix for absolute paths. Avoid "~".
   inputSchema:
     type: object
     properties:
       file_path:
         type: string
-        description: Absolute or relative path to the file
+        description: Path to the file. Use "./" for session directory or "/" prefix for absolute paths
       content:
         type: string
         description: Text to apply to the selected range
@@ -236,7 +252,14 @@ p1_file_annotate:
 
 p1_file_search:
   displayName: Search Files
-  description: Search file contents or names using ripgrep/fd with optional filters.
+  description: |
+    Search file contents or names using ripgrep/fd with optional filters.
+
+    **Path Resolution:**
+    - If `path` is omitted, searches the session working directory
+    - Use absolute paths starting with "/" to search specific directories (e.g., "/Users/name/Projects")
+    - Use "./" to explicitly search the current session directory
+    - **Important:** Do not use "~" in paths - use the full absolute path instead (e.g., "/Users/name/..." not "~/...")
   inputSchema:
     type: object
     properties:
@@ -248,7 +271,7 @@ p1_file_search:
         description: Glob pattern to find files by name (file search mode)
       path:
         type: string
-        description: Directory to search in (defaults to working directory)
+        description: Directory to search in. Use absolute path starting with "/" or omit for session directory
       glob:
         type: string
         description: Glob filter for content search (e.g., "*.ts")

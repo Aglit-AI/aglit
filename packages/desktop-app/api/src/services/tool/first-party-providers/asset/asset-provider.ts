@@ -14,6 +14,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
 
+import {
+  isSessionAssetUri,
+  SESSION_ASSET_SCHEME,
+  stripSessionAssetScheme,
+} from '../../../../config/app-scheme';
 import { BoundingBox, ImageAnnotator } from '../../../../utils/image-annotator';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
@@ -97,8 +102,9 @@ export class AssetProvider {
 
     const stripPrefix = (value: string): string => {
       let working = value;
-      if (working.startsWith('session-assets://')) {
-        working = working.substring('session-assets://'.length);
+      // Handle session asset URI scheme (e.g., aglit-ai://session/ or aglit-ai-dev://session/)
+      if (isSessionAssetUri(working)) {
+        working = stripSessionAssetScheme(working);
       }
       if (working.startsWith('/')) {
         working = working.replace(/^\/+/, '');
@@ -120,7 +126,7 @@ export class AssetProvider {
 
     if (!agentId || !sessionId || segments.length === 0) {
       throw new Error(
-        'assetPath must include agent ID, session ID, and asset file path (e.g., session-assets://agent/session/file.png)'
+        `assetPath must include agent ID, session ID, and asset file path (e.g., ${SESSION_ASSET_SCHEME}agents/agent/sessions/session/file.png)`
       );
     }
 
@@ -329,7 +335,12 @@ export class AssetProvider {
         imageHeight,
       });
 
-      const resultContent: Array<{ type: string; text?: string; data?: string; mimeType?: string }> = [
+      const resultContent: Array<{
+        type: string;
+        text?: string;
+        data?: string;
+        mimeType?: string;
+      }> = [
         {
           type: 'text',
           text: `✅ Highlighted evidence on asset ${originalFileName}. The annotation is now available in the live streams panel.`,

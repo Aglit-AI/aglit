@@ -284,6 +284,7 @@
           required: true
           schema:
             type: string
+          example: "{{sessionId}}"
       responses:
         '200':
           description: Revocation result
@@ -323,6 +324,7 @@
           required: true
           schema:
             type: string
+          example: "{{challengeId}}"
       responses:
         '200':
           description: Cancellation result

@@ -45,6 +45,7 @@ import {
 } from '../../utils/annotationMetadata';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../utils/debugFlags';
 import {
+  SESSION_ASSET_SCHEME,
   buildSessionAssetUrl as convertSessionAssetUri,
   resolveSessionAssetSrc,
 } from '../../utils/sessionAssetUtils';
@@ -836,7 +837,7 @@ const formatAttachmentUrl = (
       : undefined;
   const sessionScopedUri =
     relative && relative.length > 0
-      ? `aglit-ai://session/agents/${session.agentId}/sessions/${session.id}/${relative}`
+      ? `${SESSION_ASSET_SCHEME}agents/${session.agentId}/sessions/${session.id}/${relative}`
       : undefined;
   const candidates = [
     attachment.sessionAssetUri,

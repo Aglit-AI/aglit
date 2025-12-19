@@ -18,8 +18,8 @@ describe('ExecuteAppleScriptTool', () => {
 
   describe('Tool Properties', () => {
     it('should have correct tool metadata', () => {
-      expect(tool.id).toBe('execute_applescript');
-      expect(tool.name).toBe('Execute Apple Script');
+      expect(tool.id).toBe('p1_app_execute_applescript');
+      expect(tool.name).toBe('p1_app_execute_applescript');
       expect(tool.description).toContain('Execute custom Apple Script code');
       expect(Array.isArray(tool.categories) ? tool.categories : []).toContain('Apple');
     });
@@ -27,9 +27,9 @@ describe('ExecuteAppleScriptTool', () => {
     it('should have proper input schema', () => {
       const schema = tool.inputSchema;
       expect(schema.type).toBe('object');
-      expect(schema.properties.script).toBeDefined();
-      expect(schema.properties.returnType).toBeDefined();
-      expect(schema.properties.timeout).toBeDefined();
+      expect(schema.properties?.script).toBeDefined();
+      expect(schema.properties?.returnType).toBeDefined();
+      expect(schema.properties?.timeout).toBeDefined();
       expect(schema.required).toContain('script');
     });
   });
@@ -104,7 +104,8 @@ describe('ExecuteAppleScriptTool', () => {
       });
 
       expect(result.isError).toBe(false);
-      expect(result.content[0].text).toContain('executed successfully');
+      const content = result.content as Array<{ text: string }>;
+      expect(content?.[0]?.text).toContain('executed successfully');
     });
 
     it('should handle execution with different return types', async () => {
@@ -114,7 +115,8 @@ describe('ExecuteAppleScriptTool', () => {
       });
 
       expect(result.isError).toBe(false);
-      expect(result.content[0].text).toContain('Return type:** string');
+      const content = result.content as Array<{ text: string }>;
+      expect(content?.[0]?.text).toContain('Return type:** string');
     });
   });
 

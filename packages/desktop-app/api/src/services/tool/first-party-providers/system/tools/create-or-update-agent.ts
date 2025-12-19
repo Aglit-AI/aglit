@@ -253,6 +253,13 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
       }
     );
 
+    // Remove restricted "system" category from cloned agents
+    if (Array.isArray(clonedConfig.categories)) {
+      clonedConfig.categories = clonedConfig.categories.filter(
+        (cat: string) => cat.toLowerCase() !== 'system'
+      );
+    }
+
     // Create the new agent
     const savedAgent = await this.agentManagementService!.createAgent(clonedConfig);
 

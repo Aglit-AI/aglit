@@ -156,6 +156,22 @@ const parseAllowedOrigins = (env: RemoteChatEnv): string[] => {
 const hasDevOrigins = (allowedOrigins: string[]): boolean =>
   allowedOrigins.some(o => o.includes('localhost') || o.includes('127.0.0.1'));
 
+/**
+ * Get the app base URL for error action buttons.
+ * In dev mode, redirect to the web-app dev server (port 6173).
+ * In production, use the production app URL.
+ */
+const getAppBaseUrl = (env: RemoteChatEnv): string => {
+  const isDev = hasDevOrigins(parseAllowedOrigins(env));
+  if (isDev) {
+    // Extract port 6173 from DEV_ALLOWED_ORIGINS if present, otherwise default to 6173
+    const allowedOrigins = parseAllowedOrigins(env);
+    const webAppOrigin = allowedOrigins.find(o => o.includes(':6173'));
+    return webAppOrigin || 'http://localhost:6173';
+  }
+  return 'https://app.aglit.ai';
+};
+
 const buildSecurityHeaders = (
   nonce: string,
   allowedOrigins: string[] = []
@@ -826,7 +842,16 @@ const tryServeScopedAssetRequest = async (
   });
 };
 
-const safeJson = (value: unknown): string => JSON.stringify(value ?? null).replace(/</g, '\\u003c');
+// Safely serialize JSON for injection into a <script> tag
+// Escapes characters that could break JavaScript or enable XSS
+const safeJson = (value: unknown): string =>
+  JSON.stringify(value ?? null)
+    .replace(/</g, '\\u003c') // Prevent </script> injection
+    .replace(/>/g, '\\u003e') // Prevent HTML injection
+    .replace(/\u2028/g, '\\u2028') // Line separator (valid JSON, invalid JS)
+    .replace(/\u2029/g, '\\u2029') // Paragraph separator (valid JSON, invalid JS)
+    .replace(/`/g, '\\u0060') // Prevent template literal interpretation
+    .replace(/\$/g, '\\u0024'); // Prevent template literal ${} interpretation
 
 const escapeHtml = (value: string): string =>
   value
@@ -852,7 +877,7 @@ type ErrorPageContent = {
   actions?: ErrorPageAction[];
 };
 
-const buildErrorHtml = (content: ErrorPageContent): string => {
+const buildErrorHtml = (content: ErrorPageContent, appBaseUrl: string = 'https://app.aglit.ai'): string => {
   const actions = (content.actions ?? [])
     .map(action => {
       const attrs = [
@@ -994,7 +1019,7 @@ const buildErrorHtml = (content: ErrorPageContent): string => {
     </style>
   </head>
   <body>
-    <a class="back-link" href="https://app.aglit.ai/" rel="noopener">
+    <a class="back-link" href="${escapeHtml(appBaseUrl)}/" rel="noopener">
       <span class="back-link-icon">←</span>
       Back to app
     </a>
@@ -1018,13 +1043,15 @@ const respondWithError = (c: HonoRequestContext, content: ErrorPageContent, nonc
   };
   const status = content.status as ContentfulStatusCode;
   const effectiveNonce = nonce ?? generateNonce();
-  const allowedOrigins = parseAllowedOrigins(getRemoteEnv(c));
+  const env = getRemoteEnv(c);
+  const allowedOrigins = parseAllowedOrigins(env);
+  const appBaseUrl = getAppBaseUrl(env);
   if (wantsJson) {
     const response = c.json(payload, status);
     applySecurityHeaders(response.headers, effectiveNonce, allowedOrigins);
     return response;
   }
-  const html = addNonceToInlineScripts(buildErrorHtml(content), effectiveNonce);
+  const html = addNonceToInlineScripts(buildErrorHtml(content, appBaseUrl), effectiveNonce);
   const response = c.html(html, status);
   applySecurityHeaders(response.headers, effectiveNonce, allowedOrigins);
   return response;
@@ -1878,6 +1905,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const agentIdFromCookie = parseCookieValue(cookieHeader, AGENT_ID_COOKIE) ?? null;
   const agentId = agentIdFromQuery || agentIdFromCookie;
   const env = getRemoteEnv(c);
+  const appBaseUrl = getAppBaseUrl(env);
   const requestOrigin = c.req.header('Origin');
 
   if (scopeInfo?.prefix) {

@@ -14,6 +14,10 @@ import {
 } from 'lucide-react';
 
 import api from '../hooks/api';
+import { useAuth } from '../hooks/useAuth';
+import { UserTier, useSubscriptionSync } from '../hooks/useUser';
+import { Dialog } from './Dialog';
+import { GradientButton } from './GradientButton';
 
 interface SubscriptionStatusResponse {
   subscription: {
@@ -26,10 +30,6 @@ interface SubscriptionStatusResponse {
 interface SubscriptionReceiptsResponse {
   receipts?: unknown[];
 }
-import { useAuth } from '../hooks/useAuth';
-import { UserTier, useSubscriptionSync } from '../hooks/useUser';
-import { Dialog } from './Dialog';
-import { GradientButton } from './GradientButton';
 
 // Plan type as string literals
 type Plan = 'Free' | 'Pro' | 'Business' | 'Enterprise';
@@ -58,11 +58,11 @@ interface PlanOption {
 const planOptions: PlanOption[] = [
   {
     id: 'Free',
-    name: 'Free Trial',
+    name: 'Free Plan',
     tier: 'free',
     price: '$0/month',
     description: 'Basic features for quick trials',
-    features: ['Two week free trial', 'No commercialization allowed'],
+    features: ['Desktop app access'],
     icon: <Star className="h-6 w-6" />,
     gradient: 'from-gray-400 to-gray-500',
   },
@@ -75,7 +75,6 @@ const planOptions: PlanOption[] = [
     features: [
       'Agents and chats can be enabled for personal use',
       'Anywhere access for agents and chats',
-      'No commercialization allowed',
     ],
     icon: <Crown className="h-6 w-6" />,
     gradient: 'from-blue-400 to-indigo-500',
@@ -90,7 +89,6 @@ const planOptions: PlanOption[] = [
     features: [
       'Agents can be used for business purposes',
       'Anywhere access for agents and chats',
-      'No commercialization allowed',
     ],
     icon: <Users className="h-6 w-6" />,
     gradient: 'from-purple-400 to-pink-500',

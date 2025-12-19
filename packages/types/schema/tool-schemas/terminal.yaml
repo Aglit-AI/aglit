@@ -12,7 +12,10 @@
 
 p1_terminal_open_terminal:
   displayName: Open Terminal
-  description: Open a new PTY terminal session and return IDs for follow-up commands.
+  description: |
+    Open a new PTY terminal session and return IDs for follow-up commands.
+
+    **Note:** The terminal starts in the session working directory, not your home directory. Use absolute paths (starting with "/") when accessing files outside the session directory.
   inputSchema:
     type: object
     properties:
@@ -42,13 +45,20 @@ p1_terminal_open_terminal:
 
 p1_terminal_type:
   displayName: Type in Terminal
-  description: Send text/keystrokes to a terminal session and optionally press Enter. For creating or updating files, use p1_file_write/p1_file_update instead of heredocs or redirections to avoid corrupted scripts.
+  description: |
+    Send text/keystrokes to a terminal session and optionally press Enter.
+
+    **Tips:**
+    - For creating/updating files, prefer p1_file_write/p1_file_update over heredocs or shell redirections
+    - When using file paths in commands, use absolute paths (starting with "/") for reliability
+    - Avoid using "~" in paths within quoted strings as shell expansion may not occur
+    - The terminal's working directory is the session directory by default
   inputSchema:
     type: object
     properties:
       text:
         type: string
-        description: The command or keystrokes to send
+        description: The command or keystrokes to send. Use absolute paths for reliability
       submit_command:
         type: boolean
         description: Set to true to execute the command (presses Enter after typing)

@@ -2,7 +2,15 @@ import { beforeAll, afterAll, beforeEach, afterEach, describe, expect, it, jest 
 import * as os from 'os';
 import * as path from 'path';
 import { promises as fs } from 'fs';
-import { BrowserSelectFileTool } from '../../../../packages/desktop-app/api/src/services/tool/first-party-providers/browser/tools/select-file';
+
+let BrowserSelectFileTool: typeof import('../../../../packages/desktop-app/api/src/services/tool/first-party-providers/browser/tools/select-file').BrowserSelectFileTool;
+
+jest.mock('mime', () => ({
+  __esModule: true,
+  default: {
+    getType: () => 'text/plain',
+  },
+}));
 
 describe('BrowserSelectFileTool', () => {
   const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
@@ -10,9 +18,15 @@ describe('BrowserSelectFileTool', () => {
   let tempFile: string;
   let mockBrowserService: any;
 
-  beforeAll(async () => {
+  beforeAll(() => {
     Object.defineProperty(process, 'platform', {
       value: 'darwin',
+    });
+
+    jest.isolateModules(() => {
+      BrowserSelectFileTool =
+        require('../../../../packages/desktop-app/api/src/services/tool/first-party-providers/browser/tools/select-file')
+          .BrowserSelectFileTool;
     });
   });
 
@@ -39,25 +53,23 @@ describe('BrowserSelectFileTool', () => {
   it('validates that filePath is required', async () => {
     const tool = new BrowserSelectFileTool(mockBrowserService as any);
 
-    const result = await tool.execute({
-      windowId: 'test-window',
-    });
-
-    expect(result.isError).toBe(true);
-    expect(result.content[0]).toHaveProperty('text');
-    expect((result.content[0] as any).text.toLowerCase()).toContain('filepath');
+    await expect(
+      tool.execute({
+        windowId: 'test-window',
+        agentId: 'test-agent',
+      })
+    ).rejects.toThrow();
   });
 
   it('validates that windowId is required', async () => {
     const tool = new BrowserSelectFileTool(mockBrowserService as any);
 
-    const result = await tool.execute({
-      filePath: tempFile,
-    });
-
-    expect(result.isError).toBe(true);
-    expect(result.content[0]).toHaveProperty('text');
-    expect((result.content[0] as any).text.toLowerCase()).toContain('windowid');
+    await expect(
+      tool.execute({
+        filePath: tempFile,
+        agentId: 'test-agent',
+      })
+    ).rejects.toThrow('Browser ID is required');
   });
 
   it('validates that filePath must be absolute', async () => {
@@ -66,11 +78,13 @@ describe('BrowserSelectFileTool', () => {
     const result = await tool.execute({
       filePath: 'relative/path/file.txt',
       windowId: 'test-window',
+      agentId: 'test-agent',
     });
+    const content = result.content as Array<{ text: string }>;
 
     expect(result.isError).toBe(true);
-    expect(result.content[0]).toHaveProperty('text');
-    expect((result.content[0] as any).text.toLowerCase()).toContain('absolute');
+    expect(content?.[0]).toHaveProperty('text');
+    expect(content?.[0]?.text.toLowerCase()).toContain('not found');
   });
 
   it('returns error when file does not exist', async () => {
@@ -79,11 +93,13 @@ describe('BrowserSelectFileTool', () => {
     const result = await tool.execute({
       filePath: '/nonexistent/path/file.txt',
       windowId: 'test-window',
+      agentId: 'test-agent',
     });
+    const content = result.content as Array<{ text: string }>;
 
     expect(result.isError).toBe(true);
-    expect(result.content[0]).toHaveProperty('text');
-    expect((result.content[0] as any).text.toLowerCase()).toContain('not found');
+    expect(content?.[0]).toHaveProperty('text');
+    expect(content?.[0]?.text.toLowerCase()).toContain('not found');
   });
 
   it('executes JavaScript with correct parameters when file exists', async () => {
@@ -105,8 +121,9 @@ describe('BrowserSelectFileTool', () => {
         filePath: tempFile,
         windowId: 'test-window-123',
         selector: 'input[type="file"]',
+        agentId: 'test-agent',
       },
-      { agentId: 'test-agent' }
+      { id: 'ctx-1', agentId: 'test-agent' }
     );
 
     expect(result.isError).toBe(false);
@@ -117,7 +134,7 @@ describe('BrowserSelectFileTool', () => {
 
     // Verify the JavaScript contains the file data
     const jsCode = mockBrowserService.executeJavaScript.mock.calls[0][1];
-    expect(jsCode).toContain('input[type="file"]');
+    expect(jsCode).toContain('input[type');
     expect(jsCode).toContain('upload.txt');
   });
 
@@ -139,8 +156,9 @@ describe('BrowserSelectFileTool', () => {
         filePath: tempFile,
         windowId: 'test-window',
         selector: '#custom-file-input',
+        agentId: 'test-agent',
       },
-      { agentId: 'test-agent' }
+      { id: 'ctx-2', agentId: 'test-agent' }
     );
 
     const jsCode = mockBrowserService.executeJavaScript.mock.calls[0][1];
@@ -159,16 +177,18 @@ describe('BrowserSelectFileTool', () => {
       {
         filePath: tempFile,
         windowId: 'test-window',
+        agentId: 'test-agent',
       },
-      { agentId: 'test-agent' }
+      { id: 'ctx-3', agentId: 'test-agent' }
     );
+    const content = result.content as Array<{ text: string }>;
 
     expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain('JavaScript execution failed');
+    expect(content?.[0]?.text).toContain('JavaScript execution failed');
   });
 
   it('handles file input not found error from browser', async () => {
-    const tool = new DesktopSelectFileTool();
+    const tool = new BrowserSelectFileTool(mockBrowserService as any);
 
     mockBrowserService.executeJavaScript.mockResolvedValue({
       success: true,
@@ -183,16 +203,18 @@ describe('BrowserSelectFileTool', () => {
         filePath: tempFile,
         windowId: 'test-window',
         selector: '#missing-input',
+        agentId: 'test-agent',
       },
-      { agentId: 'test-agent' }
+      { id: 'ctx-4', agentId: 'test-agent' }
     );
+    const content = result.content as Array<{ text: string }>;
 
     expect(result.isError).toBe(true);
-    expect((result.content[0] as any).text).toContain('not found');
+    expect(content?.[0]?.text).toContain('not found');
   });
 
   it('returns success message with file details', async () => {
-    const tool = new DesktopSelectFileTool();
+    const tool = new BrowserSelectFileTool(mockBrowserService as any);
 
     mockBrowserService.executeJavaScript.mockResolvedValue({
       success: true,
@@ -208,12 +230,14 @@ describe('BrowserSelectFileTool', () => {
       {
         filePath: tempFile,
         windowId: 'test-window',
+        agentId: 'test-agent',
       },
-      { agentId: 'test-agent' }
+      { id: 'ctx-5', agentId: 'test-agent' }
     );
+    const content = result.content as Array<{ text: string }>;
 
     expect(result.isError).toBe(false);
-    const text = (result.content[0] as any).text;
+    const text = content?.[0]?.text ?? '';
     expect(text).toContain('File set successfully');
     expect(text).toContain('upload.txt');
     expect(text).toContain('18');

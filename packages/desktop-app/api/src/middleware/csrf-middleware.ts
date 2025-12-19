@@ -108,9 +108,10 @@ export function csrfMiddleware(req: Request, res: Response, next: NextFunction):
   }
 
   // Extract token from header, body, or query
-  const token = req.headers[CSRF_CONFIG.headerName] as string ||
-                req.body[CSRF_CONFIG.bodyField] ||
-                req.query[CSRF_CONFIG.bodyField] as string;
+  const token =
+    (req.headers[CSRF_CONFIG.headerName] as string) ||
+    (req.body ? (req.body[CSRF_CONFIG.bodyField] as string) : undefined) ||
+    (req.query ? (req.query[CSRF_CONFIG.bodyField] as string) : undefined);
 
   if (!token) {
     res.status(403).json({

@@ -1,0 +1,21 @@
+{
+  "name": "@aglit-ai/sdk-typescript",
+  "version": "0.1.3",
+  "description": "Generated TypeScript client for the Aglit AI APIs",
+  "license": "MIT",
+  "type": "module",
+  "main": "generated/desktop/index.ts",
+  "types": "generated/desktop/index.ts",
+  "files": [
+    "generated",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Aglit-AI/monorepo"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

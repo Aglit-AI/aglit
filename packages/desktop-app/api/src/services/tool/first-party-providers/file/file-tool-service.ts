@@ -3,9 +3,17 @@ import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 
+import {
+  isSessionAssetUri,
+  SESSION_ASSET_SCHEME,
+  stripSessionAssetScheme,
+} from '../../../../config/app-scheme';
 import { PathManager } from '../../../../utils/path-manager';
 import { FileStorageManager } from '../../../core/file-storage-manager';
-import { TerminalSecurityOptions, TerminalService } from '../../../core/terminal/terminal-automation-service';
+import {
+  TerminalSecurityOptions,
+  TerminalService,
+} from '../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { resolveTerminalIdSelection } from '../terminal/terminal-history-service';
 
@@ -94,8 +102,8 @@ export function normalizeInputPath(filePath: string): string {
     return '';
   }
 
-  // Handle both new (aglit-ai://session/) and legacy (aglit-session://) schemes
-  if (candidate.startsWith('aglit-ai://session/') || candidate.startsWith('aglit-session://')) {
+  // Handle session asset URI scheme (e.g., aglit-ai://session/ or aglit-ai-dev://session/)
+  if (isSessionAssetUri(candidate)) {
     return resolveSessionUri(candidate);
   }
 
@@ -149,8 +157,11 @@ export function normalizeInputPath(filePath: string): string {
 }
 
 function resolveSessionUri(uri: string): string {
-  // Handle both new (aglit-ai://session/) and legacy (aglit-session://) schemes
-  const uriWithoutScheme = uri.replace('aglit-ai://session/', '').replace('aglit-session://', '');
+  // Handle session asset URI scheme only (e.g., aglit-ai://session/ or aglit-ai-dev://session/)
+  if (!isSessionAssetUri(uri)) {
+    throw new Error(`Invalid session URI: ${uri}. Expected scheme: ${SESSION_ASSET_SCHEME}`);
+  }
+  const uriWithoutScheme = stripSessionAssetScheme(uri);
   const segments = uriWithoutScheme
     .split('/')
     .filter(Boolean)
@@ -162,39 +173,6 @@ function resolveSessionUri(uri: string): string {
 
   const basePath = PathManager.getUserDataPath();
   return path.join(basePath, ...segments);
-}
-
-/**
- * Resolve a session-assets:// URL to an absolute file path.
- * Format: session-assets://agentId/sessionId/path/to/file.ext
- * Returns null if the path is not a session-assets URL.
- */
-function resolveSessionAssetsPath(assetUrl: string): string | null {
-  const prefix = 'session-assets://';
-  if (!assetUrl.startsWith(prefix)) {
-    return null;
-  }
-
-  const withoutPrefix = assetUrl.substring(prefix.length).replace(/^\/+/, '');
-  const segments = withoutPrefix
-    .split('/')
-    .map(seg => decodeURIComponent(seg))
-    .filter(Boolean);
-
-  // Need at least agentId, sessionId, and one file segment
-  if (segments.length < 3) {
-    console.warn(
-      `[file-tool-service] Invalid session-assets URL (need agentId/sessionId/file): ${assetUrl}`
-    );
-    return null;
-  }
-
-  const agentId = segments.shift()!;
-  const sessionId = segments.shift()!;
-  const fileSegments = segments;
-
-  const basePath = PathManager.getUserDataPath();
-  return path.join(basePath, 'agents', agentId, 'sessions', sessionId, ...fileSegments);
 }
 
 function rebaseToUserDataPath(absolutePath: string): string {
@@ -247,15 +225,6 @@ export function resolveAbsoluteFilePath(
 ): string {
   if (!normalizedPath) {
     return normalizedPath;
-  }
-
-  // Handle session-assets:// URLs
-  if (normalizedPath.startsWith('session-assets://')) {
-    const resolved = resolveSessionAssetsPath(normalizedPath);
-    if (resolved) {
-      return resolved;
-    }
-    // Fall through if resolution failed
   }
 
   if (path.isAbsolute(normalizedPath)) {
@@ -324,7 +293,8 @@ function assertPathAllowed(
     return;
   }
 
-  const allowed = kind === 'write' ? session.allowedWriteDirectories : session.allowedReadDirectories;
+  const allowed =
+    kind === 'write' ? session.allowedWriteDirectories : session.allowedReadDirectories;
   if (isPathWithinAllowed(absolutePath, allowed || [])) {
     return;
   }

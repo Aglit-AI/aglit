@@ -17,7 +17,8 @@ const isRemoteChatMode =
   chatMode === 'user' ||
   isTwoFactorMode ||
   window.location.pathname.startsWith('/public-') ||
-  window.location.pathname.includes('/remote-access');
+  window.location.pathname.includes('/remote-access') ||
+  /^\/agents\/[^/]+\/chats/.test(window.location.pathname);
 
 // Only add minimum splash time for desktop app, not remote chat (which had issues with delays)
 const MIN_STARTUP_SCREEN_MS = isRemoteChatMode ? 0 : 3500;

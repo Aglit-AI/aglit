@@ -2,9 +2,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import type { AgentManagementService } from '../../../../agent/agent-management-service';
-import type { PdfConversionService } from '../../../../asset/pdf-conversion-service';
+import { SESSION_ASSET_SCHEME } from '../../../../../config/app-scheme';
 import type { FileStorageManager } from '../../../../core/file-storage-manager';
+import type { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { AssetProvider } from '../asset-provider';
 
@@ -53,13 +53,16 @@ describe('AssetProvider annotateSessionAsset', () => {
   let tmpDir: string;
   let storageManager: TestStorageManager;
   let provider: AssetProvider;
-  const dummyAgentService = {} as unknown as AgentManagementService;
-  const dummyPdfService = {} as unknown as PdfConversionService;
+  let liveStreamControllerService: jest.Mocked<LiveStreamControllerService>;
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'asset-provider-'));
     storageManager = new TestStorageManager(tmpDir);
-    provider = new AssetProvider(dummyAgentService, dummyPdfService, storageManager as any);
+    liveStreamControllerService = {
+      publishEvent: jest.fn(),
+      persistStreamSnapshot: jest.fn(),
+    } as any;
+    provider = new AssetProvider(storageManager as any, liveStreamControllerService);
     annotateImageMock.mockReset();
     imageToBase64DataUrlMock.mockReset();
     sharpMetadataMock.mockReset();
@@ -76,7 +79,7 @@ describe('AssetProvider annotateSessionAsset', () => {
 
     const agentId = 'source-verifier-agent';
     const sessionId = 'session-123';
-    const assetPath = `session-assets://${agentId}/${sessionId}/artifacts/radiograph.png`;
+    const assetPath = `${SESSION_ASSET_SCHEME}${agentId}/${sessionId}/artifacts/radiograph.png`;
 
     const assetAbsolutePath = storageManager.getFullFilePath(
       ['agents', agentId, 'sessions', sessionId, 'artifacts', 'radiograph.png'],
@@ -165,7 +168,7 @@ describe('AssetProvider annotateSessionAsset', () => {
 
     const result = await (provider as any).annotateSessionAsset(
       {
-        assetPath: `session-assets://${agentId}/${sessionId}/artifacts/radiograph.png`,
+        assetPath: `${SESSION_ASSET_SCHEME}${agentId}/${sessionId}/artifacts/radiograph.png`,
         boundingBox: {
           topLeft: { x: -10, y: 20 },
           topRight: { x: 30, y: 20 },
@@ -178,7 +181,9 @@ describe('AssetProvider annotateSessionAsset', () => {
     );
 
     expect(result.isError).toBe(true);
-    expect(result.content?.[0]?.text).toContain('boundingBox.topLeft coordinates must be non-negative');
+    expect(result.content?.[0]?.text).toContain(
+      'boundingBox.topLeft coordinates must be non-negative'
+    );
     expect(context.streamUpdate).not.toHaveBeenCalled();
     expect(annotateImageMock).not.toHaveBeenCalled();
     consoleSpy.mockRestore();
@@ -193,9 +198,8 @@ describe('AssetProvider annotateSessionAsset', () => {
       .join('/')}`;
 
     const rawPaths = [
-      `session-assets://${agentId}/${sessionId}/${assetSegments.join('/')}`,
+      `${SESSION_ASSET_SCHEME}${agentId}/${sessionId}/${assetSegments.join('/')}`,
       `/session-assets/${agentId}/${sessionId}/${assetSegments.join('/')}`,
-      `session-assets/${agentId}/${sessionId}/${assetSegments.join('/')}`,
     ];
 
     for (const raw of rawPaths) {

@@ -22,6 +22,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
+
+import { APP_SCHEME } from './config/app-scheme.js';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
 import type { RemoteAccessRequest } from './middleware/remote-api-access-security-middleware.js';
 import { userChatSecurity } from './middleware/remote-api-access-security-middleware.js';
@@ -217,11 +219,11 @@ const extractSessionIdFromCandidate = (candidate: unknown): string | null => {
     return null;
   }
 
+  // Build regex pattern for the session asset scheme (e.g., aglit-ai://session/ or aglit-ai-dev://session/)
+  const schemePattern = new RegExp(`^${APP_SCHEME.replace(/-/g, '\\-')}:\\/\\/session\\/`, 'i');
   const normalize = (value: string) =>
     value
-      .replace(/^aglit-ai:\/\/session\//i, '') // New scheme: aglit-ai://session/...
-      .replace(/^aglit-session:\/\//i, '') // Legacy scheme: aglit-session://...
-      .replace(/^session-assets:\/\//i, '')
+      .replace(schemePattern, '') // {scheme}://session/... scheme
       .replace(/^https?:\/\/[^/]+/i, '')
       .replace(/^\/?~\/\.aglit-ai\/?/i, '');
 
@@ -990,7 +992,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.use('/remote-access/user/api', ensureAnywhereAccessEnabled, userChatApiRouter);
   app.use('/remote-access/user', ensureAnywhereAccessEnabled, userChatStaticRouter);
 
-  const handleLegacyChatRoutes = (req: any, res: any) => {
+  // Route chat pages to the appropriate scope
+  const handleChatRoutes = (req: any, res: any) => {
     const agentId = req.params.agentId || req.query.agentId;
     const sessionId = req.params.sessionId || req.query.sessionId;
 
@@ -1002,23 +1005,18 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       query.set('sessionId', sessionId);
     }
 
-    if (req.path.includes('/chats')) {
-      // For /chats or /agents/:agentId/chats, decide whether it's a user or public chat
-      // This is a simplification; a more robust solution might inspect authentication
-      const userEmail = getRemoteUserEmail(req);
-      if (userEmail) {
-        res.redirect(301, `/remote-access/user?${query.toString()}`);
-      } else {
-        res.redirect(301, `/remote-access/public?${query.toString()}`);
-      }
+    // /agents/:agentId/chats is Anywhere Access (user scope)
+    // /chats without agent context uses public scope
+    if (agentId) {
+      res.redirect(301, `/remote-access/user?${query.toString()}`);
     } else {
       res.redirect(301, `/remote-access/public?${query.toString()}`);
     }
   };
 
-  app.use('/chats', handleLegacyChatRoutes);
-  app.use('/agents/:agentId/chats', handleLegacyChatRoutes);
-  app.use('/agents/:agentId/sessions/:sessionId/chat', handleLegacyChatRoutes);
+  app.use('/chats', handleChatRoutes);
+  app.use('/agents/:agentId/chats', handleChatRoutes);
+  app.use('/agents/:agentId/sessions/:sessionId/chat', handleChatRoutes);
 
   // Serve static assets BEFORE mounting application routers so hashed bundles never hit API routes
   const screenshotDir = path.join(os.tmpdir(), 'aglit-ai-screenshots');
@@ -1067,10 +1065,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         return path.startsWith('/remote-access/user') || path.startsWith('/remote-access/public');
       };
 
-      const remoteChatProxy = createProxyMiddleware(
-        (pathname: string) => shouldProxyToVite(pathname),
-        proxyOptions
-      );
+      const remoteChatProxy = createProxyMiddleware({
+        ...proxyOptions,
+        pathFilter: (pathname: string) => shouldProxyToVite(pathname),
+      });
 
       app.use((req, res, next) => {
         if (shouldProxyToVite(req.path)) {

@@ -43,12 +43,8 @@ export class PreviewAgentTool extends BaseTool {
 
       const result = {
         success: true,
-        agents: agents.map(agent => ({
-          id: agent.id,
-          name: agent.name,
-          description: agent.description,
-          toolIds: agent.toolIds || [],
-        })),
+        // Return full agent configs so UI can display all fields (systemPrompt, examplePhrases, etc.)
+        agents,
         profiles,
       };
 

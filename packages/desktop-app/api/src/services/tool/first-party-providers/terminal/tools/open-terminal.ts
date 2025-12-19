@@ -264,6 +264,14 @@ Available terminal apps on this system: ${availableApps.join(', ')}
           action: 'open_terminal',
           reason,
           toolReason: reason,
+          // Structured result for UI rendering (matches P1TerminalOpenTerminalOutput schema)
+          result: {
+            windowId: session.windowId,
+            sessionId: session.sessionId,
+            shell: session.shell,
+            workingDirectory: session.workingDirectory,
+            executionMode: session.executionMode,
+          },
         },
       };
 

@@ -24,6 +24,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { promisify } from 'util';
 import { container, singleton } from 'tsyringe';
+import { APP_SCHEME } from '../../../config/app-scheme';
 import {
   ITerminalProvider,
   IExternalTerminalProvider,
@@ -125,8 +126,7 @@ const TERMINAL_COMMANDS = {
         return id of current window
       end tell
     `,
-    closeWindow: (windowId: number) =>
-      `tell application "iTerm" to close window id ${windowId}`,
+    closeWindow: (windowId: number) => `tell application "iTerm" to close window id ${windowId}`,
   },
 };
 
@@ -140,7 +140,9 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
     this.desktopCapturer = container.resolve(WindowRecordingService);
     this.desktopService = container.resolve(DesktopService);
     if (process.platform === 'darwin') {
-      console.log('🍎 [DesktopAutomationTerminalProvider] Initialized for macOS with background input support');
+      console.log(
+        '🍎 [DesktopAutomationTerminalProvider] Initialized for macOS with background input support'
+      );
     } else {
       console.warn('⚠️ [DesktopAutomationTerminalProvider] JXA terminal only available on macOS');
     }
@@ -365,7 +367,8 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
 
       await delay(500);
       const windows = await enumerateWindows({ appId });
-      matchedWindow = windows.find((w: EnumeratedWindow) => w.windowNumber === parsedWindowNumber) ?? null;
+      matchedWindow =
+        windows.find((w: EnumeratedWindow) => w.windowNumber === parsedWindowNumber) ?? null;
       if (!matchedWindow && windows.length > 0) {
         matchedWindow = windows.find((w: EnumeratedWindow) => w.isFrontmost) ?? windows[0] ?? null;
       }
@@ -397,7 +400,9 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
     };
 
     this.sessions.set(sessionId, session);
-    console.log(`🍎 [DesktopAutomationTerminalProvider] Created ${terminalApp} window with ID ${windowNumber} (PID: ${pid || 'unknown'})`);
+    console.log(
+      `🍎 [DesktopAutomationTerminalProvider] Created ${terminalApp} window with ID ${windowNumber} (PID: ${pid || 'unknown'})`
+    );
 
     // Change to working directory if specified (DesktopService handles this when launching the window)
     if (!useDesktopLaunch && options?.workingDirectory) {
@@ -439,7 +444,9 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
 
       if (!session.pid) {
         // Fallback to legacy AppleScript method if PID not available
-        console.warn('⚠️ [DesktopAutomationTerminalProvider] PID not available, falling back to foreground typing');
+        console.warn(
+          '⚠️ [DesktopAutomationTerminalProvider] PID not available, falling back to foreground typing'
+        );
         return this.typeLegacy(session, text, options);
       }
 
@@ -535,10 +542,7 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
   /**
    * Read terminal content
    */
-  async readContent(
-    sessionId: string,
-    options?: TerminalReadOptions
-  ): Promise<TerminalReadResult> {
+  async readContent(sessionId: string, options?: TerminalReadOptions): Promise<TerminalReadResult> {
     try {
       const session = this.sessions.get(sessionId);
       if (!session) {
@@ -777,7 +781,11 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
         status: 'running' as const,
       };
 
-      await liveStreamController.publishEvent(session.agentId, session.parentSessionId, streamEvent);
+      await liveStreamController.publishEvent(
+        session.agentId,
+        session.parentSessionId,
+        streamEvent
+      );
       await liveStreamController.persistStreamSnapshot({
         agentId: session.agentId,
         sessionId: session.parentSessionId,
@@ -793,7 +801,9 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
       session.liveStream = { streamId, intervalId };
       void this.captureAndPublishFrame(session, streamId).catch(() => {});
 
-      console.log(`🎥 [DesktopAutomationTerminalProvider] Live stream started for session ${session.sessionId}`);
+      console.log(
+        `🎥 [DesktopAutomationTerminalProvider] Live stream started for session ${session.sessionId}`
+      );
     } catch (error) {
       console.warn(`⚠️ [DesktopAutomationTerminalProvider] Failed to start live stream:`, error);
     }
@@ -822,10 +832,15 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
       });
     }
 
-    console.log(`🎥 [DesktopAutomationTerminalProvider] Live stream stopped for session ${session.sessionId}`);
+    console.log(
+      `🎥 [DesktopAutomationTerminalProvider] Live stream stopped for session ${session.sessionId}`
+    );
   }
 
-  private async captureAndPublishFrame(session: DesktopAutomationTerminalSession, streamId: string): Promise<void> {
+  private async captureAndPublishFrame(
+    session: DesktopAutomationTerminalSession,
+    streamId: string
+  ): Promise<void> {
     if (!session.agentId || !session.parentSessionId) return;
 
     const liveStreamController = this.getLiveStreamControllerService();
@@ -887,7 +902,7 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
         }
       } catch {}
 
-      const assetPath = `aglit-ai://session/agents/${session.agentId}/sessions/${session.parentSessionId}/terminals/terminal-${session.cgWindowId}/live-stream/terminal/${encodeURIComponent(streamId)}/${filename}`;
+      const assetPath = `${APP_SCHEME}://session/agents/${session.agentId}/sessions/${session.parentSessionId}/terminals/terminal-${session.cgWindowId}/live-stream/terminal/${encodeURIComponent(streamId)}/${filename}`;
       const windowName = session.title || `${session.appName} Terminal`;
       const frameEntry: VisualFrame = { type: 'visual', path: assetPath, timestamp };
 

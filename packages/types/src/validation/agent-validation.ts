@@ -67,6 +67,12 @@ export interface PublishableAgentInfo
   assets?: PublishableAsset[];
   /** Example phrases for using the agent */
   examplePhrases?: AgentExamplePhrase[];
+  /** Vision provider for image analysis tasks */
+  visionProvider?: string;
+  /** Vision model for image analysis tasks */
+  visionModel?: string;
+  /** Cross-session memories for the agent (up to 5KB) */
+  memories?: string;
   /** Security profile IDs */
   securityConfig?: {
     browserProfileId?: string;
@@ -581,6 +587,12 @@ export function extractPublishableInfo(
     model?: string;
     assets?: AgentAsset[];
     startDirectory?: string;
+    providerSettings?: {
+      chatProvider?: string;
+      chatModel?: string;
+      visionProvider?: string;
+      visionModel?: string;
+    };
   },
   profiles: {
     browserProfile?: {
@@ -638,11 +650,23 @@ export function extractPublishableInfo(
   if (agentConfig.version !== undefined) {
     info.version = agentConfig.version;
   }
-  if (agentConfig.provider) {
+  // Extract provider/model - prefer providerSettings, fall back to legacy fields
+  if (agentConfig.providerSettings?.chatProvider) {
+    info.provider = agentConfig.providerSettings.chatProvider;
+  } else if (agentConfig.provider) {
     info.provider = agentConfig.provider;
   }
-  if (agentConfig.model) {
+  if (agentConfig.providerSettings?.chatModel) {
+    info.model = agentConfig.providerSettings.chatModel;
+  } else if (agentConfig.model) {
     info.model = agentConfig.model;
+  }
+  // Extract vision settings
+  if (agentConfig.providerSettings?.visionProvider) {
+    info.visionProvider = agentConfig.providerSettings.visionProvider;
+  }
+  if (agentConfig.providerSettings?.visionModel) {
+    info.visionModel = agentConfig.providerSettings.visionModel;
   }
   if (agentConfig.startDirectory) {
     info.startDirectory = agentConfig.startDirectory;

@@ -65,6 +65,7 @@ export function SearchList<T extends BaseListItem>({
       icon={item.icon}
       onClick={onClick}
       actionLabel="Configure"
+      isActive={item.isActive}
     />
   );
 

@@ -25,6 +25,7 @@ if (!fs.existsSync(outDir)) {
 }
 
 const isProd = process.env.NODE_ENV === 'production';
+const enableSourceMaps = process.env.AGLIT_ELECTRON_SOURCEMAP === '1';
 const targetPlatform = (
   process.env.AGLIT_DESKTOP_TARGET_OS ||
   process.env.AGLIT_TARGET_PLATFORM ||
@@ -75,7 +76,7 @@ async function build() {
       entryNames: '[name]',
       minify: isProd,
       treeShaking: true,
-      sourcemap: false,
+      sourcemap: enableSourceMaps,
       logLevel: 'info',
       external: externalModules,
     });

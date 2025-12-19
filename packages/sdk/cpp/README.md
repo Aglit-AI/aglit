@@ -1,13 +1,38 @@
 ## @aglit-ai/sdk-cpp
 
-C++ client package (Conan/vcpkg or CMake package).
+C++ client scaffold generated from the Aglit AI OpenAPI specs.
 
-- Generated clients land in `generated/` via `pnpm --filter @aglit-ai/sdk run generate:languages -- --langs cpp --run`.
-- Choose your distribution channel:
-  - Conan recipe + upload to Artifactory/conan-center.
-  - vcpkg port + registry feed.
-  - CMake package config + GitHub release.
+- Generated code lives in `generated/` (desktop + tools) using the `cpp-restsdk` template.
+- Generation: `pnpm --filter @aglit-ai/sdk run generate:languages -- --langs cpp --run`.
+- Build: see `CMakeLists.txt` (expects cpprestsdk available).
+- Distribution options: Conan recipe, vcpkg port, or CMake package + GitHub release. Add the desired packaging files here.
+- Requires the Aglit AI desktop app/API running locally (set `SERVER_PORT`/`PORT`/`AGLIT_DESKTOP_BASE_URL`).
 
-Notes:
-- Specs come from `@aglit-ai/types/schema/api.openapi.yaml` and `tools-api.openapi.yaml`.
-- Template used: `cpp-restsdk` (swap in your preferred generator if needed).
+### Install
+
+```bash
+cmake -S ./generated/desktop -B ./generated/desktop/build
+cmake --build ./generated/desktop/build
+```
+
+### Example: create chat (root agent)
+
+```cpp
+// Pseudocode using generated C++ client (cpprestsdk)
+#include "CppRestOpenAPIClient/ApiClient.h"
+#include "CppRestOpenAPIClient/api/ChatsApi.h"
+#include "CppRestOpenAPIClient/model/CreateChatRequest.h"
+
+int main() {
+    auto cfg = std::make_shared<ApiClient>();
+    cfg->getConfiguration()->setBasePath("http://127.0.0.1:49117");
+    auto api = std::make_shared<ChatsApi>(cfg);
+
+    auto body = std::make_shared<CreateChatRequest>();
+    body->setAgentId(U("root-agent"));
+    body->setInitialText(U("Hello from @aglit-ai/sdk-cpp"));
+
+    auto resp = api->createChat(body).get();
+    std::wcout << U("chat id ") << resp.getChat()->getId() << std::endl;
+}
+```

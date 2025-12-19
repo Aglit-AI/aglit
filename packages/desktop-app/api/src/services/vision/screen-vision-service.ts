@@ -464,10 +464,12 @@ export class ScreenVisionService {
       }
     }
 
+    const spawnStart = performance.now();
     console.log(`[Vision] Spawning worker using ${pythonExec} ${scriptPath}`);
     const child = spawn(pythonExec, [scriptPath, '--server', ...modelArgs], {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
+    console.log(`[Perf] Vision worker spawn call took ${(performance.now() - spawnStart).toFixed(0)}ms`);
 
     const rl = readline.createInterface({ input: child.stdout });
     const pending = new Map<
@@ -480,6 +482,7 @@ export class ScreenVisionService {
     >();
 
     // Wait for the "ready" signal before considering the worker available
+    const workerStartTime = performance.now();
     const readyPromise = new Promise<void>((resolve, reject) => {
       const readyTimeout = setTimeout(() => {
         reject(new Error('Vision worker startup timeout (models failed to load)'));
@@ -491,7 +494,7 @@ export class ScreenVisionService {
           if (parsed.status === 'ready') {
             clearTimeout(readyTimeout);
             rl.off('line', onLine);
-            console.log('[Vision] Worker reported ready');
+            console.log(`[Perf] Vision worker cold start (model load) took ${(performance.now() - workerStartTime).toFixed(0)}ms`);
             resolve();
           }
         } catch {
@@ -607,6 +610,7 @@ export class ScreenVisionService {
 
       await fs.promises.mkdir(params.outputDir, { recursive: true });
 
+      const requestStart = performance.now();
       const promise = new Promise<ScreenVisionPayload>((resolve, reject) => {
         const timeoutMs = Number(process.env.AGLIT_VISION_TIMEOUT_MS ?? 120_000);
         const timeout = setTimeout(() => {
@@ -617,7 +621,9 @@ export class ScreenVisionService {
       });
 
       worker.process.stdin.write(`${JSON.stringify(request)}\n`);
-      return await promise;
+      const result = await promise;
+      console.log(`[Perf] Vision worker inference took ${(performance.now() - requestStart).toFixed(0)}ms`);
+      return result;
     } catch (error) {
       return null;
     }

@@ -54,6 +54,8 @@ export interface ToolsTabProps {
   className?: string;
   /** Tool execution counts (toolId -> count) - for session dialogs */
   executionCounts?: Record<string, number>;
+  /** Tool IDs that auto-execute without approval */
+  autoExecuteToolIds?: string[];
 }
 
 export function ToolsTab({
@@ -62,7 +64,10 @@ export function ToolsTab({
   onToolClick,
   className = '',
   executionCounts,
+  autoExecuteToolIds,
 }: ToolsTabProps) {
+  // Create a Set for O(1) lookup of auto-execute tool IDs
+  const autoExecuteSet = autoExecuteToolIds ? new Set(autoExecuteToolIds) : null;
   const [toolsPage, setToolsPage] = useState(0);
 
   return (
@@ -81,6 +86,9 @@ export function ToolsTab({
                 const { displayName, category } = parseToolId(toolId);
                 const isBuiltin = isBuiltInTool(toolId);
                 const count = executionCounts?.[toolId];
+                // When autoExecuteSet is provided, show approval status
+                const showApprovalBadge = autoExecuteSet !== null;
+                const isAutoExecute = autoExecuteSet?.has(toolId) ?? false;
                 return (
                   <div
                     key={toolId}
@@ -90,7 +98,7 @@ export function ToolsTab({
                     <div className="flex items-center gap-3">
                       <div className="flex-shrink-0">{getCategoryIcon(category)}</div>
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="text-sm font-medium text-white truncate">
                             {displayName}
                           </h3>
@@ -103,6 +111,17 @@ export function ToolsTab({
                           >
                             {isBuiltin ? 'Built-in' : 'Custom'}
                           </span>
+                          {showApprovalBadge && (
+                            <span
+                              className={`px-1.5 py-0.5 text-[10px] rounded font-medium whitespace-nowrap flex-shrink-0 ${
+                                isAutoExecute
+                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                                  : 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
+                              }`}
+                            >
+                              {isAutoExecute ? 'Auto' : 'Approval'}
+                            </span>
+                          )}
                           {count !== undefined && count > 0 && (
                             <span className="px-1.5 py-0.5 text-[10px] rounded font-medium whitespace-nowrap flex-shrink-0 bg-slate-700/50 text-slate-300">
                               {count}×

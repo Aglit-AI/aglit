@@ -1,3 +1,13 @@
+import { jest } from '@jest/globals';
+
+jest.mock('../config/api', () => ({
+  getApiBaseUrl: () => 'https://example.com',
+  getPublicChatApiKey: () => null,
+  getRemoteSessionId: () => null,
+  getRemoteSessionToken: () => null,
+  getRemoteUserAuthHeaders: () => ({}),
+}));
+
 import { ChatAPI } from './chat-api';
 
 type MockResponseOptions = {
@@ -57,4 +67,3 @@ describe('ChatAPI.checkAuth', () => {
     await expect(api.checkAuth()).rejects.toHaveProperty('status', 401);
   });
 });
-

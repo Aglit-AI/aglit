@@ -167,8 +167,12 @@ export class BrowserDownloadTool extends BaseBrowserTool {
   }
 
   /**
-   * For OSA (native) sessions, run a fetch inside the browser so headers/cookies match the real page,
+   * For OSA (native) sessions, run a synchronous XHR inside the browser so headers/cookies match the real page,
    * then write the file into the session downloads folder.
+   *
+   * Note: We use synchronous XMLHttpRequest instead of async fetch because AppleScript's
+   * `do JavaScript` command is synchronous and cannot await Promises. Using async fetch
+   * would return a Promise object that gets stringified to `{}`, causing "Unknown error".
    */
   private async downloadViaBrowserFetch(
     windowId: string,
@@ -176,36 +180,64 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     url: string,
     expectedFileName: string
   ): Promise<{ filePath: string; fileName: string; size: number } | null> {
+    // Use synchronous XMLHttpRequest for OSA compatibility
+    // We use overrideMimeType to read binary data as a string where each char code is the byte value
     const script = `
-      (async () => {
+      (function() {
         try {
-          const response = await fetch(${JSON.stringify(url)}, { credentials: 'include' });
-          const buffer = await response.arrayBuffer();
-          const headers = {};
-          for (const [key, value] of response.headers.entries()) {
-            headers[key.toLowerCase()] = value;
+          var xhr = new XMLHttpRequest();
+          xhr.open('GET', ${JSON.stringify(url)}, false);
+          xhr.overrideMimeType('text/plain; charset=x-user-defined');
+          xhr.withCredentials = true;
+          xhr.send();
+
+          if (xhr.status >= 200 && xhr.status < 300) {
+            var rawData = xhr.responseText;
+            var bytes = new Uint8Array(rawData.length);
+            for (var i = 0; i < rawData.length; i++) {
+              bytes[i] = rawData.charCodeAt(i) & 0xff;
+            }
+
+            var chunkSize = 0x8000;
+            var binary = '';
+            for (var offset = 0; offset < bytes.length; offset += chunkSize) {
+              var chunk = bytes.subarray(offset, offset + chunkSize);
+              binary += String.fromCharCode.apply(null, chunk);
+            }
+            var base64 = btoa(binary);
+
+            var headers = {};
+            var headerString = xhr.getAllResponseHeaders();
+            if (headerString) {
+              var headerPairs = headerString.trim().split('\\r\\n');
+              for (var j = 0; j < headerPairs.length; j++) {
+                var idx = headerPairs[j].indexOf(':');
+                if (idx > 0) {
+                  headers[headerPairs[j].slice(0, idx).toLowerCase().trim()] = headerPairs[j].slice(idx + 1).trim();
+                }
+              }
+            }
+
+            return {
+              ok: true,
+              base64: base64,
+              headers: headers,
+              status: xhr.status,
+              statusText: xhr.statusText,
+              finalUrl: xhr.responseURL || ${JSON.stringify(url)},
+              size: bytes.length
+            };
+          } else {
+            return {
+              ok: false,
+              status: xhr.status,
+              statusText: xhr.statusText
+            };
           }
-          const bytes = new Uint8Array(buffer);
-          const chunkSize = 0x8000;
-          let binary = '';
-          for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-            const chunk = bytes.subarray(offset, offset + chunkSize);
-            binary += String.fromCharCode.apply(null, chunk);
-          }
-          const base64 = btoa(binary);
-          return {
-            ok: response.ok,
-            base64,
-            headers,
-            status: response.status,
-            statusText: response.statusText,
-            finalUrl: response.url,
-            size: buffer.byteLength
-          };
         } catch (error) {
           return {
             ok: false,
-            error: error?.message || 'BROWSER_FETCH_FAILED'
+            error: error && error.message ? error.message : String(error)
           };
         }
       })();

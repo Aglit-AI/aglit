@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 
+import { generateKeyPairSync } from 'crypto';
 import type { Request, Response } from 'express';
 import { container } from 'tsyringe';
 
@@ -71,7 +72,7 @@ describe('Remote access two-factor security', () => {
   };
 
   it('rejects remote requests without a valid session token when 2FA is enabled', async () => {
-    const { mockRemoteSessions } = registerMiddlewareDependencies();
+    const { mockRemoteSessions } = registerMiddlewareDependencies({ twoFactorEnabled: true });
 
     const req: Partial<RemoteAccessRequest> & Partial<Request> = {
       remoteUser: { email: 'user@example.com' },
@@ -91,12 +92,13 @@ describe('Remote access two-factor security', () => {
 
     await requireTwoFactorSession(req as RemoteAccessRequest as Request, res as Response, next);
 
-    expect(mockRemoteSessions.validateSessionToken).toHaveBeenCalled();
+    expect(mockRemoteSessions.validateSessionToken).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(401);
     expect(res.json).toHaveBeenCalledWith(
       expect.objectContaining({
         authenticated: false,
         requiresTwoFactor: true,
+        reason: 'missing_session',
       })
     );
     expect(next).not.toHaveBeenCalled();
@@ -140,13 +142,23 @@ describe('Remote access two-factor security', () => {
       ipAddress: '127.0.0.1',
     });
 
-    const code = challenge.code!;
+    const storedChallenge = (service as any).challenges?.get(challenge.challengeId);
+    const code = storedChallenge?.code ?? '';
+
+    expect(code).toEqual(expect.any(String));
+    expect(code).toHaveLength(6);
+
+    const { publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const encryptionPublicKey = Buffer.from(
+      publicKey.export({ type: 'spki', format: 'der' })
+    ).toString('base64');
 
     const firstAttempt = await service.verifyChallenge({
       challengeId: challenge.challengeId,
       code,
       userEmail: 'user@example.com',
       userAgent: 'Safari',
+      encryptionPublicKey,
       ipAddress: '127.0.0.1',
     });
 
@@ -158,6 +170,7 @@ describe('Remote access two-factor security', () => {
       code,
       userEmail: 'user@example.com',
       userAgent: 'Safari',
+      encryptionPublicKey,
       ipAddress: '127.0.0.1',
     });
 

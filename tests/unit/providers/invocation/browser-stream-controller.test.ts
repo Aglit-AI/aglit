@@ -50,8 +50,9 @@ describe('BrowserStreamController', () => {
         type: 'browser_stream_begin',
         data: expect.objectContaining({
           sessionId: 'test-session',
-          toolName: 'Browser',
+          toolName: 'test-tool',
           focus: false,
+          streamId: 'browser-stream-test-session',
         }),
       })
     );

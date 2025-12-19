@@ -1356,6 +1356,18 @@ export class DesktopService {
             : target.cachedWindowInfo?.isOnScreen,
         lastUpdated: now,
       };
+
+      // Update root-level identity fields if they were placeholders and we now have real values
+      // This ensures stale "unknown-app" values get replaced with actual app info
+      const isPlaceholderAppId = !target.appId || target.appId === 'unknown-app';
+      if (isPlaceholderAppId && windowInfo.appId) {
+        target.appId = windowInfo.appId;
+      }
+      const isPlaceholderWindowId = !target.windowId || target.windowId === 'unknown';
+      if (isPlaceholderWindowId && windowInfo.id) {
+        target.windowId = String(windowInfo.id);
+      }
+
       target.appName = target.cachedWindowInfo.appName ?? target.appName;
       target.windowName = target.cachedWindowInfo.windowName ?? target.windowName;
     } catch (error) {

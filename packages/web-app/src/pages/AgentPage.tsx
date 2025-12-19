@@ -5,10 +5,13 @@ import { AgentPreviewTabs, PLATFORM_NAMES, sanitizeDisplayText } from '@aglit-ai
 import type { PublishableAgentInfo } from '@aglit-ai/types';
 
 import { Footer } from '../components/Footer';
-import { ArrowLeft, Bot } from '../components/icons';
 import { LogoBadge } from '../components/LogoBadge';
+import { ArrowLeft, Bot } from '../components/icons';
 import { STORE_BASE_URL } from '../config';
 import { useStartupSplash } from '../hooks/useStartupSplash';
+
+// App URI scheme - defaults to aglit-ai, use aglit-ai-dev for local dev testing
+const APP_SCHEME = import.meta.env.VITE_APP_SCHEME || 'aglit-ai';
 
 interface AgentPageState {
   loading: boolean;
@@ -151,7 +154,7 @@ export function AgentPage() {
           </a>
           {/* Download Agent Button */}
           <a
-            href={`aglit-ai://agents/${agentId}`}
+            href={`${APP_SCHEME}://agents/${agentId}`}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-cyan-500 to-blue-500 text-white text-sm font-medium hover:from-cyan-400 hover:to-blue-400 transition-all shadow-lg shadow-cyan-500/25"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -231,6 +234,10 @@ export function AgentPage() {
             examplePhrases={agent.examplePhrases}
             provider={agent.provider}
             model={agent.model}
+            visionProvider={agent.visionProvider}
+            visionModel={agent.visionModel}
+            categories={agent.categories}
+            memories={agent.memories}
             assets={agent.assets}
             toolIds={agent.toolIds}
             browserProfile={agent.browserProfile}
@@ -240,7 +247,7 @@ export function AgentPage() {
         </main>
       </div>
 
-      <Footer/>
+      <Footer />
     </div>
   );
 }

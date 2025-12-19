@@ -969,6 +969,9 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
       const environmentVars: Record<string, string> = {
         PATH: envPath,
+        // Force the `open` npm package to use the system browser on macOS.
+        // Without this, OAuth flows may spawn new Electron windows instead.
+        BROWSER: process.platform === 'darwin' ? 'open' : '',
       };
       if (nodePathEntries.size > 0) {
         environmentVars.NODE_PATH = Array.from(nodePathEntries).join(path.delimiter);

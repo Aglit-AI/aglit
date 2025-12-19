@@ -12,6 +12,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
+import { APP_SCHEME } from '../../config/app-scheme';
 import { getRemoteInfraConfig } from '../../config/remote-config';
 import { FileStorageManager } from '../core/file-storage-manager';
 
@@ -475,7 +476,7 @@ export class PushNotificationService {
         toolName,
         toolReason,
         toolArgs: actionable ? toolArgs : undefined,
-        deepLink: `aglit-ai://session/${agentId}/${sessionId}`,
+        deepLink: `${APP_SCHEME}://session/${agentId}/${sessionId}`,
       },
     };
 
@@ -554,7 +555,7 @@ export class PushNotificationService {
         sessionId,
         finalMessage: actionable ? finalMessage : undefined,
         userMessage: actionable ? initialUserMessage : undefined,
-        deepLink: `aglit-ai://session/${agentId}/${sessionId}`,
+        deepLink: `${APP_SCHEME}://session/${agentId}/${sessionId}`,
         // Include up to 3 follow-up suggestions for actionable notifications
         followUp1: actionable && followUpSuggestions?.[0] ? followUpSuggestions[0] : undefined,
         followUp2: actionable && followUpSuggestions?.[1] ? followUpSuggestions[1] : undefined,
@@ -583,7 +584,7 @@ export class PushNotificationService {
         agentId,
         agentName,
         sessionId,
-        deepLink: `aglit-ai://session/${agentId}/${sessionId}`,
+        deepLink: `${APP_SCHEME}://session/${agentId}/${sessionId}`,
       },
     };
 

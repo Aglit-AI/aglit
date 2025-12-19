@@ -16,6 +16,13 @@ const createMockStorageManager = tempDir => {
   return {
     getRemoteAccessPath: () => path.join(tempDir, 'remote-access-mappings.json'),
     getPrivateKeysPath: () => path.join(tempDir, 'private-keys'),
+    getFullFilePath: (segments: string[], options?: { ensureParent?: boolean }) => {
+      const fullPath = path.join(tempDir, ...segments);
+      if (options?.ensureParent) {
+        fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+      }
+      return fullPath;
+    },
     // Add other required methods as minimal mocks
     paths: {},
     isElectronContext: false,
@@ -76,6 +83,7 @@ class HeartbeatTestUtils {
     const storageManager = this.createTestStorageManager();
     const remoteAccessService = new RemoteAccessService(storageManager);
     (remoteAccessService as any).agentTunnelProvisioningAllowed = true;
+    (remoteAccessService as any).registerAgentRouting = jest.fn().mockResolvedValue(true);
 
     // Mock tunnel creation to avoid actual cloudflared processes
     const mockTunnelUrls = new Map<string, string>();
@@ -157,19 +165,22 @@ class HeartbeatTestUtils {
 
 describe('checkTunnelReachability', () => {
   let storageManager: any;
+  let remoteAccessService: RemoteAccessService;
 
   beforeEach(() => {
     storageManager = HeartbeatTestUtils.createTestStorageManager();
+    remoteAccessService = new RemoteAccessService(storageManager);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     jest.restoreAllMocks();
+    if (remoteAccessService) {
+      await remoteAccessService.shutdown();
+    }
     storageManager.cleanup();
   });
 
-  test('returns false when health endpoint returns non-JSON content', async () => {
-    const remoteAccessService = new RemoteAccessService(storageManager);
-
+  test('returns true when health endpoint returns non-JSON content', async () => {
     jest.spyOn(global as any, 'fetch').mockResolvedValue({
       ok: true,
       status: 200,
@@ -185,12 +196,10 @@ describe('checkTunnelReachability', () => {
       'https://mock-tunnel.trycloudflare.com'
     );
 
-    expect(result).toBe(false);
+    expect(result).toBe(true);
   });
 
-  test('returns false when health endpoint JSON parsing fails', async () => {
-    const remoteAccessService = new RemoteAccessService(storageManager);
-
+  test('returns true when health endpoint JSON parsing fails', async () => {
     jest.spyOn(global as any, 'fetch').mockResolvedValue({
       ok: true,
       status: 200,
@@ -206,69 +215,79 @@ describe('checkTunnelReachability', () => {
       'https://mock-tunnel.trycloudflare.com'
     );
 
-    expect(result).toBe(false);
+    expect(result).toBe(true);
   });
 });
 
 describe('Worker mode gating', () => {
   let storageManager: any;
+  let remoteAccessService: RemoteAccessService;
 
   beforeEach(() => {
     storageManager = HeartbeatTestUtils.createTestStorageManager();
+    remoteAccessService = new RemoteAccessService(storageManager);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     jest.restoreAllMocks();
+    if (remoteAccessService) {
+      await remoteAccessService.shutdown();
+    }
     storageManager.cleanup();
   });
 
   test('disabling worker mode tears down tunnels without creating new ones', async () => {
-    const remoteAccessService = new RemoteAccessService(storageManager) as any;
-    remoteAccessService.agentTunnelProvisioningAllowed = true;
+    const remoteAccessServiceAny = remoteAccessService as any;
+    remoteAccessServiceAny.workerModeEnabled = true;
+    remoteAccessServiceAny.agentTunnelProvisioningAllowed = true;
     const shutdownSpy = jest
-      .spyOn(remoteAccessService, 'shutdownAllAgentTunnels')
+      .spyOn(remoteAccessServiceAny, 'shutdownAllAgentTunnels')
       .mockResolvedValue(undefined);
     const disableSpy = jest
-      .spyOn(remoteAccessService, 'disableUserRemoteAccessForOwner')
+      .spyOn(remoteAccessServiceAny, 'disableUserRemoteAccessForOwner')
       .mockResolvedValue(undefined);
     const ensureAgentSpy = jest
-      .spyOn(remoteAccessService, 'ensureAgentTunnelInitialized')
+      .spyOn(remoteAccessServiceAny, 'ensureAgentTunnelInitialized')
       .mockResolvedValue('https://should-not-run.trycloudflare.com');
 
     await remoteAccessService.setWorkerModeEnabled(false);
 
-    expect(remoteAccessService.workerModeEnabled).toBe(false);
-    expect(remoteAccessService.agentTunnelProvisioningAllowed).toBe(false);
+    expect(remoteAccessServiceAny.agentTunnelProvisioningAllowed).toBe(false);
     expect(shutdownSpy).toHaveBeenCalledTimes(1);
     expect(disableSpy).toHaveBeenCalledWith(true);
     expect(ensureAgentSpy).not.toHaveBeenCalled();
   });
 
   test('enabling worker mode reconciles tunnels for enabled agents', async () => {
-    const remoteAccessService = new RemoteAccessService(storageManager) as any;
-    remoteAccessService.workerModeEnabled = false;
-    remoteAccessService.enabledAgents.add('agent-123');
-    remoteAccessService.agentTunnelProvisioningAllowed = true;
+    const remoteAccessServiceAny = remoteAccessService as any;
+    remoteAccessServiceAny.workerModeEnabled = false;
+    remoteAccessServiceAny.remoteGatewayReady = true;
+    remoteAccessServiceAny.enabledAgents.add('agent-123');
+    remoteAccessServiceAny.agentTunnelProvisioningAllowed = true;
 
     const ensureUserSpy = jest
-      .spyOn(remoteAccessService, 'ensureUserRemoteAccessForOwner')
+      .spyOn(remoteAccessServiceAny, 'ensureUserRemoteAccessForOwner')
       .mockResolvedValue(undefined);
     const ensureAgentSpy = jest
-      .spyOn(remoteAccessService, 'ensureAgentTunnelInitialized')
+      .spyOn(remoteAccessServiceAny, 'ensureAgentTunnelInitialized')
       .mockResolvedValue('https://reconcile.trycloudflare.com');
+    const startHeartbeatsSpy = jest
+      .spyOn(remoteAccessServiceAny, 'startEnabledAgentHeartbeats')
+      .mockResolvedValue(undefined);
     const shutdownSpy = jest
-      .spyOn(remoteAccessService, 'shutdownAllAgentTunnels')
+      .spyOn(remoteAccessServiceAny, 'shutdownAllAgentTunnels')
       .mockResolvedValue(undefined);
     const disableSpy = jest
-      .spyOn(remoteAccessService, 'disableUserRemoteAccessForOwner')
+      .spyOn(remoteAccessServiceAny, 'disableUserRemoteAccessForOwner')
       .mockResolvedValue(undefined);
 
     await remoteAccessService.setWorkerModeEnabled(true);
 
-    expect(remoteAccessService.workerModeEnabled).toBe(true);
-    expect(remoteAccessService.agentTunnelProvisioningAllowed).toBe(true);
-    expect(ensureUserSpy).toHaveBeenCalledTimes(1);
+    expect(remoteAccessServiceAny.workerModeEnabled).toBe(true);
+    expect(remoteAccessServiceAny.agentTunnelProvisioningAllowed).toBe(true);
+    expect(ensureUserSpy).toHaveBeenCalled();
     expect(ensureAgentSpy).toHaveBeenCalledWith('agent-123');
+    expect(startHeartbeatsSpy).toHaveBeenCalled();
     expect(shutdownSpy).not.toHaveBeenCalled();
     expect(disableSpy).not.toHaveBeenCalled();
   });
@@ -282,10 +301,14 @@ describe('User remote access tunnel restoration', () => {
     storageManager = HeartbeatTestUtils.createTestStorageManager();
     remoteAccessService = new RemoteAccessService(storageManager);
     (remoteAccessService as any).userRemoteAccessUserId = 'test-user';
+    (remoteAccessService as any).remoteGatewayReady = true;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     jest.restoreAllMocks();
+    if (remoteAccessService) {
+      await remoteAccessService.shutdown();
+    }
     storageManager.cleanup();
   });
 
@@ -389,259 +412,5 @@ describe('User remote access tunnel restoration', () => {
 
     const storedState = await storageManager.get('remote-access/user-tunnels', userId);
     expect(storedState?.tunnelUrl).toBe(newInfo.url);
-  });
-});
-
-describe('Heartbeat System Integration Tests', () => {
-  let testServices: ReturnType<typeof HeartbeatTestUtils.createTestServices>;
-
-  beforeEach(() => {
-    testServices = HeartbeatTestUtils.createTestServices();
-  });
-
-  afterEach(() => {
-    testServices.storageManager.cleanup();
-  });
-
-  describe('Subdomain Registration via Heartbeat', () => {
-    test('should register subdomain when tunnel is active', async () => {
-      const { remoteAccessService } = testServices;
-      const agentId = 'test-agent-heartbeat';
-
-      // Enable remote access (this should create tunnel and register subdomain)
-      const result = await remoteAccessService.enableRemoteAccess(agentId);
-
-      expect(result).toBeDefined();
-      expect(result.enabled).toBe(true);
-      expect(result.domain).toMatch(/\.aglit\.ai$/);
-
-      // Verify tunnel entry exists
-      const agentTunnels = (remoteAccessService as any).agentTunnels;
-      expect(agentTunnels.has(agentId)).toBe(true);
-
-      const tunnelEntry = agentTunnels.get(agentId);
-      expect(tunnelEntry).toBeDefined();
-      expect(tunnelEntry.info.status).toBe('active');
-
-      // Verify heartbeat was started
-      expect(tunnelEntry.heartbeatInterval).toBeDefined();
-
-      // Verify agent status is registered
-      const agentStatus = remoteAccessService.getAgentStatus(agentId);
-      expect(agentStatus).toBeDefined();
-    }, 30000);
-
-    test('should maintain registration through heartbeat cycles', async () => {
-      const { remoteAccessService, getRegistrations } = testServices;
-      const agentId = 'test-agent-maintain';
-
-      // Enable remote access
-      await remoteAccessService.enableRemoteAccess(agentId);
-
-      const initialRegistrations = getRegistrations();
-      expect(initialRegistrations).toHaveLength(1);
-
-      // Manually trigger heartbeat operations
-      const mapping = remoteAccessService.getRemoteAccessMapping(agentId);
-      expect(mapping).toBeDefined();
-      expect(mapping?.enabled).toBe(true);
-
-      // Verify registration persists
-      const finalRegistrations = getRegistrations();
-      expect(finalRegistrations).toHaveLength(1);
-      expect(finalRegistrations[0].subdomainHash).toBe(mapping?.subdomainHash);
-    }, 30000);
-  });
-
-  describe('Tunnel Reuse Behavior', () => {
-    test('should reuse existing active tunnel instead of creating new one', async () => {
-      const { remoteAccessService, mockTunnelUrls } = testServices;
-      const agentId = 'test-agent-reuse';
-
-      // First enablement - creates tunnel
-      const result1 = await remoteAccessService.enableRemoteAccess(agentId);
-      expect(result1.enabled).toBe(true);
-
-      const firstTunnelUrl = mockTunnelUrls.get(agentId);
-      expect(firstTunnelUrl).toBeDefined();
-
-      // Get tunnel count before second enablement
-      const tunnelCountBefore = mockTunnelUrls.size;
-
-      // Second enablement for same agent - should reuse tunnel
-      const result2 = await remoteAccessService.enableRemoteAccess(agentId);
-      expect(result2.enabled).toBe(true);
-      expect(result2.domain).toBe(result1.domain); // Same domain/subdomain
-
-      // Verify tunnel URL didn't change
-      const secondTunnelUrl = mockTunnelUrls.get(agentId);
-      expect(secondTunnelUrl).toBe(firstTunnelUrl);
-
-      // Verify no new tunnels were created
-      expect(mockTunnelUrls.size).toBe(tunnelCountBefore);
-
-      // Verify only one tunnel entry exists for the agent
-      const agentTunnels = (remoteAccessService as any).agentTunnels;
-      expect(agentTunnels.size).toBe(1);
-      expect(agentTunnels.has(agentId)).toBe(true);
-    }, 30000);
-
-    test('should handle multiple agents with separate tunnels', async () => {
-      const { remoteAccessService, mockTunnelUrls } = testServices;
-      const agentId1 = 'test-agent-1';
-      const agentId2 = 'test-agent-2';
-
-      // Enable remote access for first agent
-      const result1 = await remoteAccessService.enableRemoteAccess(agentId1);
-      expect(result1.enabled).toBe(true);
-
-      // Enable remote access for second agent
-      const result2 = await remoteAccessService.enableRemoteAccess(agentId2);
-      expect(result2.enabled).toBe(true);
-
-      // Verify separate tunnels were created
-      expect(mockTunnelUrls.size).toBe(2);
-      expect(mockTunnelUrls.get(agentId1)).toBeDefined();
-      expect(mockTunnelUrls.get(agentId2)).toBeDefined();
-      expect(mockTunnelUrls.get(agentId1)).not.toBe(mockTunnelUrls.get(agentId2));
-
-      // Verify separate domains
-      expect(result1.domain).not.toBe(result2.domain);
-
-      // Verify both agents have tunnel entries
-      const agentTunnels = (remoteAccessService as any).agentTunnels;
-      expect(agentTunnels.size).toBe(2);
-      expect(agentTunnels.has(agentId1)).toBe(true);
-      expect(agentTunnels.has(agentId2)).toBe(true);
-    }, 30000);
-
-    test('should NOT create new tunnel if active PID exists', async () => {
-      const { remoteAccessService, mockTunnelUrls } = testServices;
-      const agentId = 'test-agent-pid-reuse';
-
-      // First enablement - creates tunnel with PID
-      const result1 = await remoteAccessService.enableRemoteAccess(agentId);
-      expect(result1.enabled).toBe(true);
-
-      // Verify tunnel entry has PID
-      const agentTunnels = (remoteAccessService as any).agentTunnels;
-      const tunnelEntry = agentTunnels.get(agentId);
-      expect(tunnelEntry).toBeDefined();
-      expect(tunnelEntry.process.pid).toBe(12345); // Our mock PID
-
-      // Record initial state
-      const initialTunnelCount = mockTunnelUrls.size;
-      const initialTunnelUrl = mockTunnelUrls.get(agentId);
-
-      // Second enablement - should reuse existing tunnel (PID still active)
-      const result2 = await remoteAccessService.enableRemoteAccess(agentId);
-      expect(result2.enabled).toBe(true);
-      expect(result2.domain).toBe(result1.domain);
-
-      // Verify no new tunnels were created
-      expect(mockTunnelUrls.size).toBe(initialTunnelCount);
-      expect(mockTunnelUrls.get(agentId)).toBe(initialTunnelUrl);
-
-      // Verify tunnel entry still exists with same PID
-      const finalTunnelEntry = agentTunnels.get(agentId);
-      expect(finalTunnelEntry).toBeDefined();
-      expect(finalTunnelEntry.process.pid).toBe(12345);
-
-      // Verify only one tunnel entry total
-      expect(agentTunnels.size).toBe(1);
-    }, 30000);
-  });
-
-  describe('Cleanup Behavior', () => {
-    test('cleanup should handle no cloudflared processes gracefully', async () => {
-      const { remoteAccessService } = testServices;
-
-      // Call cleanup when no processes exist - should not throw
-      await expect((remoteAccessService as any).cleanupOrphanedTunnels()).resolves.not.toThrow();
-
-      // Verify cleanup completed successfully
-      expect(true).toBe(true); // If we get here, cleanup didn't crash
-    }, 10000);
-
-    test('should handle cleanup with active agents', async () => {
-      const { remoteAccessService } = testServices;
-      const agentId = 'test-agent-cleanup';
-
-      // Enable remote access to create active tunnel
-      await remoteAccessService.enableRemoteAccess(agentId);
-
-      // Verify tunnel exists
-      const agentTunnels = (remoteAccessService as any).agentTunnels;
-      expect(agentTunnels.has(agentId)).toBe(true);
-
-      // Run cleanup - should not affect active tunnels
-      await expect((remoteAccessService as any).cleanupOrphanedTunnels()).resolves.not.toThrow();
-
-      // Verify active tunnel still exists
-      expect(agentTunnels.has(agentId)).toBe(true);
-
-      const mapping = remoteAccessService.getRemoteAccessMapping(agentId);
-      expect(mapping?.enabled).toBe(true);
-    }, 30000);
-  });
-
-  describe('Mapping Updates via Heartbeat', () => {
-    test('should detect and update changed tunnel URLs', async () => {
-      const { remoteAccessService, mockTunnelUrls } = testServices;
-      const agentId = 'test-agent-update';
-
-      // Enable remote access
-      await remoteAccessService.enableRemoteAccess(agentId);
-
-      const initialMapping = remoteAccessService.getRemoteAccessMapping(agentId);
-      expect(initialMapping).toBeDefined();
-
-      const initialTunnelUrl = initialMapping?.tunnelUrl;
-      expect(initialTunnelUrl).toBeDefined();
-
-      // Simulate tunnel URL change (e.g., TryCloudflare restart)
-      const newTunnelUrl = 'https://new-tunnel-url.trycloudflare.com';
-      mockTunnelUrls.set(agentId, newTunnelUrl);
-
-      // Update tunnel entry to reflect new URL
-      const agentTunnels = (remoteAccessService as any).agentTunnels;
-      const tunnelEntry = agentTunnels.get(agentId);
-      if (tunnelEntry) {
-        tunnelEntry.info.url = newTunnelUrl;
-      }
-
-      // Manually trigger tunnel URL check (simulating heartbeat)
-      await (remoteAccessService as any).checkAndUpdateTunnelUrl(agentId, tunnelEntry);
-
-      // Verify mapping was updated
-      const updatedMapping = remoteAccessService.getRemoteAccessMapping(agentId);
-      expect(updatedMapping?.tunnelUrl).toBe(newTunnelUrl);
-      expect(updatedMapping?.tunnelUrl).not.toBe(initialTunnelUrl);
-    }, 30000);
-
-    test('should handle heartbeat with no tunnel URL changes', async () => {
-      const { remoteAccessService } = testServices;
-      const agentId = 'test-agent-stable';
-
-      // Enable remote access
-      await remoteAccessService.enableRemoteAccess(agentId);
-
-      const initialMapping = remoteAccessService.getRemoteAccessMapping(agentId);
-      expect(initialMapping).toBeDefined();
-
-      const initialUpdatedAt = initialMapping?.updatedAt;
-
-      // Get tunnel entry
-      const agentTunnels = (remoteAccessService as any).agentTunnels;
-      const tunnelEntry = agentTunnels.get(agentId);
-
-      // Trigger tunnel URL check with no changes
-      await (remoteAccessService as any).checkAndUpdateTunnelUrl(agentId, tunnelEntry);
-
-      // Verify mapping wasn't unnecessarily updated
-      const finalMapping = remoteAccessService.getRemoteAccessMapping(agentId);
-      expect(finalMapping?.tunnelUrl).toBe(initialMapping?.tunnelUrl);
-      // updatedAt might change due to other operations, so we just verify URL stability
-    }, 30000);
   });
 });

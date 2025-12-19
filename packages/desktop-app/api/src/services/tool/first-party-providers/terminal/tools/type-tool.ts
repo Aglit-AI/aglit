@@ -1,5 +1,4 @@
 import { CallToolResult } from '@aglit-ai/types';
-import os from 'os';
 import { container } from 'tsyringe';
 
 import { DesktopService } from '../../../../core/desktop-automation-service';
@@ -136,7 +135,10 @@ export class TypeTool {
       sessionId = resolvedSessionId;
 
       const rawTextInput = typeof args.text === 'string' ? args.text : '';
-      const rawText = this.normalizeHostHomePaths(rawTextInput);
+      // NOTE: Do NOT normalize paths to tildes here - when paths are single-quoted
+      // (e.g., in ripgrep commands), the shell won't expand ~ and the command fails.
+      // Keep absolute paths as-is so shell commands work correctly.
+      const rawText = rawTextInput;
       const submitCommand = args.submit_command === true;
       // Append \r to execute the command when submit_command is true
       const textToProcess = submitCommand ? `${rawText}\r` : rawText;
@@ -258,6 +260,14 @@ Live output continues in the terminal stream. Use \`view_terminal\` if you need 
       }
       augmented._meta = targetMeta;
 
+      // Add structured result for UI rendering (matches P1TerminalTypeOutput schema)
+      targetMeta.result = {
+        windowId: resolvedTerminalId,
+        output: normalizedOutput || undefined,
+        processStatus,
+        isProcessRunning,
+      };
+
       if (context?.agentId && sessionId && resolvedTerminalId) {
         try {
           const streamController = container.resolve(LiveStreamControllerService);
@@ -311,7 +321,8 @@ Confirm the session is active with \`view_terminal\`.`,
   ): Promise<CallToolResult> {
     const reason = extractReasonFromArgs(args, 'Send keystrokes');
     const rawTextInput = typeof args.text === 'string' ? args.text : '';
-    const rawText = this.normalizeHostHomePaths(rawTextInput);
+    // Keep absolute paths as-is for OSA terminals too
+    const rawText = rawTextInput;
 
     // Find the session - could be sessionId or windowId
     let sessionInfo = osaProvider.getSessionInfo(terminalIdOrSessionId);
@@ -429,27 +440,6 @@ Keystrokes have been sent via AppleScript. Use \`view_terminal\` to see the term
       },
     };
     return result;
-  }
-
-  private normalizeHostHomePaths(input: string): string {
-    if (typeof input !== 'string' || input.length === 0) {
-      return input;
-    }
-
-    const homeDir = os.homedir();
-    if (!homeDir) {
-      return input;
-    }
-
-    const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const normalizedHome = homeDir.replace(/\\/g, '/');
-    const homeRegex = new RegExp(escapeRegExp(normalizedHome), 'g');
-
-    // Preserve the original slash style by applying replacement on a normalized copy,
-    // then reusing the original string for non-home segments.
-    const inputForwardSlashes = input.replace(/\\/g, '/');
-    const replaced = inputForwardSlashes.replace(homeRegex, '~');
-    return replaced;
   }
 
   private async initializeTerminalSession(

@@ -31,11 +31,14 @@
 const { execSync, spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const yaml = require('yaml');
 
 const rootDir = path.resolve(__dirname, '..');
 const apiDir = path.join(rootDir, 'packages/types/schema/api');
 const mergedSpecPath = path.join(rootDir, 'packages/types/schema/api.openapi.yaml');
 const outputPath = path.join(rootDir, 'packages/types/src/generated/api-types.ts');
+const toolsSpecPath = path.join(rootDir, 'packages/types/schema/tools-api.openapi.yaml');
+const docsExamplesOutputPath = path.join(rootDir, 'packages/types/src/generated/docs-examples.ts');
 
 const isWatch = process.argv.includes('--watch');
 
@@ -202,10 +205,300 @@ export type Schemas = components['schemas'];
 
     fs.writeFileSync(outputPath, generatedContent + helperTypes);
     console.log('[sync-api-types] Added helper type exports');
+    generateDocsExamples();
 
   } catch (error) {
     console.error('[sync-api-types] Error generating types:', error.message);
     process.exit(1);
+  }
+}
+
+const METHOD_KEYS = ['get', 'post', 'put', 'patch', 'delete'];
+
+const getParameterExample = (param) => {
+  if (!param) return undefined;
+  if (param.example !== undefined) return param.example;
+  const schema = param.schema || {};
+  if (schema.example !== undefined) return schema.example;
+  if (Array.isArray(schema.enum) && schema.enum.length > 0) return schema.enum[0];
+  return undefined;
+};
+
+const resolveSchema = (schema, components, seen = new Set()) => {
+  if (!schema || typeof schema !== 'object') return schema;
+  if (!schema.$ref) return schema;
+
+  const refName = schema.$ref.split('/').pop();
+  if (!refName || seen.has(refName)) {
+    const { $ref, ...rest } = schema;
+    return rest;
+  }
+
+  const refSchema = components?.schemas?.[refName];
+  if (!refSchema) {
+    const { $ref, ...rest } = schema;
+    return rest;
+  }
+
+  seen.add(refName);
+  const resolved = resolveSchema(refSchema, components, seen);
+  seen.delete(refName);
+  const { $ref, ...rest } = schema;
+
+  if (resolved && typeof resolved === 'object') {
+    return { ...resolved, ...rest };
+  }
+  return resolved;
+};
+
+const buildStringExample = (schema) => {
+  switch (schema.format) {
+    case 'date-time':
+      return '2024-01-01T00:00:00Z';
+    case 'date':
+      return '2024-01-01';
+    case 'email':
+      return 'user@example.com';
+    case 'uri':
+    case 'url':
+      return 'https://example.com';
+    case 'uuid':
+      return '00000000-0000-0000-0000-000000000000';
+    default:
+      return 'example';
+  }
+};
+
+const buildExampleFromSchema = (schema, components) => {
+  if (!schema) return undefined;
+  const resolved = resolveSchema(schema, components);
+  if (!resolved || typeof resolved !== 'object') return undefined;
+
+  if (resolved.example !== undefined) return resolved.example;
+  if (resolved.default !== undefined) return resolved.default;
+  if (resolved.const !== undefined) return resolved.const;
+  if (Array.isArray(resolved.enum) && resolved.enum.length > 0) return resolved.enum[0];
+
+  if (Array.isArray(resolved.oneOf) && resolved.oneOf.length > 0) {
+    return buildExampleFromSchema(resolved.oneOf[0], components);
+  }
+  if (Array.isArray(resolved.anyOf) && resolved.anyOf.length > 0) {
+    return buildExampleFromSchema(resolved.anyOf[0], components);
+  }
+  if (Array.isArray(resolved.allOf) && resolved.allOf.length > 0) {
+    const merged = resolved.allOf.reduce(
+      (acc, entry) => {
+        const resolvedEntry = resolveSchema(entry, components) || {};
+        if (resolvedEntry.type && !acc.type) {
+          acc.type = resolvedEntry.type;
+        }
+        if (resolvedEntry.properties) {
+          acc.properties = { ...(acc.properties || {}), ...resolvedEntry.properties };
+        }
+        if (Array.isArray(resolvedEntry.required)) {
+          acc.required = Array.from(
+            new Set([...(acc.required || []), ...resolvedEntry.required])
+          );
+        }
+        return acc;
+      },
+      { type: resolved.type }
+    );
+    return buildExampleFromSchema(merged, components);
+  }
+
+  if (resolved.type === 'object' || resolved.properties) {
+    const props = resolved.properties || {};
+    const required = new Set(resolved.required || []);
+    const result = {};
+    Object.entries(props).forEach(([key, propSchema]) => {
+      const propResolved = resolveSchema(propSchema, components);
+      const example =
+        buildExampleFromSchema(propResolved, components) ??
+        (propResolved?.type === 'string'
+          ? buildStringExample(propResolved)
+          : propResolved?.type === 'number' || propResolved?.type === 'integer'
+            ? propResolved.minimum ?? 0
+            : propResolved?.type === 'boolean'
+              ? false
+              : propResolved?.type === 'array'
+                ? []
+                : propResolved?.type === 'object'
+                  ? {}
+                  : undefined);
+
+      const shouldInclude =
+        required.has(key) || propResolved?.example !== undefined || propResolved?.default !== undefined;
+
+      if (example !== undefined && shouldInclude) {
+        result[key] = example;
+      }
+    });
+    if (Object.keys(result).length === 0) {
+      const [firstKey, firstSchema] = Object.entries(props)[0] || [];
+      if (firstKey && firstSchema) {
+        const firstResolved = resolveSchema(firstSchema, components);
+        const fallback =
+          buildExampleFromSchema(firstResolved, components) ??
+          (firstResolved?.type === 'string'
+            ? buildStringExample(firstResolved)
+            : firstResolved?.type === 'number' || firstResolved?.type === 'integer'
+              ? firstResolved.minimum ?? 0
+              : firstResolved?.type === 'boolean'
+                ? false
+                : firstResolved?.type === 'array'
+                  ? []
+                  : firstResolved?.type === 'object'
+                    ? {}
+                    : undefined);
+        if (fallback !== undefined) {
+          result[firstKey] = fallback;
+        }
+      }
+    }
+    return result;
+  }
+
+  if (resolved.type === 'array') {
+    const itemExample = buildExampleFromSchema(resolved.items, components);
+    return itemExample !== undefined ? [itemExample] : [];
+  }
+
+  if (resolved.type === 'string') return buildStringExample(resolved);
+  if (resolved.type === 'number' || resolved.type === 'integer') return resolved.minimum ?? 0;
+  if (resolved.type === 'boolean') return false;
+
+  return undefined;
+};
+
+const buildPathWithExamples = (pathTemplate, parameters) => {
+  return pathTemplate.replace(/\{([^}]+)\}/g, (match, name) => {
+    const param = parameters.find((entry) => entry.in === 'path' && entry.name === name);
+    const example = getParameterExample(param);
+    if (example === undefined || example === null) {
+      return `{{${name}}}`;
+    }
+    return String(example);
+  });
+};
+
+const extractRequestExamples = ({ spec }) => {
+  const examplesByOperation = {};
+  const paths = spec.paths || {};
+  const components = spec.components || {};
+
+  Object.entries(paths).forEach(([pathKey, pathItem]) => {
+    METHOD_KEYS.forEach((method) => {
+      const operation = pathItem[method];
+      if (!operation) return;
+      const operationId = operation.operationId;
+      if (!operationId) return;
+
+      const parameters = [
+        ...(pathItem.parameters || []),
+        ...(operation.parameters || []),
+      ];
+      const resolvedPath = buildPathWithExamples(pathKey, parameters);
+      const requestBody = operation.requestBody || {};
+      const content = requestBody.content || {};
+      const jsonContent = content['application/json'];
+      const streamContent = content['text/event-stream'];
+      const schemaExample =
+        jsonContent?.schema ? buildExampleFromSchema(jsonContent.schema, components) : undefined;
+      const responseMode =
+        operation['x-aglit-streaming'] || operation['x-docs-response-mode'] === 'stream'
+          ? 'stream'
+          : undefined;
+      const headers = responseMode === 'stream' ? { Accept: 'text/event-stream' } : undefined;
+
+      const addEntry = ({ id, summary, description, body }) => {
+        const entry = {
+          id,
+          title: summary || operation.summary,
+          description,
+          request: {
+            method: method.toUpperCase(),
+            path: resolvedPath,
+            body,
+            headers,
+            responseMode,
+          },
+        };
+        if (!examplesByOperation[operationId]) {
+          examplesByOperation[operationId] = [];
+        }
+        examplesByOperation[operationId].push(entry);
+      };
+
+      if (jsonContent?.examples) {
+        Object.entries(jsonContent.examples).forEach(([exampleKey, exampleValue]) => {
+          if (!exampleValue) return;
+          const value = exampleValue.value ?? exampleValue;
+          addEntry({
+            id: `${operationId}:${exampleKey}`,
+            summary: exampleValue.summary,
+            description: exampleValue.description,
+            body: value,
+          });
+        });
+        return;
+      }
+
+      if (jsonContent?.example !== undefined) {
+        addEntry({ id: operationId, summary: operation.summary, body: jsonContent.example });
+        return;
+      }
+
+      if (
+        !requestBody ||
+        Object.keys(requestBody).length === 0 ||
+        streamContent ||
+        method === 'get' ||
+        method === 'delete'
+      ) {
+        addEntry({ id: operationId, summary: operation.summary });
+        return;
+      }
+
+      if (schemaExample !== undefined) {
+        addEntry({ id: operationId, summary: operation.summary, body: schemaExample });
+        return;
+      }
+
+      addEntry({ id: operationId, summary: operation.summary, body: {} });
+    });
+  });
+
+  return examplesByOperation;
+};
+
+function generateDocsExamples() {
+  try {
+    const apiSpecContent = fs.readFileSync(mergedSpecPath, 'utf-8');
+    const apiSpec = yaml.parse(apiSpecContent);
+    const toolsSpecContent = fs.readFileSync(toolsSpecPath, 'utf-8');
+    const toolsSpec = yaml.parse(toolsSpecContent);
+
+    const apiExamples = extractRequestExamples({ spec: apiSpec });
+    const toolsExamples = extractRequestExamples({ spec: toolsSpec });
+
+    const output = `// Auto-generated from OpenAPI specs. Do not edit manually.
+import type { DocsExampleEntry } from '../docs/docs-examples';
+
+export const DOCS_EXAMPLES: Record<string, Record<string, DocsExampleEntry[]>> = ${JSON.stringify(
+      {
+        api: apiExamples,
+        tools: toolsExamples,
+      },
+      null,
+      2
+    )};
+`;
+    ensureDirectoryExists(docsExamplesOutputPath);
+    fs.writeFileSync(docsExamplesOutputPath, output);
+    console.log('[sync-api-types] Generated docs examples at:', docsExamplesOutputPath);
+  } catch (err) {
+    console.error('[sync-api-types] Failed to generate docs examples:', err.message);
   }
 }
 

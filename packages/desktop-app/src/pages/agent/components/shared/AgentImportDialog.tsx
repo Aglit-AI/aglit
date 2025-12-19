@@ -148,9 +148,11 @@ function getSecuritySummary(agent: AgentConfig): SecuritySummary {
 function AgentImportPreview({
   agent,
   profiles,
+  sourceUrl,
 }: {
   agent: AgentConfig;
   profiles: ProfilesMap;
+  sourceUrl?: string;
 }) {
   const security = useMemo(() => getSecuritySummary(agent), [agent]);
 
@@ -177,39 +179,32 @@ function AgentImportPreview({
     typeof phrase === 'string' ? { phrase } : phrase
   );
 
+  // Extract auto-execute tool IDs from the agent's tool context
+  const autoExecuteToolIds = useMemo(() => {
+    const toolContexts = agent.toolIdToAgentSpecificToolContext || {};
+    return Object.entries(toolContexts)
+      .filter(([, context]) => context?.autoExecute)
+      .map(([toolId]) => toolId);
+  }, [agent.toolIdToAgentSpecificToolContext]);
+
   return (
     <div className="space-y-4">
-      {/* Agent Header */}
-      <div className="flex items-center gap-3">
-        <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-sky-400 to-blue-600">
-          {agent.picture ? (
-            <img src={agent.picture} alt="" className="h-full w-full rounded-lg object-cover" />
-          ) : (
-            <Bot className="h-5 w-5 text-white" />
-          )}
-        </div>
-        <div className="min-w-0 flex-1">
-          <h3 className="text-base font-semibold text-neutral-900 dark:text-white">
-            {agent.name || 'Unnamed Agent'}
-          </h3>
-          {agent.shortDescription && (
-            <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
-              {agent.shortDescription}
-            </p>
-          )}
-        </div>
-      </div>
-
       {/* Shared Agent Preview Tabs */}
       <AgentPreviewTabs
         systemPrompt={agent.systemPrompt}
         examplePhrases={examplePhrases}
         provider={agent.providerSettings?.chatProvider}
         model={agent.providerSettings?.chatModel}
+        visionProvider={agent.providerSettings?.visionProvider}
+        visionModel={agent.providerSettings?.visionModel}
+        categories={agent.categories}
+        assets={agent.assets}
         toolIds={agent.toolIds}
+        autoExecuteToolIds={autoExecuteToolIds}
         browserProfile={browserProfile}
         terminalProfile={terminalProfile}
         desktopAppProfile={desktopAppProfile}
+        sourceUrl={sourceUrl}
         defaultTab="overview"
         toolsPerPage={6}
       />
@@ -399,23 +394,45 @@ export function AgentImportDialog({
               <Dialog.Panel className="w-full max-w-2xl transform rounded-2xl bg-white shadow-2xl transition-all dark:bg-slate-900">
                 {/* Header */}
                 <div className="flex items-center justify-between border-b border-sky-200 px-6 py-4 dark:border-slate-700">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
                     {step === 'preview' && (
                       <button
                         onClick={handleBack}
-                        className="rounded-lg p-1.5 text-slate-500 transition hover:bg-sky-100 hover:text-sky-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-sky-300"
+                        className="rounded-lg p-1.5 text-slate-500 transition hover:bg-sky-100 hover:text-sky-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-sky-300 flex-shrink-0"
                         title="Back to URL input"
                       >
                         <ArrowLeft className="h-5 w-5" />
                       </button>
                     )}
-                    <Dialog.Title className="text-lg font-semibold text-slate-900 dark:text-white">
-                      {step === 'input' && 'Import Agent'}
-                      {step === 'preview' && 'Review Agent'}
-                      {step === 'importing' && 'Importing Agent...'}
-                      {step === 'success' && 'Import Successful'}
-                      {step === 'error' && 'Import Failed'}
-                    </Dialog.Title>
+                    {/* Show icon + title + description in header during preview */}
+                    {step === 'preview' && previewAgents.length > 0 ? (
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-sky-400 to-blue-600">
+                          {previewAgents[0]?.picture ? (
+                            <img src={previewAgents[0].picture} alt="" className="h-full w-full rounded-lg object-cover" />
+                          ) : (
+                            <Bot className="h-4 w-4 text-white" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <Dialog.Title className="text-base font-semibold text-slate-900 dark:text-white truncate">
+                            {previewAgents[0]?.name || 'Unnamed Agent'}
+                          </Dialog.Title>
+                          {previewAgents[0]?.shortDescription && (
+                            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                              {previewAgents[0].shortDescription}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <Dialog.Title className="text-lg font-semibold text-slate-900 dark:text-white">
+                        {step === 'input' && 'Import Agent'}
+                        {step === 'importing' && 'Importing...'}
+                        {step === 'success' && 'Import Successful'}
+                        {step === 'error' && 'Import Failed'}
+                      </Dialog.Title>
+                    )}
                   </div>
                   <button
                     onClick={handleClose}
@@ -472,22 +489,13 @@ export function AgentImportDialog({
                   {/* Step 2: Preview */}
                   {step === 'preview' && previewAgents.length > 0 && (
                     <div className="space-y-4">
-                      {/* URL display */}
-                      <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800/50">
-                        <div className="text-xs text-slate-500 dark:text-slate-400">
-                          Import URL
-                        </div>
-                        <div className="text-sm text-slate-700 dark:text-slate-200 truncate">
-                          {importUrl}
-                        </div>
-                      </div>
-
                       {/* Agent Preview for each agent */}
                       {previewAgents.map((agent, index) => (
                         <AgentImportPreview
                           key={agent.id || index}
                           agent={agent}
                           profiles={previewProfiles}
+                          sourceUrl={importUrl}
                         />
                       ))}
 
@@ -565,9 +573,9 @@ export function AgentImportDialog({
                 </div>
 
                 {/* Footer */}
-                <div className="flex items-center justify-between gap-3 border-t border-sky-200 px-6 py-4 dark:border-slate-700">
+                <div className="border-t border-sky-200 px-6 py-4 dark:border-slate-700">
                   {step === 'input' && (
-                    <>
+                    <div className="flex items-center justify-between gap-3">
                       <button
                         onClick={handleClose}
                         className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
@@ -591,58 +599,64 @@ export function AgentImportDialog({
                           </>
                         )}
                       </button>
-                    </>
+                    </div>
                   )}
 
                   {step === 'preview' && (
-                    <>
-                      <label className="flex flex-1 items-start gap-3 cursor-pointer rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 dark:border-amber-800 dark:bg-amber-950/30">
+                    <div className="space-y-4">
+                      {/* Security acknowledgment checkbox - above buttons */}
+                      <label className="flex items-start gap-2.5 cursor-pointer rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-800 dark:bg-amber-950/30">
                         <input
                           type="checkbox"
                           checked={riskAcknowledged}
                           onChange={e => setRiskAcknowledged(e.target.checked)}
-                          className="mt-0.5 h-4 w-4 rounded border-amber-300 text-amber-600 focus:ring-amber-500 dark:border-amber-700"
+                          className="mt-0.5 h-3.5 w-3.5 rounded border-amber-300 text-amber-600 focus:ring-amber-500 dark:border-amber-700"
                         />
-                        <span className="text-sm text-amber-800 dark:text-amber-200">
+                        <span className="text-xs text-amber-800 dark:text-amber-200">
                           I understand that importing this agent will grant it access to my computer's
                           resources based on its security configuration. I have reviewed the agent's
                           tools and settings.
                         </span>
                       </label>
 
-                      <button
-                        onClick={handleBack}
-                        className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                      >
-                        Back
-                      </button>
-                      <button
-                        onClick={handleConfirmImport}
-                        disabled={!riskAcknowledged}
-                        className="flex items-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
-                        title={
-                          !riskAcknowledged
-                            ? 'Please acknowledge the security warning above'
-                            : undefined
-                        }
-                      >
-                        <Download className="h-4 w-4" />
-                        Confirm Import
-                      </button>
-                    </>
+                      {/* Buttons row */}
+                      <div className="flex items-center justify-end gap-3">
+                        <button
+                          onClick={handleBack}
+                          className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        >
+                          Back
+                        </button>
+                        <button
+                          onClick={handleConfirmImport}
+                          disabled={!riskAcknowledged}
+                          className="flex items-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
+                          title={
+                            !riskAcknowledged
+                              ? 'Please acknowledge the security warning above'
+                              : undefined
+                          }
+                        >
+                          <Download className="h-4 w-4" />
+                          Confirm Import
+                        </button>
+                      </div>
+                    </div>
                   )}
 
                   {step === 'success' && (
-                    <button
-                      onClick={handleClose}
-                      className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-sky-600 dark:bg-sky-600 dark:hover:bg-sky-500"
-                    >
-                      Done
-                    </button>
+                    <div className="flex justify-end">
+                      <button
+                        onClick={handleClose}
+                        className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-sky-600 dark:bg-sky-600 dark:hover:bg-sky-500"
+                      >
+                        Done
+                      </button>
+                    </div>
                   )}
 
                   {step === 'error' && (
-                    <>
+                    <div className="flex items-center justify-end gap-3">
                       <button
                         onClick={handleClose}
                         className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
@@ -655,7 +669,7 @@ export function AgentImportDialog({
                       >
                         Try Again
                       </button>
-                    </>
+                    </div>
                   )}
                 </div>
               </Dialog.Panel>

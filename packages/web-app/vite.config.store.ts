@@ -55,6 +55,8 @@ export default defineConfig(({ mode }) => ({
     }),
   ],
   base: '/',
+  // Use store-specific public folder (contains _routes.json for Cloudflare Pages)
+  publicDir: 'public-store',
   server: {
     port: parseInt(process.env.VITE_STORE_PORT || '7173'),
     // No proxy - API calls go directly to localhost:8787 (CORS configured)

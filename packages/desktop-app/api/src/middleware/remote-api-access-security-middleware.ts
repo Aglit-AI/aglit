@@ -258,19 +258,30 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           }
         }
       } else {
-        // MCP and public-chat: Require subdomain resolution
-        try {
-          agentId = await getResolvedAgentId(req);
-        } catch (resolveError) {
-          console.error(
-            `❌ [RemoteAccessSec] [${requestId}] Failed to resolve agent from subdomain:`,
-            resolveError
-          );
-          return res.status(400).json({
-            error: 'Bad Request',
-            message: 'Could not determine agent from subdomain',
-            code: 'SUBDOMAIN_RESOLUTION_FAILED',
-          });
+        // MCP and public-chat: Try query param first (for Anywhere Access), then subdomain resolution
+        const queryAgentId = req.query?.agentId;
+        const paramAgentId = req.params?.agentId;
+        if (typeof queryAgentId === 'string' && queryAgentId.trim()) {
+          agentId = queryAgentId.trim();
+          console.log(`✅ [RemoteAccessSec] [${requestId}] Using agentId from query param: ${agentId}`);
+        } else if (typeof paramAgentId === 'string' && paramAgentId.trim()) {
+          agentId = paramAgentId.trim();
+          console.log(`✅ [RemoteAccessSec] [${requestId}] Using agentId from route param: ${agentId}`);
+        } else {
+          // Fall back to subdomain resolution
+          try {
+            agentId = await getResolvedAgentId(req);
+          } catch (resolveError) {
+            console.error(
+              `❌ [RemoteAccessSec] [${requestId}] Failed to resolve agent from subdomain:`,
+              resolveError
+            );
+            return res.status(400).json({
+              error: 'Bad Request',
+              message: 'Could not determine agent from subdomain',
+              code: 'SUBDOMAIN_RESOLUTION_FAILED',
+            });
+          }
         }
       }
 

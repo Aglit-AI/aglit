@@ -10,5 +10,8 @@ export type { OverviewTabProps } from './OverviewTab';
 export { ToolsTab } from './ToolsTab';
 export type { ToolsTabProps } from './ToolsTab';
 
+export { MemoriesTab } from './MemoriesTab';
+export type { MemoriesTabProps } from './MemoriesTab';
+
 export { SecurityTab } from './SecurityTab';
 export type { SecurityTabProps } from './SecurityTab';

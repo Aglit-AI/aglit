@@ -27,6 +27,18 @@
           application/json:
             schema:
               $ref: '#/components/schemas/CreateAgentRequest'
+            example:
+              name: "Incident Response Helper"
+              description: "Triages incident tickets and summarizes next steps."
+              shortDescription: "Incident triage assistant."
+              systemPrompt: "You are an incident response assistant."
+              toolIds:
+                - p1_system_list_agents
+                - p1_system_get_agent
+              categories:
+                - Operations
+              examplePhrases:
+                - phrase: "Summarize today's incidents"
       responses:
         '200':
           description: Created agent
@@ -282,4 +294,3 @@
             application/json:
               schema:
                 $ref: '#/components/schemas/SuccessResponse'
-

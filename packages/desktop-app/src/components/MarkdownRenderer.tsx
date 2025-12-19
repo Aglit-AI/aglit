@@ -13,9 +13,10 @@ import remarkFootnotes from 'remark-footnotes';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 
+import { SESSION_ASSET_SCHEME } from '../utils/sessionAssetUtils';
 import { Dialog } from './Dialog';
-import { SecureImage } from './shared/SecureMedia';
 import { cn } from './layouts/typography';
+import { SecureImage } from './shared/SecureMedia';
 
 interface MarkdownRendererProps {
   content: string;
@@ -299,21 +300,29 @@ const extractNodeText = (node: any): string => {
 };
 
 /**
- * Convert session-assets:// URLs to HTTP URLs that can be loaded by the browser.
- * Session assets are served via the backend at /session-assets/:agentId/:sessionId/*assetPath
+ * Convert session asset URIs to HTTP URLs that can be loaded by the browser.
+ *
+ * Format: {scheme}://session/agents/{agentId}/sessions/{sessionId}/{path}
+ * Output: /session-assets/{agentId}/{sessionId}/{path}
  */
 const resolveImageSrc = (src: string | undefined): string | undefined => {
-  // Handle empty strings and undefined
   if (!src || src.trim() === '') return undefined;
 
-  // Handle session-assets:// protocol
-  // Format: session-assets://agentId/sessionId/path/to/asset.png
-  // Or: session-assets:///agentId/sessionId/path/to/asset.png (triple slash variant)
-  if (src.startsWith('session-assets://')) {
-    // Strip the protocol, handling both // and /// variants
-    const pathPart = src.replace(/^session-assets:\/\/\/?/, '');
-    // The backend serves these at /session-assets/...
-    return `/session-assets/${pathPart}`;
+  // Handle session asset URI scheme (e.g., aglit-ai://session/ or aglit-ai-dev://session/)
+  // Format: {scheme}://session/agents/{agentId}/sessions/{sessionId}/{path}
+  if (src.startsWith(SESSION_ASSET_SCHEME)) {
+    const withoutScheme = src.slice(SESSION_ASSET_SCHEME.length);
+    const parts = withoutScheme.split('/').filter(Boolean);
+
+    // Expected: agents/{agentId}/sessions/{sessionId}/{...rest}
+    if (parts[0] === 'agents' && parts[2] === 'sessions' && parts.length >= 4) {
+      const agentId = parts[1];
+      const sessionId = parts[3];
+      const rest = parts.slice(4).join('/');
+      return rest
+        ? `/session-assets/${agentId}/${sessionId}/${rest}`
+        : `/session-assets/${agentId}/${sessionId}`;
+    }
   }
 
   // Already a relative path starting with /session-assets/ - use as-is
@@ -325,7 +334,7 @@ const resolveImageSrc = (src: string | undefined): string | undefined => {
 };
 
 const baseComponents: Components = {
-  // Custom image component to handle session-assets:// URLs
+  // Custom image component to handle session asset URLs
   img: ({ src, alt, className, ...props }) => {
     const resolvedSrc = resolveImageSrc(src);
     if (!resolvedSrc) {

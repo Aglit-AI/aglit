@@ -575,7 +575,7 @@ export interface LiveStreamFrame {
  */
 export interface VisualFrame {
   type: 'visual';
-  /** Path to frame asset (aglit-session:// URI) */
+  /** Path to frame asset (aglit-ai://session/ URI) */
   path: string;
   /** Capture timestamp (ms since epoch) */
   timestamp: number;
@@ -607,7 +607,7 @@ export interface VisualFrame {
  */
 export interface TerminalFrame {
   type: 'terminal';
-  /** Path to terminal text asset (aglit-session:// URI) */
+  /** Path to terminal text asset (aglit-ai://session/ URI) */
   path: string;
   /** Text format */
   format: 'ansi' | 'plain';
