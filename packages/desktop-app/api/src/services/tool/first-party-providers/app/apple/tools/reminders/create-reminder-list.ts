@@ -47,19 +47,6 @@ export class CreateReminderListTool extends BaseAppleTool {
     return false; // Write operation requires user approval
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        list_name: {
-          type: 'string',
-          description: 'Name of the reminder list to create',
-        },
-      },
-      required: ['list_name'],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

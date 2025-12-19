@@ -24,49 +24,6 @@ export class GetChatConfigTool extends BaseChatBuilderTool {
     return 'chat-builder';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object',
-      properties: {
-        agentId: {
-          type: 'string',
-          description: 'The agent ID to inspect.',
-        },
-      },
-      required: ['agentId'],
-    };
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object',
-      properties: {
-        preferences: {
-          type: 'object',
-          description: 'Stream visibility preferences.',
-          properties: {
-            showBrowserStream: { type: 'boolean' },
-            showTerminalStream: { type: 'boolean' },
-            hideToolUse: { type: 'boolean' },
-          },
-        },
-        requireApiKey: { type: 'boolean' },
-        customThemeCss: {
-          type: 'string',
-          nullable: true,
-          description: 'Custom CSS applied to the remote chat, if any.',
-        },
-        initialMessage: {
-          type: 'string',
-          nullable: true,
-          description: 'Optional welcome/initial message for the chat interface.',
-        },
-        updatedAt: { type: 'string', description: 'Timestamp of last update.' },
-      },
-      required: ['preferences', 'requireApiKey', 'customThemeCss', 'initialMessage', 'updatedAt'],
-    };
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

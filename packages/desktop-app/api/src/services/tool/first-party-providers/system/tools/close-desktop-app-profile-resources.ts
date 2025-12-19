@@ -27,51 +27,6 @@ export class CloseDesktopAppProfileResourcesTool extends BaseDesktopAppProfileBu
     return 'desktop-app-profile-builder';
   }
 
-  get inputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        profileId: {
-          type: 'string',
-          description: 'ID of the desktop app profile to close resources for',
-        },
-        resourceIds: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'Specific resource IDs to close (all if omitted)',
-        },
-      },
-      required: ['profileId'],
-    };
-    return schema;
-  }
-
-  get outputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        success: { type: 'boolean' },
-        closedCount: { type: 'integer' },
-        closedResources: {
-          type: 'array',
-          items: { type: 'string' },
-        },
-        failedResources: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              resourceId: { type: 'string' },
-              error: { type: 'string' },
-            },
-          },
-        },
-      },
-      required: ['success', 'closedCount'],
-    };
-    return schema;
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

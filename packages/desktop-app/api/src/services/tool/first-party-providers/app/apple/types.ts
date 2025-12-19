@@ -65,11 +65,7 @@ export interface AppleTool {
   readonly displayName: string;
   readonly description: string;
   readonly categories: string[];
-  readonly inputSchema: {
-    type: 'object';
-    properties: Record<string, any>;
-    required?: string[];
-  };
+  readonly inputSchema: ExtendedJSONSchema;
   readonly outputSchema?: ExtendedJSONSchema;
   readonly requiredAppleBundleId: string | undefined; // macOS app bundle ID to auto-open and for desktop streaming (e.g., "com.apple.Mail"), or undefined if none
   readonly desktopAppleBundleId: string | undefined; // macOS app bundle ID for desktop streaming (e.g., "com.apple.Mail"), or undefined if not a desktop tool

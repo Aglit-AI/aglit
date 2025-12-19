@@ -50,42 +50,6 @@ export class DesktopClickTool extends BaseDesktopTool {
     return false; // Clicking can trigger actions - require approval
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        appId: {
-          type: 'string',
-          description:
-            'Bundle ID of the application to click in (e.g., "com.apple.reminders"). Set this to "desktop" to click directly on the macOS desktop or dialogs without targeting a specific app.',
-        },
-        x: {
-          type: 'number',
-          description:
-            'X coordinate. For app windows this must be relative to the screenshot (0,0 = top-left of the captured image).',
-        },
-        y: {
-          type: 'number',
-          description:
-            'Y coordinate. For app windows this must be relative to the screenshot (0,0 = top-left of the captured image).',
-        },
-        clickType: {
-          type: 'string',
-          enum: CLICK_TYPE_VALUES,
-          description:
-            'Type of click to perform (default: left). Use "touchpad_expand" for the macOS smart zoom gesture.',
-          default: 'left',
-        },
-        windowId: {
-          type: 'number',
-          description:
-            'Window ID to scope the click (use App View to enumerate available windows).',
-        },
-      },
-      required: ['appId', 'x', 'y'],
-    };
-  }
-
   validateArgs(args: any): void {
     if (!args.appId || typeof args.appId !== 'string') {
       throw new Error('appId is required and must be a string');

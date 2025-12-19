@@ -43,13 +43,6 @@ export class GetCursorPositionTool extends BaseDesktopTool {
     return true; // Read operation, safe to auto-execute
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {},
-    };
-  }
-
   async execute(_args: any): Promise<CallToolResult> {
     try {
       // Check platform compatibility

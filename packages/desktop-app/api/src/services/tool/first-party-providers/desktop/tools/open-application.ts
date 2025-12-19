@@ -51,42 +51,10 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
     return false; // Require explicit confirmation before launching apps
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        appId: {
-          type: 'string',
-          description:
-            'Bundle ID of the application (e.g., "com.apple.reminders", "com.apple.mail"). Preferred method as it\'s more reliable.',
-        },
-      },
-      required: ['appId'],
-    };
-  }
-
   validateArgs(args: any): void {
     if (!args.appId) {
       throw new Error('appId must be provided');
     }
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        success: { type: 'boolean', description: 'Whether app was opened successfully' },
-        appId: { type: 'string', description: 'Bundle ID of the opened app' },
-        windowIds: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'List of window IDs for the opened app',
-        },
-        windowId: { type: 'string', description: 'Window ID of the top/frontmost window' },
-        message: { type: 'string', description: 'Status message' },
-      },
-      required: ['success', 'appId'],
-    };
   }
 
   async execute(

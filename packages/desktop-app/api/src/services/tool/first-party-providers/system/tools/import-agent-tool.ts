@@ -19,52 +19,6 @@ export class ImportAgentTool extends BaseTool {
     return 'Import a published agent from the public agent store. Provide either a share URL or the ownerId and agentId.';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        url: {
-          type: 'string',
-          description: 'The share URL of the agent to import',
-        },
-        ownerId: {
-          type: 'string',
-          description: 'The owner ID of the published agent (alternative to url)',
-        },
-        agentId: {
-          type: 'string',
-          description: 'The public agent ID (alternative to url)',
-        },
-      },
-      required: [],
-    };
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        success: {
-          type: 'boolean',
-          description: 'Whether the import was successful',
-        },
-        agents: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              id: { type: 'string' },
-              name: { type: 'string' },
-              description: { type: 'string' },
-            },
-          },
-          description: 'The imported agents',
-        },
-      },
-      required: ['success', 'agents'],
-    };
-  }
-
   async execute(
     args: P1SystemImportAgentInput,
     _context?: ToolExecutionContext

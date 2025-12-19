@@ -56,7 +56,10 @@ info:
 
 servers:
   - url: http://127.0.0.1:{port}
-    description: Local desktop app server
+    description: |
+      Local desktop app server (SSOT). Runtime uses SERVER_PORT or PORT; update this default if the
+      expected local port changes so generated clients and docs stay in sync. Production default is
+      49117; local dev commonly runs on 49118.
     variables:
       port:
         default: '49117'
@@ -894,7 +897,12 @@ components:
               description: |
                 Tool arguments matching the tool's `inputSchema`.
 
-                Include `x_aglit_ai_tool_reason` to annotate why the tool is being called.
+                Include `x_aglit_ai_tool_reason` to annotate why the tool is being called. This field is required for auditability and must clearly state why the tool is being invoked.
+              properties:
+                x_aglit_ai_tool_reason:
+                  type: string
+                  description: Brief explanation of why the tool is being executed
+              required: [x_aglit_ai_tool_reason]
               additionalProperties: true
           required: [name, arguments]
         context:

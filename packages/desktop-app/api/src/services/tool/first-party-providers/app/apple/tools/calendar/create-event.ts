@@ -46,53 +46,6 @@ export class CreateCalendarEventTool extends BaseAppleTool {
     return false; // Write operation requires user approval
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        title: {
-          type: 'string',
-          description: 'Event title',
-        },
-        start_date: {
-          type: 'string',
-          description: 'Start date and time in format "YYYY-MM-DD HH:MM" or "YYYY-MM-DD"',
-        },
-        end_date: {
-          type: 'string',
-          description:
-            'End date and time in format "YYYY-MM-DD HH:MM" or "YYYY-MM-DD" (defaults to 1 hour after start)',
-        },
-        all_day: {
-          type: 'boolean',
-          description: 'Whether this is an all-day event (default: false)',
-          default: false,
-        },
-        location: {
-          type: 'string',
-          description: 'Event location',
-        },
-        description: {
-          type: 'string',
-          description: 'Event description/notes',
-        },
-        calendar_name: {
-          type: 'string',
-          description:
-            'Name of calendar to use (defaults to first available calendar if not specified)',
-          default: '',
-        },
-        alarm_minutes: {
-          type: 'number',
-          description: 'Minutes before event to trigger alarm (e.g., 15 for 15 minutes before)',
-          minimum: 0,
-          maximum: 10080,
-        },
-      },
-      required: ['title', 'start_date'],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

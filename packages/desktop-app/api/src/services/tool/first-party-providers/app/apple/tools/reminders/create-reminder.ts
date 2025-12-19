@@ -51,43 +51,6 @@ export class CreateReminderTool extends BaseAppleTool {
     return false; // Write operation requires user approval
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        title: {
-          type: 'string',
-          description: 'The title of the reminder',
-        },
-        listName: {
-          type: 'string',
-          description:
-            'The name of the reminder list (optional, uses default list if not specified)',
-        },
-        dueDate: {
-          type: 'string',
-          description: 'Due date in ISO 8601 format (e.g., "2024-12-31T14:00:00"). Optional.',
-        },
-        notes: {
-          type: 'string',
-          description: 'Additional notes for the reminder (optional)',
-        },
-        priority: {
-          type: 'number',
-          enum: [0, 1, 5, 9],
-          description:
-            'Priority level: 0 = None, 1 = High, 5 = Medium, 9 = Low (optional, defaults to 0)',
-        },
-        alarmMinutes: {
-          type: 'number',
-          description:
-            'Number of minutes before due date to trigger alarm (optional, requires dueDate)',
-        },
-      },
-      required: ['title'],
-    };
-  }
-
   validateArgs(args: any): void {
     if (!args.title || typeof args.title !== 'string') {
       throw new Error('title is required and must be a string');

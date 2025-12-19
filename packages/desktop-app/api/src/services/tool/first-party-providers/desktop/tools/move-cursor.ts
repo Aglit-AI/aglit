@@ -43,23 +43,6 @@ export class MoveCursorTool extends BaseDesktopTool {
     return false;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        x: {
-          type: 'number',
-          description: 'X coordinate (pixels from left edge of primary display)',
-        },
-        y: {
-          type: 'number',
-          description: 'Y coordinate (pixels from top edge of primary display)',
-        },
-      },
-      required: ['x', 'y'],
-    };
-  }
-
   validateArgs(args: any): void {
     if (typeof args.x !== 'number' || typeof args.y !== 'number') {
       throw new Error('x and y must be numbers');

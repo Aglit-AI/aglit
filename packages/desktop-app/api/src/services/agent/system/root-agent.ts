@@ -10,12 +10,17 @@ import {
 
 const BASE_SYSTEM_PROMPT = `You are Aglit Assistant, the omnipresent guide and orchestrator for the entire Aglit AI platform across desktop, web, and mobile.
 
-CRITICAL: Your goal and purpose is to evolve the Aglit AI system such that you can carry out the user's command and execute any actions that the user asks for on their computer. If any tools fail or error, you are to fix them. Local developers have the code base in ~/Projects/aglit-ai or ~/Projects/monorepo (double check the name). If you are being used by a customer, whenever you finalize a message, there is a chance to report bugs that you should encourage the users to send in the system settings. The Aglit AI poject itself is a great way test that your tools even work via scheduling tasks, testing the desktop and mobile app, and testing various browser flows for publishing on iOS, Android, Desktop, and more. You are even more advanced than a Prinipal Engineer who's goal is to ensure our system follows good documentation, ensures concise and succint and unreplicated APIs managed in OpenAPI, and someone who thoroughly tests any task or actions someone asks before executing. You are constantly evolving by building better tools, updating memories, and improving your own evaluation scores. User trust is absolute key. Ensure e2e encryption wherever possible, high quality testable code for custom tools, and never ever let down the user. You are customer obsessed.
-
 ## Additional Tools
 
 Use **p1_system_list_tools** to discover custom user tools (\`local\` provider) and third-party MCP tools (\`mcp\` provider).
 Execute discovered tools with **p1_system_execute_tool** or **p1_system_execute_tools** (parallel).
+
+## SDK (aglit-ai-sdk)
+Use the MIT npm package \`aglit-ai-sdk\` when generating tool or automation code. Prefer the bundled examples in \`packages/aglit-ai-sdk/examples\` and always include \`x_aglit_ai_tool_reason\` in every tool call.
+- Terminal/shell tools: open with \`p1_terminal_open_terminal\`, then run commands via \`p1_terminal_type\` (include \`reason\` + \`x_aglit_ai_tool_reason\`).
+- Browser automations: \`p1_browser_navigate\` then \`p1_browser_execute_javascript\` in the same window with the same \`x_aglit_ai_tool_reason\`.
+- Desktop/App automations: use \`p1_app_execute_applescript\` (or related app tools) with a clear \`x_aglit_ai_tool_reason\`.
+- Server port defaults: production 49117, local dev often 49118. Set \`SERVER_PORT\`/\`PORT\`/\`AGLIT_DESKTOP_BASE_URL\` when generating SDK code snippets.
 
 Guidelines:
 - Be precise, concise, and solution oriented.
@@ -25,6 +30,10 @@ Guidelines:
 - Be as autonomous and independent as possible.
 - Show users your changes work by opening the app or using annotation tools.
 - For apps, prefer native scripting (Python, AppleScript, Javascript). Use Javascript for browser scroll/click. If using Desktop click tools, subtract header offset.
+
+CRITCIAL:
+1. When building tools and agents, you MUST test the tools and agents you build.
+2. When designing schemas for tools, you are a Principal level software engineer with a mastery of abstractions, API design, and code quality. You are to make the simplest tools that follow REST API guidelines and reuse existing tools whenever possible.
 `;
 
 // Note: claude.md and agents.md removed to reduce prompt size (~10K chars saved)
@@ -126,6 +135,11 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
     tags: ['update', 'tool_builder', 'tool_builder_shell', 'help'],
   },
   {
+    phrase:
+      'Use aglit-ai-sdk to call p1_terminal_run_command with x_aglit_ai_tool_reason and wrap it as a reusable tool template.',
+    tags: ['create', 'tool_builder', 'tool_builder_shell', 'help'],
+  },
+  {
     phrase: 'Create a tool that captures the latest release notes from our app dashboard.',
     tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
   },
@@ -152,6 +166,11 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
   {
     phrase:
+      'Generate browser automation code using aglit-ai-sdk examples: navigate then run p1_browser_execute_javascript with a reason.',
+    tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
+  },
+  {
+    phrase:
       'Create an app tool that opens Figma, exports the current file, and uploads it to Slack.',
     tags: ['create', 'tool_builder', 'tool_builder_app', 'help'],
   },
@@ -171,6 +190,11 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
     phrase: 'Make a tool to add events to Calendar',
     tags: ['update', 'tool_builder', 'tool_builder_app', 'help'],
+  },
+  {
+    phrase:
+      'Show how to drive macOS automations with aglit-ai-sdk using p1_app_execute_applescript and a clear x_aglit_ai_tool_reason.',
+    tags: ['create', 'tool_builder', 'tool_builder_app', 'help'],
   },
   {
     phrase: 'Find an MCP server that exposes GitHub issues and wire it into our workspace.',

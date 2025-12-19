@@ -77,44 +77,6 @@ export class CreateOrUpdateAgentTool extends BaseAgentBuilderTool {
     return false; // Write operation requires user approval
   }
 
-  get inputSchema(): ExtendedJSONSchema {
-    return {
-      ...agentConfigSchema,
-      properties: {
-        agentId: {
-          type: 'string',
-          description: 'ID of an existing agent to update. If omitted, creates a new agent.',
-        },
-        cloneFrom: {
-          type: 'string',
-          description:
-            'ID of an agent to clone from. The new agent will inherit all settings from this agent, with your overrides applied via deep merge.',
-        },
-        ...agentConfigSchema.properties,
-      },
-      // For creation: name, systemPrompt, toolIds required (unless cloning)
-      // For update: agentId required
-      required: [],
-    } as unknown as ExtendedJSONSchema;
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        success: { type: 'boolean', description: 'Whether the operation was successful' },
-        operation: {
-          type: 'string',
-          description: 'Operation performed: "created", "updated", or "cloned"',
-        },
-        agentId: { type: 'string', description: 'ID of the agent' },
-        config: { type: 'object', description: 'Full agent configuration' },
-        changes: { type: 'array', description: 'Summary of changes made (for updates)' },
-      },
-      required: ['success', 'operation', 'agentId', 'config'] as string[],
-    };
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

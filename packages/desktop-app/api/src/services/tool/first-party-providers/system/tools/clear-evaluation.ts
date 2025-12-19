@@ -38,50 +38,6 @@ export class ClearEvaluationTool extends BaseAgentBuilderTool {
     return false; // Write operation requires user approval
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        evaluationIds: {
-          type: 'array',
-          description: 'Array of evaluation IDs to mark as addressed',
-          items: {
-            type: 'string',
-          },
-        },
-      },
-      required: ['evaluationIds'] as string[],
-    };
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        success: {
-          type: 'boolean',
-          description: 'Whether evaluation was marked as addressed successfully',
-        },
-        updated: {
-          type: 'number',
-          description: 'Number of evaluation entries marked as addressed',
-        },
-        errors: {
-          type: 'array',
-          description: 'Any errors encountered while marking evaluation',
-          items: {
-            type: 'string',
-          },
-        },
-        message: {
-          type: 'string',
-          description: 'Summary message',
-        },
-      },
-      required: ['success', 'updated', 'errors', 'message'] as string[],
-    };
-  }
-
   /**
    * Set dependencies including the evaluation service
    */

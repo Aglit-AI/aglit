@@ -25,19 +25,6 @@ export class ViewTaskTool extends BaseTool {
     return ['System'];
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        taskId: {
-          type: 'string',
-          description: 'The ID of the task to retrieve.',
-        },
-      },
-      required: ['taskId'],
-    };
-  }
-
   async execute(args: Record<string, any>, _context?: ToolExecutionContext) {
     try {
       this.validateArgs(args);

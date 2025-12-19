@@ -28,52 +28,6 @@ export class GetTerminalProfileSessionsTool extends BaseTerminalProfileBuilderTo
     return 'terminal-profile-builder';
   }
 
-  get inputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        profileId: {
-          type: 'string',
-          description: 'ID of the terminal profile to get sessions for',
-        },
-      },
-      required: ['profileId'],
-    };
-    return schema;
-  }
-
-  get outputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        sessions: {
-          type: 'array',
-          description: 'Array of active terminal sessions for this profile',
-          items: {
-            type: 'object',
-            properties: {
-              sessionId: { type: 'string' },
-              windowId: { type: 'string' },
-              profileId: { type: 'string' },
-              agentId: { type: 'string' },
-              workingDirectory: { type: 'string' },
-              shell: { type: 'string' },
-              isActive: { type: 'boolean' },
-              createdAt: { type: 'string', format: 'date-time' },
-              lastActivity: { type: 'string', format: 'date-time' },
-            },
-          },
-        },
-        total: {
-          type: 'integer',
-          description: 'Total number of sessions',
-        },
-      },
-      required: ['sessions', 'total'],
-    };
-    return schema;
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

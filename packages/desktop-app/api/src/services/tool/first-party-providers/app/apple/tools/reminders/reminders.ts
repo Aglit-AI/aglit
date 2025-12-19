@@ -39,66 +39,6 @@ export class RemindersTool extends BaseAppleTool {
     return 'com.apple.reminders';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        action: {
-          type: 'string',
-          enum: ['create', 'list', 'search', 'complete', 'delete', 'list_lists', 'create_list'],
-          description:
-            'Action to perform: create reminder, list reminders, search reminders, complete reminder, delete reminder, list reminder lists, or create new list',
-        },
-        title: {
-          type: 'string',
-          description: 'Reminder title/text (required for create action)',
-        },
-        list_name: {
-          type: 'string',
-          description: 'Name of reminder list to use (optional, default: Reminders)',
-          default: 'Reminders',
-        },
-        due_date: {
-          type: 'string',
-          description:
-            'Due date for reminder in format "YYYY-MM-DD" or "YYYY-MM-DD HH:MM" (optional for create action)',
-        },
-        notes: {
-          type: 'string',
-          description: 'Additional notes for the reminder (optional for create action)',
-        },
-        priority: {
-          type: 'string',
-          enum: ['none', 'low', 'medium', 'high'],
-          description: 'Priority level for the reminder (optional for create action)',
-          default: 'none',
-        },
-        query: {
-          type: 'string',
-          description: 'Search query for reminder text or notes (required for search action)',
-        },
-        reminder_name: {
-          type: 'string',
-          description:
-            'Name/title of the reminder to complete or delete (required for complete, delete actions)',
-        },
-        show_completed: {
-          type: 'boolean',
-          description: 'Include completed reminders in results (default: false)',
-          default: false,
-        },
-        limit: {
-          type: 'number',
-          description: 'Maximum number of results to return (default: 20)',
-          default: 20,
-          minimum: 1,
-          maximum: 100,
-        },
-      },
-      required: ['action'],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

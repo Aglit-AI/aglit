@@ -27,26 +27,6 @@ export class WaitTool extends BaseTool {
     return true;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        seconds: {
-          type: 'number',
-          description: `Seconds to wait (1-${MAX_WAIT_SECONDS}, default: ${DEFAULT_WAIT_SECONDS}). Chain calls for longer.`,
-          minimum: 1,
-          maximum: MAX_WAIT_SECONDS,
-          default: DEFAULT_WAIT_SECONDS,
-        },
-        reason: {
-          type: 'string',
-          description: 'Optional reason for waiting (for logging purposes).',
-        },
-      },
-      required: [],
-    };
-  }
-
   async execute(
     args: Record<string, unknown>,
     _context?: ToolExecutionContext

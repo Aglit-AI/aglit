@@ -42,61 +42,6 @@ export class SpeakTool extends BaseTool {
     return 'system';
   }
 
-  get inputSchema() {
-    const voiceOptions = Object.keys(AVAILABLE_VOICES);
-
-    return {
-      type: 'object' as const,
-      properties: {
-        text: {
-          type: 'string',
-          description: 'The text to convert to speech',
-        },
-        language: {
-          type: 'string',
-          enum: ['en', 'es', 'fr', 'de'],
-          description: 'Language code: en=English, es=Spanish, fr=French, de=German (default: en)',
-          default: 'en',
-        },
-        gender: {
-          type: 'string',
-          enum: ['male', 'female'],
-          description:
-            'Voice gender: male or female (default: male). Works with language/accent to select voice.',
-          default: 'male',
-        },
-        accent: {
-          type: 'string',
-          enum: ['US', 'GB', 'ES', 'FR', 'DE'],
-          description:
-            'Regional accent: US/GB for English, ES for Spanish, FR for French, DE for German (default: auto-selected based on language). Example: language=en + accent=GB = British English.',
-        },
-        voice: {
-          type: 'string',
-          enum: voiceOptions,
-          description: `Direct voice selection (overrides language/gender/accent). Options: ${voiceOptions.join(', ')}. Format: language-accent-gender (e.g., en-US-male, fr-FR-female).`,
-        },
-        speed: {
-          type: 'number',
-          description: 'Speech speed multiplier (0.5 = slower, 2.0 = faster, default: 1.0)',
-          minimum: 0.25,
-          maximum: 4.0,
-          default: 1.0,
-        },
-        save_to_file: {
-          type: 'boolean',
-          description: 'If true, save audio to file instead of playing it immediately',
-          default: false,
-        },
-        output_path: {
-          type: 'string',
-          description: 'Path to save the audio file (only used if save_to_file is true)',
-        },
-      },
-      required: ['text'],
-    };
-  }
-
   async execute(args: any, _context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       const {

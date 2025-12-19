@@ -42,14 +42,6 @@ export class GetContactsDatabaseTool extends BaseAppleTool {
     return 'com.apple.AddressBook';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {},
-      required: [],
-    };
-  }
-
   async execute(_args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

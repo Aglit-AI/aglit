@@ -26,38 +26,6 @@ export class SearchMessagesTool extends BaseMailTool {
     return 'Search messages';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        query: {
-          type: 'string',
-          description: 'Search query for subject or sender (required)',
-        },
-        mailbox: {
-          type: 'string',
-          description:
-            'Mailbox to search in. Can be an email address (e.g., "allen@aglit.ai"), account ID, or mailbox name (e.g., "INBOX", "[Gmail]/All Mail"). Use list_mailboxes to see all available mailboxes.',
-          default: 'INBOX',
-        },
-        limit: {
-          type: 'number',
-          description: 'Maximum number of results to return (default: 10)',
-          default: 10,
-          minimum: 1,
-          maximum: 50,
-        },
-        offset: {
-          type: 'number',
-          description: 'Number of messages to skip (for pagination, default: 0)',
-          default: 0,
-          minimum: 0,
-        },
-      },
-      required: ['query'],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

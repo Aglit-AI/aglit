@@ -32,26 +32,6 @@ export class ViewTodosTool extends BaseTool {
     return ['System'];
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        statusFilter: {
-          type: 'string',
-          enum: ['pending', 'in_progress', 'completed', 'not_possible', 'unresolved', 'resolved'],
-          description:
-            'Filter todos by status. "unresolved" shows pending + in_progress, "resolved" shows completed + not_possible. Omit to show all.',
-        },
-        includeProofs: {
-          type: 'boolean',
-          description: 'Include proof details in the response (default: true)',
-          default: true,
-        },
-      },
-      required: [],
-    };
-  }
-
   get autoExecute(): boolean {
     return true; // Safe to auto-execute - read-only
   }

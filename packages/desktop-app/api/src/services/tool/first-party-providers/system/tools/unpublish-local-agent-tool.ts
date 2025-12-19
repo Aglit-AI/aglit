@@ -32,24 +32,6 @@ export class UnpublishLocalAgentTool extends BaseTool {
     return false;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        agentId: {
-          type: 'string',
-          description: 'The local agent ID. If not provided, uses the current agent context.',
-        },
-        publicAgentId: {
-          type: 'string',
-          description:
-            'The public agent ID that was returned when the agent was published. This is required to identify which published agent to remove.',
-        },
-      },
-      required: ['publicAgentId'],
-    };
-  }
-
   async execute(
     args: Record<string, unknown>,
     context?: ToolExecutionContext

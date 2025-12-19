@@ -55,72 +55,6 @@ export class CreateChatTool extends ChatInvocationTool {
     return ['System', 'Chat'];
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        initial_text: {
-          type: 'string',
-          description: 'User request or instructions that should seed the new chat session.',
-        },
-        attachments: {
-          type: 'array',
-          description:
-            'Optional attachments (≤100KB each) embedded directly in the opening prompt.',
-          items: {
-            type: 'object',
-            properties: {
-              path: { type: 'string', description: 'Absolute or session-relative file path.' },
-              label: { type: 'string', description: 'Friendly label displayed to the model.' },
-              mimeType: {
-                type: 'string',
-                description: 'Optional MIME type override (auto-detected when omitted).',
-              },
-            },
-            required: ['path'],
-          },
-        },
-        agent_id: {
-          type: 'string',
-          description: 'Override agent ID (defaults to the active agent in context).',
-        },
-        image_attachment: {
-          type: 'object',
-          description:
-            'Optional image attachment to send with the initial message (uses provider-native vision APIs).',
-          properties: {
-            path: {
-              type: 'string',
-              description: 'Absolute or session-relative path to the image file.',
-            },
-            mime_type: {
-              type: 'string',
-              description:
-                'Optional MIME type (auto-detected if omitted). Examples: image/png, image/jpeg',
-            },
-          },
-          required: ['path'],
-        },
-        provider: {
-          type: 'string',
-          enum: ['claude', 'codex'],
-          description: "Optional provider override. Defaults to the agent's configured provider.",
-        },
-        context: {
-          type: 'string',
-          description:
-            'Optional session context injected into the system prompt. This is hidden from the end user but influences how the agent behaves.',
-        },
-        enable_agent_mode: {
-          type: 'boolean',
-          description:
-            'When true, enables Agent Mode (auto-approve tools) for the created session so follow-up tools run without manual approval.',
-        },
-      },
-      required: ['initial_text'],
-    };
-  }
-
   async execute(
     args: Record<string, any>,
     context?: ToolExecutionContext
@@ -175,7 +109,8 @@ export class CreateChatTool extends ChatInvocationTool {
       agentConfig.providerSettings?.chatModel ?? null,
       normalizedSessionContext,
       visionProviderForSession,
-      visionModelForSession
+      visionModelForSession,
+      agentConfig.version ?? null
     );
 
     if (normalizedArgs.enable_agent_mode === true) {
@@ -268,7 +203,8 @@ export class CreateChatTool extends ChatInvocationTool {
     model: string | null,
     context: string | null,
     visionProvider?: Provider | null,
-    visionModel?: string | null
+    visionModel?: string | null,
+    agentVersion?: number | null
   ): Promise<void> {
     const configPath = path.join(sessionPath, 'session-config.json');
     const timestamp = new Date().toISOString();
@@ -295,6 +231,12 @@ export class CreateChatTool extends ChatInvocationTool {
       createdAt: existing?.createdAt ?? timestamp,
       updatedAt: timestamp,
     };
+
+    if (typeof agentVersion === 'number') {
+      nextConfig.agentVersion = agentVersion;
+    } else if (existing?.agentVersion !== undefined) {
+      nextConfig.agentVersion = existing.agentVersion;
+    }
 
     if (context) {
       nextConfig.context = context;

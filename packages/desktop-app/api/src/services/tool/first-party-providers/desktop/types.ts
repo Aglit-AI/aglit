@@ -16,11 +16,7 @@ export interface DesktopTool {
   desktopAppleBundleId?: string;
   autoExecute: boolean;
   aliases?: string[];
-  inputSchema: {
-    type: 'object';
-    properties: Record<string, any>;
-    required?: string[];
-  };
+  inputSchema: ExtendedJSONSchema;
   outputSchema?: ExtendedJSONSchema;
   validateArgs?: (args: any) => void;
   execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult>;

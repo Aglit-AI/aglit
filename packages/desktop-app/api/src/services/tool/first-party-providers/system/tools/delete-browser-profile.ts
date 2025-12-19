@@ -27,38 +27,6 @@ export class DeleteBrowserProfileTool extends BaseBrowserProfileBuilderTool {
     return 'browser-profile-builder';
   }
 
-  get inputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        profileId: {
-          type: 'string',
-          description: 'ID of the browser profile to delete',
-        },
-      },
-      required: ['profileId'],
-    };
-    return schema;
-  }
-
-  get outputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        success: {
-          type: 'boolean',
-          description: 'Whether the deletion was successful',
-        },
-        message: {
-          type: 'string',
-          description: 'Result message',
-        },
-      },
-      required: ['success', 'message'],
-    };
-    return schema;
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

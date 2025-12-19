@@ -35,64 +35,6 @@ export class ListTerminalSessionsTool extends BaseTerminalProfileBuilderTool {
     return 'terminal-profile-builder';
   }
 
-  get inputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        profileId: {
-          type: 'string',
-          description: 'Optional profile ID to filter sessions by',
-        },
-        agentId: {
-          type: 'string',
-          description: 'Optional agent ID to filter sessions by',
-        },
-        activeOnly: {
-          type: 'boolean',
-          description: 'Only return active sessions (default: true)',
-          default: true,
-        },
-      },
-    };
-    return schema;
-  }
-
-  get outputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        sessions: {
-          type: 'array',
-          description: 'Array of terminal sessions',
-          items: {
-            type: 'object',
-            properties: {
-              sessionId: { type: 'string', description: 'Unique session identifier' },
-              profileId: { type: 'string', description: 'Terminal profile ID' },
-              windowId: { type: 'string', description: 'Terminal window identifier' },
-              agentId: { type: 'string', description: 'Agent that owns this session' },
-              workingDirectory: { type: 'string', description: 'Current working directory' },
-              shell: { type: 'string', description: 'Shell being used' },
-              executionMode: {
-                type: 'string',
-                description: 'Execution mode (native or container)',
-              },
-              isActive: { type: 'boolean', description: 'Whether session is active' },
-              createdAt: { type: 'string', description: 'When session was created' },
-              lastActivity: { type: 'string', description: 'Last activity timestamp' },
-            },
-          },
-        },
-        total: {
-          type: 'integer',
-          description: 'Total number of sessions',
-        },
-      },
-      required: ['sessions', 'total'],
-    };
-    return schema;
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

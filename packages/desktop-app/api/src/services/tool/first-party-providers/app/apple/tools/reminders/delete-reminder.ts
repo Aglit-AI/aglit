@@ -47,24 +47,6 @@ export class DeleteReminderTool extends BaseAppleTool {
     return false; // Write operation requires user approval
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        reminder_name: {
-          type: 'string',
-          description: 'Name/title of the reminder to delete',
-        },
-        list_name: {
-          type: 'string',
-          description: 'Name of reminder list containing the reminder (default: Reminders)',
-          default: 'Reminders',
-        },
-      },
-      required: ['reminder_name'],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

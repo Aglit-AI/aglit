@@ -33,19 +33,6 @@ export class PublishPublicChatTool extends BaseTool {
     return false;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        agentId: {
-          type: 'string',
-          description: 'The ID of the agent to publish. If not provided, uses the current agent context.',
-        },
-      },
-      required: [],
-    };
-  }
-
   async execute(
     args: Record<string, unknown>,
     context?: ToolExecutionContext

@@ -47,33 +47,6 @@ export class ExecuteAppleScriptTool extends BaseAppleTool {
     return false;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        script: {
-          type: 'string',
-          description:
-            'The Apple Script code to execute. Note: Dangerous operations like shell scripts, file system modifications, and system control commands are restricted for security.',
-        },
-        returnType: {
-          type: 'string',
-          enum: ['string', 'json', 'boolean', 'number'],
-          description: 'Expected return type for result parsing (default: string)',
-          default: 'string',
-        },
-        timeout: {
-          type: 'number',
-          description: 'Execution timeout in milliseconds (default: 15000, max: 60000)',
-          minimum: 1000,
-          maximum: 60000,
-          default: 15000,
-        },
-      },
-      required: ['script'],
-    };
-  }
-
   validateArgs(args: any): void {
     if (!args.script || typeof args.script !== 'string') {
       throw new Error('script parameter is required and must be a string');

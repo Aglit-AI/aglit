@@ -19,57 +19,6 @@ export class CompareAgentVersionsTool extends BaseTool {
     return 'Compare two versions of an agent to see what changed between them.';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        agentId: {
-          type: 'string',
-          description: 'The ID of the agent',
-        },
-        fromVersion: {
-          type: 'number',
-          description: 'The source version number to compare from',
-        },
-        toVersion: {
-          type: 'number',
-          description: 'The target version number to compare to',
-        },
-      },
-      required: ['agentId', 'fromVersion', 'toVersion'],
-    };
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        agentId: {
-          type: 'string',
-          description: 'The agent ID',
-        },
-        fromVersion: {
-          type: 'number',
-          description: 'The source version',
-        },
-        toVersion: {
-          type: 'number',
-          description: 'The target version',
-        },
-        delta: {
-          type: 'object',
-          description: 'The differences between versions',
-          properties: {
-            added: { type: 'object' },
-            removed: { type: 'object' },
-            changed: { type: 'object' },
-          },
-        },
-      },
-      required: ['agentId', 'fromVersion', 'toVersion'],
-    };
-  }
-
   async execute(
     args: P1SystemCompareAgentVersionsInput,
     _context?: ToolExecutionContext

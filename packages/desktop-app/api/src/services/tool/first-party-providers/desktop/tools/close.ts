@@ -42,25 +42,6 @@ export class DesktopCloseTool extends BaseDesktopTool {
     return false;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        appId: {
-          type: 'string',
-          description:
-            'Bundle ID of the application to close (e.g., "com.apple.reminders").',
-        },
-        windowId: {
-          type: 'string',
-          description:
-            'Specific window ID to close. If provided, only the window with this ID will be closed instead of the entire application.',
-        },
-      },
-      required: ['appId'],
-    };
-  }
-
   validateArgs(args: any): void {
     if (!args.appId || typeof args.appId !== 'string') {
       throw new Error('appId is required and must be a string');

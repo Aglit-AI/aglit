@@ -1,0 +1,250 @@
+# `aglit-ai-sdk`
+
+MIT-licensed SDK for building against the Aglit AI desktop API and tool runtime. It bundles runtime helpers plus the OpenAPI sources used for generating clients in other languages.
+
+- Type-safe `fetch` wrapper for the desktop API
+- JSON-RPC tool executor with a required `x_aglit_ai_tool_reason`
+- OpenAPI specs for Desktop + Tool Builder APIs
+- Client generation helpers for other languages
+
+> You must have the Aglit AI desktop app/API running locally (localhost). Set `SERVER_PORT`/`PORT`/`AGLIT_DESKTOP_BASE_URL` as needed.
+
+## Install
+
+```bash
+pnpm add aglit-ai-sdk
+# or: npm install aglit-ai-sdk
+```
+
+## Quick start
+
+```ts
+import { createDesktopClient, executeTool } from 'aglit-ai-sdk';
+
+const SERVER_PORT = process.env.SERVER_PORT ?? '49117';
+const baseUrl = `http://127.0.0.1:${SERVER_PORT}`;
+const agentId = 'root-agent';
+
+const desktop = createDesktopClient({ baseUrl });
+
+// Call REST endpoints (typed from OpenAPI)
+const tasks = await desktop.GET('/tasks');
+console.log(tasks.data?.tasks?.length);
+
+// Execute terminal tools (open + type) — reason is required
+const sessionId = `sdk-${Date.now()}`;
+const opened = await executeTool({
+  baseUrl,
+  agentId,
+  request: {
+    jsonrpc: '2.0',
+    id: 'open-terminal',
+    params: {
+      name: 'p1_terminal_open_terminal',
+      arguments: {
+        reason: 'SDK example: open terminal',
+        x_aglit_ai_tool_reason: 'SDK example: open terminal',
+      },
+    },
+    context: { sessionId, agentId },
+  },
+});
+
+const windowId = opened.data?.result?.windowId;
+await executeTool({
+  baseUrl,
+  agentId,
+  request: {
+    jsonrpc: '2.0',
+    id: 'type-echo',
+    params: {
+      name: 'p1_terminal_type',
+      arguments: {
+        windowId,
+        text: 'echo hello-from-sdk',
+        submit_command: true,
+        reason: 'SDK example: run echo',
+        x_aglit_ai_tool_reason: 'SDK example: run echo',
+      },
+    },
+    context: { sessionId, agentId },
+  },
+});
+```
+
+## Prefer SDK examples for automation
+
+The SDK ships ready-to-run examples for common automation surfaces. Always include `x_aglit_ai_tool_reason` to explain why the tool is being called.
+
+### Terminal commands
+
+```ts
+await executeTool({
+  baseUrl,
+  agentId: 'root-agent',
+  request: {
+    jsonrpc: '2.0',
+    id: 'open-terminal',
+    params: {
+      name: 'p1_terminal_open_terminal',
+      arguments: {
+        reason: 'SDK example: open terminal',
+        x_aglit_ai_tool_reason: 'SDK example: open terminal',
+      },
+    },
+    context: { sessionId: 'sdk-shell', agentId: 'root-agent' },
+  },
+});
+
+await executeTool({
+  baseUrl,
+  agentId: 'root-agent',
+  request: {
+    jsonrpc: '2.0',
+    id: 'type-ls',
+    params: {
+      name: 'p1_terminal_type',
+      arguments: {
+        windowId: '<window-id-from-open>',
+        text: 'ls -la /tmp',
+        submit_command: true,
+        reason: 'SDK example: list temp files',
+        x_aglit_ai_tool_reason: 'SDK example: list temp files',
+      },
+    },
+    context: { sessionId: 'sdk-shell', agentId: 'root-agent' },
+  },
+});
+```
+
+### Browser automation
+
+```ts
+// Navigate first
+const nav = await executeTool({
+  baseUrl,
+  agentId: 'root-agent',
+  request: {
+    jsonrpc: '2.0',
+    id: 'browser-nav',
+    params: {
+      name: 'p1_browser_navigate',
+      arguments: {
+        url: 'https://example.com',
+        x_aglit_ai_tool_reason: 'SDK example: warm up page',
+      },
+    },
+    context: { sessionId: 'sdk-browser', agentId: 'root-agent' },
+  },
+});
+
+const windowId = (nav.data?.result as any)?.windowId as string;
+
+// Inject JavaScript in that session
+await executeTool({
+  baseUrl,
+  agentId: 'root-agent',
+  request: {
+    jsonrpc: '2.0',
+    id: 'browser-js',
+    params: {
+      name: 'p1_browser_execute_javascript',
+      arguments: {
+        windowId,
+        code: 'document.title',
+        x_aglit_ai_tool_reason: 'SDK example: read page title',
+      },
+    },
+    context: { sessionId: 'sdk-browser', agentId: 'root-agent' },
+  },
+});
+```
+
+### App automations (macOS)
+
+```ts
+await executeTool({
+  baseUrl,
+  agentId: 'root-agent',
+  request: {
+    jsonrpc: '2.0',
+    id: 'app-01',
+    params: {
+      name: 'p1_app_execute_applescript',
+      arguments: {
+        script: 'return "sdk-ok"',
+        x_aglit_ai_tool_reason: 'SDK example: test AppleScript runner',
+      },
+    },
+    context: { sessionId: 'sdk-app', agentId: 'root-agent' },
+  },
+});
+```
+
+### Create chat sessions via tool execution
+
+```ts
+import { createChat } from 'aglit-ai-sdk';
+
+const { data } = await createChat({
+  baseUrl,
+  executorAgentId: 'root-agent',
+  targetAgentId: 'root-agent',
+  initialText: 'Summarize yesterday’s errors',
+  reason: 'SDK example: create a chat programmatically',
+});
+```
+
+## Run the bundled examples
+
+Make sure the desktop app/API is running locally, then:
+
+```bash
+pnpm --filter aglit-ai-sdk run build        # if you haven’t built yet
+pnpm --filter aglit-ai-sdk run test:examples
+```
+
+Configure via environment:
+- `AGLIT_DESKTOP_BASE_URL` (overrides host/port)
+- `SERVER_PORT` or `PORT` (default 49117; local dev may be 49118)
+- `AGLIT_AGENT_ID` (default `root-agent`)
+
+## OpenAPI specs
+
+The SDK resolves the current OpenAPI source files from `@aglit-ai/types`:
+
+- Desktop API: `@aglit-ai/types/schema/api.openapi.yaml`
+- Tool Builder API: `@aglit-ai/types/schema/tools-api.openapi.yaml`
+
+Use them to generate clients for Python/Java/Rust/etc.
+
+## Generate clients for other languages
+
+The recommended approach is `openapi-generator` (supports many languages).
+
+This package includes a small helper that prints (and optionally runs) the right command:
+
+```bash
+pnpm --filter aglit-ai-sdk run generate:clients -- --spec desktop --lang typescript-fetch --out ./generated/desktop-ts
+pnpm --filter aglit-ai-sdk run generate:clients -- --spec tools --lang python --out ./generated/tools-py
+```
+
+To generate a curated set of popular languages for both specs:
+
+```bash
+# Prints commands (safe)
+pnpm --filter aglit-ai-sdk run generate:all
+
+# Actually runs generators (requires Docker by default)
+pnpm --filter aglit-ai-sdk run generate:all -- --run
+```
+
+Common generators you may want:
+
+- TypeScript: `typescript-fetch`, `typescript-axios`
+- JavaScript: `javascript`, `javascript-axios`
+- Python: `python`
+- Java: `java`
+- Rust: `rust`
+- Go: `go`
+- C#: `csharp`

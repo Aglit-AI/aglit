@@ -35,56 +35,6 @@ export class SearchMcpServersTool extends BaseAgentBuilderTool {
     return true;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        query: {
-          type: 'string',
-          description:
-            'Search query (e.g., "notion", "github", "slack"). Leave empty to list all available servers.',
-        },
-        registry: {
-          type: 'string',
-          description: 'Registry to search: "all", "claude", "rube", or "github"',
-          enum: ['all', 'claude', 'rube', 'github'],
-        },
-        limit: {
-          type: 'number',
-          description: 'Maximum number of results to return (default: 10)',
-        },
-      },
-      required: [] as string[],
-    };
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        servers: {
-          type: 'array',
-          description: 'List of MCP servers matching the search query',
-          items: {
-            type: 'object',
-            properties: {
-              name: { type: 'string' },
-              url: { type: 'string' },
-              description: { type: 'string' },
-              source: { type: 'string' },
-              connectionType: { type: 'string' },
-              requiresAuth: { type: 'boolean' },
-              categories: { type: 'array', items: { type: 'string' } },
-            },
-          },
-        },
-        totalResults: { type: 'number' },
-        searchQuery: { type: 'string' },
-      },
-      required: ['servers', 'totalResults'] as string[],
-    };
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

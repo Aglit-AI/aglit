@@ -90,10 +90,6 @@ export class CreateOrUpdateTaskTool extends BaseTool {
     return false;
   }
 
-  get inputSchema() {
-    return this.schema;
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

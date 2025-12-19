@@ -3,6 +3,8 @@ import ReactDOM from 'react-dom';
 
 import { Sparkles, X } from 'lucide-react';
 
+import { useEscapeToClose } from '@/hooks/useEscapeToClose';
+
 type DialogVariant = 'default' | 'chromeless';
 
 interface DialogProps {
@@ -40,25 +42,21 @@ export function Dialog({
   overlayPaddingClassName,
   zIndex = 100002,
 }: DialogProps) {
-  // Handle escape key
-  React.useEffect(() => {
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
+  useEscapeToClose(isOpen, onClose);
 
-    if (isOpen) {
-      document.addEventListener('keydown', handleEscape);
-      // Prevent body scroll
-      document.body.style.overflow = 'hidden';
+  // Prevent body scroll while dialog is open
+  React.useEffect(() => {
+    if (!isOpen) {
+      document.body.style.overflow = 'unset';
+      return;
     }
 
+    document.body.style.overflow = 'hidden';
+
     return () => {
-      document.removeEventListener('keydown', handleEscape);
       document.body.style.overflow = 'unset';
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   const maxWidthClass = {
     sm: 'max-w-sm',

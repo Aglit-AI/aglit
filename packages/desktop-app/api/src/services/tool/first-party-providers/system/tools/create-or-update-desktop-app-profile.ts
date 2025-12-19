@@ -38,53 +38,6 @@ export class CreateOrUpdateDesktopAppProfileTool extends BaseDesktopAppProfileBu
     return false;
   }
 
-  get inputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        profileId: {
-          type: 'string',
-          description: 'ID of profile to update (omit to create new)',
-        },
-        name: {
-          type: 'string',
-          description: 'Profile name',
-        },
-        description: {
-          type: 'string',
-          description: 'Profile description',
-        },
-        allowedAppIds: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'List of allowed application bundle IDs (e.g., com.apple.finder)',
-        },
-        cloneFrom: {
-          type: 'string',
-          description: 'ID of a desktop app profile to clone from',
-        },
-      },
-      required: [],
-    };
-    return schema;
-  }
-
-  get outputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        success: { type: 'boolean', description: 'Operation success status' },
-        operation: { type: 'string', description: 'Operation performed: "created", "updated", or "cloned"' },
-        profile: {
-          type: 'object',
-          description: 'Desktop app profile serialized with ISO timestamps',
-        },
-      },
-      required: ['success', 'operation', 'profile'],
-    };
-    return schema;
-  }
-
   async execute(
     rawArgs: Record<string, any>,
     _context?: ToolExecutionContext

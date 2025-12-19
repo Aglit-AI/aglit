@@ -303,263 +303,17 @@ export class SystemToolsProvider {
     // Entity memory tools (app and website memories) - agent-scoped
     const memoryTools: ProviderTool[] = [
       // App memory tools
-      {
-        id: 'p1_system_list_app_memories',
-        name: 'p1_system_list_app_memories',
-        description: 'List all app memories for an agent, optionally filtered by app ID',
-        shortDescription: 'List app memories',
-        categories: ['System'],
-        providerId: 'p1',
-        providerType: 'p1',
-        providerName: 'system',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            agentId: { type: 'string', description: 'Agent ID to list memories for' },
-            appId: { type: 'string', description: 'Optional app bundle ID to filter by' },
-          },
-          required: ['agentId'],
-        },
-        outputSchema: {
-          type: 'object',
-          properties: {
-            memories: { type: 'object' },
-            total: { type: 'integer' },
-          },
-        },
-      },
-      {
-        id: 'p1_system_get_app_memories',
-        name: 'p1_system_get_app_memories',
-        description: 'Get all memories for a specific app within an agent',
-        shortDescription: 'Get app memories',
-        categories: ['System'],
-        providerId: 'p1',
-        providerType: 'p1',
-        providerName: 'system',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            agentId: { type: 'string', description: 'Agent ID' },
-            appId: { type: 'string', description: 'Bundle ID of the application' },
-          },
-          required: ['agentId', 'appId'],
-        },
-        outputSchema: {
-          type: 'object',
-          properties: {
-            appId: { type: 'string' },
-            memories: { type: 'array' },
-          },
-        },
-      },
-      {
-        id: 'p1_system_create_app_memory',
-        name: 'p1_system_create_app_memory',
-        description: 'Create a new memory for an app within an agent',
-        shortDescription: 'Create app memory',
-        categories: ['System'],
-        providerId: 'p1',
-        providerType: 'p1',
-        providerName: 'system',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            agentId: { type: 'string', description: 'Agent ID' },
-            appId: { type: 'string', description: 'Bundle ID of the application' },
-            content: { type: 'string', description: 'Memory content' },
-          },
-          required: ['agentId', 'appId', 'content'],
-        },
-        outputSchema: {
-          type: 'object',
-          properties: {
-            success: { type: 'boolean' },
-            memory: { type: 'object' },
-          },
-        },
-      },
-      {
-        id: 'p1_system_update_app_memory',
-        name: 'p1_system_update_app_memory',
-        description: 'Update an existing app memory within an agent',
-        shortDescription: 'Update app memory',
-        categories: ['System'],
-        providerId: 'p1',
-        providerType: 'p1',
-        providerName: 'system',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            agentId: { type: 'string', description: 'Agent ID' },
-            appId: { type: 'string', description: 'Bundle ID of the application' },
-            memoryId: { type: 'string', description: 'ID of the memory to update' },
-            content: { type: 'string', description: 'New memory content' },
-          },
-          required: ['agentId', 'appId', 'memoryId', 'content'],
-        },
-        outputSchema: {
-          type: 'object',
-          properties: {
-            success: { type: 'boolean' },
-            memory: { type: 'object' },
-          },
-        },
-      },
-      {
-        id: 'p1_system_delete_app_memory',
-        name: 'p1_system_delete_app_memory',
-        description: 'Delete an app memory within an agent',
-        shortDescription: 'Delete app memory',
-        categories: ['System'],
-        providerId: 'p1',
-        providerType: 'p1',
-        providerName: 'system',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            agentId: { type: 'string', description: 'Agent ID' },
-            appId: { type: 'string', description: 'Bundle ID of the application' },
-            memoryId: { type: 'string', description: 'ID of the memory to delete' },
-          },
-          required: ['agentId', 'appId', 'memoryId'],
-        },
-        outputSchema: {
-          type: 'object',
-          properties: {
-            success: { type: 'boolean' },
-          },
-        },
-      },
+      this.schemaTool('p1_system_list_app_memories'),
+      this.schemaTool('p1_system_get_app_memories'),
+      this.schemaTool('p1_system_create_app_memory'),
+      this.schemaTool('p1_system_update_app_memory'),
+      this.schemaTool('p1_system_delete_app_memory'),
       // Website memory tools
-      {
-        id: 'p1_system_list_website_memories',
-        name: 'p1_system_list_website_memories',
-        description: 'List all website memories for an agent, optionally filtered by domain',
-        shortDescription: 'List website memories',
-        categories: ['System'],
-        providerId: 'p1',
-        providerType: 'p1',
-        providerName: 'system',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            agentId: { type: 'string', description: 'Agent ID to list memories for' },
-            domain: { type: 'string', description: 'Optional domain to filter by' },
-          },
-          required: ['agentId'],
-        },
-        outputSchema: {
-          type: 'object',
-          properties: {
-            memories: { type: 'object' },
-            total: { type: 'integer' },
-          },
-        },
-      },
-      {
-        id: 'p1_system_get_website_memories',
-        name: 'p1_system_get_website_memories',
-        description: 'Get all memories for a specific website domain within an agent',
-        shortDescription: 'Get website memories',
-        categories: ['System'],
-        providerId: 'p1',
-        providerType: 'p1',
-        providerName: 'system',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            agentId: { type: 'string', description: 'Agent ID' },
-            domain: { type: 'string', description: 'Domain name (e.g., "github.com")' },
-          },
-          required: ['agentId', 'domain'],
-        },
-        outputSchema: {
-          type: 'object',
-          properties: {
-            domain: { type: 'string' },
-            memories: { type: 'array' },
-          },
-        },
-      },
-      {
-        id: 'p1_system_create_website_memory',
-        name: 'p1_system_create_website_memory',
-        description: 'Create a new memory for a website domain within an agent',
-        shortDescription: 'Create website memory',
-        categories: ['System'],
-        providerId: 'p1',
-        providerType: 'p1',
-        providerName: 'system',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            agentId: { type: 'string', description: 'Agent ID' },
-            domain: { type: 'string', description: 'Domain name' },
-            content: { type: 'string', description: 'Memory content' },
-          },
-          required: ['agentId', 'domain', 'content'],
-        },
-        outputSchema: {
-          type: 'object',
-          properties: {
-            success: { type: 'boolean' },
-            memory: { type: 'object' },
-          },
-        },
-      },
-      {
-        id: 'p1_system_update_website_memory',
-        name: 'p1_system_update_website_memory',
-        description: 'Update an existing website memory within an agent',
-        shortDescription: 'Update website memory',
-        categories: ['System'],
-        providerId: 'p1',
-        providerType: 'p1',
-        providerName: 'system',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            agentId: { type: 'string', description: 'Agent ID' },
-            domain: { type: 'string', description: 'Domain name' },
-            memoryId: { type: 'string', description: 'ID of the memory to update' },
-            content: { type: 'string', description: 'New memory content' },
-          },
-          required: ['agentId', 'domain', 'memoryId', 'content'],
-        },
-        outputSchema: {
-          type: 'object',
-          properties: {
-            success: { type: 'boolean' },
-            memory: { type: 'object' },
-          },
-        },
-      },
-      {
-        id: 'p1_system_delete_website_memory',
-        name: 'p1_system_delete_website_memory',
-        description: 'Delete a website memory within an agent',
-        shortDescription: 'Delete website memory',
-        categories: ['System'],
-        providerId: 'p1',
-        providerType: 'p1',
-        providerName: 'system',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            agentId: { type: 'string', description: 'Agent ID' },
-            domain: { type: 'string', description: 'Domain name' },
-            memoryId: { type: 'string', description: 'ID of the memory to delete' },
-          },
-          required: ['agentId', 'domain', 'memoryId'],
-        },
-        outputSchema: {
-          type: 'object',
-          properties: {
-            success: { type: 'boolean' },
-          },
-        },
-      },
+      this.schemaTool('p1_system_list_website_memories'),
+      this.schemaTool('p1_system_get_website_memories'),
+      this.schemaTool('p1_system_create_website_memory'),
+      this.schemaTool('p1_system_update_website_memory'),
+      this.schemaTool('p1_system_delete_website_memory'),
     ];
 
     const tools: ProviderTool[] = [
@@ -958,6 +712,35 @@ export class SystemToolsProvider {
       inputSchema,
       outputSchema,
     } as any;
+  }
+
+  private schemaTool(toolId: string): ProviderTool {
+    const spec = getToolSchema(toolId);
+    const { providerType, providerName } = deriveProviderMetadata(toolId);
+    const description = spec?.description || '';
+    const shortDescription =
+      description
+        .split(/\r?\n/g)
+        .map(line => line.trim())
+        .filter(Boolean)[0] || '';
+
+    return {
+      id: toolId,
+      name: toolId,
+      displayName: spec?.displayName || toolId,
+      description,
+      shortDescription,
+      categories: spec?.categories || ['System'],
+      providerId: providerType,
+      providerType,
+      providerName,
+      requiresAuth: false,
+      autoExecute: false,
+      inputSchema: this.ensureObjectSchema(spec?.inputSchema as ExtendedJSONSchema | undefined),
+      outputSchema: spec?.outputSchema
+        ? this.ensureObjectSchema(spec.outputSchema as ExtendedJSONSchema)
+        : undefined,
+    };
   }
 
   private formatMemoriesForPrompt(memories: string | null): string {

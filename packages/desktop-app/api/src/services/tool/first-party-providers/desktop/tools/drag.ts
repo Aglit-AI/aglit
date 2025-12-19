@@ -43,38 +43,6 @@ export class DragTool extends BaseDesktopTool {
     return false;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        startX: {
-          type: 'number',
-          description: 'Starting X coordinate (pixels from left edge of primary display)',
-        },
-        startY: {
-          type: 'number',
-          description: 'Starting Y coordinate (pixels from top edge of primary display)',
-        },
-        endX: {
-          type: 'number',
-          description: 'Ending X coordinate (pixels from left edge of primary display)',
-        },
-        endY: {
-          type: 'number',
-          description: 'Ending Y coordinate (pixels from top edge of primary display)',
-        },
-        duration: {
-          type: 'number',
-          description: 'Duration of drag in milliseconds (default: 500, range: 100-2000)',
-          default: 500,
-          minimum: 100,
-          maximum: 2000,
-        },
-      },
-      required: ['startX', 'startY', 'endX', 'endY'],
-    };
-  }
-
   validateArgs(args: any): void {
     if (typeof args.startX !== 'number' || typeof args.startY !== 'number') {
       throw new Error('startX and startY must be numbers');

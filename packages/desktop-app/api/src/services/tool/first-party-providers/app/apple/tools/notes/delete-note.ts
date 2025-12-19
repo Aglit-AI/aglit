@@ -47,24 +47,6 @@ export class DeleteNoteTool extends BaseAppleTool {
     return false; // Write operation requires user approval
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        note_name: {
-          type: 'string',
-          description: 'Name of the note to delete',
-        },
-        folder: {
-          type: 'string',
-          description: 'Folder containing the note (default: Notes)',
-          default: 'Notes',
-        },
-      },
-      required: ['note_name'],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

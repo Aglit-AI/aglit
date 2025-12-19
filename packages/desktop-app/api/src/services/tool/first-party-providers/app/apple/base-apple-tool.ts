@@ -15,11 +15,6 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
   abstract get id(): string;
   abstract get description(): string;
   abstract get categories(): string[];
-  abstract get inputSchema(): {
-    type: 'object';
-    properties: Record<string, any>;
-    required?: string[];
-  };
 
   // Abstract: Return the macOS app bundle ID this tool requires (e.g., "com.apple.Mail", "com.apple.Notes")
   // Return undefined if no app needs to be auto-opened

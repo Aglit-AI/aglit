@@ -77,7 +77,7 @@ export class ScreenVisionService {
     >;
   } | null = null;
   private static readonly dependencyErrorMessage =
-    'Screen Vision dependency is not available yet. Open Settings → Dependencies and install "Screen Vision", then retry the action.';
+    'Screen Vision dependency is not available yet. The app will install it automatically; retry once setup finishes or check logs if it keeps failing.';
 
   async analyzeScreenshot(params: {
     imagePath: string;
@@ -281,13 +281,15 @@ export class ScreenVisionService {
         : PathManager.getDesktopResourcesPath('vision', 'detector.py');
     } catch (error) {
       throw new Error(
-        `Vision detector script not found. Please install the Screen Vision dependency from Settings → Dependencies. Error: ${error instanceof Error ? error.message : error}`
+        `Vision detector script not found. The app should auto-install Screen Vision; retry after setup. Error: ${
+          error instanceof Error ? error.message : error
+        }`
       );
     }
 
     if (!fs.existsSync(scriptPath)) {
       throw new Error(
-        `Vision detector script not found at ${scriptPath}. Please install the Screen Vision dependency from Settings → Dependencies.`
+        `Vision detector script not found at ${scriptPath}. Screen Vision should auto-install; retry after setup completes.`
       );
     }
 
@@ -303,7 +305,7 @@ export class ScreenVisionService {
 
     if (!fs.existsSync(venvPythonPath)) {
       throw new Error(
-        `Vision Python environment not found at ${venvPythonPath}. Please install the Screen Vision dependency from Settings → Dependencies.`
+        `Vision Python environment not found at ${venvPythonPath}. Screen Vision should auto-install; retry after setup completes.`
       );
     }
 
@@ -385,7 +387,7 @@ export class ScreenVisionService {
 
       const errorMessage = error instanceof Error ? error.message : String(error);
       throw new Error(
-        `Vision detector failed: ${errorMessage}. Ensure the Screen Vision dependency is installed from Settings → Dependencies.`
+        `Vision detector failed: ${errorMessage}. Screen Vision should auto-install automatically; check logs if this keeps happening.`
       );
     } finally {
       fs.promises.unlink(metadataPath).catch(() => undefined);

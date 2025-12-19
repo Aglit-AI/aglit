@@ -35,51 +35,6 @@ export class ListAgentsTool extends BaseAgentBuilderTool {
     return true;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        includeUserCreated: {
-          type: 'boolean',
-          description: 'Whether to include user-created agents (default: true)',
-          default: true,
-        },
-      },
-      required: [] as string[],
-    };
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        agents: {
-          type: 'array',
-          description: 'Array of agent configurations',
-          items: {
-            type: 'object',
-            properties: {
-              id: { type: 'string', description: 'Agent ID' },
-              name: { type: 'string', description: 'Agent name' },
-              description: { type: 'string', description: 'Agent description' },
-              toolIds: {
-                type: 'array',
-                items: { type: 'string' },
-                description: 'Tool IDs available to agent',
-              },
-              toolIdToAgentSpecificToolContext: {
-                type: 'object',
-                description: 'Tool configuration overrides for each agent',
-              },
-            },
-          },
-        },
-        total: { type: 'number', description: 'Total number of agents' },
-      },
-      required: ['agents', 'total'] as string[],
-    };
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

@@ -44,13 +44,6 @@ export class ListOpenApplicationsTool extends BaseDesktopTool {
     return true;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {},
-    };
-  }
-
   async execute(
     _args: Record<string, any>,
     _context?: ToolExecutionContext

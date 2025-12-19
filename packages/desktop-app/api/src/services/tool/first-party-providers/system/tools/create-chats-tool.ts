@@ -58,69 +58,6 @@ export class CreateChatsTool extends ChatInvocationTool {
     return ['System', 'Chat'];
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        chats: {
-          type: 'array',
-          description: 'List of chat creation requests that should run in parallel.',
-          items: {
-            type: 'object',
-            properties: {
-              initial_text: {
-                type: 'string',
-                description: 'Initial instruction or user request for the chat.',
-              },
-              attachments: {
-                type: 'array',
-                description:
-                  'Optional ≤100KB attachments embedded in the opening prompt for each chat.',
-                items: {
-                  type: 'object',
-                  properties: {
-                    path: { type: 'string' },
-                    label: { type: 'string' },
-                    mimeType: { type: 'string' },
-                  },
-                  required: ['path'],
-                },
-              },
-              agent_id: {
-                type: 'string',
-                description: 'Agent ID to use for this chat (defaults to current context agent).',
-              },
-              provider: {
-                type: 'string',
-                enum: ['claude', 'codex'],
-                description: 'Optional provider override for this chat.',
-              },
-              context: {
-                type: 'string',
-                description: 'Optional hidden session context injected into the system prompt.',
-              },
-              image_attachment: {
-                type: 'object',
-                properties: {
-                  path: { type: 'string' },
-                  mime_type: { type: 'string' },
-                },
-                required: ['path'],
-              },
-              session_id: {
-                type: 'string',
-                description: 'Optional session ID to reuse instead of generating a new one.',
-              },
-            },
-            required: ['initial_text'],
-          },
-          minItems: 1,
-        },
-      },
-      required: ['chats'],
-    };
-  }
-
   async execute(
     args: Record<string, any>,
     context?: ToolExecutionContext

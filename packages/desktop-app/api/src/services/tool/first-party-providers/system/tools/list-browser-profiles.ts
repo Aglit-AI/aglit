@@ -27,47 +27,6 @@ export class ListBrowserProfilesTool extends BaseBrowserProfileBuilderTool {
     return 'browser-profile-builder';
   }
 
-  get inputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {},
-      required: [],
-    };
-    return schema;
-  }
-
-  get outputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        profiles: {
-          type: 'array',
-          description: 'Array of browser profiles with serialized timestamps',
-          items: {
-            type: 'object',
-            properties: {
-              id: { type: 'string' },
-              name: { type: 'string' },
-              description: { type: 'string' },
-              settings: { type: 'object' },
-              createdAt: { type: 'string', format: 'date-time' },
-              updatedAt: { type: 'string', format: 'date-time' },
-              lastUsed: { type: 'string', format: 'date-time', nullable: true },
-              isActive: { type: 'boolean' },
-              isManaged: { type: 'boolean' },
-            },
-          },
-        },
-        total: {
-          type: 'integer',
-          description: 'Total number of profiles',
-        },
-      },
-      required: ['profiles', 'total'],
-    };
-    return schema;
-  }
-
   async execute(
     _args: Record<string, any>,
     _context?: ToolExecutionContext

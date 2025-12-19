@@ -27,34 +27,6 @@ export class GetDesktopAppProfileTool extends BaseDesktopAppProfileBuilderTool {
     return 'desktop-app-profile-builder';
   }
 
-  get inputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        profileId: {
-          type: 'string',
-          description: 'ID of the desktop app profile to inspect',
-        },
-      },
-      required: ['profileId'],
-    };
-    return schema;
-  }
-
-  get outputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        profile: {
-          type: 'object',
-          description: 'Serialized desktop app profile with ISO timestamps',
-        },
-      },
-      required: ['profile'],
-    };
-    return schema;
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

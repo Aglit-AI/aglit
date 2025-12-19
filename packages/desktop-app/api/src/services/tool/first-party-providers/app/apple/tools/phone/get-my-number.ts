@@ -40,14 +40,6 @@ export class GetMyNumberTool extends BaseAppleTool {
     return undefined;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {},
-      required: [],
-    };
-  }
-
   async execute(): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

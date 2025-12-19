@@ -26,26 +26,6 @@ export class ReadMessageTool extends BaseMailTool {
     return 'Read specific message';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        message_index: {
-          type: 'number',
-          description: 'Message index to read (1-based, required)',
-          minimum: 1,
-        },
-        mailbox: {
-          type: 'string',
-          description:
-            'Mailbox to read from. Can be an email address (e.g., "allen@aglit.ai"), account ID, or mailbox name (e.g., "INBOX", "[Gmail]/All Mail"). Use list_mailboxes to see all available mailboxes.',
-          default: 'INBOX',
-        },
-      },
-      required: ['message_index'],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();
