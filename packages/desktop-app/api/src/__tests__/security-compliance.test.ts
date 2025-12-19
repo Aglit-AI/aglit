@@ -10,11 +10,9 @@ const SECURITY_REQUIREMENTS = {
   // Note: browser-profile-router.ts, terminal-profile-router.ts, desktop-app-profile-router.ts
   // removed - functionality migrated to first-party tools (see tool-schemas/system.yaml)
   'gemini-router.ts': ['manual'],
-  'proxy-router.ts': ['manual'],
   'setup-router.ts': ['manual'],
-  'system-router.ts': ['csrf'], // Has CSRF middleware applied
-  'user-router.ts': ['manual'],
-  'mcp-http-router.ts': ['oauth'], // Uses OAuth instead of CSRF
+  'system-router.ts': ['manual'], // BaseRouter integration handles security controls
+  'remote-access-mcp-http-router.ts': ['oauth'], // Uses OAuth instead of CSRF
   // Legacy routers
 } as const;
 
@@ -112,22 +110,23 @@ describe('Security Compliance Tests', () => {
       expect(content).toContain('csrfMiddleware');
 
       // Should have conditional CSRF application
-      expect(content).toMatch(/if.*enableCSRF.*requireCSRF/);
+      expect(content).toContain('enableCSRF');
+      expect(content).toContain('requireCSRF');
+      expect(content).toContain('middlewares.push(csrfMiddleware)');
     });
   });
 
   describe('MCP Router OAuth Verification', () => {
     it('should verify MCP router uses OAuth instead of CSRF', async () => {
-      const mcpRouterPath = path.join(__dirname, '../routers/mcp-http-router.ts');
+      const mcpRouterPath = path.join(__dirname, '../routers/remote-access-mcp-http-router.ts');
       const content = await fs.readFile(mcpRouterPath, 'utf-8');
 
       // Should have OAuth patterns
       const hasOAuth =
         content.includes('oauth') ||
-        content.includes('validateMCPToken') ||
+        content.includes('ApiKeyOAuthProvider') ||
         content.includes('Authorization') ||
-        content.includes('Bearer') ||
-        content.includes('token');
+        content.includes('Bearer');
 
       expect(hasOAuth).toBe(true);
 
@@ -137,21 +136,14 @@ describe('Security Compliance Tests', () => {
     });
   });
 
-  describe('System Router CSRF Protection', () => {
-    it('should verify system router has CSRF protection applied', async () => {
+  describe('System Router BaseRouter Integration', () => {
+    it('should verify system router registers routes through BaseRouter', async () => {
       const systemRouterPath = path.join(__dirname, '../routers/system-router.ts');
       const content = await fs.readFile(systemRouterPath, 'utf-8');
 
-      // Should import CSRF middleware
-      expect(content).toContain('csrfMiddleware');
-      expect(content).toContain('./middleware/csrf-middleware');
-
-      // Should apply CSRF to state-changing routes
-      const hasCSRFProtectedRoutes =
-        content.includes('csrfMiddleware, async') ||
-        (content.includes('router.post(') && content.includes('csrfMiddleware'));
-
-      expect(hasCSRFProtectedRoutes).toBe(true);
+      expect(content).toContain('new BaseRouter');
+      expect(content).toContain('baseRouter.registerRoute');
+      expect(content).toContain('baseRouter.getRouter');
     });
   });
 
@@ -160,8 +152,8 @@ describe('Security Compliance Tests', () => {
       const baseRouterPath = path.join(__dirname, '../utils/base-router.ts');
       const content = await fs.readFile(baseRouterPath, 'utf-8');
 
-      // Should default to IPC mode for desktop app
-      expect(content).toMatch(/mode.*=.*config\.mode.*\|\|.*['"]ipc['"]/);
+      // Should default to IPC+REST mode for desktop app
+      expect(content).toMatch(/mode.*=.*config\.mode.*\|\|.*['"]both['"]/);
     });
 
     it('should verify Express app sets up CSRF for external access', async () => {
@@ -185,12 +177,11 @@ describe('Security Compliance Tests', () => {
 
   describe('Package Dependencies', () => {
     it('should have required CSRF dependencies', async () => {
-      const packagePath = path.join(__dirname, '../package.json');
+      const packagePath = path.join(__dirname, '../../../package.json');
       const content = await fs.readFile(packagePath, 'utf-8');
       const packageJson = JSON.parse(content);
 
-      // Should have CSRF library
-      expect(packageJson.dependencies).toHaveProperty('csrf');
+      // Should have cookie parser for double-submit token storage
       expect(packageJson.dependencies).toHaveProperty('cookie-parser');
 
       // Should have TypeScript types

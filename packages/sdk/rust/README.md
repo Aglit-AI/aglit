@@ -1,11 +1,38 @@
-## @aglit-ai/sdk-rust
+## aglit-ai-sdk-rust
 
-Rust client package (crates.io target).
+Rust client scaffold generated from the Aglit AI OpenAPI specs.
 
-- Generated clients land in `generated/` via `pnpm --filter @aglit-ai/sdk run generate:languages -- --langs rust --run`.
-- Add your `Cargo.toml` here and include generated sources in the crate.
-- Publish target: crates.io (`cargo publish`).
+- Generated code lives in `generated/` (desktop + tools).
+- Generation: `pnpm --filter @aglit-ai/sdk run generate:languages -- --langs rust --run`.
+- Publish: `cargo publish` from this directory after generation.
+- Requires the Aglit AI desktop app/API running locally (set `SERVER_PORT`/`PORT`/`AGLIT_DESKTOP_BASE_URL`).
 
-Notes:
-- Specs come from `@aglit-ai/types/schema/api.openapi.yaml` and `tools-api.openapi.yaml`.
-- Keep generation in the release flow to avoid stale clients.
+### Install
+
+```bash
+cargo add openapi
+```
+
+### Example: create chat (root agent)
+
+```rust
+use openapi::apis::configuration::Configuration;
+use openapi::apis::chats_api::create_chat;
+use openapi::models::CreateChatRequest;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut config = Configuration::new();
+    config.base_path = "http://127.0.0.1:49117".to_string();
+
+    let body = CreateChatRequest {
+        agent_id: Some("root-agent".to_string()),
+        initial_text: Some("Hello from aglit-ai-sdk-rust".to_string()),
+        ..Default::default()
+    };
+
+    let resp = create_chat(&config, body).await?;
+    println!("chat id {:?}", resp.chat.as_ref().and_then(|c| c.id.clone()));
+    Ok(())
+}
+```

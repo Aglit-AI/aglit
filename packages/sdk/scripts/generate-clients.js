@@ -15,10 +15,11 @@
  *   pnpm --filter @aglit-ai/sdk run generate:languages -- --langs python,java
  *   pnpm --filter @aglit-ai/sdk run generate:languages -- --run --runner openapi-generator
  *
- * By default this prints the commands (safe). Pass --run to execute.
+ * By default this prints the commands (safe). Pass --run to execute. Default runner: openapi-generator (local, via openapi-generator-cli).
  */
 
 const path = require('path');
+const fs = require('fs');
 const { spawnSync } = require('child_process');
 
 const SPEC_PATHS = {
@@ -30,6 +31,10 @@ const TARGETS = {
   typescript: {
     lang: 'typescript-fetch',
     outDir: path.join(__dirname, '..', 'typescript', 'generated'),
+  },
+  javascript: {
+    lang: 'javascript',
+    outDir: path.join(__dirname, '..', 'javascript', 'generated'),
   },
   python: {
     lang: 'python',
@@ -47,12 +52,24 @@ const TARGETS = {
     lang: 'cpp-restsdk', // C++ template supported by openapi-generator
     outDir: path.join(__dirname, '..', 'cpp', 'generated'),
   },
+  ruby: {
+    lang: 'ruby',
+    outDir: path.join(__dirname, '..', 'ruby', 'generated'),
+  },
+  go: {
+    lang: 'go',
+    outDir: path.join(__dirname, '..', 'go', 'generated'),
+  },
+  scala: {
+    lang: 'scala-sttp',
+    outDir: path.join(__dirname, '..', 'scala', 'generated'),
+  },
 };
 
 function parseArgs(argv) {
   const args = {
     run: false,
-    runner: 'docker', // docker | openapi-generator
+    runner: 'openapi-generator', // openapi-generator | docker
     specs: ['desktop', 'tools'],
     langs: Object.keys(TARGETS),
   };
@@ -74,6 +91,8 @@ function ensureDir(fs, dir) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
+const EXTRA_ARGS = ['--skip-validate-spec'];
+
 function dockerCmd({ specPath, lang, outDir }) {
   return [
     'docker',
@@ -91,11 +110,43 @@ function dockerCmd({ specPath, lang, outDir }) {
     lang,
     '-o',
     '/out',
+    ...EXTRA_ARGS,
   ];
 }
 
 function nativeCmd({ specPath, lang, outDir }) {
-  return ['openapi-generator', 'generate', '-i', specPath, '-g', lang, '-o', outDir];
+  const localBin = path.join(__dirname, '..', 'node_modules', '.bin', 'openapi-generator-cli');
+  if (fs.existsSync(localBin)) {
+    return [localBin, 'generate', '-i', specPath, '-g', lang, '-o', outDir, ...EXTRA_ARGS];
+  }
+  // Fallback to npx with explicit version to avoid placeholder packages
+  return [
+    'npx',
+    '@openapitools/openapi-generator-cli@latest',
+    'generate',
+    '-i',
+    specPath,
+    '-g',
+    lang,
+    '-o',
+    outDir,
+    ...EXTRA_ARGS,
+  ];
+}
+
+function getJavaMajorVersion() {
+  const res = spawnSync('java', ['-version'], { encoding: 'utf8' });
+  const output = `${res.stdout || ''}\n${res.stderr || ''}`;
+  const match = output.match(/version \"([\d._]+)/);
+  if (!match || !match[1]) return null;
+  const version = match[1];
+  // java 1.8.x => major 8
+  if (version.startsWith('1.')) {
+    const parts = version.split('.');
+    return parts.length > 1 ? parseInt(parts[1], 10) || null : null;
+  }
+  const major = parseInt(version.split('.')[0], 10);
+  return Number.isFinite(major) ? major : null;
 }
 
 function generateOne({ fs, runner, specPath, lang, outDir, run }) {
@@ -109,7 +160,6 @@ function generateOne({ fs, runner, specPath, lang, outDir, run }) {
 }
 
 function main() {
-  const fs = require('fs');
   const args = parseArgs(process.argv.slice(2));
   const langs = args.langs;
   const specs = args.specs;
@@ -120,6 +170,20 @@ function main() {
   console.log('Runner:', args.runner);
   console.log('Mode:', args.run ? 'RUN' : 'PRINT');
   console.log('');
+
+  if (args.run && args.runner === 'openapi-generator') {
+    const javaMajor = getJavaMajorVersion();
+    if (!javaMajor) {
+      console.error('Java runtime not detected. Install Java 11+ or re-run with --runner docker.');
+      process.exit(1);
+    }
+    if (javaMajor < 11) {
+      console.error(
+        `Java ${javaMajor} detected. OpenAPI Generator requires Java 11+. Install Java 11+ or re-run with --runner docker.`
+      );
+      process.exit(1);
+    }
+  }
 
   const failures = [];
 

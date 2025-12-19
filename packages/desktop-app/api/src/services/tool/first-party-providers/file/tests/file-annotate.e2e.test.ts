@@ -16,15 +16,15 @@ import fetch from 'node-fetch';
 import * as os from 'os';
 import * as path from 'path';
 
+import { SESSION_ASSET_SCHEME } from '../../../../../config/app-scheme';
+
 const SERVER_PORT = process.env.SERVER_PORT || '49117';
 const SERVER_URL = `http://localhost:${SERVER_PORT}`;
 const PROVIDERS = ['gemini', 'claude', 'codex', 'qwen'] as const;
 type Provider = (typeof PROVIDERS)[number];
 
 const providerFilterEnv =
-  process.env.FILE_ANNOTATE_PROVIDERS ||
-  process.env.TEST_PROVIDERS ||
-  process.env.PROVIDERS;
+  process.env.FILE_ANNOTATE_PROVIDERS || process.env.TEST_PROVIDERS || process.env.PROVIDERS;
 const providerFilter = providerFilterEnv
   ?.split(',')
   .map(value => value.trim().toLowerCase())
@@ -36,26 +36,19 @@ const TARGET_PROVIDERS: Provider[] =
     : [...PROVIDERS];
 
 if (providerFilter && providerFilter.length > 0) {
-  const unknown = providerFilter.filter(
-    candidate => !PROVIDERS.includes(candidate as Provider)
-  );
+  const unknown = providerFilter.filter(candidate => !PROVIDERS.includes(candidate as Provider));
   if (unknown.length > 0) {
-    console.warn(
-      `⚠️ Unknown providers in FILE_ANNOTATE_PROVIDERS filter: ${unknown.join(', ')}`
-    );
+    console.warn(`⚠️ Unknown providers in FILE_ANNOTATE_PROVIDERS filter: ${unknown.join(', ')}`);
   }
   if (TARGET_PROVIDERS.length === 0) {
     throw new Error(
       `FILE_ANNOTATE_PROVIDERS filter (${providerFilterEnv}) excluded all supported providers (${PROVIDERS.join(', ')})`
     );
   }
-  console.log(
-    `🧪 File annotate test running with provider filter: ${TARGET_PROVIDERS.join(', ')}`
-  );
+  console.log(`🧪 File annotate test running with provider filter: ${TARGET_PROVIDERS.join(', ')}`);
 }
 
-const USER_DATA_ROOT =
-  process.env.AGLIT_USER_DATA_PATH || path.join(os.homedir(), '.aglit-ai');
+const USER_DATA_ROOT = process.env.AGLIT_USER_DATA_PATH || path.join(os.homedir(), '.aglit-ai');
 
 const BROKEN_ARM_IMAGE_URL =
   'https://upload.wikimedia.org/wikipedia/commons/thumb/f/f5/Communitive_midshaft_humeral_fracture_callus.jpg/500px-Communitive_midshaft_humeral_fracture_callus.jpg';
@@ -106,10 +99,13 @@ const ANNOTATE_TEST_TOOL_IDS = [
 ] as const;
 
 function buildTestToolContext(): Record<string, { x_aglit_ai_requires_approval: boolean }> {
-  return ANNOTATE_TEST_TOOL_IDS.reduce((acc, toolId) => {
-    acc[toolId] = { x_aglit_ai_requires_approval: false };
-    return acc;
-  }, {} as Record<string, { x_aglit_ai_requires_approval: boolean }>);
+  return ANNOTATE_TEST_TOOL_IDS.reduce(
+    (acc, toolId) => {
+      acc[toolId] = { x_aglit_ai_requires_approval: false };
+      return acc;
+    },
+    {} as Record<string, { x_aglit_ai_requires_approval: boolean }>
+  );
 }
 
 async function deleteTestAgent(agentId: string): Promise<void> {
@@ -197,7 +193,7 @@ function ensureSessionAsset(
   }
 
   const encodedSegments = segments.map(part => encodeURIComponent(part)).join('/');
-  return `session-assets://${encodeURIComponent(agentId)}/${encodeURIComponent(
+  return `${SESSION_ASSET_SCHEME}agents/${encodeURIComponent(agentId)}/sessions/${encodeURIComponent(
     sessionId
   )}/${encodedSegments}`;
 }
@@ -291,7 +287,7 @@ function crc32(data: Buffer): number {
     for (let i = 0; i < 256; i++) {
       let c = i;
       for (let j = 0; j < 8; j++) {
-        c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+        c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
       }
       crc32Table[i] = c >>> 0;
     }
@@ -483,14 +479,13 @@ function annotationMatchesTarget(
   }
   const { width, height, centerX, centerY } = getBoundingBoxMetrics(boundingBox);
   const distance = Math.hypot(centerX - target.center.x, centerY - target.center.y);
-  return (
-    distance <= target.maxDistance &&
-    width >= target.minWidth &&
-    height >= target.minHeight
-  );
+  return distance <= target.maxDistance && width >= target.minWidth && height >= target.minHeight;
 }
 
-function summarizeAnnotation(annotation: any, imageMeta: { imageWidth?: number; imageHeight?: number }): string {
+function summarizeAnnotation(
+  annotation: any,
+  imageMeta: { imageWidth?: number; imageHeight?: number }
+): string {
   const boundingBox = getNormalizedBoundingBox(annotation, imageMeta);
   if (!boundingBox) {
     return `${annotation?.label ?? 'unknown'} (no bounding box)`;
@@ -618,144 +613,168 @@ describe('FileAnnotateTool E2E Tests', () => {
   }, 60000);
 
   for (const provider of TARGET_PROVIDERS) {
-    it(`should annotate image and text assets for ${provider.toUpperCase()}`, async () => {
-      if (!serverAvailable) {
-        console.log(`⏭️ Skipping ${provider} - server not available`);
-        return;
-      }
-
-      if (!agentStatus.get(provider)) {
-        console.log(`⏭️ Skipping ${provider} - agent not available`);
-        return;
-      }
-
-      const agentId = getTestAgentId(provider);
-      const sessionId = generateSessionId(provider);
-      const sessionDir = path.join(USER_DATA_ROOT, 'agents', agentId, 'sessions', sessionId);
-
-      console.log(`   Session initialized: ${sessionId}`);
-      console.log(`   Preparing reference assets for ${provider}...`);
-      const imageData = await downloadBrokenArmImage();
-      const imageRelativeSegments = ['artifacts', 'annotate.png'];
-      const textRelativeSegments = ['notes', 'keywords.txt'];
-      const imageAssetPath = ensureSessionAsset(agentId, sessionId, imageRelativeSegments, imageData);
-      const textAssetPath = ensureSessionAsset(agentId, sessionId, textRelativeSegments, TEXT_SNIPPET);
-
-      const instructions = buildAnnotationInstructions(imageAssetPath, textAssetPath);
-      const chatAttachments: Array<{ path: string; label?: string; mimeType?: string }> = [
-        {
-          path: textRelativeSegments.join('/'),
-          label: 'Annotation keywords',
-        },
-      ];
-      if (imageData.length <= MAX_CREATE_CHAT_ATTACHMENT_BYTES) {
-        chatAttachments.unshift({
-          path: imageRelativeSegments.join('/'),
-          label: 'Radiograph reference',
-          mimeType: 'image/jpeg',
-        });
-      } else {
-        console.warn(
-          `⚠️ Reference image for ${provider} exceeded attachment limit (${imageData.length} bytes) - skipping image attachment.`
-        );
-      }
-
-      console.log(`\n🧪 Testing ${provider.toUpperCase()} file annotations via ${agentId}...`);
-      await createChatSession(agentId, sessionId, instructions, chatAttachments);
-
-      const { messages, toolExecutions } = await waitForChatCompletion(agentId, sessionId, TEST_TIMEOUT_MS);
-
-      if (!toolExecutions.length) {
-        if (looksLikeProviderIssue(messages)) {
-          console.log(`⚠️ ${provider} appears unavailable or misconfigured. Skipping assertions.`);
+    it(
+      `should annotate image and text assets for ${provider.toUpperCase()}`,
+      async () => {
+        if (!serverAvailable) {
+          console.log(`⏭️ Skipping ${provider} - server not available`);
           return;
         }
-        console.log(`❌ ${provider} did not execute any tools. Conversation log saved at ${sessionDir}`);
-        expect(toolExecutions.length).toBeGreaterThan(0);
-        return;
-      }
 
-      const annotateExecutions = toolExecutions.filter(exec => exec.toolName === 'p1_file_annotate');
-      if (annotateExecutions.length < 2) {
-        console.log(
-          `❌ Expected two p1_file_annotate executions but found ${annotateExecutions.length}. Tool log:\n${toolExecutions
-            .map(exec => ` - ${exec.toolName} (status=${exec.status})`)
-            .join('\n')}`
+        if (!agentStatus.get(provider)) {
+          console.log(`⏭️ Skipping ${provider} - agent not available`);
+          return;
+        }
+
+        const agentId = getTestAgentId(provider);
+        const sessionId = generateSessionId(provider);
+        const sessionDir = path.join(USER_DATA_ROOT, 'agents', agentId, 'sessions', sessionId);
+
+        console.log(`   Session initialized: ${sessionId}`);
+        console.log(`   Preparing reference assets for ${provider}...`);
+        const imageData = await downloadBrokenArmImage();
+        const imageRelativeSegments = ['artifacts', 'annotate.png'];
+        const textRelativeSegments = ['notes', 'keywords.txt'];
+        const imageAssetPath = ensureSessionAsset(
+          agentId,
+          sessionId,
+          imageRelativeSegments,
+          imageData
         );
-      }
-      expect(annotateExecutions.length).toBeGreaterThanOrEqual(2);
-
-      const imageExecution = annotateExecutions.find(
-        exec => exec.arguments?.assetPath === imageAssetPath
-      );
-      expect(imageExecution).toBeTruthy();
-      if (!imageExecution) {
-        return;
-      }
-      expect(Array.isArray(imageExecution.arguments?.imageAnnotations)).toBe(true);
-      expect((imageExecution.arguments?.imageAnnotations?.length ?? 0)).toBeGreaterThanOrEqual(2);
-      const imageMeta = imageExecution.result?._meta || {};
-      const imageAnnotations = imageMeta.imageAnnotations as any[];
-      expect(Array.isArray(imageAnnotations)).toBe(true);
-      expect(imageAnnotations.length).toBeGreaterThan(0);
-      expect(typeof imageMeta.annotatedAssetPath).toBe('string');
-      expect(imageMeta.streams?.image).toBeTruthy();
-
-      const annotationSummaries = imageAnnotations.map(annotation =>
-        summarizeAnnotation(annotation, imageMeta)
-      );
-      for (const target of IMAGE_VALIDATION_TARGETS) {
-        const matched = imageAnnotations.some(annotation =>
-          annotationMatchesTarget(annotation, target, imageMeta)
+        const textAssetPath = ensureSessionAsset(
+          agentId,
+          sessionId,
+          textRelativeSegments,
+          TEXT_SNIPPET
         );
-        if (!matched) {
+
+        const instructions = buildAnnotationInstructions(imageAssetPath, textAssetPath);
+        const chatAttachments: Array<{ path: string; label?: string; mimeType?: string }> = [
+          {
+            path: textRelativeSegments.join('/'),
+            label: 'Annotation keywords',
+          },
+        ];
+        if (imageData.length <= MAX_CREATE_CHAT_ATTACHMENT_BYTES) {
+          chatAttachments.unshift({
+            path: imageRelativeSegments.join('/'),
+            label: 'Radiograph reference',
+            mimeType: 'image/jpeg',
+          });
+        } else {
+          console.warn(
+            `⚠️ Reference image for ${provider} exceeded attachment limit (${imageData.length} bytes) - skipping image attachment.`
+          );
+        }
+
+        console.log(`\n🧪 Testing ${provider.toUpperCase()} file annotations via ${agentId}...`);
+        await createChatSession(agentId, sessionId, instructions, chatAttachments);
+
+        const { messages, toolExecutions } = await waitForChatCompletion(
+          agentId,
+          sessionId,
+          TEST_TIMEOUT_MS
+        );
+
+        if (!toolExecutions.length) {
+          if (looksLikeProviderIssue(messages)) {
+            console.log(
+              `⚠️ ${provider} appears unavailable or misconfigured. Skipping assertions.`
+            );
+            return;
+          }
           console.log(
-            `❌ No annotation matched target "${target.keyword}". Received annotations:\n${annotationSummaries
-              .map(summary => ` - ${summary}`)
+            `❌ ${provider} did not execute any tools. Conversation log saved at ${sessionDir}`
+          );
+          expect(toolExecutions.length).toBeGreaterThan(0);
+          return;
+        }
+
+        const annotateExecutions = toolExecutions.filter(
+          exec => exec.toolName === 'p1_file_annotate'
+        );
+        if (annotateExecutions.length < 2) {
+          console.log(
+            `❌ Expected two p1_file_annotate executions but found ${annotateExecutions.length}. Tool log:\n${toolExecutions
+              .map(exec => ` - ${exec.toolName} (status=${exec.status})`)
               .join('\n')}`
           );
         }
-        expect(matched).toBe(true);
-      }
+        expect(annotateExecutions.length).toBeGreaterThanOrEqual(2);
 
-      const textExecution = annotateExecutions.find(
-        exec => exec.arguments?.assetPath === textAssetPath
-      );
-      expect(textExecution).toBeTruthy();
-      if (!textExecution) {
-        return;
-      }
-      expect(Array.isArray(textExecution.arguments?.textSpans)).toBe(true);
-      expect((textExecution.arguments?.textSpans?.length ?? 0)).toBeGreaterThan(0);
-      const textMeta = textExecution.result?._meta || {};
-      const textSpans = textMeta.textSpans as any[];
-      expect(Array.isArray(textSpans)).toBe(true);
-      expect(textSpans.length).toBeGreaterThan(0);
-      expect(textMeta.streams?.text).toBeTruthy();
-
-      const lineSpanMatched = textSpans.some(span =>
-        textSpanMatchesLineTarget(span, TEXT_VALIDATION.lineSpan)
-      );
-      const snippetSpanMatched = textSpans.some(span =>
-        textSpanMatchesSnippetTarget(span, TEXT_VALIDATION.snippetSpan)
-      );
-
-      if (!lineSpanMatched || !snippetSpanMatched) {
-        console.log(
-          `⚠️ Text spans for ${provider} did not meet expectations:\n${textSpans
-            .map(
-              span =>
-                ` - ${span.label ?? 'unknown'} lines ${span.startLine ?? '?'}-${
-                  span.endLine ?? '?'
-                } snippet=${JSON.stringify(span.snippet ?? '')} color=${span.color ?? 'n/a'}`
-            )
-            .join('\n')}`
+        const imageExecution = annotateExecutions.find(
+          exec => exec.arguments?.assetPath === imageAssetPath
         );
-      }
+        expect(imageExecution).toBeTruthy();
+        if (!imageExecution) {
+          return;
+        }
+        expect(Array.isArray(imageExecution.arguments?.imageAnnotations)).toBe(true);
+        expect(imageExecution.arguments?.imageAnnotations?.length ?? 0).toBeGreaterThanOrEqual(2);
+        const imageMeta = imageExecution.result?._meta || {};
+        const imageAnnotations = imageMeta.imageAnnotations as any[];
+        expect(Array.isArray(imageAnnotations)).toBe(true);
+        expect(imageAnnotations.length).toBeGreaterThan(0);
+        expect(typeof imageMeta.annotatedAssetPath).toBe('string');
+        expect(imageMeta.streams?.image).toBeTruthy();
 
-      expect(lineSpanMatched).toBe(true);
-      expect(snippetSpanMatched).toBe(true);
-    }, TEST_TIMEOUT_MS);
+        const annotationSummaries = imageAnnotations.map(annotation =>
+          summarizeAnnotation(annotation, imageMeta)
+        );
+        for (const target of IMAGE_VALIDATION_TARGETS) {
+          const matched = imageAnnotations.some(annotation =>
+            annotationMatchesTarget(annotation, target, imageMeta)
+          );
+          if (!matched) {
+            console.log(
+              `❌ No annotation matched target "${target.keyword}". Received annotations:\n${annotationSummaries
+                .map(summary => ` - ${summary}`)
+                .join('\n')}`
+            );
+          }
+          expect(matched).toBe(true);
+        }
+
+        const textExecution = annotateExecutions.find(
+          exec => exec.arguments?.assetPath === textAssetPath
+        );
+        expect(textExecution).toBeTruthy();
+        if (!textExecution) {
+          return;
+        }
+        expect(Array.isArray(textExecution.arguments?.textSpans)).toBe(true);
+        expect(textExecution.arguments?.textSpans?.length ?? 0).toBeGreaterThan(0);
+        const textMeta = textExecution.result?._meta || {};
+        const textSpans = textMeta.textSpans as any[];
+        expect(Array.isArray(textSpans)).toBe(true);
+        expect(textSpans.length).toBeGreaterThan(0);
+        expect(textMeta.streams?.text).toBeTruthy();
+
+        const lineSpanMatched = textSpans.some(span =>
+          textSpanMatchesLineTarget(span, TEXT_VALIDATION.lineSpan)
+        );
+        const snippetSpanMatched = textSpans.some(span =>
+          textSpanMatchesSnippetTarget(span, TEXT_VALIDATION.snippetSpan)
+        );
+
+        if (!lineSpanMatched || !snippetSpanMatched) {
+          console.log(
+            `⚠️ Text spans for ${provider} did not meet expectations:\n${textSpans
+              .map(
+                span =>
+                  ` - ${span.label ?? 'unknown'} lines ${span.startLine ?? '?'}-${
+                    span.endLine ?? '?'
+                  } snippet=${JSON.stringify(span.snippet ?? '')} color=${span.color ?? 'n/a'}`
+              )
+              .join('\n')}`
+          );
+        }
+
+        expect(lineSpanMatched).toBe(true);
+        expect(snippetSpanMatched).toBe(true);
+      },
+      TEST_TIMEOUT_MS
+    );
   }
 });
 

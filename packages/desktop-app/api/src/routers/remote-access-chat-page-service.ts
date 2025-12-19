@@ -352,15 +352,23 @@ export async function renderChatPage({
     html = `${bootstrapStyle}\n${html}`;
   }
 
-  const serializedAgentPayload = JSON.stringify(safeAgentPayload).replace(/</g, '\\u003c');
-  const serializedChatConfig = JSON.stringify(sanitizeChatConfigForClient(_chatConfig)).replace(
-    /</g,
-    '\\u003c'
-  );
-  const serializedAgentId = JSON.stringify(agentId).replace(/</g, '\\u003c');
-  const serializedScope = JSON.stringify(scope).replace(/</g, '\\u003c');
-  const serializedBasePath = JSON.stringify(basePath).replace(/</g, '\\u003c');
-  const serializedApiBasePath = JSON.stringify(apiBasePath).replace(/</g, '\\u003c');
+  // Safely serialize JSON for injection into a <script> tag
+  // Escapes characters that could break JavaScript or enable XSS
+  const safeJsonForScript = (obj: unknown): string =>
+    JSON.stringify(obj)
+      .replace(/</g, '\\u003c') // Prevent </script> injection
+      .replace(/>/g, '\\u003e') // Prevent HTML injection
+      .replace(/\u2028/g, '\\u2028') // Line separator (valid JSON, invalid JS)
+      .replace(/\u2029/g, '\\u2029') // Paragraph separator (valid JSON, invalid JS)
+      .replace(/`/g, '\\u0060') // Prevent template literal interpretation
+      .replace(/\$/g, '\\u0024'); // Prevent template literal ${} interpretation
+
+  const serializedAgentPayload = safeJsonForScript(safeAgentPayload);
+  const serializedChatConfig = safeJsonForScript(sanitizeChatConfigForClient(_chatConfig));
+  const serializedAgentId = safeJsonForScript(agentId);
+  const serializedScope = safeJsonForScript(scope);
+  const serializedBasePath = safeJsonForScript(basePath);
+  const serializedApiBasePath = safeJsonForScript(apiBasePath);
 
   // Bootstrap script MUST be injected into <head> BEFORE the React bundle loads
   // to set __CHAT_MODE__ before agentStore.ts module initialization runs.

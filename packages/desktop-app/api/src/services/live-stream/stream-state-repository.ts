@@ -5,6 +5,7 @@ import { container, inject, singleton } from 'tsyringe';
 
 import type { LiveStream, LiveStreamType, ToolAnnotation } from '@aglit-ai/types';
 import { getStreamTypeFromAppId } from '@aglit-ai/types';
+import { APP_SCHEME } from '../../config/app-scheme';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { RemoteAccessService, StreamSnapshotUpdates } from '../remote/remote-access-service';
 
@@ -170,12 +171,12 @@ export class StreamStateRepository {
           ['agents', agent, 'sessions', session, appId, resourceId, 'live-stream', appId, streamId],
           { ensureDirectory: false }
         );
-        uriBase = `aglit-ai://session/agents/${agent}/sessions/${session}/${appId}/${resourceId}/live-stream/${appId}/${encodeURIComponent(streamId)}`;
+        uriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/${appId}/${resourceId}/live-stream/${appId}/${encodeURIComponent(streamId)}`;
       } else {
         // Browser: {session}/live-streams/{streamId}/frames/
         const { baseDir } = this.getStatePaths(agent, session);
         framesDir = path.join(baseDir, streamId, 'frames');
-        uriBase = `aglit-ai://session/agents/${agent}/sessions/${session}/live-streams/${streamId}/frames`;
+        uriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/live-streams/${streamId}/frames`;
       }
 
       if (!fs.existsSync(framesDir)) return null;
@@ -905,7 +906,7 @@ export class StreamStateRepository {
           );
         }
       );
-      const sessionUri = `aglit-ai://session/agents/${agent}/sessions/${session}/live-streams/${streamId}/frames/${frameFileName}`;
+      const sessionUri = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/live-streams/${streamId}/frames/${frameFileName}`;
       return { path: sessionUri, mimeType, localPath: assetPath };
     } catch (error) {
       console.warn(
@@ -1053,7 +1054,7 @@ export class StreamStateRepository {
           const match = entry.name.match(/frame-(\d+)\./);
           const index = match ? Number.parseInt(match[1], 10) : -1;
           const localPath = path.join(framesDir, entry.name);
-          const sessionUri = `aglit-ai://session/agents/${agent}/sessions/${session}/live-streams/${streamId}/frames/${entry.name}`;
+          const sessionUri = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/live-streams/${streamId}/frames/${entry.name}`;
 
           // Get timestamp from metadata, fallback to file modification time
           let timestamp = timestampMetadata[String(index)];

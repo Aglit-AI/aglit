@@ -19,9 +19,9 @@ import {
   Tablet,
 } from 'lucide-react';
 
-import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { Dialog } from '../../components/Dialog';
+import { DocsExamples } from '../../components/docs/DocsExamples';
 import {
   ActionConfig,
   BaseListItem,
@@ -334,24 +334,14 @@ export function SecuritySessionsPage() {
 
   const sessionsApiBaseUrl = useMemo(() => `http://localhost:${serverPortHint}`, [serverPortHint]);
 
-  const listSessionsCurl = useMemo(
-    () => `curl -X GET ${sessionsApiBaseUrl}/system/security/remote-sessions`,
-    [sessionsApiBaseUrl]
-  );
-
-  const streamSessionsCurl = useMemo(
-    () => `curl -N ${sessionsApiBaseUrl}/system/security/remote-sessions/stream`,
-    [sessionsApiBaseUrl]
-  );
-
-  const revokeSessionCurl = useMemo(
-    () => `curl -X DELETE ${sessionsApiBaseUrl}/system/security/remote-sessions/SESSION_ID`,
-    [sessionsApiBaseUrl]
-  );
-
-  const cancelChallengeCurl = useMemo(
-    () => `curl -X DELETE ${sessionsApiBaseUrl}/system/security/remote-challenges/CHALLENGE_ID`,
-    [sessionsApiBaseUrl]
+  const securityOperationIds = useMemo(
+    () => ({
+      list: ['getRemoteSessions'],
+      stream: ['streamRemoteSessions'],
+      revoke: ['revokeRemoteSession'],
+      cancel: ['cancelRemoteChallenge'],
+    }),
+    []
   );
 
   const applySummary = useCallback((summary: RemoteSessionSummary) => {
@@ -824,7 +814,11 @@ export function SecuritySessionsPage() {
                   <p>
                     Fetch a snapshot of all authenticated devices and pending two-factor challenges.
                   </p>
-                  <CopyableCodeSnippet code={listSessionsCurl} language="bash" />
+                  <DocsExamples
+                    baseUrl={sessionsApiBaseUrl}
+                    operationIds={securityOperationIds.list}
+                    exampleGroup="api"
+                  />
                   <p className="text-xs text-slate-400">
                     Returns <code className="text-sky-200">sessions</code> array and{' '}
                     <code className="text-sky-200">challenges</code> array. Each session includes
@@ -834,7 +828,11 @@ export function SecuritySessionsPage() {
                 <section className="space-y-2">
                   <h3 className="text-base font-semibold text-sky-200">Stream session updates</h3>
                   <p>Subscribe to real-time session changes via Server-Sent Events.</p>
-                  <CopyableCodeSnippet code={streamSessionsCurl} language="bash" />
+                  <DocsExamples
+                    baseUrl={sessionsApiBaseUrl}
+                    operationIds={securityOperationIds.stream}
+                    exampleGroup="api"
+                  />
                   <p className="text-xs text-slate-400">
                     Events include <code className="text-sky-200">session_created</code>,{' '}
                     <code className="text-sky-200">session_updated</code>, and{' '}
@@ -848,7 +846,11 @@ export function SecuritySessionsPage() {
                     Replace <code className="text-sky-200">SESSION_ID</code> with the target
                     session.
                   </p>
-                  <CopyableCodeSnippet code={revokeSessionCurl} language="bash" />
+                  <DocsExamples
+                    baseUrl={sessionsApiBaseUrl}
+                    operationIds={securityOperationIds.revoke}
+                    exampleGroup="api"
+                  />
                   <p className="text-xs text-slate-400">
                     Returns <code className="text-sky-200">204 No Content</code> on success. The
                     device will need to re-authenticate to regain access.
@@ -860,7 +862,11 @@ export function SecuritySessionsPage() {
                     Reject a pending two-factor authentication request. Replace{' '}
                     <code className="text-sky-200">CHALLENGE_ID</code> with the target challenge.
                   </p>
-                  <CopyableCodeSnippet code={cancelChallengeCurl} language="bash" />
+                  <DocsExamples
+                    baseUrl={sessionsApiBaseUrl}
+                    operationIds={securityOperationIds.cancel}
+                    exampleGroup="api"
+                  />
                   <p className="text-xs text-slate-400">
                     Use this to block suspicious authentication attempts before they complete.
                   </p>

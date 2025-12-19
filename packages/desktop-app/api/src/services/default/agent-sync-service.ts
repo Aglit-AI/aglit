@@ -28,6 +28,7 @@ import {
 } from '@aglit-ai/published-agents';
 
 import { AgentManagementService } from '../agent/agent-management-service';
+import { readAgentMemories } from '../agent/agent-memory-storage';
 import { BrowserProfileService } from '../profile/browser-profile-service';
 import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import { TerminalProfileService } from '../profile/terminal-profile-service';
@@ -62,7 +63,9 @@ function normalizeAgentStoreUrl(url: string): string {
       // Convert to the canonical store API URL (env-configured)
       const storeBase = getAgentStoreBaseUrl();
       const normalizedUrl = `${storeBase}/agents/${agentId}`;
-      console.log(`[AgentSync] Normalized URL: ${url} -> ${normalizedUrl}`);
+      if (url !== normalizedUrl) {
+        console.log(`[AgentSync] Normalized URL: ${url} -> ${normalizedUrl}`);
+      }
       return normalizedUrl;
     }
   } catch {
@@ -214,17 +217,31 @@ export class AgentSyncService {
       }
     }
 
+    // Read agent memories
+    const memories = await readAgentMemories(agent.id);
+
+    // Extract provider/model from providerSettings
+    const provider = agent.providerSettings?.chatProvider;
+    const model = agent.providerSettings?.chatModel;
+    const visionProvider = agent.providerSettings?.visionProvider;
+    const visionModel = agent.providerSettings?.visionModel;
+
     return {
       agentId: agent.id,
       name: agent.name ?? agent.id,
       shortDescription: agent.shortDescription,
       systemPrompt: agent.systemPrompt,
+      provider,
+      model,
+      visionProvider,
+      visionModel,
       toolIds: agent.toolIds ?? [],
       examplePhrases:
         agent.examplePhrases?.map(phrase =>
           typeof phrase === 'string' ? { phrase } : { phrase: phrase.phrase }
         ) ?? [],
       categories: agent.categories ?? [],
+      memories: memories ?? undefined,
       securityConfig: agent.securityConfig
         ? {
             browserProfileId: agent.securityConfig.browserProfileId,
@@ -701,9 +718,18 @@ export class AgentSyncService {
     const archive = await this.createAgentArchive(agentId);
     const fetch = await this.fetchPromise;
 
+    const uploadUrl = this.buildAgentArchiveUrl(userId, agentId);
+    console.log('📤 [AgentSync] Uploading agent archive', {
+      agentId,
+      userId,
+      uploadUrl,
+      hasAccessToken: !!accessToken,
+      accessTokenPrefix: accessToken?.slice(0, 20),
+    });
+
     // Upload the archive ZIP
     const uploadBody = new Uint8Array(archive.buffer);
-    const archiveResponse = await fetch(this.buildAgentArchiveUrl(userId, agentId), {
+    const archiveResponse = await fetch(uploadUrl, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/zip',
@@ -722,6 +748,13 @@ export class AgentSyncService {
     }
 
     if (!archiveResponse.ok) {
+      console.error('❌ [AgentSync] Upload failed', {
+        status: archiveResponse.status,
+        statusText: archiveResponse.statusText,
+        uploadUrl,
+        userId,
+        response: archivePayload,
+      });
       const message =
         archivePayload?.message || archivePayload?.error || `Failed to publish agent ${agentId}`;
       throw new Error(message);

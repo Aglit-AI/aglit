@@ -30,14 +30,21 @@ const URL_FALLBACK_BASE = 'http://aglit.local';
 
 /**
  * Check if a URL needs secure fetching (is a remote session asset URL).
+ * Only returns true when we're in a remote session context that requires signing.
  */
 function urlNeedsSecureFetch(url: string): boolean {
   if (!url) return false;
 
-  // Check if this is a session asset or API URL that needs signing
-  return (
-    url.includes('/session-assets/') || url.includes('/remote-access/') || url.includes('/api/')
-  );
+  // Check if this is a session asset or API URL that might need signing
+  const isSecurePath =
+    url.includes('/session-assets/') || url.includes('/remote-access/') || url.includes('/api/');
+
+  if (!isSecurePath) return false;
+
+  // Only require secure fetch if we have a remote session ID (indicating remote access mode)
+  // For local dev, we can load images directly without fetch/convert overhead
+  const sessionId = getRemoteSessionId();
+  return sessionId !== null;
 }
 
 /**

@@ -12,6 +12,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
+import {
+  isSessionAssetUri,
+  SESSION_ASSET_SCHEME,
+  stripSessionAssetScheme,
+} from '../../../../../config/app-scheme';
 import { BoundingBox, ImageAnnotator } from '../../../../../utils/image-annotator';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
@@ -332,8 +337,8 @@ export class FileAnnotateTool {
 
       const imageAnnotationRequests = this.collectImageAnnotations(annotateArgs);
       const textSpanRequests: TextSpanArgs[] = Array.isArray(annotateArgs.textSpans)
-        ? (annotateArgs.textSpans.filter(
-            (span): span is TextSpanArgs => Boolean(span && typeof span === 'object')
+        ? (annotateArgs.textSpans.filter((span): span is TextSpanArgs =>
+            Boolean(span && typeof span === 'object')
           ) as TextSpanArgs[])
         : [];
 
@@ -421,7 +426,13 @@ export class FileAnnotateTool {
         ? `Highlighted ${summaryParts.join(' and ')} on ${originalFileName}. The annotation is now available in the live streams panel.`
         : `Highlighted evidence on asset ${originalFileName}.`;
 
-      const resultContent: Array<{ type: string; text?: string; data?: string; mimeType?: string; url?: string }> = [
+      const resultContent: Array<{
+        type: string;
+        text?: string;
+        data?: string;
+        mimeType?: string;
+        url?: string;
+      }> = [
         {
           type: 'text',
           text: summaryText,
@@ -541,8 +552,9 @@ export class FileAnnotateTool {
 
     const stripPrefix = (value: string): string => {
       let working = value;
-      if (working.startsWith('session-assets://')) {
-        working = working.substring('session-assets://'.length);
+      // Handle session asset URI scheme (e.g., aglit-ai://session/ or aglit-ai-dev://session/)
+      if (isSessionAssetUri(working)) {
+        working = stripSessionAssetScheme(working);
       }
       if (working.startsWith('/')) {
         working = working.replace(/^\/+/, '');
@@ -564,7 +576,7 @@ export class FileAnnotateTool {
 
     if (!agentId || !sessionId || segments.length === 0) {
       throw new Error(
-        'assetPath must include agent ID, session ID, and asset file path (e.g., session-assets://agent/session/file.png)'
+        `assetPath must include agent ID, session ID, and asset file path (e.g., ${SESSION_ASSET_SCHEME}agents/agent/sessions/session/file.png)`
       );
     }
 
@@ -773,7 +785,10 @@ export class FileAnnotateTool {
     const startChar = this.normalizeCharIndex(span.startChar);
     const endChar = this.normalizeCharIndex(span.endChar);
 
-    if ((startChar !== undefined && endChar === undefined) || (endChar !== undefined && startChar === undefined)) {
+    if (
+      (startChar !== undefined && endChar === undefined) ||
+      (endChar !== undefined && startChar === undefined)
+    ) {
       throw new Error(
         `textSpans[${index}] must include both startChar and endChar when providing character offsets.`
       );
@@ -889,10 +904,7 @@ export class FileAnnotateTool {
       typeof span.endChar === 'number';
 
     if (hasLineRelativeOffsets) {
-      const startLine = Math.max(
-        1,
-        Math.min(span.startLine as number, totalLines)
-      );
+      const startLine = Math.max(1, Math.min(span.startLine as number, totalLines));
       const endLine = Math.max(
         startLine,
         Math.min((span.endLine ?? span.startLine ?? startLine) as number, totalLines)
@@ -902,10 +914,7 @@ export class FileAnnotateTool {
       const endLineIndex = endLine - 1;
       const startLineText = lines[startLineIndex] ?? '';
       const endLineText = lines[endLineIndex] ?? '';
-      const startChar = Math.max(
-        0,
-        Math.min(span.startChar as number, startLineText.length)
-      );
+      const startChar = Math.max(0, Math.min(span.startChar as number, startLineText.length));
       const endChar = Math.max(0, Math.min(span.endChar as number, endLineText.length));
       const absoluteStart = (lineStartOffsets[startLineIndex] ?? 0) + startChar;
       const absoluteEnd = (lineStartOffsets[endLineIndex] ?? content.length) + endChar;
@@ -952,10 +961,7 @@ export class FileAnnotateTool {
     }
 
     if (typeof span.startLine === 'number' || typeof span.endLine === 'number') {
-      const startLine = Math.max(
-        1,
-        Math.min(span.startLine ?? span.endLine ?? 1, totalLines)
-      );
+      const startLine = Math.max(1, Math.min(span.startLine ?? span.endLine ?? 1, totalLines));
       const endLine = Math.max(
         startLine,
         Math.min(span.endLine ?? span.startLine ?? startLine, totalLines)

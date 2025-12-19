@@ -408,8 +408,10 @@ export class UserOAuthRouter {
         redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
       };
 
+      const workerUrl = `${getManagementApiBase()}/users/create-with-oauth`;
       console.log('📤 [UserOAuth] Sending to Cloudflare Worker:', {
-        url: `${getManagementApiBase()}/users/create-with-oauth`,
+        url: workerUrl,
+        managementApiBase: getManagementApiBase(),
         payload: {
           hasAuthCode: !!requestPayload.authorizationCode,
           authCodeLength: requestPayload.authorizationCode?.length,
@@ -420,7 +422,7 @@ export class UserOAuthRouter {
 
       try {
         // Call Cloudflare Worker with authorization code - it will handle token exchange
-        const workerResponse = await fetch(`${getManagementApiBase()}/users/create-with-oauth`, {
+        const workerResponse = await fetch(workerUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -507,10 +509,18 @@ export class UserOAuthRouter {
         // Clean up OAuth session
         UserOAuthRouter.sessions.delete(state as string);
       } catch (error) {
-        console.error('❌ [UserOAuth] OAuth callback error:', error);
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        const errorStack = error instanceof Error ? error.stack : undefined;
+        console.error('❌ [UserOAuth] OAuth callback error:', {
+          message: errorMessage,
+          stack: errorStack,
+          redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
+          serverPort: process.env.SERVER_PORT,
+        });
         return res.status(500).json({
           error: 'Authentication failed',
           message: 'Failed to complete OAuth authentication',
+          details: errorMessage,
         });
       }
 

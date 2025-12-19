@@ -32,6 +32,14 @@ export class UserInformationService {
    * @deprecated This ID should not be exposed publicly. Use generatePublicUserId() for public identifiers.
    */
   private generateInternalId(provider: OAuthProvider, externalId: string): string {
+    // Safeguard: if externalId already has the provider prefix, don't add it again
+    const providerPrefix = `${provider}_`;
+    if (externalId.startsWith(providerPrefix)) {
+      console.warn(
+        `⚠️ [UserService] ExternalId already has provider prefix, stripping it: ${externalId}`
+      );
+      return externalId;
+    }
     return `${provider}_${externalId}`;
   }
 

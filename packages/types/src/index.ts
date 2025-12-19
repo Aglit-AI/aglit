@@ -33,6 +33,12 @@ export * from './generated/api-types';
 export * from './generated/tool-builder-input';
 export * from './generated/tool-ids';
 export * from './generated/tool-schemas';
+export * from './generated/docs-examples';
+export * from './docs/docs-examples';
+
+// Type alias for all valid API paths (used in typed-handler.ts)
+import type { paths } from './generated/api-types';
+export type ApiPaths = keyof paths;
 
 // Task types
 export * from './task-types';
@@ -135,6 +141,7 @@ export * from './defaults/container-profiles';
 export * from './defaults/desktop-app-profiles';
 export * from './defaults/terminal-profiles';
 export * from './defaults/strings';
+export * from './docs/docs-examples';
 export * from './root-agent-contexts';
 export * from './example-phrase-filterer';
 

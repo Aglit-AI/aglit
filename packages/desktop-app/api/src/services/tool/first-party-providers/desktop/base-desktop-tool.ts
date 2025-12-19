@@ -1,4 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
+
+import { isSessionAssetUri, stripSessionAssetScheme } from '../../../../config/app-scheme';
 import { BaseTool } from '../base-tool';
 import { DesktopTool } from './types';
 import { ERROR_MESSAGES } from './constants';
@@ -138,10 +140,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       if (!metadata) {
         return null;
       }
-      if (
-        (!metadata.imageWidth || !metadata.imageHeight) &&
-        metadata.screenshotPath
-      ) {
+      if ((!metadata.imageWidth || !metadata.imageHeight) && metadata.screenshotPath) {
         const dimensions = await this.getImageDimensions(metadata.screenshotPath);
         if (dimensions) {
           metadata.imageWidth = dimensions.width;
@@ -1196,39 +1195,38 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   }
 
   /**
-   * Resolve a session asset URI (aglit-ai://session/, aglit-session://, or /session-assets/) to local file path
+   * Resolve a session asset URI (e.g., aglit-ai://session/ or aglit-ai-dev://session/) to local file path
    */
   protected resolveLocalPathFromUri(uri: string | null | undefined): string | undefined {
     if (!uri || typeof uri !== 'string') {
       return undefined;
     }
 
-    let relativePath: string | undefined;
-
-    // Handle both new (aglit-ai://session/) and legacy (aglit-session://) schemes
-    if (uri.startsWith('aglit-ai://session/')) {
-      relativePath = uri.replace('aglit-ai://session/', '');
-    } else if (uri.startsWith('aglit-session://')) {
-      relativePath = uri.replace('aglit-session://', '');
-    } else if (uri.startsWith('/session-assets/')) {
-      relativePath = uri.replace('/session-assets/', '');
-    } else {
+    // Only handle session asset URI scheme (e.g., aglit-ai://session/ or aglit-ai-dev://session/)
+    if (!isSessionAssetUri(uri)) {
       return undefined;
     }
 
+    const relativePath = stripSessionAssetScheme(uri);
     if (!relativePath) {
       return undefined;
     }
 
     // Decode URI components and build path
     const segments = relativePath.split('/').map(s => decodeURIComponent(s));
-    if (segments.length < 3) {
+    if (segments.length < 4) {
       return undefined;
     }
 
-    // Path format: agentId/sessionId/...rest
-    const [agentId, sessionId, ...rest] = segments;
-    if (!agentId || !sessionId || rest.length === 0) {
+    // Path format: agents/{agentId}/sessions/{sessionId}/...rest
+    const [scope, agentId, sessionsLabel, sessionId, ...rest] = segments;
+    if (
+      scope !== 'agents' ||
+      sessionsLabel !== 'sessions' ||
+      !agentId ||
+      !sessionId ||
+      rest.length === 0
+    ) {
       return undefined;
     }
 

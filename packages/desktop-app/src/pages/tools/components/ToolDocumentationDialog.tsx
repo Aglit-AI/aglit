@@ -1,21 +1,20 @@
-import { CopyableCodeSnippet } from '@/components/CopyableCodeSnippet';
 import { Dialog } from '@/components/Dialog';
+import { DocsExamples } from '@/components/docs/DocsExamples';
 import api from '@/hooks/api';
-import {
-  SHELL_TOOL_OUTPUT_PATTERNS,
-  BROWSER_TOOL_OUTPUT_PATTERNS,
-  DESKTOP_APP_TOOL_OUTPUT_PATTERNS,
-  FILE_TOOL_OUTPUT_PATTERNS,
-  TERMINAL_TOOL_OUTPUT_PATTERNS,
-  APP_TOOL_OUTPUT_PATTERNS,
-  SYSTEM_TOOL_OUTPUT_PATTERNS,
-  CODE_DEBUGGER_TOOL_OUTPUT_PATTERNS,
-} from '@aglit-ai/types/generated/tool-builder-input';
-import { getToolSchema } from '@aglit-ai/types/generated/tool-schemas';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { ChevronDown, ChevronRight, Play, Sparkles } from 'lucide-react';
+import {
+  APP_TOOL_OUTPUT_PATTERNS,
+  BROWSER_TOOL_OUTPUT_PATTERNS,
+  DESKTOP_APP_TOOL_OUTPUT_PATTERNS,
+  FILE_TOOL_OUTPUT_PATTERNS,
+  SHELL_TOOL_OUTPUT_PATTERNS,
+  SYSTEM_TOOL_OUTPUT_PATTERNS,
+  TERMINAL_TOOL_OUTPUT_PATTERNS,
+} from '@aglit-ai/types/generated/tool-builder-input';
+import { getToolSchema } from '@aglit-ai/types/generated/tool-schemas';
+import { ChevronDown, ChevronRight, Sparkles } from 'lucide-react';
 
 import { ToolListItem } from '../types';
 
@@ -24,8 +23,6 @@ export type ToolDocumentationSection = 'shell-tools' | 'mcp-tools';
 type DocTabId =
   | 'overview'
   | 'browser'
-  | 'browser-debugger'
-  | 'code-debugger'
   | 'terminal'
   | 'app'
   | 'desktop'
@@ -36,8 +33,6 @@ type DocTabId =
 const DOC_TABS: Array<{ id: DocTabId; label: string; devOnly?: boolean }> = [
   { id: 'overview', label: 'Overview' },
   { id: 'browser', label: 'Browser API' },
-  { id: 'browser-debugger', label: 'Browser Debugger' },
-  { id: 'code-debugger', label: 'Code Debugger' },
   { id: 'terminal', label: 'Terminal API' },
   { id: 'app', label: 'App API' },
   { id: 'desktop', label: 'Desktop API' },
@@ -48,8 +43,6 @@ const DOC_TABS: Array<{ id: DocTabId; label: string; devOnly?: boolean }> = [
 
 // Provider categories for categorizing tools
 const BROWSER_PROVIDERS = new Set(['browser']);
-const BROWSER_DEBUGGER_PROVIDERS = new Set(['browser-debugger']);
-const CODE_DEBUGGER_PROVIDERS = new Set(['code-debugger', 'js-debug']);
 const TERMINAL_PROVIDERS = new Set(['terminal', 'shell']);
 const APP_PROVIDERS = new Set(['app', 'apple', 'google']);
 const DESKTOP_PROVIDERS = new Set(['desktop']);
@@ -77,8 +70,14 @@ interface ToolDocumentationDialogProps {
 }
 
 interface ExtendedToolInfo extends ToolListItem {
-  category: 'browser' | 'browser-debugger' | 'code-debugger' | 'terminal' | 'app' | 'desktop' | 'file' | 'mcp' | 'system' | 'other';
+  category: 'browser' | 'terminal' | 'app' | 'desktop' | 'file' | 'mcp' | 'system' | 'other';
 }
+
+const isDebuggerTool = (tool: ToolListItem) => {
+  const toolId = (tool.id ?? '').toLowerCase();
+  const toolName = (tool.name ?? tool.displayName ?? '').toLowerCase();
+  return toolId.includes('debugger') || toolName.includes('debugger');
+};
 
 // Extract first-party provider key from tool ID (e.g., p1_browser_navigate -> browser)
 function getFirstPartyProviderKey(tool: ToolListItem): string | null {
@@ -122,8 +121,6 @@ function getToolCategory(tool: ToolListItem): ExtendedToolInfo['category'] {
 
   // Check first-party provider key first (most reliable)
   if (providerKey) {
-    if (BROWSER_DEBUGGER_PROVIDERS.has(providerKey)) return 'browser-debugger';
-    if (CODE_DEBUGGER_PROVIDERS.has(providerKey)) return 'code-debugger';
     if (BROWSER_PROVIDERS.has(providerKey)) return 'browser';
     if (TERMINAL_PROVIDERS.has(providerKey)) return 'terminal';
     if (DESKTOP_PROVIDERS.has(providerKey)) return 'desktop';
@@ -182,91 +179,6 @@ function getToolCategory(tool: ToolListItem): ExtendedToolInfo['category'] {
   return 'other';
 }
 
-// Generate example arguments for a tool
-function generateToolArgs(tool: ToolListItem): Record<string, any> {
-  const args: Record<string, any> = {};
-
-  // Always include the tool reason param
-  args.x_aglit_ai_tool_reason = `Testing ${tool.name || tool.id}`;
-
-  // Generate example arguments from input schema
-  if (tool.inputSchema?.properties) {
-    const props = tool.inputSchema.properties;
-    const required = new Set(tool.inputSchema.required || []);
-
-    for (const [key, schema] of Object.entries(props) as [string, any][]) {
-      // Skip internal/meta fields (but we already added x_aglit_ai_tool_reason above)
-      if (key.startsWith('_')) continue;
-      if (key === 'x_aglit_ai_tool_reason') continue;
-
-      // Use example if provided, otherwise generate based on type
-      if (schema.example !== undefined) {
-        args[key] = schema.example;
-      } else if (schema.default !== undefined) {
-        args[key] = schema.default;
-      } else if (required.has(key)) {
-        // Generate placeholder for required fields
-        switch (schema.type) {
-          case 'string':
-            if (key.toLowerCase().includes('url')) {
-              args[key] = 'https://example.com';
-            } else if (key.toLowerCase().includes('path')) {
-              args[key] = '/path/to/file';
-            } else if (key.toLowerCase().includes('selector')) {
-              args[key] = 'button.submit';
-            } else if (key.toLowerCase().includes('code') || key.toLowerCase().includes('script')) {
-              args[key] = 'console.log("Hello, World!")';
-            } else if (key.toLowerCase().includes('text') || key.toLowerCase().includes('content')) {
-              args[key] = 'Example text content';
-            } else {
-              args[key] = `<${key}>`;
-            }
-            break;
-          case 'number':
-          case 'integer':
-            args[key] = schema.minimum ?? 0;
-            break;
-          case 'boolean':
-            args[key] = false;
-            break;
-          case 'array':
-            args[key] = [];
-            break;
-          case 'object':
-            args[key] = {};
-            break;
-        }
-      }
-    }
-  }
-
-  return args;
-}
-
-// Generate example curl for a tool
-function generateToolExample(tool: ToolListItem, baseUrl: string): string {
-  const args = generateToolArgs(tool);
-
-  const payload = {
-    jsonrpc: '2.0',
-    id: 'example',
-    params: {
-      name: tool.id,
-      arguments: args,
-    },
-    context: {
-      sessionId: 'my-session',
-      agentId: 'root-agent',
-    },
-  };
-
-  return [
-    `curl -X POST ${baseUrl}/agents/root-agent/tools/execute \\`,
-    "  -H 'Content-Type: application/json' \\",
-    `  -d '${JSON.stringify(payload, null, 2).replace(/'/g, "'\\''")}'`,
-  ].join('\n');
-}
-
 // Format JSON schema for display
 function formatSchema(schema: any): string {
   if (!schema) return 'No schema defined';
@@ -276,8 +188,6 @@ function formatSchema(schema: any): string {
 // Tool card component with expandable details
 function ToolCard({ tool, baseUrl }: { tool: ToolListItem; baseUrl: string }) {
   const [expanded, setExpanded] = useState(false);
-  const [executing, setExecuting] = useState(false);
-  const [executeResult, setExecuteResult] = useState<{ success: boolean; data: any } | null>(null);
 
   // Get schema from generated map if tool doesn't have one
   const generatedSchema = useMemo(() => getToolSchema(tool.id), [tool.id]);
@@ -287,29 +197,11 @@ function ToolCard({ tool, baseUrl }: { tool: ToolListItem; baseUrl: string }) {
   // Get display name - prefer generated schema displayName, then tool.name, fallback to id
   const displayName = generatedSchema?.displayName || tool.name || tool.id;
 
-  const exampleCurl = useMemo(() => generateToolExample(tool, baseUrl), [tool, baseUrl]);
   const inputSchemaStr = useMemo(() => formatSchema(effectiveInputSchema), [effectiveInputSchema]);
-  const outputSchemaStr = useMemo(() => formatSchema(effectiveOutputSchema), [effectiveOutputSchema]);
-
-  const handleExecute = useCallback(async () => {
-    setExecuting(true);
-    setExecuteResult(null);
-    try {
-      const args = generateToolArgs(tool);
-      const result = await api.executeAgentTool('root-agent', {
-        params: { name: tool.id, arguments: args },
-        reason: `Testing ${displayName} from docs`,
-      });
-      setExecuteResult({ success: true, data: result });
-    } catch (error: any) {
-      setExecuteResult({
-        success: false,
-        data: error?.message || error?.toString() || 'Unknown error',
-      });
-    } finally {
-      setExecuting(false);
-    }
-  }, [tool, displayName]);
+  const outputSchemaStr = useMemo(
+    () => formatSchema(effectiveOutputSchema),
+    [effectiveOutputSchema]
+  );
 
   return (
     <div className="rounded-xl border border-slate-700/60 bg-slate-900/40 overflow-hidden">
@@ -369,53 +261,13 @@ function ToolCard({ tool, baseUrl }: { tool: ToolListItem; baseUrl: string }) {
             </div>
           )}
 
-          {/* Example */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wide">
-                Example
-              </h4>
-              <button
-                type="button"
-                onClick={handleExecute}
-                disabled={executing}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md bg-sky-600/80 text-white hover:bg-sky-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              >
-                {executing ? (
-                  <>
-                    <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    Running...
-                  </>
-                ) : (
-                  <>
-                    <Play size={12} />
-                    Execute
-                  </>
-                )}
-              </button>
-            </div>
-            <CopyableCodeSnippet code={exampleCurl} language="bash" />
-          </div>
-
-          {/* Execution Result */}
-          {executeResult && (
-            <div>
-              <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-2">
-                Result {executeResult.success ? '✓' : '✗'}
-              </h4>
-              <div
-                className={`rounded-lg p-3 overflow-x-auto ${
-                  executeResult.success ? 'bg-emerald-950/40 border border-emerald-700/40' : 'bg-red-950/40 border border-red-700/40'
-                }`}
-              >
-                <pre className="text-xs text-slate-300 font-mono whitespace-pre-wrap">
-                  {typeof executeResult.data === 'string'
-                    ? executeResult.data
-                    : JSON.stringify(executeResult.data, null, 2)}
-                </pre>
-              </div>
-            </div>
-          )}
+          <DocsExamples
+            baseUrl={baseUrl}
+            operationIds={['executeTool']}
+            exampleIds={['executeTool:toolInvocationTemplate']}
+            exampleGroup="tools"
+            contextOverrides={{ toolName: tool.id }}
+          />
         </div>
       )}
     </div>
@@ -446,7 +298,10 @@ function OutputSchemaPatterns({ patterns }: { patterns: OutputPattern }) {
       )}
       <div className="space-y-4">
         {patterns.examples.map((example: any, idx: number) => (
-          <div key={idx} className="rounded-lg border border-slate-700/40 bg-slate-900/40 overflow-hidden">
+          <div
+            key={idx}
+            className="rounded-lg border border-slate-700/40 bg-slate-900/40 overflow-hidden"
+          >
             <div className="px-3 py-2 bg-slate-800/40 border-b border-slate-700/40">
               <span className="text-xs font-medium text-sky-100">{example.name}</span>
             </div>
@@ -517,8 +372,6 @@ export function ToolDocumentationDialog({
   // Categorize tools
   const categorizedTools = useMemo(() => {
     const browser: ToolListItem[] = [];
-    const browserDebugger: ToolListItem[] = [];
-    const codeDebugger: ToolListItem[] = [];
     const terminal: ToolListItem[] = [];
     const app: ToolListItem[] = [];
     const desktop: ToolListItem[] = [];
@@ -526,17 +379,11 @@ export function ToolDocumentationDialog({
     const system: ToolListItem[] = [];
     const other: ToolListItem[] = [];
 
-    for (const tool of tools) {
+    for (const tool of tools.filter(entry => !isDebuggerTool(entry))) {
       const category = getToolCategory(tool);
       switch (category) {
         case 'browser':
           browser.push(tool);
-          break;
-        case 'browser-debugger':
-          browserDebugger.push(tool);
-          break;
-        case 'code-debugger':
-          codeDebugger.push(tool);
           break;
         case 'terminal':
           terminal.push(tool);
@@ -560,25 +407,25 @@ export function ToolDocumentationDialog({
       }
     }
 
-    return { browser, browserDebugger, codeDebugger, terminal, app, desktop, file, system, other };
+    return { browser, terminal, app, desktop, file, system, other };
   }, [tools]);
 
   // Update tab counts (filter out dev-only tabs in production)
   const isDevMode = import.meta.env.DEV;
   const tabsWithCounts = useMemo(() => {
-    return DOC_TABS.filter(tab => !tab.devOnly || isDevMode).map(tab => {
-      let count = 0;
-      if (tab.id === 'browser') count = categorizedTools.browser.length;
-      else if (tab.id === 'browser-debugger') count = categorizedTools.browserDebugger.length;
-      else if (tab.id === 'code-debugger') count = categorizedTools.codeDebugger.length;
-      else if (tab.id === 'terminal') count = categorizedTools.terminal.length;
-      else if (tab.id === 'app') count = categorizedTools.app.length;
-      else if (tab.id === 'desktop') count = categorizedTools.desktop.length;
-      else if (tab.id === 'file') count = categorizedTools.file.length;
-      else if (tab.id === 'system') count = categorizedTools.system.length;
-      else if (tab.id === 'other') count = categorizedTools.other.length;
-      return { ...tab, count };
-    });
+    return DOC_TABS.filter(tab => !tab.devOnly || isDevMode)
+      .map(tab => {
+        let count = 0;
+        if (tab.id === 'browser') count = categorizedTools.browser.length;
+        else if (tab.id === 'terminal') count = categorizedTools.terminal.length;
+        else if (tab.id === 'app') count = categorizedTools.app.length;
+        else if (tab.id === 'desktop') count = categorizedTools.desktop.length;
+        else if (tab.id === 'file') count = categorizedTools.file.length;
+        else if (tab.id === 'system') count = categorizedTools.system.length;
+        else if (tab.id === 'other') count = categorizedTools.other.length;
+        return { ...tab, count };
+      })
+      .filter(tab => tab.id !== 'other' || tab.count > 0);
   }, [categorizedTools, isDevMode]);
 
   useEffect(() => {
@@ -591,8 +438,6 @@ export function ToolDocumentationDialog({
       const tabMap: Record<string, DocTabId> = {
         'shell-tools': 'terminal',
         browser: 'browser',
-        'browser-debugger': 'browser-debugger',
-        'code-debugger': 'code-debugger',
         terminal: 'terminal',
         app: 'app',
         desktop: 'desktop',
@@ -612,30 +457,12 @@ export function ToolDocumentationDialog({
     setActiveTab(tabId);
   }, []);
 
-  const listToolsCurl = useMemo(() => `curl -X GET ${toolApiBaseUrl}/user/tools`, [toolApiBaseUrl]);
-
-  const invokeToolCurl = useMemo(
-    () =>
-      [
-        `curl -X POST ${toolApiBaseUrl}/agents/root-agent/tools/execute \\`,
-        "  -H 'Content-Type: application/json' \\",
-        "  -d '{",
-        '    "jsonrpc": "2.0",',
-        '    "id": "tool-invocation",',
-        '    "params": {',
-        '      "name": "TOOL_NAME",',
-        '      "arguments": {',
-        '        "x_aglit_ai_tool_reason": "Brief explanation of why this tool is being called",',
-        '        ...other arguments',
-        '      }',
-        '    },',
-        '    "context": {',
-        '      "sessionId": "my-session",',
-        '      "agentId": "root-agent"',
-        '    }',
-        "  }'",
-      ].join('\n'),
-    [toolApiBaseUrl]
+  const toolOperationIds = useMemo(
+    () => ({
+      list: ['listTools'],
+      invoke: ['executeTool'],
+    }),
+    []
   );
 
   const renderToolList = (toolList: ToolListItem[], emptyMessage: string) => {
@@ -774,7 +601,11 @@ export function ToolDocumentationDialog({
             <section>
               <h3 className="text-base font-semibold text-sky-200 mb-2">List all tools</h3>
               <p className="mb-2">Fetch all available tools via the REST API:</p>
-              <CopyableCodeSnippet code={listToolsCurl} language="bash" />
+              <DocsExamples
+                baseUrl={toolApiBaseUrl}
+                operationIds={toolOperationIds.list}
+                exampleGroup="tools"
+              />
             </section>
             <section>
               <h3 className="text-base font-semibold text-sky-200 mb-2">Invoking tools</h3>
@@ -782,7 +613,12 @@ export function ToolDocumentationDialog({
                 All tools (built-in, custom, and MCP) are invoked through the same JSON-RPC
                 endpoint:
               </p>
-              <CopyableCodeSnippet code={invokeToolCurl} language="bash" />
+              <DocsExamples
+                baseUrl={toolApiBaseUrl}
+                operationIds={toolOperationIds.invoke}
+                exampleIds={['executeTool:shellTool']}
+                exampleGroup="tools"
+              />
               <p className="mt-2 text-xs text-slate-400">
                 Replace <code className="text-sky-200">TOOL_NAME</code> with the tool ID and provide
                 the appropriate arguments for that tool.
@@ -801,33 +637,6 @@ export function ToolDocumentationDialog({
               </p>
               {renderToolList(categorizedTools.browser, 'No browser tools available')}
               <OutputSchemaPatterns patterns={BROWSER_TOOL_OUTPUT_PATTERNS} />
-            </section>
-          </>
-        )}
-
-        {activeTab === 'browser-debugger' && (
-          <>
-            <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Browser Debugger APIs</h3>
-              <p className="mb-4 text-slate-400">
-                JavaScript debugging tools using Chrome DevTools Protocol. Set breakpoints, step
-                through code, inspect variables, and evaluate expressions in browser sessions.
-              </p>
-              {renderToolList(categorizedTools.browserDebugger, 'No browser debugger tools available')}
-            </section>
-          </>
-        )}
-
-        {activeTab === 'code-debugger' && (
-          <>
-            <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Code Debugger APIs</h3>
-              <p className="mb-4 text-slate-400">
-                Node.js debugging tools using V8 Inspector Protocol. Attach to running processes, set
-                breakpoints, step through code, inspect call stacks, and evaluate expressions.
-              </p>
-              {renderToolList(categorizedTools.codeDebugger, 'No code debugger tools available')}
-              <OutputSchemaPatterns patterns={CODE_DEBUGGER_TOOL_OUTPUT_PATTERNS} />
             </section>
           </>
         )}

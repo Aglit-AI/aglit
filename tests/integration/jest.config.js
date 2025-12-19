@@ -12,7 +12,7 @@ module.exports = {
   testMatch: ['<rootDir>/**/*.test.js', '<rootDir>/**/*.test.ts'],
   testPathIgnorePatterns: ['/node_modules/'],
   testTimeout: 120000,
-  maxWorkers: 1,
+  maxWorkers: process.env.CI ? 1 : '50%',
   forceExit: true,
   // Look for modules in both root and desktop-app node_modules
   modulePaths: [

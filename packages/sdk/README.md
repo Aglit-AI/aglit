@@ -2,6 +2,7 @@
 
 MIT-licensed SDK for building against the Aglit AI desktop API and tool runtime. It bundles runtime helpers plus the OpenAPI sources used for generating clients in other languages.
 
+- Requires the Aglit AI desktop app/API running locally (set `SERVER_PORT`/`PORT`/`AGLIT_DESKTOP_BASE_URL` as needed).
 - Type-safe `fetch` wrapper for the desktop API
 - JSON-RPC tool executor with a required `x_aglit_ai_tool_reason`
 - OpenAPI specs for Desktop + Tool Builder APIs
@@ -15,6 +16,39 @@ MIT-licensed SDK for building against the Aglit AI desktop API and tool runtime.
 pnpm add @aglit-ai/sdk
 # or: npm install @aglit-ai/sdk
 ```
+
+## Install generated SDKs (all languages)
+
+From the repo root, you can install any generated client locally:
+
+```bash
+# JavaScript (tools)
+npm install ./packages/sdk/javascript/generated/tools
+
+# Python (tools)
+pip install ./packages/sdk/python/generated/tools
+
+# Java (tools) - Gradle
+cd ./packages/sdk/java/generated/tools && ./gradlew publishToMavenLocal
+
+# Go (tools)
+cd ./packages/sdk/go/generated/tools && go mod tidy
+
+# Ruby (tools)
+cd ./packages/sdk/ruby/generated/tools && gem build openapi_client.gemspec && gem install ./openapi_client-1.0.0.gem
+
+# Rust (tools) - add to Cargo.toml
+# openapi = { path = "./packages/sdk/rust/generated/tools" }
+
+# Scala (tools) - sbt
+# add to build.sbt: lazy val openapi = project.in(file("packages/sdk/scala/generated/tools"))
+
+# C++ (tools) - CMake
+# cmake -S ./packages/sdk/cpp/generated/tools -B ./packages/sdk/cpp/generated/tools/build
+# cmake --build ./packages/sdk/cpp/generated/tools/build
+```
+
+Each generated client includes a README with language-specific install and usage steps.
 
 ## Quick start
 
@@ -95,6 +129,15 @@ await executeTool({
     context: { sessionId: 'sdk-shell', agentId: 'root-agent' },
   },
 });
+
+// Create a chat (root agent) with the REST client
+const chat = await desktop.POST('/chats', {
+  body: {
+    agentId: 'root-agent',
+    initialText: 'Say hello from the SDK',
+  },
+});
+console.log('chat id', chat.data?.chat?.id);
 
 await executeTool({
   baseUrl,

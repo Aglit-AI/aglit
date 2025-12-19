@@ -31,8 +31,19 @@ const ENV_PROD = path.join(ROOT_DIR, '.env.production');
 // Google Cloud Secret Manager config
 const GCP_PROJECT_ID = process.env.GCP_PROJECT_ID || 'peak-tide-473203-f4';
 
-// gcloud binary path (homebrew on macOS)
-const GCLOUD_BIN = '/opt/homebrew/share/google-cloud-sdk/bin/gcloud';
+// gcloud binary path (check multiple locations)
+function findGcloudBin() {
+  const locations = [
+    path.join(os.homedir(), 'google-cloud-sdk/bin/gcloud'),
+    '/opt/homebrew/share/google-cloud-sdk/bin/gcloud',
+    '/usr/local/google-cloud-sdk/bin/gcloud',
+  ];
+  for (const loc of locations) {
+    if (fs.existsSync(loc)) return loc;
+  }
+  return 'gcloud'; // fallback to PATH
+}
+const GCLOUD_BIN = findGcloudBin();
 const GCLOUD_ENV = { ...process.env, CLOUDSDK_PYTHON: '/opt/homebrew/opt/python@3.10/libexec/bin/python3' };
 const SECRET_NAME_DEV = 'aglit-env-development';
 const SECRET_NAME_PROD = 'aglit-env-production';

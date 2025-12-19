@@ -1,12 +1,24 @@
-import {
-  REMOTE_ACCESS_PUBLIC_API_PREFIX,
-  REMOTE_ACCESS_USER_API_PREFIX,
-} from '@aglit-ai/types';
+/**
+ * Session Asset URL utilities
+ *
+ * This module handles resolution of session asset URLs using the app scheme.
+ * Format: {scheme}://session/agents/{agentId}/sessions/{sessionId}/{path}
+ *
+ * The scheme is configurable via VITE_APP_SCHEME env var (defaults to aglit-ai).
+ * Use aglit-ai-dev in development to avoid conflicts with production app.
+ *
+ * This scheme is the single source of truth for session assets and works across:
+ * - Desktop app (resolves to localhost API)
+ * - Remote chat page (resolves to remote access API)
+ */
+
+import { REMOTE_ACCESS_PUBLIC_API_PREFIX, REMOTE_ACCESS_USER_API_PREFIX } from '@aglit-ai/types';
 
 import { API_CONFIG, ensureRemoteAgentContext, getApiUrl } from '../config/api';
 
-const SESSION_ASSET_SCHEME = 'aglit-ai://session/';
-const SHARED_ASSET_PREFIX = '~/.aglit-ai/';
+// App scheme from environment, defaults to aglit-ai
+export const APP_SCHEME = import.meta.env.VITE_APP_SCHEME || 'aglit-ai';
+export const SESSION_ASSET_SCHEME = `${APP_SCHEME}://session/`;
 
 const ensureLeadingSlash = (value: string) => (value.startsWith('/') ? value : `/${value}`);
 
@@ -31,7 +43,20 @@ const getRemoteChatAssetPrefix = (): string => {
   return '';
 };
 
-const buildFromSegments = (segments: string[]): string | undefined => {
+/**
+ * Parse session asset URI and convert to /session-assets/ path.
+ * Format: {scheme}://session/agents/{agentId}/sessions/{sessionId}/{path}
+ * Output: /session-assets/{agentId}/{sessionId}/{path}
+ */
+const parseSessionAssetUri = (uri: string): string | undefined => {
+  if (!uri.startsWith(SESSION_ASSET_SCHEME)) {
+    return undefined;
+  }
+
+  const relative = uri.slice(SESSION_ASSET_SCHEME.length);
+  const segments = relative.split('/').filter(Boolean);
+
+  // Expected: agents/{agentId}/sessions/{sessionId}/{...rest}
   if (segments.length < 4) {
     return undefined;
   }
@@ -51,6 +76,9 @@ const buildFromSegments = (segments: string[]): string | undefined => {
   return encodedRest ? `${basePath}/${encodedRest}` : basePath;
 };
 
+/**
+ * Normalize a candidate URL to a /session-assets/ path.
+ */
 const normalizeCandidate = (candidate: string): string => {
   // Handle already-prefixed remote access paths
   if (
@@ -64,7 +92,7 @@ const normalizeCandidate = (candidate: string): string => {
     return candidate;
   }
 
-  // Add remote chat prefix if needed
+  // Add remote chat prefix if needed for /session-assets/ paths
   if (candidate.startsWith('/session-assets/')) {
     if (isRemoteChatMode()) {
       const prefix = getRemoteChatAssetPrefix();
@@ -75,45 +103,27 @@ const normalizeCandidate = (candidate: string): string => {
     return candidate;
   }
 
+  // Parse session asset URI scheme (e.g., aglit-ai://session/ or aglit-ai-dev://session/)
   if (candidate.startsWith(SESSION_ASSET_SCHEME)) {
-    const relative = candidate.slice(SESSION_ASSET_SCHEME.length);
-    const segments = relative.split('/').filter(Boolean);
-    const built = buildFromSegments(segments);
-    return built ?? candidate;
-  }
-
-  // Legacy scheme support (aglit-session://)
-  if (candidate.startsWith('aglit-session://')) {
-    const relative = candidate.replace('aglit-session://', '');
-    const segments = relative.split('/').filter(Boolean);
-    const built = buildFromSegments(segments);
-    return built ?? candidate;
-  }
-
-  if (candidate.startsWith('session-assets://')) {
-    // Legacy scheme support
-    const relative = candidate.replace('session-assets://', '');
-    const segments = relative.split('/').filter(Boolean);
-    const built = buildFromSegments(segments);
-    return built ?? candidate;
-  }
-
-  if (candidate.startsWith(SHARED_ASSET_PREFIX) || candidate === '~/.aglit-ai') {
-    const relative = candidate === '~/.aglit-ai' ? '' : candidate.slice(SHARED_ASSET_PREFIX.length);
-    const segments = relative.split('/').filter(Boolean);
-    const built = buildFromSegments(segments);
-    return built ?? candidate;
+    const parsed = parseSessionAssetUri(candidate);
+    return parsed ?? candidate;
   }
 
   return candidate;
 };
 
+/**
+ * Build a session asset URL from a candidate path.
+ * Returns undefined if the candidate cannot be resolved to a valid session-assets URL.
+ */
 export function buildSessionAssetUrl(candidate: string | null | undefined): string | undefined {
   if (!candidate || typeof candidate !== 'string') {
     return undefined;
   }
 
   const normalized = normalizeCandidate(candidate.trim());
+
+  // Check if it's now a valid session-assets path
   if (
     normalized.startsWith('/session-assets/') ||
     normalized.startsWith('/api/session-assets/') ||
@@ -123,28 +133,7 @@ export function buildSessionAssetUrl(candidate: string | null | undefined): stri
     return normalized;
   }
 
-  if (normalized.startsWith(SESSION_ASSET_SCHEME)) {
-    const relative = normalized.slice(SESSION_ASSET_SCHEME.length);
-    const segments = relative.split('/').filter(Boolean);
-    const built = buildFromSegments(segments);
-    return built;
-  }
-
-  // Legacy scheme support (aglit-session://)
-  if (normalized.startsWith('aglit-session://')) {
-    const relative = normalized.replace('aglit-session://', '');
-    const segments = relative.split('/').filter(Boolean);
-    const built = buildFromSegments(segments);
-    return built;
-  }
-
-  if (normalized.startsWith(SHARED_ASSET_PREFIX)) {
-    const relative = normalized.slice(SHARED_ASSET_PREFIX.length);
-    const segments = relative.split('/').filter(Boolean);
-    const built = buildFromSegments(segments);
-    return built;
-  }
-
+  // If it starts with /, treat it as a relative path
   if (normalized.startsWith('/')) {
     return ensureLeadingSlash(normalized);
   }
@@ -160,6 +149,21 @@ const getPortForProtocol = (protocol: string, explicitPort?: string): string => 
   }
   return protocol === 'https:' ? '443' : '80';
 };
+
+const parsedApiBaseUrl = (() => {
+  try {
+    const value = API_CONFIG.BASE_URL;
+    if (typeof value !== 'string' || value.length === 0) {
+      return null;
+    }
+    if (!/^https?:\/\//i.test(value)) {
+      return null;
+    }
+    return new URL(value);
+  } catch {
+    return null;
+  }
+})();
 
 const isSameOriginAsApi = (): boolean => {
   if (typeof window === 'undefined' || !parsedApiBaseUrl) {
@@ -203,21 +207,6 @@ const shouldPreferRelativeSessionAssetPath = (path: string): boolean => {
 
 const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1']);
 
-const parsedApiBaseUrl = (() => {
-  try {
-    const value = API_CONFIG.BASE_URL;
-    if (typeof value !== 'string' || value.length === 0) {
-      return null;
-    }
-    if (!/^https?:\/\//i.test(value)) {
-      return null;
-    }
-    return new URL(value);
-  } catch {
-    return null;
-  }
-})();
-
 const rewriteForBrowserCsp = (src: string): string => {
   if (typeof src !== 'string' || !/^https?:\/\//i.test(src)) {
     return src;
@@ -227,7 +216,7 @@ const rewriteForBrowserCsp = (src: string): string => {
     return src;
   }
 
-  const { protocol: pageProtocol, hostname: pageHostname, origin: _pageOrigin } = window.location;
+  const { protocol: pageProtocol, hostname: pageHostname } = window.location;
 
   try {
     const url = new URL(src);
@@ -289,6 +278,10 @@ const toAbsolutePath = (path: string): string => {
   return rewriteForBrowserCsp(getApiUrl(path));
 };
 
+/**
+ * Resolve a session asset URL from a list of candidates.
+ * Returns the first valid URL found.
+ */
 export const resolveSessionAssetSrc = (
   candidates: Array<string | null | undefined>,
   _options?: { cacheBust?: boolean }

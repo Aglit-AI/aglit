@@ -1,9 +1,18 @@
 // Test setup file for Jest
 import 'reflect-metadata';
 import '@testing-library/jest-dom';
+import { TextDecoder, TextEncoder } from 'util';
 
 // Mock fetch globally for tests
 global.fetch = jest.fn();
+
+if (!global.TextEncoder) {
+  global.TextEncoder = TextEncoder;
+}
+
+if (!global.TextDecoder) {
+  global.TextDecoder = TextDecoder as typeof global.TextDecoder;
+}
 
 // Mock window.matchMedia
 Object.defineProperty(window, 'matchMedia', {

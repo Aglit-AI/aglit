@@ -5,7 +5,7 @@ import type {
   DebuggerState,
   DebuggerVariable,
   LiveStreamController,
-  VisualFrame
+  VisualFrame,
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 import { exec, execFile } from 'child_process';
@@ -19,6 +19,7 @@ import * as path from 'path';
 import type { Browser, BrowserContext, CDPSession, ElectronApplication, Page } from 'playwright';
 import { container, inject, singleton } from 'tsyringe';
 import { promisify } from 'util';
+import { APP_SCHEME } from '../../../config/app-scheme';
 import { PathManager } from '../../../utils/path-manager';
 import { AgentManagementService } from '../../agent/agent-management-service';
 import { BrowserProfileService, type BrowserProfile } from '../../profile/browser-profile-service';
@@ -30,7 +31,7 @@ import type {
   BrowserProviderPageInfo,
   BrowserProviderScreenshotOptions,
   BrowserProviderScreenshotResult,
-  BrowserProviderSessionInfo
+  BrowserProviderSessionInfo,
 } from './browser-provider-interface';
 
 const execAsync = promisify(exec);
@@ -668,9 +669,8 @@ export class PlaywrightBrowserProvider {
   }
 
   private unregisterDesktopWindowAlias(session: BrowserSession): void {
-    const current = typeof session.lastKnownWindowId === 'string'
-      ? session.lastKnownWindowId.trim()
-      : '';
+    const current =
+      typeof session.lastKnownWindowId === 'string' ? session.lastKnownWindowId.trim() : '';
     if (!current) {
       return;
     }
@@ -3083,7 +3083,8 @@ app.on('window-all-closed', () => {
     };
 
     try {
-      const { title, currentUrl, sessionPath, session, desktopWindowId } = await attemptNavigation();
+      const { title, currentUrl, sessionPath, session, desktopWindowId } =
+        await attemptNavigation();
 
       // Return the desktop window ID (CGWindowNumber) for stream tracking
       // Fall back to the Playwright browser ID if desktop window couldn't be resolved
@@ -7638,7 +7639,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         : `/session-assets/${encodedAgent}/${encodedSession}`;
     }
 
-    return `aglit-ai://session/${relative}`;
+    return `${APP_SCHEME}://session/${relative}`;
   }
 
   protected formatConsolePreview(entry: ConsoleLogEntry, formattedArgs: string[]): string {

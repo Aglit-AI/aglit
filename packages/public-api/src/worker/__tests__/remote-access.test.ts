@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { zipSync } from 'fflate';
 import app from '../user-management-worker';
 
 type InMemoryKV = ReturnType<typeof createInMemoryKV>;
@@ -7,6 +8,8 @@ type StoredValue = {
   value: string | ArrayBuffer;
   metadata?: Record<string, unknown>;
 };
+
+type CryptoLike = { randomUUID: () => string };
 
 const cloneArrayBuffer = (buffer: ArrayBuffer): ArrayBuffer => {
   const clone = buffer.slice(0);
@@ -127,6 +130,10 @@ jest.mock('../../services/authorization-service', () => {
 describe('Remote access tunnel registration', () => {
   let userRegistry: InMemoryKV;
   let tunnelRegistry: InMemoryKV;
+  let subscriptionRegistry: InMemoryKV;
+  let emailToUserIdRegistry: InMemoryKV;
+  let agentStore: InMemoryKV;
+  let randomUuidSpy: jest.SpiedFunction<CryptoLike['randomUUID']> | undefined;
 
   const baseHeaders = {
     'Content-Type': 'application/json',
@@ -138,16 +145,27 @@ describe('Remote access tunnel registration', () => {
     USER_REGISTRY: userRegistry,
     USER_TUNNELS: tunnelRegistry,
     USER_SESSIONS: createInMemoryKV(),
+    SUBSCRIPTION_REGISTRY: subscriptionRegistry,
+    EMAIL_TO_USER_ID: emailToUserIdRegistry,
+    ENTERPRISE_SEATS: createInMemoryKV(),
+    AGENT_STORE: agentStore,
     ENVIRONMENT: 'test',
     GOOGLE_CLIENT_ID: 'client',
     GOOGLE_CLIENT_SECRET: 'secret',
     DOMAIN_NAME: 'example.aglit.ai',
+    STRIPE_SECRET_KEY: 'sk_test_dummy',
   });
 
   beforeEach(() => {
     userRegistry = createInMemoryKV();
     tunnelRegistry = createInMemoryKV();
+    subscriptionRegistry = createInMemoryKV();
+    emailToUserIdRegistry = createInMemoryKV();
+    agentStore = createInMemoryKV();
     currentUserId = 'user-123';
+    randomUuidSpy?.mockRestore();
+    const cryptoRef = (globalThis as unknown as { crypto: CryptoLike }).crypto;
+    randomUuidSpy = jest.spyOn(cryptoRef, 'randomUUID').mockReturnValue('public-uuid-123');
     jest.clearAllMocks();
   });
 
@@ -199,6 +217,10 @@ describe('Remote access tunnel registration', () => {
 
 describe('Agent archive publishing', () => {
   let userRegistry: InMemoryKV;
+  let agentStore: InMemoryKV;
+  let subscriptionRegistry: InMemoryKV;
+  let emailToUserIdRegistry: InMemoryKV;
+  let randomUuidSpy: jest.SpiedFunction<CryptoLike['randomUUID']> | undefined;
 
   const binaryHeaders = {
     'Content-Type': 'application/zip',
@@ -210,19 +232,35 @@ describe('Agent archive publishing', () => {
     USER_REGISTRY: userRegistry,
     USER_TUNNELS: createInMemoryKV(),
     USER_SESSIONS: createInMemoryKV(),
+    SUBSCRIPTION_REGISTRY: subscriptionRegistry,
+    EMAIL_TO_USER_ID: emailToUserIdRegistry,
+    ENTERPRISE_SEATS: createInMemoryKV(),
+    AGENT_STORE: agentStore,
     ENVIRONMENT: 'test',
     GOOGLE_CLIENT_ID: 'client',
     GOOGLE_CLIENT_SECRET: 'secret',
     DOMAIN_NAME: 'example.aglit.ai',
+    STRIPE_SECRET_KEY: 'sk_test_dummy',
   });
 
   beforeEach(() => {
     userRegistry = createInMemoryKV();
+    agentStore = createInMemoryKV();
+    subscriptionRegistry = createInMemoryKV();
+    emailToUserIdRegistry = createInMemoryKV();
     currentUserId = 'user-123';
+    randomUuidSpy?.mockRestore();
+    const cryptoRef = (globalThis as unknown as { crypto: CryptoLike }).crypto;
+    randomUuidSpy = jest.spyOn(cryptoRef, 'randomUUID').mockReturnValue('public-uuid-123');
     jest.clearAllMocks();
   });
 
-  const sampleArchive = () => Uint8Array.from([0x50, 0x4b, 0x03, 0x04]).buffer;
+  const sampleArchive = (): ArrayBuffer => {
+    const archive = zipSync({
+      'README.txt': new TextEncoder().encode('agent archive test'),
+    });
+    return Uint8Array.from(archive).buffer;
+  };
 
   it('stores uploaded agent archives under the authenticated user', async () => {
     const archive = sampleArchive();
@@ -237,8 +275,10 @@ describe('Agent archive publishing', () => {
     );
 
     expect(response.status).toBe(200);
-    const stored = await userRegistry.getWithMetadata(
-      'agent-archive:user-123:agent-42',
+    const payload = (await response.json()) as { publicAgentId?: string };
+    expect(payload.publicAgentId).toBe('public-uuid-123');
+    const stored = await agentStore.getWithMetadata(
+      'agent-archive:user-123:public-uuid-123',
       'arrayBuffer'
     );
     expect(stored).not.toBeNull();
@@ -262,8 +302,8 @@ describe('Agent archive publishing', () => {
     );
 
     expect(response.status).toBe(403);
-    const stored = await userRegistry.getWithMetadata(
-      'agent-archive:user-123:agent-42',
+    const stored = await agentStore.getWithMetadata(
+      'agent-archive:user-123:public-uuid-123',
       'arrayBuffer'
     );
     expect(stored).toBeNull();
@@ -271,7 +311,7 @@ describe('Agent archive publishing', () => {
 
   it('downloads previously published agent archives', async () => {
     const archive = sampleArchive();
-    await app.request(
+    const publishResponse = await app.request(
       '/me/agents/download-agent',
       {
         method: 'PUT',
@@ -280,9 +320,11 @@ describe('Agent archive publishing', () => {
       },
       createEnv()
     );
+    const publishPayload = (await publishResponse.json()) as { publicAgentId?: string };
+    expect(publishPayload.publicAgentId).toBe('public-uuid-123');
 
     const response = await app.request(
-      '/me/agents/download-agent',
+      `/me/agents/${publishPayload.publicAgentId}`,
       {
         method: 'GET',
         headers: {
@@ -300,7 +342,7 @@ describe('Agent archive publishing', () => {
 
   it('deletes agent archives for the authenticated user', async () => {
     const archive = sampleArchive();
-    await app.request(
+    const publishResponse = await app.request(
       '/me/agents/delete-agent',
       {
         method: 'PUT',
@@ -309,9 +351,11 @@ describe('Agent archive publishing', () => {
       },
       createEnv()
     );
+    const publishPayload = (await publishResponse.json()) as { publicAgentId?: string };
+    expect(publishPayload.publicAgentId).toBe('public-uuid-123');
 
     const response = await app.request(
-      '/me/agents/delete-agent',
+      `/me/agents/${publishPayload.publicAgentId}`,
       {
         method: 'DELETE',
         headers: binaryHeaders,
@@ -320,8 +364,8 @@ describe('Agent archive publishing', () => {
     );
 
     expect(response.status).toBe(200);
-    const stored = await userRegistry.getWithMetadata(
-      'agent-archive:user-123:delete-agent',
+    const stored = await agentStore.getWithMetadata(
+      'agent-archive:user-123:public-uuid-123',
       'arrayBuffer'
     );
     expect(stored).toBeNull();

@@ -18,13 +18,14 @@ const DETECTOR_SCRIPT = path.join(
   'packages/desktop-app/resources/vision/detector.py'
 );
 
-describe('ScreenVision detector (Blender fixture)', () => {
+const hasDetector = fs.existsSync(DETECTOR_SCRIPT);
+const hasFixture = fs.existsSync(BLENDER_SCREENSHOT);
+const describeIfReady = hasDetector && hasFixture ? describe : describe.skip;
+
+describeIfReady('ScreenVision detector (Blender fixture)', () => {
   let service: ScreenVisionService;
 
   beforeAll(() => {
-    if (!fs.existsSync(DETECTOR_SCRIPT)) {
-      throw new Error(`Vision detector script missing at ${DETECTOR_SCRIPT}`);
-    }
     process.env.AGLIT_VISION_SCRIPT = DETECTOR_SCRIPT;
     process.env.AGLIT_VISION_DOWNSCALE_WIDTH =
       process.env.AGLIT_VISION_DOWNSCALE_WIDTH ?? '1280';
@@ -37,10 +38,6 @@ describe('ScreenVision detector (Blender fixture)', () => {
   });
 
   it('detects File/Edit/Render menu entries near the top-left corner', async () => {
-    if (!fs.existsSync(BLENDER_SCREENSHOT)) {
-      throw new Error('Blender fixture screenshot missing');
-    }
-
     const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vision-test-'));
     let payload: ScreenVisionPayload;
     try {

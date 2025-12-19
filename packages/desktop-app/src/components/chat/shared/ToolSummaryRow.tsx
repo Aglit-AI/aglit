@@ -7,6 +7,8 @@ export interface ToolSummaryItem {
   displayName: string;
   icon: string | null;
   count: number;
+  /** Whether this tool auto-executes without approval */
+  autoExecute?: boolean;
 }
 
 /** Tools that should be filtered out from the tool summary display */
@@ -42,17 +44,29 @@ interface ToolSummaryRowProps {
 export const ToolSummaryRow = memo(function ToolSummaryRow({ item, onClick }: ToolSummaryRowProps) {
   const RowContent = (
     <>
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-2.5 min-w-0">
         {item.icon ? (
-          <img src={item.icon} alt="" className="h-5 w-5 rounded object-cover" />
+          <img src={item.icon} alt="" className="h-5 w-5 rounded object-cover flex-shrink-0" />
         ) : (
-          <div className="h-5 w-5 rounded bg-slate-700/60 flex items-center justify-center">
+          <div className="h-5 w-5 rounded bg-slate-700/60 flex items-center justify-center flex-shrink-0">
             <Wrench className="h-3 w-3 text-slate-400" />
           </div>
         )}
-        <span className="font-semibold text-slate-100">{item.displayName}</span>
+        <span className="font-semibold text-slate-100 truncate">{item.displayName}</span>
+        {/* Approval badge */}
+        {item.autoExecute !== undefined && (
+          <span
+            className={`px-1.5 py-0.5 text-[10px] rounded font-medium whitespace-nowrap flex-shrink-0 ${
+              item.autoExecute
+                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                : 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
+            }`}
+          >
+            {item.autoExecute ? 'Auto' : 'Approval'}
+          </span>
+        )}
       </div>
-      <span className="text-xs text-slate-400">
+      <span className="text-xs text-slate-400 flex-shrink-0">
         {item.count} run{item.count === 1 ? '' : 's'}
       </span>
     </>

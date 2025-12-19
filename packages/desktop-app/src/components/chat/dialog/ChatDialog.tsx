@@ -35,15 +35,15 @@ import { systemTools } from '../../../generated/tool-client';
 import api from '../../../hooks/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
-import { useAllTools } from '../../../hooks/useUser';
 import { useToast } from '../../../hooks/useToast';
-import { usePageStore } from '../../../stores/pageStore';
+import { useAllTools } from '../../../hooks/useUser';
 import {
   deriveStreamTargetHints,
   findStreamForToolPreview,
   getStreamTitle,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
+import { usePageStore } from '../../../stores/pageStore';
 import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
@@ -55,8 +55,8 @@ import {
 } from '../../../utils/providerSettings';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
-import { CopyableCodeSnippet } from '../../CopyableCodeSnippet';
 import { Dialog } from '../../Dialog';
+import { DocsExamples } from '../../docs/DocsExamples';
 import { AppPickerDialog, type CapturedScreenshot } from '../AppPickerDialog';
 import { ChatFollowUpPanel } from '../ChatFollowUpPanel';
 import { ChatPublishDialog } from '../ChatPublishDialog';
@@ -1177,6 +1177,23 @@ function buildTimelineItems(
     pendingTools.length = 0;
   }
 
+  // Sort tools within each message by timestamp (with millisecond precision)
+  for (const item of timeline) {
+    if (item.type === 'message' && Array.isArray(item.data.tools) && item.data.tools.length > 1) {
+      item.data.tools.sort((a: ToolExecutionRecord, b: ToolExecutionRecord) => {
+        const aTime =
+          a.timestamp instanceof Date
+            ? a.timestamp.getTime()
+            : new Date(a.timestamp ?? 0).getTime();
+        const bTime =
+          b.timestamp instanceof Date
+            ? b.timestamp.getTime()
+            : new Date(b.timestamp ?? 0).getTime();
+        return aTime - bTime;
+      });
+    }
+  }
+
   return timeline;
 }
 
@@ -1704,9 +1721,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     });
 
     const agentToolIds = new Set<string>(
-      Array.isArray(agent?.toolIds) && agent.toolIds.length > 0
-        ? (agent.toolIds as string[])
-        : []
+      Array.isArray(agent?.toolIds) && agent.toolIds.length > 0 ? (agent.toolIds as string[]) : []
     );
     ALWAYS_ENABLED_TOOL_IDS.forEach(id => agentToolIds.add(id));
 
@@ -1812,66 +1827,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     () => `http://localhost:${docsServerPort}`,
     [docsServerPort]
   );
-  const createChatCurlSnippet = useMemo(
-    () =>
-      [
-        `curl -X POST ${sessionDocsApiBaseUrl}/agents/root-agent/tools/execute \\`,
-        `  -H 'Content-Type: application/json' \\`,
-        "  -d '{",
-        '    "jsonrpc": "2.0",',
-        '    "id": "create-chat-cli",',
-        '    "params": {',
-        '      "name": "p1_system_create_chat",',
-        '      "arguments": {',
-        '        "agent_id": "root-agent",',
-        '        "initial_text": "Spin up a chat that triages my PagerDuty incidents.",',
-        '        "context": "You are the hidden incident orchestration guide.",',
-        '        "attachments": [',
-        '          {"path": "/Users/me/incidents.md", "label": "PagerDuty digest"}',
-        '        ],',
-        '        "x_aglit_ai_tool_reason": "Docs demo: seed chat via CLI"',
-        '      }',
-        '    },',
-        '    "context": {',
-        '      "sessionId": "seed-cli-session",',
-        '      "agentId": "root-agent"',
-        '    },',
-        '    "_meta": {',
-        '      "sessionId": "seed-cli-session"',
-        '    }',
-        "  }'",
-      ].join('\n'),
-    [sessionDocsApiBaseUrl]
-  );
-  const followUpCurlSnippet = useMemo(
-    () =>
-      [
-        `curl -X POST ${sessionDocsApiBaseUrl}/agents/root-agent/tools/execute \\`,
-        `  -H 'Content-Type: application/json' \\`,
-        "  -d '{",
-        '    "jsonrpc": "2.0",',
-        '    "id": "follow-up-cli",',
-        '    "params": {',
-        '      "name": "p1_system_send_follow_up_chat",',
-        '      "arguments": {',
-        '        "agent_id": "root-agent",',
-        '        "session_id": "session-from-create-chat",',
-        '        "follow_up_text": "Summarize any open incidents.",',
-        '        "history_limit": 20,',
-        '        "x_aglit_ai_tool_reason": "Docs demo: send follow-up via CLI"',
-        '      }',
-        '    },',
-        '    "context": {',
-        '      "sessionId": "seed-cli-session",',
-        '      "agentId": "root-agent"',
-        '    },',
-        '    "_meta": {',
-        '      "sessionId": "seed-cli-session"',
-        '    }',
-        "  }'",
-      ].join('\n'),
-    [sessionDocsApiBaseUrl]
-  );
+  const chatDocOperationIds = useMemo(() => ['executeTool'], []);
 
   const { recordingState, startRecording, stopRecording, setProcessing, setIdle } =
     useAudioRecorder();
@@ -3197,7 +3153,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Also show immediately when a stream is in-flight (loading) even before SSE hydration.
   const stopAvailable =
     !sessionEnded &&
-    (isChatActive || loading || hydratingSession || stopLatchActive || Boolean(pendingToolApproval));
+    (isChatActive ||
+      loading ||
+      hydratingSession ||
+      stopLatchActive ||
+      Boolean(pendingToolApproval));
 
   // Log sidebar visibility changes
   useEffect(() => {
@@ -3743,15 +3703,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   Spawn a new session with an initial user instruction and optional attachments.
                   Save the `Session:` identifier from the response for follow-ups.
                 </p>
-                <CopyableCodeSnippet code={createChatCurlSnippet} language="bash" />
+                <DocsExamples
+                  baseUrl={sessionDocsApiBaseUrl}
+                  operationIds={chatDocOperationIds}
+                  exampleIds={['executeTool:createChat', 'executeTool:followUpChat']}
+                  exampleGroup="tools"
+                />
               </section>
               <section className="space-y-2">
-                <h3 className="text-base font-semibold text-sky-200">Send follow-up</h3>
-                <p>
-                  Continue a session by sending another prompt. The desktop runtime injects the
-                  recent conversation history automatically.
-                </p>
-                <CopyableCodeSnippet code={followUpCurlSnippet} language="bash" />
                 <p className="text-xs text-slate-400">
                   If the agent is published with API keys enabled, include the header
                   <code className="mx-1 font-mono text-[11px] text-sky-200">

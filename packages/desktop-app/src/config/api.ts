@@ -25,6 +25,7 @@ const getInjectedBaseUrl = (): string | null => {
   return null;
 };
 
+// @ts-ignore -- Vite injects import.meta.env; ts-jest compiles to CJS in tests.
 const fallbackBaseUrl = import.meta.env.VITE_API_BASE_URL ?? resolveDefaultBaseUrl();
 
 type RemoteChatApiBase = {

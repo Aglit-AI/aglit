@@ -1,4 +1,3 @@
-import Database from 'better-sqlite3';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -14,7 +13,26 @@ import {
 const CONTACT_1_ID = 1;
 const CONTACT_2_ID = 2;
 
+type DatabaseConstructor = typeof import('better-sqlite3');
+let Database: DatabaseConstructor | null = null;
+let sqliteAvailable = false;
+
+try {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const LoadedDatabase = require('better-sqlite3') as DatabaseConstructor;
+  Database = LoadedDatabase;
+  const db = new LoadedDatabase(':memory:');
+  db.close();
+  sqliteAvailable = true;
+} catch {
+  Database = null;
+  sqliteAvailable = false;
+}
+
 function buildFixtureDatabase(dbPath: string): void {
+  if (!Database) {
+    throw new Error('better-sqlite3 is not available for this test run');
+  }
   const db = new Database(dbPath);
 
   db.exec(`
@@ -177,7 +195,9 @@ function buildFixtureDatabase(dbPath: string): void {
   db.close();
 }
 
-describe('contacts-sqlite wrappers', () => {
+const describeIfAvailable = sqliteAvailable ? describe : describe.skip;
+
+describeIfAvailable('contacts-sqlite wrappers', () => {
   let tempDir: string;
   let databasePath: string;
 

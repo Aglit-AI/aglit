@@ -1,5 +1,5 @@
-import { CopyableCodeSnippet } from '@/components/CopyableCodeSnippet';
 import { Dialog } from '@/components/Dialog';
+import { DocsExamples } from '@/components/docs/DocsExamples';
 
 import { useCallback, useMemo, useState } from 'react';
 
@@ -51,152 +51,15 @@ export function CustomToolDocumentationDialog({
     setActiveTab(tabId);
   }, []);
 
-  // Custom Tools API examples
-  const createToolCurl = useMemo(
-    () =>
-      [
-        `curl -X POST ${toolApiBaseUrl}/user/tools \\`,
-        "  -H 'Content-Type: application/json' \\",
-        "  -d '{",
-        '    "name": "my_custom_tool",',
-        '    "description": "Description of what my tool does",',
-        '    "category": "Shell",',
-        '    "inputSchema": {',
-        '      "type": "object",',
-        '      "properties": {',
-        '        "param1": { "type": "string", "description": "First parameter" }',
-        '      },',
-        '      "required": ["param1"]',
-        '    },',
-        '    "outputSchema": {',
-        '      "type": "object",',
-        '      "properties": {',
-        '        "result": { "type": "string" }',
-        '      }',
-        '    }',
-        "  }'",
-      ].join('\n'),
-    [toolApiBaseUrl]
-  );
-
-  const updateToolCurl = useMemo(
-    () =>
-      [
-        `curl -X PUT ${toolApiBaseUrl}/user/tools/TOOL_ID \\`,
-        "  -H 'Content-Type: application/json' \\",
-        "  -d '{",
-        '    "name": "my_updated_tool",',
-        '    "description": "Updated description",',
-        '    "script": "#!/bin/bash\\necho \\"Hello from updated tool\\""',
-        "  }'",
-      ].join('\n'),
-    [toolApiBaseUrl]
-  );
-
-  const invokeToolCurl = useMemo(
-    () =>
-      [
-        `curl -X POST ${toolApiBaseUrl}/agents/root-agent/tools/execute \\`,
-        "  -H 'Content-Type: application/json' \\",
-        "  -d '{",
-        '    "jsonrpc": "2.0",',
-        '    "id": "tool-invocation",',
-        '    "params": {',
-        '      "name": "my_custom_tool",',
-        '      "arguments": {',
-        '        "param1": "value1",',
-        '        "x_aglit_ai_tool_reason": "Brief explanation of why this tool is being called"',
-        '      }',
-        '    },',
-        '    "context": {',
-        '      "sessionId": "my-session",',
-        '      "agentId": "root-agent"',
-        '    }',
-        "  }'",
-      ].join('\n'),
-    [toolApiBaseUrl]
-  );
-
-  const deleteToolCurl = useMemo(
-    () => `curl -X DELETE ${toolApiBaseUrl}/user/tools/TOOL_ID`,
-    [toolApiBaseUrl]
-  );
-
-  const exampleMainSh = useMemo(
-    () =>
-      `#!/bin/bash
-# Example custom tool: Download Aglit logo using browser automation
-# This script demonstrates using Browser and App tools via curl
-
-BASE_URL="${toolApiBaseUrl}"
-SESSION_ID="custom-tool-session-$(date +%s)"
-AGENT_ID="root-agent"
-
-# Helper function to invoke a tool
-# Usage: invoke_tool "tool_name" '{"arg": "value"}' "reason for calling"
-invoke_tool() {
-  local tool_name="$1"
-  local args="$2"
-  local reason="$3"
-
-  # Merge the reason into the arguments JSON
-  local args_with_reason=$(echo "$args" | sed 's/}$/,"x_aglit_ai_tool_reason":"'"$reason"'"}/')
-
-  curl -s -X POST "\${BASE_URL}/agents/\${AGENT_ID}/tools/execute" \\
-    -H 'Content-Type: application/json' \\
-    -d "{
-      \\"jsonrpc\\": \\"2.0\\",
-      \\"id\\": \\"invoke-\${tool_name}\\",
-      \\"params\\": {
-        \\"name\\": \\"\${tool_name}\\",
-        \\"arguments\\": \${args_with_reason}
-      },
-      \\"context\\": {
-        \\"sessionId\\": \\"\${SESSION_ID}\\",
-        \\"agentId\\": \\"\${AGENT_ID}\\"
-      }
-    }"
-}
-
-echo "Opening browser and navigating to Aglit.ai..."
-
-# Step 1: Navigate to Aglit.ai
-invoke_tool "p1_browser_navigate" '{"url": "https://aglit.ai"}' "Navigate to Aglit website to find logo"
-sleep 2
-
-echo "Capturing the page to find the logo..."
-
-# Step 2: Capture the desktop view to see the page
-invoke_tool "p1_desktop_view" '{"appId": "desktop"}' "Capture page state to locate logo element"
-sleep 1
-
-echo "Executing JavaScript to get the logo URL..."
-
-# Step 3: Execute JavaScript to find and download the logo
-LOGO_RESULT=$(invoke_tool "p1_browser_execute_javascript" '{"code": "const logo = document.querySelector(\\"img[alt*=logo], img[src*=logo], .logo img\\"); logo ? logo.src : null;"}' "Extract logo image URL from page DOM")
-
-# Extract logo URL from result (simplified - adjust based on actual response format)
-LOGO_URL=$(echo "$LOGO_RESULT" | grep -o 'https://[^"]*logo[^"]*' | head -1)
-
-if [ -n "$LOGO_URL" ]; then
-  echo "Found logo: $LOGO_URL"
-
-  # Step 4: Download the logo
-  DOWNLOAD_PATH="$HOME/Downloads/aglit-logo.png"
-  curl -s -o "$DOWNLOAD_PATH" "$LOGO_URL"
-
-  echo "Logo saved to: $DOWNLOAD_PATH"
-
-  # Step 5: Open the downloaded logo with Preview (macOS)
-  echo "Opening logo in Preview..."
-  invoke_tool "p1_desktop_open_application" '{"name": "Preview", "file": "'$DOWNLOAD_PATH'"}' "Open downloaded logo in Preview app"
-else
-  echo "Could not find logo URL. Taking a desktop capture instead..."
-  invoke_tool "p1_desktop_view" '{"appId": "desktop"}' "Capture full page screenshot as fallback"
-fi
-
-echo "Done!"`,
-    [toolApiBaseUrl]
+  const toolOperationIds = useMemo(
+    () => ({
+      create: ['createTool'],
+      update: ['updateTool'],
+      invoke: ['executeTool'],
+      remove: ['deleteTool'],
+      write: ['writeToolFile'],
+    }),
+    []
   );
 
   return (
@@ -314,7 +177,11 @@ echo "Done!"`,
               <p className="mb-2 text-slate-400">
                 Create a new custom tool with metadata and input/output schemas:
               </p>
-              <CopyableCodeSnippet code={createToolCurl} language="bash" />
+              <DocsExamples
+                baseUrl={toolApiBaseUrl}
+                operationIds={toolOperationIds.create}
+                exampleGroup="tools"
+              />
             </section>
 
             <section>
@@ -322,7 +189,11 @@ echo "Done!"`,
               <p className="mb-2 text-slate-400">
                 Update an existing tool's metadata, description, or script:
               </p>
-              <CopyableCodeSnippet code={updateToolCurl} language="bash" />
+              <DocsExamples
+                baseUrl={toolApiBaseUrl}
+                operationIds={toolOperationIds.update}
+                exampleGroup="tools"
+              />
               <p className="mt-2 text-xs text-slate-400">
                 Replace <code className="text-sky-200">TOOL_ID</code> with the actual tool
                 identifier.
@@ -334,13 +205,22 @@ echo "Done!"`,
               <p className="mb-2 text-slate-400">
                 Execute a custom tool with arguments via JSON-RPC:
               </p>
-              <CopyableCodeSnippet code={invokeToolCurl} language="bash" />
+              <DocsExamples
+                baseUrl={toolApiBaseUrl}
+                operationIds={toolOperationIds.invoke}
+                exampleIds={['executeTool:shellTool']}
+                exampleGroup="tools"
+              />
             </section>
 
             <section>
               <h3 className="text-base font-semibold text-sky-200 mb-2">Delete a tool</h3>
               <p className="mb-2 text-slate-400">Remove a custom tool from the system:</p>
-              <CopyableCodeSnippet code={deleteToolCurl} language="bash" />
+              <DocsExamples
+                baseUrl={toolApiBaseUrl}
+                operationIds={toolOperationIds.remove}
+                exampleGroup="tools"
+              />
               <p className="mt-2 text-xs text-slate-400">
                 Replace <code className="text-sky-200">TOOL_ID</code> with the actual tool
                 identifier.
@@ -353,17 +233,16 @@ echo "Done!"`,
           <>
             <section>
               <h3 className="text-base font-semibold text-sky-200 mb-2">Example: main.sh</h3>
-              <p className="mb-2 text-slate-400">
-                This example script demonstrates a complete custom tool that:
+              <p className="mb-4 text-slate-400">
+                Upload a working <code className="text-sky-200">main.sh</code> implementation for
+                the tool you created. The example below writes a simple shell script into the tool
+                directory so it can be executed immediately.
               </p>
-              <ul className="list-disc space-y-1 pl-5 text-slate-400 mb-4">
-                <li>Opens a browser and navigates to aglit.ai</li>
-                <li>Takes a snapshot of the page</li>
-                <li>Executes JavaScript to find the logo element</li>
-                <li>Downloads the logo image</li>
-                <li>Opens the downloaded image with Preview (macOS)</li>
-              </ul>
-              <CopyableCodeSnippet code={exampleMainSh} language="bash" />
+              <DocsExamples
+                baseUrl={toolApiBaseUrl}
+                operationIds={toolOperationIds.write}
+                exampleGroup="tools"
+              />
             </section>
 
             <section>
@@ -386,8 +265,8 @@ echo "Done!"`,
                 </li>
                 <li>
                   <span className="font-semibold text-white">App tools.</span> Use{' '}
-                  <code className="text-sky-200">p1_desktop_open_application</code> to launch macOS apps
-                  with files.
+                  <code className="text-sky-200">p1_desktop_open_application</code> to launch macOS
+                  apps with files.
                 </li>
               </ul>
             </section>

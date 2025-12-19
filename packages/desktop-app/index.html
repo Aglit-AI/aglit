@@ -242,6 +242,7 @@
         var isRemoteChat = window.location.pathname.indexOf('/remote-access') !== -1 ||
           window.location.pathname.indexOf('/public-') !== -1 ||
           window.location.search.indexOf('agentId=') !== -1 ||
+          /^\/agents\/[^/]+\/chats/.test(window.location.pathname) ||
           window.__CHAT_MODE__ === 'public' ||
           window.__CHAT_MODE__ === 'user';
         if (isRemoteChat) {

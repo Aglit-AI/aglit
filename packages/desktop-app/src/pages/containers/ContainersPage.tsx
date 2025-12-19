@@ -25,11 +25,11 @@ import {
   Trash2,
 } from 'lucide-react';
 
-import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
 import { Step, Stepper } from '../../components/Stepper';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
+import { DocsExamples } from '../../components/docs/DocsExamples';
 import {
   ActionConfig,
   BaseListItem,
@@ -384,91 +384,9 @@ export function ContainersPage() {
     ],
     []
   );
-  const createContainerCurl = useMemo(
-    () =>
-      [
-        `curl -X POST ${containerApiBaseUrl}/agents/root-agent/tools/execute \\`,
-        "  -H 'Content-Type: application/json' \\",
-        "  -d '{",
-        '    "jsonrpc": "2.0",',
-        '    "id": "create-container-profile",',
-        '    "params": {',
-        '      "name": "p1_system_create_container_profile",',
-        '      "arguments": {',
-        '        "name": "Docs demo container",',
-        '        "description": "Locked-down terminal for documentation workflows.",',
-        '        "securitySettings": {',
-        '          "allowedCommands": ["git", "npm", "pnpm", "ls", "cat"],',
-        '          "allowedReadDirectories": ["${session}"],',
-        '          "allowedWriteDirectories": ["${session}"],',
-        '          "workingDirectory": "${session}",',
-        '          "environmentVariables": { "NODE_ENV": "development" }',
-        '        },',
-        '        "x_aglit_ai_tool_reason": "Docs demo: create container profile"',
-        '      }',
-        '    },',
-        '    "context": {',
-        '      "agentId": "root-agent",',
-        '      "sessionId": "container-docs-session"',
-        '    },',
-        '    "_meta": { "sessionId": "container-docs-session" }',
-        "  }'",
-      ].join('\n'),
-    [containerApiBaseUrl]
-  );
-  const updateContainerCurl = useMemo(
-    () =>
-      [
-        `curl -X POST ${containerApiBaseUrl}/agents/root-agent/tools/execute \\`,
-        "  -H 'Content-Type: application/json' \\",
-        "  -d '{",
-        '    "jsonrpc": "2.0",',
-        '    "id": "update-container-profile",',
-        '    "params": {',
-        '      "name": "p1_system_update_container_profile",',
-        '      "arguments": {',
-        '        "profileId": "container-profile-id",',
-        '        "description": "Allow package upgrades during build.",',
-        '        "securitySettings": {',
-        '          "allowedCommands": ["git", "pnpm", "npm", "ls", "cat", "curl"],',
-        '          "timeoutSeconds": 180,',
-        '          "workingDirectory": "${session}"',
-        '        },',
-        '        "x_aglit_ai_tool_reason": "Docs demo: update container profile"',
-        '      }',
-        '    },',
-        '    "context": {',
-        '      "agentId": "root-agent",',
-        '      "sessionId": "container-docs-session"',
-        '    },',
-        '    "_meta": { "sessionId": "container-docs-session" }',
-        "  }'",
-      ].join('\n'),
-    [containerApiBaseUrl]
-  );
-  const inspectContainerCurl = useMemo(
-    () =>
-      [
-        `curl -X POST ${containerApiBaseUrl}/agents/root-agent/tools/execute \\`,
-        "  -H 'Content-Type: application/json' \\",
-        "  -d '{",
-        '    "jsonrpc": "2.0",',
-        '    "id": "inspect-container-profile",',
-        '    "params": {',
-        '      "name": "p1_system_get_container_profile",',
-        '      "arguments": {',
-        '        "profileId": "container-profile-id",',
-        '        "x_aglit_ai_tool_reason": "Docs demo: inspect container profile"',
-        '      }',
-        '    },',
-        '    "context": {',
-        '      "agentId": "root-agent",',
-        '      "sessionId": "container-docs-session"',
-        '    },',
-        '    "_meta": { "sessionId": "container-docs-session" }',
-        "  }'",
-      ].join('\n'),
-    [containerApiBaseUrl]
+  const terminalProfileOperationIds = useMemo(
+    () => ['createTerminalProfile', 'getTerminalProfile', 'updateTerminalProfile'],
+    []
   );
 
   const creationSteps = useMemo<Step[]>(
@@ -1909,55 +1827,19 @@ export function ContainersPage() {
               {containerDocsTab === 'apis' && (
                 <>
                   <section className="space-y-3">
-                    <h3 className="text-base font-semibold text-sky-200">Create a profile</h3>
+                    <h3 className="text-base font-semibold text-sky-200">Terminal profile APIs</h3>
                     <p>
-                      Call{' '}
-                      <code className="font-mono text-[11px] text-sky-200">
-                        p1_system_create_container_profile
-                      </code>{' '}
-                      through the Tools API to bootstrap a sandbox with an allow-list of commands
-                      and directories. The builder automatically persists the record in the same
-                      store that feeds this page.
+                      Create or update terminal profiles through the REST endpoints, then fetch the
+                      profile details to audit the latest configuration.
                     </p>
-                    <CopyableCodeSnippet code={createContainerCurl} language="bash" />
+                    <DocsExamples
+                      baseUrl={containerApiBaseUrl}
+                      operationIds={terminalProfileOperationIds}
+                      exampleGroup="api"
+                    />
                     <p className="text-xs text-slate-400">
-                      The response echoes the serialized profile, including timestamps and the ID
-                      you can store in CI.
-                    </p>
-                  </section>
-                  <section className="space-y-3">
-                    <h3 className="text-base font-semibold text-sky-200">Update guardrails</h3>
-                    <p>
-                      When policies evolve, call{' '}
-                      <code className="font-mono text-[11px] text-sky-200">
-                        p1_system_update_container_profile
-                      </code>{' '}
-                      with the <code className="font-mono text-[11px] text-sky-200">profileId</code>{' '}
-                      and the fields to merge. Only the provided properties change.
-                    </p>
-                    <CopyableCodeSnippet code={updateContainerCurl} language="bash" />
-                    <p className="text-xs text-slate-400">
-                      Leave omitted fields out of the payload to keep previously saved values.
-                    </p>
-                  </section>
-                  <section className="space-y-3">
-                    <h3 className="text-base font-semibold text-sky-200">Manage &amp; audit</h3>
-                    <p>
-                      Use{' '}
-                      <code className="font-mono text-[11px] text-sky-200">
-                        p1_system_get_container_profile
-                      </code>{' '}
-                      to fetch the latest JSON for diffing or exporting to another tenant. Pair this
-                      with{' '}
-                      <code className="font-mono text-[11px] text-sky-200">
-                        GET /terminal-profiles
-                      </code>{' '}
-                      if you also need a full catalog.
-                    </p>
-                    <CopyableCodeSnippet code={inspectContainerCurl} language="bash" />
-                    <p className="text-xs text-slate-400">
-                      The Tool response mirrors what the UI shows inside the Security tab, making it
-                      safe to wire into policy checks or code reviews.
+                      The create/update response echoes the serialized profile, including the ID you
+                      can store in CI.
                     </p>
                   </section>
                 </>

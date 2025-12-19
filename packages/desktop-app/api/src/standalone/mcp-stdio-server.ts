@@ -367,6 +367,7 @@ async function ensureSessionPath(): Promise<string | undefined> {
 // Setup MCP handlers function
 function setupMCPHandlers(server: Server) {
   server.setRequestHandler(ListToolsRequestSchema, async () => {
+    const startTime = Date.now();
     try {
       process.stderr.write(
         `🔍 [MCP Stdio] Fetching tools for agent: ${agentId}${agentVersion ? ` version: ${agentVersion}` : ''}\n`
@@ -376,7 +377,9 @@ function setupMCPHandlers(server: Server) {
       // Get agent details from the agents endpoint to retrieve tool list
       const agentConfigUrl = resolveTargetUrl(`/agents/${agentId}`).toString();
       process.stderr.write(`📡 [MCP Stdio] Fetching agent config from: ${agentConfigUrl}\n`);
+      const agentConfigStart = Date.now();
       const agentResponse = await makeHttpRequest(agentConfigUrl);
+      process.stderr.write(`⏱️  [MCP Stdio] Agent config fetch took ${Date.now() - agentConfigStart}ms\n`);
       process.stderr.write(
         `✅ [MCP Stdio] Agent config received: ${JSON.stringify(agentResponse).substring(0, 200)}...\n`
       );
@@ -394,8 +397,10 @@ function setupMCPHandlers(server: Server) {
       // Fetch full tool metadata from the tools registry
       const toolsUrl = resolveTargetUrl('/user/tools').toString();
       process.stderr.write(`📡 [MCP Stdio] Fetching tool metadata from: ${toolsUrl}\n`);
+      const toolsFetchStart = Date.now();
       const allToolsResponse = await makeHttpRequest(toolsUrl);
       const allTools = allToolsResponse.tools || [];
+      process.stderr.write(`⏱️  [MCP Stdio] Tools registry fetch took ${Date.now() - toolsFetchStart}ms\n`);
       process.stderr.write(`✅ [MCP Stdio] Tools registry has ${allTools.length} tools\n`);
 
       const tools = toolIds.map((stableId: string, index: number) => {
@@ -477,6 +482,7 @@ function setupMCPHandlers(server: Server) {
       });
 
       process.stderr.write(`✅ [MCP Stdio] Retrieved ${tools.length} tools for agent ${agentId}\n`);
+      process.stderr.write(`⏱️  [MCP Stdio] Total tools/list handler took ${Date.now() - startTime}ms\n`);
 
       return {
         tools,

@@ -7,6 +7,7 @@ interface ListCardProps {
   icon?: React.ReactNode;
   onClick?: () => void;
   actionLabel?: string;
+  isActive?: boolean;
 }
 
 /**
@@ -20,6 +21,7 @@ export function ListCard({
   icon,
   onClick,
   actionLabel = 'Configure',
+  isActive = false,
 }: ListCardProps) {
   const displayDescription = description
     ? `${description.slice(0, 120)}${description.length > 120 ? '…' : ''}`
@@ -34,6 +36,12 @@ export function ListCard({
       <div className="flex items-center gap-2 mb-2">
         {icon && <span className="text-slate-50">{icon}</span>}
         <span className="text-sm font-semibold text-slate-50 line-clamp-1">{title}</span>
+        {isActive && (
+          <span className="relative ml-auto inline-flex h-2.5 w-2.5 flex-shrink-0 items-center justify-center">
+            <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60 animate-ping" />
+            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
+          </span>
+        )}
       </div>
       {displayDescription && (
         <p className="text-xs text-slate-400 mb-3 line-clamp-2 leading-relaxed">

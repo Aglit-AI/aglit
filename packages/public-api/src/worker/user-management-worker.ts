@@ -413,39 +413,15 @@ function validateArchiveCustomTools(
     for (let i = 0; i < customTools.length; i++) {
       const record = customTools[i];
 
-      // Validate record ID (should be the tool's identifier)
-      if (record.id) {
-        const idResult = validateToolId(`custom_${record.id}`);
-        if (!idResult.valid) {
+      // Only validate tool.normalizedName which is the user-visible name
+      // IDs can contain hyphens, UUIDs, etc. - they just need to be unique
+      if (record.tool?.normalizedName) {
+        const nameResult = validateToolName(record.tool.normalizedName);
+        if (!nameResult.valid) {
           errors.push({
-            field: `customTools[${i}].id`,
-            message: idResult.error || 'Invalid tool ID format',
+            field: `customTools[${i}].tool.normalizedName`,
+            message: nameResult.error || 'Invalid tool name format',
           });
-        }
-      }
-
-      // Validate tool definition
-      if (record.tool) {
-        // Validate tool.id
-        if (record.tool.id) {
-          const toolIdResult = validateToolId(`custom_${record.tool.id}`);
-          if (!toolIdResult.valid) {
-            errors.push({
-              field: `customTools[${i}].tool.id`,
-              message: toolIdResult.error || 'Invalid tool ID format',
-            });
-          }
-        }
-
-        // Validate tool.name (normalized name should follow Go-like rules)
-        if (record.tool.normalizedName) {
-          const nameResult = validateToolName(record.tool.normalizedName);
-          if (!nameResult.valid) {
-            errors.push({
-              field: `customTools[${i}].tool.normalizedName`,
-              message: nameResult.error || 'Invalid tool name format',
-            });
-          }
         }
       }
     }
@@ -754,14 +730,31 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
 
   let resolvedUserId = `google_${googleUserInfo.id}`;
   let resolvedPublicUserId = resolvedUserId; // Fallback to internal ID if user not found
+
+  console.log('🔍 [BearerAuth] Google token validated:', {
+    googleUserId: googleUserInfo.id,
+    fallbackId: resolvedUserId,
+    email: googleUserInfo.email,
+  });
+
   try {
     const existing = await userService.getUserByEmail(googleUserInfo.email);
     if (existing) {
       resolvedUserId = existing.id;
       resolvedPublicUserId = existing.userId || existing.id; // Use public UUID if available
+      console.log('✅ [BearerAuth] Found existing user:', {
+        email: googleUserInfo.email,
+        storedId: existing.id,
+        storedPublicId: existing.userId,
+      });
+    } else {
+      console.log('ℹ️ [BearerAuth] No existing user found, using fallback ID');
     }
   } catch (error) {
-    console.warn('[UserManagement] Failed to resolve user by email during bearer auth:', error);
+    console.warn('⚠️ [BearerAuth] User lookup failed, using fallback ID:', {
+      email: googleUserInfo.email,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 
   c.set('authenticatedUser', {
@@ -833,9 +826,19 @@ const optionalAuth = async (c: WorkerContext, next: () => Promise<void>) => {
           if (existing) {
             resolvedUserId = existing.id;
             resolvedPublicUserId = existing.userId || existing.id;
+            console.log('✅ [Auth] Found existing user by email:', {
+              email: googleUserInfo.email,
+              internalId: resolvedUserId,
+              publicUserId: resolvedPublicUserId,
+            });
+          } else {
+            console.warn('⚠️ [Auth] No existing user found for email:', googleUserInfo.email);
           }
         } catch (error) {
-          // Ignore
+          console.warn('⚠️ [Auth] Failed to lookup user by email:', {
+            email: googleUserInfo.email,
+            error: error instanceof Error ? error.message : String(error),
+          });
         }
 
         c.set('authenticatedUser', {
@@ -1154,6 +1157,7 @@ app.post('/create-with-oauth', async c => {
         hasAccessToken: !!tokenResult.accessToken,
         hasRefreshToken: !!tokenResult.refreshToken,
         expiresIn: expiresIn,
+        googleUserId: userId, // Log the Google ID to trace double-prefix issue
       });
     } else {
       return c.json(
@@ -1173,6 +1177,7 @@ app.post('/create-with-oauth', async c => {
 
     if (!user) {
       // Create new user
+      console.log(`🔍 [Hono] Creating new user with externalId=${userId}, provider=${provider}`);
       const createResult = await userService.createUser(
         {
           email: userEmail,
@@ -1184,9 +1189,17 @@ app.post('/create-with-oauth', async c => {
         userId
       );
       user = createResult.user;
-      console.log(`✅ [Hono] Created new user via ${provider} OAuth:`, user.email);
+      console.log(`✅ [Hono] Created new user via ${provider} OAuth:`, {
+        email: user.email,
+        id: user.id,
+        userId: user.userId,
+      });
     } else {
-      console.log(`✅ [Hono] Authenticating existing user via ${provider} OAuth:`, user.email);
+      console.log(`✅ [Hono] Authenticating existing user via ${provider} OAuth:`, {
+        email: user.email,
+        id: user.id,
+        userId: user.userId,
+      });
     }
 
     if (!user) {
@@ -1867,8 +1880,26 @@ app.put('/:userId/agents/:agentId', requireAuth, async c => {
     const routeAgentId = c.req.param('agentId');
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
 
+    // Debug logging for authorization
+    console.log('📤 [AgentArchive PUT] Authorization check', {
+      routeUserId,
+      routeAgentId,
+      authenticatedUser: authenticatedUser
+        ? {
+            id: authenticatedUser.id,
+            userId: authenticatedUser.userId,
+            email: authenticatedUser.email,
+          }
+        : null,
+    });
+
     const resolvedUser = resolveRequestedUserId(routeUserId, authenticatedUser);
     if (!resolvedUser) {
+      console.warn('❌ [AgentArchive PUT] Authorization failed - userId mismatch', {
+        routeUserId,
+        authenticatedUserId: authenticatedUser?.id,
+        authenticatedUserPublicId: authenticatedUser?.userId,
+      });
       return c.json(
         {
           error: 'Forbidden',
@@ -1927,10 +1958,14 @@ app.put('/:userId/agents/:agentId', requireAuth, async c => {
     // Validate custom tools in the archive (tool IDs and names must follow Go-like naming rules)
     const toolValidationErrors = validateArchiveCustomTools(archiveBuffer);
     if (toolValidationErrors) {
+      console.log('❌ [AgentArchive] Custom tool validation failed:', {
+        agentId,
+        errors: toolValidationErrors,
+      });
       return c.json(
         {
           error: 'Validation Failed',
-          message: 'Archive contains custom tools with invalid IDs or names.',
+          message: 'Archive contains custom tools with invalid names.',
           errors: toolValidationErrors,
         },
         400

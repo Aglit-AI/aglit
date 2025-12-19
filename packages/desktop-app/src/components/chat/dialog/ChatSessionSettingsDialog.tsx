@@ -161,10 +161,6 @@ export function ChatSessionSettingsDialog({
   sessionProfiles,
   autoApproveTools,
   onAutoApproveChange,
-  allowAgentViewUserActions,
-  onAgentViewUserActionsChange,
-  showHiddenMessages,
-  onShowHiddenMessagesChange,
   onCloseResources,
   closeResourcesLoading = false,
   chatTitle,
@@ -213,14 +209,6 @@ export function ChatSessionSettingsDialog({
     onAutoApproveChange(nextValue);
   };
 
-  const handleAgentViewActionsChange = (nextValue: boolean) => {
-    onAgentViewUserActionsChange(nextValue);
-  };
-
-  const handleShowHiddenMessagesChange = (nextValue: boolean) => {
-    onShowHiddenMessagesChange(nextValue);
-  };
-
   const agentModeSwitchStyle: CSSProperties | undefined = autoApproveTools
     ? { backgroundSize: '200% 200%', animation: 'assistant-shimmer 3s linear infinite' }
     : undefined;
@@ -256,141 +244,74 @@ export function ChatSessionSettingsDialog({
         </div>
       ) : null}
 
-      {/* Agent Mode and See your actions - side by side cards */}
-      <div className="grid grid-cols-2 gap-3">
-        {/* Agent Mode Card */}
-        <div
-          className={`rounded-lg border overflow-hidden transition-all ${
-            autoApproveTools
-              ? 'border-sky-400/40 bg-gradient-to-br from-sky-950/50 to-slate-900/70 shadow-[0_0_20px_rgba(56,189,248,0.15)]'
-              : 'border-slate-800/70 bg-slate-900/70'
-          }`}
-        >
-          <div className="px-3 py-3 flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-semibold text-sky-300">Agent Mode</p>
-              <Switch
-                checked={autoApproveTools}
-                onChange={handleAutoApproveChange}
-                className={`relative inline-flex h-5 w-11 items-center rounded-full transition ${
-                  autoApproveTools
-                    ? 'bg-gradient-to-r from-sky-500 via-emerald-400 to-sky-500 shadow-[0_0_16px_rgba(56,189,248,0.45)]'
-                    : 'bg-slate-600/80'
-                }`}
-                style={agentModeSwitchStyle}
-              >
-                <span className="sr-only">Agent Mode</span>
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                    autoApproveTools
-                      ? 'translate-x-6 shadow-[0_0_10px_rgba(94,234,212,0.6)]'
-                      : 'translate-x-1'
-                  }`}
-                />
-              </Switch>
-            </div>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Auto-approve tool calls for autonomous operation
-            </p>
-          </div>
-        </div>
-
-        {/* See your actions Card */}
-        <div
-          className={`rounded-lg border overflow-hidden transition-all ${
-            allowAgentViewUserActions
-              ? 'border-emerald-400/40 bg-gradient-to-br from-emerald-950/50 to-slate-900/70'
-              : 'border-slate-800/70 bg-slate-900/70'
-          }`}
-        >
-          <div className="px-3 py-3 flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-semibold text-slate-100">See your actions</p>
-              <Switch
-                checked={allowAgentViewUserActions}
-                onChange={handleAgentViewActionsChange}
-                className={`relative inline-flex h-5 w-10 items-center rounded-full transition ${
-                  allowAgentViewUserActions ? 'bg-emerald-500/80' : 'bg-slate-600/80'
-                }`}
-              >
-                <span className="sr-only">Let agent see your actions</span>
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                    allowAgentViewUserActions ? 'translate-x-5' : 'translate-x-1'
-                  }`}
-                />
-              </Switch>
-            </div>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Agent can observe your interactions when you interact with a live stream
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Debug: Show hidden messages + Close Resources - side by side cards */}
-      <div className="grid grid-cols-2 gap-3">
-        {/* Show hidden messages Card */}
-        <div
-          className={`rounded-lg border overflow-hidden transition-all ${
-            showHiddenMessages
-              ? 'border-amber-400/40 bg-gradient-to-br from-amber-950/50 to-slate-900/70'
-              : 'border-slate-800/70 bg-slate-900/70'
-          }`}
-        >
-          <div className="px-3 py-3 flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-semibold text-slate-100">Show hidden messages</p>
-              <Switch
-                checked={showHiddenMessages}
-                onChange={handleShowHiddenMessagesChange}
-                className={`relative inline-flex h-5 w-10 items-center rounded-full transition ${
-                  showHiddenMessages ? 'bg-amber-500/80' : 'bg-slate-600/80'
-                }`}
-              >
-                <span className="sr-only">Show hidden messages</span>
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                    showHiddenMessages ? 'translate-x-5' : 'translate-x-1'
-                  }`}
-                />
-              </Switch>
-            </div>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Expand thought/internal messages for debugging
-            </p>
-          </div>
-        </div>
-
-        {/* Close Resources Card */}
-        {onCloseResources ? (
-          <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 overflow-hidden">
-            <div className="px-3 py-3 flex flex-col gap-2 h-full">
-              <div className="flex items-center justify-between">
-                <p className="text-sm font-semibold text-slate-100">Close resources</p>
-                <button
-                  type="button"
-                  onClick={onCloseResources}
-                  disabled={closeResourcesLoading}
-                  className="rounded-md border border-slate-600/70 bg-slate-800/70 px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:border-sky-400/40 hover:bg-slate-700/70 disabled:opacity-60"
-                >
-                  {closeResourcesLoading ? 'Closing…' : 'Close'}
-                </button>
+      {/* See your actions + Show hidden messages are temporarily disabled */}
+      {/*
+        {isDevMode ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div
+              className={`rounded-lg border overflow-hidden transition-all ${
+                allowAgentViewUserActions
+                  ? 'border-emerald-400/40 bg-gradient-to-br from-emerald-950/50 to-slate-900/70'
+                  : 'border-slate-800/70 bg-slate-900/70'
+              }`}
+            >
+              <div className="px-3 py-3 flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-semibold text-slate-100">See your actions</p>
+                  <Switch
+                    checked={allowAgentViewUserActions}
+                    onChange={handleAgentViewActionsChange}
+                    className={`relative inline-flex h-5 w-10 items-center rounded-full transition ${
+                      allowAgentViewUserActions ? 'bg-emerald-500/80' : 'bg-slate-600/80'
+                    }`}
+                  >
+                    <span className="sr-only">Let agent see your actions</span>
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                        allowAgentViewUserActions ? 'translate-x-5' : 'translate-x-1'
+                      }`}
+                    />
+                  </Switch>
+                </div>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Agent can observe your interactions when you interact with a live stream
+                </p>
               </div>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Close browsers, terminals, and other session resources
-              </p>
+            </div>
+
+            <div
+              className={`rounded-lg border overflow-hidden transition-all ${
+                showHiddenMessages
+                  ? 'border-amber-400/40 bg-gradient-to-br from-amber-950/50 to-slate-900/70'
+                  : 'border-slate-800/70 bg-slate-900/70'
+              }`}
+            >
+              <div className="px-3 py-3 flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-semibold text-slate-100">Show hidden messages</p>
+                  <Switch
+                    checked={showHiddenMessages}
+                    onChange={handleShowHiddenMessagesChange}
+                    className={`relative inline-flex h-5 w-10 items-center rounded-full transition ${
+                      showHiddenMessages ? 'bg-amber-500/80' : 'bg-slate-600/80'
+                    }`}
+                  >
+                    <span className="sr-only">Show hidden messages</span>
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                        showHiddenMessages ? 'translate-x-5' : 'translate-x-1'
+                      }`}
+                    />
+                  </Switch>
+                </div>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Expand thought/internal messages for debugging
+                </p>
+              </div>
             </div>
           </div>
-        ) : (
-          <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 overflow-hidden opacity-50">
-            <div className="px-3 py-3 flex flex-col gap-2 h-full">
-              <p className="text-sm font-semibold text-slate-100">Close resources</p>
-              <p className="text-xs text-slate-400 leading-relaxed">No active resources to close</p>
-            </div>
-          </div>
-        )}
-      </div>
+        ) : null}
+      */}
 
       {/* Compact session info */}
       <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 overflow-hidden">
@@ -482,15 +403,25 @@ export function ChatSessionSettingsDialog({
         </div>
       </div>
       {/* Download and Delete buttons */}
-      <div className="flex gap-2 mt-1">
+      <div className="flex flex-col sm:flex-row gap-2 mt-1">
+        {onCloseResources ? (
+          <button
+            type="button"
+            onClick={onCloseResources}
+            disabled={closeResourcesLoading}
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-white disabled:opacity-60"
+          >
+            {closeResourcesLoading ? 'Closing…' : 'Close Resources'}
+          </button>
+        ) : null}
         {exportJson ? (
           <button
             type="button"
             onClick={onDownloadExport}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-white flex-1 justify-center"
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-white"
           >
             <Download size={16} />
-            Download Transcript
+            Download
           </button>
         ) : (
           <p className="text-sm text-slate-400 flex-1">Session data is not available to export.</p>
@@ -500,7 +431,7 @@ export function ChatSessionSettingsDialog({
             type="button"
             onClick={onDeleteChat}
             disabled={deleteDisabled}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-500/10 px-4 py-2 text-sm font-semibold text-rose-100 transition hover:bg-rose-500/20 disabled:opacity-60"
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-500/10 px-4 py-2 text-sm font-semibold text-rose-100 transition hover:bg-rose-500/20 disabled:opacity-60"
           >
             Delete
           </button>
@@ -586,10 +517,30 @@ export function ChatSessionSettingsDialog({
   };
 
   const customHeader = (
-    <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
-      <h2 className="text-lg sm:text-xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
+    <div className="grid grid-cols-3 items-center px-4 sm:px-6 py-3 sm:py-4 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0 gap-2">
+      <h2 className="col-span-2 text-lg sm:text-xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
         Settings
       </h2>
+      <div className="col-span-1 flex items-center justify-end gap-2">
+        <span className="text-xs sm:text-sm font-semibold text-sky-200">Agent Mode</span>
+        <Switch
+          checked={autoApproveTools}
+          onChange={handleAutoApproveChange}
+          className={`relative inline-flex h-5 w-11 items-center rounded-full transition ${
+            autoApproveTools
+              ? 'bg-gradient-to-r from-sky-500 via-emerald-400 to-sky-500 shadow-[0_0_16px_rgba(56,189,248,0.45)]'
+              : 'bg-slate-600/80'
+          }`}
+          style={agentModeSwitchStyle}
+        >
+          <span className="sr-only">Agent Mode</span>
+          <span
+            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+              autoApproveTools ? 'translate-x-6 shadow-[0_0_10px_rgba(94,234,212,0.6)]' : 'translate-x-1'
+            }`}
+          />
+        </Switch>
+      </div>
     </div>
   );
 

@@ -178,8 +178,6 @@ paths:
                       filePath: "main.sh"
                       language: "bash"
                       documentation: "Uploads logs older than N days to S3"
-                    security:
-                      terminalProfileId: "aws-profile-123"
                   testCases: []
               browserTool:
                 summary: Browser automation tool
@@ -214,8 +212,6 @@ paths:
                           type: string
                           description: Page title
                       required: ["windowId", "screenshotPath"]
-                    security:
-                      browserProfileId: "default-profile"
                   testCases: []
       responses:
         '200':
@@ -239,7 +235,7 @@ paths:
         schema:
           type: string
         description: Tool identifier
-        example: "custom-tool-abc123"
+        example: "{{toolId}}"
 
     put:
       operationId: updateTool
@@ -258,7 +254,7 @@ paths:
               $ref: '#/components/schemas/UpdateToolRequest'
             example:
               tool:
-                id: "custom-tool-abc123"
+                id: "{{toolId}}"
                 name: "Log Archiver v2"
                 description: "Archives, compresses, and encrypts logs to S3"
                 categories: ["Shell", "AWS", "Security"]
@@ -378,11 +374,10 @@ paths:
                   jsonrpc: "2.0"
                   id: "exec-001"
                   params:
-                    name: "custom-tool-abc123"
+                    name: "p1_system_speak"
                     arguments:
-                      bucket: "my-logs-bucket"
-                      days: 7
-                      x_aglit_ai_tool_reason: "Archive weekly logs"
+                      text: "Hello from the API docs"
+                      x_aglit_ai_tool_reason: "Docs demo: speak text"
                   context:
                     sessionId: "session-xyz"
                     agentId: "root-agent"
@@ -390,6 +385,55 @@ paths:
                     sessionId: "session-xyz"
                     conversationSessionId: "session-xyz"
                     stream: false
+              toolInvocationTemplate:
+                summary: Execute any tool (template)
+                value:
+                  jsonrpc: "2.0"
+                  id: "exec-template"
+                  params:
+                    name: "{{toolName}}"
+                    arguments:
+                      x_aglit_ai_tool_reason: "Docs example execution"
+                  context:
+                    sessionId: "docs-session"
+                    agentId: "root-agent"
+                  _meta:
+                    sessionId: "docs-session"
+              createChat:
+                summary: Create a chat session via tool execution
+                value:
+                  jsonrpc: "2.0"
+                  id: "exec-create-chat"
+                  params:
+                    name: "p1_system_create_chat"
+                    arguments:
+                      initial_text: "Spin up a chat that triages my PagerDuty incidents."
+                      agent_id: "root-agent"
+                      context: "You are the hidden incident orchestration guide."
+                      x_aglit_ai_tool_reason: "Docs example: create chat"
+                  context:
+                    sessionId: "docs-session"
+                    agentId: "root-agent"
+                  _meta:
+                    sessionId: "docs-session"
+              followUpChat:
+                summary: Send a follow-up message via tool execution
+                value:
+                  jsonrpc: "2.0"
+                  id: "exec-follow-up"
+                  params:
+                    name: "p1_system_send_follow_up_chat"
+                    arguments:
+                      follow_up_text: "Summarize any open incidents."
+                      agent_id: "root-agent"
+                      session_id: "{{sessionId}}"
+                      history_limit: 20
+                      x_aglit_ai_tool_reason: "Docs example: follow-up chat"
+                  context:
+                    sessionId: "docs-session"
+                    agentId: "root-agent"
+                  _meta:
+                    sessionId: "docs-session"
               browserTool:
                 summary: Execute browser tool
                 value:
@@ -461,7 +505,7 @@ paths:
             schema:
               $ref: '#/components/schemas/WriteFileRequest'
             example:
-              toolId: "custom-tool-abc123"
+              toolId: "{{toolId}}"
               filePath: "main.sh"
               content: |
                 #!/bin/bash

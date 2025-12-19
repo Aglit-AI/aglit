@@ -51,6 +51,10 @@ function isDevModeEarly(): boolean {
   return true;
 }
 
+// App URI scheme - defaults to aglit-ai, can be overridden via AGLIT_APP_SCHEME env var
+// Use aglit-ai-dev in development to avoid conflicts with production app
+const APP_SCHEME = process.env.AGLIT_APP_SCHEME || 'aglit-ai';
+
 const ADDITIONAL_BINARY_PATHS = [
   '/usr/local/bin',
   '/opt/podman/bin',
@@ -272,7 +276,7 @@ try {
     try {
       protocol.registerSchemesAsPrivileged([
         {
-          scheme: 'aglit-ai',
+          scheme: APP_SCHEME,
           privileges: {
             secure: true,
             standard: true,
@@ -281,8 +285,12 @@ try {
           },
         },
       ]);
+      console.log(`✅ [Protocol] Registered ${APP_SCHEME}:// as privileged scheme`);
     } catch (schemeError) {
-      console.warn('⚠️ [Protocol] Failed to register aglit-ai as privileged scheme:', schemeError);
+      console.warn(
+        `⚠️ [Protocol] Failed to register ${APP_SCHEME} as privileged scheme:`,
+        schemeError
+      );
     }
   }
   systemPreferences = electron.systemPreferences;
@@ -1719,12 +1727,14 @@ function registerSessionAssetProtocol(storageManager: StorageManager): void {
   const userDataRoot = path.resolve(storageManager.userDataPath);
 
   try {
-    protocol.registerFileProtocol('aglit-ai', (request: any, callback: any) => {
+    const schemePrefix = `${APP_SCHEME}://`;
+    protocol.registerFileProtocol(APP_SCHEME, (request: any, callback: any) => {
       try {
-        const prefix = 'aglit-ai://';
-        const raw = request.url.startsWith(prefix) ? request.url.slice(prefix.length) : request.url;
+        const raw = request.url.startsWith(schemePrefix)
+          ? request.url.slice(schemePrefix.length)
+          : request.url;
 
-        // Handle session asset requests (aglit-ai://session/...)
+        // Handle session asset requests ({scheme}://session/...)
         if (raw.startsWith('session/')) {
           const relativePath = raw.slice('session/'.length);
           const decoded = decodeURIComponent(relativePath).replace(/^\/+/g, '');
@@ -1732,7 +1742,7 @@ function registerSessionAssetProtocol(storageManager: StorageManager): void {
 
           if (!candidatePath.startsWith(userDataRoot)) {
             console.warn(
-              '⚠️ [Protocol] Denied aglit-ai session request for path outside userData root:',
+              `⚠️ [Protocol] Denied ${APP_SCHEME} session request for path outside userData root:`,
               candidatePath
             );
             callback({ error: -10 });
@@ -1744,18 +1754,18 @@ function registerSessionAssetProtocol(storageManager: StorageManager): void {
         }
 
         // For other paths (like oauth callbacks), return error - they should be handled elsewhere
-        console.warn('⚠️ [Protocol] Unhandled aglit-ai:// path:', raw);
+        console.warn(`⚠️ [Protocol] Unhandled ${APP_SCHEME}:// path:`, raw);
         callback({ error: -6 });
       } catch (error) {
-        console.warn('⚠️ [Protocol] Failed to resolve aglit-ai request:', error);
+        console.warn(`⚠️ [Protocol] Failed to resolve ${APP_SCHEME} request:`, error);
         callback({ error: -6 });
       }
     });
 
     sessionAssetProtocolRegistered = true;
-    console.log('✅ [Protocol] aglit-ai file protocol registered');
+    console.log(`✅ [Protocol] ${APP_SCHEME} file protocol registered`);
   } catch (error) {
-    console.warn('⚠️ [Protocol] Failed to register aglit-ai protocol:', error);
+    console.warn(`⚠️ [Protocol] Failed to register ${APP_SCHEME} protocol:`, error);
   }
 }
 
@@ -2244,11 +2254,19 @@ async function initializeServices() {
       console.log(
         `🔧 [CORS] Configuring CORS for desktop app on port: ${desktopAppPort} (from env: ${process.env.VITE_DESKTOP_APP_PORT})`
       );
+      // Web app port (app.aglit.ai in prod, localhost:6173 in dev)
+      const webAppPort = process.env.VITE_APP_PORT || '6173';
+      console.log(
+        `🔧 [CORS] Configuring CORS for web app on port: ${webAppPort} (from env: ${process.env.VITE_APP_PORT})`
+      );
       expressApp.use(
         cors({
           origin: [
             `http://localhost:${desktopAppPort}`,
             'http://localhost:5174', // Explicit fallback for desktop app
+            `http://localhost:${webAppPort}`, // Web app (Anywhere Access iframe)
+            'http://localhost:6173', // Explicit fallback for web app
+            'http://localhost:5173', // Landing page
             'http://localhost:3000',
             'https://playground.ai.cloudflare.com',
           ],
@@ -4068,7 +4086,6 @@ if (isElectronContext) {
       // Settings → Dependencies dialog instead of auto-installing at startup
       await ensureRuntime('electron');
       if (process.platform === 'darwin' && systemPreferences) {
-
         try {
           // Get app version for permission state tracking
           let appVersion = 'unknown';
@@ -4147,7 +4164,6 @@ if (isElectronContext) {
         } catch (error) {
           console.warn('⚠️ [Permissions] Failed to check accessibility access:', error);
         }
-
       }
       await initializeServices();
       servicesInitialized = true; // Mark as initialized for execution mode switching
@@ -4449,18 +4465,20 @@ async function handleDeepLink(url: string): Promise<void> {
 
 // Electron-specific event handlers (only when running in Electron context)
 if (isElectronContext) {
-  // Register as default protocol handler for aglit-ai:// URLs
+  // Register as default protocol handler for the app scheme
+  // Dev uses aglit-ai-dev://, production uses aglit-ai://
   if (process.defaultApp) {
     // During development, register with the path to Electron
     if (process.argv.length >= 2) {
-      app.setAsDefaultProtocolClient('aglit-ai', process.execPath, [path.resolve(process.argv[1])]);
+      app.setAsDefaultProtocolClient(APP_SCHEME, process.execPath, [path.resolve(process.argv[1])]);
     }
   } else {
     // In production, register normally
-    app.setAsDefaultProtocolClient('aglit-ai');
+    app.setAsDefaultProtocolClient(APP_SCHEME);
   }
+  console.log(`✅ [DeepLink] Registered as handler for ${APP_SCHEME}:// URLs`);
 
-  // Handle aglit-ai:// URL opens (macOS)
+  // Handle deep link URL opens (macOS)
   app.on('open-url', (event: Electron.Event, url: string) => {
     event.preventDefault();
     console.log('🔗 [DeepLink] Received URL:', url);

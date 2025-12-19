@@ -22,6 +22,8 @@ import {
   getToolSchema,
 } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
+
+import { APP_SCHEME } from '../../../../config/app-scheme';
 import { PathManager } from '../../../../utils/path-manager';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { AgentSyncService } from '../../../default/agent-sync-service';
@@ -182,10 +184,7 @@ export class SystemToolsProvider {
     );
     // Todo tools
     this.addTodosTool = new AddTodosTool(this.sessionTodoService);
-    this.markTodoDoneTool = new MarkTodoDoneTool(
-      this.sessionTodoService,
-      this.chatHistoryService
-    );
+    this.markTodoDoneTool = new MarkTodoDoneTool(this.sessionTodoService, this.chatHistoryService);
     this.viewTodosTool = new ViewTodosTool(this.sessionTodoService);
 
     // Builder tools
@@ -1022,14 +1021,16 @@ export class SystemToolsProvider {
               });
               if (frame?.path) {
                 // Frame paths can be in multiple formats:
-                // 1. aglit-ai://session/agents/{agentId}/sessions/{sessionId}/... (internal URI)
+                // 1. {scheme}://session/agents/{agentId}/sessions/{sessionId}/... (internal URI)
                 // 2. /session-assets/{agentId}/{sessionId}/... (HTTP URL format)
                 // We need to extract the local file path from either format
 
-                // Try aglit-ai:// URI format first (most common for live stream frames)
-                const aglitMatch = frame.path.match(
-                  /^aglit-ai:\/\/session\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/
+                // Try session asset URI format first (most common for live stream frames)
+                // Dynamically match the scheme (aglit-ai or aglit-ai-dev)
+                const schemeRegex = new RegExp(
+                  `^${APP_SCHEME.replace(/-/g, '\\-')}:\\/\\/session\\/agents\\/([^/]+)\\/sessions\\/([^/]+)\\/(.+)$`
                 );
+                const aglitMatch = frame.path.match(schemeRegex);
                 // Fallback to /session-assets/ URL format
                 const sessionAssetsMatch = frame.path.match(
                   /^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/

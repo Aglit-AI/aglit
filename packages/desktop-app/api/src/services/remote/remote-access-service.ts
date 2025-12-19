@@ -634,16 +634,6 @@ export class RemoteAccessService extends EventEmitter {
       return;
     }
 
-    // Local tunnel provider requires agentId for each tunnel, so shared user tunnels
-    // are not supported. Skip user tunnel creation but allow agent tunnel provisioning.
-    if (this.tunnelProvider?.id === 'local') {
-      verboseLog(
-        `ℹ️ [RemoteAccess] Local tunnel provider does not support shared user tunnels; agents will get dedicated tunnels`
-      );
-      this.agentTunnelProvisioningAllowed = true;
-      return;
-    }
-
     try {
       const userId = this.userRemoteAccessUserId ?? (await this.getPrimaryUserId());
       if (!userId) {
@@ -5535,14 +5525,6 @@ export class RemoteAccessService extends EventEmitter {
       throw new Error('User remote access requires tunnel support, which is currently disabled');
     }
 
-    // Local tunnel provider requires agentId for routing, so shared user tunnels are not supported
-    if (this.tunnelProvider?.id === 'local') {
-      throw new Error(
-        'Local tunnel provider does not support shared user tunnels. ' +
-          'Each agent requires a dedicated tunnel with its own port for routing.'
-      );
-    }
-
     if (!this.ensureWorkerModeEnabled('user remote access enable')) {
       throw new Error('Remote access worker mode disabled on this instance');
     }
@@ -5563,18 +5545,25 @@ export class RemoteAccessService extends EventEmitter {
       throw new TunnelError('Anywhere access is not enabled for this user', userId);
     }
 
-    let tunnelInfo: TunnelInfo;
-    try {
-      tunnelInfo = await this.ensureUserRemoteAccessTunnelInitialized(userId);
-      this.log(`✅ User remote access tunnel available: ${tunnelInfo.url}`);
-    } catch (error) {
-      this.log(
-        `❌ Failed to initialize user remote access tunnel: ${error instanceof Error ? error.message : 'Unknown error'}`
-      );
-      throw new TunnelError('Failed to enable user remote access');
-    }
+    let tunnelUrl: string;
 
-    const tunnelUrl = tunnelInfo.url;
+    // Local tunnel provider: use direct URL to remote access server (no tunnel process needed)
+    if (this.tunnelProvider?.id === 'local') {
+      tunnelUrl = `http://localhost:${remoteAccessPort}`;
+      this.log(`✅ Local dev mode: using direct URL ${tunnelUrl} for user remote access`);
+    } else {
+      let tunnelInfo: TunnelInfo;
+      try {
+        tunnelInfo = await this.ensureUserRemoteAccessTunnelInitialized(userId);
+        this.log(`✅ User remote access tunnel available: ${tunnelInfo.url}`);
+      } catch (error) {
+        this.log(
+          `❌ Failed to initialize user remote access tunnel: ${error instanceof Error ? error.message : 'Unknown error'}`
+        );
+        throw new TunnelError('Failed to enable user remote access');
+      }
+      tunnelUrl = tunnelInfo.url;
+    }
     const needsRegistration = true;
 
     // Register/update with public API if needed
@@ -5652,23 +5641,18 @@ export class RemoteAccessService extends EventEmitter {
    */
   private async deregisterUserRemoteAccessFromAPI(_userId: string): Promise<void> {
     try {
-      const managementServiceUrl = this.managementServiceUrl;
-      const deregistrationUrl = `${managementServiceUrl}/users/me/remote-access`;
+      this.log(`📡 Deregistering user remote access from API`);
 
-      this.log(`📡 Deregistering user remote access from API: ${deregistrationUrl}`);
+      // Use callManagementService with DELETE method to include auth headers
+      await this.callManagementService<{ success: boolean }>(
+        `users/me/remote-access`,
+        { enabled: false },
+        0,
+        'DELETE'
+      );
 
-      const fetch = await getFetch();
-      const response = await fetch(deregistrationUrl, {
-        method: 'DELETE',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-      });
-
-      if (response.ok) {
-        this.log(`✅ Successfully deregistered user remote access from public API`);
-        this.userRemoteAccessRegistrationAt = null;
-      }
+      this.log(`✅ Successfully deregistered user remote access from public API`);
+      this.userRemoteAccessRegistrationAt = null;
     } catch (error) {
       this.log(
         `⚠️ Failed to deregister from public API (non-critical): ${error instanceof Error ? error.message : 'Unknown error'}`

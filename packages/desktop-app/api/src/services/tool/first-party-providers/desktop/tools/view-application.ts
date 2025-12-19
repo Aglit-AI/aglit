@@ -191,14 +191,18 @@ export class DesktopViewTool extends BaseDesktopTool {
       for (const [index, window] of prioritizedWindows.entries()) {
         const windowStart = performance.now();
         try {
+          const prepareStart = performance.now();
           await this.prepareWindowForCapture({
             appId,
             appName,
             window,
           });
+          console.log(`[Perf] prepareWindowForCapture took ${(performance.now() - prepareStart).toFixed(0)}ms`);
+
           let reusedVisionMetadata: Record<string, unknown> | undefined;
           let screenshot: WindowScreenshotCapture | null = null;
 
+          const reuseStart = performance.now();
           const reusedCapture = await this.tryReuseLiveStreamWindowCapture({
             context,
             appId,
@@ -207,6 +211,7 @@ export class DesktopViewTool extends BaseDesktopTool {
             sessionDirs,
             recordLatest: index === 0,
           });
+          console.log(`[Perf] tryReuseLiveStreamWindowCapture took ${(performance.now() - reuseStart).toFixed(0)}ms (reused=${!!reusedCapture})`);
 
           if (reusedCapture) {
             screenshot = reusedCapture.capture;
@@ -218,6 +223,7 @@ export class DesktopViewTool extends BaseDesktopTool {
               appId,
               ownerName: window.ownerName ?? appName ?? appId,
             };
+            const captureStart = performance.now();
             screenshot = await this.captureWindowScreenshot(windowWithBundleId, context, {
               appName,
               appId,
@@ -225,12 +231,14 @@ export class DesktopViewTool extends BaseDesktopTool {
               recordLatest: index === 0,
               sessionDirs,
             });
+            console.log(`[Perf] captureWindowScreenshot took ${(performance.now() - captureStart).toFixed(0)}ms`);
           }
 
           if (!screenshot) {
             throw new Error('Failed to obtain screenshot for window.');
           }
 
+          const visionStart = performance.now();
           const vision = await this.generateVisionIndex({
             screenshotPath: screenshot.screenshotPath,
             artifactPath: screenshot.artifactPath,
@@ -241,6 +249,7 @@ export class DesktopViewTool extends BaseDesktopTool {
               ...(reusedVisionMetadata ?? {}),
             },
           });
+          console.log(`[Perf] generateVisionIndex took ${(performance.now() - visionStart).toFixed(0)}ms`);
 
           const normalizedWindowId =
             typeof screenshot.windowId === 'number' ? screenshot.windowId : window.id;
@@ -257,6 +266,7 @@ export class DesktopViewTool extends BaseDesktopTool {
           // Seed live stream frame - await to ensure stream exists before tool result
           if (screenshot.windowId) {
             const streamLabel = formatAppStreamLabel(appName, screenshot.windowTitle, appId);
+            const frameStart = performance.now();
             await this.captureAppFrameAfterAction(context, {
               appId,
               windowId: screenshot.windowId,
@@ -264,7 +274,10 @@ export class DesktopViewTool extends BaseDesktopTool {
               windowName: screenshot.windowTitle,
               label: streamLabel,
             });
+            console.log(`[Perf] captureAppFrameAfterAction took ${(performance.now() - frameStart).toFixed(0)}ms`);
           }
+
+          console.log(`[Perf] Total window capture took ${(performance.now() - windowStart).toFixed(0)}ms`);
 
           break; // Only capture top window
         } catch (error: any) {
@@ -617,7 +630,9 @@ export class DesktopViewTool extends BaseDesktopTool {
     );
 
     const displayIds = captures.map(capture => capture.displayId);
-    const primaryDisplayId = displayIds.length === 1 ? displayIds[0] : undefined;
+    // Always set primaryDisplayId to the first display for stream matching
+    // This ensures afterFrame can be added by the streaming interceptor
+    const primaryDisplayId = displayIds.length > 0 ? displayIds[0] : undefined;
     const captureTimestamp = new Date();
     const timestampIso = captureTimestamp.toISOString();
     const streamLabel = `Desktop ${timestampIso.substring(11, 19)}`;

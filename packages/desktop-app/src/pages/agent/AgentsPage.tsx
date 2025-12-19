@@ -41,6 +41,7 @@ import {
 import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { Dialog } from '../../components/Dialog';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
+import { DocsExamples } from '../../components/docs/DocsExamples';
 import {
   ActionConfig,
   BaseListItem,
@@ -1306,77 +1307,14 @@ export function AgentsPage() {
     ],
     []
   );
-  const createAgentCurl = useMemo(
-    () =>
-      [
-        `curl -X POST ${agentApiBaseUrl}/agents/root-agent/tools/execute \\`,
-        `  -H 'Content-Type: application/json' \\`,
-        "  -d '{",
-        '    "jsonrpc": "2.0",',
-        '    "id": "create-agent-cli",',
-        '    "params": {',
-        '      "name": "p1_system_create_agent",',
-        '      "arguments": {',
-        '        "name": "CLI bootstrap agent",',
-        '        "description": "CLI-managed helper agent.",',
-        '        "systemPrompt": "You are the automation bootstrapper.",',
-        '        "toolIds": ["p1_browser_navigate", "p1_terminal_type"],',
-        '        "categories": ["Automation"],',
-        '        "examplePhrases": [{"phrase": "Prepare my dev shell"}],',
-        '        "toolTimeoutSeconds": 90,',
-        '        "x_aglit_ai_tool_reason": "Docs demo: create agent via CLI"',
-        '      }',
-        '    },',
-        '    "context": {',
-        '      "sessionId": "seed-cli-session",',
-        '      "agentId": "root-agent"',
-        '    },',
-        '    "_meta": {',
-        '      "sessionId": "seed-cli-session"',
-        '    }',
-        "  }'",
-      ].join('\n'),
-    [agentApiBaseUrl]
-  );
-  const updateAgentCurl = useMemo(
-    () =>
-      [
-        `curl -X POST ${agentApiBaseUrl}/agents/root-agent/tools/execute \\`,
-        `  -H 'Content-Type: application/json' \\`,
-        "  -d '{",
-        '    "jsonrpc": "2.0",',
-        '    "id": "update-agent-cli",',
-        '    "params": {',
-        '      "name": "p1_system_update_agent",',
-        '      "arguments": {',
-        '        "agentId": "your-agent-id",',
-        '        "updates": {',
-        '          "systemPrompt": "Tighten the prompt with new SOPs.",',
-        '          "toolIds": ["p1_browser_navigate", "p1_terminal_type"],',
-        '          "categories": ["Automation", "SRE"]',
-        '        },',
-        '        "x_aglit_ai_tool_reason": "Docs demo: update agent via CLI"',
-        '      }',
-        '    },',
-        '    "context": {',
-        '      "sessionId": "seed-cli-session",',
-        '      "agentId": "root-agent"',
-        '    },',
-        '    "_meta": {',
-        '      "sessionId": "seed-cli-session"',
-        '    }',
-        "  }'",
-      ].join('\n'),
-    [agentApiBaseUrl]
-  );
-  const deleteAgentCurl = useMemo(
-    () => `curl -X DELETE ${agentApiBaseUrl}/agents/your-agent-id`,
-    [agentApiBaseUrl]
-  );
-  const listAgentsCurl = useMemo(() => `curl -X GET ${agentApiBaseUrl}/agents`, [agentApiBaseUrl]);
-  const getAgentCurl = useMemo(
-    () => `curl -X GET ${agentApiBaseUrl}/agents/your-agent-id`,
-    [agentApiBaseUrl]
+  const agentDocsOperationIds = useMemo(
+    () => ({
+      create: ['createAgent'],
+      list: ['listAgents'],
+      get: ['getAgent'],
+      chat: ['executeTool'],
+    }),
+    []
   );
 
   // Publish Dialog state - using useRemoteChatPublish hook
@@ -3511,20 +3449,17 @@ export function AgentsPage() {
                 <section className="space-y-2">
                   <h3 className="text-base font-semibold text-sky-200">Create an agent via HTTP</h3>
                   <p>
-                    The root agent exposes the builder toolset through{' '}
+                    Create agents directly through the REST API using{' '}
                     <code className="rounded bg-slate-900/70 px-1 py-0.5 text-[11px]">
-                      POST {agentApiBaseUrl}/agents/root-agent/tools/execute
+                      POST {agentApiBaseUrl}/agents
                     </code>
-                    . Specify the canonical tool ID{' '}
-                    <code className="font-mono text-[11px] text-sky-200">
-                      p1_system_create_agent
-                    </code>{' '}
-                    and include every required field (the tool enforces{' '}
-                    <code className="font-mono text-[11px] text-sky-200">description</code> and
-                    <code className="font-mono text-[11px] text-sky-200">toolIds</code>).
+                    . The example payload below is fully compatible with the agent builder.
                   </p>
-                  <p className="mb-2 text-blue-100/80">Create agent (verbatim curl):</p>
-                  <CopyableCodeSnippet code={createAgentCurl} language="bash" />
+                  <DocsExamples
+                    baseUrl={agentApiBaseUrl}
+                    operationIds={agentDocsOperationIds.create}
+                    exampleGroup="api"
+                  />
                   <p>
                     The response contains a summary plus the new{' '}
                     <code className="font-mono text-[11px] text-sky-200">agentId</code>. List agents
@@ -3536,45 +3471,31 @@ export function AgentsPage() {
                   </p>
                 </section>
                 <section className="space-y-2">
-                  <h3 className="text-base font-semibold text-sky-200">Update an agent</h3>
+                  <h3 className="text-base font-semibold text-sky-200">Create chats via HTTP</h3>
                   <p>
-                    Use the same endpoint with{' '}
-                    <code className="font-mono text-[11px] text-sky-200">
-                      p1_system_update_agent
-                    </code>{' '}
-                    to patch name, system prompt, tools, or metadata. Provide the target
-                    <code className="font-mono text-[11px] text-sky-200">agentId</code> plus a
-                    partial
-                    <code className="font-mono text-[11px] text-sky-200">updates</code> object.
+                    Start a chat session and send follow-ups by invoking the system chat tools via
+                    the JSON-RPC execute endpoint.
                   </p>
-                  <CopyableCodeSnippet code={updateAgentCurl} language="bash" />
-                  <p>
-                    Read the latest config at any time via{' '}
-                    <code className="font-mono text-[11px] text-sky-200">
-                      GET {agentApiBaseUrl}/agents/&lt;agentId&gt;
-                    </code>
-                    .
-                  </p>
-                </section>
-                <section className="space-y-2">
-                  <h3 className="text-base font-semibold text-sky-200">Delete an agent</h3>
-                  <p>
-                    Deletion goes through the standard REST router. Make sure the agent is not the
-                    root/system default before sending the request. Replace{' '}
-                    <code className="text-sky-200">your-agent-id</code> with the target agent.
-                  </p>
-                  <CopyableCodeSnippet code={deleteAgentCurl} language="bash" />
-                  <p>
-                    The endpoint returns{' '}
-                    <code className="font-mono text-[11px]">204 No Content</code> on success. If the
-                    agent is still published or marked default you'll receive a 400/403 with the
-                    reason.
+                  <DocsExamples
+                    baseUrl={agentApiBaseUrl}
+                    operationIds={agentDocsOperationIds.chat}
+                    exampleIds={['executeTool:createChat', 'executeTool:followUpChat']}
+                    exampleGroup="tools"
+                  />
+                  <p className="text-xs text-slate-400">
+                    The response includes a{' '}
+                    <code className="font-mono text-[11px] text-sky-200">sessionId</code> you can
+                    reuse for follow-ups.
                   </p>
                 </section>
                 <section className="space-y-2">
                   <h3 className="text-base font-semibold text-sky-200">List all agents</h3>
                   <p>Fetch all agents registered in the desktop app.</p>
-                  <CopyableCodeSnippet code={listAgentsCurl} language="bash" />
+                  <DocsExamples
+                    baseUrl={agentApiBaseUrl}
+                    operationIds={agentDocsOperationIds.list}
+                    exampleGroup="api"
+                  />
                   <p className="text-xs text-slate-400">
                     Returns an array of agent objects with their IDs, names, and configuration.
                   </p>
@@ -3585,7 +3506,11 @@ export function AgentsPage() {
                     Fetch the full configuration for a specific agent. Replace{' '}
                     <code className="text-sky-200">your-agent-id</code> with the target agent.
                   </p>
-                  <CopyableCodeSnippet code={getAgentCurl} language="bash" />
+                  <DocsExamples
+                    baseUrl={agentApiBaseUrl}
+                    operationIds={agentDocsOperationIds.get}
+                    exampleGroup="api"
+                  />
                   <p className="text-xs text-slate-400">
                     Returns the complete agent object including system prompt, tools, and metadata.
                   </p>

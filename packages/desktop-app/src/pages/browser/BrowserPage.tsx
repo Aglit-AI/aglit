@@ -17,11 +17,11 @@ import {
   Trash2,
 } from 'lucide-react';
 
-import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
 import { Step, Stepper } from '../../components/Stepper';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
+import { DocsExamples } from '../../components/docs/DocsExamples';
 import {
   ActionConfig,
   BaseListItem,
@@ -298,95 +298,9 @@ export function BrowserPage() {
     ],
     []
   );
-  const createBrowserCurl = useMemo(
-    () =>
-      [
-        `curl -X POST ${browserApiBaseUrl}/agents/root-agent/tools/execute \\`,
-        "  -H 'Content-Type: application/json' \\",
-        "  -d '{",
-        '    "jsonrpc": "2.0",',
-        '    "id": "create-browser-profile",',
-        '    "params": {',
-        '      "name": "p1_system_create_browser_profile",',
-        '      "arguments": {',
-        '        "name": "Docs demo browser",',
-        '        "description": "Profile for vendor portals with strict origin limits.",',
-        '        "securitySettings": {',
-        '          "allowedOrigins": ["https://console.aws.amazon.com", "https://status.example.com"]',
-        '        },',
-        '        "settings": {',
-        '          "sessionOptions": { "shareSessionDataAcrossAgents": false }',
-        '        },',
-        '        "x_aglit_ai_tool_reason": "Docs demo: create browser profile"',
-        '      }',
-        '    },',
-        '    "context": {',
-        '      "agentId": "root-agent",',
-        '      "sessionId": "browser-docs-session"',
-        '    },',
-        '    "_meta": { "sessionId": "browser-docs-session" }',
-        "  }'",
-      ].join('\n'),
-    [browserApiBaseUrl]
-  );
-  const updateBrowserCurl = useMemo(
-    () =>
-      [
-        `curl -X POST ${browserApiBaseUrl}/agents/root-agent/tools/execute \\`,
-        "  -H 'Content-Type: application/json' \\",
-        "  -d '{",
-        '    "jsonrpc": "2.0",',
-        '    "id": "update-browser-profile",',
-        '    "params": {',
-        '      "name": "p1_system_update_browser_profile",',
-        '      "arguments": {',
-        '        "profileId": "browser-profile-id",',
-        '        "description": "Allow shared credentials for onboarding sprint.",',
-        '        "securitySettings": {',
-        '          "allowedOrigins": [',
-        '            "https://console.aws.amazon.com",',
-        '            "https://status.example.com",',
-        '            "https://jira.example.com"',
-        '          ]',
-        '        },',
-        '        "settings": {',
-        '          "metadata": { "categories": ["Vendors", "Ops"] }',
-        '        },',
-        '        "x_aglit_ai_tool_reason": "Docs demo: update browser profile"',
-        '      }',
-        '    },',
-        '    "context": {',
-        '      "agentId": "root-agent",',
-        '      "sessionId": "browser-docs-session"',
-        '    },',
-        '    "_meta": { "sessionId": "browser-docs-session" }',
-        "  }'",
-      ].join('\n'),
-    [browserApiBaseUrl]
-  );
-  const inspectBrowserCurl = useMemo(
-    () =>
-      [
-        `curl -X POST ${browserApiBaseUrl}/agents/root-agent/tools/execute \\`,
-        "  -H 'Content-Type: application/json' \\",
-        "  -d '{",
-        '    "jsonrpc": "2.0",',
-        '    "id": "inspect-browser-profile",',
-        '    "params": {',
-        '      "name": "p1_system_get_browser_profile",',
-        '      "arguments": {',
-        '        "profileId": "browser-profile-id",',
-        '        "x_aglit_ai_tool_reason": "Docs demo: inspect browser profile"',
-        '      }',
-        '    },',
-        '    "context": {',
-        '      "agentId": "root-agent",',
-        '      "sessionId": "browser-docs-session"',
-        '    },',
-        '    "_meta": { "sessionId": "browser-docs-session" }',
-        "  }'",
-      ].join('\n'),
-    [browserApiBaseUrl]
+  const browserProfileOperationIds = useMemo(
+    () => ['createBrowserProfile', 'getBrowserProfile', 'updateBrowserProfile'],
+    []
   );
 
   const creationSteps = useMemo<Step[]>(
@@ -1320,12 +1234,14 @@ export function BrowserPage() {
       } else {
         // Close resources for all profiles
         for (const profile of profiles) {
-          await systemTools.closeBrowserProfileResources(
-            { profileId: profile.id },
-            'User closed all browser resources from UI'
-          ).catch(error => {
-            console.warn(`Failed to close browsers for profile ${profile.id}:`, error);
-          });
+          await systemTools
+            .closeBrowserProfileResources(
+              { profileId: profile.id },
+              'User closed all browser resources from UI'
+            )
+            .catch(error => {
+              console.warn(`Failed to close browsers for profile ${profile.id}:`, error);
+            });
         }
       }
 
@@ -1521,62 +1437,20 @@ export function BrowserPage() {
             {browserDocsTab === 'apis' && (
               <>
                 <section className="space-y-3">
-                  <h3 className="text-base font-semibold text-sky-200">Create a browser profile</h3>
+                  <h3 className="text-base font-semibold text-sky-200">Browser profile APIs</h3>
                   <p>
-                    Invoke{' '}
-                    <code className="font-mono text-[11px] text-sky-200">
-                      p1_system_create_browser_profile
-                    </code>{' '}
-                    via the Tools API to seed a sandboxed profile with allowed origins and session
-                    sharing preferences. The builder mirrors the UI&rsquo;s validation.
+                    Create or update profiles through the REST endpoints, then fetch the profile
+                    details to verify the latest settings.
                   </p>
-                  <CopyableCodeSnippet code={createBrowserCurl} language="bash" />
+                  <DocsExamples
+                    baseUrl={browserApiBaseUrl}
+                    operationIds={browserProfileOperationIds}
+                    exampleGroup="api"
+                  />
                   <p className="text-xs text-slate-400">
-                    The response includes the{' '}
-                    <code className="font-mono text-[11px]">profileId</code> you&rsquo;ll reuse for
-                    updates and launches.
-                  </p>
-                </section>
-                <section className="space-y-3">
-                  <h3 className="text-base font-semibold text-sky-200">
-                    Update an existing profile
-                  </h3>
-                  <p>
-                    Call{' '}
-                    <code className="font-mono text-[11px] text-sky-200">
-                      p1_system_update_browser_profile
-                    </code>{' '}
-                    with the fields you want to adjust. Anything omitted remains untouched so you
-                    can script incremental policy changes.
-                  </p>
-                  <CopyableCodeSnippet code={updateBrowserCurl} language="bash" />
-                  <p className="text-xs text-slate-400">
-                    Pair this with{' '}
-                    <code className="font-mono text-[11px] text-sky-200">
-                      GET /browser-profiles
-                    </code>{' '}
-                    to confirm the latest state before making destructive edits.
-                  </p>
-                </section>
-                <section className="space-y-3">
-                  <h3 className="text-base font-semibold text-sky-200">
-                    Manage &amp; audit profiles
-                  </h3>
-                  <p>
-                    Use{' '}
-                    <code className="font-mono text-[11px] text-sky-200">
-                      p1_system_get_browser_profile
-                    </code>{' '}
-                    to pull the serialized JSON for a given profile. It includes session options,
-                    secrets metadata, and allowed origins so you can diff against IaC manifests.
-                  </p>
-                  <CopyableCodeSnippet code={inspectBrowserCurl} language="bash" />
-                  <p className="text-xs text-slate-400">
-                    For fleet-wide inventory, hit{' '}
-                    <code className="font-mono text-[11px] text-sky-200">
-                      GET /browser-profiles
-                    </code>{' '}
-                    and iterate over the returned IDs through the Tool endpoint above.
+                    The create/update response includes the{' '}
+                    <code className="font-mono text-[11px]">profileId</code> to reuse for launches
+                    and audits.
                   </p>
                 </section>
               </>

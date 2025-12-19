@@ -38,6 +38,14 @@
                   additionalProperties: true
                 defaultWorkingDirectory:
                   type: string
+            example:
+              name: "Docs Terminal Profile"
+              description: "Profile used for docs examples."
+              defaultWorkingDirectory: "/Users/allen"
+              settings:
+                allowlist:
+                  - "ls"
+                  - "pwd"
       responses:
         '201':
           description: Created terminal profile
@@ -106,6 +114,15 @@
                   additionalProperties: true
                 defaultWorkingDirectory:
                   type: string
+            example:
+              name: "Docs Terminal Profile (Updated)"
+              description: "Updated profile used for docs examples."
+              defaultWorkingDirectory: "/Users/allen/Projects"
+              settings:
+                allowlist:
+                  - "ls"
+                  - "pwd"
+                  - "cat"
       responses:
         '200':
           description: Updated terminal profile
@@ -301,4 +318,3 @@
                           type: string
                         error:
                           type: string
-

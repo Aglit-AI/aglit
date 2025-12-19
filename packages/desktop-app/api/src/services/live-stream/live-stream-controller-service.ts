@@ -18,6 +18,7 @@ import type {
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, getDefaultAppName, getStreamTypeFromAppId } from '@aglit-ai/types';
 
+import { APP_SCHEME } from '../../config/app-scheme';
 import {
   broadcastToSubscribers,
   emitEventToSession,
@@ -2003,7 +2004,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         frameTimestampsForSnapshot[i] = timestampInMs;
 
         // Generate aglit-ai://session/ URL
-        const aglitSessionUrl = `aglit-ai://session/agents/${agentId}/sessions/${sessionId}/live-streams/${streamId}/frames/${destFilename}`;
+        const aglitSessionUrl = `${APP_SCHEME}://session/agents/${agentId}/sessions/${sessionId}/live-streams/${streamId}/frames/${destFilename}`;
         framePaths.push(aglitSessionUrl);
         localPaths.push(destFilePath);
       }

@@ -214,8 +214,18 @@ export function getManagementApiBaseUrl(): string {
  * Get the agent store base URL from environment.
  * Used for publishing and importing agents.
  * Defaults to https://store.aglit.ai in production.
+ *
+ * Note: In development, VITE_AGENT_STORE_URL points to the frontend (Vite on 7173),
+ * but the API (wrangler on 8787/8788) is where archives are served from.
+ * Use AGLIT_AGENT_STORE_API_URL to override the API URL in dev if needed.
  */
 export function getAgentStoreBaseUrl(): string {
+  // First check for explicit API URL (useful in dev where frontend and API are on different ports)
+  const apiUrl = process.env.AGLIT_AGENT_STORE_API_URL;
+  if (apiUrl) {
+    return normalizeBaseUrl(apiUrl);
+  }
+  // Fall back to general store URL
   const envUrl = process.env.AGLIT_AGENT_STORE_URL || process.env.VITE_AGENT_STORE_URL;
   if (envUrl) {
     return normalizeBaseUrl(envUrl);

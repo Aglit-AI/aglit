@@ -66,11 +66,15 @@ export function useBufferedImageSwap<T>(
     }
 
     if (!nextSrc) {
-      // No incoming image - clear.
-      requestIdRef.current += 1;
-      setSrc(undefined);
-      setValue(nextValue);
-      setIsPending(false);
+      // No incoming image - keep showing current image to avoid black flash.
+      // This can happen briefly during frame transitions when the new URL
+      // hasn't been resolved yet. Only clear if we've never had an image.
+      if (!src) {
+        requestIdRef.current += 1;
+        setValue(nextValue);
+        setIsPending(false);
+      }
+      // Otherwise keep current src visible while waiting for next valid src
       return;
     }
 

@@ -1273,25 +1273,6 @@ export function Sidebar({
                       <div className="space-y-2">
                         <div
                           className="flex items-center justify-between"
-                          title="Enable remote access to your desktop app from web and mobile devices. All communication is encrypted end-to-end."
-                        >
-                          <span className="text-xs text-slate-400 cursor-help">Enabled</span>
-                          <button
-                            type="button"
-                            onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
-                            disabled={isSavingBuilderAccess}
-                            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
-                              ${builderAccessEnabled ? 'bg-sky-500' : 'bg-slate-600/50'} disabled:cursor-not-allowed disabled:opacity-60`}
-                          >
-                            <span
-                              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                                builderAccessEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                              }`}
-                            />
-                          </button>
-                        </div>
-                        <div
-                          className="flex items-center justify-between"
                           title="Require two-factor authentication (2FA) for each new remote session. A 6-digit code will be shown on your desktop that must be entered on the mobile/web app."
                         >
                           <span className="text-xs text-slate-400 cursor-help">2FA Required</span>
@@ -1334,6 +1315,20 @@ export function Sidebar({
                             />
                           </button>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
+                          disabled={isSavingBuilderAccess}
+                          title="Enable remote access to your desktop app from web and mobile devices. All communication is encrypted end-to-end."
+                          className={`w-full px-3 py-1.5 text-xs font-medium rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-60
+                            ${
+                              builderAccessEnabled
+                                ? 'text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30'
+                                : 'text-slate-100 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40'
+                            }`}
+                        >
+                          {builderAccessEnabled ? 'Disable' : 'Enable'}
+                        </button>
                       </div>
                     ) : (
                       <p className="text-[11px] text-slate-500">Sign in required</p>

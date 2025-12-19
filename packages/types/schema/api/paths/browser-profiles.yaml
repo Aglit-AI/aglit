@@ -27,6 +27,14 @@
           application/json:
             schema:
               $ref: '#/components/schemas/CreateBrowserProfileRequest'
+            example:
+              name: "Docs Browser Profile"
+              description: "Profile for documentation examples."
+              settings:
+                securitySettings:
+                  allowedOrigins:
+                    - "https://example.com"
+                headless: false
       responses:
         '201':
           description: Created profile
@@ -86,6 +94,15 @@
           application/json:
             schema:
               $ref: '#/components/schemas/UpdateBrowserProfileRequest'
+            example:
+              name: "Docs Browser Profile (Updated)"
+              description: "Updated profile for documentation examples."
+              settings:
+                securitySettings:
+                  allowedOrigins:
+                    - "https://example.com"
+                    - "https://aglit.ai"
+                headless: true
       responses:
         '200':
           description: Updated profile
@@ -268,4 +285,3 @@
                           type: string
                         error:
                           type: string
-

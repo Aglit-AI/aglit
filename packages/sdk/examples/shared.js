@@ -6,7 +6,7 @@ const { executeTool, createChat } = require('..');
 
 const baseUrl =
   process.env.AGLIT_DESKTOP_BASE_URL ??
-  `http://127.0.0.1:${process.env.SERVER_PORT ?? process.env.PORT ?? '49117'}`;
+  `http://localhost:${process.env.SERVER_PORT ?? process.env.PORT ?? '49117'}`;
 
 const agentId = process.env.AGLIT_AGENT_ID ?? 'root-agent';
 
