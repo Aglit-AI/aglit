@@ -839,7 +839,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   // Container classes
   // Full variant: height is controlled by parent Dialog, no max-h needed
   const containerClasses = isPreview
-    ? `flex min-h-0 flex-col overflow-hidden rounded-xl bg-slate-950/95 border border-slate-800/70 ${className ?? ''}`
+    ? `relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col ${className ?? ''}`
     : `flex flex-col overflow-hidden rounded-2xl bg-slate-950/95 border border-slate-800/70 ${className ?? ''}`;
 
   return (

@@ -199,6 +199,12 @@ function rebaseToUserDataPath(absolutePath: string): string {
   const userDataPath = PathManager.getUserDataPath();
   const defaultUserData = path.join(os.homedir(), '.aglit-ai');
 
+  // If the path already points at the resolved userData root (e.g., ~/.aglit-ai-dev),
+  // return it unchanged to avoid duplicating suffixes like "-dev".
+  if (absolutePath.startsWith(userDataPath)) {
+    return absolutePath;
+  }
+
   if (
     userDataPath &&
     defaultUserData &&
@@ -280,6 +286,36 @@ export function buildSessionPath(agentId: string, sessionId: string): string {
 export function ensureParentDirectoryExists(targetPath: string): void {
   const parentDir = path.dirname(targetPath);
   fs.mkdirSync(parentDir, { recursive: true });
+}
+
+export function createFileBackup(sourcePath: string): string | null {
+  try {
+    if (!fs.existsSync(sourcePath)) {
+      return null;
+    }
+
+    const stats = fs.statSync(sourcePath);
+    if (stats.isDirectory()) {
+      return null;
+    }
+
+    const dir = path.dirname(sourcePath);
+    const base = path.basename(sourcePath);
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    let backupPath = path.join(dir, `${base}.bak-${stamp}`);
+
+    // Avoid collisions in hot loops
+    let counter = 1;
+    while (fs.existsSync(backupPath)) {
+      backupPath = path.join(dir, `${base}.bak-${stamp}-${counter++}`);
+    }
+
+    fs.copyFileSync(sourcePath, backupPath);
+    return backupPath;
+  } catch (error) {
+    console.warn('[file-tool-service] Failed to create backup', error);
+    return null;
+  }
 }
 
 export function inferTextFormatFromPath(filePath: string): string {

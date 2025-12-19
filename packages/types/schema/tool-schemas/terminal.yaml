@@ -42,7 +42,7 @@ p1_terminal_open_terminal:
 
 p1_terminal_type:
   displayName: Type in Terminal
-  description: Send text/keystrokes to a terminal session and optionally press Enter.
+  description: Send text/keystrokes to a terminal session and optionally press Enter. For creating or updating files, use p1_file_write/p1_file_update instead of heredocs or redirections to avoid corrupted scripts.
   inputSchema:
     type: object
     properties:

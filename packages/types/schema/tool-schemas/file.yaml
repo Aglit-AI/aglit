@@ -64,6 +64,9 @@ p1_file_write:
       windowId:
         type: string
         description: Terminal session for path resolution
+      overwrite:
+        type: boolean
+        description: Set to true to replace an existing file (a timestamped .bak backup is stored first)
     required: [file_path, content]
   outputSchema:
     type: object

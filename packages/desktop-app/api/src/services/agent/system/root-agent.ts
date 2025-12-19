@@ -33,7 +33,7 @@ const COMBINED_SYSTEM_PROMPT = BASE_SYSTEM_PROMPT;
 export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
     phrase:
-      "Download Blender if needed. Grab the Aglit AI logo.png from aglit.ai's website and create a printable 3D stamp: 'Aglit' with the logo (extract the image into a vector and extrude) to its left on an extruded rectangle (use Blender scripting). It needs to be a functional stamp with a handle. Open the blend file in Blender and zoom to full screen using bpy in Python.",
+      "Download Blender if needed. Grab the Aglit AI logo.png from aglit.ai's website and create a printable bottle cap with the logo in the center. Make the bottle cap blue and the logo white. Open the blend file in Blender and zoom to full screen using bpy in Python.",
     tags: ['hero'],
   },
   {
@@ -307,7 +307,7 @@ export const ROOT_AGENT_TOOLS: ToolId[] = getAllToolIds().filter((id): id is Too
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
-  version: 11, // Bump version: dynamically include all p1_* tools from generated schema
+  version: 13, // Bump version: dynamically include all p1_* tools from generated schema
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,

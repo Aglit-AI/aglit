@@ -82,7 +82,7 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
     <div
       className={
         isTopPlacement
-          ? 'flex-none w-[min(280px,80vw)] sm:w-[min(320px,50vw)] lg:w-[320px]'
+          ? 'flex-none w-[min(320px,85vw)] sm:w-[min(360px,65vw)] lg:w-[384px] min-w-[280px]'
           : 'w-full'
       }
     >
@@ -193,7 +193,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
   // When className is provided (e.g., with custom width), don't include default width
   const hasCustomWidth = className && /\bw-\[/.test(className);
   const baseSideClasses = forceVisible
-    ? `flex h-full${hasCustomWidth ? '' : ' w-[384px]'}`
+    ? `flex h-full${hasCustomWidth ? '' : ' w-[384px]'}` // keep legacy width; min-width not needed when always side
     : `hidden shrink-0 lg:flex${hasCustomWidth ? '' : ' lg:w-[384px]'}`;
   const outerClassName = mergeClasses(baseSideClasses, className);
   const stickyClasses = mergeClasses(

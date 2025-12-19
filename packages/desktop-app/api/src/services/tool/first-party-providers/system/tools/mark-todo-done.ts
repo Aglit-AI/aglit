@@ -1,5 +1,6 @@
 import type { CallToolResult, SessionTodoProof } from '@aglit-ai/types';
 
+import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { SessionTodoService } from '../../../../chat/session-todo-service';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
@@ -9,7 +10,10 @@ import { BaseTool } from '../../base-tool';
  * or as not possible with a reason.
  */
 export class MarkTodoDoneTool extends BaseTool {
-  constructor(private todoService: SessionTodoService) {
+  constructor(
+    private todoService: SessionTodoService,
+    private chatHistoryService: ChatHistoryService
+  ) {
     super();
   }
 
@@ -22,7 +26,7 @@ export class MarkTodoDoneTool extends BaseTool {
   }
 
   get description(): string {
-    return `Mark todo as completed (with proofViaTool reference) or cancelled (with cancelledType: not_possible|no_longer_needed|blocked|error|other). Use p1_file_annotate for visual proof.`;
+    return `Mark todo as completed using a tool execution ID (backend derives proof) or cancelled (cancelledType: not_possible|no_longer_needed|blocked|error|other).`;
   }
 
   get shortDescription(): string {
@@ -41,34 +45,15 @@ export class MarkTodoDoneTool extends BaseTool {
           type: 'string',
           description: 'The ID of the todo item to mark as done',
         },
-        proofViaTool: {
-          type: 'object',
+        toolExecutionId: {
+          type: 'string',
           description:
-            'Reference to a tool execution that proves completion (the tool result includes any captured frames)',
-          properties: {
-            id: {
-              type: 'string',
-              description: 'The tool execution ID (ToolExecutionRecord.id)',
-            },
-            toolName: {
-              type: 'string',
-              description: 'The tool name/ID that was executed',
-            },
-            displayName: {
-              type: 'string',
-              description: 'Human-readable display name for the tool',
-            },
-            description: {
-              type: 'string',
-              description: 'Description of how this tool execution proves completion',
-            },
-          },
-          required: ['id', 'toolName'],
+            'Tool execution ID (executionId/tool_use_id). The backend will resolve proof metadata automatically.',
         },
         windowId: {
           type: 'string',
           description:
-            'IMPORTANT: Window ID from the tool execution result._meta.windowId. This is REQUIRED for push notifications to include visual proof images. Without it, notifications will not show screenshots. Extract this from any tool result that captures visuals (desktop_view, screenshot, navigate, etc).',
+            'Optional: window/stream ID override. Normally derived automatically from the tool execution metadata.',
         },
         cancelledType: {
           type: 'string',
@@ -112,29 +97,35 @@ export class MarkTodoDoneTool extends BaseTool {
       return this.createErrorResult('todoId is required', { windowId: 'system' });
     }
 
-    const proofViaTool = args.proofViaTool as Record<string, unknown> | undefined;
+    const toolExecutionIdArg =
+      typeof args.toolExecutionId === 'string' && args.toolExecutionId.trim().length > 0
+        ? args.toolExecutionId.trim()
+        : undefined;
     const windowIdArg = args.windowId as string | undefined;
     const cancelledType = args.cancelledType as string | undefined;
     const cancelledReason = args.cancelledReason as string | undefined;
     const notes = args.notes as string | undefined;
 
     // Validate that exactly one action type is provided
-    const hasToolProof = proofViaTool && typeof proofViaTool === 'object';
+    const hasToolProof = Boolean(toolExecutionIdArg);
     const hasCancellation = typeof cancelledType === 'string' && cancelledType.trim().length > 0;
 
     const actionCount = [hasToolProof, hasCancellation].filter(Boolean).length;
 
     if (actionCount === 0) {
       return this.createErrorResult(
-        'Must provide either proofViaTool (tool execution reference for completion) or cancelledType (for cancellation)',
+        'Must provide either toolExecutionId (for completion) or cancelledType (for cancellation)',
         { windowId: 'system' }
       );
     }
 
     if (actionCount > 1) {
-      return this.createErrorResult('Provide only ONE of: proofViaTool or cancelledType', {
-        windowId: 'system',
-      });
+      return this.createErrorResult(
+        'Provide only ONE of: toolExecutionId/proofViaTool or cancelledType',
+        {
+          windowId: 'system',
+        }
+      );
     }
 
     // Validate cancellation reason is provided when cancelling
@@ -208,28 +199,31 @@ export class MarkTodoDoneTool extends BaseTool {
         );
       }
 
-      // Build proof object from tool execution reference
-      const id = proofViaTool!.id as string;
-      const toolName = proofViaTool!.toolName as string;
-      const displayName = proofViaTool!.displayName as string | undefined;
-      const description = proofViaTool!.description as string | undefined;
+      // Build proof object from tool execution ID
+      const executionId = toolExecutionIdArg;
 
-      if (!id || !toolName) {
-        return this.createErrorResult('proofViaTool requires id and toolName', {
+      if (!executionId) {
+        return this.createErrorResult('toolExecutionId is required to mark a todo as completed', {
           windowId: 'system',
         });
       }
 
-      const proof: SessionTodoProof = {
-        id,
-        toolName,
-        displayName,
-        timestamp: Date.now(),
-        description,
-        success: true,
-        // Persist windowId as streamId for live stream lookup after session reload
-        streamId: windowIdArg,
-      };
+      const proof =
+        (await this.resolveProof(
+          agentId,
+          sessionId,
+          executionId,
+          undefined,
+          undefined,
+          windowIdArg
+        )) || null;
+
+      if (!proof) {
+        return this.createErrorResult(
+          `Could not find tool execution '${executionId}' for proof. Ensure the ID is correct and the session contains that execution.`,
+          { windowId: 'system' }
+        );
+      }
 
       const updatedItem = await this.todoService.markTodoDone(
         agentId,
@@ -243,7 +237,7 @@ export class MarkTodoDoneTool extends BaseTool {
         return this.createErrorResult(`Failed to update todo '${todoId}'`);
       }
 
-      const proofSummary = `Tool: ${displayName || toolName} (${id})`;
+      const proofSummary = `Tool: ${proof.displayName || proof.toolName} (${proof.id})`;
 
       return this.createSuccessResult(
         {
@@ -251,9 +245,9 @@ export class MarkTodoDoneTool extends BaseTool {
           content: updatedItem.content,
           status: updatedItem.status,
           proof: {
-            id,
-            toolName,
-            displayName,
+            id: proof.id,
+            toolName: proof.toolName,
+            displayName: proof.displayName,
           },
         },
         'system',
@@ -264,6 +258,60 @@ export class MarkTodoDoneTool extends BaseTool {
       return this.createErrorResult(`Failed to mark todo as done: ${errorMessage}`, {
         windowId: 'system',
       });
+    }
+  }
+
+  /**
+   * Resolve a SessionTodoProof from a tool execution ID by reading the session history.
+   * Falls back to deprecated proofViaTool/windowId when needed.
+   */
+  private async resolveProof(
+    agentId: string,
+    sessionId: string,
+    executionId: string,
+    fallbackDisplayName?: string,
+    fallbackToolName?: string,
+    fallbackWindowId?: string
+  ): Promise<SessionTodoProof | null> {
+    try {
+      const conversation = await this.chatHistoryService.getConversationById(sessionId, agentId);
+      const execution = conversation?.toolExecutions?.find(t => t.id === executionId);
+
+      if (!execution) {
+        return null;
+      }
+
+      const meta = (execution as any)._meta || {};
+      const metadata = (execution.metadata as Record<string, unknown> | undefined) || {};
+      const timestamp =
+        execution.timestamp instanceof Date
+          ? execution.timestamp.getTime()
+          : new Date(execution.timestamp).getTime();
+
+      const streamId =
+        meta?.latestFrame?.streamId ||
+        meta?.afterFrame?.streamId ||
+        meta?.streamId ||
+        meta?.windowId ||
+        (metadata.windowId as string | undefined) ||
+        fallbackWindowId;
+
+      return {
+        id: executionId,
+        toolName: execution.toolName || fallbackToolName || 'unknown_tool',
+        displayName: execution.displayName || (metadata.displayName as string | undefined) || fallbackDisplayName,
+        timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
+        description: (metadata.description as string | undefined) || undefined,
+        success: execution.isError === true ? false : true,
+        streamId,
+      };
+    } catch (error) {
+      console.warn(
+        '[MarkTodoDone] Failed to resolve proof from toolExecutionId:',
+        executionId,
+        error
+      );
+      return null;
     }
   }
 }

@@ -11,12 +11,14 @@ import {
   inferTextFormatFromPath,
   normalizeInputPath,
   resolveAbsoluteFilePath,
+  createFileBackup,
 } from '../file-tool-service';
 
 interface FileWriteArgs {
   file_path: string;
   content: string;
   windowId?: string;
+  overwrite?: boolean;
 }
 
 export class FileWriteTool {
@@ -45,6 +47,9 @@ export class FileWriteTool {
     if (args.windowId && typeof args.windowId !== 'string') {
       throw new Error('windowId must be a string when provided.');
     }
+    if (args.overwrite !== undefined && typeof args.overwrite !== 'boolean') {
+      throw new Error('overwrite must be a boolean when provided.');
+    }
   }
 
   async execute(
@@ -71,30 +76,40 @@ export class FileWriteTool {
 
       const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, windowId);
 
-      // Check if file already exists
-      if (fs.existsSync(absolutePath)) {
+      const overwrite = args.overwrite === true;
+      const existing = fs.existsSync(absolutePath);
+      if (existing) {
         const stats = fs.statSync(absolutePath);
         if (stats.isDirectory()) {
           throw new Error(`Cannot write to directory: ${absolutePath}`);
         }
 
-        // File exists - error and hint to use update or delete
-        throw new Error(
-          `File already exists: ${absolutePath}\n\n` +
-            `To modify the file, use:\n` +
-            `- \`p1_file_update\` to update specific lines\n` +
-            `- \`p1_file_delete\` to delete it first, then write\n\n` +
-            `The \`p1_file_write\` tool only creates new files.`
-        );
+        if (!overwrite) {
+          const cwdHint =
+            terminalService.getSession(windowId)?.workingDirectory ??
+            '(session working directory unknown)';
+          throw new Error(
+            `File already exists: ${absolutePath}\n\n` +
+              `Pass \`overwrite: true\` to replace it (a backup will be saved automatically), or use \`p1_file_update\` for targeted edits.\n` +
+              `Paths are resolved relative to the terminal working directory: ${cwdHint}`
+          );
+        }
       }
 
       ensureParentDirectoryExists(absolutePath);
 
       const content = args.content;
+      let backupPath: string | null = null;
+      if (existing) {
+        backupPath = createFileBackup(absolutePath);
+      }
+
       fs.writeFileSync(absolutePath, content, 'utf8');
       const bytesWritten = Buffer.byteLength(content, 'utf8');
       const formatHint = inferTextFormatFromPath(absolutePath);
-      const statusLine = `Created new file (${bytesWritten} bytes)`;
+      const statusLine = existing
+        ? `Overwrote file (${bytesWritten} bytes)`
+        : `Created new file (${bytesWritten} bytes)`;
 
       const changeId = `write-${Date.now()}`;
 
@@ -102,7 +117,7 @@ export class FileWriteTool {
         content: [
           {
             type: 'text',
-            text: `✅ ${statusLine} at \`${absolutePath}\`\n\nUse the \`p1_file_view\` tool to see the file contents. Full content is available in the file stream.`,
+            text: `✅ ${statusLine} at \`${absolutePath}\`${backupPath ? `\n📦 Backup saved at \`${backupPath}\`` : ''}\n\nUse the \`p1_file_view\` tool to see the file contents. Full content is available in the file stream.`,
           },
         ],
         isError: false,
@@ -119,7 +134,8 @@ export class FileWriteTool {
             metadata: {
               operation: 'file_write',
               bytesWritten,
-              existedBefore: false,
+              existedBefore: existing,
+              backupPath: backupPath ?? undefined,
               eventId: changeId,
             },
           }),
